@@ -82,14 +82,24 @@ describe("transcription sidecar CPU baseline", () => {
       const lines = activeLines(read(path));
 
       for (const option of WIDER_THAN_BASELINE) {
+        // Every assignment, not just a search for ON: CMake accepts TRUE, 1 and
+        // YES as true, and a later set() wins, so a second line could re-enable
+        // the option while an ON-only check stayed green.
+        const assignments = lines.filter((line) =>
+          line.startsWith(`set(${option} `),
+        );
+
         assert.ok(
-          lines.includes(`set(${option} OFF CACHE BOOL "" FORCE)`),
+          assignments.length > 0,
           `${option} must be forced off outside a comment; GGML_NATIVE=OFF alone leaves it enabled`,
         );
-        assert.ok(
-          !lines.some((line) => line.startsWith(`set(${option} ON`)),
-          `${option} must not be re-enabled`,
-        );
+        for (const line of assignments) {
+          assert.equal(
+            line,
+            `set(${option} OFF CACHE BOOL "" FORCE)`,
+            `${option} must only ever be set OFF, got: ${line}`,
+          );
+        }
       }
     });
 
