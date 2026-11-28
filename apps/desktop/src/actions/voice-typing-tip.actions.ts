@@ -139,7 +139,7 @@ const scheduleNoThanksReveal = (promptId: number): void => {
   noThanksRevealTimer = setTimeout(() => {
     noThanksRevealTimer = null;
     const current = getAppState().voiceTypingTipPrompt;
-    if (!current || current.id !== promptId) {
+    if (current?.id !== promptId) {
       return;
     }
     produceAppState((draft) => {

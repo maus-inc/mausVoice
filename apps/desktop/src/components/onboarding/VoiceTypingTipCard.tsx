@@ -44,7 +44,7 @@ export const VoiceTypingTipCard = () => {
 
   const restoreFocusToEditor = () => {
     const target = previouslyFocusedEditableRef.current;
-    if (target && target.isConnected) {
+    if (target?.isConnected) {
       target.focus({ preventScroll: true });
     }
   };

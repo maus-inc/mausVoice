@@ -4,19 +4,15 @@ import {
   type SettingsState,
 } from "../state/settings.state";
 import {
-  INITIAL_VOICE_TYPING_TIP_LOCAL_STATE,
   VOICE_TYPING_TIP_AUTO_DISABLE_THRESHOLD,
   VOICE_TYPING_TIP_COPY_VARIANT_COUNT,
   VOICE_TYPING_TIP_DISMISS_WINDOW_MS,
   VOICE_TYPING_TIP_MAX_GAP_MS,
   VOICE_TYPING_TIP_MIN_BURST_MS,
   VOICE_TYPING_TIP_MIN_KEYSTROKES,
-  VOICE_TYPING_TIP_NO_THANKS_DELAY_MS,
-  VOICE_TYPING_TIP_POST_CLOSE_COOLDOWN_MS,
   VOICE_TYPING_TIP_SNOOZE_MS,
   normalizeVoiceTypingTipLocalState,
   type VoiceTypingTipLocalState,
-  type VoiceTypingTipPromptState,
 } from "../state/voice-typing-tip.state";
 import {
   ADD_TO_DICTIONARY_HOTKEY,
@@ -39,15 +35,18 @@ import { isSimulatedTypingSuppressed } from "./simulated-typing-guard";
 import { getMyUser, getTranscriptionPrefs } from "./user.utils";
 
 export {
-  INITIAL_VOICE_TYPING_TIP_LOCAL_STATE,
   VOICE_TYPING_TIP_DISMISS_WINDOW_MS,
-  VOICE_TYPING_TIP_NO_THANKS_DELAY_MS,
-  VOICE_TYPING_TIP_POST_CLOSE_COOLDOWN_MS,
   VOICE_TYPING_TIP_SNOOZE_MS,
   normalizeVoiceTypingTipLocalState,
   type VoiceTypingTipLocalState,
-  type VoiceTypingTipPromptState,
 };
+
+export {
+  INITIAL_VOICE_TYPING_TIP_LOCAL_STATE,
+  VOICE_TYPING_TIP_NO_THANKS_DELAY_MS,
+  VOICE_TYPING_TIP_POST_CLOSE_COOLDOWN_MS,
+  type VoiceTypingTipPromptState,
+} from "../state/voice-typing-tip.state";
 
 export const isVoiceTypingTipSnoozed = (
   tipState: VoiceTypingTipLocalState,
@@ -210,7 +209,7 @@ const isCommandChordModifierKey = (key: string): boolean => {
 
 const isProseTypingKey = (key: string): boolean => {
   if (/^Key[A-Z]$/.test(key)) return true;
-  if (/^Num[0-9]$/.test(key)) return true;
+  if (/^Num\d$/.test(key)) return true;
   return PROSE_PUNCTUATION_KEYS.has(key);
 };
 
@@ -500,7 +499,7 @@ const hasMaskedTextSecurity = (element: HTMLElement): boolean => {
 };
 
 const hasSensitiveElementAttributes = (element: HTMLElement): boolean => {
-  if (element.getAttribute("data-sensitive") === "true") {
+  if (element.dataset.sensitive === "true") {
     return true;
   }
   if (SENSITIVE_DATA_ATTRIBUTES.some((attr) => element.hasAttribute(attr))) {
