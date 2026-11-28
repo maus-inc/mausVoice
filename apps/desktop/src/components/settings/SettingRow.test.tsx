@@ -460,16 +460,18 @@ describe("SettingRow", () => {
 
     const sections = Array.from(container.querySelectorAll("section"));
     expect(sections).toHaveLength(2);
-    expect(Number.parseFloat(getComputedStyle(sections[0]).marginBottom)).toBe(
-      0,
+    expect(getComputedStyle(sections[0]).marginBottom).toBe("0px");
+    // A group in a column keeps the rhythm every other settings page has. The
+    // theme hand jsdom a `calc(4 * var(--app-spacing))` string, and
+    // `Number.parseFloat` on that is NaN for every value it could hold, so an
+    // expectation built on the parsed number would compare NaN with NaN and
+    // hold whatever the margin was. Comparing the length itself, with the
+    // variable's fallback stripped the way the action-inset case above does,
+    // is the only form here that can fail.
+    expect(getComputedStyle(sections[1]).marginBottom).toBe(
+      theme.spacing(4).replace(/var\((--app-spacing), [^)]+\)/, "var($1)"),
     );
-    // A group in a column keeps the rhythm every other settings page has. jsdom
-    // hands back the theme spacing as a var expression, so this reads the value
-    // as a number the way the sibling expectation above reads the inset.
     expect(getComputedStyle(sections[1]).marginBottom).not.toBe("0px");
-    expect(Number.parseFloat(getComputedStyle(sections[1]).marginBottom)).toBe(
-      Number.parseFloat(theme.spacing(4)),
-    );
   });
 
   it("draws nothing for a group with no rows to show", () => {
