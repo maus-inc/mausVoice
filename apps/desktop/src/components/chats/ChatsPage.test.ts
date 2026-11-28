@@ -243,14 +243,15 @@ describe("ChatsPage message loading", () => {
   });
 });
 
-const requireCallback = <Args extends unknown[], Result>(
-  fn: ((...args: Args) => Result) | null,
-  label: string,
-): ((...args: Args) => Result) => {
-  if (!fn) {
-    throw new Error(`Expected pending ${label}`);
-  }
-  return fn;
+const createDeferred = <T = void>() => {
+  const box: { resolve?: (value: T | PromiseLike<T>) => void } = {};
+  const promise = new Promise<T>((resolve) => {
+    box.resolve = resolve;
+  });
+  return {
+    promise,
+    resolve: (value: T | PromiseLike<T>) => box.resolve?.(value),
+  };
 };
 
 describe("ChatsPage New Thread deduplication and reuse", () => {
@@ -351,13 +352,8 @@ describe("ChatsPage New Thread deduplication and reuse", () => {
 
   it("retains an empty existing thread when New Thread is clicked while its messages are loading", async () => {
     seed("empty-existing", "New conversation", 0);
-    let resolveMessages: ((messages: unknown[]) => void) | null = null;
-    listChatMessages.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveMessages = resolve;
-        }),
-    );
+    const pendingMessages = createDeferred<unknown[]>();
+    listChatMessages.mockImplementationOnce(() => pendingMessages.promise);
 
     const mounted = mountPage({ strict: false });
     page = mounted;
@@ -379,7 +375,7 @@ describe("ChatsPage New Thread deduplication and reuse", () => {
     expect(createConversation).not.toHaveBeenCalled();
 
     await act(async () => {
-      requireCallback(resolveMessages, "listChatMessages resolver")([]);
+      pendingMessages.resolve([]);
     });
     await mounted.settle();
 
@@ -391,14 +387,11 @@ describe("ChatsPage New Thread deduplication and reuse", () => {
   });
 
   it("creates at most one thread when activating the empty-state chip repeatedly", async () => {
-    let resolveCreate: (() => void) | null = null;
-    createConversation.mockImplementationOnce(
-      (conversation: Conversation) =>
-        new Promise<Conversation>((resolve) => {
-          conversationStorage.set(conversation.id, conversation);
-          resolveCreate = () => resolve(conversation);
-        }),
-    );
+    const pendingCreate = createDeferred<void>();
+    createConversation.mockImplementationOnce((conversation: Conversation) => {
+      conversationStorage.set(conversation.id, conversation);
+      return pendingCreate.promise.then(() => conversation);
+    });
 
     const mounted = mountPage({ strict: false });
     page = mounted;
@@ -422,7 +415,7 @@ describe("ChatsPage New Thread deduplication and reuse", () => {
     expect(createConversation).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      requireCallback(resolveCreate, "createConversation resolver")();
+      pendingCreate.resolve();
     });
     await mounted.waitFor(
       () =>
@@ -434,14 +427,11 @@ describe("ChatsPage New Thread deduplication and reuse", () => {
 
   it("creates at most one thread under rapid repeated clicks while creation is pending", async () => {
     seedPopulated("recent", "Quarterly report numbers", 0);
-    let resolveCreate: (() => void) | null = null;
-    createConversation.mockImplementationOnce(
-      (conversation: Conversation) =>
-        new Promise<Conversation>((resolve) => {
-          conversationStorage.set(conversation.id, conversation);
-          resolveCreate = () => resolve(conversation);
-        }),
-    );
+    const pendingCreate = createDeferred<void>();
+    createConversation.mockImplementationOnce((conversation: Conversation) => {
+      conversationStorage.set(conversation.id, conversation);
+      return pendingCreate.promise.then(() => conversation);
+    });
 
     const mounted = mountPage({ strict: false });
     page = mounted;
@@ -466,7 +456,7 @@ describe("ChatsPage New Thread deduplication and reuse", () => {
     expect(createConversation).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      requireCallback(resolveCreate, "createConversation resolver")();
+      pendingCreate.resolve();
     });
     await mounted.waitFor(
       () =>

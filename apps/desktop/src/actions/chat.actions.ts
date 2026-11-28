@@ -203,43 +203,45 @@ export const editAndResend = async (
   );
 };
 
-export const loadConversations = async (): Promise<void> => {
+const syncConversationsFromRepo = async (): Promise<void> => {
+  while (true) {
+    const beforeWait = conversationCreations.revision();
+    await conversationCreations.wait();
+    const revision = conversationCreations.revision();
+    if (beforeWait !== revision) continue;
+    const conversations = await getConversationRepo().listConversations();
+    if (revision !== conversationCreations.revision()) continue;
+    produceAppState((draft) => {
+      registerConversations(draft, conversations);
+      draft.chat.conversationIds = conversations.map((c) => c.id);
+      draft.chat.status = "success";
+    });
+    break;
+  }
+};
+
+export const loadConversations = (): Promise<void> => {
   const work = (async () => {
     produceAppState((draft) => {
       draft.chat.status = "loading";
     });
 
     try {
-      while (true) {
-        const beforeWait = conversationCreations.revision();
-        await conversationCreations.wait();
-        const revision = conversationCreations.revision();
-        if (beforeWait !== revision) continue;
-        const conversations = await getConversationRepo().listConversations();
-        if (revision !== conversationCreations.revision()) continue;
-        produceAppState((draft) => {
-          registerConversations(draft, conversations);
-          draft.chat.conversationIds = conversations.map((c) => c.id);
-          draft.chat.status = "success";
-        });
-        break;
-      }
+      await syncConversationsFromRepo();
     } catch (error) {
       getLogger().error("Failed to load conversations", error);
       produceAppState((draft) => {
         draft.chat.status = "error";
       });
     }
-  })();
-
-  pendingConversationLoad = work;
-  try {
-    await work;
-  } finally {
+  })().finally(() => {
     if (pendingConversationLoad === work) {
       pendingConversationLoad = null;
     }
-  }
+  });
+
+  pendingConversationLoad = work;
+  return work;
 };
 
 type ConditionalConversationCreation = {
@@ -285,7 +287,9 @@ export function createConversation(
           if (!draft.chat.conversationIds.includes(saved.id)) {
             draft.chat.conversationIds.unshift(saved.id);
           }
-          draft.chatMessageIdsByConversationId[saved.id] ??= [];
+          if (!Object.hasOwn(draft.chatMessageIdsByConversationId, saved.id)) {
+            draft.chatMessageIdsByConversationId[saved.id] = [];
+          }
           condition?.onRegister(draft, saved);
         }, lease);
 
@@ -303,6 +307,14 @@ const hasConversationPermission = (
     (permission) => permission.conversationId === conversationId,
   );
 
+const getConversationById = (
+  state: AppState,
+  conversationId: string,
+): Conversation | null =>
+  Object.hasOwn(state.conversationById, conversationId)
+    ? state.conversationById[conversationId]
+    : null;
+
 /**
  * True when `conversationId` is loaded in memory with zero messages and no
  * pending send, edit, agent run, permission prompt, or deletion.
@@ -312,7 +324,7 @@ export const canReuseEmptyConversation = (
 ): boolean => {
   if (!conversationId) return false;
   const state = getAppState();
-  if (!state.conversationById[conversationId]) return false;
+  if (!Object.hasOwn(state.conversationById, conversationId)) return false;
   if (deletingConversationIds.has(conversationId)) return false;
   if (
     sendQueuesByConversationId.has(conversationId) ||
@@ -343,30 +355,31 @@ export const resolveReusableEmptyConversation = async (
     return null;
   }
   if (canReuseEmptyConversation(conversationId)) {
-    return getAppState().conversationById[conversationId] ?? null;
+    return getConversationById(getAppState(), conversationId);
   }
 
-  const waitConversationLoad = !getAppState().conversationById[conversationId]
-    ? pendingConversationLoad
-    : null;
-  if (waitConversationLoad) {
-    await waitConversationLoad.catch(() => undefined);
+  if (
+    !Object.hasOwn(getAppState().conversationById, conversationId) &&
+    pendingConversationLoad
+  ) {
+    await pendingConversationLoad.catch(() => undefined);
   }
 
   if (deletingConversationIds.has(conversationId)) {
     return null;
   }
 
-  const waitMessageLoad =
-    getAppState().chatMessageIdsByConversationId[conversationId] === undefined
-      ? pendingMessageLoads.get(conversationId)
-      : undefined;
-  if (waitMessageLoad) {
-    await waitMessageLoad.catch(() => undefined);
+  if (
+    !Object.hasOwn(getAppState().chatMessageIdsByConversationId, conversationId)
+  ) {
+    const pendingMessageLoad = pendingMessageLoads.get(conversationId);
+    if (pendingMessageLoad) {
+      await pendingMessageLoad.catch(() => undefined);
+    }
   }
 
   return canReuseEmptyConversation(conversationId)
-    ? (getAppState().conversationById[conversationId] ?? null)
+    ? getConversationById(getAppState(), conversationId)
     : null;
 };
 
@@ -434,41 +447,41 @@ export const updateConversation = (
     return saved;
   }, existingLease);
 
+const performConversationDelete = async (id: string): Promise<void> => {
+  try {
+    // Wait without holding a write lease. A queued send may still need one to
+    // settle, so acquiring the lease before this wait would deadlock the queue.
+    const previous = sendQueuesByConversationId.get(id) ?? Promise.resolve();
+    await previous.catch(() => undefined);
+    sendQueuesByConversationId.delete(id);
+
+    await withLocalDataWrite(async (lease) => {
+      await getConversationRepo().deleteConversation(id, lease);
+      produceAppState((draft) => {
+        // Immer draft deletion is intentional. DeepSource JS-0320 flags the
+        // dynamic key, but this is type-safe and matches the repo pattern.
+        delete draft.conversationById[id]; // skipcq: JS-0320
+        draft.chat.conversationIds = draft.chat.conversationIds.filter(
+          (conversationId) => conversationId !== id,
+        );
+
+        const messageIds = draft.chatMessageIdsByConversationId[id] ?? [];
+        for (const messageId of messageIds) {
+          delete draft.chatMessageById[messageId]; // skipcq: JS-0320
+        }
+        delete draft.chatMessageIdsByConversationId[id]; // skipcq: JS-0320
+      }, lease);
+    });
+  } finally {
+    deletingConversationIds.delete(id);
+  }
+};
+
 export const deleteConversation = async (id: string): Promise<void> => {
   deletingConversationIds.add(id);
   abortAgent(id);
 
-  const runDelete = async (): Promise<void> => {
-    try {
-      // Wait without holding a write lease. A queued send may still need one to
-      // settle, so acquiring the lease before this wait would deadlock the queue.
-      const previous = sendQueuesByConversationId.get(id) ?? Promise.resolve();
-      await previous.catch(() => undefined);
-      sendQueuesByConversationId.delete(id);
-
-      await withLocalDataWrite(async (lease) => {
-        await getConversationRepo().deleteConversation(id, lease);
-        produceAppState((draft) => {
-          // Immer draft deletion is intentional. DeepSource JS-0320 flags the
-          // dynamic key, but this is type-safe and matches the repo pattern.
-          delete draft.conversationById[id]; // skipcq: JS-0320
-          draft.chat.conversationIds = draft.chat.conversationIds.filter(
-            (conversationId) => conversationId !== id,
-          );
-
-          const messageIds = draft.chatMessageIdsByConversationId[id] ?? [];
-          for (const messageId of messageIds) {
-            delete draft.chatMessageById[messageId]; // skipcq: JS-0320
-          }
-          delete draft.chatMessageIdsByConversationId[id]; // skipcq: JS-0320
-        }, lease);
-      });
-    } finally {
-      deletingConversationIds.delete(id);
-    }
-  };
-
-  const running = runDelete();
+  const running = performConversationDelete(id);
   const deleteGate = running.catch(() => undefined);
   activeDeletesByConversationId.set(id, deleteGate);
 
@@ -491,16 +504,16 @@ export const loadChatMessages = (conversationId: string): Promise<void> => {
 
     // Wait for any overlapping delete to settle so a succeeded delete never
     // gets re-seeded while a failed delete still keeps hydrated messages.
-    while (true) {
-      const pendingDelete = activeDeletesByConversationId.get(conversationId);
-      if (!pendingDelete) break;
+    let pendingDelete = activeDeletesByConversationId.get(conversationId);
+    while (pendingDelete) {
       await pendingDelete;
+      pendingDelete = activeDeletesByConversationId.get(conversationId);
     }
 
     produceAppState((draft) => {
       if (
         deletingConversationIds.has(conversationId) ||
-        !draft.conversationById[conversationId]
+        !Object.hasOwn(draft.conversationById, conversationId)
       ) {
         return;
       }

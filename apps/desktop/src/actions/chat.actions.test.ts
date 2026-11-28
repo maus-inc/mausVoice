@@ -908,14 +908,20 @@ describe("editAndResend", () => {
   });
 });
 
-const requireCallback = <Args extends unknown[], Result>(
-  fn: ((...args: Args) => Result) | null,
-  label: string,
-): ((...args: Args) => Result) => {
-  if (!fn) {
-    throw new Error(`Expected ${label} callback to be captured`);
-  }
-  return fn;
+const createDeferred = <T = void>() => {
+  const box: {
+    resolve?: (value: T | PromiseLike<T>) => void;
+    reject?: (reason?: unknown) => void;
+  } = {};
+  const promise = new Promise<T>((resolve, reject) => {
+    box.resolve = resolve;
+    box.reject = reject;
+  });
+  return {
+    promise,
+    resolve: (value: T | PromiseLike<T>) => box.resolve?.(value),
+    reject: (reason?: unknown) => box.reject?.(reason),
+  };
 };
 
 describe("requestNewConversation and empty-thread reuse", () => {
@@ -983,11 +989,8 @@ describe("requestNewConversation and empty-thread reuse", () => {
 
   it("deduplicates concurrent requestNewConversation calls while creation is pending", async () => {
     seed({ withExistingMessage: true });
-    let finishCreate: (() => void) | null = null;
-    repoMocks.deferNextConversationCreate = (conversation) =>
-      new Promise((resolve) => {
-        finishCreate = () => resolve(conversation);
-      });
+    const deferred = createDeferred<Conversation>();
+    repoMocks.deferNextConversationCreate = () => deferred.promise;
 
     const first = requestNewConversation("conv-1", makeConversation("conv-a"));
     const second = requestNewConversation("conv-1", makeConversation("conv-b"));
@@ -995,7 +998,7 @@ describe("requestNewConversation and empty-thread reuse", () => {
     await vi.waitFor(() =>
       expect(conversationCreateSpy).toHaveBeenCalledTimes(1),
     );
-    requireCallback(finishCreate, "finishCreate")();
+    deferred.resolve(makeConversation("conv-a"));
 
     const [r1, r2] = await Promise.all([first, second]);
     expect(conversationCreateSpy).toHaveBeenCalledTimes(1);
@@ -1034,11 +1037,8 @@ describe("requestNewConversation and empty-thread reuse", () => {
     state.chat.conversationIds = ["conv-unloaded"];
     setAppState(state, true);
 
-    let resolveList: ((messages: ChatMessage[]) => void) | null = null;
-    repoMocks.deferNextMessageList = () =>
-      new Promise((resolve) => {
-        resolveList = resolve;
-      });
+    const deferredList = createDeferred<ChatMessage[]>();
+    repoMocks.deferNextMessageList = () => deferredList.promise;
 
     const loadPromise = loadChatMessages("conv-unloaded");
     const requestPromise = requestNewConversation(
@@ -1047,7 +1047,7 @@ describe("requestNewConversation and empty-thread reuse", () => {
     );
     expect(conversationCreateSpy).not.toHaveBeenCalled();
 
-    requireCallback(resolveList, "resolveList")([]);
+    deferredList.resolve([]);
     await loadPromise;
     const result = await requestPromise;
 
@@ -1059,15 +1059,16 @@ describe("requestNewConversation and empty-thread reuse", () => {
   });
 
   it("does not treat a thread with a pending send as empty", async () => {
-    let releaseSend: (() => void) | null = null;
-    repoMocks.deferNextMessageList = () =>
-      new Promise((resolve) => {
-        releaseSend = () => resolve([]);
-      });
+    const deferredSend = createDeferred<ChatMessage[]>();
+    const listEntered = createDeferred<void>();
+    repoMocks.deferNextMessageList = () => {
+      listEntered.resolve();
+      return deferredSend.promise;
+    };
     const sendPromise = sendChatMessage("conv-1", "First message");
     expect(canReuseEmptyConversation("conv-1")).toBe(false);
-    await vi.waitFor(() => expect(releaseSend).toBeTypeOf("function"));
-    requireCallback(releaseSend, "releaseSend")();
+    await listEntered.promise;
+    deferredSend.resolve([]);
     await sendPromise;
     expect(canReuseEmptyConversation("conv-1")).toBe(false);
   });
@@ -1097,15 +1098,12 @@ describe("requestNewConversation and empty-thread reuse", () => {
     delete state.chatMessageIdsByConversationId["conv-1"];
     setAppState(state, true);
 
-    let resolveList: ((messages: ChatMessage[]) => void) | null = null;
-    repoMocks.deferNextMessageList = () =>
-      new Promise((resolve) => {
-        resolveList = resolve;
-      });
+    const deferredList = createDeferred<ChatMessage[]>();
+    repoMocks.deferNextMessageList = () => deferredList.promise;
     const first = loadChatMessages("conv-1");
     const second = loadChatMessages("conv-1");
     await vi.waitFor(() => expect(messageListSpy).toHaveBeenCalledTimes(1));
-    requireCallback(resolveList, "resolveList")([]);
+    deferredList.resolve([]);
     await Promise.all([first, second]);
     expect(messageListSpy).toHaveBeenCalledTimes(1);
     expect(canReuseEmptyConversation("conv-1")).toBe(true);
@@ -1115,14 +1113,11 @@ describe("requestNewConversation and empty-thread reuse", () => {
     const state2 = structuredClone(getAppState());
     delete state2.chatMessageIdsByConversationId["conv-1"];
     setAppState(state2, true);
-    let resolveLateLoad: ((messages: ChatMessage[]) => void) | null = null;
-    repoMocks.deferNextMessageList = () =>
-      new Promise((resolve) => {
-        resolveLateLoad = resolve;
-      });
+    const lateList = createDeferred<ChatMessage[]>();
+    repoMocks.deferNextMessageList = () => lateList.promise;
     const lateLoad = loadChatMessages("conv-1");
     const deleting = deleteConversation("conv-1");
-    requireCallback(resolveLateLoad, "resolveLateLoad")([]);
+    lateList.resolve([]);
     await Promise.all([lateLoad, deleting]);
     expect(
       getAppState().chatMessageIdsByConversationId["conv-1"],
@@ -1142,17 +1137,18 @@ describe("requestNewConversation and empty-thread reuse", () => {
     delete state.chatMessageIdsByConversationId["conv-1"];
     setAppState(state, true);
 
-    let resolveLoad: ((messages: ChatMessage[]) => void) | null = null;
-    repoMocks.deferNextMessageList = () =>
-      new Promise((resolve) => {
-        resolveLoad = resolve;
-      });
+    const deferredLoad = createDeferred<ChatMessage[]>();
+    const listEntered = createDeferred<void>();
+    repoMocks.deferNextMessageList = () => {
+      listEntered.resolve();
+      return deferredLoad.promise;
+    };
     repoMocks.rejectNextDelete = true;
 
     const loading = loadChatMessages("conv-1");
     const deleting = deleteConversation("conv-1");
-    await vi.waitFor(() => expect(resolveLoad).toBeTypeOf("function"));
-    requireCallback(resolveLoad, "resolveLoad")([existing]);
+    await listEntered.promise;
+    deferredLoad.resolve([existing]);
 
     await expect(deleting).rejects.toThrow("delete rejected");
     await loading;

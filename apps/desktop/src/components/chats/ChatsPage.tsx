@@ -100,6 +100,194 @@ type PendingNewChatTarget = {
   focused: Element | null;
 };
 
+type NewChatDeps = {
+  pageRef: React.RefObject<HTMLDivElement | null>;
+  listRef: React.RefObject<HTMLDivElement | null>;
+  selectedIdRef: React.RefObject<string | null>;
+  navigationIntent: React.RefObject<number>;
+  latestNewChatTargetRef: React.RefObject<PendingNewChatTarget | null>;
+  activeNewChatRunRef: React.RefObject<Promise<void> | null>;
+  backRef: React.RefObject<HTMLButtonElement | null>;
+  setSearchParams: ReturnType<typeof useSearchParams>[1];
+  closeList: () => void;
+  focusIfUnmoved: (
+    previous: Element | null,
+    target: () => HTMLElement | null,
+  ) => void;
+  createNewThreadTitle: () => string;
+};
+
+const isTargetCurrent = (
+  deps: Pick<NewChatDeps, "pageRef" | "navigationIntent">,
+  target: PendingNewChatTarget | null,
+): target is PendingNewChatTarget =>
+  Boolean(
+    deps.pageRef.current &&
+    target &&
+    deps.navigationIntent.current === target.intent,
+  );
+
+const isSelectionConsistent = (
+  deps: Pick<NewChatDeps, "selectedIdRef">,
+  target: PendingNewChatTarget,
+  resolvedId: string,
+): boolean =>
+  deps.selectedIdRef.current === target.selectionAtStart ||
+  deps.selectedIdRef.current === resolvedId;
+
+const isTargetReadyForCreate = (
+  deps: Pick<
+    NewChatDeps,
+    "pageRef" | "latestNewChatTargetRef" | "navigationIntent"
+  >,
+  target: PendingNewChatTarget,
+): boolean =>
+  Boolean(
+    deps.pageRef.current &&
+    deps.latestNewChatTargetRef.current?.intent === target.intent &&
+    deps.navigationIntent.current === target.intent,
+  );
+
+const finishNewChatSelection = (
+  deps: Pick<
+    NewChatDeps,
+    | "selectedIdRef"
+    | "setSearchParams"
+    | "closeList"
+    | "focusIfUnmoved"
+    | "backRef"
+  >,
+  target: Pick<PendingNewChatTarget, "keyboard" | "focused">,
+  conversationId?: string,
+) => {
+  if (conversationId && deps.selectedIdRef.current !== conversationId) {
+    deps.setSearchParams({ id: conversationId }, { replace: true });
+  }
+  deps.closeList();
+  if (target.keyboard) {
+    deps.focusIfUnmoved(target.focused, () => deps.backRef.current);
+  }
+};
+
+const settleCreatedConversation = async (
+  deps: NewChatDeps,
+  createdConversationId: string,
+  selectionAtRequest: string | null,
+  settledTarget: PendingNewChatTarget,
+): Promise<void> => {
+  let currentTarget = settledTarget;
+  while (currentTarget.selectionAtStart !== selectionAtRequest) {
+    const reusable = await resolveReusableEmptyConversation(
+      currentTarget.selectionAtStart,
+    );
+    const latest = deps.latestNewChatTargetRef.current;
+    if (!isTargetCurrent(deps, latest)) {
+      return;
+    }
+    if (latest.intent !== currentTarget.intent) {
+      currentTarget = latest;
+      continue;
+    }
+    if (!isSelectionConsistent(deps, currentTarget, createdConversationId)) {
+      return;
+    }
+    finishNewChatSelection(
+      deps,
+      currentTarget,
+      reusable ? reusable.id : createdConversationId,
+    );
+    return;
+  }
+  finishNewChatSelection(deps, currentTarget, createdConversationId);
+};
+
+const settleNewChatResult = async (
+  deps: NewChatDeps,
+  result: Awaited<ReturnType<typeof requestNewConversation>>,
+  target: PendingNewChatTarget,
+): Promise<"continue" | "done"> => {
+  const settledTarget = deps.latestNewChatTargetRef.current;
+  if (!isTargetCurrent(deps, settledTarget)) return "done";
+  if (!result) {
+    return settledTarget.intent === target.intent ? "done" : "continue";
+  }
+  if (!result.created && settledTarget.intent !== target.intent) {
+    return "continue";
+  }
+  if (!isSelectionConsistent(deps, settledTarget, result.conversation.id)) {
+    return "done";
+  }
+  if (result.created) {
+    await settleCreatedConversation(
+      deps,
+      result.conversation.id,
+      target.selectionAtStart,
+      settledTarget,
+    );
+    return "done";
+  }
+  finishNewChatSelection(deps, settledTarget, result.conversation.id);
+  return "done";
+};
+
+const executeNewChatRun = async (
+  depsRef: React.RefObject<NewChatDeps>,
+): Promise<void> => {
+  try {
+    let target = depsRef.current.latestNewChatTargetRef.current;
+    while (isTargetCurrent(depsRef.current, target)) {
+      const deps = depsRef.current;
+      const currentTarget = target;
+      const now = new Date().toISOString();
+      const result = await requestNewConversation(
+        currentTarget.selectionAtStart,
+        {
+          id: createId(),
+          title: deps.createNewThreadTitle(),
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          shouldCreate: () => isTargetReadyForCreate(deps, currentTarget),
+        },
+      );
+      const status = await settleNewChatResult(
+        depsRef.current,
+        result,
+        currentTarget,
+      );
+      if (status === "done") return;
+      target = depsRef.current.latestNewChatTargetRef.current;
+    }
+  } catch (error) {
+    showErrorSnackbar(error);
+  } finally {
+    depsRef.current.latestNewChatTargetRef.current = null;
+    depsRef.current.activeNewChatRunRef.current = null;
+  }
+};
+
+const deleteSelectedConversation = async (
+  deps: Pick<
+    NewChatDeps,
+    "pageRef" | "listRef" | "selectedIdRef" | "setSearchParams"
+  >,
+  id: string,
+): Promise<void> => {
+  const restoreFocus = prepareChatDeleteFocus(deps.listRef.current, id);
+  try {
+    await deleteConversation(id);
+    if (!deps.pageRef.current) return;
+    // The user may have selected another thread while storage was pending.
+    if (deps.selectedIdRef.current === id) {
+      deps.setSearchParams({}, { replace: true });
+    }
+    restoreFocus();
+  } catch (error) {
+    showErrorSnackbar(error);
+  }
+};
+
 const useChatNavigation = ({
   compact,
   selectedId,
@@ -130,22 +318,26 @@ const useChatNavigation = ({
   const latestNewChatTargetRef = useRef<PendingNewChatTarget | null>(null);
   const activeNewChatRunRef = useRef<Promise<void> | null>(null);
 
+  const navDeps: NewChatDeps = {
+    pageRef,
+    listRef,
+    selectedIdRef,
+    navigationIntent,
+    latestNewChatTargetRef,
+    activeNewChatRunRef,
+    backRef,
+    setSearchParams,
+    closeList,
+    focusIfUnmoved,
+    createNewThreadTitle: () =>
+      intl.formatMessage({ defaultMessage: "New conversation" }),
+  };
+  const navDepsRef = useRef<NewChatDeps>(navDeps);
+  navDepsRef.current = navDeps;
+
   const bumpNavigationIntent = () => {
     navigationIntent.current++;
     latestNewChatTargetRef.current = null;
-  };
-
-  const finishNewChatSelection = (
-    target: Pick<PendingNewChatTarget, "keyboard" | "focused">,
-    conversationId?: string,
-  ) => {
-    if (conversationId && selectedIdRef.current !== conversationId) {
-      setSearchParams({ id: conversationId }, { replace: true });
-    }
-    closeList();
-    if (target.keyboard) {
-      focusIfUnmoved(target.focused, () => backRef.current);
-    }
   };
 
   const handleSelect = (id: string) => {
@@ -160,113 +352,6 @@ const useChatNavigation = ({
     if (keyboard) focusIfUnmoved(focused, () => backRef.current);
   };
 
-  const isTargetCurrent = (
-    target: PendingNewChatTarget | null,
-  ): target is PendingNewChatTarget =>
-    Boolean(
-      pageRef.current && target && navigationIntent.current === target.intent,
-    );
-
-  const isSelectionConsistent = (
-    target: PendingNewChatTarget,
-    resolvedId: string,
-  ): boolean =>
-    selectedIdRef.current === target.selectionAtStart ||
-    selectedIdRef.current === resolvedId;
-
-  const settleCreatedConversation = async (
-    createdConversationId: string,
-    selectionAtRequest: string | null,
-    settledTarget: PendingNewChatTarget,
-  ): Promise<void> => {
-    let currentTarget = settledTarget;
-    while (currentTarget.selectionAtStart !== selectionAtRequest) {
-      const reusable = await resolveReusableEmptyConversation(
-        currentTarget.selectionAtStart,
-      );
-      const latest = latestNewChatTargetRef.current;
-      if (!isTargetCurrent(latest)) {
-        return;
-      }
-      if (latest.intent !== currentTarget.intent) {
-        currentTarget = latest;
-        continue;
-      }
-      if (!isSelectionConsistent(currentTarget, createdConversationId)) {
-        return;
-      }
-      finishNewChatSelection(
-        currentTarget,
-        reusable ? reusable.id : createdConversationId,
-      );
-      return;
-    }
-    finishNewChatSelection(currentTarget, createdConversationId);
-  };
-
-  const isTargetReadyForCreate = (target: PendingNewChatTarget): boolean =>
-    Boolean(
-      pageRef.current &&
-      latestNewChatTargetRef.current?.intent === target.intent &&
-      navigationIntent.current === target.intent,
-    );
-
-  const settleNewChatResult = async (
-    result: Awaited<ReturnType<typeof requestNewConversation>>,
-    target: PendingNewChatTarget,
-  ): Promise<"continue" | "done"> => {
-    const settledTarget = latestNewChatTargetRef.current;
-    if (!isTargetCurrent(settledTarget)) return "done";
-    if (!result) {
-      return settledTarget.intent !== target.intent ? "continue" : "done";
-    }
-    if (!result.created && settledTarget.intent !== target.intent) {
-      return "continue";
-    }
-    if (!isSelectionConsistent(settledTarget, result.conversation.id)) {
-      return "done";
-    }
-    if (result.created) {
-      await settleCreatedConversation(
-        result.conversation.id,
-        target.selectionAtStart,
-        settledTarget,
-      );
-      return "done";
-    }
-    finishNewChatSelection(settledTarget, result.conversation.id);
-    return "done";
-  };
-
-  const executeNewChatRun = async () => {
-    try {
-      while (true) {
-        const target = latestNewChatTargetRef.current;
-        if (!isTargetCurrent(target)) return;
-        const now = new Date().toISOString();
-        const result = await requestNewConversation(
-          target.selectionAtStart,
-          {
-            id: createId(),
-            title: intl.formatMessage({ defaultMessage: "New conversation" }),
-            createdAt: now,
-            updatedAt: now,
-          },
-          {
-            shouldCreate: () => isTargetReadyForCreate(target),
-          },
-        );
-        const status = await settleNewChatResult(result, target);
-        if (status === "done") return;
-      }
-    } catch (error) {
-      showErrorSnackbar(error);
-    } finally {
-      latestNewChatTargetRef.current = null;
-      activeNewChatRunRef.current = null;
-    }
-  };
-
   const handleNewChat = () => {
     const focused = document.activeElement;
     const keyboard =
@@ -277,8 +362,8 @@ const useChatNavigation = ({
 
     if (canReuseEmptyConversation(selectionAtStart)) {
       bumpNavigationIntent();
-      finishNewChatSelection({ keyboard, focused });
-      return Promise.resolve();
+      finishNewChatSelection(navDeps, { keyboard, focused });
+      return;
     }
 
     const intent = ++navigationIntent.current;
@@ -288,27 +373,12 @@ const useChatNavigation = ({
       keyboard,
       focused,
     };
-    if (activeNewChatRunRef.current) {
-      return activeNewChatRunRef.current;
-    }
-
-    const run = executeNewChatRun();
-    activeNewChatRunRef.current = run;
-    return run;
-  };
-
-  const handleDelete = async (id: string) => {
-    const restoreFocus = prepareChatDeleteFocus(listRef.current, id);
-    try {
-      await deleteConversation(id);
-      if (!pageRef.current) return;
-      // The user may have selected another thread while storage was pending.
-      if (selectedIdRef.current === id) setSearchParams({}, { replace: true });
-      restoreFocus();
-    } catch (error) {
-      showErrorSnackbar(error);
+    if (!activeNewChatRunRef.current) {
+      activeNewChatRunRef.current = executeNewChatRun(navDepsRef);
     }
   };
+
+  const handleDelete = (id: string) => deleteSelectedConversation(navDeps, id);
 
   return {
     handleSelect,

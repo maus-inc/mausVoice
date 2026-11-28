@@ -29,19 +29,25 @@ const readOutput = (host: HTMLElement): string => {
   }
   return output.textContent ?? "";
 };
-const requireCallback = <Args extends unknown[], Result>(
-  fn: ((...args: Args) => Result) | null,
-  label: string,
-): ((...args: Args) => Result) => {
-  if (!fn) {
-    throw new Error(`Expected ${label} callback`);
-  }
-  return fn;
+const createDeferred = <T = void,>() => {
+  const box: {
+    resolve?: (value: T | PromiseLike<T>) => void;
+    reject?: (reason?: unknown) => void;
+  } = {};
+  const promise = new Promise<T>((resolve, reject) => {
+    box.resolve = resolve;
+    box.reject = reject;
+  });
+  return {
+    promise,
+    resolve: (value: T | PromiseLike<T>) => box.resolve?.(value),
+    reject: (reason?: unknown) => box.reject?.(reason),
+  };
 };
 const isEmptyInStore = (id: string | null | undefined) => {
   if (!id) return false;
   const state = getAppState();
-  if (!state.conversationById[id]) return false;
+  if (!Object.hasOwn(state.conversationById, id)) return false;
   const ids = state.chatMessageIdsByConversationId[id];
   return Array.isArray(ids) && ids.length === 0;
 };
@@ -59,9 +65,7 @@ vi.mock("../../actions/chat.actions", () => ({
   requestNewConversation: mocks.requestNewConversation,
   resolveReusableEmptyConversation: (id: string | null | undefined) =>
     Promise.resolve(
-      id && isEmptyInStore(id)
-        ? (getAppState().conversationById[id] ?? null)
-        : null,
+      id && isEmptyInStore(id) ? getAppState().conversationById[id] : null,
     ),
   deleteConversation: mocks.deleteConversation,
   loadChatMessages: vi.fn(() => Promise.resolve()),
@@ -156,20 +160,13 @@ it.each(["delete", "create"])(
       s.chat.conversationIds = ["one"];
       s.conversationById.one = { id: "one", title: "one" } as Conversation;
     });
-    let finish: (() => void) | null = null;
+    const pending = createDeferred<void>();
     if (operation === "delete") {
-      mocks.deleteConversation.mockImplementation(
-        () =>
-          new Promise<void>((resolve) => {
-            finish = resolve;
-          }),
-      );
+      mocks.deleteConversation.mockImplementation(() => pending.promise);
     } else {
       mocks.requestNewConversation.mockImplementation(
         (_currentId: string | null, conversation: Conversation) =>
-          new Promise((resolve) => {
-            finish = () => resolve({ conversation, created: true });
-          }),
+          pending.promise.then(() => ({ conversation, created: true })),
       );
     }
     const Shell = () => {
@@ -198,7 +195,9 @@ it.each(["delete", "create"])(
         act(async () => findButton(host, label).click());
       await click(operation === "delete" ? "Delete one" : "New");
       await click("Leave");
-      await act(async () => requireCallback(finish, "finish")());
+      await act(async () => {
+        pending.resolve();
+      });
       expect(readOutput(host)).toBe("/other");
     } finally {
       act(() => root.unmount());
@@ -253,12 +252,10 @@ it("does not replace a newer selection when a new thread finishes creating", asy
     for (const id of s.chat.conversationIds)
       s.conversationById[id] = { id, title: id } as Conversation;
   });
-  let finish: (() => void) | null = null;
+  const pending = createDeferred<void>();
   mocks.requestNewConversation.mockImplementation(
     (_currentId: string | null, conversation: Conversation) =>
-      new Promise((resolve) => {
-        finish = () => resolve({ conversation, created: true });
-      }),
+      pending.promise.then(() => ({ conversation, created: true })),
   );
   const host = document.createElement("div");
   document.body.append(host);
@@ -276,7 +273,9 @@ it("does not replace a newer selection when a new thread finishes creating", asy
       act(async () => findButton(host, label).click());
     await click("New");
     await click("Select three");
-    await act(async () => requireCallback(finish, "finish")());
+    await act(async () => {
+      pending.resolve();
+    });
     expect(readOutput(host)).toBe("?id=three");
   } finally {
     act(() => root.unmount());
@@ -293,14 +292,13 @@ it("deduplicates rapid repeated new-thread clicks while creation is pending", as
     s.conversationById.one = { id: "one", title: "one" } as Conversation;
     s.chatMessageIdsByConversationId.one = ["msg-1"];
   });
-  let createdId = "";
-  let finish: (() => void) | null = null;
+  const createdIds: string[] = [];
+  const pending = createDeferred<void>();
   mocks.requestNewConversation.mockImplementation(
-    (_currentId: string | null, conversation: Conversation) =>
-      new Promise((resolve) => {
-        createdId = conversation.id;
-        finish = () => resolve({ conversation, created: true });
-      }),
+    (_currentId: string | null, conversation: Conversation) => {
+      createdIds.push(conversation.id);
+      return pending.promise.then(() => ({ conversation, created: true }));
+    },
   );
   const host = document.createElement("div");
   document.body.append(host);
@@ -321,8 +319,10 @@ it("deduplicates rapid repeated new-thread clicks while creation is pending", as
       button.click();
     });
     expect(mocks.requestNewConversation).toHaveBeenCalledTimes(1);
-    await act(async () => requireCallback(finish, "finish")());
-    expect(readOutput(host)).toBe(`?id=${createdId}`);
+    await act(async () => {
+      pending.resolve();
+    });
+    expect(readOutput(host)).toBe(`?id=${createdIds[0]}`);
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -340,14 +340,13 @@ it("reuses the pending new-thread request after switching threads and activating
       s.chatMessageIdsByConversationId[id] = [`msg-${id}`];
     }
   });
-  let createdId = "";
-  let finish: (() => void) | null = null;
+  const createdIds: string[] = [];
+  const pending = createDeferred<void>();
   mocks.requestNewConversation.mockImplementation(
-    (_currentId: string | null, conversation: Conversation) =>
-      new Promise((resolve) => {
-        createdId = conversation.id;
-        finish = () => resolve({ conversation, created: true });
-      }),
+    (_currentId: string | null, conversation: Conversation) => {
+      createdIds.push(conversation.id);
+      return pending.promise.then(() => ({ conversation, created: true }));
+    },
   );
   const host = document.createElement("div");
   document.body.append(host);
@@ -367,8 +366,10 @@ it("reuses the pending new-thread request after switching threads and activating
     await click("Select three");
     await click("New");
     expect(mocks.requestNewConversation).toHaveBeenCalledTimes(1);
-    await act(async () => requireCallback(finish, "finish")());
-    expect(readOutput(host)).toBe(`?id=${createdId}`);
+    await act(async () => {
+      pending.resolve();
+    });
+    expect(readOutput(host)).toBe(`?id=${createdIds[0]}`);
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -386,12 +387,10 @@ it("retains an already empty thread when selected while another creation finishe
     s.chatMessageIdsByConversationId.one = ["msg-1"];
     s.chatMessageIdsByConversationId.three = [];
   });
-  let finish: (() => void) | null = null;
+  const pending = createDeferred<void>();
   mocks.requestNewConversation.mockImplementation(
     (_currentId: string | null, conversation: Conversation) =>
-      new Promise((resolve) => {
-        finish = () => resolve({ conversation, created: true });
-      }),
+      pending.promise.then(() => ({ conversation, created: true })),
   );
   const host = document.createElement("div");
   document.body.append(host);
@@ -411,7 +410,9 @@ it("retains an already empty thread when selected while another creation finishe
     await click("Select three");
     await click("New");
     expect(mocks.requestNewConversation).toHaveBeenCalledTimes(1);
-    await act(async () => requireCallback(finish, "finish")());
+    await act(async () => {
+      pending.resolve();
+    });
     expect(readOutput(host)).toBe("?id=three");
   } finally {
     act(() => root.unmount());
@@ -462,16 +463,14 @@ it("exits cleanly without looping when unmounted before a pending new-thread req
     s.conversationById.one = { id: "one", title: "one" } as Conversation;
     s.chatMessageIdsByConversationId.one = ["msg-1"];
   });
-  let finishHydration: (() => void) | null = null;
+  const hydration = createDeferred<void>();
   mocks.requestNewConversation.mockImplementation(
     async (
       _currentId: string | null,
       conversation: Conversation,
       options?: { shouldCreate?: () => boolean },
     ) => {
-      await new Promise<void>((resolve) => {
-        finishHydration = resolve;
-      });
+      await hydration.promise;
       if (options?.shouldCreate && !options.shouldCreate()) {
         return null;
       }
@@ -499,9 +498,9 @@ it("exits cleanly without looping when unmounted before a pending new-thread req
 
     mounted = false;
     act(() => root.unmount());
-    await act(async () =>
-      requireCallback(finishHydration, "finishHydration")(),
-    );
+    await act(async () => {
+      hydration.resolve();
+    });
     await act(async () => {
       await Promise.resolve();
     });
@@ -527,12 +526,9 @@ it("reports a failed new-thread request once without changing selection and perm
     s.chatMessageIdsByConversationId.one = ["msg-1"];
   });
   const failure = new Error("create failed");
-  let rejectFirst: ((error: unknown) => void) | null = null;
+  const firstAttempt = createDeferred<never>();
   mocks.requestNewConversation.mockImplementationOnce(
-    () =>
-      new Promise((_resolve, reject) => {
-        rejectFirst = reject;
-      }),
+    () => firstAttempt.promise,
   );
   const host = document.createElement("div");
   document.body.append(host);
@@ -552,21 +548,23 @@ it("reports a failed new-thread request once without changing selection and perm
       button.click();
     });
     expect(mocks.requestNewConversation).toHaveBeenCalledTimes(1);
-    await act(async () => requireCallback(rejectFirst, "rejectFirst")(failure));
+    await act(async () => {
+      firstAttempt.reject(failure);
+    });
     expect(mocks.showErrorSnackbar).toHaveBeenCalledTimes(1);
     expect(mocks.showErrorSnackbar).toHaveBeenCalledWith(failure);
     expect(readOutput(host)).toBe("?id=one");
 
-    let retryId = "";
+    const retryIds: string[] = [];
     mocks.requestNewConversation.mockImplementationOnce(
       (_currentId: string | null, conversation: Conversation) => {
-        retryId = conversation.id;
+        retryIds.push(conversation.id);
         return Promise.resolve({ conversation, created: true });
       },
     );
     await act(async () => button.click());
     expect(mocks.requestNewConversation).toHaveBeenCalledTimes(2);
-    expect(readOutput(host)).toBe(`?id=${retryId}`);
+    expect(readOutput(host)).toBe(`?id=${retryIds[0]}`);
   } finally {
     act(() => root.unmount());
     host.remove();
