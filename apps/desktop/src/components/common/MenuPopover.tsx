@@ -11,7 +11,7 @@ import {
   Stack,
   type SxProps,
 } from "@mui/material";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { chromeMenuPaperSx } from "./chromeMenu";
 import { ListTile } from "./ListTile";
 import { keyboardMenuSx, useMenuNavigation } from "./use-menu-navigation";
@@ -154,6 +154,7 @@ function MenuPopoverSubMenuItem({
           setSubmenuOpen(false);
           setKeyboardOpen(false);
         }}
+        disableScrollLock
         disableAutoFocus={!keyboardOpen}
         disableEnforceFocus={!keyboardOpen}
         disableRestoreFocus={!keyboardOpen}
@@ -248,6 +249,7 @@ type MenuPopoverProps = {
   transformOrigin?: PopoverOrigin;
   anchorReference?: PopoverReference;
   anchorPosition?: PopoverPosition;
+  disableScrollLock?: boolean;
 };
 
 type SharedProps = Omit<MenuPopoverProps, "open" | "anchorEl" | "onClose">;
@@ -260,6 +262,7 @@ export const MenuPopover = ({
   sx,
   anchorOrigin,
   transformOrigin,
+  disableScrollLock = true,
   ...rest
 }: MenuPopoverProps) => {
   const menuNavigation = useMenuNavigation(open, onClose);
@@ -286,6 +289,7 @@ export const MenuPopover = ({
       anchorEl={anchorEl}
       onClose={handleClose}
       onMouseDown={stopPropagation}
+      disableScrollLock={disableScrollLock}
       anchorOrigin={
         anchorOrigin ?? {
           vertical: "bottom",
@@ -335,35 +339,66 @@ export const MenuPopover = ({
 export type MenuPopoverBuilderArgs = {
   ref: React.RefCallback<HTMLElement | null>;
   isOpen: boolean;
-  open: () => void;
+  open: (
+    eventOrElement?: React.SyntheticEvent<HTMLElement> | HTMLElement,
+  ) => void;
   close: () => void;
 };
 
 export type MenuPopoverBuilderProps = SharedProps & {
   children?: (args: MenuPopoverBuilderArgs) => React.ReactNode;
+  onOpenChange?: (isOpen: boolean) => void;
 };
 
 export const MenuPopoverBuilder = ({
   children,
   items,
+  onOpenChange,
   ...rest
 }: MenuPopoverBuilderProps) => {
+  const triggerRef = useRef<HTMLElement | null>(null);
   const [ref, setRef] = useState<HTMLElement | null>(null);
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const isOpen = Boolean(anchorEl);
 
-  const handleOpen = (): void => {
-    setAnchorEl(ref);
-  };
+  const setRefCallback = useCallback((node: HTMLElement | null) => {
+    triggerRef.current = node;
+    setRef(node);
+  }, []);
 
-  const handleClose = (): void => {
+  const handleOpen = useCallback(
+    (
+      eventOrElement?: React.SyntheticEvent<HTMLElement> | HTMLElement,
+    ): void => {
+      let target: HTMLElement | null = null;
+      if (
+        eventOrElement &&
+        "currentTarget" in eventOrElement &&
+        eventOrElement.currentTarget instanceof HTMLElement
+      ) {
+        target = eventOrElement.currentTarget;
+      } else if (eventOrElement instanceof HTMLElement) {
+        target = eventOrElement;
+      } else {
+        target = triggerRef.current ?? ref;
+      }
+      setAnchorEl(target);
+      if (target) {
+        onOpenChange?.(true);
+      }
+    },
+    [ref, onOpenChange],
+  );
+
+  const handleClose = useCallback((): void => {
     setAnchorEl(null);
-  };
+    onOpenChange?.(false);
+  }, [onOpenChange]);
 
   return (
     <>
       {children?.({
-        ref: setRef,
+        ref: setRefCallback,
         open: handleOpen,
         isOpen,
         close: handleClose,
