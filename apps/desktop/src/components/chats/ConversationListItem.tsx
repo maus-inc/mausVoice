@@ -60,12 +60,13 @@ export const ConversationListItem = ({
 }: ConversationListItemProps) => {
   const intl = useIntl();
   const [hovered, setHovered] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const ctxMenu = useContextMenu();
 
-  // The row rests on the short date. Hover and the open conversation reveal
-  // the precise time.
-  const showTime = hovered || selected;
+  // The row rests on the short date. Hover, row selection, or an open
+  // options menu reveals the precise time.
+  const showTime = hovered || selected || menuOpen;
 
   // No rename entry point exists for conversations (chat.actions has no
   // renameConversation), so the context menu carries only Delete. Reuses the
@@ -83,18 +84,21 @@ export const ConversationListItem = ({
     [onDelete, intl],
   );
 
-  const menuItems: MenuPopoverItem[] = [
-    {
-      id: "delete",
-      kind: "listItem",
-      title: intl.formatMessage({ defaultMessage: "Delete" }),
-      leading: <Trash2 size={16} strokeWidth={1.9} />,
-      onClick: ({ close }) => {
-        close();
-        onDelete();
+  const menuItems = useMemo<MenuPopoverItem[]>(
+    () => [
+      {
+        id: "delete",
+        kind: "listItem",
+        title: intl.formatMessage({ defaultMessage: "Delete" }),
+        leading: <Trash2 size={16} strokeWidth={1.9} />,
+        onClick: ({ close }) => {
+          close();
+          onDelete();
+        },
       },
-    },
-  ];
+    ],
+    [intl, onDelete],
+  );
 
   return (
     <Box
@@ -163,6 +167,7 @@ export const ConversationListItem = ({
       </ListItemButton>
       <MenuPopoverBuilder
         items={menuItems}
+        onOpenChange={setMenuOpen}
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
@@ -180,9 +185,12 @@ export const ConversationListItem = ({
             )}
             aria-haspopup="menu"
             aria-expanded={isOpen}
+            onMouseDown={(e) => {
+              e.stopPropagation();
+            }}
             onClick={(e) => {
               e.stopPropagation();
-              open();
+              open(e);
             }}
             sx={(theme) => ({
               position: "absolute",
@@ -193,8 +201,14 @@ export const ConversationListItem = ({
               ...theme.applyStyles("dark", {
                 color: selected ? text.dark.primary : undefined,
               }),
-              opacity: hovered || selected ? 1 : 0,
-              pointerEvents: hovered || selected ? "auto" : "none",
+              opacity: hovered || selected || isOpen ? 1 : 0,
+              pointerEvents: hovered || selected || isOpen ? "auto" : "none",
+              "@media (hover: hover)": {
+                "[data-conversation-row]:hover &": {
+                  opacity: 1,
+                  pointerEvents: "auto",
+                },
+              },
               "&:focus-within, &:focus-visible": {
                 opacity: 1,
                 pointerEvents: "auto",
