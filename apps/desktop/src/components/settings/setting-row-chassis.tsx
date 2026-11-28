@@ -39,8 +39,11 @@ export const settingsCardContentInset = (theme: Theme): string =>
  * opens or leaves, and only some rows have one. A row that sized its own slot
  * would start its label on a different column from the row above it, which is
  * exactly what the label column exists to prevent.
+ *
+ * Not exported: the only reader is the floor below, and a second caller would
+ * need the floor rather than the raw slot to land on the same column.
  */
-export const settingsRowLeadingSlotWidth = 24;
+const settingsRowLeadingSlotWidth = 24;
 
 export const rowSx: SystemStyleObject<Theme> = {
   display: "flex",
@@ -159,20 +162,6 @@ export const settingsRowLeadingSlotFloor = Math.max(
   settingGlyphProps.size,
   settingsRowLeadingSlotWidth,
 );
-
-/**
- * The distance from a card's outside edge to the start of a row's title.
- *
- * A group heading names the rows under it, so it starts on the column their
- * words start on rather than on the card's own edge: the card's inset, the
- * leading slot, then the gap between the slot and the text column. The Overview
- * needs the same measure in the other direction, to say how wide its first
- * column is before the second card can begin beside it.
- */
-export const settingsRowTitleInset = (theme: Theme): string =>
-  `calc(${settingsCardContentInset(theme)} + ${settingsRowLeadingSlotFloor}px + ${theme.spacing(
-    settingsRowLabelGap,
-  )})`;
 
 /**
  * The one glyph that is not a row's leading mark: the magnifier inside the
