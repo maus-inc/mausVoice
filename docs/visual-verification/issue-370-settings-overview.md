@@ -14,8 +14,8 @@ frames show rows at all:
 
 | Change | File |
 | --- | --- |
-| A group stops carrying spacing when it is one card in a row of cards, so the Overview's 32px gap is stated once and holds in both arrangements | `SettingRow.tsx` (`SettingGroup` gains `flush`), `pages/HomeSettingsPage.tsx` |
-| The Overview's two cards space themselves instead of inheriting a page rhythm plus a row gap | `pages/HomeSettingsPage.tsx`, `home/QuickShortcutsCard.tsx`, `home/YourModelsCard.tsx` |
+| A group stops carrying spacing when it is one card in a row of cards, so the Overview's 32px gap is stated once and holds when the cards stack as well | `SettingRow.tsx` (`SettingGroup` gains `flush`), `pages/HomeSettingsPage.tsx` |
+| The Overview's two cards take their spacing from the row they sit in, instead of that row plus each card's own bottom margin | `pages/HomeSettingsPage.tsx`, `home/QuickShortcutsCard.tsx`, `home/YourModelsCard.tsx` |
 | A local model is named without its download size in the row that reports the chosen model | `utils/local-transcription.utils.ts`, `home/YourModelsCard.tsx` |
 | The three model jobs read one glyph vocabulary, shared by the card and the page behind it | `model-job-glyphs.tsx`, `home/YourModelsCard.tsx`, `pages/AiModelsSettingsPage.tsx` |
 | The harness binds four shortcuts, so the Shortcuts card renders rows instead of its loading state | `apps/preview/verify-harness/settings.tsx` |
@@ -66,16 +66,20 @@ still passes.
 
 | Measure | Before | After |
 | --- | --- | --- |
-| Gap between the two cards, side by side, 1280 | **64px** | **32px** |
-| Gap between the two cards, stacked, 800 | **64px** | **32px** |
+| Gap between the two cards, side by side, 1280 | 32px | 32px |
+| Gap between the two cards, stacked, 1100 / 900 / 800 | **64px** | **32px** |
 | Gap between groups on any other page, 1100 | 32px | 32px |
 
-64px was two rhythms added together: `SettingGroup` ends every group with `mb: 4`,
-and the Overview's row also spaced its children at `gap: 4`. Side by side the margin
-fell outside the row and did nothing, which is why the cards touched at 32px in one
-arrangement and floated 64px apart in the other. The cards now give up the margin
-(`flush`) and the row states the gap once, so the space between them is the same
-number in both arrangements and is the number every other settings page uses.
+The side-by-side gap was already 32px and this change does not alter it: the row's
+`gap: 4` is what a person sees there, and `SettingGroup`'s `mb: 4` fell outside the
+row exactly as an earlier experiment on this branch predicted. The stacked gap is
+where the two rhythms became visible. In that arrangement the same `mb: 4` lands
+inside the row and adds to the row's `gap: 4`, so the cards floated 64px apart —
+twice the spacing of every other page, on the one page whose two cards are one
+subject. The cards now give up the margin (`flush`) and the row states the gap once,
+so the space between them is 32px in both arrangements and matches every other
+settings page. The 32px that side-by-side already had is therefore preserved, not
+created, and the credit for the arrangement belongs to the earlier work.
 
 ### Internal padding and title column
 
@@ -130,10 +134,12 @@ schemes.
 
 ### Stacked arrangement
 
-At 800×600 the cards stack, each spans the reading column, both start at the same
-left edge as the heading, and the gap between them is 32px. No row wraps differently
-from the side-by-side case, and the page has no horizontal overflow at 800, 900, 1100
-or 1280.
+The row wraps below 1280. At 1100, 900 and 800 the cards stack, each spans the
+reading column, both start at the same left edge as the heading, and the gap between
+them is 32px — the number the side-by-side case has always shown, now held when the
+row wraps. Both cards measured 220px and 235.5px tall in every arrangement, so no row
+wraps differently when the cards stack, and the page has no horizontal overflow at
+800, 900, 1100 or 1280.
 
 ## Gates run
 

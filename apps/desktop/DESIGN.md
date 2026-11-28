@@ -297,10 +297,11 @@ choice below names what it rules out.
   two ways on two pages; a provider's own mark still leads a row when one is
   selected, by the identity exception above.
 - A group is a card of rows, and its spacing belongs to the page rather than to
-  the card. Two groups side by side state the gap once, on the row that holds
-  them (`flush` on `SettingGroup`), so the space between them is the same
-  number whether they sit beside each other or stack — 32px, the rhythm every
-  other settings page uses between its cards.
+  the card. A group's bottom margin does nothing beside another card and adds to
+  the row's gap when the row wraps, so the two arrangements disagreed: 32px
+  side by side, 64px stacked. The Overview's groups give that margin up
+  (`flush` on `SettingGroup`) and the row states the gap once, keeping 32px —
+  the rhythm every other settings page uses between its cards — in both.
 
 ## Dates
 
