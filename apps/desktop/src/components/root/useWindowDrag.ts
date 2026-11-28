@@ -138,7 +138,12 @@ const armRestoreWait = (win: TauriWindow) => {
       if (settled) stop();
       else unsubscribe = stop;
     })
-    .catch(finish);
+    // A registration that failed is not a resize. Ending the wait here would
+    // let `unmaximize()`'s resolution stand in for the restore, and on Windows
+    // that returns before the resize is applied, so the placement would read
+    // maximized geometry. Nothing will signal this restore now, so the timeout
+    // is what has to settle it.
+    .catch(() => undefined);
 
   return {
     /**
@@ -247,10 +252,10 @@ const placeRestoredWindow = async (win: TauriWindow, grab: RestoreGrab) => {
       // The window is already restored and following the pointer, so the drag
       // continues either way. The placement is the one part that did not
       // happen, and swallowing that silently is how it stays broken.
+      // The string, not the Error: `showErrorSnackbar` renders `String(message)`
+      // and an Error reaches the person as "Error: Could not measure...".
       showErrorSnackbar(
-        new Error(
-          "Could not measure the window to place it under the pointer.",
-        ),
+        "Could not measure the window to place it under the pointer.",
       );
       return;
     }
@@ -273,6 +278,15 @@ type Gesture = {
   maximizedUnknown: boolean;
   /** Set once the gesture has committed to restoring, so it happens once. */
   restored: boolean;
+  /**
+   * Records the restored state with the bar's own maximized flag.
+   *
+   * The restore happens here, but the flag lives in `useWindowMetrics`. Left
+   * alone it keeps claiming maximized, so the caption stays on "Restore" and
+   * the resize handles stay disabled, and the next press takes the maximized
+   * path again.
+   */
+  onRestored: (restored: boolean) => void;
   /**
    * Set when the pointer is released while the restore is still in flight.
    *
@@ -324,6 +338,12 @@ const restoreAndDrag = async (gesture: Gesture) => {
     await restore.waitForRegistration();
     await win.unmaximize();
     await restore.wait();
+    // The window has resized, so this is the restored state and not a guess.
+    // Without it the bar keeps the maximize it was showing: the caption stays
+    // "Restore", the resize handles stay disabled, and the next press takes the
+    // maximized path again. Recording it also clears any pending maximize, so a
+    // measurement landing now is not discarded as the stale opposite.
+    gesture.onRestored(false);
     if (gesture.released) return;
     await placeRestoredWindow(win, grab);
     if (gesture.released) return;
@@ -469,6 +489,8 @@ export type TitleBarDragHandlers = {
 export const useWindowDrag = (
   maximizedRef: React.MutableRefObject<boolean | undefined>,
   toggleMaximized: () => void,
+  /** Records the restored state, so the flag and the resize handles follow. */
+  onRestored: (restored: boolean) => void,
 ): TitleBarDragHandlers => {
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const skipNextDblClickRef = useRef(false);
@@ -508,6 +530,7 @@ export const useWindowDrag = (
         maximizedUnknown: maximizedRef.current === undefined,
         restored: false,
         released: false,
+        onRestored,
       };
       if (!defersNativeDrag(getPlatform())) {
         startWindowDrag(gesture.win);
@@ -515,7 +538,7 @@ export const useWindowDrag = (
       }
       bindDeferredDrag(gesture, dragCleanupRef);
     },
-    [maximizedRef],
+    [maximizedRef, onRestored],
   );
 
   const onMouseUp = useCallback(

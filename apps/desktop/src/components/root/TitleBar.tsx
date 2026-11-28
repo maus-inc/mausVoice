@@ -794,7 +794,7 @@ export const TitleBar = () => {
     onMouseDown: onDragRegionMouseDown,
     onMouseUp: onDragRegionMouseUp,
     onDoubleClick: onDragRegionDoubleClick,
-  } = useWindowDrag(maximizedRef, toggleMax);
+  } = useWindowDrag(maximizedRef, toggleMax, setMaximized);
 
   const minimizeLabel = intl.formatMessage({ defaultMessage: "Minimize" });
   const maximizeLabel = maximized

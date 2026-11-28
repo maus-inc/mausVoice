@@ -1053,6 +1053,76 @@ it("ignores minimized resize ticks so minimizing a wide or maximized window does
   expect(pxOf(requireByLabel("Close"), "width")).toBe(captionButtonSize(false));
 });
 
+it("goes back to the maximized caption after a title-bar drag restores the window", async () => {
+  // A drag restore calls `unmaximize()` from the drag hook, outside the caption
+  // button. If it does not report the restored state, the bar keeps saying
+  // "Restore", keeps the resize handles disabled, and sends the next press down
+  // the maximized path. This is the state the person is left looking at.
+  let fireResize: (() => void) | undefined;
+  windowMocks.onResized.mockImplementation(((
+    handler: () => void,
+  ): Promise<() => void> => {
+    fireResize = handler;
+    return Promise.resolve(() => undefined);
+  }) as never);
+  windowMocks.isMaximized.mockResolvedValue(true);
+  windowMocks.innerSize.mockResolvedValue({ width: 1920, height: 1080 });
+  windowMocks.cursorPosition.mockResolvedValue({ x: 300, y: 20 });
+  await renderBar();
+  // `bindAsyncUnlisten` defers the subscription by a microtask, so the handler
+  // is only captured once the effect has settled.
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(fireResize).toBeTruthy();
+  expect(buttonByLabel("Restore")).toBeTruthy();
+
+  const region = document.querySelector(
+    "[data-tauri-drag-region]",
+  ) as HTMLElement;
+  expect(region).toBeTruthy();
+
+  await act(async () => {
+    region.dispatchEvent(
+      new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        detail: 1,
+        clientX: 300,
+        clientY: 20,
+      }),
+    );
+  });
+  await act(async () => {
+    window.dispatchEvent(
+      new MouseEvent("mousemove", {
+        bubbles: true,
+        cancelable: true,
+        buttons: 1,
+        clientX: 340,
+        clientY: 20,
+      }),
+    );
+    await Promise.resolve();
+  });
+
+  // No resize event is fired: the point is that the drag restore reports the
+  // state itself. If the caption only changed on a resize, the person would be
+  // left looking at "Restore" on a restored window until something else moved
+  // the window, which is exactly the stale state this guards.
+  windowMocks.isMaximized.mockResolvedValue(false);
+  windowMocks.innerSize.mockResolvedValue({ width: 1157, height: 727 });
+  await act(async () => {
+    fireResize?.();
+    await new Promise((resolve) => window.setTimeout(resolve, 20));
+    await Promise.resolve();
+  });
+
+  expect(buttonByLabel("Maximize")).toBeTruthy();
+  expect(buttonByLabel("Restore")).toBeNull();
+});
+
 it("discards an in-flight resize measurement that started before an optimistic maximize toggle", async () => {
   let fireResize: (() => void) | undefined;
   windowMocks.onResized.mockImplementation(((

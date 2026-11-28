@@ -77,6 +77,7 @@ ensureUiHarness();
 type Harness = {
   maximizedRef: { current: boolean | undefined };
   toggleMaximized: () => void;
+  onRestored: (restored: boolean) => void;
   handlers: ReturnType<typeof useWindowDrag> | null;
 };
 
@@ -86,16 +87,19 @@ let root: Root;
 const renderHook = async (
   maximized: boolean | undefined,
   toggleMaximized = vi.fn(),
+  onRestored = vi.fn(),
 ) => {
   const harness: Harness = {
     maximizedRef: { current: maximized },
     toggleMaximized,
+    onRestored,
     handlers: null,
   };
   const Probe = () => {
     harness.handlers = useWindowDrag(
       harness.maximizedRef,
       harness.toggleMaximized,
+      harness.onRestored,
     );
     return createElement("div");
   };
@@ -325,6 +329,68 @@ describe("Windows drag-to-restore", () => {
     expect(windowMocks.setPosition).not.toHaveBeenCalled();
     expect(showError).toHaveBeenCalledTimes(1);
     expect(windowMocks.startDragging).toHaveBeenCalled();
+  });
+
+  it("records the restored state once the window has resized", async () => {
+    // The flag lives in the bar, not in this hook. Without this the window is
+    // restored while the UI still says maximized: the caption keeps saying
+    // "Restore", the resize handles stay disabled, and the next press takes the
+    // maximized path again.
+    windowMocks.onResized.mockImplementation(
+      (handler: () => void): Promise<() => void> => {
+        handler();
+        return Promise.resolve(() => undefined);
+      },
+    );
+    const onRestored = vi.fn();
+    const { handlers } = await renderHook(true, vi.fn(), onRestored);
+    await press(handlers!, 1, { x: 400, y: 20 });
+    await move(1, 400, 60);
+
+    expect(onRestored).toHaveBeenCalledTimes(1);
+    expect(onRestored).toHaveBeenCalledWith(false);
+  });
+
+  it("does not record a restored state for a window that was never maximized", async () => {
+    // The control: an ordinary drag restores nothing, so nothing is recorded.
+    const onRestored = vi.fn();
+    const { handlers } = await renderHook(false, vi.fn(), onRestored);
+    await press(handlers!, 1, { x: 400, y: 20 });
+    await move(1, 400, 60);
+
+    expect(onRestored).not.toHaveBeenCalled();
+    expect(windowMocks.startDragging).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps waiting out the settle allowance when registration fails", async () => {
+    // A rejected `onResized` is not a resize. Settling the wait on it would let
+    // `unmaximize()`'s resolution stand in for the restore, which on Windows
+    // returns before the resize is applied, so the placement would read
+    // maximized geometry. Nothing can signal this restore, so the timeout is
+    // what must settle it.
+    windowMocks.onResized.mockRejectedValue(new Error("listener denied"));
+    const spy = vi.spyOn(window, "setTimeout");
+    const { handlers } = await renderHook(true);
+    await press(handlers!, 1, { x: 400, y: 20 });
+    await move(1, 400, 60);
+
+    // The wait did not settle from the rejection: the placement has not run.
+    expect(windowMocks.setPosition).not.toHaveBeenCalled();
+    expect(windowMocks.startDragging).not.toHaveBeenCalled();
+
+    // Advance the fallback and let the chain finish.
+    const timeouts = spy.mock.calls
+      .filter(([, delay]) => delay === 500)
+      .map(([fn]) => fn as () => void);
+    expect(timeouts.length).toBeGreaterThan(0);
+    await act(async () => {
+      timeouts.forEach((fn) => fn());
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+    });
+    spy.mockRestore();
+
+    expect(windowMocks.setPosition).toHaveBeenCalledTimes(1);
+    expect(windowMocks.startDragging).toHaveBeenCalledTimes(1);
   });
 
   it("registers the resize listener before it asks for the restore", async () => {
