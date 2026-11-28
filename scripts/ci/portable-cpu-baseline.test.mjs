@@ -195,6 +195,37 @@ describe("transcription sidecar CPU baseline", () => {
     );
   });
 
+  it("runs where a pull request can fail it, not only after merge", () => {
+    const workflow = ".github/workflows/test-package-rust-transcription.yml";
+    const source = read(workflow);
+
+    assert.match(
+      source,
+      /^ {2}pull_request:$/m,
+      `${workflow} must run on pull_request; a push-only home judges a changed baseline after the merge`,
+    );
+    assert.match(
+      source,
+      /run: node --test scripts\/ci\/portable-cpu-baseline\.test\.mjs/,
+      `${workflow} must run the baseline guard`,
+    );
+    // Both filters have to name this file: an edit to the guard is exactly the
+    // change that would otherwise not start the job that reads it.
+    const filters = source.match(/^ {4}paths:\n(?: {6}- "[^"]+"\n)+/gm) ?? [];
+
+    assert.ok(
+      filters.length >= 2,
+      `${workflow} should filter both events by path`,
+    );
+    for (const filter of filters) {
+      assert.match(
+        filter,
+        /"scripts\/ci\/portable-cpu-baseline\.test\.mjs"/,
+        `${workflow} must list the guard in every paths filter`,
+      );
+    }
+  });
+
   it("documents the AVX requirement next to the startup guard", () => {
     assert.match(
       read("packages/rust_transcription/src/cpu_requirements.rs"),
