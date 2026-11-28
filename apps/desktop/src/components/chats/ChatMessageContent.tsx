@@ -43,8 +43,6 @@ const thinkingShimmer = keyframes`
   100% { background-position: -200% 50%; }
 `;
 
-export { chatBubbleMaxWidth };
-
 const ChatMarkdownTable = ({ children, ...props }: ComponentProps<"table">) => (
   <Box data-chat-table-scroll="" sx={{ maxWidth: "100%", overflowX: "auto" }}>
     <table {...props}>{children}</table>
@@ -79,7 +77,7 @@ const markdownBlockSx = (filled: boolean) => ({
   "& li > p + p": { mt: 0.5 },
   "& blockquote": {
     pl: 1.5,
-    borderLeft: 2,
+    borderLeft: 1,
     borderColor: filled ? "currentColor" : "divider",
     opacity: filled ? 0.88 : 1,
     color: filled ? "inherit" : "text.secondary",
@@ -310,7 +308,7 @@ const MessageBody = ({
           keyCounts.set(part.text, seen + 1);
           return (
             <Box
-              key={`${seen}-${part.text.slice(0, 48)}`}
+              key={`${seen}-${part.text}`}
               sx={{
                 minWidth: 0,
                 "& > *": { mt: 0, mb: 0 },

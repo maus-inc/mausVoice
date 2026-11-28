@@ -4,9 +4,9 @@ import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { theme } from "../../theme";
+import { chatBubbleMaxWidth } from "../common/chat-bubble.styles";
 import {
   bubbleSx,
-  chatBubbleMaxWidth,
   ChatMessageContent,
   MessageEditForm,
 } from "./ChatMessageContent";
@@ -243,8 +243,14 @@ describe("ChatMessageContent bubble spacing, wrapping, and markdown containment"
     await mountContent(
       <ChatMessageContent
         parts={[
-          { kind: "text", text: "Part one" },
-          { kind: "text", text: "Part two" },
+          {
+            kind: "text",
+            text: "Shared 48-character prefix across distinct blocks: alpha",
+          },
+          {
+            kind: "text",
+            text: "Shared 48-character prefix across distinct blocks: beta",
+          },
         ]}
         permissions={[]}
         editor={null}
@@ -254,8 +260,8 @@ describe("ChatMessageContent bubble spacing, wrapping, and markdown containment"
         conversationId="conv-1"
       />,
     );
-    expect(container.textContent).toContain("Part one");
-    expect(container.textContent).toContain("Part two");
+    expect(container.textContent).toContain("alpha");
+    expect(container.textContent).toContain("beta");
 
     act(() => {
       root?.unmount();
