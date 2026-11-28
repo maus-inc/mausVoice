@@ -27,22 +27,29 @@ records that rather than claiming a fix.
 
 ## What was captured
 
-Both frames come from the settings verification harness
+All captures come from the settings verification harness
 (`/verify-harness/settings.html?page=home&theme=<light|dark>`), which mounts the
-real `SettingsLayout` and the real pages behind a stand-in for the app shell at
-1280×700 CSS pixels. The **before** frame is this branch's base commit `e7095c0`
-checked out into its own worktree and served on a second port; the **after** frame
-is the working tree. The hotkey fixture was applied to both, so the only difference
-between the frames is the product change.
+real `SettingsLayout` and the real pages behind a stand-in for the app shell. The
+**before** frame is this branch's base commit `e7095c0` checked out into its own
+worktree and served on a second port; the **after** frame is the working tree. The
+hotkey fixture was applied to both, so the only difference between the frames is
+the product change.
 
 | File | Surface |
 | --- | --- |
-| `docs/assets/settings-overview-370/before-after.light.png` | The Overview at 1280×700, light, base over branch |
-| `docs/assets/settings-overview-370/before-after.dark.png` | The same, dark |
+| `docs/assets/settings-overview-370/sheet-light.png` | Two columns, base over branch in each: left at 1280×700 where the cards sit side by side, right at 800×840 where the row wraps and the cards stack. Light. |
+| `docs/assets/settings-overview-370/sheet-dark.png` | The same two columns in dark. |
+| `docs/assets/settings-overview-370/model-rows.light.png` | The models card's three rows alone at 3× device scale, base over branch, so the marks and the row heights can be compared directly. Light. |
+| `docs/assets/settings-overview-370/model-rows.dark.png` | The same rows in dark. |
 
-Both frames are crops of the same region: the page heading, the intro, and both
-cards. They were captured at device scale 1 and stacked in one image so a reader
-compares the same pixels; there is no scaling or retouching between them.
+The 1280 column shows the two changes a reader can only see with the cards beside
+each other: the models card's first row is one line instead of two, so all three
+rows are one height, and the assistant mark is a conversation instead of a robot.
+The 800 column shows the one change that only exists when the row wraps: the gap
+between the two cards. Both columns are crops of the same region in each build, at
+device scale 1, stacked in one image so a reader compares the same pixels. There is
+no scaling or retouching between them; the only editing is cropping and the caption
+bars.
 
 ## Measurements
 
@@ -90,6 +97,7 @@ created, and the credit for the arrangement belongs to the earlier work.
 | Title column inset from the card's inside edge | 17px | 17px |
 | Row height, Shortcuts | 59 / 59 / 56 | 59 / 59 / 56 |
 | Row height, Your models | 86.4 / 63.2 / 63.2 | **63.2 / 63.2 / 63.2** |
+| Your models card height, 1280 | 258.7 | **235.5** |
 
 The two cards already shared one row chassis and one title column: every row on both
 cards starts its words 17px inside its card's edge, measured across all six rows.
@@ -115,9 +123,12 @@ a long location shortens before the model name does.
 | AI post processing | `WandSparkles` | `WandSparkles` |
 | Assistant mode | `Bot` | **`MessagesSquare`** |
 
-All three are lucide, drawn at `settingGlyphProps` (22px, stroke 1.9) in the shared
-22px lane, with no tile, tint or enclosing square — `summaryIconTileSx`, which the
-issue names, no longer exists in the tree. `Bot` named a machine for a setting about
+`model-rows.light.png` and `model-rows.dark.png` show the three rows at three times
+their size: the first and second marks are unchanged between the builds, and the
+third changes from a robot to two overlapping speech bubbles. All three are lucide,
+drawn at `settingGlyphProps` (22px, stroke 1.9) in the shared 22px lane, with no
+tile, tint or enclosing square — `summaryIconTileSx`, which the issue names, no
+longer exists in the tree. `Bot` named a machine for a setting about
 how the app talks back; `MessagesSquare` is the conversation, and it stays in the same
 family as the dashboard's `MessageSquare` Chats entry while remaining distinct from
 it. The three marks are one vocabulary in `model-job-glyphs.tsx`, which the AI and
@@ -129,8 +140,19 @@ two ways.
 `ProviderLogo` still draws each provider's published artwork at the same 22px box
 inside the same lane, un-recoloured. Captured on the preview's provider fixture
 (`#/provider-marks`) as the real `<YourModelsCard />` with three different providers
-selected: AssemblyAI, OpenRouter and Groq keep their own colours and shapes in both
-schemes.
+selected — AssemblyAI for transcription, OpenRouter for post processing, Groq for the
+assistant — on both builds, in both schemes:
+
+| File | Surface |
+| --- | --- |
+| `docs/assets/settings-overview-370/provider-marks.light.png` | The Overview card with three provider marks, base over branch, light |
+| `docs/assets/settings-overview-370/provider-marks.dark.png` | The same, dark |
+
+AssemblyAI's `A`, OpenRouter's ringed `a` and Groq's `g` are unchanged between the
+two builds in both schemes: same colour, same shape, same 22px box. A provider mark
+stands in for the job glyph when a provider is selected, which is why this card shows
+three marks and no `AudioLines`, `WandSparkles` or `MessagesSquare` — the glyphs are
+what a row falls back to when no provider is configured.
 
 ### Stacked arrangement
 
