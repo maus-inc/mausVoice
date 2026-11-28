@@ -350,6 +350,42 @@ describe("settings row icon coverage", () => {
     ).toBe(null);
   });
 
+  it("keeps the overview summaries wearing the marks the owned rows wear", () => {
+    // A summary is a second rendering of a row that lives on another page, and
+    // two renderings drift: a glyph swapped on the page leaves the summary
+    // naming the same setting with a different mark, and the two cards read as
+    // two apps. No single render sees the page and the summary together, so the
+    // pair is read from both sources and compared per setting.
+    const card = readFileSync(
+      `${REPO_ROOT_PATH}apps/desktop/src/components/settings/home/YourModelsCard.tsx`,
+      "utf8",
+    );
+    const page = readFileSync(
+      `${REPO_ROOT_PATH}apps/desktop/src/components/settings/pages/AiModelsSettingsPage.tsx`,
+      "utf8",
+    );
+    // The summary hands a glyph to its mark helper; a page row draws the
+    // element itself. Both spellings reduce to the component name.
+    const markOf = (block: string): string | null => {
+      const initializer = iconInitializerOf(block);
+      if (!initializer) return null;
+      const helper = /leadingGlyph\([^,]+,\s*(\w+)\)/.exec(initializer);
+      if (helper) return helper[1];
+      return /^<(\w+)/.exec(iconElementOf(initializer) ?? "")?.[1] ?? null;
+    };
+    const blockFor = (source: string, key: string): string =>
+      rowBlocks(source).find((block) => settingKeyOf(block) === key) ?? "";
+    for (const key of [
+      "ai_transcription",
+      "ai_post_processing",
+      "assistant_mode",
+    ]) {
+      const summaryMark = markOf(blockFor(card, key));
+      expect(summaryMark).not.toBe(null);
+      expect(summaryMark).toBe(markOf(blockFor(page, key)));
+    }
+  });
+
   it("draws no Material icon anywhere in the settings surface", () => {
     // The design document says lucide is the only icon family, with Material
     // surviving only inside the sanctioned third-party mockups. A row can lead

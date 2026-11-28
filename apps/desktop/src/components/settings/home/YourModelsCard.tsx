@@ -1,5 +1,10 @@
 import { getRec } from "@maus-inc/utilities";
-import { AudioLines, Bot, WandSparkles, type LucideIcon } from "lucide-react";
+import {
+  MessageSquare,
+  Speech,
+  WandSparkles,
+  type LucideIcon,
+} from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useAppStore } from "../../../store";
 import type { AppState } from "../../../state/app.state";
@@ -230,6 +235,13 @@ export const YourModelsCard = () => {
    * assistant), drawn from the app's one icon family at the shared settings
    * size. Both fill the same lane, so the three rows keep one rhythm rather than
    * one row starting a little left of the others.
+   *
+   * The glyphs say what each job *is*, not that it is automated: transcription
+   * is speech coming in (`Speech`), post processing is a transformation
+   * (`WandSparkles`), and the assistant is the chat the app already opens from
+   * its menu (`MessageSquare`), rather than a mascot head standing in for all
+   * three. The page that owns these settings wears the same three marks, so a
+   * summary never speaks a second icon language.
    */
   const leadingGlyph = (summary: ModelSummary, Glyph: LucideIcon) =>
     summary.provider ? (
@@ -249,7 +261,7 @@ export const YourModelsCard = () => {
     >
       <SettingSummaryRow
         linksTo="ai_transcription"
-        icon={leadingGlyph(transcriptionSummary, AudioLines)}
+        icon={leadingGlyph(transcriptionSummary, Speech)}
         subtitle={<FormattedMessage defaultMessage="AI transcription" />}
         title={transcriptionSummary.model}
         value={transcriptionSummary.location}
@@ -263,7 +275,7 @@ export const YourModelsCard = () => {
       />
       <SettingSummaryRow
         linksTo="assistant_mode"
-        icon={leadingGlyph(agentSummary, Bot)}
+        icon={leadingGlyph(agentSummary, MessageSquare)}
         subtitle={<FormattedMessage defaultMessage="Assistant mode" />}
         title={agentSummary.model}
         value={agentSummary.location}

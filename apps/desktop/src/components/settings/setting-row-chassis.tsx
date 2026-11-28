@@ -339,7 +339,19 @@ export const SettingRowText = ({
       id={titleId}
       component={titleHeadingLevel ? `h${titleHeadingLevel}` : "span"}
       variant="body1"
-      sx={{ display: "block", fontWeight: 600 }}
+      sx={{
+        display: "block",
+        fontWeight: 600,
+        // A model or provider name is the one title that can arrive long, and
+        // it wraps here rather than ellipsising, so the lines have to read as
+        // lines: `balance` keeps a wrapped name from leaving one word alone on
+        // the last line, and `anywhere` lets a long unbreakable id (a custom
+        // endpoint's model name) break at all instead of pushing past the
+        // row's edge. Short titles are untouched: neither property has an
+        // effect until the text wraps.
+        textWrap: "balance",
+        overflowWrap: "anywhere",
+      }}
     >
       {title}
     </Typography>

@@ -1,8 +1,8 @@
 import {
-  AudioLines,
-  Bot,
   Brush,
+  MessageSquare,
   RefreshCw,
+  Speech,
   WandSparkles,
   Zap,
 } from "lucide-react";
@@ -284,7 +284,7 @@ export default function AiModelsSettingsPage() {
           description={
             <FormattedMessage defaultMessage="Where speech becomes text: on this computer, or through a provider." />
           }
-          icon={<AudioLines {...settingGlyphProps} />}
+          icon={<Speech {...settingGlyphProps} />}
           control={
             transcriptionAttentionState ? (
               <SelectedKeyAttentionChip state={transcriptionAttentionState} />
@@ -344,7 +344,7 @@ export default function AiModelsSettingsPage() {
           description={
             <FormattedMessage defaultMessage="Ask questions, edit text, and run tools from the same place you dictate." />
           }
-          icon={<Bot {...settingGlyphProps} />}
+          icon={<MessageSquare {...settingGlyphProps} />}
           control={
             agentAttentionState ? (
               <SelectedKeyAttentionChip state={agentAttentionState} />
