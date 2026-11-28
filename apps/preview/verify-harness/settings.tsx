@@ -116,18 +116,22 @@ const HARNESS_HOTKEYS: Hotkey[] = [
   {
     id: "harness-dictate",
     actionName: DICTATE_HOTKEY,
-    keys: ["Ctrl", "Shift", "D"],
+    // Keyboard event codes, which is what the listener stores: a modifier
+    // carries its side and a letter is `Key` plus the letter. A display word
+    // such as "Ctrl" is not a code, and the badge would draw it as a keycap
+    // named Ctrl instead of the platform's own modifier glyph.
+    keys: ["ControlLeft", "ShiftLeft", "KeyD"],
   },
   {
     id: "harness-cancel",
     actionName: CANCEL_TRANSCRIPTION_HOTKEY,
-    keys: ["Ctrl", "Escape"],
+    keys: ["ControlLeft", "Escape"],
   },
   { id: "harness-dictionary", actionName: ADD_TO_DICTIONARY_HOTKEY, keys: [] },
   {
     id: "harness-chat",
     actionName: OPEN_CHAT_HOTKEY,
-    keys: ["Ctrl", "Shift", "C"],
+    keys: ["ControlLeft", "ShiftLeft", "KeyC"],
   },
 ];
 

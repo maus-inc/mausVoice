@@ -18,7 +18,7 @@ frames show rows at all:
 | The Overview's two cards take their spacing from the row they sit in, instead of that row plus each card's own bottom margin | `pages/HomeSettingsPage.tsx`, `home/QuickShortcutsCard.tsx`, `home/YourModelsCard.tsx` |
 | A local model is named without its download size in the row that reports the chosen model | `utils/local-transcription.utils.ts`, `home/YourModelsCard.tsx` |
 | The three model jobs read one glyph vocabulary, shared by the card and the page behind it | `model-job-glyphs.tsx`, `home/YourModelsCard.tsx`, `pages/AiModelsSettingsPage.tsx` |
-| The harness binds four shortcuts, so the Shortcuts card renders rows instead of its loading state | `apps/preview/verify-harness/settings.tsx` |
+| The harness binds four shortcuts with keyboard event codes, so the Shortcuts card renders rows instead of its loading state and the badges take their modifier glyphs and side labels from the platform | `apps/preview/verify-harness/settings.tsx` |
 
 The heading alignment the issue asks for was already satisfied at this branch's
 base — `SettingsContent` no longer takes `my: "auto"`, and every page's `h1` measured
@@ -42,7 +42,7 @@ the product change.
 | `docs/assets/settings-overview-370/model-rows.light.png` | The models card's three rows alone at 3× device scale, base over branch, so the marks and the row heights can be compared directly. Light. |
 | `docs/assets/settings-overview-370/model-rows.dark.png` | The same rows in dark. |
 
-![Before and after, side by side at 1280 and wrapped at 800](assets/settings-overview-370/sheet-light.png)
+![Before and after, side by side at 1280 and wrapped at 800](../assets/settings-overview-370/sheet-light.png)
 
 The 1280 column shows the two changes a reader can only see with the cards beside
 each other: the models card's first row is one line instead of two, so all three
@@ -150,7 +150,7 @@ assistant — on both builds, in both schemes:
 | `docs/assets/settings-overview-370/provider-marks.light.png` | The Overview card with three provider marks, base over branch, light |
 | `docs/assets/settings-overview-370/provider-marks.dark.png` | The same, dark |
 
-![Provider marks on the Overview card, base over branch](assets/settings-overview-370/provider-marks.light.png)
+![Provider marks on the Overview card, base over branch](../assets/settings-overview-370/provider-marks.light.png)
 
 AssemblyAI's `A`, OpenRouter's ringed `a` and Groq's `g` are unchanged between the
 two builds in both schemes: same colour, same shape, same 22px box. A provider mark
