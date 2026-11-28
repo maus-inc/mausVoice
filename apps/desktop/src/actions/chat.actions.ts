@@ -494,6 +494,12 @@ export const deleteConversation = async (id: string): Promise<void> => {
   }
 };
 
+const waitForActiveDelete = (conversationId: string): Promise<void> => {
+  const pendingDelete = activeDeletesByConversationId.get(conversationId);
+  if (!pendingDelete) return Promise.resolve();
+  return pendingDelete.then(() => waitForActiveDelete(conversationId));
+};
+
 export const loadChatMessages = (conversationId: string): Promise<void> => {
   const existing = pendingMessageLoads.get(conversationId);
   if (existing) return existing;
@@ -504,11 +510,7 @@ export const loadChatMessages = (conversationId: string): Promise<void> => {
 
     // Wait for any overlapping delete to settle so a succeeded delete never
     // gets re-seeded while a failed delete still keeps hydrated messages.
-    let pendingDelete = activeDeletesByConversationId.get(conversationId);
-    while (pendingDelete) {
-      await pendingDelete;
-      pendingDelete = activeDeletesByConversationId.get(conversationId);
-    }
+    await waitForActiveDelete(conversationId);
 
     produceAppState((draft) => {
       if (

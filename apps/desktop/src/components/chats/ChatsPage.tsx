@@ -378,7 +378,9 @@ const useChatNavigation = ({
     }
   };
 
-  const handleDelete = (id: string) => deleteSelectedConversation(navDeps, id);
+  const handleDelete = (id: string) => {
+    void deleteSelectedConversation(navDeps, id);
+  };
 
   return {
     handleSelect,
