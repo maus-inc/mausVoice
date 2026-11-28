@@ -57,3 +57,44 @@ it("makes selection and its named options separate keyboard controls", async () 
     host.remove();
   }
 });
+
+it("keeps more options button visible and interactive when menu is open on an unselected row", async () => {
+  const onSelect = vi.fn();
+  const onDelete = vi.fn();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <IntlProvider locale="en" messages={en}>
+            <ConversationListItem
+              conversation={conversation}
+              selected={false}
+              onSelect={onSelect}
+              onDelete={onDelete}
+            />
+          </IntlProvider>
+        </MemoryRouter>,
+      ),
+    );
+    const options = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="More options for A thread"]',
+    )!;
+    await act(async () => options.click());
+    expect(options.getAttribute("aria-expanded")).toBe("true");
+
+    const deleteItem = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ).find((el) => el.textContent?.includes("Delete"));
+    expect(deleteItem).toBeDefined();
+
+    await act(async () => deleteItem?.click());
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    expect(options.getAttribute("aria-expanded")).toBe("false");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
