@@ -147,8 +147,11 @@ or 1280.
 | `node scripts/verify/shot-settings.mjs` | exit 0, 24 capture sets, **PROBLEMS: []** |
 | `node scripts/verify/click-settings.mjs` (light and dark) | **PASS** in both schemes |
 
-`shot-settings.mjs` reported heading-alignment problems before this change; it now
-reports none. Its own `CONSOLE_ERRORS` list is empty in every capture.
+`shot-settings.mjs` was also run against the base build on port 5194 with the same
+three viewports, and reports `PROBLEMS: []` there too: the heading alignment the issue
+asks for already held at this branch's base, which is why this change does not claim
+it as a fix. On the branch build the same run reports `PROBLEMS: []`, and its
+`CONSOLE_ERRORS` list is empty in every capture.
 
 ## Stageshow gate
 
