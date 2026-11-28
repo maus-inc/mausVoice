@@ -165,9 +165,8 @@ export const bubbleSx = (isMe: boolean, editing = false) => {
     color: filled ? "primary.contrastText" : "text.primary",
     fontSize: "0.9375rem",
     lineHeight: 1.55,
-    overflowWrap: "anywhere",
+    overflowWrap: editing ? "normal" : "anywhere",
     wordBreak: "normal",
-    "& button": { overflowWrap: "break-word", wordBreak: "normal" },
     ...markdownBlockSx(filled),
     ...markdownCodeAndTableSx(filled),
   };

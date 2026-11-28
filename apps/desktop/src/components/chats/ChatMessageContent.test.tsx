@@ -88,10 +88,7 @@ describe("ChatMessageContent bubble spacing, wrapping, and markdown containment"
     expect(editingUserSx.bgcolor).toBe("action.hover");
     expect(editingUserSx.color).toBe("text.primary");
     expect(editingUserSx.border).toBe(1);
-    expect(editingUserSx["& button"]).toEqual({
-      overflowWrap: "break-word",
-      wordBreak: "normal",
-    });
+    expect(editingUserSx.overflowWrap).toBe("normal");
   });
 
   it("applies computed wrap, overflow-wrap, and zero-margin paragraph styles inside rendered bubbles", async () => {
