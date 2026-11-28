@@ -42,6 +42,8 @@ the product change.
 | `docs/assets/settings-overview-370/model-rows.light.png` | The models card's three rows alone at 3× device scale, base over branch, so the marks and the row heights can be compared directly. Light. |
 | `docs/assets/settings-overview-370/model-rows.dark.png` | The same rows in dark. |
 
+![Before and after, side by side at 1280 and wrapped at 800](assets/settings-overview-370/sheet-light.png)
+
 The 1280 column shows the two changes a reader can only see with the cards beside
 each other: the models card's first row is one line instead of two, so all three
 rows are one height, and the assistant mark is a conversation instead of a robot.
@@ -147,6 +149,8 @@ assistant — on both builds, in both schemes:
 | --- | --- |
 | `docs/assets/settings-overview-370/provider-marks.light.png` | The Overview card with three provider marks, base over branch, light |
 | `docs/assets/settings-overview-370/provider-marks.dark.png` | The same, dark |
+
+![Provider marks on the Overview card, base over branch](assets/settings-overview-370/provider-marks.light.png)
 
 AssemblyAI's `A`, OpenRouter's ringed `a` and Groq's `g` are unchanged between the
 two builds in both schemes: same colour, same shape, same 22px box. A provider mark
