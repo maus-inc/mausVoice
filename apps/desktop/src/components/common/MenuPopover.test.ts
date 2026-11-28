@@ -6,7 +6,12 @@ import {
   ensureUiHarness,
   setMatchMedia,
 } from "../../../test/helpers/jsdom-ui-harness";
-import { MenuPopover, type MenuPopoverItem } from "./MenuPopover";
+import {
+  MenuPopover,
+  MenuPopoverBuilder,
+  type MenuPopoverBuilderArgs,
+  type MenuPopoverItem,
+} from "./MenuPopover";
 
 ensureUiHarness();
 
@@ -76,4 +81,42 @@ describe("MenuPopover item identity", () => {
       }
     },
   );
+});
+
+describe("MenuPopoverBuilder anchor and lifecycle", () => {
+  it("opens synchronously on click with event target and notifies onOpenChange", async () => {
+    const onOpenChange = vi.fn();
+    const items: MenuPopoverItem[] = [
+      { id: "1", kind: "listItem", title: "Item 1" },
+    ];
+    await act(async () => {
+      root.render(
+        createElement(MenuPopoverBuilder, {
+          items,
+          onOpenChange,
+          children: ({ ref, open, isOpen }: MenuPopoverBuilderArgs) =>
+            createElement(
+              "button",
+              {
+                ref,
+                "data-open": isOpen ? "true" : "false",
+                onClick: (e) => open(e),
+              },
+              "Open menu",
+            ),
+        }),
+      );
+    });
+
+    const trigger = container.querySelector<HTMLButtonElement>("button")!;
+    expect(trigger.getAttribute("data-open")).toBe("false");
+
+    await act(async () => {
+      trigger.click();
+    });
+
+    expect(trigger.getAttribute("data-open")).toBe("true");
+    expect(onOpenChange).toHaveBeenCalledWith(true);
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+  });
 });
