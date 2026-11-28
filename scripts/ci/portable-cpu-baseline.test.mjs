@@ -2,8 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
+// Windows runners check out with `core.autocrlf` on, so every line arrives with
+// a trailing carriage return. Normalising here keeps the line-based assertions
+// and the anchored regular expressions identical on all three runners.
 const read = (path) =>
-  readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+  readFileSync(new URL(`../../${path}`, import.meta.url), "utf8").replaceAll(
+    "\r\n",
+    "\n",
+  );
 
 // A setting that is commented out changes nothing, so the checks below have to
 // read the active lines only. Otherwise a `# set(GGML_AVX2 ON ...)` note, or a
