@@ -278,6 +278,17 @@ const ThinkingMessage = () => {
   );
 };
 
+// Bounded FNV-1a digest so multi-part React keys stay compact on long markdown
+// blocks without colliding on shared prefixes or embedding array indices.
+const shortTextDigest = (text: string): string => {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${text.length.toString(36)}-${(hash >>> 0).toString(36)}`;
+};
+
 const MessageBody = ({
   texts,
   editor,
@@ -308,7 +319,7 @@ const MessageBody = ({
           keyCounts.set(part.text, seen + 1);
           return (
             <Box
-              key={`${seen}-${part.text}`}
+              key={`${seen}-${shortTextDigest(part.text)}`}
               sx={{
                 minWidth: 0,
                 "& > *": { mt: 0, mb: 0 },
