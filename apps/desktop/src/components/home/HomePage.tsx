@@ -85,12 +85,6 @@ export default function HomePage() {
           <Box sx={{ mt: 4 }}>
             <Box
               sx={{
-                // Keep narrow windows full width so the first checklist row
-                // keeps room for its app icons; inset only when the frame
-                // reaches the wide map and the text sections inset.
-                "@container home-page (min-width: 560px)": {
-                  px: 3.5,
-                },
                 "&:empty": { display: "none" },
                 mb: 3.5,
               }}
