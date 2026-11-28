@@ -442,6 +442,36 @@ describe("SettingRow", () => {
     );
   });
 
+  it("lets a group that is one card in a row give up its spacing", () => {
+    // The Overview puts two groups side by side, and a group's own bottom
+    // margin falls outside that row and does nothing. Side by side the page's
+    // gap is what a person sees between the cards, so `flush` is how the card
+    // stops carrying space that only ever applied when it was one of a column.
+    render(
+      <ThemeProvider theme={theme}>
+        <SettingGroup title="Shortcuts" flush>
+          <SettingRow settingKey="hotkey_shortcuts" title="Hold to dictate" />
+        </SettingGroup>
+        <SettingGroup title="Your models">
+          <SettingRow settingKey="ai_transcription" title="Whisper Tiny" />
+        </SettingGroup>
+      </ThemeProvider>,
+    );
+
+    const sections = Array.from(container.querySelectorAll("section"));
+    expect(sections).toHaveLength(2);
+    expect(Number.parseFloat(getComputedStyle(sections[0]).marginBottom)).toBe(
+      0,
+    );
+    // A group in a column keeps the rhythm every other settings page has. jsdom
+    // hands back the theme spacing as a var expression, so this reads the value
+    // as a number the way the sibling expectation above reads the inset.
+    expect(getComputedStyle(sections[1]).marginBottom).not.toBe("0px");
+    expect(Number.parseFloat(getComputedStyle(sections[1]).marginBottom)).toBe(
+      Number.parseFloat(theme.spacing(4)),
+    );
+  });
+
   it("draws nothing for a group with no rows to show", () => {
     render(
       <ThemeProvider theme={theme}>

@@ -289,6 +289,18 @@ choice below names what it rules out.
 - Icons that carry a key rather than a setting are outside this rule: the
   hotkey chips in the shortcuts card and its dialog summarise keys, not
   settings, so they stay iconless.
+- The Overview's model rows name their job, not a provider, and they read one
+  record with the AI and models page that owns the same three settings:
+  `MODEL_JOB_GLYPHS` in `model-job-glyphs.tsx` holds `AudioLines` for
+  transcription, `WandSparkles` for post processing and `MessagesSquare` for
+  the assistant. A glyph chosen per surface is how the same job ends up drawn
+  two ways on two pages; a provider's own mark still leads a row when one is
+  selected, by the identity exception above.
+- A group is a card of rows, and its spacing belongs to the page rather than to
+  the card. Two groups side by side state the gap once, on the row that holds
+  them (`flush` on `SettingGroup`), so the space between them is the same
+  number whether they sit beside each other or stack — 32px, the rhythm every
+  other settings page uses between its cards.
 
 ## Dates
 

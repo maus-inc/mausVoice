@@ -25,6 +25,9 @@ const settingsCardBorderWidth = 1;
 /** The horizontal inset a row takes inside its card, in theme spacing units. */
 const settingsRowInset = 2;
 
+/** The gap between a row's leading mark and the words beside it, in spacing units. */
+const settingsRowLabelGap = 2;
+
 /** The distance from the card's outside edge to the row's content edge. */
 export const settingsCardContentInset = (theme: Theme): string =>
   `calc(${theme.spacing(settingsRowInset)} + ${settingsCardBorderWidth}px)`;
@@ -143,6 +146,35 @@ export const contentControlColumnSx: SystemStyleObject<Theme> = {
 export const settingGlyphProps = { size: 22, strokeWidth: 1.9 } as const;
 
 /**
+ * The width a row reserves before its title, mark or no mark.
+ *
+ * Every row draws its mark through `SettingRowLabel`, whose lane has this as a
+ * floor, so a page row and an overview row whose marks are the same size must
+ * land their titles on the same column. They did not while the floor was the
+ * glyph size in one component and this slot in the other: the summary rows
+ * started their words 2px left of every page below them, which reads as a
+ * wobble rather than as a decision.
+ */
+export const settingsRowLeadingSlotFloor = Math.max(
+  settingGlyphProps.size,
+  settingsRowLeadingSlotWidth,
+);
+
+/**
+ * The distance from a card's outside edge to the start of a row's title.
+ *
+ * A group heading names the rows under it, so it starts on the column their
+ * words start on rather than on the card's own edge: the card's inset, the
+ * leading slot, then the gap between the slot and the text column. The Overview
+ * needs the same measure in the other direction, to say how wide its first
+ * column is before the second card can begin beside it.
+ */
+export const settingsRowTitleInset = (theme: Theme): string =>
+  `calc(${settingsCardContentInset(theme)} + ${settingsRowLeadingSlotFloor}px + ${theme.spacing(
+    settingsRowLabelGap,
+  )})`;
+
+/**
  * The one glyph that is not a row's leading mark: the magnifier inside the
  * settings search field.
  *
@@ -188,13 +220,13 @@ const leadingGlyphSx: SystemStyleObject<Theme> = {
   display: "flex",
   alignItems: "center",
   flexShrink: 0,
-  // A floor, not a width. Every glyph is 22px, so the lane measures 22px and
-  // the titles share one edge; the one mark wider than that, the identity
-  // row's avatar, widens its own lane instead of being centred through both
-  // of its neighbours. Centred in a fixed 22px box a 48px picture reached 13px
-  // into the 16px gap, left 3px of air against its title, and pushed its own
-  // left edge 13px outside the lane every other mark starts on.
-  minWidth: settingGlyphProps.size,
+  // A floor, not a width. Every glyph is 22px, so the lane measures the
+  // reserved slot and the titles share one edge; the one mark wider than that,
+  // the identity row's avatar, widens its own lane instead of being centred
+  // through both of its neighbours. Centred in a fixed 22px box a 48px picture
+  // reached 13px into the 16px gap, left 3px of air against its title, and
+  // pushed its own left edge 13px outside the lane every other mark starts on.
+  minWidth: settingsRowLeadingSlotFloor,
   height: settingGlyphProps.size,
   color: "text.secondary",
   // A flex item shrinks by default, so without this the wider avatar would be
@@ -209,7 +241,7 @@ const dangerGlyphSx: SystemStyleObject<Theme> = { color: "error.main" };
 const settingRowLabelSx: SystemStyleObject<Theme> = {
   display: "flex",
   alignItems: "center",
-  gap: 2,
+  gap: settingsRowLabelGap,
   flexGrow: 1,
   minWidth: 0,
   // The identity row's avatar is wider than the glyph lane and is meant to
@@ -245,6 +277,11 @@ export const SettingRowLabel = ({
     className="setting-row-label"
     sx={settingRowLabelSx}
   >
+    {/* A row with no mark keeps the card's own inset rather than reserving an
+        empty lane for one: the lane is where a glyph sits, and 40px of gutter
+        with nothing in it reads as a mistake rather than as a column. The
+        summary rows on the Overview are the case this serves — they lead with
+        the key itself, not with a picture of what the key does. */}
     {icon && (
       <Box
         component="span"

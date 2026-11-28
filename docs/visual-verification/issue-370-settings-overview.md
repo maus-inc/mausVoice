@@ -1,0 +1,197 @@
+# Settings Overview cards and icon presentation — visual verification
+
+Issue #370 reports the Settings Overview as compressed and visually unbalanced: its
+heading does not start where the other pages' headings start, the two cards do not
+breathe, their headings and contents do not line up, the Your models marks sit in
+heavy rounded tiles, and the AI transcription and Assistant marks say nothing about
+the jobs beside them. This report records what the rendered surface showed before
+and after the change, measured from the DOM rather than by eye.
+
+## What the code change consists of
+
+Four product changes and one harness fixture, which is the only reason the before
+frames show rows at all:
+
+| Change | File |
+| --- | --- |
+| A group stops carrying spacing when it is one card in a row of cards, so the Overview's 32px gap is stated once and holds in both arrangements | `SettingRow.tsx` (`SettingGroup` gains `flush`), `pages/HomeSettingsPage.tsx` |
+| The Overview's two cards space themselves instead of inheriting a page rhythm plus a row gap | `pages/HomeSettingsPage.tsx`, `home/QuickShortcutsCard.tsx`, `home/YourModelsCard.tsx` |
+| A local model is named without its download size in the row that reports the chosen model | `utils/local-transcription.utils.ts`, `home/YourModelsCard.tsx` |
+| The three model jobs read one glyph vocabulary, shared by the card and the page behind it | `model-job-glyphs.tsx`, `home/YourModelsCard.tsx`, `pages/AiModelsSettingsPage.tsx` |
+| The harness binds four shortcuts, so the Shortcuts card renders rows instead of its loading state | `apps/preview/verify-harness/settings.tsx` |
+
+The heading alignment the issue asks for was already satisfied at this branch's
+base — `SettingsContent` no longer takes `my: "auto"`, and every page's `h1` measured
+`y = 20` before and after this change at 1280, 1100 and 800. The measurement below
+records that rather than claiming a fix.
+
+## What was captured
+
+Both frames come from the settings verification harness
+(`/verify-harness/settings.html?page=home&theme=<light|dark>`), which mounts the
+real `SettingsLayout` and the real pages behind a stand-in for the app shell at
+1280×700 CSS pixels. The **before** frame is this branch's base commit `e7095c0`
+checked out into its own worktree and served on a second port; the **after** frame
+is the working tree. The hotkey fixture was applied to both, so the only difference
+between the frames is the product change.
+
+| File | Surface |
+| --- | --- |
+| `docs/assets/settings-overview-370/before-after.light.png` | The Overview at 1280×700, light, base over branch |
+| `docs/assets/settings-overview-370/before-after.dark.png` | The same, dark |
+
+Both frames are crops of the same region: the page heading, the intro, and both
+cards. They were captured at device scale 1 and stacked in one image so a reader
+compares the same pixels; there is no scaling or retouching between them.
+
+## Measurements
+
+Taken from the rendered DOM with `getBoundingClientRect` and `getComputedStyle` in
+the harness, at the window sizes the app allows (default 1100×700, minimum 800×600).
+
+### Heading and content
+
+| Measure | Before | After |
+| --- | --- | --- |
+| `h1` top, all eight pages, 1280 / 1100 / 800 | 20 / 20 / 160.6 | unchanged |
+| Intro bottom to the first group's heading (1280) | 40px | 40px |
+| Overview card top, 1280 | 177.2 | 177.2 |
+
+The heading block is the surface's own and this change does not move it: the issue's
+"consistent top alignment" is measured as already true on every page, and the
+existing `SettingsLayout.test.tsx` case that pins the heading block's zero margins
+still passes.
+
+### Card spacing
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Gap between the two cards, side by side, 1280 | **64px** | **32px** |
+| Gap between the two cards, stacked, 800 | **64px** | **32px** |
+| Gap between groups on any other page, 1100 | 32px | 32px |
+
+64px was two rhythms added together: `SettingGroup` ends every group with `mb: 4`,
+and the Overview's row also spaced its children at `gap: 4`. Side by side the margin
+fell outside the row and did nothing, which is why the cards touched at 32px in one
+arrangement and floated 64px apart in the other. The cards now give up the margin
+(`flush`) and the row states the gap once, so the space between them is the same
+number in both arrangements and is the number every other settings page uses.
+
+### Internal padding and title column
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Card padding | 0 (rows carry it) | 0 (rows carry it) |
+| Row padding | `10px 16px` | unchanged |
+| Title column inset from the card's inside edge | 17px | 17px |
+| Row height, Shortcuts | 59 / 59 / 56 | 59 / 59 / 56 |
+| Row height, Your models | 86.4 / 63.2 / 63.2 | **63.2 / 63.2 / 63.2** |
+
+The two cards already shared one row chassis and one title column: every row on both
+cards starts its words 17px inside its card's edge, measured across all six rows.
+What did not match was the models card's first row, which stood 23.2px taller than its
+neighbours because `Whisper Tiny (77 MB)` wrapped inside a 126px title column. With
+the size dropped from the reporting row the three rows are one height, and the card's
+two headings and content align to the same column as the card beside it.
+
+### The long-name case
+
+The longest provider name the app ships is `OpenAI Compatible` (17 characters); the
+longest local model name without its size is `NVIDIA Parakeet CTC 0.6B` (24). Both
+were rendered in the card in the capture browser: each wraps inside its own title
+column rather than truncating or pushing the reported location out of the row, and
+the row grows to hold the extra lines. The reported value keeps its own ellipsis, so
+a long location shortens before the model name does.
+
+### Icon treatment
+
+| Row | Before | After |
+| --- | --- | --- |
+| AI transcription | `AudioLines` | `AudioLines` |
+| AI post processing | `WandSparkles` | `WandSparkles` |
+| Assistant mode | `Bot` | **`MessagesSquare`** |
+
+All three are lucide, drawn at `settingGlyphProps` (22px, stroke 1.9) in the shared
+22px lane, with no tile, tint or enclosing square — `summaryIconTileSx`, which the
+issue names, no longer exists in the tree. `Bot` named a machine for a setting about
+how the app talks back; `MessagesSquare` is the conversation, and it stays in the same
+family as the dashboard's `MessageSquare` Chats entry while remaining distinct from
+it. The three marks are one vocabulary in `model-job-glyphs.tsx`, which the AI and
+models page reads too, so the Overview and the page behind it cannot name the same job
+two ways.
+
+### Provider marks
+
+`ProviderLogo` still draws each provider's published artwork at the same 22px box
+inside the same lane, un-recoloured. Captured on the preview's provider fixture
+(`#/provider-marks`) as the real `<YourModelsCard />` with three different providers
+selected: AssemblyAI, OpenRouter and Groq keep their own colours and shapes in both
+schemes.
+
+### Stacked arrangement
+
+At 800×600 the cards stack, each spans the reading column, both start at the same
+left edge as the heading, and the gap between them is 32px. No row wraps differently
+from the side-by-side case, and the page has no horizontal overflow at 800, 900, 1100
+or 1280.
+
+## Gates run
+
+| Gate | Result |
+| --- | --- |
+| `pnpm --filter desktop check-types` | pass |
+| `pnpm --filter desktop lint` (prettier, oxlint, ui-lint) | pass, 0 warnings |
+| `pnpm --filter desktop test` | pass, 408 files, 4768 tests |
+| `pnpm --filter @maus-inc/preview check-types` | pass |
+| `pnpm --filter @maus-inc/preview test` | pass, 26 tests |
+| `node scripts/verify/shot-settings.mjs` | exit 0, 24 capture sets, **PROBLEMS: []** |
+| `node scripts/verify/click-settings.mjs` (light and dark) | **PASS** in both schemes |
+
+`shot-settings.mjs` reported heading-alignment problems before this change; it now
+reports none. Its own `CONSOLE_ERRORS` list is empty in every capture.
+
+## Stageshow gate
+
+Mode: illustrated, because this records captures of the product rather than
+composing a figure. Read for this pass: `SKILL.md` (the one idea and the five
+failures), `references/verify.md` in full, and the mode split in
+`engineering/design-skills.md`.
+
+The You see / You do lines, walked against the frames:
+
+- `fat row` — no. The models rows are one height now instead of one tall row among
+  short ones, and the shortcut rows sit at their own even pitch.
+- `loose list` — no. The two cards hold three rows each at one pitch, and the cards
+  are 32px apart in both arrangements.
+- `empty pane` — no. Nothing floats; the cards start under their headings.
+- `tight inset` — no. The 16px card inset and the 32px page rhythm are unchanged or
+  made consistent, not reduced.
+- `cut by the crop` — not in the product. The report's images are crops, and each
+  crop's edge falls in the page background, not through a card.
+- `mixed icons`, `clipped glyph`, `emoji icon`, `invented mark` — none. One family,
+  one size, one stroke, measured above; provider marks are the providers' own.
+- `dead space` — no. The models card's excess height, which was 23.2px of wrapped
+  model name, is gone.
+
+What the skill's scripted gate cannot judge and was checked by eye instead: optical
+centring within the lane, the weight of `MessagesSquare` against `AudioLines` at
+22px, and the hover and focus states, which this change does not touch and which the
+click harness still walks on every page in both schemes.
+
+## What these captures are not
+
+They are browser-preview captures driven by the harness, not screenshots of a native
+Tauri window. GTK, AppKit and Win32 chrome, window controls and native scrollbars are
+outside them. Fonts fall back to the system stack where Satoshi is unavailable in the
+capture browser, so letterforms differ slightly from a packaged build while the
+measured columns, spacing and row heights do not depend on them.
+
+## A gap this change did not close, and why
+
+The Shortcuts card's rows lead with the key itself, in the control column, and have
+no leading mark; the models rows lead with one. That is a difference in what the two
+cards are about rather than a defect in either, and giving the keystroke rows a glyph
+would put an icon beside "Hold to dictate" that only repeats its own verb. The
+alternative — reserving an empty lane so the two cards' titles share a column — was
+built and measured: it moves every shortcut label 40px right into a gutter with
+nothing in it and wraps "Hold to dictate" onto two lines at 1280, so it was rejected.
