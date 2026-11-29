@@ -10973,6 +10973,7 @@ mod tests {
             transcript: "pending words".to_string(),
             timestamp: 0,
             audio: None,
+            recording_duration_ms: None,
             model_size: None,
             inference_device: None,
             raw_transcript: None,
@@ -12274,14 +12275,15 @@ mod tests {
             "CREATE TABLE transcriptions (
                 id TEXT PRIMARY KEY,
                 audio_path TEXT,
-                audio_duration_ms INTEGER
+                audio_duration_ms INTEGER,
+                recording_duration_ms INTEGER
             )",
         )
         .execute(&pool)
         .await
         .expect("fixture table must be creatable");
         for (id, marker) in [("gone", "/audio/gone.m4a"), ("kept", "/audio/kept.m4a")] {
-            sqlx::query("INSERT INTO transcriptions VALUES (?1, ?2, 4200)")
+            sqlx::query("INSERT INTO transcriptions VALUES (?1, ?2, 4200, 4200)")
                 .bind(id)
                 .bind(marker)
                 .execute(&pool)
@@ -12294,6 +12296,13 @@ mod tests {
         clear_audio_metadata_for_deleted_files(&pool, &["gone".to_string()])
             .await
             .expect("clearing cleared ids must succeed");
+
+        let durations: Vec<i64> =
+            sqlx::query_scalar("SELECT recording_duration_ms FROM transcriptions ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .expect("durable durations");
+        assert_eq!(durations, vec![4200, 4200]);
 
         let markers: Vec<(String, Option<i64>)> =
             sqlx::query_as("SELECT id, audio_duration_ms FROM transcriptions ORDER BY id")

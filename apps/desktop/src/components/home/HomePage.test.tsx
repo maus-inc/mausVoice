@@ -209,7 +209,11 @@ describe("HomePage analytics", () => {
       );
     });
 
-    expect(container.querySelector('[data-home-grid-area="speed"]')).toBeNull();
+    const speed = container.querySelector('[data-home-grid-area="speed"]');
+    expect(speed?.textContent).toContain("-- WPM");
+    expect(speed?.textContent).toContain("Dictation speed unavailable");
+    expect(speed?.textContent).not.toContain("faster than typing");
+    expect(container.textContent).toContain("84,120");
 
     const generatedStyles = Array.from(
       document.querySelectorAll("style[data-emotion]"),
@@ -219,13 +223,49 @@ describe("HomePage analytics", () => {
       .replace(/\s+/g, "");
 
     expect(generatedStyles).toContain(
-      'grid-template-areas:"streaktotal""month.""activityactivity"',
+      'grid-template-areas:"streaktotal""monthspeed""activityactivity"',
     );
     expect(generatedStyles).toContain(
-      'grid-template-areas:"streakactivitytotal""monthactivitytotal"',
+      'grid-template-areas:"streakactivitytotal""monthactivityspeed"',
     );
   });
 
+  it("shows WPM without audio and keeps the same grid when eligibility changes", () => {
+    const state = structuredClone(getAppState());
+    const row = state.transcriptionById["recent-one"]!;
+    row.audio = undefined;
+    row.recordingDurationMs = 10_000;
+    setAppState(state, true);
+    act(() => {
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <MemoryRouter>
+            <HomePage />
+          </MemoryRouter>
+        </IntlProvider>,
+      );
+    });
+    const grid = container.querySelector('[data-testid="home-analytics-grid"]');
+    const gridClass = grid?.className;
+    expect(
+      container.querySelector('[data-home-grid-area="speed"]')?.textContent,
+    ).toContain("14 WPM");
+    expect(
+      container
+        .querySelector('[data-home-grid-area="speed"] [aria-label]')
+        ?.getAttribute("aria-label"),
+    ).toContain("last 1 dictation");
+    const unavailable = structuredClone(getAppState());
+    unavailable.transcriptionById["recent-one"]!.recordingDurationMs = null;
+    act(() => {
+      setAppState(unavailable, true);
+    });
+    expect(grid?.className).toBe(gridClass);
+    expect(container.querySelectorAll("[data-home-grid-area]").length).toBe(5);
+    expect(
+      container.querySelector('[data-home-grid-area="speed"]')?.textContent,
+    ).toContain("-- WPM");
+  });
   it("does not show a previous month's cached total as current usage", () => {
     const previousMonth = new Date();
     previousMonth.setDate(1);

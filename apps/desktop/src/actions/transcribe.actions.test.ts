@@ -287,6 +287,52 @@ describe("storeTranscription audio retention", () => {
     setAppState(structuredClone(INITIAL_APP_STATE), true);
   });
 
+  it.each([16000, 44100, 48000])(
+    "persists captured duration when WAV writing fails at %s Hz",
+    async (sampleRate) => {
+      setPrefs({ preserveAudioOnFailure: false });
+      invokeMock.mockRejectedValue(new Error("disk full"));
+      const result = await storeTranscription(
+        buildInput({
+          audio: { samples: new Float32Array(sampleRate * 10), sampleRate },
+        }),
+      );
+      expect(result.transcription).toMatchObject({
+        recordingDurationMs: 10_000,
+        transcript: "hello world",
+      });
+      expect(result.transcription?.audio).toBeUndefined();
+      expect(createTranscriptionMock).toHaveBeenCalledWith(
+        expect.objectContaining({ recordingDurationMs: 10_000 }),
+        expect.anything(),
+      );
+      expect(result.wordCount).toBe(2);
+    },
+  );
+
+  it("captures duration before awaiting the snapshot write", async () => {
+    setPrefs({});
+    invokeMock.mockResolvedValue({ filePath: "saved.wav", durationMs: 99 });
+    const result = await storeTranscription(
+      buildInput({
+        audio: {
+          samples: Array.from({ length: 44100 }, () => 0.1),
+          sampleRate: 44100,
+        },
+      }),
+    );
+    expect(result.transcription?.recordingDurationMs).toBe(1000);
+    expect(result.transcription?.audio?.durationMs).toBe(99);
+  });
+
+  it("does not fabricate duration for text with empty audio", async () => {
+    setPrefs({});
+    const result = await storeTranscription(
+      buildInput({ audio: { samples: [], sampleRate: 16000 } }),
+    );
+    expect(result.transcription?.recordingDurationMs).toBeNull();
+  });
+
   it("does not hold the stop path open on profile refresh or the audio sweep", async () => {
     // The pill is told to go idle as soon as the transcript is inserted, so it
     // accepts clicks while the stop path is still unwinding. A click in that
