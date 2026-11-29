@@ -247,7 +247,9 @@ export const loadConversations = (): Promise<void> => {
       if (!isClearGenerationCurrent(clearGeneration)) return;
       getLogger().error("Failed to load conversations", error);
       produceAppState((draft) => {
-        draft.chat.status = "error";
+        if (draft.chat.status !== "success") {
+          draft.chat.status = "error";
+        }
       });
     }
   })().finally(() => {

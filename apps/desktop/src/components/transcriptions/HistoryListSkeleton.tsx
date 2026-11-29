@@ -33,8 +33,8 @@ export const HistoryListSkeleton = ({ rows = 3 }: HistoryListSkeletonProps) => {
       })}
       data-testid="history-list-skeleton"
     >
-      {visibleRows.map(([firstLine, secondLine], index) => (
-        <Box key={index}>
+      {visibleRows.map(([firstLine, secondLine]) => (
+        <Box key={`${firstLine}-${secondLine}`}>
           <Box sx={{ mt: 1.5, py: 0.5 }}>
             <Box sx={{ ...skeletonBarSx, width: 96, height: 12 }} />
             <Stack spacing={0.75} sx={{ my: 1.25 }}>

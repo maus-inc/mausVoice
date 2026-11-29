@@ -32,9 +32,9 @@ const DictionaryListSkeleton = ({ label }: { label: string }) => (
     aria-label={label}
     data-testid="dictionary-list-skeleton"
   >
-    {DICTIONARY_SKELETON_WIDTHS.map(([sourceWidth, destWidth], index) => (
+    {DICTIONARY_SKELETON_WIDTHS.map(([sourceWidth, destWidth]) => (
       <Stack
-        key={index}
+        key={`${sourceWidth}-${destWidth}`}
         direction="row"
         spacing={2}
         sx={{ alignItems: "center", py: 1.5 }}

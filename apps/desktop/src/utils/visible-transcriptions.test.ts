@@ -375,5 +375,14 @@ describe("visible transcription loads", () => {
     retry.resolve([row("recovered")]);
     await retryPromise;
     expect(mocks.state.transcriptions.status).toBe("success");
+
+    // A later background refresh that rejects must preserve the settled
+    // "success" status so route exit cleanup retains the cached rows.
+    mocks.list.mockRejectedValueOnce(new Error("transient busy"));
+    await expect(refreshVisibleTranscriptions(() => true)).rejects.toThrow(
+      "transient busy",
+    );
+    expect(mocks.state.transcriptions.status).toBe("success");
+    expect(mocks.state.transcriptions.transcriptionIds).toEqual(["recovered"]);
   });
 });

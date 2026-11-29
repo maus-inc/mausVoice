@@ -33,9 +33,9 @@ const ManualStylingListSkeleton = ({ label }: { label: string }) => (
     aria-label={label}
     data-testid="manual-styling-list-skeleton"
   >
-    {STYLE_SKELETON_ROWS.map(([titleWidth, promptWidth], index) => (
+    {STYLE_SKELETON_ROWS.map(([titleWidth, promptWidth]) => (
       <Stack
-        key={index}
+        key={`${titleWidth}-${promptWidth}`}
         direction="row"
         spacing={1.5}
         sx={{ alignItems: "center", py: 1.5 }}

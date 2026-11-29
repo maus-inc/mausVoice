@@ -24,9 +24,9 @@ const AppStylingListSkeleton = ({ label }: { label: string }) => (
     aria-label={label}
     data-testid="app-styling-list-skeleton"
   >
-    {APP_TARGET_SKELETON_WIDTHS.map((nameWidth, index) => (
+    {APP_TARGET_SKELETON_WIDTHS.map((nameWidth) => (
       <Stack
-        key={index}
+        key={nameWidth}
         direction="row"
         spacing={1.5}
         sx={{ alignItems: "center", justifyContent: "space-between", py: 1.25 }}

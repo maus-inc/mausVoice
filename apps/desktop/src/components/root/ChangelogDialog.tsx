@@ -119,8 +119,8 @@ const ReleaseRow = ({
 };
 
 const CHANGELOG_SKELETON_RELEASES = [
-  { versionWidth: 68, lines: ["88%", "74%", "56%"] },
-  { versionWidth: 80, lines: ["82%", "64%"] },
+  { id: "release-latest", versionWidth: 68, lines: ["88%", "74%", "56%"] },
+  { id: "release-previous", versionWidth: 80, lines: ["82%", "64%"] },
 ] as const;
 
 const ChangelogDialogSkeleton = () => {
@@ -137,8 +137,8 @@ const ChangelogDialogSkeleton = () => {
       divider={<Divider flexItem />}
       sx={{ pt: 1 }}
     >
-      {CHANGELOG_SKELETON_RELEASES.map((release, index) => (
-        <Box key={index}>
+      {CHANGELOG_SKELETON_RELEASES.map((release) => (
+        <Box key={release.id}>
           <Stack
             direction="row"
             spacing={1}
@@ -158,9 +158,9 @@ const ChangelogDialogSkeleton = () => {
             <Box sx={{ ...skeletonBarSx, width: 76, height: 12, ml: "auto" }} />
           </Stack>
           <Stack spacing={0.75}>
-            {release.lines.map((lineWidth, lineIndex) => (
+            {release.lines.map((lineWidth) => (
               <Box
-                key={lineIndex}
+                key={lineWidth}
                 sx={{ ...skeletonBarSx, width: lineWidth, height: 13 }}
               />
             ))}

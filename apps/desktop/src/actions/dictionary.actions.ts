@@ -55,7 +55,9 @@ export const loadDictionary = async (): Promise<void> => {
   } catch (error) {
     if (isClearStillSame()) {
       produceAppState((draft) => {
-        draft.dictionary.status = "error";
+        if (draft.dictionary.status !== "success") {
+          draft.dictionary.status = "error";
+        }
       });
     }
     throw error;

@@ -69,7 +69,9 @@ export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
       }
       getLogger().warning(`Failed to load daily activity: ${error}`);
       produceAppState((draft) => {
-        draft.home.dailyActivityStatus = "error";
+        if (draft.home.dailyActivityStatus !== "success") {
+          draft.home.dailyActivityStatus = "error";
+        }
       });
     }
   }, [startDate, endDate]);

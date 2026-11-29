@@ -39,12 +39,14 @@ vi.mock("react-virtuoso", () => ({
     data,
     itemContent,
   }: {
-    data: unknown[];
+    data: Array<{ type: string; label?: string; model?: { id: string } }>;
     itemContent: (index: number, item: unknown) => ReactElement;
   }) => (
     <div data-testid="virtuoso-mock">
       {data.map((item, index) => (
-        <div key={index}>{itemContent(index, item)}</div>
+        <div key={item.model?.id ?? `${item.type}-${item.label ?? ""}`}>
+          {itemContent(index, item)}
+        </div>
       ))}
     </div>
   ),

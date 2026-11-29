@@ -89,6 +89,9 @@ export const settingsCardSx = (theme: Theme): SystemStyleObject<Theme> => ({
 export const interactiveSx: SystemStyleObject<Theme> = {
   cursor: "pointer",
   transition: cssTransition("background-color"),
+  "& .setting-row-action": {
+    transition: cssTransition("background-color"),
+  },
   "&:hover": { backgroundColor: "action.hover" },
   "&:hover .setting-row-action": { backgroundColor: "action.selected" },
   "&:active": { backgroundColor: "action.selected" },

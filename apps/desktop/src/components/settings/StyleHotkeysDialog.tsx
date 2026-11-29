@@ -77,9 +77,9 @@ const StyleHotkeysDialogSkeleton = () => {
       data-testid="style-hotkeys-dialog-skeleton"
       spacing={1.25}
     >
-      {STYLE_HOTKEY_SKELETON_WIDTHS.map((nameWidth, index) => (
+      {STYLE_HOTKEY_SKELETON_WIDTHS.map((nameWidth) => (
         <Stack
-          key={index}
+          key={nameWidth}
           direction="row"
           spacing={1.5}
           sx={{ alignItems: "center" }}
@@ -131,11 +131,34 @@ const useStyleHotkeysLoadState = (open: boolean, rowCount: number) => {
   };
 
   return {
-    hotkeysLoaded: hotkeysStatus === "success",
     hasLoadError,
     isInitialLoading,
     retryLoad,
   };
+};
+
+const buildDraftRows = (
+  tones: Array<{ id: string; name: string }>,
+  currentRows: StyleHotkeyRow[],
+  editedToneIds: ReadonlySet<string>,
+): StyleHotkeyRow[] => {
+  const state = useAppStore.getState();
+  const currentByToneId = new Map(
+    currentRows.map((row) => [row.toneId, row] as const),
+  );
+  return tones.map((tone) => {
+    const existing = currentByToneId.get(tone.id);
+    if (existing && editedToneIds.has(tone.id)) {
+      return { ...existing, toneName: tone.name };
+    }
+    const actionName = getSwitchToStyleActionName(tone.id);
+    return {
+      toneId: tone.id,
+      toneName: tone.name,
+      actionName,
+      keys: getHotkeyCombosForAction(state, actionName)[0] ?? [],
+    };
+  });
 };
 
 const useStyleHotkeyDraft = (open: boolean) => {
@@ -154,35 +177,38 @@ const useStyleHotkeyDraft = (open: boolean) => {
   const [snapshot, setSnapshot] = useState<Hotkey[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const saveInFlight = useRef(false);
-  const { hotkeysLoaded, hasLoadError, isInitialLoading, retryLoad } =
+  const editedToneIds = useRef(new Set<string>());
+  const { hasLoadError, isInitialLoading, retryLoad } =
     useStyleHotkeysLoadState(open, tones.length);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      editedToneIds.current.clear();
+      return;
+    }
     setSnapshot(snapshotStyleHotkeys());
-    setRows(
-      tones.map((tone) => {
-        const actionName = getSwitchToStyleActionName(tone.id);
-        return {
-          toneId: tone.id,
-          toneName: tone.name,
-          actionName,
-          keys:
-            getHotkeyCombosForAction(useAppStore.getState(), actionName)[0] ??
-            [],
-        };
-      }),
-    );
+    setRows((current) => buildDraftRows(tones, current, editedToneIds.current));
     // Snapshot persisted shortcuts when the dialog opens or the tone list
     // changes. Do not depend on `hotkeyById`: unrelated store writes would
     // wipe in-progress edits.
-  }, [open, tones, hotkeysLoaded]);
+  }, [open, tones]);
+
+  const updateRow = (toneId: string, keys: string[]) => {
+    editedToneIds.current.add(toneId);
+    setRows((current) =>
+      current.map((candidate) =>
+        candidate.toneId === toneId ? { ...candidate, keys } : candidate,
+      ),
+    );
+  };
 
   const hasConflict = useMemo(() => hasKeyConflict(rows), [rows]);
 
   return {
     rows,
     setRows,
+    updateRow,
+    editedToneIds,
     snapshot,
     setSnapshot,
     isSaving,
@@ -244,6 +270,8 @@ export const StyleHotkeysDialog = () => {
   const {
     rows,
     setRows,
+    updateRow,
+    editedToneIds,
     snapshot,
     setSnapshot,
     isSaving,
@@ -314,6 +342,7 @@ export const StyleHotkeysDialog = () => {
         // re-snapshot, so the user edits the shortcuts that actually exist
         // instead of silently overwriting them on the next save.
         await loadHotkeys();
+        editedToneIds.current.clear();
         setSnapshot(snapshotStyleHotkeys());
         setRows((current) =>
           current.map((row) => ({
@@ -418,15 +447,7 @@ export const StyleHotkeysDialog = () => {
                 key={row.toneId}
                 row={row}
                 isSaving={isSaving}
-                onUpdateRow={(toneId, keys) =>
-                  setRows((current) =>
-                    current.map((candidate) =>
-                      candidate.toneId === toneId
-                        ? { ...candidate, keys }
-                        : candidate,
-                    ),
-                  )
-                }
+                onUpdateRow={updateRow}
               />
             ))}
         </Stack>

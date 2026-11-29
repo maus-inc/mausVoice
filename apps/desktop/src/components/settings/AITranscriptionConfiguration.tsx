@@ -60,6 +60,7 @@ import { SegmentedControl } from "../common/SegmentedControl";
 import { ApiKeyList } from "./ApiKeyList";
 
 const buttonTransition = [
+  cssTransition("color"),
   cssTransition("background-color"),
   cssTransition("border-color"),
   cssTransition("transform", duration.instant),

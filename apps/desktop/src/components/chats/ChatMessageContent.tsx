@@ -1,6 +1,14 @@
 import type { ChatMessage, ChatPart, ToolPermission } from "@maus-inc/types";
-import { Box, Button, Stack, TextField, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Stack,
+  TextField,
+  Typography,
+  useMediaQuery,
+} from "@mui/material";
 import { keyframes, useTheme } from "@mui/material/styles";
+import { useReducedMotion } from "framer-motion";
 import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import Markdown, { type Components } from "react-markdown";
@@ -259,6 +267,9 @@ export const MessageEditForm = ({
 
 const ThinkingMessage = () => {
   const theme = useTheme();
+  const mediaReducedMotion = useMediaQuery(reducedMotionQuery);
+  const appReducedMotion = useReducedMotion();
+  const prefersReducedMotion = mediaReducedMotion || Boolean(appReducedMotion);
   return (
     <Typography
       role="status"
@@ -266,12 +277,16 @@ const ThinkingMessage = () => {
       sx={{
         width: "fit-content",
         fontWeight: 500,
-        color: "transparent",
-        backgroundImage: `linear-gradient(90deg, rgb(${theme.vars?.palette.text.primaryChannel} / 0.35) 0%, rgb(${theme.vars?.palette.text.primaryChannel} / 0.9) 50%, rgb(${theme.vars?.palette.text.primaryChannel} / 0.35) 100%)`,
+        color: prefersReducedMotion ? "text.secondary" : "transparent",
+        backgroundImage: prefersReducedMotion
+          ? "none"
+          : `linear-gradient(90deg, rgb(${theme.vars?.palette.text.primaryChannel} / 0.35) 0%, rgb(${theme.vars?.palette.text.primaryChannel} / 0.9) 50%, rgb(${theme.vars?.palette.text.primaryChannel} / 0.35) 100%)`,
         backgroundSize: "200% 100%",
         WebkitBackgroundClip: "text",
         backgroundClip: "text",
-        animation: `${thinkingShimmer} ${skeletonPulse.duration}s linear infinite`,
+        animation: prefersReducedMotion
+          ? "none"
+          : `${thinkingShimmer} ${skeletonPulse.duration}s linear infinite`,
         [`@media ${reducedMotionQuery}`]: {
           animation: "none",
           backgroundImage: "none",

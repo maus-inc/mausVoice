@@ -59,9 +59,9 @@ const ConversationListSkeleton = ({ label }: { label: string }) => (
     spacing={0.5}
     sx={{ px: 0.5, py: 0.5 }}
   >
-    {SKELETON_TITLE_WIDTHS.map((titleWidth, index) => (
+    {SKELETON_TITLE_WIDTHS.map((titleWidth) => (
       <Stack
-        key={index}
+        key={titleWidth}
         spacing={0.75}
         sx={{ px: 1.25, py: 1, borderRadius: 1.5 }}
       >

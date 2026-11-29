@@ -20,9 +20,24 @@ type ConversationLayoutProps = {
 };
 
 const MESSAGE_SKELETON_ROWS = [
-  { align: "flex-end", width: "42%", secondLineWidth: null },
-  { align: "flex-start", width: "68%", secondLineWidth: "48%" },
-  { align: "flex-end", width: "36%", secondLineWidth: null },
+  {
+    id: "user-prompt",
+    align: "flex-end",
+    width: "42%",
+    secondLineWidth: null,
+  },
+  {
+    id: "assistant-reply",
+    align: "flex-start",
+    width: "68%",
+    secondLineWidth: "48%",
+  },
+  {
+    id: "user-followup",
+    align: "flex-end",
+    width: "36%",
+    secondLineWidth: null,
+  },
 ] as const;
 
 const ConversationMessagesSkeleton = ({ label }: { label: string }) => (
@@ -34,9 +49,9 @@ const ConversationMessagesSkeleton = ({ label }: { label: string }) => (
     spacing={1.5}
     sx={{ py: 2, minWidth: 0 }}
   >
-    {MESSAGE_SKELETON_ROWS.map((row, index) => (
+    {MESSAGE_SKELETON_ROWS.map((row) => (
       <Stack
-        key={index}
+        key={row.id}
         spacing={0.75}
         sx={{
           alignSelf: row.align,

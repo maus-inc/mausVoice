@@ -67,8 +67,12 @@ const OpenRouterModelListSkeleton = () => {
       sx={{ height: 320, px: 1.5, py: 1.5, overflow: "hidden" }}
     >
       <Box sx={{ ...skeletonBarSx, width: 88, height: 11, mb: 0.75 }} />
-      {MODEL_SKELETON_ROWS.map((row, index) => (
-        <Stack key={index} spacing={0.5} sx={{ py: 1 }}>
+      {MODEL_SKELETON_ROWS.map((row) => (
+        <Stack
+          key={`${row.nameWidth}-${row.idWidth}`}
+          spacing={0.5}
+          sx={{ py: 1 }}
+        >
           <Box sx={{ ...skeletonBarSx, width: row.nameWidth, height: 13 }} />
           <Box sx={{ ...skeletonBarSx, width: row.idWidth, height: 11 }} />
         </Stack>

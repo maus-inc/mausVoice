@@ -34,7 +34,12 @@ const STYLES_DIR = new URL("apps/desktop/src/styles/", REPO_ROOT);
  * sentence someone has to justify, exactly like the icon-coverage exception
  * list — it is not a place to silence the guard for convenience.
  */
-const EXCEPTIONS: Record<string, string> = {};
+const EXCEPTIONS: Record<string, string> = {
+  "components/root/TitleBar.tsx":
+    "CaptionButton uses CSS custom property --duration-fast so prefers-reduced-motion collapses it to 1ms via tokens.css (guarded by TitleBar.test.tsx).",
+  "components/transcriptions/AudioWaveformBars.tsx":
+    "Audio playback veil tracks linear playback progress with duration.fast and linear easing (guarded by AudioWaveformBars.test.tsx).",
+};
 
 /**
  * Every non-test component and style source, found rather than listed. Style
@@ -76,7 +81,9 @@ const allSources = (): string[] => [
  * requirement is what keeps framer's unitless `duration: 0.2` out of scope.
  */
 const TRANSITION_LITERAL =
-  /transition:\s*(["'`])((?:(?!\1)[\s\S])*?\b\d+(?:\.\d+)?(?:ms|s)\b(?:(?!\1)[\s\S])*?)\1/g;
+  /transition:\s*(["'`])((?:(?!\1)[\s\S])*?(?:\b\d+(?:\.\d+)?(?:ms|s)\b|\b(?:ease|ease-in|ease-out|ease-in-out|linear|cubic-bezier)\b)(?:(?!\1)[\s\S])*?)\1/g;
+
+const MUI_TRANSITION_BUILDER = /\btransitions\.create\s*\(/g;
 
 type Violation = { file: string; line: number; text: string };
 
@@ -92,6 +99,15 @@ const findViolations = (path: string): Violation[] => {
       file: rel,
       line,
       text: match[2].replace(/\s+/g, " ").trim(),
+    });
+  }
+  MUI_TRANSITION_BUILDER.lastIndex = 0;
+  while ((match = MUI_TRANSITION_BUILDER.exec(source)) !== null) {
+    const line = source.slice(0, match.index).split("\n").length;
+    violations.push({
+      file: rel,
+      line,
+      text: "theme.transitions.create(...)",
     });
   }
   return violations;

@@ -34,20 +34,19 @@ const TimestampText = ({ value, hidden, hiddenShift }: TimestampTextProps) => (
   <Box
     component="span"
     aria-hidden={hidden ? "true" : undefined}
-    sx={(theme) => ({
+    sx={{
       gridArea: "1 / 1",
       opacity: hidden ? 0 : 1,
       transform: hidden ? `translateY(${hiddenShift}px)` : "none",
-      transition: theme.transitions.create(["opacity", "transform"], {
-        duration: theme.transitions.duration.short,
-        easing: theme.transitions.easing.easeOut,
-      }),
+      transition: [cssTransition("opacity"), cssTransition("transform")].join(
+        ", ",
+      ),
       // Users who prefer reduced motion get an instant swap with no slide.
       "@media (prefers-reduced-motion: reduce)": {
         transform: "none",
         transition: "none",
       },
-    })}
+    }}
   >
     {value}
   </Box>

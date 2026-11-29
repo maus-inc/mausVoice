@@ -117,7 +117,9 @@ export const refreshVisibleTranscriptions = async (
       getLocalDataClearGeneration() === generation
     ) {
       produceAppState((draft) => {
-        draft.transcriptions.status = "error";
+        if (draft.transcriptions.status !== "success") {
+          draft.transcriptions.status = "error";
+        }
       });
     }
     throw error;

@@ -46,7 +46,10 @@ export const AppFab = ({
       disabled={disabled}
       sx={{
         minWidth: labelWidth,
-        transition: cssTransition("transform", duration.instant),
+        transition: [
+          cssTransition("transform", duration.instant),
+          cssTransition("box-shadow"),
+        ].join(", "),
         "&:active:not(:disabled)": {
           transform: "scale(0.97)",
         },

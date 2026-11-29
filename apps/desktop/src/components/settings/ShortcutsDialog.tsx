@@ -39,9 +39,9 @@ const ShortcutsDialogSkeleton = ({ label }: { label: string }) => (
     aria-label={label}
     data-testid="shortcuts-dialog-skeleton"
   >
-    {SHORTCUT_SKELETON_ROWS.map(([titleWidth, descriptionWidth], index) => (
+    {SHORTCUT_SKELETON_ROWS.map(([titleWidth, descriptionWidth]) => (
       <Stack
-        key={index}
+        key={`${titleWidth}-${descriptionWidth}`}
         direction="row"
         spacing={2}
         sx={{ alignItems: "flex-start", justifyContent: "space-between" }}
