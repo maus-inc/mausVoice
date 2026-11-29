@@ -33,7 +33,7 @@
     { "action": "wait", "ms": 900 },
     { "action": "dismiss" },
     { "action": "wait", "ms": 300 },
-    { "action": "screenshot", "label": "history" },
+    { "action": "screenshot", "label": "history-scrolled" },
 
     { "action": "subtitle", "text": "Scroll through the history list" },
     { "action": "move", "selector": "main", "ms": 300 },

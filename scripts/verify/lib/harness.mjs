@@ -2,13 +2,14 @@ import { spawnSync } from "node:child_process";
 import {
   closeSync,
   existsSync,
+  realpathSync,
   mkdirSync,
   openSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
 /**
  * The parts every recording harness needs.
@@ -94,6 +95,30 @@ export const safeName = (raw, fallback = "capture") => {
  * A recording deletes its output directory before writing, so the path is not a
  * preference: it is a delete target reachable from a flag or a flow name.
  */
+/**
+ * The path a directory really has, resolving the parts that already exist.
+ *
+ * A path can sit under an allowed root and still be a symlink pointing out of
+ * it, and a recording deletes the directory it resolves to. Comparing real paths
+ * is what closes that, so the check is made on the destination as the filesystem
+ * resolves it, not on the text of the flag.
+ */
+const realish = (target) => {
+  const missing = [];
+  let current = resolve(target);
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) return resolve(target);
+    missing.unshift(basename(current));
+    current = parent;
+  }
+  try {
+    return join(realpathSync(current), ...missing);
+  } catch {
+    return resolve(target);
+  }
+};
+
 export const resolveArtifactDir = ({
   repoRoot,
   value,
@@ -102,7 +127,11 @@ export const resolveArtifactDir = ({
   fail,
 }) => {
   const dir = resolve(repoRoot, value ?? join(".qa-artifacts", safeName(name)));
-  const inside = allowedRoots.some((root) => dir.startsWith(`${root}${sep}`));
+  const real = realish(dir);
+  const inside = allowedRoots.some((root) => {
+    const realRoot = realish(root);
+    return real === realRoot || real.startsWith(`${realRoot}${sep}`);
+  });
   if (!inside) {
     fail(
       `refusing to write into ${dir}: artifacts stay under ${allowedRoots.join(" or ")}`,

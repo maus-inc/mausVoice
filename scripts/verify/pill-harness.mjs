@@ -349,7 +349,15 @@ const RUST_ARCHIVES = [
 
 const stageRustArchive = (pkg, staging) => {
   const archive = join(VENDOR, pkg);
-  if (!existsSync(archive)) fetchBranchFile(`rust/toolchain/${pkg}`, archive);
+  const source = `rust/toolchain/${pkg}`;
+  // A transfer that died half way leaves a file that exists and is not the
+  // archive. Skipping it because of its name would fail later, inside `tar`, with
+  // nothing pointing at the download.
+  if (existsSync(archive) && digestProblem(archive, source)) {
+    say(`${pkg} did not match its digest, fetching it again`);
+    rmSync(archive, { force: true });
+  }
+  if (!existsSync(archive)) fetchBranchFile(source, archive);
   const unpacked = join(staging, pkg.replace(/\.tar\.xz$/, ""));
   if (!existsSync(unpacked)) untar(archive, staging);
   return unpacked;

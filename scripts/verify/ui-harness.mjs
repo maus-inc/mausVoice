@@ -103,6 +103,19 @@ const run = (label, cmd, args, opts = {}) => {
   }
 };
 
+const chromiumRuns = () => {
+  if (!existsSync(CHROMIUM)) return false;
+  const result = spawnSync(CHROMIUM, ["--version"], {
+    env: {
+      ...process.env,
+      LD_LIBRARY_PATH: `${CHROMIUM_LIBS}:${process.env.LD_LIBRARY_PATH ?? ""}`,
+    },
+    encoding: "utf8",
+    timeout: 20_000,
+  });
+  return result.status === 0 && /Chrom/i.test(result.stdout ?? "");
+};
+
 const appIsUp = () => {
   const probe = spawnSync(process.execPath, [
     "-e",
@@ -161,8 +174,11 @@ const setup = () => {
 
 const doctorChecks = () => [
   {
-    name: "Chromium at /tmp chr",
-    ok: existsSync(CHROMIUM),
+    // A file that exists but cannot start, because a shared library is missing,
+    // fails the capture a second after it begins. Running it with `--version` is
+    // the cheap proof that it will launch.
+    name: "Chromium launches with the sandbox libraries",
+    ok: chromiumRuns(),
     fix: "node scripts/verify/ui-harness.mjs setup",
   },
   {
@@ -251,6 +267,15 @@ const requireRecordInputs = () => {
     fail(
       `the simulated desktop is not answering on ${APP_URL}. Start it with: pnpm --filter desktop dev:preview`,
     );
+  }
+  // encode.mjs needs all three. Discovering that after a full capture wastes the
+  // capture, so they are checked before the browser starts.
+  for (const tool of ["ffmpeg", "ffprobe", "gifsicle"]) {
+    if (!probeTool(tool)) {
+      fail(
+        `${tool} is required by the encode stage; run doctor for the fix, or put the vendored system/tools/bin on PATH`,
+      );
+    }
   }
   return storyboard;
 };
