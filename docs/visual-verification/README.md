@@ -66,6 +66,10 @@ The preview mints its own fixture state. Two query parameters matter when captur
 - `?previewPopup=hidden` keeps the preview-only toolbar out of the frame.
 - The scenario picker seeds deterministic data. Pick the scenario the change affects
   rather than the default one, and say which you used.
+- The scenario picker **resets** the store, so a Home metric change made by switching
+  scenarios snaps instead of rolling. To record the Home odometer, open the preview
+  toolbar and press **Simulate a dictation**: it inserts a recording in place, so the
+  metric snapshot survives and the wheel runs.
 
 If a surface needs state the fixtures do not carry (a saved provider key, a recorded
 transcription), that is a finding: name it in the report and verify what you can from

@@ -66,19 +66,36 @@ export const pressTransition: Transition = {
  */
 export const odometer = {
   /** Quiet window before a changed metric starts rolling. */
-  settleMs: 800,
-  /** One digit wheel's travel. */
-  rollSeconds: 0.55,
-  /** Left-to-right start offset between changed digit positions. */
-  staggerSeconds: 0.04,
+  settleMs: 1400,
+  /** A one-step wheel's travel. */
+  rollSeconds: 0.62,
+  /** Extra travel time for each further step, so a wheel keeps a steady speed. */
+  stepSeconds: 0.075,
+  /** Longest one wheel may take, so a large jump still lands promptly. */
+  maxRollSeconds: 1.45,
+  /** Right-to-left start offset between changed digit positions. */
+  staggerSeconds: 0.07,
   /** Slack between the last wheel landing and the snapshot commit. */
-  commitBufferMs: 80,
+  commitBufferMs: 120,
 } as const;
+
+/** The wheel accelerates, spins, then settles into its detent. No overshoot. */
+export const odometerRollEase = [0.45, 0, 0.1, 1] as const;
 
 export const odometerRoll: Transition = {
   duration: odometer.rollSeconds,
-  ease: easeOutQuint,
+  ease: odometerRollEase,
 };
+
+/**
+ * A wheel's travel time: one step is `rollSeconds`, each further step adds
+ * `stepSeconds`, and a long jump is capped so it still lands promptly.
+ */
+export const odometerWheelSeconds = (steps: number) =>
+  Math.min(
+    odometer.maxRollSeconds,
+    odometer.rollSeconds + Math.max(0, steps - 1) * odometer.stepSeconds,
+  );
 
 /** Shared enter/exit language: fade with a small rise in, lift out. */
 export const riseVariants: Variants = {

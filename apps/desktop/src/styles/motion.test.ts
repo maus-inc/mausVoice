@@ -12,6 +12,8 @@ import {
   layoutTransition,
   odometer,
   odometerRoll,
+  odometerRollEase,
+  odometerWheelSeconds,
   pressScale,
   pressTransition,
   riseVariants,
@@ -65,13 +67,28 @@ describe("motion profiles", () => {
     expect(skeletonPulse.minOpacity).toBeLessThan(skeletonPulse.maxOpacity);
   });
 
-  it("keeps the odometer settle inside the issue range and the roll bounce-free", () => {
-    expect(odometer.settleMs).toBeGreaterThanOrEqual(700);
-    expect(odometer.settleMs).toBeLessThanOrEqual(1000);
-    expect(odometer.staggerSeconds).toBeGreaterThanOrEqual(0.03);
-    expect(odometer.staggerSeconds).toBeLessThanOrEqual(0.045);
-    expect(odometerRoll.duration).toBeGreaterThanOrEqual(0.45);
-    expect(odometerRoll.duration).toBeLessThanOrEqual(0.65);
+  it("keeps the refined odometer timing and a wheel that settles without a bounce", () => {
+    expect(odometer.settleMs).toBeGreaterThanOrEqual(1200);
+    expect(odometer.settleMs).toBeLessThanOrEqual(1600);
+    expect(odometer.staggerSeconds).toBeGreaterThanOrEqual(0.06);
+    expect(odometer.staggerSeconds).toBeLessThanOrEqual(0.09);
+    expect(odometer.rollSeconds).toBeGreaterThanOrEqual(0.5);
+    expect(odometer.rollSeconds).toBeLessThanOrEqual(0.75);
+    expect(odometer.stepSeconds).toBeGreaterThanOrEqual(0.05);
+    expect(odometer.stepSeconds).toBeLessThanOrEqual(0.1);
+    expect(odometer.maxRollSeconds).toBeGreaterThanOrEqual(1.2);
+    expect(odometer.maxRollSeconds).toBeLessThanOrEqual(1.6);
+    expect(odometerRoll.duration).toBe(odometer.rollSeconds);
     expect(odometerRoll).not.toHaveProperty("type", "spring");
+    expect(odometerRollEase[1]).toBeLessThanOrEqual(1);
+    expect(odometerRollEase[3]).toBeLessThanOrEqual(1);
+  });
+
+  it("scales a wheel's time with its step distance", () => {
+    expect(odometerWheelSeconds(1)).toBe(odometer.rollSeconds);
+    expect(odometerWheelSeconds(7)).toBe(
+      odometer.rollSeconds + 6 * odometer.stepSeconds,
+    );
+    expect(odometerWheelSeconds(40)).toBe(odometer.maxRollSeconds);
   });
 });

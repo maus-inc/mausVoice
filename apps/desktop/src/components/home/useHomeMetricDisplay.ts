@@ -2,7 +2,7 @@ import { useReducedMotion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 import type { HomeMetricValues } from "../../state/home.state";
 import { produceAppState, useAppStore } from "../../store";
-import { odometer } from "../../styles/motion";
+import { odometer, odometerWheelSeconds } from "../../styles/motion";
 
 const sameMetrics = (a: HomeMetricValues, b: HomeMetricValues) =>
   a.streak === b.streak &&
@@ -11,21 +11,48 @@ const sameMetrics = (a: HomeMetricValues, b: HomeMetricValues) =>
   a.dictationSpeedWpm === b.dictationSpeedWpm &&
   a.dictationSpeedSampleCount === b.dictationSpeedSampleCount;
 
-const digitCount = (value: number | null) =>
-  value === null ? 0 : String(Math.trunc(Math.abs(value))).length;
+const digitPlaces = (
+  from: number | null,
+  to: number | null,
+): { steps: number; changed: number } => {
+  if (from === null || to === null) return { steps: 1, changed: 1 };
+  const before = String(Math.trunc(Math.abs(from)));
+  const after = String(Math.trunc(Math.abs(to)));
+  const places = Math.max(before.length, after.length);
+  const up = to > from;
+  let steps = 1;
+  let changed = 0;
+  for (let index = 0; index < places; index += 1) {
+    const oldDigit = Number(before[before.length - 1 - index] ?? 0);
+    const newDigit = Number(after[after.length - 1 - index] ?? 0);
+    if (oldDigit === newDigit) continue;
+    changed += 1;
+    steps = Math.max(
+      steps,
+      up ? (newDigit - oldDigit + 10) % 10 : (oldDigit - newDigit + 10) % 10,
+    );
+  }
+  return { steps, changed };
+};
 
-const rollDurationMs = (values: HomeMetricValues) => {
-  const digits = Math.max(
-    digitCount(values.streak),
-    digitCount(values.wordsThisMonth),
-    digitCount(values.wordsTotal),
-    digitCount(values.dictationSpeedWpm),
+const rollDurationMs = (
+  from: HomeMetricValues,
+  to: HomeMetricValues,
+): number => {
+  const pairs: [number | null, number | null][] = [
+    [from.streak, to.streak],
+    [from.wordsThisMonth, to.wordsThisMonth],
+    [from.wordsTotal, to.wordsTotal],
+    [from.dictationSpeedWpm, to.dictationSpeedWpm],
+  ];
+  const places = pairs.map(([before, after]) => digitPlaces(before, after));
+  const wheel = Math.max(
+    ...places.map((place) => odometerWheelSeconds(place.steps)),
   );
+  const changed = Math.max(...places.map((place) => place.changed));
   return (
     Math.ceil(
-      (odometer.rollSeconds +
-        odometer.staggerSeconds * Math.max(0, digits - 1)) *
-        1000,
+      (wheel + odometer.staggerSeconds * Math.max(0, changed - 1)) * 1000,
     ) + odometer.commitBufferMs
   );
 };
@@ -94,6 +121,7 @@ export const useHomeMetricDisplay = (
 
   useEffect(() => {
     if (target === null) return;
+    const from = snapshotRef.current ?? target;
     const timer = window.setTimeout(
       () => {
         produceAppState((draft) => {
@@ -101,7 +129,7 @@ export const useHomeMetricDisplay = (
         });
         setTarget(null);
       },
-      reduceMotion ? 0 : rollDurationMs(target),
+      reduceMotion ? 0 : rollDurationMs(from, target),
     );
     return () => window.clearTimeout(timer);
   }, [target, reduceMotion]);

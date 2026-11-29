@@ -21,7 +21,11 @@ import { RootConfetti } from "../components/root/RootConfetti";
 import { RootDialogs } from "../components/root/RootDialogs";
 import { SnackbarEmitter } from "../components/root/SnackbarEmitter";
 import { VoiceTypingTipSideEffects } from "../components/root/VoiceTypingTipSideEffects";
-import { applyPreviewScenario, getActivePreviewScenario } from "./runtime";
+import {
+  applyPreviewScenario,
+  getActivePreviewScenario,
+  simulateDictation,
+} from "./runtime";
 import {
   PREVIEW_SCENARIO_DEFINITIONS,
   isPreviewScenarioId,
@@ -141,6 +145,9 @@ const PreviewToolbar = () => {
             </FormControl>
             <Button size="small" onClick={() => selectScenario(scenario)}>
               <FormattedMessage defaultMessage="Reset data" />
+            </Button>
+            <Button size="small" onClick={simulateDictation}>
+              <FormattedMessage defaultMessage="Simulate a dictation" />
             </Button>
           </Stack>
           <Typography

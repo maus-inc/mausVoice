@@ -45,11 +45,12 @@ An exit that is as slow as its entry reads as reluctance. Keep the asymmetry.
 
 ## Easings
 
-| Token            | Value                    | Intended use                                  |
-| ---------------- | ------------------------ | --------------------------------------------- |
-| `easeOutQuint`   | `0.23, 1, 0.32, 1`       | State changes that settle quickly and cleanly |
-| `easeOutCubic`   | `0.33, 1, 0.68, 1`       | Press feedback, gentler settle                |
-| `easeInOutCubic` | `0.645, 0.045, 0.355, 1` | A move with two ends, such as a reposition    |
+| Token              | Value                    | Intended use                                                                   |
+| ------------------ | ------------------------ | ------------------------------------------------------------------------------ |
+| `easeOutQuint`     | `0.23, 1, 0.32, 1`       | State changes that settle quickly and cleanly                                  |
+| `easeOutCubic`     | `0.33, 1, 0.68, 1`       | Press feedback, gentler settle                                                 |
+| `easeInOutCubic`   | `0.645, 0.045, 0.355, 1` | A move with two ends, such as a reposition                                     |
+| `odometerRollEase` | `0.45, 0, 0.1, 1`        | The Home metric wheel: accelerate, spin, settle into its detent (no overshoot) |
 
 Use `cssEase(points)` to turn any of them into a `cubic-bezier()` string for CSS. Do
 not write a raw `cubic-bezier()` in a stylesheet or an `sx` prop.

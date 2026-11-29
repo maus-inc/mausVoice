@@ -68,7 +68,7 @@ node scripts/verify/ui-harness.mjs storyboards
 | Storyboard | What it walks |
 | --- | --- |
 | `desktop-home-history.json` | The full history, Home reached through the sidebar, a scroll to Recent transcriptions, View all, a scroll through History, and one transcript's details dialog |
-| `desktop-home-odometer.json` | Home, the scenario picker, the totals rolling after a dictation, and rolling back |
+| `desktop-home-odometer.json` | Home, the Simulate a dictation button, the totals rolling after a dictation, and rolling again |
 | `desktop-settings-tour-a.json` | Settings from the sidebar, then Overview, Dictation, AI and models, Shortcuts |
 | `desktop-settings-tour-b.json` | Overview, then Appearance, Privacy and data, System, Account |
 

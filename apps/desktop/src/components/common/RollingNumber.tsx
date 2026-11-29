@@ -2,7 +2,12 @@ import { Box } from "@mui/material";
 import { motion, useReducedMotion } from "framer-motion";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { visuallyHidden } from "../../styles/a11y";
-import { odometer, odometerRoll } from "../../styles/motion";
+import {
+  odometer,
+  odometerRoll,
+  odometerRollEase,
+  odometerWheelSeconds,
+} from "../../styles/motion";
 
 export type RollingNumberProps = {
   /** Value currently on screen. Null means there was no prior number. */
@@ -68,18 +73,21 @@ type Travel = {
   strip: string[];
   startY: string;
   targetY: string;
+  steps: number;
 };
 
 const enterTravel = (toDigit: string, direction: Direction): Travel => ({
   strip: [toDigit],
   startY: direction === "up" ? "100%" : "-100%",
   targetY: "0%",
+  steps: 1,
 });
 
 const leaveTravel = (fromDigit: string, direction: Direction): Travel => ({
   strip: [fromDigit],
   startY: "0%",
   targetY: direction === "up" ? "-100%" : "100%",
+  steps: 1,
 });
 
 const rollTravel = (
@@ -104,13 +112,14 @@ const rollTravel = (
       ),
       startY: `-${travel}%`,
       targetY: "0%",
+      steps: distance,
     };
   }
   const strip = Array.from(
     { length: distance + 1 },
     (_, index) => glyphs[(fromIndex + index) % 10],
   );
-  return { strip, startY: "0%", targetY: `-${travel}%` };
+  return { strip, startY: "0%", targetY: `-${travel}%`, steps: distance };
 };
 
 const travelFor = (
@@ -201,6 +210,7 @@ const DigitSlot = ({
 
   const widths = slotWidths(entering, leaving, contentWidth);
   const state = slotState(entering, leaving);
+  const duration = odometerWheelSeconds(travel.steps);
 
   return (
     <motion.span
@@ -235,10 +245,11 @@ const DigitSlot = ({
           }}
         >
           <motion.span
+            key={`${fromDigit}-${toDigit}`}
             style={{ display: "block" }}
             initial={{ y: travel.startY }}
             animate={{ y: travel.targetY }}
-            transition={{ ...odometerRoll, delay }}
+            transition={{ duration, ease: odometerRollEase, delay }}
           >
             {travel.strip.map((glyph, index) => (
               <span
@@ -299,22 +310,22 @@ export const RollingNumber = ({
   );
   const direction: Direction = to > from ? "up" : "down";
 
-  let changedIndex = 0;
   const groups: (DigitGroup & { delay: number })[] = separators.map(
     (separator, index) => {
       const place = places - 1 - index;
       const fromDigit = fromDigits[fromDigits.length - 1 - place] ?? null;
       const toDigit = toDigits[toDigits.length - 1 - place] ?? null;
-      const changes = fromDigit !== toDigit;
-      return {
-        place,
-        fromDigit,
-        toDigit,
-        separator,
-        delay: changes ? changedIndex++ * odometer.staggerSeconds : 0,
-      };
+      return { place, fromDigit, toDigit, separator, delay: 0 };
     },
   );
+  const changedCount = groups.filter(
+    (group) => group.fromDigit !== group.toDigit,
+  ).length;
+  let changedIndex = 0;
+  for (const group of groups) {
+    if (group.fromDigit === group.toDigit) continue;
+    group.delay = (changedCount - 1 - changedIndex++) * odometer.staggerSeconds;
+  }
 
   return (
     <span

@@ -168,7 +168,7 @@ describe("Home metric odometer lifecycle", () => {
       vi.advanceTimersByTime(odometer.settleMs);
     });
     act(() => {
-      vi.advanceTimersByTime(1_000);
+      vi.advanceTimersByTime(2_000);
     });
     expect(getAppState().home.metricSnapshot?.wordsTotal).toBe(85_000);
 
@@ -187,7 +187,7 @@ describe("Home metric odometer lifecycle", () => {
       vi.advanceTimersByTime(odometer.settleMs);
     });
     act(() => {
-      vi.advanceTimersByTime(1_000);
+      vi.advanceTimersByTime(2_000);
     });
 
     act(() => root.unmount());
