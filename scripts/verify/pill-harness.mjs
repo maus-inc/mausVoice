@@ -28,6 +28,7 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -190,7 +191,12 @@ const vendorSha = () => {
  */
 const fetchRawBranchFile = (path, outFile) => {
   const sha = vendorSha();
-  const fd = openSync(outFile, "w");
+  // Through a `.part` file, renamed only once the transfer reports success. A
+  // payload written straight to its final name is indistinguishable from a cached
+  // one after an interruption, and the manifest would then parse the truncated
+  // bytes and lose the entries it was supposed to verify.
+  const partFile = `${outFile}.part`;
+  const fd = openSync(partFile, "w");
   const result = spawnSync(
     "gh",
     [
@@ -206,7 +212,11 @@ const fetchRawBranchFile = (path, outFile) => {
     },
   );
   closeSync(fd);
-  if (result.status === 0) return outFile;
+  if (result.status === 0) {
+    renameSync(partFile, outFile);
+    return outFile;
+  }
+  rmSync(partFile, { force: true });
   fail(
     `fetching ${path} failed: ${(result.stderr ?? "").slice(0, 200) || `exit ${result.status}`}`,
   );

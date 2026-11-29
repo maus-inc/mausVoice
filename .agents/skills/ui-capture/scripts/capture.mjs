@@ -138,11 +138,15 @@ const colorScheme = board.colorScheme === "dark" || argv.includes("--dark")
 // happens to be on this machine.
 const APP_ORIGIN = "http://127.0.0.1:1420";
 const allowExternal = argv.includes("--allow-external-origin");
+const APP = new URL(APP_ORIGIN);
+// A websocket to the app's own port is the dev server's, and its origin reads
+// `ws:` rather than `http:`: the rule is the host and port, not the scheme.
+const SAME_ORIGIN_SCHEMES = ["http:", "https:", "ws:", "wss:"];
 const isAllowed = (target) =>
   allowExternal ||
-  target.origin === APP_ORIGIN ||
   // Generated in the page: no network, nothing to reach.
-  ["data:", "blob:", "about:", "devtools:"].includes(target.protocol);
+  ["data:", "blob:", "about:", "devtools:"].includes(target.protocol) ||
+  (SAME_ORIGIN_SCHEMES.includes(target.protocol) && target.host === APP.host);
 const scale = board.deviceScaleFactor ?? 1;
 
 /* ------------------------------------------------------------------ *
@@ -178,6 +182,14 @@ const main = async () => {
   // that fetches another local service. Every request is held to the one origin,
   // and the route is on the context so popups are covered too.
   if (!allowExternal) {
+    // A page can also open a socket, which is not an HTTP request and is not seen
+    // by `route`: a `data:` page that opens `wss://example.com` would otherwise
+    // leave this machine without the storyboard ever naming that host.
+    await context.routeWebSocket(/.*/, (socket) => {
+      if (isAllowed(new URL(socket.url()))) return socket.connectToServer();
+      log(`[capture] blocked websocket to ${socket.url()}`);
+      return socket.close();
+    });
     await context.route("**/*", (route) => {
       const request = route.request();
       if (!isAllowed(new URL(request.url()))) {
