@@ -126,14 +126,16 @@ may not carry one.
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `selector` | string | `[data-tip-card="true"]` | Container to look for. The close button inside it is found by `button[aria-label]`, not by its label, because the label is translated |
-| `attempts` | number | `4` | How many cards to try closing in a row |
+| `attempts` | number | `4` | Look-and-close rounds. The budget is always spent, so a card that mounts late is still caught |
 | `ms` | number | `300` | Wait between attempts |
 | `strict` | boolean | `false` | Fail the capture when anything still matches after the attempts |
 
 Place it after every navigation and again after a scroll that reveals new rows: the
-announcements render per route and can mount a beat after the page settles. The
-number left open is written to `timeline.json` and printed, so the report can say
-the surface was clear.
+announcements render per route and can mount a beat after the page settles. An
+empty look does not end the step, because the card it is looking for is often not
+mounted yet; the whole budget of `attempts` x `ms` is spent either way, which is
+about a second at the defaults. The number left open is written to `timeline.json`
+and printed, so the report can say the surface was clear.
 
 ### `screenshot`
 

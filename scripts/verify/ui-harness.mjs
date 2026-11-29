@@ -54,10 +54,18 @@ const STORYBOARD_DIR = join(ROOT, "docs", "visual-verification", "storyboards");
 // Everything a recording needs, in one place. These paths are the contract
 // between `setup` and `record`, so they are constants rather than flags: a
 // second location would be a second thing to explain when a run fails.
-const CHROMIUM_DIR = process.env.UI_CAPTURE_CHROMIUM_DIR ?? "/tmp/chr";
+// Overrides may be relative, and every caller (setup, doctor, record, encode)
+// has to agree on the same absolute path.
+const CHROMIUM_DIR = resolve(
+  ROOT,
+  process.env.UI_CAPTURE_CHROMIUM_DIR ?? "/tmp/chr",
+);
 const CHROMIUM = join(CHROMIUM_DIR, "chromium");
 const CHROMIUM_LIBS = `${CHROMIUM_DIR}/lib:${CHROMIUM_DIR}`;
-const DEPS_DIR = process.env.UI_CAPTURE_DEPS_DIR ?? "/tmp/ui-capture-deps";
+const DEPS_DIR = resolve(
+  ROOT,
+  process.env.UI_CAPTURE_DEPS_DIR ?? "/tmp/ui-capture-deps",
+);
 const NODE_PATH = join(DEPS_DIR, "node_modules");
 const APP_URL = "http://127.0.0.1:1420";
 const MEDIA_TOOLS = ["ffmpeg", "ffprobe", "gifsicle"];

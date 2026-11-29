@@ -62,6 +62,9 @@ stdin message plus the narration:
   `levels`, `window_size`, `assistant_state`, `toast`, `dismiss_toast`,
   `fireworks`, `flame`, `quit`.
 - `levelsMs` keeps the waveform moving for that long, at the rate the host uses.
+- A scenario may end with `quit`; when it does not, the harness closes the pill
+  itself. Sending `quit` is the tidier ending, because the pill exits on its own
+  rather than being signalled.
 - `holdMs` holds a state so it can be read.
 - `caption` is the subtitle; every step needs one that names what is on screen.
 - `label` writes `screenshots/<label>.png`. Add `sampleAt` (`0` to `1`) when the

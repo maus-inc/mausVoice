@@ -111,15 +111,26 @@ const alive = (pid) => {
 const claimOutput = (outDir) => {
   mkdirSync(lockDir, { recursive: true });
   const lock = join(lockDir, `${basename(outDir)}.pid`);
-  if (existsSync(lock)) {
-    const holder = Number(readFileSync(lock, "utf8"));
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    // `wx` creates the file only if it does not exist, so two runs cannot both
+    // win the same directory between a check and a write.
+    try {
+      const fd = openSync(lock, "wx");
+      writeFileSync(fd, String(process.pid));
+      closeSync(fd);
+      return lock;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+    const holder = Number(readFileSync(lock, "utf8").trim() || "0");
     if (holder && holder !== process.pid && alive(holder))
       fail(
         `${outDir} is being written by pid ${holder}. Wait for it, or pass --out for a second recording.`,
       );
+    // The holder is gone: take the lock over.
+    rmSync(lock, { force: true });
   }
-  writeFileSync(lock, String(process.pid));
-  return lock;
+  fail(`could not claim ${outDir}: another run keeps taking the lock`);
 };
 
 const releaseOutput = (lock) => {
@@ -737,8 +748,18 @@ const startDisplay = async (width, height) => {
     say(
       `display ${DISPLAY} is ${size.width}x${size.height}, restarting at ${width}x${height}`,
     );
-    spawnSync("pkill", ["-f", `Xvfb ${DISPLAY} `]);
+    // Only the server this harness installed is restarted. Killing whatever
+    // answers on the display number would take a concurrent run, or a desktop
+    // session that happens to use it, down with it.
+    spawnSync("pkill", [
+      "-f",
+      `${join(SYSROOT, "usr", "bin", "Xvfb")} ${DISPLAY} `,
+    ]);
     await sleep(300);
+    if (displayUp())
+      fail(
+        `display ${DISPLAY} is ${size.width}x${size.height} and is not this harness's Xvfb. Stop it, or record with PILL_DISPLAY=101.`,
+      );
   }
   const stderr = spawnXvfb(width, height);
   await awaitDisplay(stderr);
@@ -911,8 +932,14 @@ const startCapture = (framesDir, width, height, fps) =>
   );
 
 const stopCapture = async (capture) => {
+  if (capture.exitCode !== null) return;
+  const exited = new Promise((done) => capture.once("exit", done));
   capture.kill("SIGINT");
-  await new Promise((done) => capture.on("exit", done));
+  // A child that never answers SIGINT must not hang the run.
+  await Promise.race([
+    exited,
+    sleep(5_000).then(() => capture.kill("SIGKILL")),
+  ]);
 };
 
 /* --------------------------------- steps -------------------------------- */
@@ -1289,7 +1316,10 @@ const record = async () => {
     for (const step of scenario.steps ?? []) await runStep(context, step);
     await sleep(Number(scenario.tailMs ?? 600));
   } finally {
-    send(pill, { type: "quit" });
+    // A scenario that ends with `quit` has already closed the pipe, and a
+    // second message is not an error worth failing a finished recording over.
+    if (pill.exitCode === null && pill.stdin.writable)
+      pill.stdin.write(`${JSON.stringify({ type: "quit" })}\n`);
     await sleep(200);
     await stopCapture(capture);
     if (pill.exitCode === null) pill.kill("SIGTERM");

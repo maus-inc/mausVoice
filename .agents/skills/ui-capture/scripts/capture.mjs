@@ -307,11 +307,11 @@ const main = async () => {
         const attempts = step.attempts ?? 4;
         const count = () =>
           page.evaluate((sel) => document.querySelectorAll(sel).length, selector);
-        // A card can arrive after the page settles, so a poll that finds nothing
-        // is a miss, not an answer: keep trying for the whole attempt budget
-        // instead of giving up on the first empty look.
+        // A card can arrive after the page settles, so an empty poll is a miss,
+        // not an answer: the whole attempt budget is spent even when the first
+        // look finds nothing, and each look closes whatever is on screen.
         let remaining = await count();
-        for (let attempt = 0; attempt < attempts && remaining > 0; attempt += 1) {
+        for (let attempt = 0; attempt < attempts; attempt += 1) {
           await page.evaluate((sel) => {
             const card = document.querySelector(sel);
             const close = card?.querySelector("button[aria-label], button");
