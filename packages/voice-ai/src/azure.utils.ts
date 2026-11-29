@@ -917,7 +917,6 @@ const settleAzureStop = ({
   wasCanceled,
   readTranscript,
   closeRecognizer,
-  resolveFinalize,
 }: {
   recognizer: {
     stopContinuousRecognitionAsync: (
@@ -940,7 +939,6 @@ const settleAzureStop = ({
    */
   readTranscript: () => string;
   closeRecognizer: () => void;
-  resolveFinalize: (outcome: AzureFinalizationOutcome) => void;
 }): Promise<AzureFinalizationOutcome> => {
   let settled = false;
   let releaseJoined: (outcome: AzureFinalizationOutcome) => void = () => {};
@@ -967,7 +965,6 @@ const settleAzureStop = ({
     closeRecognizer();
     const outcome = { transcript, settlement };
     releaseJoined(outcome);
-    resolveFinalize(outcome);
   };
 
   timeout = setTimeout(() => {
@@ -1232,56 +1229,40 @@ export const createAzureStreamingSession = async ({
           let pendingStop: Promise<AzureFinalizationOutcome> | null = null;
           let settledStop: AzureFinalizationOutcome | null = null;
 
-          const settle = (
-            resolveFinalize: (outcome: AzureFinalizationOutcome) => void,
-            stop: Promise<AzureFinalizationOutcome>,
-          ) => {
+          const finalize = (): Promise<AzureFinalizationOutcome> => {
+            if (isFinalized) {
+              console.log(
+                "[Azure Streaming] Already finalized, returning transcript",
+              );
+              if (pendingStop) return pendingStop;
+              return Promise.resolve(
+                settledStop ?? {
+                  transcript: fullTranscript,
+                  settlement: "confirmed",
+                },
+              );
+            }
+
+            isFinalized = true;
+            console.log("[Azure Streaming] Finalizing session...");
+
+            // Closing the push stream is what marks the audio as over. The
+            // recognizer then emits the last `recognized` event for whatever
+            // it still holds and calls the stop callback after it.
+            closePushStream();
+
+            const stop = settleAzureStop({
+              recognizer: activeRecognizer,
+              wasCanceled: () => canceledAfterStartup,
+              readTranscript: () => fullTranscript,
+              closeRecognizer,
+            });
             pendingStop = stop;
             void stop.then((outcome) => {
               pendingStop = null;
               settledStop = outcome;
-              resolveFinalize(outcome);
             });
-          };
-
-          const finalize = (): Promise<AzureFinalizationOutcome> => {
-            return new Promise((resolveFinalize) => {
-              if (isFinalized) {
-                console.log(
-                  "[Azure Streaming] Already finalized, returning transcript",
-                );
-                if (pendingStop) {
-                  settle(resolveFinalize, pendingStop);
-                  return;
-                }
-                resolveFinalize(
-                  settledStop ?? {
-                    transcript: fullTranscript,
-                    settlement: "confirmed",
-                  },
-                );
-                return;
-              }
-
-              isFinalized = true;
-              console.log("[Azure Streaming] Finalizing session...");
-
-              // Closing the push stream is what marks the audio as over. The
-              // recognizer then emits the last `recognized` event for whatever
-              // it still holds and calls the stop callback after it.
-              closePushStream();
-
-              settle(
-                resolveFinalize,
-                settleAzureStop({
-                  recognizer: activeRecognizer,
-                  wasCanceled: () => canceledAfterStartup,
-                  readTranscript: () => fullTranscript,
-                  closeRecognizer,
-                  resolveFinalize: () => {},
-                }),
-              );
-            });
+            return stop;
           };
 
           const cleanup = () => {
