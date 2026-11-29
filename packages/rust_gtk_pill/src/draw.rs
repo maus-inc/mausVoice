@@ -399,6 +399,24 @@ fn draw_edge_gradient(
     cr.restore().ok();
 }
 
+/// Paints the loading stage-text scrim as a Cairo radial gradient in
+/// unit-ellipse space, so both axes feather to transparent.
+fn draw_stage_scrim(cr: &cairo::Context, scrim: &rust_pill_shared::LoadingStageScrim) {
+    if cr.save().is_err() {
+        return;
+    }
+    cr.translate(scrim.center_x, scrim.center_y);
+    cr.scale(scrim.radius_x, scrim.radius_y);
+    let grad = cairo::RadialGradient::new(0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+    for (off, a) in scrim.stops() {
+        grad.add_color_stop_rgba(off, 0.0, 0.0, 0.0, a);
+    }
+    let _ = cr.set_source(&grad);
+    cr.arc(0.0, 0.0, 1.0, 0.0, 2.0 * std::f64::consts::PI);
+    let _ = cr.fill();
+    let _ = cr.restore();
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_loading(
     cr: &cairo::Context,
@@ -459,8 +477,7 @@ fn draw_loading(
         // unwinding out of the signal trampoline aborts the process rather than
         // just skipping the frame.
         if let Ok(ext) = cr.text_extents(&stage) {
-            // Feathered dark scrim behind the rendered bounds, above the
-            // bar and below the text, so the indicator cannot wash it out.
+            // Feathered scrim behind the rendered bounds, below the text.
             if let Some(scrim) = rust_pill_shared::loading_stage_scrim(
                 rx,
                 ry,
@@ -472,18 +489,7 @@ fn draw_loading(
                 ext.height(),
                 expand_t,
             ) {
-                if cr.save().is_ok() {
-                    cr.translate(scrim.center_x, scrim.center_y);
-                    cr.scale(scrim.radius_x, scrim.radius_y);
-                    let grad = cairo::RadialGradient::new(0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
-                    for (off, a) in scrim.stops() {
-                        grad.add_color_stop_rgba(off, 0.0, 0.0, 0.0, a);
-                    }
-                    let _ = cr.set_source(&grad);
-                    cr.arc(0.0, 0.0, 1.0, 0.0, 2.0 * std::f64::consts::PI);
-                    let _ = cr.fill();
-                    let _ = cr.restore();
-                }
+                draw_stage_scrim(cr, &scrim);
             }
             let text_alpha = rust_pill_shared::loading_stage_text_alpha(expand_t);
             cr.set_source_rgba(1.0, 1.0, 1.0, text_alpha);

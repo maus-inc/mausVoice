@@ -378,8 +378,7 @@ fn draw_loading(
         let ext = ctx.text_extents(&stage);
         let tx = rx + (pill_w - ext.width) / 2.0 - ext.x_bearing;
         let ty = ry + (pill_h - ext.height) / 2.0 - ext.y_bearing;
-        // Feathered dark scrim behind the rendered bounds, above the bar
-        // and below the text, so the moving indicator cannot wash it out.
+        // Feathered scrim behind the rendered bounds, below the text.
         if let Some(scrim) = rust_pill_shared::loading_stage_scrim(
             rx,
             ry,
@@ -391,18 +390,7 @@ fn draw_loading(
             ext.height,
             expand_t,
         ) {
-            let stops: Vec<(f64, f64, f64, f64, f64)> = scrim
-                .stops()
-                .iter()
-                .map(|(off, a)| (*off, 0.0, 0.0, 0.0, *a))
-                .collect();
-            ctx.draw_radial_gradient_ellipse(
-                scrim.center_x,
-                scrim.center_y,
-                scrim.radius_x,
-                scrim.radius_y,
-                &stops,
-            );
+            ctx.draw_loading_scrim(&scrim);
         }
         let text_alpha = rust_pill_shared::loading_stage_text_alpha(expand_t);
         ctx.set_source_rgba(1.0, 1.0, 1.0, text_alpha);

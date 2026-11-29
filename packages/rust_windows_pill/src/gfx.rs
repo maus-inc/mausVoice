@@ -705,19 +705,23 @@ impl Gfx {
         }
     }
 
-    /// Fills an ellipse with a radial gradient, flat at the centre and
-    /// fading out to the radii. Used for the loading stage-text scrim.
-    pub(crate) fn fill_radial_gradient_ellipse(
-        &self,
-        cx: f64,
-        cy: f64,
-        radius_x: f64,
-        radius_y: f64,
-        stops: &[(f64, [f64; 4])],
-    ) {
+    /// Paints the loading stage-text scrim: a black radial gradient, flat
+    /// at the centre and fading out to the ellipse radii.
+    pub(crate) fn fill_loading_scrim(&self, scrim: &rust_pill_shared::LoadingStageScrim) {
+        let (cx, cy, radius_x, radius_y) = (
+            scrim.center_x,
+            scrim.center_y,
+            scrim.radius_x,
+            scrim.radius_y,
+        );
         if !(radius_x > 0.0 && radius_y > 0.0 && radius_x.is_finite() && radius_y.is_finite()) {
             return;
         }
+        let stops: Vec<(f64, [f64; 4])> = scrim
+            .stops()
+            .iter()
+            .map(|(off, a)| (*off, [0.0, 0.0, 0.0, *a]))
+            .collect();
         let d2d_stops: Vec<D2D1_GRADIENT_STOP> = stops
             .iter()
             .map(|(pos, c)| D2D1_GRADIENT_STOP {

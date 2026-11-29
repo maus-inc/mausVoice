@@ -372,8 +372,7 @@ fn draw_loading(
         let stage = rust_pill_shared::text_fit::elide_to_width(stage, max_w, "…", |s| {
             gfx.measure_text(s, 12.0, false).0
         });
-        // Feathered dark scrim behind the rendered bounds, above the bar
-        // and below the text, so the moving indicator cannot wash it out.
+        // Feathered scrim behind the rendered bounds, below the text.
         let (text_w, text_h) = gfx.measure_text(&stage, 12.0, false);
         if let Some(scrim) = rust_pill_shared::loading_stage_scrim(
             rx,
@@ -386,18 +385,7 @@ fn draw_loading(
             text_h,
             expand_t,
         ) {
-            let stops: Vec<(f64, [f64; 4])> = scrim
-                .stops()
-                .iter()
-                .map(|(off, a)| (*off, [0.0, 0.0, 0.0, *a]))
-                .collect();
-            gfx.fill_radial_gradient_ellipse(
-                scrim.center_x,
-                scrim.center_y,
-                scrim.radius_x,
-                scrim.radius_y,
-                &stops,
-            );
+            gfx.fill_loading_scrim(&scrim);
         }
         let text_alpha = rust_pill_shared::loading_stage_text_alpha(expand_t);
         gfx.draw_text_centered(
