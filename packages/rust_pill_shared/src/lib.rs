@@ -522,6 +522,114 @@ pub fn loading_stage_text_budget(pill_w: f64, expanded_pill_w: f64) -> f64 {
     (target_w - 2.0 * LOADING_STAGE_TEXT_INSET).max(0.0)
 }
 
+/// Horizontal padding between the rendered stage-text bounds and the flat
+/// core of the contrast scrim behind it.
+pub const LOADING_STAGE_SCRIM_PAD_X: f64 = 8.0;
+/// Vertical padding between the rendered stage-text bounds and the flat core
+/// of the contrast scrim behind it.
+pub const LOADING_STAGE_SCRIM_PAD_Y: f64 = 4.0;
+/// Horizontal distance over which the scrim fades from its core opacity to
+/// fully transparent, so it never reads as a rectangular badge.
+pub const LOADING_STAGE_SCRIM_FEATHER_X: f64 = 10.0;
+/// Vertical distance over which the scrim fades to fully transparent.
+pub const LOADING_STAGE_SCRIM_FEATHER_Y: f64 = 7.0;
+/// Peak black opacity of the scrim at its core. Strong enough to darken the
+/// dimmed loading indicator (`0.22` white) passing behind white text, weak
+/// enough to blend into the already-dark pill background.
+pub const LOADING_STAGE_SCRIM_ALPHA: f64 = 0.38;
+
+/// Feathered contrast zone behind the loading stage text.
+///
+/// The zone is an ellipse centred on the rendered text: flat at
+/// [`LOADING_STAGE_SCRIM_ALPHA`] out to `flat_fraction` of its radii, then
+/// fading to transparent at the outer edge. Renderers paint it with their
+/// native radial-gradient primitive after the loading bar and before the
+/// text, so the moving indicator is darkened locally while the text stays
+/// crisp above it. All geometry is clamped inside the pill.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LoadingStageScrim {
+    /// Centre of the scrim ellipse (the rendered text centre, clamped to the pill).
+    pub center_x: f64,
+    pub center_y: f64,
+    /// Outer radii of the ellipse (core plus feather), never beyond the pill.
+    pub radius_x: f64,
+    pub radius_y: f64,
+    /// Normalised radial distance at which the fade to transparent begins.
+    pub flat_fraction: f64,
+    /// Peak opacity after `expand_t` scaling.
+    pub alpha: f64,
+}
+
+impl LoadingStageScrim {
+    /// Gradient stops `(offset, alpha)` shared by every renderer: flat at
+    /// peak opacity, then transparent at the outer edge.
+    pub fn stops(&self) -> [(f64, f64); 3] {
+        [
+            (0.0, self.alpha),
+            (self.flat_fraction, self.alpha),
+            (1.0, 0.0),
+        ]
+    }
+}
+
+/// Computes the contrast scrim for one frame from the *actual rendered*
+/// stage-text bounds (after elision), in pill coordinates.
+///
+/// `text_x`/`text_y` are the top-left of the rendered text ink and
+/// `text_w`/`text_h` its measured size. Returns `None` for non-finite or
+/// degenerate geometry, an invisible expansion, or empty text, so no
+/// backend ever receives `NaN` coordinates or paints a stray blob.
+#[allow(clippy::too_many_arguments)]
+pub fn loading_stage_scrim(
+    rx: f64,
+    ry: f64,
+    pill_w: f64,
+    pill_h: f64,
+    text_x: f64,
+    text_y: f64,
+    text_w: f64,
+    text_h: f64,
+    expand_t: f64,
+) -> Option<LoadingStageScrim> {
+    if ![rx, ry, pill_w, pill_h, text_x, text_y, text_w, text_h]
+        .iter()
+        .all(|v| v.is_finite())
+        || pill_w <= 0.0
+        || pill_h <= 0.0
+        || text_w <= 0.0
+        || text_h <= 0.0
+    {
+        return None;
+    }
+    let alpha = LOADING_STAGE_SCRIM_ALPHA * unit_progress(expand_t);
+    if alpha <= 0.0 {
+        return None;
+    }
+    // Core follows the rendered bounds; outer adds the feather. Both are
+    // clamped to the pill so a long (elided) label cannot bleed past it.
+    let core_w = (text_w + 2.0 * LOADING_STAGE_SCRIM_PAD_X).min(pill_w);
+    let core_h = (text_h + 2.0 * LOADING_STAGE_SCRIM_PAD_Y).min(pill_h);
+    let outer_w = (core_w + 2.0 * LOADING_STAGE_SCRIM_FEATHER_X).min(pill_w);
+    let outer_h = (core_h + 2.0 * LOADING_STAGE_SCRIM_FEATHER_Y).min(pill_h);
+    if outer_w <= 0.0 || outer_h <= 0.0 {
+        return None;
+    }
+    let center_x = (text_x + text_w / 2.0).clamp(rx, rx + pill_w);
+    let center_y = (text_y + text_h / 2.0).clamp(ry, ry + pill_h);
+    // Radial distance (in unit-ellipse space) at which the core edge sits,
+    // averaged over the axes; clamped so the flat region always leaves a
+    // visible fade even when the pill clamps the feather away.
+    let flat_fraction = ((core_w / outer_w) + (core_h / outer_h)) / 2.0;
+    Some(LoadingStageScrim {
+        center_x,
+        center_y,
+        radius_x: outer_w / 2.0,
+        radius_y: outer_h / 2.0,
+        flat_fraction: flat_fraction.clamp(0.0, 0.85),
+        alpha,
+    })
+}
+
 /// Geometry and opacities for one frame of the pill loading bar.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LoadingBarLayout {
@@ -4676,6 +4784,53 @@ mod tests {
     }
 
     #[test]
+    fn loading_stage_scrim_follows_rendered_bounds_and_feathers() {
+        // Short label: narrow scrim centred on the text, not pill-wide.
+        let short = loading_stage_scrim(40.0, 20.0, 120.0, 32.0, 85.0, 30.0, 30.0, 12.0, 1.0)
+            .expect("short label gets a scrim");
+        assert!((short.center_x - 100.0).abs() < 1e-12);
+        assert!((short.center_y - 36.0).abs() < 1e-12);
+        assert!(
+            (short.radius_x
+                - (30.0 / 2.0 + LOADING_STAGE_SCRIM_PAD_X + LOADING_STAGE_SCRIM_FEATHER_X))
+                .abs()
+                < 1e-12
+        );
+        assert!(
+            short.radius_x * 2.0 < 120.0,
+            "short label must not get a pill-wide scrim"
+        );
+        // Long label: wider scrim, still clamped inside the pill.
+        let long = loading_stage_scrim(40.0, 20.0, 120.0, 32.0, 48.0, 30.0, 104.0, 12.0, 1.0)
+            .expect("long label gets a scrim");
+        assert!(long.radius_x > short.radius_x);
+        assert!(long.center_x - long.radius_x >= 40.0 - 1e-12);
+        assert!(long.center_x + long.radius_x <= 160.0 + 1e-12);
+        // Feather: flat core then transparent edge, peak scales with expand_t.
+        let stops = short.stops();
+        assert_eq!(stops[0], (0.0, LOADING_STAGE_SCRIM_ALPHA));
+        assert_eq!(stops[1].1, LOADING_STAGE_SCRIM_ALPHA);
+        assert!(stops[1].0 > 0.0 && stops[1].0 < 0.9);
+        assert_eq!(stops[2], (1.0, 0.0));
+        let half = loading_stage_scrim(40.0, 20.0, 120.0, 32.0, 85.0, 30.0, 30.0, 12.0, 0.5)
+            .expect("half-expanded pill still gets a scrim");
+        assert!((half.alpha - LOADING_STAGE_SCRIM_ALPHA * 0.5).abs() < 1e-12);
+        // Degenerate inputs paint nothing rather than NaN geometry.
+        assert!(loading_stage_scrim(40.0, 20.0, 120.0, 32.0, 85.0, 30.0, 0.0, 12.0, 1.0).is_none());
+        assert!(
+            loading_stage_scrim(40.0, 20.0, 120.0, 32.0, 85.0, 30.0, 30.0, 12.0, 0.0).is_none()
+        );
+        for bad in [f64::NAN, f64::INFINITY] {
+            assert!(
+                loading_stage_scrim(bad, 20.0, 120.0, 32.0, 85.0, 30.0, 30.0, 12.0, 1.0).is_none()
+            );
+            assert!(
+                loading_stage_scrim(40.0, 20.0, 120.0, 32.0, 85.0, 30.0, bad, 12.0, 1.0).is_none()
+            );
+        }
+    }
+
+    #[test]
     fn all_three_pills_draw_loading_bar_behind_stage_text_with_balanced_state() {
         let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         for crate_dir in ["rust_gtk_pill", "rust_macos_pill", "rust_windows_pill"] {
@@ -4698,9 +4853,15 @@ mod tests {
             assert!(body.contains("bar.track_alpha") && body.contains("bar.indicator_alpha"));
             assert!(body.contains("rust_pill_shared::loading_stage_text_alpha("));
             assert!(body.contains("rust_pill_shared::loading_stage_text_budget("));
+            assert!(body.contains("rust_pill_shared::loading_stage_scrim("));
             assert!(body.contains("rust_pill_shared::text_fit::elide_to_width("));
             let bar_pos = body.find("rust_pill_shared::loading_bar_layout(").unwrap();
             let stage_pos = body.find("if let Some(stage) = stage").unwrap();
+            let scrim_pos = body.find("rust_pill_shared::loading_stage_scrim(").unwrap();
+            assert!(
+                bar_pos < scrim_pos && stage_pos < scrim_pos,
+                "{crate_dir}: scrim must follow the bar and the rendered stage bounds"
+            );
             let grad_pos = body.find("draw_edge_gradient(").unwrap();
             assert!(bar_pos < stage_pos && stage_pos < grad_pos);
             assert_eq!(body.matches("draw_edge_gradient(").count(), 1);

@@ -95,6 +95,15 @@ extern "C" {
         end_point: CGPoint,
         options: u32,
     );
+    fn CGContextDrawRadialGradient(
+        c: CGContextRef,
+        gradient: CGGradientRef,
+        start_center: CGPoint,
+        start_radius: f64,
+        end_center: CGPoint,
+        end_radius: f64,
+        options: u32,
+    );
 }
 
 pub struct TextExtents {
@@ -451,6 +460,57 @@ impl Ctx {
             CGGradientRelease(gradient);
             CGColorSpaceRelease(color_space);
         }
+    }
+
+    /// Fills an ellipse with a radial gradient, flat at the centre and
+    /// fading out to the radii. Used for the loading stage-text scrim.
+    pub fn draw_radial_gradient_ellipse(
+        &self,
+        cx: f64,
+        cy: f64,
+        radius_x: f64,
+        radius_y: f64,
+        stops: &[(f64, f64, f64, f64, f64)],
+    ) {
+        if !(radius_x > 0.0 && radius_y > 0.0 && radius_x.is_finite() && radius_y.is_finite()) {
+            return;
+        }
+        self.save();
+        self.translate(cx, cy);
+        self.scale(radius_x, radius_y);
+        self.new_sub_path();
+        self.arc(0.0, 0.0, 1.0, 0.0, 2.0 * std::f64::consts::PI);
+        self.clip();
+        unsafe {
+            let color_space = CGColorSpaceCreateDeviceRGB();
+            let mut components = Vec::with_capacity(stops.len() * 4);
+            let mut locations = Vec::with_capacity(stops.len());
+            for &(loc, r, g, b, a) in stops {
+                locations.push(loc);
+                components.push(r);
+                components.push(g);
+                components.push(b);
+                components.push(a);
+            }
+            let gradient = CGGradientCreateWithColorComponents(
+                color_space,
+                components.as_ptr(),
+                locations.as_ptr(),
+                stops.len(),
+            );
+            CGContextDrawRadialGradient(
+                self.cg,
+                gradient,
+                CGPoint { x: 0.0, y: 0.0 },
+                0.0,
+                CGPoint { x: 0.0, y: 0.0 },
+                1.0,
+                0,
+            );
+            CGGradientRelease(gradient);
+            CGColorSpaceRelease(color_space);
+        }
+        self.restore();
     }
 
     #[allow(clippy::too_many_arguments)]

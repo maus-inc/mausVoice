@@ -705,6 +705,55 @@ impl Gfx {
         }
     }
 
+    /// Fills an ellipse with a radial gradient, flat at the centre and
+    /// fading out to the radii. Used for the loading stage-text scrim.
+    pub(crate) fn fill_radial_gradient_ellipse(
+        &self,
+        cx: f64,
+        cy: f64,
+        radius_x: f64,
+        radius_y: f64,
+        stops: &[(f64, [f64; 4])],
+    ) {
+        if !(radius_x > 0.0 && radius_y > 0.0 && radius_x.is_finite() && radius_y.is_finite()) {
+            return;
+        }
+        let d2d_stops: Vec<D2D1_GRADIENT_STOP> = stops
+            .iter()
+            .map(|(pos, c)| D2D1_GRADIENT_STOP {
+                position: *pos as f32,
+                color: color(c[0], c[1], c[2], c[3]),
+            })
+            .collect();
+        unsafe {
+            let stop_col = self
+                .rt
+                .CreateGradientStopCollection(&d2d_stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                .unwrap();
+            let brush = self
+                .rt
+                .CreateRadialGradientBrush(
+                    &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                        center: vec2(cx, cy),
+                        gradientOriginOffset: vec2(0.0, 0.0),
+                        radiusX: radius_x as f32,
+                        radiusY: radius_y as f32,
+                    },
+                    None,
+                    &stop_col,
+                )
+                .unwrap();
+            self.rt.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: vec2(cx, cy),
+                    radiusX: radius_x as f32,
+                    radiusY: radius_y as f32,
+                },
+                &brush,
+            );
+        }
+    }
+
     fn text_format(&self, size: f64, bold: bool, italic: bool) -> IDWriteTextFormat {
         crate::font::create_text_format(&self.dw_factory, size as f32, bold, italic)
     }
