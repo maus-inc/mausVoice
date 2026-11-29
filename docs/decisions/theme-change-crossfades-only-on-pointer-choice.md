@@ -51,9 +51,15 @@ platform rather than by capability. See the Hindsight report
      open, only palette paint transitions: `background-color`, `border-color`,
      `color`, `fill`, `stroke`, `outline-color`, and `text-decoration-color`.
      Shadows, gradients, layout, and transforms snap.
-4. The duration is `duration.fast` (150 ms) with `easeOutCubic`. The issue asks
-   for 150 to 250 ms and `DESIGN.md` asks for 120 to 180 ms for settings
-   transitions. 150 ms is the one value that satisfies both.
+4. The duration is `duration.fast` (150 ms) with `easeInOutCubic`. Symmetric easing
+   keeps the color change visible through the middle of the window. An ease-out
+   curve completed most of the change in the first third, which read as a snap
+   (the first version used `easeOutCubic`). The duration stays at 150 ms, the
+   value that was already in place. `DESIGN.md` asks for 120 to 180 ms for
+   settings controls, and this crossfade is inside that band. The easing is a
+   deliberate departure: `DESIGN.md` specifies ease-out for these transitions,
+   and this crossfade uses ease-in-out. The departure is recorded here so it is
+   reviewed, not silent.
 5. Each flush side of the change runs inside the same task as the change. The
    window timer starts after the second flush.
 

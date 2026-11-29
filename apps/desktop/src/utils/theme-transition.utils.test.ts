@@ -108,7 +108,7 @@ describe("changeThemeScheme", () => {
     vi.advanceTimersByTime(100);
     changeThemeScheme(() => {}, { animate: true });
 
-    // The first window would have closed at 150ms. It must not close the second.
+    // The first window would have closed at the crossfade duration. It must not close the second.
     vi.advanceTimersByTime(THEME_CROSSFADE_DURATION_MS - 100);
     expect(root().hasAttribute(THEME_CROSSFADE_ATTRIBUTE)).toBe(true);
 

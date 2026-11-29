@@ -365,13 +365,15 @@ export const theme = createTheme({
             transitionDelay: "0ms",
           },
         // The View Transition path (changeThemeScheme) crossfades the root
-        // snapshot. Give it the same duration and easing as the CSS path.
+        // snapshot. Give the group and both snapshot layers the same duration
+        // and easing as the CSS path. The layers carry the visible cross-dissolve.
         // WARNING: this rule is global. Any future view transition must set its
         // own duration or use view transition types, or it inherits this one.
-        "::view-transition-group(root)": {
-          animationDuration: `${THEME_CROSSFADE_DURATION_MS}ms`,
-          animationTimingFunction: THEME_CROSSFADE_EASING,
-        },
+        "::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root)":
+          {
+            animationDuration: `${THEME_CROSSFADE_DURATION_MS}ms`,
+            animationTimingFunction: THEME_CROSSFADE_EASING,
+          },
         // Every other scheme change lands without a transition. The guard
         // forces a style flush while this applies, then removes it.
         [`html[${THEME_SNAP_ATTRIBUTE}] *, html[${THEME_SNAP_ATTRIBUTE}] *::before, html[${THEME_SNAP_ATTRIBUTE}] *::after`]:

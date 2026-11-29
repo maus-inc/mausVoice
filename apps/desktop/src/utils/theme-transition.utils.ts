@@ -2,7 +2,7 @@ import { flushSync } from "react-dom";
 import {
   cssEase,
   duration,
-  easeOutCubic,
+  easeInOutCubic,
   reducedMotionQuery,
 } from "../styles/motion";
 import { getPlatform } from "./env.utils";
@@ -37,8 +37,11 @@ export const THEME_CROSSFADE_PROPERTIES = [
   "text-decoration-color",
 ] as const;
 
+// 150 ms with symmetric easing. An ease-out curve finishes most of the color
+// change in the first third of the window, which reads as a snap. In-out keeps
+// the change visible through the middle of the window.
 export const THEME_CROSSFADE_DURATION_MS = Math.round(duration.fast * 1000);
-export const THEME_CROSSFADE_EASING = cssEase(easeOutCubic);
+export const THEME_CROSSFADE_EASING = cssEase(easeInOutCubic);
 
 let generation = 0;
 let crossfadeInFlight = false;
