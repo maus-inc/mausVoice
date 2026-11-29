@@ -21,12 +21,13 @@ const parseExternalWebUrl = (href: string | undefined): string | null => {
 };
 
 export const createMarkdownLink = (description: string) => {
-  const MarkdownLink = ({ href, children }: ComponentProps<"a">) => {
+  const MarkdownLink = ({ href, title, children }: ComponentProps<"a">) => {
     const url = parseExternalWebUrl(href);
-    if (!url) return <span>{children}</span>;
+    if (!url) return <span title={title}>{children}</span>;
     return (
       <a
         href={url}
+        title={title}
         target="_blank"
         rel="noopener noreferrer"
         onClick={(event) => {

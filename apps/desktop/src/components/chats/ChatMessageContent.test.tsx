@@ -178,7 +178,7 @@ describe("ChatMessageContent bubble spacing, wrapping, and markdown containment"
         parts={[
           {
             kind: "text",
-            text: "Visit [Docs](https://docs.example.com/guide), skip [App](file:///etc/hosts), and skip [Auth](https://user:pass@example.com).",
+            text: 'Visit [Docs](https://docs.example.com/guide "Documentation"), skip [App](file:///etc/hosts), and skip [Auth](https://user:pass@example.com).',
           },
         ]}
         permissions={[]}
@@ -195,6 +195,7 @@ describe("ChatMessageContent bubble spacing, wrapping, and markdown containment"
     expect(anchors[0].getAttribute("href")).toBe(
       "https://docs.example.com/guide",
     );
+    expect(anchors[0].getAttribute("title")).toBe("Documentation");
     expect(container.textContent).toContain("App");
     expect(container.textContent).toContain("Auth");
 
