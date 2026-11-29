@@ -7,7 +7,10 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   state: {
     transcriptionById: {} as Record<string, Transcription>,
-    transcriptions: { transcriptionIds: [] as string[] },
+    transcriptions: {
+      transcriptionIds: [] as string[],
+      status: "idle" as string,
+    },
   },
 }));
 vi.mock("../repos", () => ({
@@ -60,6 +63,7 @@ describe("visible transcription loads", () => {
     mocks.error.mockReset();
     mocks.state.transcriptionById = {};
     mocks.state.transcriptions.transcriptionIds = [];
+    mocks.state.transcriptions.status = "idle";
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -306,5 +310,39 @@ describe("visible transcription loads", () => {
     await refresh;
     expect(mocks.state.transcriptions.transcriptionIds).toEqual(["one"]);
     expect(mocks.list).toHaveBeenCalledTimes(2);
+  });
+
+  it("marks the list loading while the first request is in flight, then success", async () => {
+    const { refreshVisibleTranscriptions } =
+      await import("./visible-transcriptions");
+    const pending = deferred<Transcription[]>();
+    mocks.list.mockReturnValue(pending.promise);
+    const refresh = refreshVisibleTranscriptions(() => true);
+    // Before the repo answers, History must be able to tell "loading" from a
+    // settled empty list, or it flashes the empty state over the fetch.
+    expect(mocks.state.transcriptions.status).toBe("loading");
+    pending.resolve([row("one")]);
+    await refresh;
+    expect(mocks.state.transcriptions.status).toBe("success");
+    expect(mocks.state.transcriptions.transcriptionIds).toEqual(["one"]);
+  });
+
+  it("settles success with an empty list so the genuine empty state can show", async () => {
+    const { refreshVisibleTranscriptions } =
+      await import("./visible-transcriptions");
+    mocks.list.mockResolvedValue([]);
+    await refreshVisibleTranscriptions(() => true);
+    expect(mocks.state.transcriptions.status).toBe("success");
+    expect(mocks.state.transcriptions.transcriptionIds).toEqual([]);
+  });
+
+  it("marks the list error when the request fails, and still rejects", async () => {
+    const { refreshVisibleTranscriptions } =
+      await import("./visible-transcriptions");
+    mocks.list.mockRejectedValue(new Error("boom"));
+    await expect(refreshVisibleTranscriptions(() => true)).rejects.toThrow(
+      "boom",
+    );
+    expect(mocks.state.transcriptions.status).toBe("error");
   });
 });

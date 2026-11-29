@@ -74,7 +74,10 @@ const SettingsRailLink = ({
       px: 1.5,
       borderRadius: 1,
       fontSize: "0.8125rem",
-      fontWeight: selected ? 600 : 500,
+      // Constant weight: selection is carried by the colour wash below, and a
+      // weight change on select would shift the label's width (layout movement
+      // on a frequent navigation action).
+      fontWeight: 500,
       color: selected ? "text.primary" : "text.secondary",
       textDecoration: "none",
       whiteSpace: "nowrap",

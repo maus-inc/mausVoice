@@ -25,6 +25,7 @@ import { describe, expect, it } from "vitest";
 
 const REPO_ROOT = new URL("../../../../", import.meta.url);
 const COMPONENTS_DIR = new URL("apps/desktop/src/components/", REPO_ROOT);
+const STYLES_DIR = new URL("apps/desktop/src/styles/", REPO_ROOT);
 
 /**
  * Surfaces allowed to keep a hardcoded CSS transition time, each with the
@@ -35,19 +36,34 @@ const COMPONENTS_DIR = new URL("apps/desktop/src/components/", REPO_ROOT);
  */
 const EXCEPTIONS: Record<string, string> = {};
 
-/** Every non-test component source, found rather than listed. */
+/**
+ * Every non-test component and style source, found rather than listed. Style
+ * `.ts` files are included because a `*.styles.ts` module can hardcode a
+ * transition just as easily as a `.tsx` component (the first pass missed one
+ * that way). `motion.ts` itself is the token source and is exempt: it defines
+ * the durations and the `cssTransition` builder the guard enforces.
+ */
 const discoverSources = (dir: URL): string[] => {
   const out: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = new URL(entry.name + (entry.isDirectory() ? "/" : ""), dir);
     if (entry.isDirectory()) {
       out.push(...discoverSources(full));
-    } else if (entry.name.endsWith(".tsx") && !entry.name.includes(".test.")) {
+    } else if (
+      (entry.name.endsWith(".tsx") || entry.name.endsWith(".ts")) &&
+      !entry.name.includes(".test.") &&
+      entry.name !== "motion.ts"
+    ) {
       out.push(fileURLToPath(full));
     }
   }
   return out;
 };
+
+const allSources = (): string[] => [
+  ...discoverSources(COMPONENTS_DIR),
+  ...discoverSources(STYLES_DIR),
+];
 
 /**
  * A hardcoded time literal inside a CSS `transition` value.
@@ -80,11 +96,11 @@ const findViolations = (path: string): Violation[] => {
 
 describe("motion token coverage", () => {
   it("builds every product CSS transition from the shared tokens", () => {
-    const sources = discoverSources(COMPONENTS_DIR);
+    const sources = allSources();
     expect(sources.length).toBeGreaterThan(0);
 
     const violations = sources.flatMap(findViolations).filter((v) => {
-      const key = v.file.replace("apps/desktop/src/components/", "");
+      const key = v.file.replace("apps/desktop/src/", "");
       return !(key in EXCEPTIONS);
     });
 
@@ -100,11 +116,11 @@ describe("motion token coverage", () => {
   it("keeps the exception list honest", () => {
     // An exception that no longer matches a real violation is dead weight and
     // hides the next drift, so every named exception must still be load-bearing.
-    const sources = discoverSources(COMPONENTS_DIR);
+    const sources = allSources();
     const all = sources.flatMap(findViolations);
     for (const key of Object.keys(EXCEPTIONS)) {
       const stillViolates = all.some(
-        (v) => v.file.replace("apps/desktop/src/components/", "") === key,
+        (v) => v.file.replace("apps/desktop/src/", "") === key,
       );
       expect(
         stillViolates,

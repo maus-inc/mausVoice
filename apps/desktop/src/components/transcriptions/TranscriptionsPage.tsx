@@ -21,6 +21,8 @@ import { useAppStore } from "../../store";
 import { threadDayGroup, type ThreadDayGroup } from "../../utils/date.utils";
 import { TranscriptionsSideEffects } from "./TranscriptionsSideEffects";
 import { TranscriptionRow } from "./TranscriptRow";
+import { HistoryListSkeleton } from "./HistoryListSkeleton";
+import { refreshVisibleTranscriptions } from "../../utils/visible-transcriptions";
 import { ScrollListPage } from "../common/ScrollListPage";
 import {
   AUTO_LANGUAGE,
@@ -137,6 +139,20 @@ export default function TranscriptionsPage() {
   const transcriptionIds = useAppStore(
     (state) => state.transcriptions.transcriptionIds,
   );
+  const transcriptionStatus = useAppStore(
+    (state) => state.transcriptions.status,
+  );
+  // The first load is async, so an empty id list does not yet mean "no
+  // transcriptions". Treat idle/loading with no rows as still loading and show
+  // a content-shaped skeleton; only a settled success with zero rows is the
+  // genuine empty state, and a settled error gets its own message + retry.
+  const isInitialLoading =
+    transcriptionIds.length === 0 &&
+    transcriptionStatus !== "success" &&
+    transcriptionStatus !== "error";
+  const retryHistoryLoad = () => {
+    void refreshVisibleTranscriptions(() => true).catch(console.error);
+  };
   const transcriptionCreatedAtSignature = useAppStore((state) =>
     state.transcriptions.transcriptionIds
       .map((id) => `${id}:${state.transcriptionById[id]?.createdAt ?? ""}`)
@@ -220,22 +236,50 @@ export default function TranscriptionsPage() {
               <FormattedMessage defaultMessage="Import audio" />
             </Button>
           }
+          loading={isInitialLoading}
+          loadingState={<HistoryListSkeleton />}
           emptyState={
-            <Stack spacing={1} sx={{ alignItems: "center", px: 2 }}>
-              <Typography
-                variant="h6"
-                component="h2"
-                sx={{ textAlign: "center" }}
-              >
-                <FormattedMessage defaultMessage="No transcriptions yet." />
-              </Typography>
-              <Typography
-                variant="body2"
-                sx={{ color: "text.secondary", textAlign: "center" }}
-              >
-                <FormattedMessage defaultMessage="Dictate something, or import an audio file to get started." />
-              </Typography>
-            </Stack>
+            transcriptionStatus === "error" ? (
+              <Stack spacing={1} sx={{ alignItems: "center", px: 2 }}>
+                <Typography
+                  variant="h6"
+                  component="h2"
+                  sx={{ textAlign: "center" }}
+                >
+                  <FormattedMessage defaultMessage="Couldn't load your history." />
+                </Typography>
+                <Typography
+                  variant="body2"
+                  sx={{ color: "text.secondary", textAlign: "center" }}
+                >
+                  <FormattedMessage defaultMessage="Something went wrong reading your transcriptions." />
+                </Typography>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={retryHistoryLoad}
+                  sx={{ textTransform: "none", borderRadius: 999, mt: 1 }}
+                >
+                  <FormattedMessage defaultMessage="Try again" />
+                </Button>
+              </Stack>
+            ) : (
+              <Stack spacing={1} sx={{ alignItems: "center", px: 2 }}>
+                <Typography
+                  variant="h6"
+                  component="h2"
+                  sx={{ textAlign: "center" }}
+                >
+                  <FormattedMessage defaultMessage="No transcriptions yet." />
+                </Typography>
+                <Typography
+                  variant="body2"
+                  sx={{ color: "text.secondary", textAlign: "center" }}
+                >
+                  <FormattedMessage defaultMessage="Dictate something, or import an audio file to get started." />
+                </Typography>
+              </Stack>
+            )
           }
           items={transcriptionIds}
           computeItemKey={(id) => id}

@@ -78,7 +78,10 @@ const ModelRow = ({
           variant="body2"
           noWrap
           sx={{
-            fontWeight: selected ? 600 : 400,
+            // Constant weight: the selected row is already filled by
+            // activeRowSx (data-active), so bolding the name on select would
+            // only shift its truncation width for no added signal.
+            fontWeight: 400,
             lineHeight: 1.3,
           }}
         >

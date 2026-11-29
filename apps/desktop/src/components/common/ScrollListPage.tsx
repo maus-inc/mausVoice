@@ -43,6 +43,18 @@ export type ScrollListPageProps<Item> = {
   itemWrapperSx?: SxProps<Theme>;
   itemContainerSx?: SxProps<Theme>;
   emptyState?: ReactNode;
+  /**
+   * True while the first page of items is still loading. Only consulted when
+   * `items` is empty: a list that already has rows keeps them during a
+   * background refresh rather than flashing a placeholder over settled content.
+   */
+  loading?: boolean;
+  /**
+   * A content-shaped placeholder shown in place of `emptyState` while `loading`
+   * is true and there are no rows yet. Keeping the empty state for a settled
+   * zero-result load is what stops "no items yet" from flashing during a fetch.
+   */
+  loadingState?: ReactNode;
   hasMore?: boolean;
   onLoadMore?: () => void;
 };
@@ -59,6 +71,8 @@ export function ScrollListPage<Item>({
   itemWrapperSx,
   itemContainerSx,
   emptyState,
+  loading = false,
+  loadingState,
   hasMore,
   onLoadMore,
 }: ScrollListPageProps<Item>) {
@@ -217,14 +231,23 @@ export function ScrollListPage<Item>({
             sx={{
               flex: 1,
               display: "flex",
-              alignItems: "center",
+              // A loading placeholder sits where the rows will arrive (top
+              // aligned); a settled empty state stays centred in the canvas.
+              alignItems: loading ? "flex-start" : "center",
               justifyContent: "center",
               overflow: "auto",
             }}
           >
             {/* Auto margins center content when it fits and collapse to zero when it overflows. */}
-            <Container maxWidth={contentMaxWidth} sx={{ pb: 8, my: "auto" }}>
-              {emptyState || (
+            <Container
+              maxWidth={contentMaxWidth}
+              sx={{ pb: 8, ...(loading ? { pt: 1 } : { my: "auto" }) }}
+            >
+              {loading ? (
+                loadingState
+              ) : emptyState ? (
+                emptyState
+              ) : (
                 <Stack
                   spacing={1}
                   sx={{

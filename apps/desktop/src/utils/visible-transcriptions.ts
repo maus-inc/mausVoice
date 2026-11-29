@@ -67,31 +67,51 @@ export const refreshVisibleTranscriptions = async (
   isCurrent: () => boolean,
 ): Promise<void> => {
   const generation = getLocalDataClearGeneration();
-  while (isCurrent() && !isLocalDataClearRequested()) {
-    const revision = getTranscriptionDeletionRevision();
-    const before = getAppState().transcriptionById;
-    const rows = await getTranscriptionRepo().listTranscriptions();
-    if (
-      !isCurrent() ||
-      isLocalDataClearRequested() ||
-      getLocalDataClearGeneration() !== generation
-    )
-      return;
-    if (revision !== getTranscriptionDeletionRevision()) continue;
-    const visible = rows.filter((row) => !isTranscriptionPendingDelete(row.id));
-    // A retry or edit can finish while the list request is in flight. Do not
-    // replace its newer row with the list request’s earlier snapshot.
-    const current = getAppState().transcriptionById;
-    const unchanged = visible.filter(
-      (row) => getRec(before, row.id) === getRec(current, row.id),
-    );
-    produceAppState((draft) => {
-      registerTranscriptions(draft, unchanged);
-      draft.transcriptions.transcriptionIds = withSessionOnlyRows(
-        visible.map((row) => row.id),
-        draft.transcriptionById,
+  // Drive the list status so History can tell "still loading" apart from a
+  // settled zero-result load. Without this the page flashed its empty state
+  // ("No transcriptions yet") over a fetch that had not returned yet. A
+  // background refresh flips this too, but the page only shows a placeholder
+  // when there are no rows yet, so settled content is never covered.
+  produceAppState((draft) => {
+    draft.transcriptions.status = "loading";
+  });
+  try {
+    while (isCurrent() && !isLocalDataClearRequested()) {
+      const revision = getTranscriptionDeletionRevision();
+      const before = getAppState().transcriptionById;
+      const rows = await getTranscriptionRepo().listTranscriptions();
+      if (
+        !isCurrent() ||
+        isLocalDataClearRequested() ||
+        getLocalDataClearGeneration() !== generation
+      )
+        return;
+      if (revision !== getTranscriptionDeletionRevision()) continue;
+      const visible = rows.filter(
+        (row) => !isTranscriptionPendingDelete(row.id),
       );
-    });
-    return;
+      // A retry or edit can finish while the list request is in flight. Do not
+      // replace its newer row with the list request’s earlier snapshot.
+      const current = getAppState().transcriptionById;
+      const unchanged = visible.filter(
+        (row) => getRec(before, row.id) === getRec(current, row.id),
+      );
+      produceAppState((draft) => {
+        registerTranscriptions(draft, unchanged);
+        draft.transcriptions.transcriptionIds = withSessionOnlyRows(
+          visible.map((row) => row.id),
+          draft.transcriptionById,
+        );
+        draft.transcriptions.status = "success";
+      });
+      return;
+    }
+  } catch (error) {
+    if (isCurrent() && !isLocalDataClearRequested()) {
+      produceAppState((draft) => {
+        draft.transcriptions.status = "error";
+      });
+    }
+    throw error;
   }
 };
