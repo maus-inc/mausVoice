@@ -1,0 +1,124 @@
+# Interaction, loading-state, and visual-craft research
+
+Extends [`motion-research-sources.md`](./motion-research-sources.md) (72 motion-focused
+URLs) into the broader interaction-quality surface that #406 §3–§6 asks for: loading
+and progress states, micro-interaction craft, typography/visual stability, and the
+accessibility/touch details that make an interface feel finished. This is a source
+ledger plus an actionable principle extract, not a claim that every linked page was
+read line by line. Fetch status is recorded honestly per source.
+
+The repo's own [`apps/desktop/DESIGN.md`](../apps/desktop/DESIGN.md) and
+[`design-system-baseline.md`](../apps/desktop/docs/design-system-baseline.md) remain the
+authority. External material is supporting evidence; where it conflicts with the
+repo's established conventions (for example the baseline's chrome-tinted `outline`
+focus ring versus Rauno's box-shadow preference), the repo wins and the difference is
+noted rather than imported.
+
+## New sources fetched for this pass
+
+| #   | Source                                                                                                                                                    | Fetch                     | Contribution                                                                                                                                                                                  |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 73  | [NN/g: Skeleton Screens 101](https://www.nngroup.com/articles/skeleton-screens/)                                                                          | full                      | Skeletons are for full-page loads with predictable structure; match the final geometry; static/animated/frame-display types; frame-display is not recommended; decision rules by wait length. |
+| 74  | [NN/g: Progress Indicators](https://www.nngroup.com/articles/progress-indicators/)                                                                        | full                      | Visibility of system status; immediate feedback on every action; spinner for 2–10s, percent-done for ≥10s or record-series; never a static "Loading…"; explain the wait; allow cancel.        |
+| 75  | [Emil Kowalski: Great Animations](https://emilkowal.ski/ui/great-animations)                                                                              | partial (demo-heavy)      | Natural springs, ease-out under ~300ms, purpose, frequency (never animate keyboard-initiated actions), transform/opacity for composite-only work.                                             |
+| 76  | [Emil Kowalski: You Don't Need Animations](https://emilkowal.ski/ui/you-dont-need-animations)                                                             | search excerpt            | Purposeful animation; press scale acknowledges input; toast enter/exit gives spatial consistency; delight only for rare interactions; <300ms; tooltip delay then instant sibling hover.       |
+| 77  | [Rauno Freiberg: Web Interface Guidelines](https://interfaces.rauno.me/)                                                                                  | full                      | Concrete interactivity/typography/motion/touch/a11y/design checklist (extracted below).                                                                                                       |
+| 78  | [Rauno Freiberg: Invisible Details of Interaction Design](https://rauno.me/articles/invisible-details-of-interaction-design)                              | not fetched (site blocks) | Referenced via secondary coverage only; interruptibility, momentum, Fitts's law, fidgetability. Not claimed as read.                                                                          |
+| 79  | [Loading skeleton problem (Dolfy)](https://www.dolfy.ai/blog/loading-skeleton-spinner-problem-mobile-apps)                                                | search excerpt            | Layout-matched skeletons from tokens; skip skeleton under ~150–200ms; error replaces skeleton, never lingers.                                                                                 |
+| 80  | [Skeleton Screen UI for SaaS (Foundey)](https://foundey.com/blog/skeleton-screen-ui-design)                                                               | search excerpt            | Per-component independent loading/error/empty; progressive loading; never block the whole dashboard on the slowest call; button actions get a button spinner, not a context skeleton.         |
+| 81  | [Perceived performance psychology (Tim Graf)](https://timgraf.com/ui/the-psychology-of-perceived-performance-why-skeleton-screens-beat-spinners-in-2026/) | search excerpt            | "Mental silence" during loading; infinite-skeleton anti-pattern; ~10s timeout to error; dark-mode skeleton slightly lighter than surface.                                                     |
+| 82  | [Loading states in mobile apps (Appy Pie)](https://www.appypie.com/blog/loading-states-mobile-apps)                                                       | search excerpt            | Wait-time→pattern table; spinner on the button for short actions; skeleton inline for content; never show nothing; disable buttons during async to prevent re-tap.                            |
+
+## Extracted principles
+
+### Loading and progress states (NN/g + practitioner)
+
+1. **Distinguish loading, empty, error, and unavailable.** A blank or "no items yet"
+   screen during a fetch reads as broken or as genuinely empty. The empty state may
+   only appear once a load has settled with zero results. (#406 §4, NN/g.)
+2. **Match the skeleton to the final geometry.** Same row shapes, spacing, and count
+   band, so content swaps in without a layout pop. A generic three-bar skeleton leaves
+   perceived-speed value on the table. (NN/g, Dolfy.)
+3. **Choose the treatment by wait and structure.** <~200ms–1s: render content directly,
+   no loader (a flash reads as a glitch). Content with predictable structure loading
+   1–10s: content-shaped skeleton. Isolated action: a spinner on the control itself,
+   not a skeleton of the surrounding context. ≥10s or record-series: determinate
+   progress with a step/estimate and a cancel. (NN/g, Foundey, Appy Pie.)
+4. **Retain settled content during background refresh.** Never re-skeleton over data
+   the user already has; refresh in place. (Repo `useHeatmapPresentation`, NN/g.)
+5. **Never leave an infinite skeleton.** On failure, replace it with a clear error and
+   a retry; a skeleton that never resolves reads as broken. (NN/g, Tim Graf, Dolfy.)
+6. **Progress must be honest.** No invented percentages or fake completion; static
+   "Loading…" text is not a progress indicator. (NN/g, #406 §4.)
+7. **Skeletons live in the token system.** One pulse/shimmer duration and theme-aware
+   skeleton colours, referenced everywhere; dark-mode skeleton slightly lighter than
+   the surface; respect reduced motion; subtle, not aggressive shimmer. (Dolfy, Tim
+   Graf, repo `skeletonPulse`.)
+8. **Load independently, progressively.** Each dashboard/list region owns its own
+   loading/error/empty and resolves when its data arrives; do not block the page on
+   the slowest call. (Foundey.)
+
+### Micro-interaction craft (Rauno, Emil)
+
+9. **Acknowledge input immediately.** A press scale (~0.96–0.97, not 0.8) or state
+   change confirms the action registered; without it users re-click. Disable buttons
+   after submission to prevent duplicate requests. (Rauno, Emil, NN/g.)
+10. **Feedback relative to its trigger.** Inline checkmark on copy, not a toast;
+    highlight the offending input on form error. (Rauno.)
+11. **Frequent, low-novelty actions stay immediate.** No extraneous animation on
+    right-click menus, list add/delete, trivial hovers, or keyboard-initiated actions.
+    (Rauno, Emil.)
+12. **Animation proportional to trigger size.** Dialogs fade/scale from ~0.8, not 0→1;
+    ≤200ms for immediacy. (Rauno.)
+13. **Toggles take effect immediately**, no confirmation step. (Rauno.)
+14. **No dead areas between list controls**; grow padding instead. Decorative layers
+    disable `pointer-events`; interactive content disables `user-select`. (Rauno.)
+15. **Looping animations pause off-screen** to offload CPU/GPU. (Rauno.)
+
+### Typography and visual stability (Rauno)
+
+16. **Font weight must not change on hover/selected** — it shifts text width and
+    causes layout movement. Indicate selection with colour/background, not weight.
+17. **Tabular figures** (`font-variant-numeric: tabular-nums`) for timers, counts, and
+    tables so changing digits do not shift layout.
+18. **Theme switching must not fire interaction transitions** (hover/colour transitions
+    meant for explicit input should be suppressed during a scheme change).
+
+### Accessibility and touch (Rauno, W3C — already in the motion ledger)
+
+19. Icon-only controls need an explicit `aria-label`; hover tooltips must not contain
+    interactive content; a tooltip explaining _why_ a control is disabled is legitimate
+    when wrapped so it remains reachable (the repo's `PostProcessingDisabledTooltip`).
+20. Hover affordances need a resting state under `@media (hover: none)`; hover states
+    must not flash on touch press (`@media (hover: hover)`).
+21. Reduced motion suppresses nonessential movement while preserving state, focus, and
+    direct manipulation; subscribe to live preference changes.
+
+## Confirmed findings mapped to these principles
+
+- **F16 — font-weight layout shift.** `settings/SettingsLayout.tsx` nav link
+  (`fontWeight: selected ? 600 : 500`) and `settings/OpenRouterModelPicker.tsx`
+  (`fontWeight: selected ? 600 : 400`) change weight on selection, shifting text width.
+  Selection is already carried by colour / `activeRowSx`; the weight change is
+  unnecessary movement (#406 §3). Fix: constant weight, keep the existing colour wash.
+- **F1/F4/F5 — History loading vs empty.** `TranscriptionsSideEffects` loads
+  asynchronously on mount, but `ScrollListPage` shows its empty state whenever
+  `items.length === 0`, and `refreshVisibleTranscriptions` never sets the (currently
+  dead) `transcriptions.status`. A user with existing history sees "No transcriptions
+  yet" flash before the list arrives, and revisiting a settled zero-row History view
+  would revert to loading if `status === "success"` is not preserved across unmount
+  and background refreshes. Fix: drive `status` through the load, preserve settled
+  `status` and `transcriptionIds` across route exits and background refreshes, add a
+  loading branch + content-shaped skeleton to `ScrollListPage`, retain settled rows
+  during refresh, and reserve the empty state for a settled zero-result load.
+- **F7 — style-file & multi-line token drift.** `common/typography-with-more.styles.ts`,
+  `common/ElasticSlider.tsx`, and other surfaces hardcoded `150ms`/`120ms`/`160ms`/`90ms`
+  timings. Extend the motion-token guard to style `.ts` files and multi-line CSS
+  `transition` declarations, and route every product transition through `cssTransition`.
+
+## Verification approach
+
+Each fix is checked against the principle it implements: focused unit tests, the
+desktop lint/type/ui-lint gates, and before/after dark+light captures with reduced
+motion emulated. Loading-state changes additionally capture the initial-load frame
+(skeleton, not empty) and the settled frame, per #406 §9 and the NN/g decision rules.
