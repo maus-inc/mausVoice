@@ -117,6 +117,29 @@ const chromiumRuns = () => {
   return result.status === 0 && /Chrom/i.test(result.stdout ?? "");
 };
 
+/**
+ * Whether `playwright-core` can be loaded, not merely whether its directory exists.
+ *
+ * An interrupted `npm install` leaves the directory and a missing `index.js`, and
+ * a presence check then tells `setup` there is nothing to do — while every capture
+ * fails to import it.
+ */
+const playwrightRuns = () => {
+  const probe = spawnSync(
+    process.execPath,
+    ["-e", 'require("playwright-core")'],
+    {
+      env: {
+        ...process.env,
+        NODE_PATH,
+      },
+      encoding: "utf8",
+      timeout: 60_000,
+    },
+  );
+  return probe.status === 0;
+};
+
 const appIsUp = () => {
   const probe = spawnSync(process.execPath, [
     "-e",
@@ -151,9 +174,19 @@ const setup = () => {
     log(`[harness] Chromium already at ${CHROMIUM}`);
   }
 
-  if (existsSync(join(NODE_PATH, "playwright-core"))) {
+  if (playwrightRuns()) {
     log(`[harness] playwright-core already at ${NODE_PATH}`);
   } else {
+    if (existsSync(join(NODE_PATH, "playwright-core"))) {
+      log(
+        `[harness] playwright-core at ${NODE_PATH} does not load; installing it again`,
+      );
+      // npm leaves an existing partial package in place, so it is removed first.
+      rmSync(join(NODE_PATH, "playwright-core"), {
+        recursive: true,
+        force: true,
+      });
+    }
     log("[harness] installing playwright-core into /tmp/ui-capture-deps");
     mkdirSync(DEPS_DIR, { recursive: true });
     run(
@@ -190,8 +223,8 @@ const doctorChecks = () => [
     fix: "node scripts/verify/ui-harness.mjs setup",
   },
   {
-    name: "playwright-core installed",
-    ok: existsSync(join(NODE_PATH, "playwright-core")),
+    name: "playwright-core loads",
+    ok: playwrightRuns(),
     fix: "node scripts/verify/ui-harness.mjs setup",
   },
   {
@@ -269,9 +302,9 @@ const requireRecordInputs = () => {
     fail(
       "Chromium is missing or does not run; run: node scripts/verify/ui-harness.mjs setup",
     );
-  if (!existsSync(join(NODE_PATH, "playwright-core"))) {
+  if (!playwrightRuns()) {
     fail(
-      "playwright-core is missing; run: node scripts/verify/ui-harness.mjs setup",
+      "playwright-core is missing or does not load; run: node scripts/verify/ui-harness.mjs setup",
     );
   }
   if (!appIsUp()) {
