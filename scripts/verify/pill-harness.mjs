@@ -716,11 +716,22 @@ const reap = () => {
       // Already gone, which is the state we wanted.
     }
   }
+  // Every child is waited for, not only the display: the encoder is one of them,
+  // and a lock released while it is still writing lets the next run clear the
+  // directory under it. A child that ignores SIGTERM is killed rather than waited
+  // for forever.
+  const pending = [...children];
   children.clear();
+  for (let round = 0; round < 40; round += 1) {
+    const alive = pending.filter((child) => child.exitCode === null);
+    if (alive.length === 0) break;
+    for (const child of alive) child.kill(round < 20 ? "SIGTERM" : "SIGKILL");
+    sleepSync(50);
+  }
   // The display lock is released only once the server has exited: a display that
   // still answers a probe would be picked up by the next run and then vanish under
   // it when this one's SIGTERM lands.
-  if (server && server.exitCode === null) {
+  if (server && server.exitCode === null && server.signalCode === null) {
     for (let i = 0; i < 40 && server.exitCode === null; i += 1) sleepSync(50);
   }
   xvfb = null;
@@ -1038,12 +1049,11 @@ const startCapture = (framesDir, width, height, fps) =>
  * lives in `signalCode`. Reporting "exit null" for the one case this check exists
  * for would send the reader looking for the wrong thing.
  */
-const captureEnd = (capture) =>
-  capture.exitCode !== null
-    ? `exit ${capture.exitCode}`
-    : capture.signalCode
-      ? `SIG${capture.signalCode}`
-      : "no status";
+const captureEnd = (capture) => {
+  if (capture.exitCode !== null) return `exit ${capture.exitCode}`;
+  if (capture.signalCode) return `SIG${capture.signalCode}`;
+  return "no status";
+};
 
 const stopCapture = async (capture) => {
   if (capture.exitCode !== null) return captureEnd(capture);
@@ -1059,11 +1069,18 @@ const stopCapture = async (capture) => {
 
 /* --------------------------------- steps -------------------------------- */
 
+/** Long enough for GTK to draw one frame of a state change. */
+const PAINT_MS = 250;
+
 const runStep = async (context, step) => {
   const startMs = Date.now() - context.started;
   for (const message of step.send ?? []) send(context.pill, message);
   if (step.levelsMs) await sendLevels(context.pill, step.levelsMs);
-  if (step.holdMs) await sleep(step.holdMs);
+  // A step that holds for nothing ends before the toolkit has drawn the state its
+  // message asked for, and the next message can replace it unseen: the caption and
+  // the still then show a phase this step never reached. One paint is the floor.
+  const hold = step.holdMs || (step.send?.length ? PAINT_MS : 0);
+  if (hold) await sleep(hold);
   const endMs = Date.now() - context.started;
   context.segments.push({ caption: step.caption ?? "", startMs, endMs });
   // Sample stills inside the step, never at its edge: a frame on the boundary
