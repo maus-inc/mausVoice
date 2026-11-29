@@ -977,6 +977,7 @@ export const createAzureStreamingSession = async ({
     let streamSession: AzureStreamingSession | null = null;
     let pushStreamClosed = false;
     let recognizerCloseRequested = false;
+    let canceledAfterStartup = false;
     let removeAbortListener: () => void = () => undefined;
 
     const closePushStream = () => {
@@ -1061,6 +1062,13 @@ export const createAzureStreamingSession = async ({
       console.error("[Azure Streaming] Recognition canceled:", e.errorDetails);
       if (e.reason === sdk.CancellationReason.Error) {
         console.error("[Azure Streaming] Error code:", e.errorCode);
+      }
+      // A cancellation after startup ends recognition without a final result
+      // for the audio already sent. It also clears the SDK's own recognizing
+      // flag, so a later stop can return success and the stop callback would
+      // otherwise report `confirmed` over an incomplete transcript.
+      if (startupSettled) {
+        canceledAfterStartup = true;
       }
       if (!startupSettled) {
         rejectStartup(
@@ -1170,9 +1178,15 @@ export const createAzureStreamingSession = async ({
 
               activeRecognizer.stopContinuousRecognitionAsync(
                 () => {
+                  // A cancellation after startup means the final result for
+                  // the audio already sent never arrived, and the SDK reports
+                  // the stop as successful anyway. Calling that `confirmed`
+                  // would hide the missing words from the row.
                   settle(
-                    "confirmed",
-                    "[Azure Streaming] Recognition stopped, final transcript length:",
+                    canceledAfterStartup ? "socket_closed" : "confirmed",
+                    canceledAfterStartup
+                      ? "[Azure Streaming] Recognition stopped after a cancellation, final transcript length:"
+                      : "[Azure Streaming] Recognition stopped, final transcript length:",
                   );
                 },
                 (error) => {

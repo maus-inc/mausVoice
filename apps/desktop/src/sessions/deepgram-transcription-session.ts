@@ -212,12 +212,17 @@ const startDeepgramStreaming = async (
             if (onInterimResult) {
               onInterimResult(transcriptText);
             }
-            // `speech_final` marks the end of the utterance the server was
-            // still holding, so it is the provider confirming that the audio it
-            // had has been transcribed. A plain `is_final` covers only one
-            // segment and can arrive before the rest of the buffered tail.
+            // `speech_final` marks a pause, not the end of the recording: a
+            // delayed one for an earlier utterance can arrive after the stop
+            // while the audio this session just sent is still being
+            // transcribed, and settling on it would close the socket over the
+            // words that have not come back yet. Only the closing `Metadata`
+            // summary proves the server processed everything sent, so an
+            // unfinished utterance here is logged and the wait continues.
             if (speechFinal && isFinalized) {
-              bookkeeper.complete("confirmed");
+              getLogger().verbose(
+                `[${LOGGER_PREFIX}] Utterance ended after stop, still waiting for the closing Metadata`,
+              );
             }
           } else if (!isFinal && transcriptText) {
             transcriptState.setPartial(transcriptText);

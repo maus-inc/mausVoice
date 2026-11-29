@@ -268,6 +268,12 @@ describe("Deepgram stop ordering (issue #398)", () => {
     } as MessageEvent);
   };
 
+  const sendMetadata = (socket: MockSocket) => {
+    socket.onmessage?.({
+      data: JSON.stringify({ type: "Metadata", request_id: "closing" }),
+    } as MessageEvent);
+  };
+
   const sentTypes = (socket: MockSocket): string[] =>
     socket.frames.map((frame) => {
       if (frame.startsWith("audio:")) return "audio";
@@ -325,9 +331,50 @@ describe("Deepgram stop ordering (issue #398)", () => {
       isFinal: true,
       speechFinal: true,
     });
+    sendMetadata(socket);
 
     await expect(pending).resolves.toMatchObject({
       rawTranscript: "hello there and the last words",
+      warnings: [],
+    });
+  });
+
+  it("keeps waiting when a delayed speech_final arrives after the stop", async () => {
+    const { session, socket } = await startLiveSession();
+    sendResults(socket, "first utterance", {
+      isFinal: true,
+      speechFinal: true,
+    });
+
+    const pending = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 16_000,
+    });
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalled());
+
+    // A pause endpoint for an utterance that already ended. It proves nothing
+    // about the audio this stop just sent, and closing the socket here is how
+    // the words that follow it disappear.
+    sendResults(socket, "delayed pause endpoint", {
+      isFinal: true,
+      speechFinal: true,
+    });
+    let settled = false;
+    void pending.then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    sendResults(socket, "and the last words", {
+      isFinal: true,
+      speechFinal: true,
+    });
+    sendMetadata(socket);
+
+    await expect(pending).resolves.toMatchObject({
+      rawTranscript:
+        "first utterance delayed pause endpoint and the last words",
       warnings: [],
     });
   });

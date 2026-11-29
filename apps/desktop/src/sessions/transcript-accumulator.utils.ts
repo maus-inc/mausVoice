@@ -23,15 +23,26 @@ export type TranscriptAccumulator = {
 const normalizeForComparison = (text: string): string => {
   // Letters and digits only: punctuation and spacing are what a provider
   // rewrites between a partial and its final, and they carry no words.
-  let normalized = "";
-  for (const character of text.toLowerCase()) {
-    if (/[\p{L}\p{N}]/u.test(character)) normalized += character;
-  }
-  return normalized;
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 };
 
-const containsNormalized = (container: string, candidate: string): boolean =>
-  container.includes(candidate);
+/**
+ * Whether the final segment is the partial's own words written out.
+ *
+ * A partial is the unfinished form of one segment, so it has to be a whole-word
+ * prefix of that segment. Containment anywhere in the final is too loose: a
+ * partial `i` for the next utterance matches every final that contains the
+ * letter, and a partial that the provider reshaped early in the utterance no
+ * longer matches a later final even though the words are the same. Comparing a
+ * prefix at the start of the final keeps both cases right, because the final
+ * for a partial always begins with the words that partial already showed.
+ */
+const finalReplacesPartial = (finalText: string, partial: string): boolean => {
+  const finalWords = normalizeForComparison(finalText);
+  const partialWords = normalizeForComparison(partial);
+  if (!partialWords) return false;
+  return finalWords.startsWith(partialWords);
+};
 
 export const createTranscriptAccumulator = (): TranscriptAccumulator => {
   let finalTranscript = "";
@@ -44,16 +55,9 @@ export const createTranscriptAccumulator = (): TranscriptAccumulator => {
     appendFinal: (text) => {
       finalTranscript = finalTranscript ? `${finalTranscript} ${text}` : text;
       // The final segment replaces the partial it was built from. A partial of
-      // a later segment survives, which is why this looks for containment
-      // rather than clearing the partial unconditionally.
-      const finalTail = text;
-      if (
-        partialTranscript &&
-        containsNormalized(
-          normalizeForComparison(finalTail),
-          normalizeForComparison(partialTranscript),
-        )
-      ) {
+      // a later segment survives, which is why this compares the words rather
+      // than clearing the partial unconditionally.
+      if (partialTranscript && finalReplacesPartial(text, partialTranscript)) {
         partialTranscript = "";
       }
     },

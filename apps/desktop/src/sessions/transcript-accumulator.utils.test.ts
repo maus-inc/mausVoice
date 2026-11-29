@@ -50,6 +50,31 @@ describe("createTranscriptAccumulator", () => {
     expect(accumulator.text()).toBe("Hello, there.");
   });
 
+  it("keeps a one-letter partial that the earlier final merely contains", () => {
+    const accumulator = createTranscriptAccumulator();
+    // A partial that is the first word of the next utterance, one letter in.
+    accumulator.setPartial("I");
+    // The previous utterance finalizes and happens to contain the letter, but
+    // it does not begin with that partial, so the partial is the next
+    // utterance's words and must survive.
+    accumulator.appendFinal("Hi there, I am ready");
+
+    expect(accumulator.text()).toBe("Hi there, I am ready I");
+    expect(accumulator.partialLength()).toBe(1);
+  });
+
+  it("keeps a partial that a final reshaped instead of repeating", () => {
+    const accumulator = createTranscriptAccumulator();
+    accumulator.setPartial("so we should");
+    // The provider reworked the sentence after the partial, so the final does
+    // not contain the partial verbatim. It still starts with the same words,
+    // so the partial has been written out and keeping it would duplicate.
+    accumulator.appendFinal("so we should ship it today.");
+
+    expect(accumulator.text()).toBe("so we should ship it today.");
+    expect(accumulator.partialLength()).toBe(0);
+  });
+
   it("keeps a partial that belongs to a later utterance", () => {
     const accumulator = createTranscriptAccumulator();
     accumulator.setPartial("first part");

@@ -509,6 +509,80 @@ describe("ElevenLabs stop ordering (issue #398)", () => {
     });
   });
 
+  it("waits for audio that was sent as a normal chunk", async () => {
+    const { session, socket } = await startSession();
+    // One full chunk goes out while the user is still speaking, so at stop the
+    // local queue is empty. The server has still not answered it, and the words
+    // it carries are not in any committed transcript yet.
+    session.writeAudioChunk(chunk());
+    socket.sent.length = 0;
+
+    const pending = session.finalize({ samples: [], sampleRate: 16000 });
+    let settled = false;
+    void pending.then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    // Closing here returned an empty, warning-free transcript while the words
+    // the user already spoke were still on the server.
+    expect(socket.sent.length).toBe(1);
+    expect(settled).toBe(false);
+
+    sendCommitted(socket, "words from the sent chunk");
+    await expect(pending).resolves.toMatchObject({
+      rawTranscript: "words from the sent chunk",
+      warnings: [],
+    });
+  });
+
+  it("reports a partial left at stop as unconfirmed when the socket closes", async () => {
+    const { session, socket } = await startSession();
+    socket.onmessage?.({
+      data: JSON.stringify({
+        message_type: "partial_transcript",
+        text: "held",
+      }),
+    });
+    // Nothing was written, so no audio is outstanding, but the server is
+    // holding a partial it never committed. A close now loses those words.
+    const pending = session.finalize({ samples: [], sampleRate: 16000 });
+    socket.close();
+
+    const result = await pending;
+    // The empty closing commit carries no audio, so it cannot make the partial
+    // final, and the row must say the text may be incomplete.
+    expect(result.rawTranscript).toBe("held");
+    expect(result.warnings).toEqual([
+      "ElevenLabs disconnected before reporting the end of the recording, so the transcript may be missing the last words.",
+    ]);
+  });
+
+  it("does not stop at the first committed segment when audio is still outstanding", async () => {
+    const { session, socket } = await startSession();
+    sendCommitted(socket, "first utterance.");
+    session.writeAudioChunk(chunk());
+
+    const pending = session.finalize({ samples: [], sampleRate: 16000 });
+    let settled = false;
+    void pending.then(() => {
+      settled = true;
+    });
+
+    // A commit for the utterance that ended before the stop. The audio this
+    // stop sent is still unanswered, so settling here would close the socket
+    // over the words that have not come back.
+    sendCommitted(socket, "left over from the first utterance.");
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    // The commit that answers the audio the stop sent ends the wait.
+    sendCommitted(socket, "the last words.");
+    await expect(pending).resolves.toMatchObject({
+      warnings: [],
+    });
+    expect(socket.readyState).toBe(FakeWebSocket.CLOSED);
+  });
+
   it("reports a socket close during finalization as unconfirmed and keeps the text", async () => {
     const { session, socket } = await startSession();
     socket.onmessage?.({

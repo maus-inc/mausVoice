@@ -1,4 +1,5 @@
 import type { StreamingFinalizeSettlement } from "@maus-inc/voice-ai";
+import { getIntl } from "../i18n";
 
 /**
  * When a recording stops, every live provider has to be told that the audio is
@@ -28,13 +29,32 @@ export const unconfirmedFinalizationWarning = (
   providerLabel: string,
   settlement: FinalizationSettlement,
 ): string => {
+  const intl = getIntl();
   if (settlement === "not_open") {
-    return `${providerLabel} was no longer connected when the recording stopped, so the end of the audio was not sent and the transcript may be missing the last words.`;
+    return intl.formatMessage(
+      {
+        defaultMessage:
+          "{provider} was no longer connected when the recording stopped, so the end of the audio was not sent and the transcript may be missing the last words.",
+      },
+      { provider: providerLabel },
+    );
   }
   if (settlement === "socket_closed") {
-    return `${providerLabel} disconnected before reporting the end of the recording, so the transcript may be missing the last words.`;
+    return intl.formatMessage(
+      {
+        defaultMessage:
+          "{provider} disconnected before reporting the end of the recording, so the transcript may be missing the last words.",
+      },
+      { provider: providerLabel },
+    );
   }
-  return `${providerLabel} did not report the end of the recording before this app stopped waiting, so the transcript may be missing the last words.`;
+  return intl.formatMessage(
+    {
+      defaultMessage:
+        "{provider} did not report the end of the recording before this app stopped waiting, so the transcript may be missing the last words.",
+    },
+    { provider: providerLabel },
+  );
 };
 
 /**
@@ -43,4 +63,10 @@ export const unconfirmedFinalizationWarning = (
  * the provider's missing confirmation.
  */
 export const finalizeTimedOutWarning = (timeoutMs: number): string =>
-  `Transcription did not finish within ${Math.round(timeoutMs / 1000)} seconds, so this transcript may be missing the last words.`;
+  getIntl().formatMessage(
+    {
+      defaultMessage:
+        "Transcription did not finish within {seconds} seconds, so this transcript may be missing the last words.",
+    },
+    { seconds: Math.round(timeoutMs / 1000) },
+  );

@@ -38,12 +38,19 @@ const speech = vi.hoisted(() => ({
     writes: [] as ArrayBuffer[],
     hangStop: false,
     stopError: null as string | null,
+    // The stop callback the session is waiting on while `hangStop` holds it.
+    // Kept rather than dropped so a test can deliver it late, as the SDK does.
+    parkedStop: null as (() => void) | null,
   },
 }));
 /**
  * The `recognized` handler the session assigned to the recognizer, so a test
  * can deliver a turn exactly as the SDK would.
  */
+const cancellation = vi.hoisted(() => ({
+  handler: null as
+    ((sender: unknown, event: { errorDetails: string }) => void) | null,
+}));
 const recognized = vi.hoisted(() => ({
   handler: null as ((sender: unknown, event: unknown) => void) | null,
 }));
@@ -90,6 +97,9 @@ vi.mock("microsoft-cognitiveservices-speech-sdk", () => ({
   },
   SpeechRecognizer: class {
     private sessionStartedHandler: (() => void) | null = null;
+    private canceledHandler:
+      ((sender: unknown, event: { errorDetails: string }) => void) | null =
+      null;
     private connectionFactory: {
       create: () => Promise<{
         open: () => Promise<never>;
@@ -126,6 +136,14 @@ vi.mock("microsoft-cognitiveservices-speech-sdk", () => ({
       return {};
     }
 
+    set canceled(
+      handler:
+        ((sender: unknown, event: { errorDetails: string }) => void) | null,
+    ) {
+      this.canceledHandler = handler;
+      cancellation.handler = handler;
+    }
+
     get sessionStarted() {
       return this.sessionStartedHandler;
     }
@@ -154,7 +172,10 @@ vi.mock("microsoft-cognitiveservices-speech-sdk", () => ({
       onStopped: () => void,
       onError?: (message: string) => void,
     ) {
-      if (speech.streaming.hangStop) return;
+      if (speech.streaming.hangStop) {
+        speech.streaming.parkedStop = onStopped;
+        return;
+      }
       if (speech.streaming.stopError !== null) {
         onError?.(speech.streaming.stopError);
         return;
@@ -245,6 +266,7 @@ beforeEach(() => {
   speech.streaming.cleanupOrder = [];
   speech.streaming.writes = [];
   speech.streaming.hangStop = false;
+  speech.streaming.parkedStop = null;
   speech.streaming.stopError = null;
   recognized.handler = null;
   // The probe logs every failure it raises, which keeps the run readable and
@@ -458,6 +480,20 @@ describe("createAzureStreamingSession finalize", () => {
     });
   });
 
+  it("reports an unconfirmed stop when recognition was canceled after startup", async () => {
+    const session = await startWithTranscript("words before the drop");
+    // What a dropped connection looks like after startup: the SDK cancels the
+    // recognizer, clears its own recognizing flag, and then answers the stop
+    // as a success. Nothing in the success path says the final result is
+    // missing, so the session has to remember the cancellation itself.
+    cancellation.handler?.(null, { errorDetails: "connection dropped" });
+
+    await expect(session.finalize()).resolves.toEqual({
+      transcript: "words before the drop",
+      settlement: "socket_closed",
+    });
+  });
+
   it("keeps the transcript and reports the failure when the stop callback errors", async () => {
     const session = await startWithTranscript("kept words");
     speech.streaming.stopError = "connection reset";
@@ -498,6 +534,7 @@ describe("createAzureStreamingSession finalize", () => {
 
   it("finishes once, even when the timeout and the stop callback both fire", async () => {
     vi.useFakeTimers();
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     try {
       const session = await startWithTranscript("once");
       speech.streaming.hangStop = true;
@@ -505,12 +542,25 @@ describe("createAzureStreamingSession finalize", () => {
       await vi.advanceTimersByTimeAsync(AZURE_FINALIZE_TIMEOUT_MS);
       const outcome = await pending;
 
-      // The recognizer's late stop callback must not close it a second time.
+      // Deliver the stop callback the recognizer was holding. The recognizer's
+      // own close guard would hide a second settlement, so the check is on the
+      // settle itself: the stop line must never be written.
+      const parked = speech.streaming.parkedStop;
+      expect(parked).toBeTypeOf("function");
       speech.streaming.hangStop = false;
+      speech.streaming.parkedStop = null;
+      parked?.();
       await vi.advanceTimersByTimeAsync(0);
       expect(outcome.settlement).toBe("timeout");
+      // One settlement, whichever line it took: the timeout line or the stop
+      // line. A second one would mean the late callback resolved a second time.
+      const settlements = log.mock.calls.filter((call) =>
+        String(call[0]).includes("transcript length:"),
+      );
+      expect(settlements).toHaveLength(1);
       expect(speech.streaming.recognizerCloses).toBe(1);
     } finally {
+      log.mockRestore();
       vi.useRealTimers();
     }
   });
