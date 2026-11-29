@@ -86,6 +86,8 @@ import {
   withLocalDataWrite,
 } from "../utils/local-data-write-gate";
 import {
+  TRANSCRIPTION_AUDIO_WARNING_CODES,
+  type TranscriptionAudioWarningCode,
   buildProviderTimingKey,
   readStoragePreferences,
   shouldPersistAudioSnapshot,
@@ -1363,38 +1365,35 @@ const recordSuppressedUsage = (plan: StorePlan): StoreTranscriptionOutput => {
   return { transcription: null, wordCount: wordsAdded };
 };
 
-const AUDIO_SNAPSHOT_SAVE_FAILED_WARNING =
-  "Recording audio could not be saved, so this transcription has no playback or retranscription audio.";
-const AUDIO_SNAPSHOT_MISSING_WARNING =
-  "No usable recording audio was captured, so this transcription has no playback or retranscription audio.";
-
 /**
- * Why a stored row has no audio snapshot, or null when the absence is an
- * intentional privacy decision the row already explains.
+ * Why a stored row has no audio snapshot, as a stable warning code, or null
+ * when the absence is an intentional privacy decision the row already
+ * explains.
  *
  * A failed write and an empty capture must not be indistinguishable from
- * preserve-audio-off on a failed transcription. The details dialog renders
- * row warnings verbatim, so the warning is the durable diagnostic; the raw
- * IPC error stays in the log, where `persistAudioSnapshot` already put it.
+ * preserve-audio-off on a failed transcription. The details dialog resolves
+ * the code to a localized message; the raw IPC error stays in the log, where
+ * `persistAudioSnapshot` already put it.
  */
 const getAudioSnapshotLossWarning = (input: {
   persistAudio: boolean;
   hasSnapshot: boolean;
   transcriptionFailed: boolean;
+  preserveAudioOnFailure: boolean;
   rate: number;
   sampleCount: number;
-}): string | null => {
+}): TranscriptionAudioWarningCode | null => {
   if (input.hasSnapshot) {
     return null;
   }
   if (input.persistAudio) {
-    return AUDIO_SNAPSHOT_SAVE_FAILED_WARNING;
+    return TRANSCRIPTION_AUDIO_WARNING_CODES.saveFailed;
   }
-  if (input.transcriptionFailed) {
+  if (input.transcriptionFailed && !input.preserveAudioOnFailure) {
     return null;
   }
   if (input.rate <= 0 || input.sampleCount === 0) {
-    return AUDIO_SNAPSHOT_MISSING_WARNING;
+    return TRANSCRIPTION_AUDIO_WARNING_CODES.missing;
   }
   return null;
 };
@@ -1425,6 +1424,7 @@ const persistStoredRow = async (
     persistAudio,
     hasSnapshot: audioSnapshot !== undefined,
     transcriptionFailed,
+    preserveAudioOnFailure,
     rate,
     sampleCount,
   });

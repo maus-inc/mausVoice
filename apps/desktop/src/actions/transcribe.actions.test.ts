@@ -470,13 +470,34 @@ describe("storeTranscription audio retention", () => {
     const stored = createTranscriptionMock.mock.calls[0][0];
     expect(stored.transcript).toBe("hello world");
     expect(stored.audio).toBeUndefined();
-    expect(stored.warnings).toEqual([
-      "Recording audio could not be saved, so this transcription has no playback or retranscription audio.",
-    ]);
+    expect(stored.warnings).toEqual(["audio_snapshot_save_failed"]);
     expect(loggerMock.error).toHaveBeenCalledWith(
       "Failed to persist audio snapshot",
       expect.any(Error),
     );
+  });
+
+  it("warns when a failed transcription captured no audio and preserveAudioOnFailure is true", async () => {
+    setPrefs({ incognitoModeEnabled: false, preserveAudioOnFailure: true });
+
+    const result = await storeTranscription(
+      buildInput({
+        rawTranscript: null,
+        warnings: ["provider failed"],
+        audio: { samples: [], sampleRate: 16000 },
+      }),
+    );
+
+    expect(result.transcription).not.toBeNull();
+    expect(audioStoreCalls(invokeMock)).toHaveLength(0);
+    const stored = createTranscriptionMock.mock.calls[0][0];
+    expect(stored.audio).toBeUndefined();
+    // The user opted to keep failed-recording audio, so the empty capture is
+    // worth naming; with preserveAudioOnFailure off it stays silent.
+    expect(stored.warnings).toEqual([
+      "provider failed",
+      "audio_snapshot_missing",
+    ]);
   });
 
   it("does not write the audio file outside incognito on failure when preserveAudioOnFailure is false (no orphan WAV)", async () => {
@@ -590,9 +611,7 @@ describe("storeTranscription empty-audio retention (#418)", () => {
     expect(stored.transcript).toBe("hello world");
     expect(stored.rawTranscript).toBe("hello world");
     expect(stored.audio).toBeUndefined();
-    expect(stored.warnings).toEqual([
-      "No usable recording audio was captured, so this transcription has no playback or retranscription audio.",
-    ]);
+    expect(stored.warnings).toEqual(["audio_snapshot_missing"]);
     expect(result.transcription).not.toBeNull();
     expect(refreshCurrentUserMock).toHaveBeenCalledTimes(1);
     expect(recordUsageWordsMock).not.toHaveBeenCalled();
@@ -629,7 +648,12 @@ describe("storeTranscription empty-audio retention (#418)", () => {
     expect(createTranscriptionMock).toHaveBeenCalledTimes(1);
     const stored = createTranscriptionMock.mock.calls[0][0];
     expect(stored.transcript).toBe("[Transcription Failed]");
-    expect(stored.warnings).toEqual(["provider failed: timeout"]);
+    // Default prefs preserve failed-recording audio, so the empty capture
+    // also records the audio-loss code next to the provider warning.
+    expect(stored.warnings).toEqual([
+      "provider failed: timeout",
+      "audio_snapshot_missing",
+    ]);
     expect(result.transcription).not.toBeNull();
     expect(refreshCurrentUserMock).not.toHaveBeenCalled();
     expect(recordUsageWordsMock).not.toHaveBeenCalled();

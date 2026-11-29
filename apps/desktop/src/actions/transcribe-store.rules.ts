@@ -54,6 +54,20 @@ export const shouldPersistAudioSnapshot = (input: {
   input.sampleCount > 0 &&
   !(input.transcriptionFailed && !input.preserveAudioOnFailure);
 
+/**
+ * Stable codes for the audio-loss warnings a stored row can carry. The row
+ * persists the code, never prose, and the transcription details dialog
+ * resolves it to a localized message — the same contract the API key
+ * warnings use. Anything else in the warnings column stays verbatim.
+ */
+export const TRANSCRIPTION_AUDIO_WARNING_CODES = {
+  saveFailed: "audio_snapshot_save_failed",
+  missing: "audio_snapshot_missing",
+} as const;
+
+export type TranscriptionAudioWarningCode =
+  (typeof TRANSCRIPTION_AUDIO_WARNING_CODES)[keyof typeof TRANSCRIPTION_AUDIO_WARNING_CODES];
+
 /** Only a saved, locally counted utterance needs the usage refresh. */
 export const shouldRefreshUsageAfterSave = (input: {
   wordsAdded: number;
