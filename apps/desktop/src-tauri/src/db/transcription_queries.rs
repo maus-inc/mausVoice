@@ -41,6 +41,7 @@ const TRANSCRIPTION_COLUMNS: &[&str] = &[
     "post_process_edit_retry_tone_id",
     "post_process_edit_retry_language_code",
     "post_process_edit_retry_claim_count",
+    "recording_duration_ms",
 ];
 
 fn transcription_column_list() -> String {
@@ -120,6 +121,7 @@ fn bind_transcription_fields<'q>(
                 .as_deref(),
         )
         .bind(transcription.post_process_edit_retry_claim_count)
+        .bind(transcription.recording_duration_ms)
 }
 
 fn serialize_warnings(warnings: &Option<Vec<String>>) -> Option<String> {
@@ -146,6 +148,7 @@ fn row_to_transcription(row: SqliteRow) -> Result<Transcription, sqlx::Error> {
         transcript: row.get::<String, _>("transcript"),
         timestamp: row.get::<i64, _>("timestamp"),
         audio,
+        recording_duration_ms: row.try_get("recording_duration_ms")?,
         model_size: row.try_get::<Option<String>, _>("model_size")?,
         inference_device: row.try_get::<Option<String>, _>("inference_device")?,
         raw_transcript: row.try_get::<Option<String>, _>("raw_transcript")?,
@@ -363,6 +366,73 @@ mod tests {
     use sqlx::sqlite::SqlitePoolOptions;
     use sqlx::{Row, SqlitePool};
 
+    #[tokio::test]
+    async fn recording_duration_survives_create_update_and_reload_without_audio() {
+        let pool = transcription_pool("duration").await;
+        let mut row = transcription("duration", "hello world");
+        row.recording_duration_ms = Some(12_345);
+        let created = insert_transcription(pool.clone(), &row)
+            .await
+            .expect("insert");
+        assert_eq!(created.recording_duration_ms, Some(12_345));
+        row.transcript = "edited text".to_string();
+        let updated = update_transcription(pool.clone(), &row)
+            .await
+            .expect("update");
+        assert_eq!(updated.recording_duration_ms, Some(12_345));
+        let rows = fetch_transcriptions(pool, 10, 0).await.expect("reload");
+        assert_eq!(rows[0].recording_duration_ms, Some(12_345));
+        assert!(rows[0].audio.is_none());
+    }
+
+    #[tokio::test]
+    async fn upgrade_backfills_legacy_duration_without_changing_text_or_invalid_rows() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.expect("open");
+        for migration in crate::db::migrations()
+            .into_iter()
+            .filter(|m| m.version < 99)
+        {
+            sqlx::raw_sql(migration.sql)
+                .execute(&pool)
+                .await
+                .expect("previous schema");
+        }
+        for (id, duration) in [
+            ("valid", Some(10_000_i64)),
+            ("zero", Some(0)),
+            ("negative", Some(-1)),
+            ("missing", None),
+        ] {
+            sqlx::query("INSERT INTO transcriptions (id, transcript, timestamp, audio_duration_ms) VALUES (?1, 'one two', 1, ?2)")
+                .bind(id).bind(duration).execute(&pool).await.expect("legacy row");
+        }
+        for migration in crate::db::migrations()
+            .into_iter()
+            .filter(|m| m.version >= 99)
+        {
+            sqlx::raw_sql(migration.sql)
+                .execute(&pool)
+                .await
+                .expect("upgrade");
+        }
+        let rows = fetch_transcriptions(pool, 10, 0)
+            .await
+            .expect("read upgraded rows");
+        assert_eq!(rows.len(), 4);
+        for row in rows {
+            assert_eq!(row.transcript, "one two");
+            assert_eq!(
+                row.recording_duration_ms,
+                if row.id == "valid" {
+                    Some(10_000)
+                } else {
+                    None
+                }
+            );
+            assert!(row.audio.is_none());
+        }
+    }
+
     fn user(month: &str) -> User {
         serde_json::from_value(serde_json::json!({
             "id": "local-user-id",
@@ -382,6 +452,7 @@ mod tests {
             transcript: transcript.to_string(),
             timestamp: 1_700_000_000_000,
             audio: None,
+            recording_duration_ms: None,
             model_size: None,
             inference_device: None,
             raw_transcript: None,

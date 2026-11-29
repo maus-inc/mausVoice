@@ -556,18 +556,19 @@ export const getDictationSpeed = (state: AppState): DictationSpeed | null => {
 
   for (const id of ids) {
     const t = getRec(state.transcriptionById, id);
-    if (
-      !t ||
-      t.transcript === "[Transcription Failed]" ||
-      !t.audio?.durationMs ||
-      t.audio.durationMs <= 0 ||
-      !t.transcript
-    ) {
+    if (!t || t.transcript === "[Transcription Failed]" || !t.transcript) {
       continue;
     }
     const words = countWords(t.transcript);
     if (words <= 0) continue;
-    let durationMs = t.audio.durationMs;
+    let durationMs = t.recordingDurationMs ?? t.audio?.durationMs;
+    if (
+      durationMs == null ||
+      !Number.isSafeInteger(durationMs) ||
+      durationMs <= 0
+    ) {
+      continue;
+    }
     if (durationMs >= MIN_DURATION_FOR_PADDING_MS) {
       durationMs -= SILENCE_PADDING_MS;
     }

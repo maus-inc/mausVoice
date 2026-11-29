@@ -89,6 +89,7 @@ import {
   TRANSCRIPTION_AUDIO_WARNING_CODES,
   type TranscriptionAudioWarningCode,
   buildProviderTimingKey,
+  getRecordingDurationMs,
   readStoragePreferences,
   shouldPersistAudioSnapshot,
   shouldRecordSuppressedUsage,
@@ -1048,6 +1049,7 @@ const buildTranscriptionRecord = ({
   transcriptionId,
   audioSnapshot,
   warnings,
+  recordingDurationMs,
   transcriptionFailed,
   createdAt,
   createdByUserId,
@@ -1056,6 +1058,7 @@ const buildTranscriptionRecord = ({
   transcriptionId: string;
   audioSnapshot: TranscriptionAudioSnapshot | undefined;
   warnings: string[];
+  recordingDurationMs: number | null;
   transcriptionFailed: boolean;
   createdAt: string;
   createdByUserId: string;
@@ -1068,6 +1071,7 @@ const buildTranscriptionRecord = ({
   createdByUserId,
   isDeleted: false,
   audio: audioSnapshot,
+  recordingDurationMs,
   modelSize: orNull(input.transcriptionMetadata.modelSize),
   inferenceDevice: orNull(input.transcriptionMetadata.inferenceDevice),
   rawTranscript: input.rawTranscript ?? input.transcript ?? "",
@@ -1409,6 +1413,7 @@ const persistStoredRow = async (
     transcriptionFailed,
     preserveAudioOnFailure,
   });
+  const recordingDurationMs = getRecordingDurationMs(sampleCount, rate);
   const payloadSamples = Array.isArray(input.audio.samples)
     ? input.audio.samples.slice()
     : Array.from(input.audio.samples ?? []);
@@ -1438,6 +1443,7 @@ const persistStoredRow = async (
     transcriptionId: plan.transcriptionId,
     audioSnapshot,
     warnings,
+    recordingDurationMs,
     transcriptionFailed,
     createdAt: input.createdAt ?? dayjs().toISOString(),
     createdByUserId: getMyEffectiveUserId(plan.state),

@@ -74,13 +74,14 @@ export type ListTranscriptionsParams = {
   offset?: number;
 };
 
-const toLocalTranscription = (
+export const toLocalTranscription = (
   transcription: Transcription,
 ): LocalTranscription => ({
   id: transcription.id,
   transcript: transcription.transcript,
   timestamp: dayjs(transcription.createdAt).valueOf(),
   audio: mapAudioSnapshot(transcription.audio),
+  recordingDurationMs: orNull(transcription.recordingDurationMs),
   modelSize: orNull(transcription.modelSize),
   inferenceDevice: orNull(transcription.inferenceDevice),
   rawTranscript: orNull(transcription.rawTranscript),
@@ -123,6 +124,7 @@ const fromLocalTranscription = (
   createdByUserId: getMyEffectiveUserId(getAppState()),
   isDeleted: false,
   audio: mapAudioSnapshot(transcription.audio),
+  recordingDurationMs: orNull(transcription.recordingDurationMs),
   modelSize: orUndefined(transcription.modelSize),
   inferenceDevice: orUndefined(transcription.inferenceDevice),
   rawTranscript: orUndefined(transcription.rawTranscript),
