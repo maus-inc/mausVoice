@@ -238,6 +238,39 @@ describe("changeThemeScheme", () => {
     expect(skipTransition).toHaveBeenCalledTimes(1);
   });
 
+  it("ends a native transition on pointer movement, so the page takes input again", () => {
+    // The snapshot overlay takes hit tests while it runs. Movement must end it.
+    platformState.value = "macos";
+    const skipTransition = vi.fn();
+    viewTransitionDocument().startViewTransition = vi.fn(() => ({
+      ready: Promise.resolve(),
+      finished: new Promise<void>(() => {}),
+      updateCallbackDone: Promise.resolve(),
+      skipTransition,
+    }));
+    changeThemeScheme(() => {}, { animate: true });
+
+    document.dispatchEvent(new Event("pointermove"));
+
+    expect(skipTransition).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends a native transition on a press, so a click reaches its target", () => {
+    platformState.value = "macos";
+    const skipTransition = vi.fn();
+    viewTransitionDocument().startViewTransition = vi.fn(() => ({
+      ready: Promise.resolve(),
+      finished: new Promise<void>(() => {}),
+      updateCallbackDone: Promise.resolve(),
+      skipTransition,
+    }));
+    changeThemeScheme(() => {}, { animate: true });
+
+    document.dispatchEvent(new Event("pointerdown"));
+
+    expect(skipTransition).toHaveBeenCalledTimes(1);
+  });
+
   it("never starts a view transition on Linux, where WebKitGTK can crash", () => {
     platformState.value = "linux";
     const startViewTransition = stubViewTransition(false);

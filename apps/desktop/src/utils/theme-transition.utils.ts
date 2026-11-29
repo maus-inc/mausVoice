@@ -37,9 +37,11 @@ export const THEME_CROSSFADE_PROPERTIES = [
   "text-decoration-color",
 ] as const;
 
-// 150 ms with symmetric easing. An ease-out curve finishes most of the color
-// change in the first third of the window, which reads as a snap. In-out keeps
-// the change visible through the middle of the window.
+// 150 ms with symmetric easing. The window stays at the fast token, because a
+// longer View Transition keeps the page from taking input for longer (see
+// endOnPointer). An ease-out curve finishes most of the color change in the
+// first third of the window, which reads as a snap. In-out keeps the change
+// visible through the middle of the window.
 export const THEME_CROSSFADE_DURATION_MS = Math.round(duration.fast * 1000);
 export const THEME_CROSSFADE_EASING = cssEase(easeInOutCubic);
 
@@ -128,7 +130,21 @@ export function changeThemeScheme(
     // A newer change skips this transition, which rejects `ready` with
     // AbortError. The newer change owns the window, so the skip is expected.
     transition.ready.catch(() => {});
+    // While the snapshot runs, the browser hit-tests the page through it, so no
+    // element receives a pointer event until it ends. Pointer movement or a
+    // press ends this transition early, so the page takes input again at once.
+    // A user reaches a control by moving to it, so the first movement is enough.
+    const endOnPointer = (): void => {
+      if (activeTransition === transition) {
+        skipActiveTransition();
+      }
+    };
+    const pointerOptions = { capture: true, passive: true } as const;
+    document.addEventListener("pointermove", endOnPointer, pointerOptions);
+    document.addEventListener("pointerdown", endOnPointer, pointerOptions);
     const settle = () => {
+      document.removeEventListener("pointermove", endOnPointer, pointerOptions);
+      document.removeEventListener("pointerdown", endOnPointer, pointerOptions);
       if (activeTransition === transition) {
         activeTransition = undefined;
       }

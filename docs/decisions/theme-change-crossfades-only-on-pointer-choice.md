@@ -55,13 +55,24 @@ platform rather than by capability. See the Hindsight report
    keeps the color change visible through the middle of the window. An ease-out
    curve completed most of the change in the first third, which read as a snap
    (the first version used `easeOutCubic`). The duration stays at 150 ms, the
-   value that was already in place. `DESIGN.md` asks for 120 to 180 ms for
+   value that was already in place. A longer View Transition kept the page from
+   taking input for longer (see item 6). `DESIGN.md` asks for 120 to 180 ms for
    settings controls, and this crossfade is inside that band. The easing is a
    deliberate departure: `DESIGN.md` specifies ease-out for these transitions,
    and this crossfade uses ease-in-out. The departure is recorded here so it is
    reviewed, not silent.
 5. Each flush side of the change runs inside the same task as the change. The
    window timer starts after the second flush.
+
+6. While the View Transition snapshot runs, the browser hit-tests the page
+   through it, and no control receives a click. Measured in Chromium 153 with a
+   macOS user agent, the trigger returned the root element while the transition
+   ran, about 215 ms at 150 ms. `pointer-events: none` on the pseudo elements
+   does not release it. `endOnPointer` in
+   `apps/desktop/src/utils/theme-transition.utils.ts` ends the transition early
+   on the first `pointermove` or `pointerdown` inside its window. A user must
+   move to a control to reach it, so the page takes input at that point. Without
+   pointer input the transition runs its full length.
 
 ## Consequences
 
