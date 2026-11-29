@@ -6,6 +6,7 @@ import {
   realpathSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -257,4 +258,25 @@ export const positional = (argv, from, { options = [] } = {}) => {
     return arg;
   }
   return null;
+};
+
+/**
+ * List the flow files a harness ships, one line each.
+ *
+ * Both harnesses answer "what can I record?" from a directory of JSON, and the
+ * answer should not drift between them.
+ */
+export const listBundled = ({ dir, noun, say, log, fail }) => {
+  if (!existsSync(dir)) fail(`no ${noun}s at ${dir}`);
+  const files = readdirSync(dir)
+    .filter((file) => file.endsWith(".json"))
+    .sort();
+  if (files.length === 0) fail(`no ${noun}s at ${dir}`);
+  say(`bundled ${noun}s`);
+  for (const file of files) {
+    const flow = JSON.parse(readFileSync(join(dir, file), "utf8"));
+    log(`  ${file}`);
+    log(`    ${flow.description ?? flow.name}`);
+  }
+  log("");
 };

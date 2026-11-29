@@ -40,6 +40,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   claimArtifactDir,
+  listBundled,
   lockRootFor,
   createLogger,
   positional,
@@ -269,16 +270,7 @@ const doctor = () => {
 /* ------------------------------- storyboards ------------------------------ */
 
 const listStoryboards = () => {
-  if (!existsSync(STORYBOARD_DIR)) fail(`no storyboards at ${STORYBOARD_DIR}`);
-  log("[harness] bundled storyboards");
-  for (const file of readdirSync(STORYBOARD_DIR)
-    .filter((f) => f.endsWith(".json"))
-    .sort()) {
-    const board = JSON.parse(readFileSync(join(STORYBOARD_DIR, file), "utf8"));
-    log(`  ${file}`);
-    log(`    ${board.description ?? board.name}`);
-  }
-  log("");
+  listBundled({ dir: STORYBOARD_DIR, noun: "storyboard", say, log, fail });
   log("[harness] record one with:");
   log(
     "  node scripts/verify/ui-harness.mjs record docs/visual-verification/storyboards/<file>",

@@ -39,6 +39,7 @@ import {
   claimArtifactDir,
   lockRootFor,
   claimLock,
+  listBundled,
   positional,
   createLogger,
   printDoctor,
@@ -666,16 +667,7 @@ const doctor = () => {
 /* ------------------------------- scenarios ------------------------------ */
 
 const listScenarios = () => {
-  if (!hasScenarios()) fail(`no scenarios at ${SCENARIO_DIR}`);
-  say("bundled scenarios");
-  for (const file of readdirSync(SCENARIO_DIR)
-    .filter((f) => f.endsWith(".json"))
-    .sort()) {
-    const scenario = JSON.parse(readFileSync(join(SCENARIO_DIR, file), "utf8"));
-    log(`  ${file}`);
-    log(`    ${scenario.description ?? scenario.name}`);
-  }
-  log("");
+  listBundled({ dir: SCENARIO_DIR, noun: "scenario", say, log, fail });
   say("record one with:");
   log(
     "  node scripts/verify/pill-harness.mjs record docs/visual-verification/pill-scenarios/<file>",
@@ -707,6 +699,21 @@ const sleepSync = (ms) => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 };
 
+/**
+ * Stop children and wait for them, without the event loop.
+ *
+ * SIGTERM first, SIGKILL for anything still alive after a second: a lock released
+ * while a child is writing lets the next run clear the directory under it.
+ */
+const waitChildren = (pending) => {
+  for (let round = 0; round < 40; round += 1) {
+    const alive = pending.filter((child) => child.exitCode === null);
+    if (alive.length === 0) return;
+    for (const child of alive) child.kill(round < 20 ? "SIGTERM" : "SIGKILL");
+    sleepSync(50);
+  }
+};
+
 const reap = () => {
   const server = xvfb;
   for (const child of children) {
@@ -722,12 +729,7 @@ const reap = () => {
   // for forever.
   const pending = [...children];
   children.clear();
-  for (let round = 0; round < 40; round += 1) {
-    const alive = pending.filter((child) => child.exitCode === null);
-    if (alive.length === 0) break;
-    for (const child of alive) child.kill(round < 20 ? "SIGTERM" : "SIGKILL");
-    sleepSync(50);
-  }
+  waitChildren(pending);
   // The display lock is released only once the server has exited: a display that
   // still answers a probe would be picked up by the next run and then vanish under
   // it when this one's SIGTERM lands.
@@ -1072,6 +1074,16 @@ const stopCapture = async (capture) => {
 /** Long enough for GTK to draw one frame of a state change. */
 const PAINT_MS = 250;
 
+/**
+ * How long a step waits.
+ *
+ * Its own hold when it has one. When it only sends, one paint: a step that ends
+ * before the toolkit has drawn the state its message asked for would be followed by
+ * a message that replaces it unseen, and its caption and still would show a phase
+ * it never reached.
+ */
+const holdFor = (step) => step.holdMs || (step.send?.length ? PAINT_MS : 0);
+
 const runStep = async (context, step) => {
   const startMs = Date.now() - context.started;
   for (const message of step.send ?? []) send(context.pill, message);
@@ -1079,7 +1091,7 @@ const runStep = async (context, step) => {
   // A step that holds for nothing ends before the toolkit has drawn the state its
   // message asked for, and the next message can replace it unseen: the caption and
   // the still then show a phase this step never reached. One paint is the floor.
-  const hold = step.holdMs || (step.send?.length ? PAINT_MS : 0);
+  const hold = holdFor(step);
   if (hold) await sleep(hold);
   const endMs = Date.now() - context.started;
   context.segments.push({ caption: step.caption ?? "", startMs, endMs });
