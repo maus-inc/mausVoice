@@ -26,6 +26,7 @@ import { LOCAL_USER_ID } from "../utils/user.utils";
 
 const PREVIEW_SCENARIOS = [
   "populated",
+  "dictated",
   "empty",
   "welcome",
   "onboarding",
@@ -47,6 +48,12 @@ export const PREVIEW_SCENARIO_DEFINITIONS: PreviewScenarioDefinition[] = [
     label: "Populated workspace",
     description:
       "An onboarded person with representative history and settings.",
+  },
+  {
+    id: "dictated",
+    label: "After a dictation",
+    description:
+      "A populated workspace after one more dictation, so the Home totals change.",
   },
   {
     id: "empty",
@@ -469,9 +476,9 @@ const setCollectionsOnState = (state: AppState, data: PreviewData): void => {
 
 const workspaceSnapshot = (
   data: Omit<PreviewData, "user" | "preferences">,
-  options: { permissionsDenied?: boolean } = {},
+  options: { permissionsDenied?: boolean; user?: User } = {},
 ): PreviewScenarioSnapshot => {
-  const user = createPreviewUser(true);
+  const user = options.user ?? createPreviewUser(true);
   const preferences = createPreviewPreferences();
   const state = clone(INITIAL_APP_STATE);
   state.initialized = true;
@@ -556,6 +563,35 @@ const populatedWorkspaceData = (): Omit<
 
 const populatedSnapshot = (): PreviewScenarioSnapshot =>
   workspaceSnapshot(populatedWorkspaceData());
+
+const dictatedTranscript =
+  "The onboarding review landed well. The microphone check now feels optional, and the practice prompt gives people a reason to try dictation before they commit. We should keep the hotkey step early, because the floating pill makes more sense once someone knows how to summon it. The empty state reads cleanly, the heading is tighter, and the primary action is obvious. Next we need to check the history page after a few real dictations, especially the long transcript that overflows the card. The show more control should stay reachable by keyboard, and the audio player should not steal focus when the page loads. On the settings side, the new tone picker is easier to scan, but the helper text under the model selector still repeats the label. Let's cut that line and let the selector stand on its own. The migration banner should only appear when a report exists, and the dismissal should persist for the session. Finally, the release dialog needs a smaller illustration on narrow windows so the buttons stay above the fold.";
+
+const dictatedSnapshot = (): PreviewScenarioSnapshot => {
+  const data = populatedWorkspaceData();
+  const addedWords = countWords(dictatedTranscript);
+  const latest = clone(previewTranscriptions[0]);
+  data.transcriptions = [
+    {
+      ...latest,
+      id: "transcription-dictated",
+      createdAt: previewDateDaysAgo(0, 9, 15),
+      transcript: dictatedTranscript,
+      rawTranscript: dictatedTranscript,
+      sanitizedTranscript: dictatedTranscript,
+      audio: { filePath: "preview://audio/dictated", durationMs: 88_000 },
+      recordingDurationMs: 88_000,
+    },
+    ...data.transcriptions,
+  ];
+  return workspaceSnapshot(data, {
+    user: {
+      ...createPreviewUser(true),
+      wordsTotal: 84_120 + addedWords,
+      wordsThisMonth: 12_840 + addedWords,
+    },
+  });
+};
 
 const emptySnapshot = (): PreviewScenarioSnapshot =>
   workspaceSnapshot({
@@ -727,6 +763,8 @@ export const createPreviewScenario = (
   scenario: PreviewScenarioId,
 ): PreviewScenarioSnapshot => {
   switch (scenario) {
+    case "dictated":
+      return dictatedSnapshot();
     case "empty":
       return emptySnapshot();
     case "welcome":

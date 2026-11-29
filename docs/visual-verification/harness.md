@@ -29,6 +29,10 @@ Nothing is downloaded from a browser CDN, and nothing is added to `package.json`
 The desktop bundle is never built, so a UI change can be demonstrated in about a
 minute instead of after a Tauri build.
 
+A recording uses this surface only. `apps/preview` on 5193 is the component
+catalogue for static inspection and stills; it has no app state or router, so a
+storyboard there cannot prove the real path, and `ui-harness record` refuses it.
+
 ## Setup, once per sandbox
 
 ```bash
@@ -64,6 +68,7 @@ node scripts/verify/ui-harness.mjs storyboards
 | Storyboard | What it walks |
 | --- | --- |
 | `desktop-home-history.json` | The full history, Home reached through the sidebar, a scroll to Recent transcriptions, View all, a scroll through History, and one transcript's details dialog |
+| `desktop-home-odometer.json` | Home, the scenario picker, the totals rolling after a dictation, and rolling back |
 | `desktop-settings-tour-a.json` | Settings from the sidebar, then Overview, Dictation, AI and models, Shortcuts |
 | `desktop-settings-tour-b.json` | Overview, then Appearance, Privacy and data, System, Account |
 

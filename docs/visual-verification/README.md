@@ -47,6 +47,12 @@ pnpm --filter desktop dev:preview        # the app, on port 1420
 pnpm --filter @maus-inc/preview dev      # the component catalogue, on port 5193
 ```
 
+**A recording runs on the desktop preview at 1420. The catalogue at 5193 is for
+static inspection and stills only. It has no app state or router, so a storyboard
+there cannot prove the real path. `ui-harness record` refuses a storyboard URL
+outside 1420, and `capture.mjs --allow-external-origin` is not a way around that
+rule.**
+
 `PREVIEW_ALLOWED_HOSTS` applies to the catalogue on port 5193 only
 (`apps/preview/vite.config.ts`): set it to the host you browse from, or the server refuses
 the origin and you get a blank page that looks like a code fault. The desktop server reads
@@ -235,9 +241,9 @@ sheet and the report. `docs/visual-verification/harness.md` is the reference pag
 what the simulated desktop is, the bundled storyboards, the selectors that survive
 a copy change, and every failure mode with its fix.
 
-`docs/visual-verification/storyboards/` ships three flows: Home and its history,
-and the settings sections split across two clips by the fifteen-second rule. Copy
-one rather than starting from an empty file.
+`docs/visual-verification/storyboards/` ships four flows: Home and its history,
+the Home odometer, and the settings sections split across two clips by the
+fifteen-second rule. Copy one rather than starting from an empty file.
 
 ### The native pill records through its own harness
 

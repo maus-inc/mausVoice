@@ -2,6 +2,7 @@ import { countWords } from "@maus-inc/utilities";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getAppState } from "../store";
 import { toLocalDateKey, toLocalMonthKey } from "../utils/date.utils";
+import { getDictationSpeed, getMyUser } from "../utils/user.utils";
 import {
   applyPreviewScenario,
   getActivePreviewScenario,
@@ -34,6 +35,15 @@ describe("browser preview transport", () => {
     applyPreviewScenario("empty");
 
     expect(getActivePreviewScenario()).toBe("empty");
+  });
+
+  it("seeds the dictated scenario with a raised total and a new transcription", () => {
+    applyPreviewScenario("dictated");
+
+    const state = getAppState();
+    expect(getMyUser(state)?.wordsTotal).toBeGreaterThan(84_120);
+    expect(getMyUser(state)?.wordsThisMonth).toBeGreaterThan(12_840);
+    expect(getDictationSpeed(state)).not.toBeNull();
   });
 
   it("preserves usage totals when a stale preview profile is saved", async () => {
