@@ -452,8 +452,31 @@ describe("storeTranscription audio retention", () => {
       filePath: "/tmp/audio.wav",
       durationMs: 100,
     });
+    expect(stored.warnings).toEqual(["provider failed"]);
     expect(stored.transcript).toBe("[Transcription Failed]");
     expect(result.transcription).not.toBeNull();
+  });
+
+  it("saves the text row with a visible warning when the audio write fails", async () => {
+    setPrefs({ incognitoModeEnabled: false, preserveAudioOnFailure: true });
+    invokeMock.mockRejectedValue(
+      new Error("store_transcription_audio expects a raw audio body"),
+    );
+
+    const result = await storeTranscription(buildInput());
+
+    expect(result.transcription).not.toBeNull();
+    expect(createTranscriptionMock).toHaveBeenCalledTimes(1);
+    const stored = createTranscriptionMock.mock.calls[0][0];
+    expect(stored.transcript).toBe("hello world");
+    expect(stored.audio).toBeUndefined();
+    expect(stored.warnings).toEqual([
+      "Recording audio could not be saved, so this transcription has no playback or retranscription audio.",
+    ]);
+    expect(loggerMock.error).toHaveBeenCalledWith(
+      "Failed to persist audio snapshot",
+      expect.any(Error),
+    );
   });
 
   it("does not write the audio file outside incognito on failure when preserveAudioOnFailure is false (no orphan WAV)", async () => {
@@ -475,6 +498,9 @@ describe("storeTranscription audio retention", () => {
     expect(createTranscriptionMock).toHaveBeenCalledTimes(1);
     const stored = createTranscriptionMock.mock.calls[0][0];
     expect(stored.audio).toBeUndefined();
+    // The absence is the user's own preserve-audio choice, so the row keeps
+    // only the failure warning and gains no audio-loss warning.
+    expect(stored.warnings).toEqual(["provider failed"]);
     expect(stored.transcript).toBe("[Transcription Failed]");
     expect(result.transcription).not.toBeNull();
   });
@@ -563,6 +589,10 @@ describe("storeTranscription empty-audio retention (#418)", () => {
     const stored = createTranscriptionMock.mock.calls[0][0];
     expect(stored.transcript).toBe("hello world");
     expect(stored.rawTranscript).toBe("hello world");
+    expect(stored.audio).toBeUndefined();
+    expect(stored.warnings).toEqual([
+      "No usable recording audio was captured, so this transcription has no playback or retranscription audio.",
+    ]);
     expect(result.transcription).not.toBeNull();
     expect(refreshCurrentUserMock).toHaveBeenCalledTimes(1);
     expect(recordUsageWordsMock).not.toHaveBeenCalled();

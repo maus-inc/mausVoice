@@ -143,6 +143,43 @@ describe("the bindings generator agrees with the command registry", () => {
     );
   });
 
+  it("keeps the raw-body commands reachable under the app CSP", () => {
+    // The unbound commands above are raw-body commands. Tauri sends them over
+    // the custom IPC protocol, which the webview fetches from `ipc://localhost`
+    // on unix and `http://ipc.localhost` on Windows. When the CSP does not
+    // allow that origin, the fetch is blocked and Tauri falls back to the
+    // postMessage transport, which JSON-encodes the payload. A JSON body is
+    // exactly what `store_transcription_audio` rejects, so the transcription
+    // row saved without its audio snapshot while every JSON command kept
+    // working. Tauri's own config documentation names both sources.
+    const config = JSON.parse(
+      readFileSync(
+        join(REPO_ROOT, "apps", "desktop", "src-tauri", "tauri.conf.json"),
+        "utf8",
+      ),
+    );
+    const csp = config.app?.security?.csp;
+    assert.equal(typeof csp, "string", "tauri.conf.json must declare a CSP");
+    const connectSrc = csp
+      .split(";")
+      .map((directive) => directive.trim())
+      .find((directive) => directive.startsWith("connect-src "));
+    assert.ok(connectSrc, "the CSP must declare connect-src");
+    const sources = connectSrc.split(/\s+/).slice(1);
+    assert.ok(
+      sources.includes("ipc:"),
+      "connect-src must allow the unix IPC scheme ipc:",
+    );
+    assert.ok(
+      sources.includes("http://ipc.localhost"),
+      "connect-src must allow the Windows IPC origin http://ipc.localhost",
+    );
+    assert.ok(
+      !sources.includes("*"),
+      "connect-src must not use a wildcard to reach the IPC origin",
+    );
+  });
+
   it("names the pre-roll setter in both lists", () => {
     // The specific command whose absence made this test exist. Asserting it by
     // name means a future edit that drops it again fails with the command named,
