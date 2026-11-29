@@ -426,6 +426,12 @@ export const theme = createTheme({
             transitionDuration: "0.01ms !important",
             scrollBehavior: "auto !important",
           },
+          // A snapshot that is already running when the preference turns on is
+          // not matched by `*`, so it is ended here as well.
+          "::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root)":
+            {
+              animationDuration: "0.01ms !important",
+            },
         },
       }),
     },

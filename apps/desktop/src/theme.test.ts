@@ -276,6 +276,31 @@ describe("document scroll ownership", () => {
   });
 });
 
+describe("reduced motion", () => {
+  it("ends a view transition that is already running when the preference turns on", () => {
+    const overrides = theme.components?.MuiCssBaseline?.styleOverrides;
+    if (typeof overrides !== "function") {
+      throw new Error("Expected the baseline overrides to be a function");
+    }
+    const styles = overrides(theme) as Record<string, unknown>;
+    const media = styles["@media (prefers-reduced-motion: reduce)"] as
+      Record<string, Record<string, unknown>> | undefined;
+    const snapshotRule = Object.entries(media ?? {}).find(([selector]) =>
+      selector.includes("::view-transition-group(root)"),
+    );
+
+    expect(
+      snapshotRule,
+      "view transition rule inside the media query",
+    ).toBeDefined();
+    expect(snapshotRule?.[0]).toContain("::view-transition-old(root)");
+    expect(snapshotRule?.[0]).toContain("::view-transition-new(root)");
+    expect(snapshotRule?.[1]).toMatchObject({
+      animationDuration: "0.01ms !important",
+    });
+  });
+});
+
 describe("palette variable consumers", () => {
   it.each([
     "./components/common/CopyableCommand.tsx",
