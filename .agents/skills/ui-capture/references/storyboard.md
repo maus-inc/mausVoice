@@ -12,6 +12,7 @@ underneath the whole run.
 | `colorScheme` | `"light"` \| `"dark"` | `"light"` | Emulated `prefers-color-scheme`. The app follows it, so a dark clip is a setting rather than a second storyboard (`--dark` does the same from the CLI) |
 | `reducedMotion` | `"no-preference"` \| `"reduce"` | `"no-preference"` | Emulated `prefers-reduced-motion`. Record the reduced path as its own clip when the change touches it (`--reduced-motion`) |
 | `url` | string | `http://127.0.0.1:1420/` | Page to open. Use `?seed=project` for the fake open project. It has to be on the app's origin, and that is the only origin allowed: the capture browser is local and unsandboxed, so another host, or another local port, is another service this storyboard has no business reaching. `--allow-external-origin` is the explicit exception |
+| `userAgent` | string | browser default | Sent as the user agent. The desktop bundle detects its platform from it, so a macOS-only path needs a macOS user agent. Leave unset for everything else |
 | `viewport` | object | `{width:1280,height:800}` | Browser viewport. Match the size you want in the GIF |
 | `deviceScaleFactor` | number | `1` | Capture scale. Keep 1 for a GIF; 2 doubles the bytes for no gain on screen |
 | `fps` | number | `30` | Target GIF frame rate |
