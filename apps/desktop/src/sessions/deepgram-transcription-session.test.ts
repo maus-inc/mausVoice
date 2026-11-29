@@ -7,7 +7,6 @@ class MockWebSocket {
   static readonly OPEN = 1;
   static readonly CLOSING = 2;
   static readonly CLOSED = 3;
-  static readonly instances: MockWebSocket[] = [];
 
   readonly url: string;
   readonly protocols: string | string[] | undefined;
@@ -36,7 +35,6 @@ class MockWebSocket {
     this.url = String(url);
     this.protocols = protocols;
     sockets.push(this);
-    MockWebSocket.instances.push(this);
   }
 }
 
@@ -75,7 +73,6 @@ const waitForSocket = async (): Promise<MockSocket> => {
 
 beforeEach(() => {
   sockets.length = 0;
-  MockWebSocket.instances.length = 0;
   vi.stubGlobal("WebSocket", MockWebSocket);
 });
 
@@ -543,7 +540,7 @@ describe("Deepgram stop ordering (issue #398)", () => {
     for (let i = 0; i < 50; i += 1) await Promise.resolve();
     await new Promise((r) => setTimeout(r, 50));
     expect(secondSettled).toBe(false);
-    expect(MockWebSocket.instances).toHaveLength(1);
+    expect(sockets).toHaveLength(1);
 
     sendMetadata(socket);
     await vi.waitFor(() => expect(secondSettled).toBe(true));
@@ -555,6 +552,28 @@ describe("Deepgram stop ordering (issue #398)", () => {
     expect(socket.frames.filter((f) => f.includes("CloseStream"))).toHaveLength(
       1,
     );
+  });
+
+  it("reports a timeout, not confirmation, when a stop is repeated after the bound", async () => {
+    vi.useFakeTimers();
+    try {
+      const { session } = await startLiveSession();
+      const first = session.finalize({
+        samples: new Float32Array(),
+        sampleRate: 16_000,
+      });
+      await vi.advanceTimersByTimeAsync(FINALIZATION_BOUNDS.deepgramMs);
+      const firstResult = await first;
+      expect(firstResult.warnings).toHaveLength(1);
+
+      // The retry must surface the same timeout: a later `confirmed` would drop
+      // the incomplete-finalization warning the row depends on.
+      await expect(
+        session.finalize({ samples: new Float32Array(), sampleRate: 16_000 }),
+      ).resolves.toMatchObject({ warnings: firstResult.warnings });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the unconfirmed warning when a second stop follows a failed one", async () => {
@@ -597,8 +616,24 @@ describe("Deepgram stop ordering (issue #398)", () => {
 
     expect(result.rawTranscript).toBe("partial session");
     expect(result.warnings).toEqual([
-      "Deepgram was no longer connected when the recording stopped, so the end of the audio was not sent and the transcript may be missing the last words.",
+      "Deepgram was no longer connected when the recording stopped, so the end of the recording could not be confirmed and the transcript may be missing the last words.",
     ]);
+  });
+
+  it("still releases the session when the stop finds the socket already gone", async () => {
+    const { session, socket } = await startLiveSession();
+    sendResults(socket, "partial session");
+    // CONNECTING rather than OPEN: not gone, but unable to take the tail, which
+    // is the state a stop can still leave a socket in.
+    socket.readyState = MockWebSocket.CONNECTING;
+    const closeCallsBefore = socket.close.mock.calls.length;
+
+    await session.finalize({ samples: new Float32Array(), sampleRate: 16_000 });
+
+    // The stop reports the audio as unsent, and still closes what it can: a
+    // socket left CONNECTING holds the session open for good otherwise.
+    expect(socket.close.mock.calls.length).toBeGreaterThan(closeCallsBefore);
+    expect(socket.readyState).toBe(MockWebSocket.CLOSED);
   });
 
   it("keeps reporting unsent audio when a stop is repeated after the socket went", async () => {

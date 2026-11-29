@@ -266,7 +266,7 @@ describe("ElevenLabs audio retention across a socket close", () => {
     // The text survives, and the row no longer claims the provider finished
     // the recording: with its socket gone, it could not have.
     expect(result.warnings).toEqual([
-      "ElevenLabs was no longer connected when the recording stopped, so the end of the audio was not sent and the transcript may be missing the last words.",
+      "ElevenLabs was no longer connected when the recording stopped, so the end of the recording could not be confirmed and the transcript may be missing the last words.",
     ]);
   });
 
@@ -464,6 +464,28 @@ describe("ElevenLabs stop ordering (issue #398)", () => {
       session.finalize({ samples: [], sampleRate: 16000 }),
     ).resolves.toMatchObject({
       rawTranscript: "already final",
+      warnings: [],
+    });
+  });
+
+  it("takes a corrected partial's own commit as the end of the wait", async () => {
+    const { session, socket } = await startSession();
+    socket.onmessage?.({
+      data: JSON.stringify({
+        message_type: "partial_transcript",
+        text: "I scream",
+      }),
+    });
+    const pending = session.finalize({ samples: [], sampleRate: 16000 });
+    // The commit corrects the first word. The partial is still that segment's
+    // text, so the commit answers the wait immediately; before this, the
+    // partial looked uncommitted and the stop ran out its bound.
+    sendCommitted(socket, "Ice cream.");
+
+    // Resolves on the commit, not on the bound: a warning here would mean the
+    // stop waited the full timeout for words it already had.
+    await expect(pending).resolves.toMatchObject({
+      rawTranscript: "Ice cream.",
       warnings: [],
     });
   });

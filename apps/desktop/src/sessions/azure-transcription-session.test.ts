@@ -86,7 +86,7 @@ describe("AzureTranscriptionSession settlement mapping", () => {
     const result = await session.finalize({ samples: [], sampleRate: 16_000 });
 
     expect(result.warnings).toEqual([
-      "Azure was no longer connected when the recording stopped, so the end of the audio was not sent and the transcript may be missing the last words.",
+      "Azure was no longer connected when the recording stopped, so the end of the recording could not be confirmed and the transcript may be missing the last words.",
     ]);
   });
 

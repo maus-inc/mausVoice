@@ -853,7 +853,7 @@
   "provider_limit_recording_will_stop_in_60_seconds": "服務商限制：錄音將在 60 秒後停止",
   "provider_priority": "供應商優先順序",
   "provider_provider": "提供者：{provider}",
-  "provider_was_no_longer_connected_when_the_recording_stopped": "{provider} 在錄音停止時已不再連線，因此音訊結尾未被傳送，逐字稿可能缺少最後幾個字。",
+  "provider_was_no_longer_connected_when_the_recording_stopped": "{provider} 在錄音停止時已不再連線，因此無法確認錄音結尾，逐字稿可能缺少最後幾個字。",
   "punny": "俏皮",
   "raw_transcript_unavailable": "原始轉錄不可用。",
   "raw_transcription": "原始轉錄",

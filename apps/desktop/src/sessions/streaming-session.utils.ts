@@ -209,6 +209,8 @@ const runStreamStop = (options: {
   readSocket: () => WebSocket | null;
   /** Whether that socket can still carry frames. */
   isSocketOpen: () => boolean;
+  /** Releases the socket and the buffers the session built over it. */
+  cleanup: () => void;
   getText: () => string;
   readSessionError: () => Error | null;
   send: (stop: StreamStop, socket: WebSocket) => void;
@@ -219,6 +221,7 @@ const runStreamStop = (options: {
     isFinalized,
     markFinalized,
     isSocketOpen,
+    cleanup,
     getText,
     readSessionError,
     readSocket,
@@ -272,9 +275,11 @@ const runStreamStop = (options: {
     // A stop with no open socket is answered here rather than in every
     // provider's send body: nothing can reach the server, so the tail of the
     // recording is lost and that is reported as `not_open`, not as a
-    // confirmation nobody gave.
+    // confirmation nobody gave. Cleanup still runs, so a socket left in
+    // CONNECTING or CLOSING is closed and the buffers are released.
     const socket = readSocket();
     if (!socket || !isSocketOpen()) {
+      cleanup();
       answer("not_open");
       return;
     }
@@ -304,10 +309,14 @@ export type StreamSessionRuntimeOptions = {
   readSocket: () => WebSocket | null;
   /** Clears the socket field. */
   clearSocket: () => void;
-  /** Resets whatever the session buffers locally. */
-  reset: () => void;
   /** Reads the accumulated transcript. */
   readText: () => string;
+  /**
+   * Releases state the session buffers itself, when it does not use the shared
+   * audio framing. The shared buffer is reset by the runtime; a provider that
+   * keeps its own queue passes its own reset here.
+   */
+  resetOwnBuffers?: () => void;
   /**
    * The chunk framing, when the session buffers audio through the shared one.
    * The runtime builds it over the same socket reader, so both the framing and
@@ -347,24 +356,34 @@ export const createStreamSessionRuntime = (
     readSessionError,
     readSocket,
     clearSocket,
-    reset,
     readText,
+    resetOwnBuffers,
     markFinalized,
     audio,
     send,
   } = options;
 
-  // Detach before closing: a socket that fires `onclose` synchronously inside
-  // close() re-enters cleanup and must observe a null socket here.
-  const cleanup = () => {
-    const socket = readSocket();
-    clearSocket();
-    closeStreamingSocket(socket, reset, loggerPrefix);
-  };
-
   const buffer = audio
     ? createAudioChunkBuffer(readSocket, { ...audio, loggerPrefix })
     : null;
+
+  // Detach before closing: a socket that fires `onclose` synchronously inside
+  // close() re-enters cleanup and must observe a null socket here. The buffer
+  // this runtime built is released with it, so a provider never has to hold a
+  // reference back into the runtime.
+  const cleanup = () => {
+    const socket = readSocket();
+    clearSocket();
+    closeStreamingSocket(
+      socket,
+      () => {
+        buffer?.reset();
+        resetOwnBuffers?.();
+      },
+      loggerPrefix,
+    );
+  };
+
   const getText = () => readText();
   const bookkeeper = createFinalizeBookkeeper({ cleanup, loggerPrefix });
   const isSocketOpen = () => {
@@ -397,6 +416,7 @@ export const createStreamSessionRuntime = (
         isFinalized,
         markFinalized: markStop,
         isSocketOpen,
+        cleanup,
         readSocket,
         getText,
         readSessionError,
@@ -508,7 +528,14 @@ export const createFinalizeBookkeeper = (options: {
         };
       });
       timeout = setTimeout(() => {
-        getLogger().warning(`[${loggerPrefix}] ${timeoutMessage}`, timeoutMs);
+        // The value logged last is the wait that expired, so the message has
+        // to say what it is. Ending the line with "length:" made an empty
+        // transcript look like 15000 characters.
+        getLogger().warning(
+          `[${loggerPrefix}] ${timeoutMessage} transcript length:`,
+          getText().length,
+          `(waited ${timeoutMs}ms)`,
+        );
         complete("timeout");
       }, timeoutMs);
       return stop;

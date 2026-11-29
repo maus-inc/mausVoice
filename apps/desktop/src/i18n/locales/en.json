@@ -853,7 +853,7 @@
   "provider_limit_recording_will_stop_in_60_seconds": "Provider limit: recording will stop in 60 seconds",
   "provider_priority": "Provider Priority",
   "provider_provider": "Provider: {provider}",
-  "provider_was_no_longer_connected_when_the_recording_stopped": "{provider} was no longer connected when the recording stopped, so the end of the audio was not sent and the transcript may be missing the last words.",
+  "provider_was_no_longer_connected_when_the_recording_stopped": "{provider} was no longer connected when the recording stopped, so the end of the recording could not be confirmed and the transcript may be missing the last words.",
   "punny": "Punny",
   "raw_transcript_unavailable": "Raw transcript unavailable.",
   "raw_transcription": "Raw transcription",

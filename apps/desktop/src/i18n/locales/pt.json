@@ -853,7 +853,7 @@
   "provider_limit_recording_will_stop_in_60_seconds": "Limite do fornecedor: a gravação será interrompida em 60 segundos",
   "provider_priority": "Prioridade do provedor",
   "provider_provider": "Provedor: {provider}",
-  "provider_was_no_longer_connected_when_the_recording_stopped": "{provider} já não estava ligado quando a gravação parou, por isso o fim do áudio não foi enviado e a transcrição pode estar sem as últimas palavras.",
+  "provider_was_no_longer_connected_when_the_recording_stopped": "{provider} já não estava ligado quando a gravação parou, por isso o fim da gravação não pôde ser confirmado e a transcrição pode estar sem as últimas palavras.",
   "punny": "Trocadilhos",
   "raw_transcript_unavailable": "Transcrição bruta indisponível.",
   "raw_transcription": "Transcrição bruta",

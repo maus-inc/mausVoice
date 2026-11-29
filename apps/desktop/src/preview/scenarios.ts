@@ -386,6 +386,10 @@ const createPreviewDailyActivity = (): DailyWordActivity[] => {
     [0, 612],
     [1, 248],
     [2, 1_026],
+    // Offset 3 carries the incomplete-finalization fixture below. Without an
+    // entry here its word count is computed and then dropped, so History shows
+    // the recording while Home activity does not.
+    [3, 0],
     [4, 384],
     [6, 1_840],
     [8, 118],

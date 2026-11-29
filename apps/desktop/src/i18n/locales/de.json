@@ -853,7 +853,7 @@
   "provider_limit_recording_will_stop_in_60_seconds": "Anbieterlimit: Die Aufnahme wird in 60 Sekunden beendet",
   "provider_priority": "Anbieter-Priorität",
   "provider_provider": "Anbieter: {provider}",
-  "provider_was_no_longer_connected_when_the_recording_stopped": "{provider} war nicht mehr verbunden, als die Aufnahme endete. Das Ende der Audiodaten wurde nicht gesendet, daher fehlen der Transkription möglicherweise die letzten Wörter.",
+  "provider_was_no_longer_connected_when_the_recording_stopped": "{provider} war nicht mehr verbunden, als die Aufnahme endete. Das Ende der Aufnahme konnte nicht bestätigt werden, daher fehlen der Transkription möglicherweise die letzten Wörter.",
   "punny": "Wortspielerisch",
   "raw_transcript_unavailable": "Rohtranskript nicht verfügbar.",
   "raw_transcription": "Rohtranskription",

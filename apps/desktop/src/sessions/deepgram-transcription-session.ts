@@ -67,17 +67,18 @@ const startDeepgramStreaming = async (
     clearSocket: () => {
       ws = null;
     },
-    reset: () => audioBuffer?.reset(),
     readText: () => transcriptState.text(),
     markFinalized: () => (isFinalized = true),
     send: (stop, socket) => {
-      // Finalize forces the server to process the audio it already holds and
-      // answer with the final Results for it. CloseStream then finishes the
-      // stream. Sending CloseStream alone, as this did, leaves the buffered
-      // tail to whatever the server decides when the socket closes.
+      // CloseStream is documented to process the remaining audio, send the
+      // final Results and the closing Metadata, then terminate; the client is
+      // what used to fall short, resolving on the socket close instead of
+      // waiting for that Metadata. Finalize is still sent first because it asks
+      // for the buffered audio to be processed while the stream is open, which
+      // is a stronger guarantee than relying on the close path.
       stop.armTimeout(
         FINALIZATION_BOUNDS.deepgramMs,
-        "Timeout waiting for the final transcript, length:",
+        "Timed out waiting for the final transcript,",
       );
       try {
         getLogger().verbose(

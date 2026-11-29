@@ -853,7 +853,7 @@
   "provider_limit_recording_will_stop_in_60_seconds": "Límite del proveedor: la grabación se detendrá en 60 segundos",
   "provider_priority": "Prioridad del proveedor",
   "provider_provider": "Proveedor: {provider}",
-  "provider_was_no_longer_connected_when_the_recording_stopped": "{provider} ya no estaba conectado cuando se detuvo la grabación, así que el final del audio no se envió y es posible que a la transcripción le falten las últimas palabras.",
+  "provider_was_no_longer_connected_when_the_recording_stopped": "{provider} ya no estaba conectado cuando se detuvo la grabación, así que no se pudo confirmar el final de la grabación y es posible que a la transcripción le falten las últimas palabras.",
   "punny": "Ingenioso",
   "raw_transcript_unavailable": "Transcripción sin procesar no disponible.",
   "raw_transcription": "Transcripción sin procesar",

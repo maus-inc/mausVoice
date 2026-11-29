@@ -55,7 +55,7 @@ describe("unconfirmedFinalizationWarning", () => {
 
   it("distinguishes audio that was never sent from audio that was never confirmed", () => {
     expect(unconfirmedFinalizationWarning("Deepgram", "not_open")).toContain(
-      "the end of the audio was not sent",
+      "the end of the recording could not be confirmed",
     );
     expect(
       unconfirmedFinalizationWarning("Deepgram", "socket_closed"),

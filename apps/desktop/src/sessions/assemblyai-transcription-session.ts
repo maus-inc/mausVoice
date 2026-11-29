@@ -70,7 +70,6 @@ export const startAssemblyAIStreaming = async (
       clearSocket: () => {
         ws = null;
       },
-      reset: () => audioBuffer?.reset(),
       readText: () => transcriptState.text(),
       markFinalized: () => (isFinalized = true),
       send: (stop, socket) => {
@@ -81,7 +80,7 @@ export const startAssemblyAIStreaming = async (
         // provider's own completion signal.
         stop.armTimeout(
           FINALIZATION_BOUNDS.assemblyAiMs,
-          "Timeout waiting for the final transcript, length:",
+          "Timed out waiting for the final transcript,",
         );
         getLogger().info(`[${LOGGER_PREFIX}] Sending Terminate message...`);
         try {

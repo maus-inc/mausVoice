@@ -853,7 +853,7 @@
   "provider_limit_recording_will_stop_in_60_seconds": "Limite del provider: la registrazione si interromperà tra 60 secondi",
   "provider_priority": "Priorità provider",
   "provider_provider": "Fornitore: {provider}",
-  "provider_was_no_longer_connected_when_the_recording_stopped": "{provider} non era più connesso quando la registrazione si è fermata, quindi la fine dell'audio non è stata inviata e alla trascrizione potrebbero mancare le ultime parole.",
+  "provider_was_no_longer_connected_when_the_recording_stopped": "{provider} non era più connesso quando la registrazione si è fermata, quindi la fine della registrazione non è stata confermata e alla trascrizione potrebbero mancare le ultime parole.",
   "punny": "Spiritoso",
   "raw_transcript_unavailable": "Trascrizione grezza non disponibile.",
   "raw_transcription": "Trascrizione grezza",

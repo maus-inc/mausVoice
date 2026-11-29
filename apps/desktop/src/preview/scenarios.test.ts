@@ -4,6 +4,7 @@ import {
   scenarioForPath,
   type PreviewScenarioId,
 } from "./scenarios";
+import { toLocalDateKey } from "../utils/date.utils";
 import { CURRENT_FEATURE_DATE } from "../utils/feature.utils";
 import { LOCAL_USER_ID } from "../utils/user.utils";
 
@@ -34,6 +35,19 @@ describe("browser preview scenarios", () => {
 
     expect(snapshot.data.transcriptions).toHaveLength(4);
     expect(snapshot.data.dailyActivity.length).toBeGreaterThan(0);
+    // Every seeded recording has to appear in the activity chart too: a
+    // recording on a date the chart has no bucket for has its word count
+    // computed and thrown away, so History shows it and Home does not.
+    const incomplete = snapshot.data.transcriptions.find(
+      (row) => row.id === "transcription-incomplete",
+    );
+    expect(incomplete).toBeDefined();
+    const incompleteDate = toLocalDateKey(new Date(incomplete!.createdAt));
+    const bucket = snapshot.data.dailyActivity.find(
+      (day) => day.localDate === incompleteDate,
+    );
+    expect(bucket).toBeDefined();
+    expect(bucket!.wordCount).toBeGreaterThan(0);
     expect(snapshot.data.terms).toHaveLength(3);
     expect(snapshot.data.conversations).toHaveLength(2);
     expect(snapshot.data.apiKeys).toEqual(

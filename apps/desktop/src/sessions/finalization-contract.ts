@@ -8,9 +8,10 @@ import { getIntl } from "../i18n";
  * path returns whatever text it holds and History records it as a complete
  * transcription.
  *
- * This module owns the numbers and the wording for that handshake so the
- * providers cannot drift apart, and so one test can prove the provider bounds
- * fit inside the application's outer bound.
+ * This module owns the settlements and the wording for that handshake. The
+ * numbers live in `finalization-bounds.ts`, so a timeout change starts there;
+ * `finalization-contract.test.ts` proves those bounds fit inside the
+ * application's outer one.
  */
 
 export type FinalizationSettlement = StreamingFinalizeSettlement;
@@ -34,7 +35,7 @@ export const unconfirmedFinalizationWarning = (
     return intl.formatMessage(
       {
         defaultMessage:
-          "{provider} was no longer connected when the recording stopped, so the end of the audio was not sent and the transcript may be missing the last words.",
+          "{provider} was no longer connected when the recording stopped, so the end of the recording could not be confirmed and the transcript may be missing the last words.",
       },
       { provider: providerLabel },
     );

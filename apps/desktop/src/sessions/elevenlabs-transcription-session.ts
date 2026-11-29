@@ -342,13 +342,13 @@ const startElevenLabsStreaming = async (
 
     const { cleanup, finalize, bookkeeper } = createStreamSessionRuntime({
       loggerPrefix: "ElevenLabs WebSocket",
+      resetOwnBuffers: resetBuffers,
       isFinalized: () => isFinalized,
       readSessionError: () => sessionError,
       readSocket: () => ws,
       clearSocket: () => {
         ws = null;
       },
-      reset: resetBuffers,
       readText: () => transcriptState.text(),
       // ElevenLabs keeps its own queue rather than the shared buffer, since a
       // chunk has to carry the commit flag, so its flush is its own.
@@ -362,16 +362,9 @@ const startElevenLabsStreaming = async (
         );
       },
       send: (stop) => {
-        // Read the socket once. `cleanup` nulls `ws`, so a second read after
-        // it is always null and the branch would look like it had no socket
-        // to close even when it did.
-        const socketOpen = ws?.readyState === WebSocket.OPEN;
-        if (!socketOpen) {
-          cleanup();
-          stop.answer("not_open");
-          return;
-        }
-
+        // The runtime verifies the socket is open and cleans it up when it is
+        // not, so the stop only has to decide whether anything is still
+        // uncommitted.
         committedSegmentsAtStop = committedSegments;
         // The provider can only answer audio it has not answered yet. With
         // no outstanding audio and no partial in flight, everything spoken
@@ -383,7 +376,7 @@ const startElevenLabsStreaming = async (
         }
         stop.armTimeout(
           FINALIZATION_BOUNDS.elevenLabsMs,
-          "Timeout waiting for final transcript, length:",
+          "Timed out waiting for the final transcript,",
         );
       },
     });

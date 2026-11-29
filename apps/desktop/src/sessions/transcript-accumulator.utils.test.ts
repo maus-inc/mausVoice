@@ -75,6 +75,27 @@ describe("createTranscriptAccumulator", () => {
     expect(accumulator.partialLength()).toBe(0);
   });
 
+  it("drops a partial the commit corrected inside a word", () => {
+    const accumulator = createTranscriptAccumulator();
+    accumulator.setPartial("I scream");
+    // The next words gave the provider context, so it rewrote the first word.
+    // This is still the partial's own segment, and keeping the partial would
+    // leave the same words in the transcript twice.
+    accumulator.appendFinal("Ice cream.");
+
+    expect(accumulator.text()).toBe("Ice cream.");
+    expect(accumulator.partialLength()).toBe(0);
+  });
+
+  it("drops a partial the commit corrected in a longer sentence", () => {
+    const accumulator = createTranscriptAccumulator();
+    accumulator.setPartial("send the letter to alice");
+    accumulator.appendFinal("Send the letter to Alice.");
+
+    expect(accumulator.text()).toBe("Send the letter to Alice.");
+    expect(accumulator.partialLength()).toBe(0);
+  });
+
   it("keeps a partial that belongs to a later utterance", () => {
     const accumulator = createTranscriptAccumulator();
     accumulator.setPartial("first part");

@@ -853,7 +853,7 @@
   "provider_limit_recording_will_stop_in_60_seconds": "服务商限制：录音将在 60 秒后停止",
   "provider_priority": "提供商优先级",
   "provider_provider": "提供者：{provider}",
-  "provider_was_no_longer_connected_when_the_recording_stopped": "{provider} 在录音停止时已不再连接，因此音频结尾未被发送，转录文本可能缺少最后几个字。",
+  "provider_was_no_longer_connected_when_the_recording_stopped": "{provider} 在录音停止时已不再连接，因此无法确认录音结尾，转录文本可能缺少最后几个字。",
   "punny": "俏皮",
   "raw_transcript_unavailable": "原始转录不可用。",
   "raw_transcription": "原始转录",
