@@ -272,6 +272,88 @@ describe("getTranscriptionPrefs stale-selection guard", () => {
 });
 
 describe("getDictationSpeed", () => {
+  const speedFor = (records: Partial<Transcription>[]) => {
+    const state = structuredClone(INITIAL_APP_STATE);
+    records.forEach((record, index) => {
+      const id = String(index);
+      state.transcriptions.transcriptionIds.push(id);
+      state.transcriptionById[id] = {
+        id,
+        transcript: "one two",
+        createdAt: "2026-11-29T00:00:00Z",
+        createdByUserId: LOCAL_USER_ID,
+        isDeleted: false,
+        ...record,
+      };
+    });
+    return getDictationSpeed(state);
+  };
+
+  it("uses captured duration without a saved audio file", () => {
+    expect(speedFor([{ recordingDurationMs: 10_000 }])).toEqual({
+      wpm: 14,
+      sampleCount: 1,
+    });
+  });
+
+  it("prefers captured duration over audio metadata", () => {
+    expect(
+      speedFor([
+        {
+          recordingDurationMs: 10_000,
+          audio: { filePath: "audio.wav", durationMs: 60_000 },
+        },
+      ]),
+    ).toEqual({ wpm: 14, sampleCount: 1 });
+  });
+
+  it.each([
+    undefined,
+    null,
+    0,
+    -1,
+    NaN,
+    Infinity,
+    -Infinity,
+    0.5,
+    Number.MIN_VALUE,
+    Number.MAX_VALUE,
+  ])("excludes unavailable or invalid duration %s", (recordingDurationMs) => {
+    expect(speedFor([{ recordingDurationMs }])).toBeNull();
+  });
+
+  it.each([0, -1, NaN, Infinity, -Infinity])(
+    "excludes invalid legacy duration %s",
+    (durationMs) => {
+      expect(
+        speedFor([{ audio: { filePath: "audio.wav", durationMs } }]),
+      ).toBeNull();
+    },
+  );
+
+  it("falls back to legacy audio duration for null metadata", () => {
+    expect(
+      speedFor([
+        {
+          recordingDurationMs: null,
+          audio: { filePath: "audio.wav", durationMs: 10_000 },
+        },
+      ]),
+    ).toEqual({ wpm: 14, sampleCount: 1 });
+  });
+
+  it("preserves the per-dictation mean, padding boundary and eligible count", () => {
+    expect(
+      speedFor([
+        { recordingDurationMs: 4_000 },
+        { recordingDurationMs: 3_000 },
+        { recordingDurationMs: 10_000, transcript: "[Transcription Failed]" },
+        { recordingDurationMs: 10_000, transcript: "  " },
+        {},
+      ]),
+    ).toEqual({ wpm: 44, sampleCount: 2 });
+  });
+
   it("ignores failed transcription markers even when failed audio was retained", () => {
     const state = structuredClone(INITIAL_APP_STATE);
     const transcription = (

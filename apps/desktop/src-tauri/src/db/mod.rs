@@ -15,6 +15,11 @@ pub mod tone_queries;
 pub mod transcription_queries;
 pub mod user_queries;
 
+pub const RECORDING_DURATION_MIGRATION_SQL: &str =
+    include_str!("migrations/099_recording_duration.sql");
+pub const BACKFILL_RECORDING_DURATION_MIGRATION_SQL: &str =
+    include_str!("migrations/100_backfill_recording_duration.sql");
+
 pub const DB_FILENAME: &str = "mausvoice.db";
 pub const DB_CONNECTION: &str = "sqlite:mausvoice.db";
 
@@ -697,6 +702,18 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             version: 98,
             description: "add_microphone_readiness_preferences",
             sql: MICROPHONE_READINESS_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            version: 99,
+            description: "recording_duration",
+            sql: RECORDING_DURATION_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            version: 100,
+            description: "backfill_recording_duration",
+            sql: BACKFILL_RECORDING_DURATION_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
     ]
