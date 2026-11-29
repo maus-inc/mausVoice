@@ -365,8 +365,9 @@ export const theme = createTheme({
             transitionDelay: "0ms",
           },
         // The View Transition path (changeThemeScheme) crossfades the root
-        // snapshot. Give it the same duration and easing as the CSS path. The
-        // app starts no other view transition, so this group rule is safe.
+        // snapshot. Give it the same duration and easing as the CSS path.
+        // WARNING: this rule is global. Any future view transition must set its
+        // own duration or use view transition types, or it inherits this one.
         "::view-transition-group(root)": {
           animationDuration: `${THEME_CROSSFADE_DURATION_MS}ms`,
           animationTimingFunction: THEME_CROSSFADE_EASING,

@@ -197,6 +197,47 @@ describe("changeThemeScheme", () => {
     });
   });
 
+  it("does not let a superseded transition callback overwrite a newer choice", () => {
+    platformState.value = "macos";
+    const updates: Array<() => void> = [];
+    viewTransitionDocument().startViewTransition = vi.fn(
+      (update: () => void) => {
+        updates.push(update);
+        return {
+          ready: Promise.resolve(),
+          finished: new Promise<void>(() => {}),
+          updateCallbackDone: Promise.resolve(),
+          skipTransition: () => {},
+        };
+      },
+    );
+    const older = vi.fn();
+    const newer = vi.fn();
+    changeThemeScheme(older, { animate: true });
+    changeThemeScheme(newer, { animate: false });
+
+    updates[0]();
+
+    expect(older).not.toHaveBeenCalled();
+    expect(newer).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips the native transition when a choice must snap", () => {
+    platformState.value = "macos";
+    const skipTransition = vi.fn();
+    viewTransitionDocument().startViewTransition = vi.fn(() => ({
+      ready: Promise.resolve(),
+      finished: new Promise<void>(() => {}),
+      updateCallbackDone: Promise.resolve(),
+      skipTransition,
+    }));
+    changeThemeScheme(() => {}, { animate: true });
+
+    changeThemeScheme(() => {}, { animate: false });
+
+    expect(skipTransition).toHaveBeenCalledTimes(1);
+  });
+
   it("never starts a view transition on Linux, where WebKitGTK can crash", () => {
     platformState.value = "linux";
     const startViewTransition = stubViewTransition(false);
@@ -246,15 +287,36 @@ describe("installThemeSchemeGuard", () => {
     dispose();
   });
 
-  it("does not snap a change that belongs to an open crossfade", async () => {
+  it("does not snap the record of an explicit choice in an open crossfade", async () => {
     const dispose = installThemeSchemeGuard(SCHEME_ATTRIBUTE);
-    changeThemeScheme(() => {}, { animate: true });
     const flush = vi.spyOn(window, "getComputedStyle");
-
-    root().setAttribute(SCHEME_ATTRIBUTE, "light");
+    changeThemeScheme(
+      () => {
+        root().setAttribute(SCHEME_ATTRIBUTE, "light");
+      },
+      { animate: true },
+    );
     await Promise.resolve();
 
-    expect(flush).not.toHaveBeenCalled();
+    expect(flush).toHaveBeenCalledTimes(2);
+    expect(root().hasAttribute(THEME_SNAP_ATTRIBUTE)).toBe(false);
+    dispose();
+  });
+
+  it("snaps an unrelated scheme change that lands inside an open crossfade", async () => {
+    const dispose = installThemeSchemeGuard(SCHEME_ATTRIBUTE);
+    changeThemeScheme(
+      () => {
+        root().setAttribute(SCHEME_ATTRIBUTE, "light");
+      },
+      { animate: true },
+    );
+    const flush = vi.spyOn(window, "getComputedStyle");
+
+    root().setAttribute(SCHEME_ATTRIBUTE, "dark");
+    await Promise.resolve();
+
+    expect(flush).toHaveBeenCalled();
     expect(root().hasAttribute(THEME_SNAP_ATTRIBUTE)).toBe(false);
     dispose();
   });

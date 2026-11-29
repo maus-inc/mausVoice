@@ -43,6 +43,11 @@ export const THEME_CROSSFADE_EASING = cssEase(easeOutCubic);
 let generation = 0;
 let crossfadeInFlight = false;
 let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+// Only `skipTransition` is used. A structural type keeps this file independent
+// of the DOM lib's `ViewTransition` shape, which differs between TypeScript
+// versions.
+let activeTransition: { skipTransition: () => void } | undefined;
+let schemeObserver: MutationObserver | undefined;
 
 const prefersReducedMotion = (): boolean =>
   typeof window !== "undefined" &&
@@ -68,6 +73,25 @@ const release = (id: number): void => {
 };
 
 /**
+ * Ends a native transition that is still animating its snapshot. Removing the
+ * CSS attribute does not stop it, and a change that must snap cannot wait for
+ * it. `skipTransition` ends the animation and keeps the new DOM state.
+ */
+const skipActiveTransition = (): void => {
+  activeTransition?.skipTransition();
+  activeTransition = undefined;
+};
+
+/**
+ * Applies an explicit change, then drops the observer record it produced. The
+ * guard snaps every record it still holds, so only unrelated changes snap.
+ */
+const applyExplicit = (apply: () => void): void => {
+  flushSync(apply);
+  schemeObserver?.takeRecords();
+};
+
+/**
  * Applies a Light, Dark, or System change. Pass `animate: false` for
  * keyboard-invoked choices (DESIGN.md: keyboard-invoked actions never animate).
  * Reduced motion always snaps.
@@ -81,6 +105,7 @@ export function changeThemeScheme(
 
   if (!options.animate || prefersReducedMotion()) {
     crossfadeInFlight = false;
+    skipActiveTransition();
     document.documentElement.removeAttribute(THEME_CROSSFADE_ATTRIBUTE);
     apply();
     return;
@@ -90,15 +115,23 @@ export function changeThemeScheme(
 
   if (canUseViewTransition()) {
     const transition = document.startViewTransition(() => {
-      flushSync(apply);
+      // A superseded transition may still run this callback. The newer change
+      // has already applied its own theme, so this one must not overwrite it.
+      if (id === generation) {
+        applyExplicit(apply);
+      }
     });
+    activeTransition = transition;
     // A newer change skips this transition, which rejects `ready` with
     // AbortError. The newer change owns the window, so the skip is expected.
     transition.ready.catch(() => {});
-    transition.finished.then(
-      () => release(id),
-      () => release(id),
-    );
+    const settle = () => {
+      if (activeTransition === transition) {
+        activeTransition = undefined;
+      }
+      release(id);
+    };
+    transition.finished.then(settle, settle);
     return;
   }
 
@@ -108,7 +141,7 @@ export function changeThemeScheme(
   // main thread is busy, because the window can close before the first frame.
   document.documentElement.setAttribute(THEME_CROSSFADE_ATTRIBUTE, "");
   flushStyle();
-  flushSync(apply);
+  applyExplicit(apply);
   flushStyle();
   fallbackTimer = setTimeout(() => release(id), THEME_CROSSFADE_DURATION_MS);
 }
@@ -135,9 +168,9 @@ export function installThemeSchemeGuard(
   target: HTMLElement = document.documentElement,
 ): () => void {
   const observer = new MutationObserver(() => {
-    if (crossfadeInFlight) {
-      return;
-    }
+    // Any record left here is unrelated to an explicit choice, including an OS
+    // change in System mode that lands inside a crossfade window.
+    skipActiveTransition();
     target.setAttribute(THEME_SNAP_ATTRIBUTE, "");
     flushStyle();
     target.removeAttribute(THEME_SNAP_ATTRIBUTE);
@@ -146,5 +179,11 @@ export function installThemeSchemeGuard(
     attributes: true,
     attributeFilter: [colorSchemeAttribute],
   });
-  return () => observer.disconnect();
+  schemeObserver = observer;
+  return () => {
+    observer.disconnect();
+    if (schemeObserver === observer) {
+      schemeObserver = undefined;
+    }
+  };
 }
