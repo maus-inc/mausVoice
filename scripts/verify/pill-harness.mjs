@@ -243,9 +243,22 @@ const fetchRawBranchFile = (path, outFile) => {
 };
 
 /** A file from the vendor branch whose digest the manifest records. */
-const fetchBranchFile = (path, outFile) => {
-  fetchRawBranchFile(path, outFile);
-  verifyDigest(outFile, path);
+/**
+ * Fetch a payload and check it, retrying a transfer that arrived damaged.
+ *
+ * A truncated download is a transfer that succeeded and a file that is wrong,
+ * which is exactly what a retry fixes: giving up on the first mismatch turns a
+ * flaky link into a broken sandbox.
+ */
+const fetchBranchFile = (path, outFile, attempts = 3) => {
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    fetchRawBranchFile(path, outFile);
+    const problem = digestProblem(outFile, path);
+    if (!problem) return outFile;
+    rmSync(outFile, { force: true });
+    if (attempt === attempts) fail(`${problem} after ${attempts} attempts`);
+    say(`retrying ${path}: ${problem}`);
+  }
   return outFile;
 };
 
@@ -278,18 +291,19 @@ const sha256 = (file) =>
   "";
 
 /** Path as the manifest names it, which is relative to the branch root. */
-const verifyDigest = (file, manifestPath) => {
+/** What is wrong with this file, or an empty string when it matches. */
+const digestProblem = (file, manifestPath) => {
   const expected = manifest().get(manifestPath);
   if (!expected)
-    fail(
-      `${manifestPath} is not in MANIFEST.sha256, so its transfer cannot be trusted`,
-    );
+    return `${manifestPath} is not in MANIFEST.sha256, so its transfer cannot be trusted`;
   const actual = sha256(file);
-  if (actual !== expected) {
-    fail(
-      `${basename(file)} failed its digest check: expected ${expected}, got ${actual}`,
-    );
-  }
+  if (actual === expected) return "";
+  return `${basename(file)} failed its digest check: expected ${expected}, got ${actual}`;
+};
+
+const verifyDigest = (file, manifestPath) => {
+  const problem = digestProblem(file, manifestPath);
+  if (problem) fail(problem);
 };
 
 /** Fetch a split file and reassemble it, retrying a truncated transfer. */
@@ -584,6 +598,11 @@ const doctorChecks = () => [
     name: "ffmpeg with x11grab",
     ok: ffmpegHasX11grab(),
     fix: "install ffmpeg, or put the vendored system/tools/bin on PATH",
+  },
+  {
+    name: "ffprobe",
+    ok: mediaToolOk("ffprobe"),
+    fix: "ffprobe is a separate binary in the vendored payload; put system/tools/bin on PATH, or run setup",
   },
   {
     name: "gifsicle",
@@ -1212,6 +1231,10 @@ const requireRecordInputs = () => {
       "the pill is not built; run: node scripts/verify/pill-harness.mjs build",
     );
   if (!ffmpegHasX11grab()) fail("ffmpeg with x11grab is required; run doctor");
+  // The encoder probes the GIF after writing it, so a missing ffprobe would
+  // surface after the capture and the encode have already been paid for.
+  if (!mediaToolOk("ffprobe"))
+    fail("ffprobe is required by encode.mjs; run doctor");
   return path;
 };
 
