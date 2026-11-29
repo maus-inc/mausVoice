@@ -11,7 +11,7 @@ With **API**, select a generative provider key and model where that provider sup
 
 With **Off**, no generative rewrite runs on new transcripts. This is the deterministic choice for exact quotations, code-like content, provider isolation, or diagnosing speech-to-text quality.
 
-Built-in styles do not stop working when post-processing is off. Polished, Email, Chat, Formal, Prompt, Bullets, Concise, and Notes each apply a fixed transform on this computer, with no network call, and the settings page names them under the off state. Custom and organization styles are prompts, so only a provider can apply them: with post-processing off, those styles take the raw transcript. **Fast styling for short dictations** is hidden in this state, because that switch decides whether a short dictation skips the provider call, and there is no provider call left to skip.
+Turning post-processing off does not turn styles off. Polished, Email, Chat, Formal, Prompt, Bullets, Concise, and Notes each run a fixed transform on this computer, with no network call. The settings page says so without listing them. Custom and organization styles are prompts, so only a provider can apply them. With post-processing off, they take the raw transcript. **Fast styling for short dictations** is hidden in this state. It decides whether a short dictation skips the provider call, and there is no provider call left to skip.
 
 Post-processing can improve punctuation and structure, but it can also omit, reinterpret, or invent text. Styles should explicitly preserve names, numbers, URLs, and uncertainty when those details matter. Always compare raw and processed history during setup.
 

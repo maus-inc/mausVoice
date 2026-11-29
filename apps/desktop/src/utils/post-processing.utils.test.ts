@@ -1,8 +1,7 @@
-import type { ApiKey, ApiKeyProvider, Tone } from "@maus-inc/types";
+import type { ApiKey, ApiKeyProvider } from "@maus-inc/types";
 import { beforeEach, describe, expect, it } from "vitest";
 import { INITIAL_APP_STATE, type AppState } from "../state/app.state";
 import {
-  getLocalStyleNames,
   isPostProcessingEnabled,
   isPostProcessingOff,
   isStyleSelectionAvailable,
@@ -149,60 +148,5 @@ describe("toneNeedsLlm", () => {
   it("counts a custom style as needing the LLM", () => {
     // A custom style is a free-form prompt. Nothing but a provider can read it.
     expect(toneNeedsLlm({ id: "my-project-update" })).toBe(true);
-  });
-});
-
-describe("getLocalStyleNames", () => {
-  const makeTone = (
-    id: string,
-    name: string,
-    overrides: Partial<Tone> = {},
-  ): Tone => ({
-    id,
-    name,
-    promptTemplate: "test",
-    isSystem: true,
-    createdAt: 0,
-    sortOrder: 0,
-    ...overrides,
-  });
-
-  it("names the built-in styles in the order the picker shows them", () => {
-    const toneById: Record<string, Tone> = {
-      "my-style": makeTone("my-style", "Mine", {
-        isSystem: false,
-        sortOrder: -1,
-      }),
-      default: makeTone("default", "Polished", { sortOrder: 0 }),
-      verbatim: makeTone("verbatim", "Verbatim", {
-        sortOrder: 1,
-        shouldDisablePostProcessing: true,
-      }),
-      email: makeTone("email", "Email", { sortOrder: 2 }),
-      "retired-tone": makeTone("retired-tone", "Retired", { sortOrder: 3 }),
-      notes: makeTone("notes", "Notes", { sortOrder: 7 }),
-    };
-
-    expect(getLocalStyleNames(toneById)).toEqual([
-      "Polished",
-      "Email",
-      "Notes",
-    ]);
-  });
-
-  it("follows the store order when it disagrees with sortOrder", () => {
-    // The picker sorts system styles by group and creation time, which are both
-    // equal, so it shows store order. A list re-sorted by `sortOrder` would
-    // name the styles in one order and show them in another.
-    const toneById: Record<string, Tone> = {
-      notes: makeTone("notes", "Notes", { sortOrder: 0 }),
-      email: makeTone("email", "Email", { sortOrder: 9 }),
-    };
-
-    expect(getLocalStyleNames(toneById)).toEqual(["Notes", "Email"]);
-  });
-
-  it("returns nothing before the style list has loaded", () => {
-    expect(getLocalStyleNames({})).toEqual([]);
   });
 });

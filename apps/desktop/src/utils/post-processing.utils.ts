@@ -40,21 +40,3 @@ export const isStyleSelectionAvailable = (_state: AppState): boolean => true;
 export const toneNeedsLlm = (
   tone: Pick<Tone, "id" | "shouldDisablePostProcessing">,
 ): boolean => !tone.shouldDisablePostProcessing && !canApplyFastStyle(tone.id);
-
-/**
- * The built-in styles whose local transform still runs while AI post-processing
- * is off, in the order the style pickers list them.
- *
- * Read through the same predicate the processing path uses, so a sentence that
- * names these styles cannot promise one the engine would leave untouched. Names
- * come from the store because that is where they are localized.
- *
- * No sort of its own. The picker orders by style group and then by creation
- * time, and every system style is created at zero, so it shows them in store
- * order. Sorting by `sortOrder` reads sensibly and then disagrees with the menu
- * on a real install, which is worse than either order alone.
- */
-export const getLocalStyleNames = (toneById: Record<string, Tone>): string[] =>
-  Object.values(toneById)
-    .filter((tone) => tone.isSystem && canApplyFastStyle(tone.id))
-    .map((tone) => tone.name);

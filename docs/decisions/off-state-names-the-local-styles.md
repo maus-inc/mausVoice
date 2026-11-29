@@ -1,4 +1,4 @@
-# The off state names the styles that still run, and no control claims styling is gone
+# The off state says styling still runs, and no control claims styling is gone
 
 Date: 2026-11-29
 Status: accepted and implemented
@@ -33,18 +33,22 @@ the surfaces had not been updated to match it.
 
 ## Decision
 
-- One component, `LocalStylingNotice`, states the off state: the heading, the
-  named styles, and the sentence that custom styles need a provider. Three
-  surfaces render it (the AI and models page, the AI post-processing dialog, and
-  the Writing Styles header in both styling modes), so they cannot drift.
-- The names come from the store through `getLocalStyleNames`, filtered by the
-  same `canApplyFastStyle` predicate the processing path calls. A sentence that
-  hard-coded the list would be a second description of what the engine does, and
-  the two would eventually disagree.
+- One component, `LocalStylingNotice`, states the off state in a heading and one
+  sentence: built-in styles still run on this device with no network call, and
+  custom styles need AI. Three surfaces render it (the AI and models page, the
+  AI post-processing dialog, and the Writing Styles header in both styling
+  modes), so they cannot drift.
+- The sentence names no individual styles. An earlier draft listed all eight by
+  name, read from the store through `canApplyFastStyle`, and it was rejected on
+  reading it in the product: eight names is a paragraph, it reads as a promise
+  that Email or Notes will come out as a provider would write them, and the list
+  has to be translated and kept in picker order forever. The docs name the eight
+  for anyone who wants the detail; the UI says the thing the user needs, which is
+  that styling did not stop.
 - `toneNeedsLlm` is the complement, reading `shouldDisablePostProcessing` too:
   Verbatim asks for no processing at all, so it needs no provider and is not
-  labelled. The style menus use it to add "Needs AI post-processing" under a
-  custom or organization style while the off state is active. The options stay
+  labelled. The style menus use it to add "Needs AI" under a custom or
+  organization style while the off state is active. The options stay
   selectable: a style is a stored preference that applies again the moment
   post-processing is turned back on, and disabling the option would have hidden
   the one place where editing or creating a style begins.
@@ -78,9 +82,9 @@ the surfaces had not been updated to match it.
 
 ## Consequences
 
-Easy: the eight built-in styles and the copy about them have one description each,
-so adding a ninth transform to `canApplyFastStyle` and the tone list updates the
-sentence without touching a string. The switch's absence is enforced by the same
+Easy: the notice is two short blocks with no data behind it, so it cannot
+disagree with the tone list, and adding a ninth local transform touches only
+`canApplyFastStyle` and the docs. The switch's absence is enforced by the same
 snapshot that search reads.
 
 Hard: the notice only exists while post-processing is off, so a user who reads
@@ -91,17 +95,16 @@ marker without a new row.
 ## Verification
 
 - `post-processing.utils.test.ts` pins the two derivations: all eight built-in
-  ids are local, Verbatim is local without a transform, a custom id needs a
-  provider, and the name list follows picker order while dropping custom,
-  deprecated and not-yet-loaded entries.
+  ids are local, Verbatim is local without a transform, and a custom id needs a
+  provider.
 - `settings-availability.test.tsx` pins the switch to the mode, and
   `post-processing.utils.test.ts` pins the mode predicate apart from
   "provider not usable".
 - `AiModelsSettingsPage.test.tsx` renders both states and asserts the note
   appears and the switch does not, then the reverse.
-- `LocalStylingNotice.test.tsx` covers the empty store (no dangling separator)
-  and a German locale (the list is joined in the interface language).
-- `ToneSelect.test.tsx` covers the per-option label in both states;
+- `LocalStylingNotice.test.tsx` pins the two-block shape, the absence of style
+  names, and a German locale reading the sentence from its catalog.
+- `ToneSelect.test.tsx` covers the "Needs AI" label in both states;
   `app-styling-off-state.test.tsx` covers both pickers staying usable, the
   per-app row still disabling for a missing target, and the manual list carrying
   the note.

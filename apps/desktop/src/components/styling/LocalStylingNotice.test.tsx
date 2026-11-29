@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import type { Tone } from "@maus-inc/types";
 import { ThemeProvider } from "@mui/material";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -15,21 +14,10 @@ vi.mock("react-intl", async (importOriginal) => {
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import de from "../../i18n/locales/de.json";
 import en from "../../i18n/locales/en.json";
-import { INITIAL_APP_STATE } from "../../state/app.state";
-import { setAppState } from "../../store";
 import { theme } from "../../theme";
 import { LocalStylingNotice } from "./LocalStylingNotice";
 
 ensureUiHarness();
-
-const makeTone = (id: string, name: string, sortOrder: number): Tone => ({
-  id,
-  name,
-  promptTemplate: `${name} prompt`,
-  isSystem: true,
-  createdAt: 0,
-  sortOrder,
-});
 
 describe("LocalStylingNotice", () => {
   let container: HTMLDivElement;
@@ -56,7 +44,6 @@ describe("LocalStylingNotice", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
-    setAppState(structuredClone(INITIAL_APP_STATE), true);
   });
 
   afterEach(() => {
@@ -64,48 +51,33 @@ describe("LocalStylingNotice", () => {
     container.remove();
   });
 
-  it("names the styles that still run and separates the ones that need a provider", () => {
-    setAppState((state) => ({
-      ...state,
-      toneById: {
-        default: makeTone("default", "Polished", 0),
-        email: makeTone("email", "Email", 2),
-        notes: makeTone("notes", "Notes", 7),
-      },
-    }));
-
+  it("says the local styles still run and that custom styles need AI", () => {
     render();
 
     expect(text()).toContain("AI post-processing is off");
     expect(text()).toContain(
-      "Built-in writing styles still apply on this device, with no network call: Polished, Email, and Notes",
+      "Built-in styles still run on this device, with no network call. Custom styles need AI.",
     );
-    expect(text()).toContain("Custom styles need AI post-processing.");
   });
 
-  it("still explains the fallback before the style list has arrived", () => {
-    // The names come from the store. An empty store must not render a dangling
-    // list separator, and it must not drop the explanation either.
+  it("stays two blocks, with no style names to keep in step", () => {
+    // The list of eight names was the verbose part: it read as a quality
+    // promise for the structured styles and it had to be translated and
+    // ordered. The component now carries a heading and one sentence, so this
+    // pins that shape rather than any tone data.
     render();
 
-    expect(text()).toContain(
-      "Built-in writing styles still apply, with no network call.",
-    );
-    expect(text()).not.toContain(":");
+    const paragraphs = container.querySelectorAll("p");
+    expect(paragraphs).toHaveLength(2);
+    expect(text()).not.toContain("Polished");
+    expect(text()).not.toContain("Notes");
   });
 
-  it("joins the names with the interface language, not the source text", () => {
-    setAppState((state) => ({
-      ...state,
-      toneById: {
-        default: makeTone("default", "Polished", 0),
-        email: makeTone("email", "Email", 2),
-        notes: makeTone("notes", "Notes", 7),
-      },
-    }));
-
+  it("reads the sentence from the catalog rather than building it", () => {
     render("de", de);
 
-    expect(text()).toContain("Polished, Email und Notes");
+    expect(text()).toContain(
+      de["built_in_styles_still_run_on_this_device_with_no_network_cal"],
+    );
   });
 });

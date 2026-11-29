@@ -116,7 +116,7 @@ describe("application styling with AI post-processing off", () => {
     expect(picker?.classList.contains("Mui-disabled")).toBe(false);
     expect(container.textContent).toContain("AI post-processing is off");
     expect(container.textContent).toContain(
-      "Custom styles need AI post-processing.",
+      "Built-in styles still run on this device, with no network call. Custom styles need AI.",
     );
   });
 
@@ -150,7 +150,7 @@ describe("application styling with AI post-processing off", () => {
     // that comes back untouched.
     expect(container.textContent).toContain("AI post-processing is off");
     expect(container.textContent).toContain(
-      "Custom styles need AI post-processing.",
+      "Built-in styles still run on this device, with no network call. Custom styles need AI.",
     );
   });
 

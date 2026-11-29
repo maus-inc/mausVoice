@@ -14,7 +14,7 @@ Application targets are local records keyed from the detected foreground applica
 3. If the app is missing, focus it, register it from the tray menu, then return to mausVoice.
 4. Choose a style on that app's row.
 
-At the end of dictation, mausVoice resolves the foreground app again and passes that target's style to post-processing. Passing it only matters while post-processing is on: with it off, a built-in style still runs as a local transform on this computer, and a custom or organization style takes the raw transcript. An unassigned or unrecognized target falls back to the style currently selected in Manual styling, which is Polished until that selection changes. The app list's **Default style** control is stored separately; verify the row assignment you actually need rather than assuming every blank row inherits that control.
+At the end of dictation, mausVoice resolves the foreground app again and passes that target's style to post-processing. Passing it only matters while post-processing is on. With it off, a built-in style still runs on this computer, and a custom or organization style takes the raw transcript. An unassigned or unrecognized target falls back to the style currently selected in Manual styling, which is Polished until that selection changes. The app list's **Default style** control is stored separately; verify the row assignment you actually need rather than assuming every blank row inherits that control.
 
 On Windows and Linux, the row's overflow menu also exposes a per-app paste binding. The fuller **Settings → Dictation → Text insertion options** dialog can set each target's insertion method, paste binding, and simulated-typing speed. These output settings are independent of writing style.
 

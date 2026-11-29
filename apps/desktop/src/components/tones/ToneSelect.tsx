@@ -67,7 +67,7 @@ const ToneOptionLabel = ({
         <div>{tone.name}</div>
         {postProcessingOff && toneNeedsLlm(tone) && (
           <Typography variant="caption" color="text.secondary">
-            <FormattedMessage defaultMessage="Needs AI post-processing" />
+            <FormattedMessage defaultMessage="Needs AI" />
           </Typography>
         )}
       </Stack>

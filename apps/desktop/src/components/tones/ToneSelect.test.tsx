@@ -106,9 +106,7 @@ describe("ToneSelect off-state labels", () => {
     // A custom style is a free-form prompt, so with no provider the app cannot
     // produce the text the option promises. Saying so in the menu is what keeps
     // the off state from presenting it as a local choice.
-    expect(option("Project update")).toBe(
-      "Project updateNeeds AI post-processing",
-    );
+    expect(option("Project update")).toBe("Project updateNeeds AI");
     expect(option("Polished")).toBe("Polished");
   });
 

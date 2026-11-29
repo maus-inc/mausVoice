@@ -162,17 +162,15 @@ describe("AiModelsSettingsPage", () => {
 
     render();
 
-    // The off state has to say that styling still happens, name the styles that
-    // do it, and separate the ones that need a provider. Without the names, a
-    // reader has no way to tell which of their styles survived.
+    // The off state has to say that styling still happens and that a custom
+    // style does not. It names no individual styles: that list read as a
+    // quality promise for the structured styles and had to be translated and
+    // ordered, so the docs carry it instead.
     expect(container.textContent).toContain("AI post-processing is off");
     expect(container.textContent).toContain(
-      "Built-in writing styles still apply on this device, with no network call",
+      "Built-in styles still run on this device, with no network call. Custom styles need AI.",
     );
-    expect(container.textContent).toContain("Polished and Email");
-    expect(container.textContent).toContain(
-      "Custom styles need AI post-processing.",
-    );
+    expect(container.textContent).not.toContain("Polished and Email");
     // The switch decides whether a short dictation skips the provider call. In
     // the off state there is no provider call, so offering it would present the
     // same choice twice and imply the local styling could be turned off here.
