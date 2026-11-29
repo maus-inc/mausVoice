@@ -158,8 +158,8 @@ describe("the bindings generator agrees with the command registry", () => {
         "utf8",
       ),
     );
-    const csp = config.app?.security?.csp;
-    assert.equal(typeof csp, "string", "tauri.conf.json must declare a CSP");
+    const csp = config.app?.security?.csp ?? "";
+    assert.ok(csp.length > 0, "tauri.conf.json must declare a CSP");
     const connectSrc = csp
       .split(";")
       .map((directive) => directive.trim())
