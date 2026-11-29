@@ -170,13 +170,13 @@ const main = async () => {
     reducedMotion,
     colorScheme,
   });
-  const page = await context.newPage();
-  // The initial URL is checked above, but a loopback page can redirect anywhere
-  // and that destination would already be open in a browser without a sandbox.
-  // Document navigations are held to the same rule; subresources are left alone,
-  // because a local dev server is allowed to load its own bundles.
+  // The initial URL is checked above, but the page can leave it after it loads:
+  // a redirect, or a `target="_blank"` link, which opens a page of its own. The
+  // route is on the context so it covers those popups too, and only documents are
+  // held to the rule, because a local dev server is allowed to load its own
+  // bundles.
   if (!allowExternal) {
-    await page.route("**/*", (route) => {
+    await context.route("**/*", (route) => {
       const request = route.request();
       if (
         request.resourceType() === "document" &&
@@ -188,6 +188,7 @@ const main = async () => {
       return route.continue();
     });
   }
+  const page = await context.newPage();
   await page.addInitScript({ path: OVERLAY });
 
   const errors = [];

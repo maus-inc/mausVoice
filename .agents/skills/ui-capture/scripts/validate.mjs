@@ -251,7 +251,15 @@ if (haveTesseract && existsSync(timelinePath2)) {
   // the raw capture then points at a different moment than the one a reviewer
   // sees. Prefer those frames when present.
   const gifFramesDir = join(baseDir, "gif-frames");
-  const frameDir = existsSync(gifFramesDir) ? gifFramesDir : join(baseDir, "frames");
+  const gifPath = join(baseDir, "out.gif");
+  // ...but only frames from this recording: a directory left by an earlier clip
+  // (or by a pill recording in the same path) is at another timeline, and reading
+  // it would confirm captions against frames nobody is looking at.
+  const gifFramesCurrent =
+    existsSync(gifFramesDir) &&
+    existsSync(gifPath) &&
+    statSync(gifFramesDir).mtimeMs >= statSync(gifPath).mtimeMs;
+  const frameDir = gifFramesCurrent ? gifFramesDir : join(baseDir, "frames");
   const steps = (tl.timeline ?? []).filter((s) => Number.isFinite(s.startFrame));
   const subs = steps
     .map((s, i) => ({ s, i }))

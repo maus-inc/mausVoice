@@ -1098,7 +1098,7 @@ const assScript = ({ segments, width, height, bandHeight }) => {
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    "Style: Caption,Satoshi,20,&H00FFFFFF,&H00FFFFFF,&H0014161A,&H0014161A,0,0,0,0,100,100,0,0,1,0,0,2,12,12,8,1",
+    "Style: Caption,Satoshi,20,&H00FFFFFF,&H00FFFFFF,&H00161617,&H00161617,0,0,0,0,100,100,0,0,1,0,0,2,12,12,8,1",
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -1113,7 +1113,7 @@ const captionFilters = (focus, bandHeight, assFile) => {
     stages.push(`crop=${focus.width}:${focus.height}:${focus.x}:${focus.y}`);
   if (focus.scale !== 1)
     stages.push(`scale=iw*${focus.scale}:ih*${focus.scale}:flags=lanczos`);
-  stages.push(`pad=iw:ih+${bandHeight}:0:0:0x14161a`);
+  stages.push(`pad=iw:ih+${bandHeight}:0:0:0x161617`);
   stages.push(`subtitles=filename=${assFile}:fontsdir=${dirname(FONT)}`);
   return stages.join(",");
 };
@@ -1429,9 +1429,17 @@ const record = async () => {
       `only ${frameCount} frames were captured. ${captureErr.slice(-300)}`,
       1,
     );
-  const measuredFps = Number(
-    (frameCount / ((Date.now() - context.started) / 1000)).toFixed(1),
-  );
+  // The rate is the spacing of the frames themselves. `context.started` is before
+  // ffmpeg is up and the measurement is after the display is down, so dividing by
+  // it counts setup and teardown as capture, understates the rate, and shifts
+  // every caption after the first.
+  const stamps = readdirSync(framesRaw)
+    .filter((file) => file.endsWith(".png"))
+    .map((file) => statSync(join(framesRaw, file)).mtimeMs)
+    .sort((a, b) => a - b);
+  const span = (stamps.at(-1) - stamps[0]) / 1000;
+  const measuredFps =
+    span > 0 ? Number(((frameCount - 1) / span).toFixed(1)) : fps;
 
   renderCaptions({
     framesRaw,

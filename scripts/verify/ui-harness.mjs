@@ -262,8 +262,13 @@ const requireRecordInputs = () => {
     );
   const storyboard = resolve(ROOT, storyboardArg);
   if (!existsSync(storyboard)) fail(`no storyboard at ${storyboard}`);
-  if (!existsSync(CHROMIUM))
-    fail("Chromium is missing; run: node scripts/verify/ui-harness.mjs setup");
+  // A path is not a browser: `capture` wipes the previous screenshots and frames
+  // before it launches, so a broken binary would cost the old artefacts and then
+  // fail. The `--version` probe is what `setup` and `doctor` use.
+  if (!chromiumRuns())
+    fail(
+      "Chromium is missing or does not run; run: node scripts/verify/ui-harness.mjs setup",
+    );
   if (!existsSync(join(NODE_PATH, "playwright-core"))) {
     fail(
       "playwright-core is missing; run: node scripts/verify/ui-harness.mjs setup",
@@ -345,6 +350,11 @@ const record = () => {
   // Labels come from the storyboard, so a relabelled step would otherwise leave
   // the previous run's still behind under a name nothing produces any more.
   rmSync(join(outDir, "screenshots"), { recursive: true, force: true });
+  // `gif-frames/` and `timeline.json` belong to a pill recording. Left in place
+  // they describe the pill clip's timeline, and validate's caption read-back would
+  // index this clip with the other one's frames.
+  rmSync(join(outDir, "gif-frames"), { recursive: true, force: true });
+  rmSync(join(outDir, "timeline.json"), { force: true });
 
   log(`[harness] recording ${basename(storyboard)} -> ${outDir}`);
   log("");
