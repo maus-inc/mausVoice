@@ -12,10 +12,6 @@ import { SegmentedControl } from "../common/SegmentedControl";
 import { LocalStylingNotice } from "../styling/LocalStylingNotice";
 import { ApiKeyList } from "./ApiKeyList";
 
-export function maybeArrayElements<T>(visible: boolean, values: T[]): T[] {
-  return visible ? values : [];
-}
-
 export const AIPostProcessingConfiguration = () => {
   const postProcessing = useAppStore(
     (state) => state.settings.aiPostProcessing,

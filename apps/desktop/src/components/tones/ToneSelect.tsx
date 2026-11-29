@@ -41,6 +41,107 @@ type ToneSelectProps = {
   postProcessingOff?: boolean;
 };
 
+type ToneOptionLabelProps = {
+  tone: Tone;
+  postProcessingOff: boolean;
+  onEdit: (toneId: string) => void;
+};
+
+const ToneOptionLabel = ({
+  tone,
+  postProcessingOff,
+  onEdit,
+}: ToneOptionLabelProps) => {
+  const intl = useIntl();
+
+  return (
+    <Stack
+      direction="row"
+      sx={{
+        alignItems: "center",
+        justifyContent: "space-between",
+        width: "100%",
+      }}
+    >
+      <Stack sx={{ minWidth: 0 }}>
+        <div>{tone.name}</div>
+        {postProcessingOff && toneNeedsLlm(tone) && (
+          <Typography variant="caption" color="text.secondary">
+            <FormattedMessage defaultMessage="Needs AI post-processing" />
+          </Typography>
+        )}
+      </Stack>
+      {tone.isGlobal ? (
+        <Tooltip
+          title={intl.formatMessage({
+            defaultMessage: "This is a global style and cannot be edited",
+          })}
+        >
+          <Public fontSize="small" sx={{ color: "text.secondary" }} />
+        </Tooltip>
+      ) : (
+        !tone.isSystem && (
+          <IconButton
+            size="small"
+            onClick={(event) => {
+              event.stopPropagation();
+              event.preventDefault();
+              onEdit(tone.id);
+            }}
+          >
+            <Edit fontSize="small" />
+          </IconButton>
+        )
+      )}
+    </Stack>
+  );
+};
+
+type ToneValueInput = {
+  trueDefault?: boolean;
+  defaultTone?: Tone | null;
+  toneById: Record<string, Tone>;
+};
+
+/** What the closed control shows: the style name, or a default label. */
+const renderToneValue = (
+  selected: string | null,
+  { trueDefault, defaultTone, toneById }: ToneValueInput,
+) => {
+  if (!selected) {
+    return defaultTone && !trueDefault ? (
+      <FormattedMessage
+        defaultMessage="Default ({toneName})"
+        values={{ toneName: defaultTone.name }}
+      />
+    ) : (
+      <FormattedMessage defaultMessage="Default" />
+    );
+  }
+
+  return toneById[selected]?.name ?? selected;
+};
+
+const ToneSelectLabel = ({ label }: { label?: string }) =>
+  label ? <InputLabel shrink>{label}</InputLabel> : null;
+
+const AddToneItem = () => (
+  <MenuItem value={ADD_TONE_MENU_VALUE}>
+    <Stack
+      direction="row"
+      spacing={1}
+      sx={{
+        alignItems: "center",
+      }}
+    >
+      <Add fontSize="small" />
+      <div>
+        <FormattedMessage defaultMessage="New style" />
+      </div>
+    </Stack>
+  </MenuItem>
+);
+
 export const ToneSelect = ({
   value,
   onToneChange,
@@ -52,7 +153,6 @@ export const ToneSelect = ({
   trueDefault,
   postProcessingOff = false,
 }: ToneSelectProps) => {
-  const intl = useIntl();
   const toneById = useAppStore((state) => state.toneById);
   const defaultTone = useAppStore((state) => {
     const userPreferences = getMyUserPreferences(state);
@@ -85,11 +185,16 @@ export const ToneSelect = ({
   const handleSelectOpen = useCallback(() => setMenuOpen(true), []);
   const handleSelectClose = useCallback(() => setMenuOpen(false), []);
 
+  const handleToneEdit = (toneId: string) => {
+    setMenuOpen(false);
+    openToneEditorDialog({ mode: "edit", toneId });
+  };
+
   const resolvedValue = getRec(toneById, value)?.id ?? "default";
 
   return (
     <FormControl size={selectSize} sx={formControlSx}>
-      {label && <InputLabel shrink>{label}</InputLabel>}
+      <ToneSelectLabel label={label} />
       <Select
         open={menuOpen}
         onOpen={handleSelectOpen}
@@ -100,76 +205,22 @@ export const ToneSelect = ({
         size={selectSize}
         disabled={disabled}
         label={label}
-        renderValue={(selected) => {
-          if (!selected) {
-            return defaultTone && !trueDefault ? (
-              <FormattedMessage
-                defaultMessage="Default ({toneName})"
-                values={{ toneName: defaultTone.name }}
-              />
-            ) : (
-              <FormattedMessage defaultMessage="Default" />
-            );
-          }
-
-          return toneById[selected]?.name ?? selected;
-        }}
+        renderValue={(selected) =>
+          renderToneValue(selected, {
+            trueDefault,
+            defaultTone,
+            toneById,
+          })
+        }
       >
-        <MenuItem value={ADD_TONE_MENU_VALUE}>
-          <Stack
-            direction="row"
-            spacing={1}
-            sx={{
-              alignItems: "center",
-            }}
-          >
-            <Add fontSize="small" />
-            <div>
-              <FormattedMessage defaultMessage="New style" />
-            </div>
-          </Stack>
-        </MenuItem>
+        <AddToneItem />
         {tones.map((tone) => (
           <MenuItem key={tone.id} value={tone.id}>
-            <Stack
-              direction="row"
-              sx={{
-                alignItems: "center",
-                justifyContent: "space-between",
-                width: "100%",
-              }}
-            >
-              <Stack sx={{ minWidth: 0 }}>
-                <div>{tone.name}</div>
-                {postProcessingOff && toneNeedsLlm(tone) && (
-                  <Typography variant="caption" color="text.secondary">
-                    <FormattedMessage defaultMessage="Needs AI post-processing" />
-                  </Typography>
-                )}
-              </Stack>
-              {tone.isGlobal ? (
-                <Tooltip
-                  title={intl.formatMessage({
-                    defaultMessage:
-                      "This is a global style and cannot be edited",
-                  })}
-                >
-                  <Public fontSize="small" sx={{ color: "text.secondary" }} />
-                </Tooltip>
-              ) : !tone.isSystem ? (
-                <IconButton
-                  size="small"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    event.preventDefault();
-                    setMenuOpen(false);
-                    openToneEditorDialog({ mode: "edit", toneId: tone.id });
-                  }}
-                >
-                  <Edit fontSize="small" />
-                </IconButton>
-              ) : null}
-            </Stack>
+            <ToneOptionLabel
+              tone={tone}
+              postProcessingOff={postProcessingOff}
+              onEdit={handleToneEdit}
+            />
           </MenuItem>
         ))}
       </Select>
