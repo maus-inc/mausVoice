@@ -1110,7 +1110,7 @@ export const REGISTRY: RegistryEntry[] = [
     usedIn: [
       "Global (MuiTooltip).",
       `${D}components/common/ToolPermissionPrompt.tsx (ToolParams)`,
-      `${D}components/styling/PostProcessingDisabledTooltip.tsx (Conditional)`,
+      `${D}components/settings/SettingSummaryRow.tsx (Conditional)`,
       `${D}components/onboarding/TutorialForm.tsx (Bouncy)`,
     ],
     demo: "tooltip",

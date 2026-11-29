@@ -2,7 +2,7 @@
 
 - Status: **reused** — real theme + real components.
 - Source of truth: `apps/desktop/src/theme.ts` (MuiTooltip), `ConditionalTooltip.tsx`, `ToolParamsTooltip.tsx`, `onboarding/BouncyTooltip.tsx`.
-- Used in: global (MuiTooltip); ToolParams in ToolPermissionPrompt; Conditional in PostProcessingDisabledTooltip; Bouncy in TutorialForm.
+- Used in: global (MuiTooltip); ToolParams in ToolPermissionPrompt; Conditional in SettingSummaryRow; Bouncy in TutorialForm.
 
 ## Purpose
 
