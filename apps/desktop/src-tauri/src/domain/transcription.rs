@@ -16,6 +16,8 @@ pub struct Transcription {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio: Option<TranscriptionAudioSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub recording_duration_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub model_size: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inference_device: Option<String>,

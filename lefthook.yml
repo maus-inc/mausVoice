@@ -12,7 +12,8 @@ pre-commit:
 
     - name: oxlint (staged desktop source)
       glob: "apps/desktop/**/*.{ts,tsx}"
-      run: pnpm --filter desktop exec oxlint {staged_files}
+      # staged_files are repository-relative; keep the linter at that root.
+      run: apps/desktop/node_modules/.bin/oxlint {staged_files}
 
     - name: rust fmt check
       # Scope the trigger to exactly the crates the loop formats, so the hook cannot

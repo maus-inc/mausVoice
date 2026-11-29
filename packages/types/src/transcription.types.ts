@@ -7,6 +7,7 @@ export type Transcription = {
   transcript: string;
   isDeleted: boolean;
   audio?: TranscriptionAudioSnapshot;
+  recordingDurationMs?: number | null;
   modelSize?: string | null;
   inferenceDevice?: string | null;
   rawTranscript?: string | null;
