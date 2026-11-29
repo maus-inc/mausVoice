@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+import {
+  FINALIZATION_BOUNDS,
+  LONGEST_PROVIDER_FINALIZE_BOUND_MS,
+} from "./finalization-bounds";
+import {
+  finalizeTimedOutWarning,
+  isUnconfirmedSettlement,
+  unconfirmedFinalizationWarning,
+} from "./finalization-contract";
+
+describe("finalization bounds", () => {
+  it("keeps every provider bound inside the application's outer bound", () => {
+    // The outer bound cancels the provider's own wait. A provider bound above
+    // it would mean the outer guard always fires first, and the row would name
+    // a timeout instead of what the provider actually did.
+    expect(FINALIZATION_BOUNDS.outerMs).toBeGreaterThan(
+      LONGEST_PROVIDER_FINALIZE_BOUND_MS,
+    );
+  });
+
+  it("keeps the longest provider bound below the outer bound with room left", () => {
+    // Not just smaller: the outer guard has to have time to build its result
+    // and reach History after the provider gives up.
+    expect(
+      FINALIZATION_BOUNDS.outerMs - LONGEST_PROVIDER_FINALIZE_BOUND_MS,
+    ).toBeGreaterThanOrEqual(10_000);
+  });
+
+  it("gives each provider a bound that is not the old fixed timer", () => {
+    // These were 3 s, 2 s, 6 s and 2 s. Each is a fixed number with no
+    // relationship to what the provider needs to flush a recording.
+    expect(FINALIZATION_BOUNDS.deepgramMs).toBeGreaterThanOrEqual(10_000);
+    expect(FINALIZATION_BOUNDS.assemblyAiMs).toBeGreaterThanOrEqual(10_000);
+    expect(FINALIZATION_BOUNDS.elevenLabsMs).toBeGreaterThanOrEqual(10_000);
+    expect(FINALIZATION_BOUNDS.azureMs).toBeGreaterThanOrEqual(10_000);
+  });
+});
+
+describe("finalization settlement classification", () => {
+  it("treats only a provider confirmation as confirmed", () => {
+    expect(isUnconfirmedSettlement("confirmed")).toBe(false);
+    expect(isUnconfirmedSettlement("socket_closed")).toBe(true);
+    expect(isUnconfirmedSettlement("not_open")).toBe(true);
+    expect(isUnconfirmedSettlement("timeout")).toBe(true);
+  });
+});
+
+describe("unconfirmedFinalizationWarning", () => {
+  it("names the provider and says which text may be missing", () => {
+    expect(unconfirmedFinalizationWarning("Deepgram", "timeout")).toBe(
+      "Deepgram did not report the end of the recording before this app stopped waiting, so the transcript may be missing the last words.",
+    );
+  });
+
+  it("distinguishes audio that was never sent from audio that was never confirmed", () => {
+    expect(unconfirmedFinalizationWarning("Deepgram", "not_open")).toContain(
+      "the end of the audio was not sent",
+    );
+    expect(
+      unconfirmedFinalizationWarning("Deepgram", "socket_closed"),
+    ).toContain("disconnected before reporting the end of the recording");
+  });
+
+  it("never claims the transcript is complete", () => {
+    for (const settlement of [
+      "socket_closed",
+      "not_open",
+      "timeout",
+    ] as const) {
+      const warning = unconfirmedFinalizationWarning("Provider", settlement);
+      expect(warning).toContain("may be missing the last words");
+      expect(warning).not.toMatch(/complete|fully transcribed/i);
+    }
+  });
+});
+
+describe("finalizeTimedOutWarning", () => {
+  it("names the outer bound in whole seconds", () => {
+    expect(finalizeTimedOutWarning(90_000)).toBe(
+      "Transcription did not finish within 90 seconds, so this transcript may be missing the last words.",
+    );
+  });
+
+  it("rounds a sub-second bound rather than printing a fraction", () => {
+    expect(finalizeTimedOutWarning(500)).toContain("within 1 seconds");
+  });
+});

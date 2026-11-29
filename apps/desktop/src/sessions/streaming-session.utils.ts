@@ -1,6 +1,7 @@
-import { getLogger } from "../utils/log.utils";
 import { addStartupAbortListener } from "./provider-startup.utils";
+import { getLogger } from "../utils/log.utils";
 import type { AudioChunkBuffer } from "./transcription-stream.utils";
+import type { FinalizationSettlement } from "./finalization-contract";
 
 /** Returns a safe, user-facing provider error detail without coercing objects. */
 export const describeProviderError = (
@@ -156,18 +157,39 @@ export const attachStreamingSocketHandlers = (options: {
   };
 };
 
+/**
+ * The confirmation seam every finalize path reports through, including the ones
+ * that are not WebSocket sessions (Azure). Returning the settlement is what lets
+ * the caller attach a warning when the provider never confirmed the end of the
+ * recording.
+ */
+export type FinalizationOutcome = {
+  transcript: string;
+  settlement: FinalizationSettlement;
+};
+
 export type FinalizeBookkeeper = {
   /** True while a finalize call is holding a resolver. */
   readonly pending: boolean;
-  /** Registers the resolver of an in-flight finalize. */
-  begin: (resolveCurrentText: (text: string) => void) => void;
+  /**
+   * Registers the resolver of an in-flight finalize along with the transcript
+   * to report. The provider captures its text here, when the wait starts, so
+   * settling reads one value instead of reaching back into session state that
+   * cleanup may already have touched.
+   */
+  begin: (begin: {
+    getText: () => string;
+    settle: (outcome: FinalizationOutcome) => void;
+  }) => void;
   /** Sets the "stop waiting for the final transcript" deadline. */
   armTimeout: (timeoutMs: number, timeoutMessage: string) => void;
   /**
-   * Settles the pending finalize (if any): clears the timeout, cleans up the
-   * socket, and resolves with the accumulated transcript.
+   * Settles the pending finalize (if any) with `settlement`: clears the
+   * timeout, cleans up the socket, and resolves with the accumulated
+   * transcript. A second call is a no-op, so a terminal message followed by a
+   * socket close cannot settle the same finalize twice.
    */
-  complete: () => void;
+  complete: (settlement: FinalizationSettlement) => void;
 };
 
 /**
@@ -176,43 +198,43 @@ export type FinalizeBookkeeper = {
  */
 export const createFinalizeBookkeeper = (options: {
   cleanup: () => void;
-  getText: () => string;
   loggerPrefix: string;
 }): FinalizeBookkeeper => {
-  const { cleanup, getText, loggerPrefix } = options;
-  let resolver: ((text: string) => void) | null = null;
+  const { cleanup, loggerPrefix } = options;
+  let pending: {
+    getText: () => string;
+    settle: (outcome: FinalizationOutcome) => void;
+  } | null = null;
   let timeout: ReturnType<typeof setTimeout> | null = null;
 
-  const complete = () => {
+  const complete = (settlement: FinalizationSettlement) => {
     if (timeout) {
       clearTimeout(timeout);
       timeout = null;
     }
-    if (resolver) {
+    if (pending) {
+      const current = pending;
+      pending = null;
       getLogger().verbose(
-        `[${loggerPrefix}] Completing finalize with transcript length:`,
-        getText().length,
+        `[${loggerPrefix}] Completing finalize (${settlement}) with transcript length:`,
+        current.getText().length,
       );
       cleanup();
-      resolver(getText());
-      resolver = null;
+      current.settle({ transcript: current.getText(), settlement });
     }
   };
 
   return {
     get pending() {
-      return resolver !== null;
+      return pending !== null;
     },
-    begin: (resolveCurrentText) => {
-      resolver = resolveCurrentText;
+    begin: (begin) => {
+      pending = begin;
     },
     armTimeout: (timeoutMs, timeoutMessage) => {
       timeout = setTimeout(() => {
-        getLogger().verbose(
-          `[${loggerPrefix}] ${timeoutMessage}`,
-          getText().length,
-        );
-        complete();
+        getLogger().warning(`[${loggerPrefix}] ${timeoutMessage}`, timeoutMs);
+        complete("timeout");
       }, timeoutMs);
     },
     complete,

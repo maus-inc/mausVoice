@@ -12,6 +12,7 @@ import {
   disposeAzureConnections,
   type AzureConnectionScope,
 } from "./azure.connection.utils";
+import type { StreamingFinalizeSettlement } from "./types";
 
 export type AzureTranscriptionArgs = {
   subscriptionKey: string;
@@ -871,9 +872,22 @@ const createAbortableAzureRecognizer = (
   }
 };
 
+/**
+ * Why the Azure session stopped waiting for its final recognition result. The
+ * union is shared with the other live providers, so the caller attaches one
+ * incomplete-transcript warning whatever sent the audio.
+ */
+export type AzureFinalizationOutcome = {
+  transcript: string;
+  settlement: StreamingFinalizeSettlement;
+};
+
+/** How long the stop path waits for the recognizer to finish its last result. */
+export const AZURE_FINALIZE_TIMEOUT_MS = 10_000;
+
 export type AzureStreamingSession = {
   writeAudioChunk: (chunk: Float32Array) => void;
-  finalize: () => Promise<string>;
+  finalize: () => Promise<AzureFinalizationOutcome>;
   cleanup: () => void;
 };
 
@@ -1105,48 +1119,66 @@ export const createAzureStreamingSession = async ({
             activePushStream.write(pcm16Buffer);
           };
 
-          const finalize = (): Promise<string> => {
+          const finalize = (): Promise<AzureFinalizationOutcome> => {
             return new Promise((resolveFinalize) => {
               if (isFinalized) {
                 console.log(
                   "[Azure Streaming] Already finalized, returning transcript",
                 );
-                resolveFinalize(fullTranscript);
+                resolveFinalize({
+                  transcript: fullTranscript,
+                  settlement: "confirmed",
+                });
                 return;
               }
 
               isFinalized = true;
               console.log("[Azure Streaming] Finalizing session...");
 
+              // Closing the push stream is what marks the audio as over. The
+              // recognizer then emits the last `recognized` event for whatever
+              // it still holds and calls the stop callback after it.
               closePushStream();
 
-              const timeout = setTimeout(() => {
-                console.log(
-                  "[Azure Streaming] Timeout reached, finalizing with transcript length:",
-                  fullTranscript.length,
-                );
+              let settled = false;
+              const settle = (
+                settlement: StreamingFinalizeSettlement,
+                logLine: string,
+              ) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timeout);
+                console.log(logLine, fullTranscript.length);
                 closeRecognizer();
-                resolveFinalize(fullTranscript);
-              }, 2000);
+                resolveFinalize({
+                  transcript: fullTranscript,
+                  settlement,
+                });
+              };
+
+              const timeout = setTimeout(() => {
+                settle(
+                  "timeout",
+                  "[Azure Streaming] Timeout reached, finalizing with transcript length:",
+                );
+              }, AZURE_FINALIZE_TIMEOUT_MS);
 
               activeRecognizer.stopContinuousRecognitionAsync(
                 () => {
-                  clearTimeout(timeout);
-                  console.log(
+                  settle(
+                    "confirmed",
                     "[Azure Streaming] Recognition stopped, final transcript length:",
-                    fullTranscript.length,
                   );
-                  closeRecognizer();
-                  resolveFinalize(fullTranscript);
                 },
                 (error) => {
-                  clearTimeout(timeout);
                   console.error(
                     "[Azure Streaming] Error stopping recognition:",
                     error,
                   );
-                  closeRecognizer();
-                  resolveFinalize(fullTranscript);
+                  settle(
+                    "socket_closed",
+                    "[Azure Streaming] Recognition failed to stop, final transcript length:",
+                  );
                 },
               );
             });

@@ -1,5 +1,10 @@
 import { getLogger } from "../utils/log.utils";
 import {
+  isUnconfirmedSettlement,
+  unconfirmedFinalizationWarning,
+} from "./finalization-contract";
+import type { FinalizationOutcome } from "./streaming-session.utils";
+import {
   StopRecordingResponse,
   TranscriptionSession,
   TranscriptionSessionResult,
@@ -26,8 +31,13 @@ export const withPartialTranscript = (
 ): Error =>
   transcript ? new PartialTranscriptionError(error, transcript) : error;
 
+/**
+ * A live session's finalize resolves with its transcript and how the provider
+ * signalled the end of the stream, so the base class can tell a confirmed
+ * transcript from one that stopped waiting.
+ */
 export type BaseApiStreamSession = {
-  finalize: () => Promise<string>;
+  finalize: () => Promise<FinalizationOutcome>;
   cleanup: () => void;
   writeAudioChunk?: (chunk: Float32Array) => void;
 };
@@ -92,11 +102,12 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
         `[${this.providerLabel}] Finalizing streaming session...`,
       );
       const finalizeStart = performance.now();
-      const transcript = await streamSession.finalize();
+      const { transcript, settlement } = await streamSession.finalize();
       const durationMs = Math.round(performance.now() - finalizeStart);
 
       getLogger().verbose(`[${this.providerLabel}] Transcript timing:`, {
         durationMs,
+        settlement,
       });
       getLogger().verbose(
         `[${this.providerLabel}] Received transcript, length:`,
@@ -110,7 +121,11 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
           transcriptionMode: "api",
           transcriptionDurationMs: durationMs,
         },
-        warnings: [],
+        // A provider that never confirmed the end of the recording still gets
+        // its text kept, and the row says so instead of reading as complete.
+        warnings: isUnconfirmedSettlement(settlement)
+          ? [unconfirmedFinalizationWarning(this.providerLabel, settlement)]
+          : [],
       };
     } catch (error) {
       getLogger().error(

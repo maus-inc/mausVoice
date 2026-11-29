@@ -288,75 +288,91 @@ describe("attachStreamingSocketHandlers", () => {
 });
 
 describe("createFinalizeBookkeeper", () => {
-  it("resolves the pending finalize with the current text", () => {
+  const makeBookkeeper = (cleanup: () => void) =>
+    createFinalizeBookkeeper({ cleanup, loggerPrefix: "Test" });
+
+  it("reports the settlement and the text captured when the wait began", () => {
     const cleanup = vi.fn();
-    const bookkeeper = createFinalizeBookkeeper({
-      cleanup,
-      getText: () => "final text",
-      loggerPrefix: "Test",
-    });
-    const resolve = vi.fn();
+    const bookkeeper = makeBookkeeper(cleanup);
+    const settle = vi.fn();
 
     expect(bookkeeper.pending).toBe(false);
-    bookkeeper.begin(resolve);
+    bookkeeper.begin({ getText: () => "final text", settle });
     expect(bookkeeper.pending).toBe(true);
-    bookkeeper.complete();
+    bookkeeper.complete("confirmed");
 
-    expect(resolve).toHaveBeenCalledWith("final text");
+    expect(settle).toHaveBeenCalledWith({
+      transcript: "final text",
+      settlement: "confirmed",
+    });
     expect(cleanup).toHaveBeenCalledTimes(1);
     expect(bookkeeper.pending).toBe(false);
   });
 
   it("is a no-op when nothing is pending", () => {
     const cleanup = vi.fn();
-    const bookkeeper = createFinalizeBookkeeper({
-      cleanup,
-      getText: () => "text",
-      loggerPrefix: "Test",
-    });
+    const bookkeeper = makeBookkeeper(cleanup);
 
-    expect(() => bookkeeper.complete()).not.toThrow();
+    expect(() => bookkeeper.complete("confirmed")).not.toThrow();
     expect(cleanup).not.toHaveBeenCalled();
   });
 
-  it("resolves when the armed timeout fires and ignores a later complete", () => {
+  it("settles as a timeout when the armed bound fires and ignores a later complete", () => {
     vi.useFakeTimers();
     const cleanup = vi.fn();
-    const bookkeeper = createFinalizeBookkeeper({
-      cleanup,
-      getText: () => "timed out text",
-      loggerPrefix: "Test",
-    });
-    const resolve = vi.fn();
+    const bookkeeper = makeBookkeeper(cleanup);
+    const settle = vi.fn();
 
-    bookkeeper.begin(resolve);
-    bookkeeper.armTimeout(3000, "Timeout reached, length:");
+    bookkeeper.begin({ getText: () => "timed out text", settle });
+    bookkeeper.armTimeout(3000, "Timeout reached:");
     vi.advanceTimersByTime(3000);
 
-    expect(resolve).toHaveBeenCalledWith("timed out text");
+    expect(settle).toHaveBeenCalledWith({
+      transcript: "timed out text",
+      settlement: "timeout",
+    });
     expect(bookkeeper.pending).toBe(false);
 
-    bookkeeper.complete();
-    expect(resolve).toHaveBeenCalledTimes(1);
+    bookkeeper.complete("confirmed");
+    expect(settle).toHaveBeenCalledTimes(1);
   });
 
   it("completes before the timeout without double-settling", () => {
     vi.useFakeTimers();
     const cleanup = vi.fn();
-    const bookkeeper = createFinalizeBookkeeper({
-      cleanup,
-      getText: () => "early text",
-      loggerPrefix: "Test",
-    });
-    const resolve = vi.fn();
+    const bookkeeper = makeBookkeeper(cleanup);
+    const settle = vi.fn();
 
-    bookkeeper.begin(resolve);
-    bookkeeper.armTimeout(3000, "Timeout reached, length:");
-    bookkeeper.complete();
+    bookkeeper.begin({ getText: () => "early text", settle });
+    bookkeeper.armTimeout(3000, "Timeout reached:");
+    bookkeeper.complete("confirmed");
     vi.advanceTimersByTime(5000);
 
-    expect(resolve).toHaveBeenCalledTimes(1);
-    expect(resolve).toHaveBeenCalledWith("early text");
+    expect(settle).toHaveBeenCalledTimes(1);
+    expect(settle).toHaveBeenCalledWith({
+      transcript: "early text",
+      settlement: "confirmed",
+    });
+  });
+
+  it("keeps working when cleanup closes a socket that settles synchronously", () => {
+    // cleanup() closes the socket, whose `onclose` calls complete() again with
+    // a different settlement. The first settlement has to win and the second
+    // must not reach a cleared resolver.
+    const settle = vi.fn();
+    let bookkeeper: ReturnType<typeof createFinalizeBookkeeper>;
+    const cleanup = vi.fn(() => bookkeeper.complete("socket_closed"));
+    bookkeeper = makeBookkeeper(cleanup);
+
+    bookkeeper.begin({ getText: () => "text", settle });
+    bookkeeper.complete("confirmed");
+
+    expect(settle).toHaveBeenCalledTimes(1);
+    expect(settle).toHaveBeenCalledWith({
+      transcript: "text",
+      settlement: "confirmed",
+    });
+    expect(cleanup).toHaveBeenCalledTimes(1);
   });
 });
 

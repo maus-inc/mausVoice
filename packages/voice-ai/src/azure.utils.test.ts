@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AZURE_FINALIZE_TIMEOUT_MS } from "./azure.utils";
 import {
   azureTestIntegration,
   azureTranscribeAudio,
@@ -35,7 +36,16 @@ const speech = vi.hoisted(() => ({
     recognizerCloses: 0,
     cleanupOrder: [] as string[],
     writes: [] as ArrayBuffer[],
+    hangStop: false,
+    stopError: null as string | null,
   },
+}));
+/**
+ * The `recognized` handler the session assigned to the recognizer, so a test
+ * can deliver a turn exactly as the SDK would.
+ */
+const recognized = vi.hoisted(() => ({
+  handler: null as ((sender: unknown, event: unknown) => void) | null,
 }));
 const connectionState = vi.hoisted(() => ({
   openCalls: 0,
@@ -140,8 +150,22 @@ vi.mock("microsoft-cognitiveservices-speech-sdk", () => ({
       }
     }
 
-    stopContinuousRecognitionAsync(onStopped: () => void) {
+    stopContinuousRecognitionAsync(
+      onStopped: () => void,
+      onError?: (message: string) => void,
+    ) {
+      if (speech.streaming.hangStop) return;
+      if (speech.streaming.stopError !== null) {
+        onError?.(speech.streaming.stopError);
+        return;
+      }
       onStopped();
+    }
+
+    set recognized(
+      handler: ((sender: unknown, event: unknown) => void) | null,
+    ) {
+      recognized.handler = handler;
     }
 
     recognizeOnceAsync(
@@ -220,6 +244,9 @@ beforeEach(() => {
   speech.streaming.recognizerCloses = 0;
   speech.streaming.cleanupOrder = [];
   speech.streaming.writes = [];
+  speech.streaming.hangStop = false;
+  speech.streaming.stopError = null;
+  recognized.handler = null;
   // The probe logs every failure it raises, which keeps the run readable and
   // lets the message-bound test read what was logged.
   vi.spyOn(console, "error").mockImplementation(consoleError);
@@ -387,6 +414,105 @@ describe("createAzureStreamingSession startup", () => {
 
     expect(speech.streaming.pushStreamCloses).toBe(1);
     expect(speech.streaming.recognizerCloses).toBe(1);
+  });
+});
+
+describe("createAzureStreamingSession finalize", () => {
+  const input = {
+    subscriptionKey: "key",
+    region: "eastus",
+    sampleRate: 16_000,
+    language: "en-US",
+    phrases: [],
+  };
+
+  /** Starts a session and delivers one recognized turn, as a live one would. */
+  const startWithTranscript = async (text: string) => {
+    const session = await createAzureStreamingSession(input);
+    const onRecognized = recognized.handler;
+    expect(onRecognized).toBeTypeOf("function");
+    onRecognized?.(null, { result: { reason: "recognized", text } });
+    return session;
+  };
+
+  it("closes the audio stream before the recognizer, and only once", async () => {
+    const session = await startWithTranscript("hello there");
+    await session.finalize();
+
+    // The push stream closing is what tells the recognizer the audio ended, so
+    // it has to precede the recognizer shutdown. Reversing them stops a
+    // recognizer that still believes audio is coming.
+    expect(speech.streaming.cleanupOrder).toEqual([
+      "push-stream",
+      "recognizer",
+    ]);
+    session.cleanup();
+  });
+
+  it("reports the settlement of the recognizer's stop callback", async () => {
+    const session = await startWithTranscript("last words");
+
+    await expect(session.finalize()).resolves.toEqual({
+      transcript: "last words",
+      settlement: "confirmed",
+    });
+  });
+
+  it("keeps the transcript and reports the failure when the stop callback errors", async () => {
+    const session = await startWithTranscript("kept words");
+    speech.streaming.stopError = "connection reset";
+
+    await expect(session.finalize()).resolves.toEqual({
+      transcript: "kept words",
+      settlement: "socket_closed",
+    });
+  });
+
+  it("waits longer than the old 2 s for the final result", async () => {
+    vi.useFakeTimers();
+    try {
+      const session = await startWithTranscript("slow but fine");
+      // A stop callback that never arrives: the recognizer is still finishing.
+      speech.streaming.hangStop = true;
+      const pending = session.finalize();
+
+      await vi.advanceTimersByTimeAsync(2000);
+      let settled = false;
+      void pending.then(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      // The 2 s timer used to give up here and return a transcript that was
+      // missing the last result.
+      expect(settled).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(AZURE_FINALIZE_TIMEOUT_MS - 2000);
+      await expect(pending).resolves.toEqual({
+        transcript: "slow but fine",
+        settlement: "timeout",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("finishes once, even when the timeout and the stop callback both fire", async () => {
+    vi.useFakeTimers();
+    try {
+      const session = await startWithTranscript("once");
+      speech.streaming.hangStop = true;
+      const pending = session.finalize();
+      await vi.advanceTimersByTimeAsync(AZURE_FINALIZE_TIMEOUT_MS);
+      const outcome = await pending;
+
+      // The recognizer's late stop callback must not close it a second time.
+      speech.streaming.hangStop = false;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(outcome.settlement).toBe("timeout");
+      expect(speech.streaming.recognizerCloses).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

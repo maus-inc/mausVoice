@@ -15,7 +15,16 @@ class MockWebSocket {
   onmessage: ((event: MessageEvent) => void) | null = null;
   onerror: ((event: Event) => void) | null = null;
   onclose: ((event: CloseEvent) => void) | null = null;
-  readonly send = vi.fn();
+  readonly send = vi.fn((data: string | ArrayBufferView | Blob) => {
+    // Audio frames are PCM16, so two bytes per sample.
+    this.frames.push(
+      typeof data === "string"
+        ? data
+        : `audio:${Math.round((data as { byteLength: number }).byteLength / 2)}`,
+    );
+  });
+  /** Every frame in send order, audio as `audio:<samples>`. */
+  readonly frames: string[] = [];
   throwOnClose = false;
   readonly close = vi.fn(() => {
     if (this.throwOnClose) throw new Error("socket close failed");
@@ -52,6 +61,7 @@ vi.mock("../utils/user.utils", () => ({
   loadMyEffectiveDictationLanguage: vi.fn().mockResolvedValue("en-US"),
 }));
 
+import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import { DeepgramTranscriptionSession } from "./deepgram-transcription-session";
 
 const waitForSocket = async (): Promise<MockSocket> => {
@@ -228,5 +238,214 @@ describe("Deepgram rejection after startup has settled", () => {
     expect(result.warnings).toEqual([
       expect.stringContaining("credentials revoked"),
     ]);
+  });
+});
+
+describe("Deepgram stop ordering (issue #398)", () => {
+  /** Opens the socket and resolves startup, so the session is live. */
+  const startLiveSession = async () => {
+    const session = new DeepgramTranscriptionSession("api-key");
+    const startup = session.onRecordingStart(16_000);
+    const socket = await waitForSocket();
+    socket.readyState = MockWebSocket.OPEN;
+    socket.onopen?.({} as Event);
+    await expect(startup).resolves.toBeUndefined();
+    return { session, socket };
+  };
+
+  const sendResults = (
+    socket: MockSocket,
+    transcript: string,
+    options: { isFinal?: boolean; speechFinal?: boolean } = {},
+  ) => {
+    socket.onmessage?.({
+      data: JSON.stringify({
+        type: "Results",
+        is_final: options.isFinal ?? true,
+        speech_final: options.speechFinal ?? false,
+        channel: { alternatives: [{ transcript }] },
+      }),
+    } as MessageEvent);
+  };
+
+  const sentTypes = (socket: MockSocket): string[] =>
+    socket.frames.map((frame) => {
+      if (frame.startsWith("audio:")) return "audio";
+      try {
+        return (JSON.parse(frame) as { type?: string }).type ?? "unknown";
+      } catch {
+        return "audio";
+      }
+    });
+
+  it("flushes the final sub-chunk samples before Finalize and CloseStream", async () => {
+    const { session, socket } = await startLiveSession();
+    socket.frames.length = 0;
+
+    // Ten milliseconds of audio is under the 20 ms minimum chunk, so an
+    // ordinary flush holds it back. That is the tail of a recording: the last
+    // words are usually a partial chunk, and a stop that does not force it out
+    // leaves them queued in the app instead of on the wire.
+    session.writeAudioChunk(new Float32Array(160));
+    expect(socket.frames).toEqual([]);
+
+    const pending = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 16_000,
+    });
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalled());
+
+    // Finalize first, because it makes the server process the audio it holds;
+    // CloseStream alone leaves the tail to socket teardown.
+    expect(sentTypes(socket)).toEqual(["audio", "Finalize", "CloseStream"]);
+    // The tail went out before the control frames. A forced flush pads a
+    // sub-minimum chunk to the 20 ms floor at 16 kHz (320 samples), which is
+    // silence after the real 160, not a dropped sample.
+    expect(socket.frames[0]).toBe("audio:320");
+
+    socket.onmessage?.({
+      data: JSON.stringify({ type: "Metadata", duration: 3.1 }),
+    } as MessageEvent);
+    await pending;
+  });
+
+  it("keeps the final Results that arrive after CloseStream", async () => {
+    const { session, socket } = await startLiveSession();
+    sendResults(socket, "hello there", { isFinal: true, speechFinal: true });
+
+    const pending = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 16_000,
+    });
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalled());
+
+    // The words the user said last are what the server only emits once the
+    // stream is closed. Resolving before this arrived is the reported bug.
+    sendResults(socket, "and the last words", {
+      isFinal: true,
+      speechFinal: true,
+    });
+
+    await expect(pending).resolves.toMatchObject({
+      rawTranscript: "hello there and the last words",
+      warnings: [],
+    });
+  });
+
+  it("treats the closing Metadata summary as the server confirming the stream", async () => {
+    const { session, socket } = await startLiveSession();
+    sendResults(socket, "buffered words", {
+      isFinal: true,
+      speechFinal: false,
+    });
+
+    const pending = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 16_000,
+    });
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalled());
+
+    // A short recording can end without any speech_final, so the summary
+    // object is the last thing that proves the server read the whole stream.
+    socket.onmessage?.({
+      data: JSON.stringify({ type: "Metadata", request_id: "abc" }),
+    } as MessageEvent);
+
+    await expect(pending).resolves.toMatchObject({
+      rawTranscript: "buffered words",
+      warnings: [],
+    });
+  });
+
+  it("replaces a partial with the final Results that carry the same words", async () => {
+    const { session, socket } = await startLiveSession();
+    socket.onmessage?.({
+      data: JSON.stringify({
+        type: "Results",
+        is_final: false,
+        channel: { alternatives: [{ transcript: "the last" }] },
+      }),
+    } as MessageEvent);
+
+    const pending = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 16_000,
+    });
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalled());
+    sendResults(socket, "The last words.", { speechFinal: true });
+    socket.onmessage?.({
+      data: JSON.stringify({ type: "Metadata" }),
+    } as MessageEvent);
+
+    await expect(pending).resolves.toMatchObject({
+      rawTranscript: "The last words.",
+      warnings: [],
+    });
+  });
+
+  it("reports a socket close during finalization as unconfirmed and keeps the text", async () => {
+    const { session, socket } = await startLiveSession();
+    sendResults(socket, "words before the drop");
+
+    const pending = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 16_000,
+    });
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalled());
+    socket.onclose?.({ code: 1006, reason: "network lost" } as CloseEvent);
+
+    const result = await pending;
+    expect(result.rawTranscript).toBe("words before the drop");
+    expect(result.warnings).toEqual([
+      "Deepgram disconnected before reporting the end of the recording, so the transcript may be missing the last words.",
+    ]);
+  });
+
+  it("reports a socket that is already gone as unsent audio", async () => {
+    const { session, socket } = await startLiveSession();
+    sendResults(socket, "partial session");
+    socket.close();
+    socket.readyState = MockWebSocket.CLOSED;
+
+    const result = await session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 16_000,
+    });
+
+    expect(result.rawTranscript).toBe("partial session");
+    expect(result.warnings).toEqual([
+      "Deepgram was no longer connected when the recording stopped, so the end of the audio was not sent and the transcript may be missing the last words.",
+    ]);
+  });
+
+  it("waits the shared Deepgram bound rather than 3 s, then reports the timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      const { session, socket } = await startLiveSession();
+      const pending = session.finalize({
+        samples: new Float32Array(),
+        sampleRate: 16_000,
+      });
+      await vi.advanceTimersByTimeAsync(3000);
+
+      let settled = false;
+      void pending.then(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      // Past the old bound: a provider that needs longer is still allowed to
+      // finish, which is what a slow but healthy connection looks like.
+      expect(settled).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(FINALIZATION_BOUNDS.deepgramMs - 3000);
+      const result = await pending;
+      expect(result.rawTranscript).toBeNull();
+      expect(result.warnings).toEqual([
+        "Deepgram did not report the end of the recording before this app stopped waiting, so the transcript may be missing the last words.",
+      ]);
+      expect(socket.readyState).toBe(MockWebSocket.CLOSED);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

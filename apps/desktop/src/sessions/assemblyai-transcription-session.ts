@@ -11,17 +11,20 @@ import {
 } from "./base-api-transcription-session";
 import { createTranscriptAccumulator } from "./transcript-accumulator.utils";
 import { createAudioChunkBuffer } from "./transcription-stream.utils";
+import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
   attachStreamingSocketHandlers,
   closeStreamingSocket,
   createBufferedChunkWriter,
+  createFinalizeBookkeeper,
   createStartupSettler,
   describeProviderError,
+  type FinalizationOutcome,
 } from "./streaming-session.utils";
 import { getStartupAbortReason } from "./provider-startup.utils";
 
 type AssemblyAIStreamingSession = {
-  finalize: () => Promise<string>;
+  finalize: () => Promise<FinalizationOutcome>;
   cleanup: () => void;
   writeAudioChunk: (chunk: Float32Array) => void;
 };
@@ -76,14 +79,20 @@ export const startAssemblyAIStreaming = async (
       closeStreamingSocket(socket, () => buffer.reset(), LOGGER_PREFIX);
     };
 
-    const finalize = (): Promise<string> => {
+    const bookkeeper = createFinalizeBookkeeper({
+      cleanup,
+      loggerPrefix: LOGGER_PREFIX,
+    });
+
+    const finalize = (): Promise<FinalizationOutcome> => {
       return new Promise((resolveFinalize, rejectFinalize) => {
-        const settleFinalize = () => {
-          const text = getText();
+        const settleFinalize = (outcome: FinalizationOutcome) => {
           if (sessionError) {
-            rejectFinalize(withPartialTranscript(sessionError, text));
+            rejectFinalize(
+              withPartialTranscript(sessionError, outcome.transcript),
+            );
           } else {
-            resolveFinalize(text);
+            resolveFinalize(outcome);
           }
         };
 
@@ -97,7 +106,7 @@ export const startAssemblyAIStreaming = async (
           getLogger().info(
             `[${LOGGER_PREFIX}] Already finalized, returning transcript`,
           );
-          settleFinalize();
+          settleFinalize({ transcript: getText(), settlement: "confirmed" });
           return;
         }
 
@@ -108,35 +117,30 @@ export const startAssemblyAIStreaming = async (
           buffer.sentChunkCount(),
         );
 
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          getLogger().info(`[${LOGGER_PREFIX}] Sending Terminate message...`);
-          ws.send(JSON.stringify({ type: "Terminate" }));
-
-          const timeout = setTimeout(() => {
-            getLogger().info(
-              `[${LOGGER_PREFIX}] Timeout reached, finalizing with transcript length:`,
-              getText().length,
-            );
-            cleanup();
-            settleFinalize();
-          }, 2000);
-
-          const originalOnClose = ws.onclose;
-          const currentWs = ws;
-          ws.onclose = () => {
-            clearTimeout(timeout);
-            if (originalOnClose && currentWs)
-              originalOnClose.call(currentWs, {} as CloseEvent);
-            cleanup();
-            getLogger().info(
-              `[${LOGGER_PREFIX}] WebSocket closed, finalizing with transcript length:`,
-              getText().length,
-            );
-            settleFinalize();
-          };
-        } else {
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
           cleanup();
-          settleFinalize();
+          settleFinalize({ transcript: getText(), settlement: "not_open" });
+          return;
+        }
+
+        // Terminate finalizes the open turn and the server answers with its
+        // final `Turn` for the buffered audio and then a `Termination`
+        // message. Waiting for the socket to close, as this did, returned
+        // before either of those, and a 2 s timer cannot stand in for the
+        // provider's own completion signal.
+        bookkeeper.begin({ getText, settle: settleFinalize });
+        bookkeeper.armTimeout(
+          FINALIZATION_BOUNDS.assemblyAiMs,
+          "Timeout waiting for the final transcript, length:",
+        );
+        getLogger().info(`[${LOGGER_PREFIX}] Sending Terminate message...`);
+        try {
+          ws.send(JSON.stringify({ type: "Terminate" }));
+        } catch (error) {
+          getLogger().warning(
+            `[${LOGGER_PREFIX}] Failed to send Terminate: ${error}`,
+          );
+          bookkeeper.complete("not_open");
         }
       });
     };
@@ -249,6 +253,13 @@ export const startAssemblyAIStreaming = async (
         handleProviderError(data);
         return;
       }
+      if (data.type === "Termination") {
+        // The server's confirmation that the session is over. It is only
+        // reachable while finalizing, because nothing else ends the session
+        // from this side.
+        if (isFinalized) bookkeeper.complete("confirmed");
+        return;
+      }
       if (data.type === "Turn") handleTurnMessage(data);
     };
 
@@ -267,6 +278,9 @@ export const startAssemblyAIStreaming = async (
       loggerPrefix: LOGGER_PREFIX,
       earlyCloseErrorMessage: "WebSocket closed before the session began",
       closeLogLevel: "info",
+      onSettledClose: () => {
+        if (isFinalized) bookkeeper.complete("socket_closed");
+      },
     });
   });
 };

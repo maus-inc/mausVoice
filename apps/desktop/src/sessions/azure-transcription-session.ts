@@ -8,7 +8,16 @@ import {
 } from "../utils/prompt.utils";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
+import {
+  isUnconfirmedSettlement,
+  unconfirmedFinalizationWarning,
+  type FinalizationSettlement,
+} from "./finalization-contract";
+import type { FinalizationOutcome } from "./streaming-session.utils";
+import type { TranscriptionSessionResult } from "../types/transcription-session.types";
 import { getStartupAbortReason } from "./provider-startup.utils";
+
+const PROVIDER_LABEL = "Azure";
 
 export class AzureTranscriptionSession extends BaseApiTranscriptionSession {
   private readonly subscriptionKey: string;
@@ -16,7 +25,7 @@ export class AzureTranscriptionSession extends BaseApiTranscriptionSession {
 
   constructor(subscriptionKey: string, region: string) {
     super({
-      providerLabel: "Azure",
+      providerLabel: PROVIDER_LABEL,
       inferenceDevice: "API • Azure (Streaming)",
     });
     this.subscriptionKey = subscriptionKey;
@@ -45,7 +54,7 @@ export class AzureTranscriptionSession extends BaseApiTranscriptionSession {
         getLogger().warning(warning);
       }
 
-      this.streamSession = await createAzureStreamingSession({
+      const streamSession = await createAzureStreamingSession({
         subscriptionKey: this.subscriptionKey,
         region: this.region,
         sampleRate,
@@ -53,6 +62,20 @@ export class AzureTranscriptionSession extends BaseApiTranscriptionSession {
         phrases,
         signal,
       });
+      // The SDK reports its own settlement names for the same three outcomes,
+      // so this narrows the value into the shared type instead of keeping two
+      // vocabularies for "the recognizer never told us it finished".
+      this.streamSession = {
+        writeAudioChunk: streamSession.writeAudioChunk,
+        cleanup: streamSession.cleanup,
+        finalize: async (): Promise<FinalizationOutcome> => {
+          const outcome = await streamSession.finalize();
+          return {
+            transcript: outcome.transcript,
+            settlement: outcome.settlement as FinalizationSettlement,
+          };
+        },
+      };
 
       getLogger().verbose("[Azure] Streaming session started successfully");
     } catch (error) {
@@ -65,3 +88,13 @@ export class AzureTranscriptionSession extends BaseApiTranscriptionSession {
     return false;
   }
 }
+
+/** The warning a row carries when Azure never confirmed it finished. */
+export const azureUnconfirmedWarning = (
+  settlement: FinalizationSettlement,
+): string | null =>
+  isUnconfirmedSettlement(settlement)
+    ? unconfirmedFinalizationWarning(PROVIDER_LABEL, settlement)
+    : null;
+
+export type { TranscriptionSessionResult };
