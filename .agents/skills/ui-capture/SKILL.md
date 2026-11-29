@@ -200,7 +200,8 @@ rendering quirk. Check the control exists on the page you navigated to: a
 `[role="switch"]` is on the rows that toggle a setting, not on the rows that open
 a dialog, and a selector that matches nothing fails the whole clip after the
 capture has already run. `dismiss` before a screenshot on any page a tip can
-land on; it reports `0 left` and costs nothing when there was no tip.
+land on; it reports `0 left`, and it always spends its attempt budget (about a
+second at the defaults), so budget that into the fifteen.
 
 Write one storyboard per flow, and keep each under about fifteen seconds. A
 reviewer watches a short clip. Split a long flow into two clips.

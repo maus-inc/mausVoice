@@ -95,7 +95,7 @@ const resolveChromium = () => {
 const EXAMPLE_PATH = join(HERE, "..", "examples", "example-storyboard.json");
 const EXAMPLE = existsSync(EXAMPLE_PATH)
   ? readFileSync(EXAMPLE_PATH, "utf8")
-  : '{\n  "name": "capture",\n  "url": "http://127.0.0.1:48921/",\n  "steps": []\n}';
+  : '{\n  "name": "capture",\n  "url": "http://127.0.0.1:1420/",\n  "steps": []\n}';
 
 const argv = process.argv.slice(2);
 if (argv.includes("--example")) {
@@ -133,11 +133,13 @@ const reducedMotion =
 const colorScheme = board.colorScheme === "dark" || argv.includes("--dark")
   ? "dark"
   : "light";
-// `new URL("http://[::1]/").hostname` is `::1`, without the brackets, so the
-// bracket form would never match.
-const isLoopback = (hostname) =>
-  ["127.0.0.1", "localhost", "::1"].includes(hostname.replace(/^\[|\]$/g, ""));
+// One origin, not "any loopback": the app's preview server. Another local port is
+// another service, and a storyboard should not be able to reach it just because it
+// happens to be on this machine.
+const APP_ORIGIN = "http://127.0.0.1:1420";
 const allowExternal = argv.includes("--allow-external-origin");
+const isAllowed = (target) =>
+  allowExternal || target.origin === APP_ORIGIN;
 const scale = board.deviceScaleFactor ?? 1;
 
 /* ------------------------------------------------------------------ *
@@ -178,7 +180,7 @@ const main = async () => {
       const request = route.request();
       if (
         request.resourceType() === "document" &&
-        !isLoopback(new URL(request.url()).hostname)
+        !isAllowed(new URL(request.url()))
       ) {
         log(`[capture] blocked navigation to ${request.url()}`);
         return route.abort("blockedbyclient");
@@ -194,15 +196,15 @@ const main = async () => {
     if (m.type() === "error") errors.push(m.text());
   });
 
-  const url = board.url ?? "http://127.0.0.1:48921/";
+  const url = board.url ?? APP_ORIGIN;
 // The browser runs without a sandbox, so a storyboard is not allowed to point it
 // at an arbitrary host: this capture records the app on the loopback interface.
 // An external origin needs --allow-external-origin, and a reason in the PR.
 {
   const target = new URL(url);
-  if (!isLoopback(target.hostname) && !allowExternal) {
+  if (!isAllowed(target)) {
     log(
-      `[capture] refusing to open ${target.origin}: this capture records the app on loopback.` +
+      `[capture] refusing to open ${target.origin}: this capture records the app on ${APP_ORIGIN}.` +
         " Pass --allow-external-origin only when the storyboard genuinely needs it.",
     );
     process.exit(2);

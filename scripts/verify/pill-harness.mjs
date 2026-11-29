@@ -696,11 +696,13 @@ const track = (child) => {
   return child;
 };
 
+/** Sleep without the event loop, which is not available while reaping. */
+const sleepSync = (ms) => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
 const reap = () => {
-  releaseOutput(heldLock);
-  heldLock = null;
-  releaseArtifactDir(displayLock, { log: say });
-  displayLock = null;
+  const server = xvfb;
   for (const child of children) {
     try {
       child.kill("SIGTERM");
@@ -709,6 +711,17 @@ const reap = () => {
     }
   }
   children.clear();
+  // The display lock is released only once the server has exited: a display that
+  // still answers a probe would be picked up by the next run and then vanish under
+  // it when this one's SIGTERM lands.
+  if (server && server.exitCode === null) {
+    for (let i = 0; i < 40 && server.exitCode === null; i += 1) sleepSync(50);
+  }
+  xvfb = null;
+  releaseOutput(heldLock);
+  heldLock = null;
+  releaseArtifactDir(displayLock, { log: say });
+  displayLock = null;
 };
 
 for (const [signal, code] of [
