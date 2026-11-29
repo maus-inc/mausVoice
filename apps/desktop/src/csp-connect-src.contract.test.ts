@@ -254,9 +254,9 @@ ${advice}`,
   });
 
   it("allows the Tauri IPC origins that raw-body commands are fetched from", () => {
-    // `stop_recording` and `store_transcription_audio` take a raw binary
-    // body, so Tauri cannot send them over the JSON postMessage transport:
-    // it fetches the custom IPC protocol instead, from `ipc://localhost` on
+    // `store_transcription_audio` takes a raw binary request body, so Tauri
+    // cannot send it over the JSON postMessage transport: it fetches the
+    // custom IPC protocol instead, from `ipc://localhost` on
     // unix and `http://ipc.localhost` on Windows (the pair Tauri's own
     // config documentation names for connect-src). When connect-src misses
     // the Windows origin, the fetch is CSP-blocked, invoke falls back to
