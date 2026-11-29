@@ -78,7 +78,9 @@ const ModelRow = ({
           variant="body2"
           noWrap
           sx={{
-            fontWeight: selected ? 600 : 400,
+            // `activeRowSx` on the row and the trailing check carry selection;
+            // changing weight on select shifts the text width (#406 §4).
+            fontWeight: 500,
             lineHeight: 1.3,
           }}
         >

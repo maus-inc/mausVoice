@@ -10,6 +10,7 @@ import {
 } from "@mui/material";
 import { forwardRef, useState } from "react";
 import type { ReactNode } from "react";
+import { cssTransition, duration } from "../../styles/motion";
 import { OverflowTypography } from "./OverflowTypography";
 
 const normalizeSx = (sx?: SxProps | SxProps[]): SxProps[] => {
@@ -137,7 +138,7 @@ const ROW_TRANSITION = (theme: import("@mui/material/styles").Theme) =>
     theme.transitions.create("background-color", {
       duration: theme.transitions.duration.shortest,
     }),
-    "transform 90ms var(--ease-out-cubic)",
+    cssTransition("transform", duration.instant),
   ].join(", ");
 
 const PRESS_STYLES = {

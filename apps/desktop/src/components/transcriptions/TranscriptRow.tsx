@@ -13,7 +13,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useMemo } from "react";
 import { useIntl } from "react-intl";
 import {
-  cssEase,
+  cssTransition,
   duration,
   easeOutQuint,
   reducedMotionQuery,
@@ -279,7 +279,11 @@ export const TranscriptionRow = ({
           px: 1,
           py: 0.5,
           borderRadius: 1,
-          transition: `background-color ${duration.fast * 1000}ms ${cssEase(easeOutQuint)}`,
+          transition: cssTransition(
+            "background-color",
+            duration.fast,
+            easeOutQuint,
+          ),
           "&:hover": { bgcolor: "action.hover" },
           "@media (prefers-reduced-motion: reduce)": {
             transition: "none",

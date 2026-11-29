@@ -1,5 +1,5 @@
 import type { Theme } from "@mui/material";
-import { cssEase, duration, easeOutCubic } from "./motion";
+import { cssTransition } from "./motion";
 
 /**
  * Shared active-row treatment for the AI menus (transcription + post-processing).
@@ -41,9 +41,6 @@ export const selectedOutlineSx = (theme: Theme, ringWidth = 1) => ({
   boxShadow: `0 0 0 ${ringWidth}px ${theme.vars.palette.text.primary}`,
 });
 
-const ease = cssEase(easeOutCubic);
-const transition = `${duration.fast}s ${ease}`;
-
 /**
  * Applies to the row itself. Mark the active row with either `data-active`
  * (plain rows) or MUI's `.Mui-selected` (menu items) — both selectors are
@@ -57,7 +54,7 @@ const transition = `${duration.fast}s ${ease}`;
  * reduced-motion reset in the theme neutralises it.
  */
 export const activeRowSx = {
-  transition: `background-color ${transition}`,
+  transition: cssTransition("background-color"),
   "&:hover": {
     backgroundColor: "action.hover",
   },
@@ -68,10 +65,4 @@ export const activeRowSx = {
       backgroundColor: "action.selected",
     },
   },
-};
-
-/** The check glyph that accompanies the rail on the active row. */
-export const activeRowCheckSx = {
-  color: "text.primary",
-  flexShrink: 0,
 };

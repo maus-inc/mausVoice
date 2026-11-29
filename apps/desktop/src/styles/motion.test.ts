@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   cssEase,
+  cssTransition,
   duration,
   easeInOutCubic,
   easeOutCubic,
@@ -28,6 +29,15 @@ describe("motion profiles", () => {
   it("builds css easing strings from the token arrays", () => {
     expect(cssEase(easeOutQuint)).toBe("cubic-bezier(0.23, 1, 0.32, 1)");
     expect(cssEase(easeOutCubic)).toBe("cubic-bezier(0.33, 1, 0.68, 1)");
+  });
+
+  it("builds css transitions from the shared duration and easing tokens", () => {
+    expect(cssTransition("opacity")).toBe(
+      "opacity 150ms cubic-bezier(0.33, 1, 0.68, 1)",
+    );
+    expect(cssTransition("transform", duration.instant, easeOutQuint)).toBe(
+      "transform 100ms cubic-bezier(0.23, 1, 0.32, 1)",
+    );
   });
 
   it("keeps press feedback short and subtle", () => {

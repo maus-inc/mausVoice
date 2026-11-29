@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 import { Conversation } from "@maus-inc/types";
 import { formatShortDate, formatShortTime } from "../../utils/date.utils";
+import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
 import { surfaces, text } from "../../styles/palette";
 import {
   MenuPopoverBuilder,
@@ -213,7 +214,7 @@ export const ConversationListItem = ({
                 opacity: 1,
                 pointerEvents: "auto",
               },
-              transition: "opacity 150ms cubic-bezier(0.23, 1, 0.32, 1)",
+              transition: cssTransition("opacity", duration.fast, easeOutQuint),
               "@media (prefers-reduced-motion: reduce)": {
                 transition: "none",
               },

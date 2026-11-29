@@ -25,6 +25,7 @@ import {
 import { isOnboardingNameDraftOwnedByAuth } from "../../state/onboarding.state";
 import { setSelectedToneId } from "../../actions/user.actions";
 import { produceAppState, useAppStore } from "../../store";
+import { cssTransition, duration } from "../../styles/motion";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import {
   DICTATE_HOTKEY,
@@ -483,7 +484,7 @@ const TutorialStepper = ({
             height: 8,
             borderRadius: "50%",
             bgcolor: stepIndex === index ? "primary.main" : "action.disabled",
-            transition: "background-color 0.2s ease",
+            transition: cssTransition("background-color", duration.base),
             cursor: "pointer",
             "&:hover": {
               bgcolor: stepIndex === index ? "primary.main" : "action.hover",

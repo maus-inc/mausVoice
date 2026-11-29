@@ -43,7 +43,7 @@ import { useAppStore } from "../../store";
 import { ProviderLogo } from "../common/provider-logos/ProviderLogo";
 import { getModelProviderRepo } from "../../repos";
 import type { FetchModelsOptions } from "../../repos/model-provider.repo";
-import { cssEase, duration, easeOutQuint } from "../../styles/motion";
+import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
 import { selectedOutlineSx } from "../../styles/selection";
 import {
   apiKeyNeedsAttention,
@@ -924,7 +924,7 @@ const ApiKeyCard = ({
           flexDirection: "column",
           gap: 1.5,
           width: "100%",
-          transition: "border-color 0.2s ease, box-shadow 0.2s ease",
+          transition: `${cssTransition("border-color", duration.base)}, ${cssTransition("box-shadow", duration.base)}`,
         },
         selected && selectedOutlineSx,
       ]}
@@ -977,7 +977,11 @@ const ApiKeyCard = ({
             color: "inherit",
             textAlign: "left",
             cursor: "pointer",
-            transition: `background-color ${duration.fast * 1000}ms ${cssEase(easeOutQuint)}`,
+            transition: cssTransition(
+              "background-color",
+              duration.fast,
+              easeOutQuint,
+            ),
             "&:hover": { bgcolor: "action.hover" },
             "&:focus-visible": {
               outline: `2px solid ${theme.vars?.palette.primary.main ?? theme.palette.primary.main}`,

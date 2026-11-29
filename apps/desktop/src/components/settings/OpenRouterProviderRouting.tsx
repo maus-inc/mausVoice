@@ -24,6 +24,7 @@ import {
   updateOpenRouterProviderRouting,
 } from "../../actions/openrouter.actions";
 import { useAppStore } from "../../store";
+import { cssTransition, duration } from "../../styles/motion";
 
 type OpenRouterProviderRoutingProps = {
   apiKeyId: string;
@@ -193,7 +194,7 @@ export const OpenRouterProviderRouting = ({
           size={20}
           strokeWidth={1.9}
           style={{
-            transition: "transform 0.2s ease",
+            transition: cssTransition("transform", duration.base),
             transform: expanded ? "rotate(180deg)" : "rotate(0deg)",
           }}
         />

@@ -15,7 +15,7 @@ import GlobalStyles from "@mui/material/GlobalStyles";
 import { Toaster } from "sonner";
 
 import { accent } from "../../styles/palette";
-import { duration } from "../../styles/motion";
+import { cssTransition } from "../../styles/motion";
 import { hairline, premiumSurface } from "../../styles/shadows";
 
 export const SonnerToaster = () => {
@@ -71,7 +71,7 @@ export const SonnerToaster = () => {
             // A hover repaint, so it takes the fast duration like the other
             // surfaces here. duration.exit times a dismissal and is the wrong
             // token for a pointer state.
-            transition: `background-color ${duration.fast}s !important`,
+            transition: `${cssTransition("background-color")} !important`,
             "&:hover": {
               background: `${theme.vars.palette.level3} !important`,
             },

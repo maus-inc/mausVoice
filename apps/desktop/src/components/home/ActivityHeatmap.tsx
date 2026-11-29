@@ -32,6 +32,7 @@ import { activityHeatmap, activityHeatmapSkeleton } from "../../styles/palette";
 import { activityHeatmapGeometry } from "../../styles/activity-heatmap";
 import {
   cssEase,
+  cssTransition,
   duration,
   easeOutQuint,
   reducedMotionQuery,
@@ -465,7 +466,11 @@ const ActivityHeatmapGrid = ({
                   outlineOffset: 1,
                   pointerEvents: cell.isFuture ? "none" : "auto",
                   transformOrigin: "center",
-                  transition: `transform ${duration.fast}s ${cssEase(easeOutQuint)}`,
+                  transition: cssTransition(
+                    "transform",
+                    duration.fast,
+                    easeOutQuint,
+                  ),
                   "@media (hover: hover) and (pointer: fine)": cell.isFuture
                     ? {}
                     : {

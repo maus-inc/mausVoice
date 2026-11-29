@@ -17,6 +17,19 @@ export const duration = {
   exit: 0.18,
 } as const;
 
+/**
+ * Builds a CSS `transition` declaration from the shared duration and easing
+ * tokens (`cssTransition("opacity")` -> `"opacity 150ms cubic-bezier(…)"`), so
+ * product surfaces never hardcode `150ms` or `ease` inline. Defaults to the
+ * micro-feedback budget (`duration.fast` + `easeOutCubic`) that DESIGN.md and
+ * #406 §3 assign to hover, focus, and reveal repaints.
+ */
+export const cssTransition = (
+  property: string,
+  seconds: number = duration.fast,
+  easing: readonly [number, number, number, number] = easeOutCubic,
+): string => `${property} ${Math.round(seconds * 1000)}ms ${cssEase(easing)}`;
+
 /** Continuous loading spin: one full turn on the base pulse, never eased. */
 export const spinContinuous = {
   repeat: Infinity,
