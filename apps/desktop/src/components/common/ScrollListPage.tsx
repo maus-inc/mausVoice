@@ -65,22 +65,18 @@ export type ScrollListPageProps<Item> = {
  * own component so the loading/empty branching stays out of the list page's
  * render path.
  */
-function ListPlaceholder({
-  loading,
-  loadingState,
-  emptyState,
-  contentMaxWidth,
-}: {
-  loading: boolean;
-  loadingState?: ReactNode;
-  emptyState?: ReactNode;
-  contentMaxWidth: ContainerProps["maxWidth"];
-}) {
-  const content = loading ? (
-    loadingState
-  ) : emptyState ? (
-    emptyState
-  ) : (
+function zeroItemContent(
+  loading: boolean,
+  loadingState: ReactNode,
+  emptyState: ReactNode,
+): ReactNode {
+  if (loading) {
+    return loadingState;
+  }
+  if (emptyState) {
+    return emptyState;
+  }
+  return (
     <Stack spacing={1} sx={{ alignItems: "center" }}>
       <Typography variant="h6" component="h2" sx={{ color: "text.secondary" }}>
         It's quiet in here
@@ -90,6 +86,20 @@ function ListPlaceholder({
       </Typography>
     </Stack>
   );
+}
+
+function ListPlaceholder({
+  loading,
+  loadingState,
+  emptyState,
+  contentMaxWidth,
+}: Readonly<{
+  loading: boolean;
+  loadingState?: ReactNode;
+  emptyState?: ReactNode;
+  contentMaxWidth: ContainerProps["maxWidth"];
+}>) {
+  const content = zeroItemContent(loading, loadingState, emptyState);
   return (
     <Box
       sx={{

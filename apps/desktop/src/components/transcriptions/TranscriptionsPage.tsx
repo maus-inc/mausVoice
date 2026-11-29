@@ -140,10 +140,10 @@ const threadGroupLabel = (
 function HistoryEmptyState({
   isError,
   onRetry,
-}: {
+}: Readonly<{
   isError: boolean;
   onRetry: () => void;
-}) {
+}>) {
   return (
     <Stack spacing={1} sx={{ alignItems: "center", px: 2 }}>
       <Typography variant="h6" component="h2" sx={{ textAlign: "center" }}>

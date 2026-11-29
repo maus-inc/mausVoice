@@ -27,6 +27,13 @@ const breath = keyframes`
 `;
 
 const ROW_COUNT = 5;
+// Stable ids for the fixed set of placeholder rows. The skeleton never
+// reorders, but keying on a constant id rather than the array index keeps the
+// reconciliation identity stable if the row count ever changes.
+const ROW_KEYS = Array.from(
+  { length: ROW_COUNT },
+  (_, index) => `history-skeleton-row-${index}`,
+);
 
 const Bar = ({
   color,
@@ -77,8 +84,8 @@ export const HistoryListSkeleton = () => {
         "@media (prefers-reduced-motion: reduce)": { animation: "none" },
       }}
     >
-      {Array.from({ length: ROW_COUNT }).map((_, index) => (
-        <Box key={index} sx={{ mt: 1.5, px: 1, py: 0.5 }}>
+      {ROW_KEYS.map((key) => (
+        <Box key={key} sx={{ mt: 1.5, px: 1, py: 0.5 }}>
           <Stack
             direction="row"
             sx={{
