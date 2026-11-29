@@ -27,9 +27,38 @@ const activeLines = (source) =>
  */
 const offForm = (option) => `set(${option} OFF CACHE BOOL "" FORCE)`;
 
-/** Every active assignment of one option in a toolchain file. */
+/**
+ * A `set(` call at the start of an active line, with the option it names.
+ *
+ * CMake reads command names case-insensitively, so `SET(...)` assigns exactly
+ * what `set(...)` does. Matching one spelling would let an uppercase line
+ * re-enable an option while the guard saw nothing at all. Option names are
+ * case-sensitive in CMake, so the captured name is compared exactly.
+ */
+const SET_CALL = /^set\s*\(\s*([A-Za-z0-9_]+)/i;
+
+/** Every active assignment of one option in a toolchain file, in any case. */
 export const optionAssignments = (lines, option) =>
-  lines.filter((line) => line.startsWith(`set(${option} `));
+  lines.filter((line) => SET_CALL.exec(line)?.[1] === option);
+
+/**
+ * The canonical spelling of a set() call: one space between tokens and a
+ * lowercase command name, so `SET(...)` and `set(...)` compare equal while the
+ * value and the cache FORCE still have to match.
+ */
+const canonical = (line) =>
+  line
+    .replace(/\s+/g, " ")
+    .replace(/^set\s*\(/i, "set(")
+    .trim();
+
+/** True when this assignment sets `option` to exactly the OFF form. */
+export const isOffForm = (line, option) =>
+  canonical(line).toUpperCase() === offForm(option).toUpperCase();
+
+/** True when some active assignment sets `option` to the OFF form. */
+const optionIsOff = (lines, option) =>
+  optionAssignments(lines, option).some((line) => isOffForm(line, option));
 
 /**
  * Every active CMAKE_TOOLCHAIN_FILE assignment in a workflow, with the line it
@@ -154,9 +183,8 @@ describe("transcription sidecar CPU baseline", () => {
       // `set(GGML_NATIVE ON ...)` would re-enable native tuning and pick the
       // runner's own CPU, while an OFF-only check stayed green.
       for (const line of assignments) {
-        assert.equal(
-          line,
-          offForm("GGML_NATIVE"),
+        assert.ok(
+          isOffForm(line, "GGML_NATIVE"),
           `GGML_NATIVE must only ever be set OFF, got: ${line}`,
         );
       }
@@ -176,9 +204,8 @@ describe("transcription sidecar CPU baseline", () => {
           `${option} must be forced off outside a comment; GGML_NATIVE=OFF alone leaves it enabled`,
         );
         for (const line of assignments) {
-          assert.equal(
-            line,
-            offForm(option),
+          assert.ok(
+            isOffForm(line, option),
             `${option} must only ever be set OFF, got: ${line}`,
           );
         }
@@ -190,8 +217,14 @@ describe("transcription sidecar CPU baseline", () => {
 
       // The startup guard in src/cpu_requirements.rs names AVX, so the build
       // and the check have to agree on the same floor.
-      assert.ok(!lines.some((line) => line.startsWith("set(GGML_AVX OFF")));
-      assert.ok(!lines.some((line) => line.startsWith("set(GGML_SSE42 OFF")));
+      assert.ok(
+        !optionIsOff(lines, "GGML_AVX"),
+        "the shipped baseline cannot be below AVX, which the startup guard requires",
+      );
+      assert.ok(
+        !optionIsOff(lines, "GGML_SSE42"),
+        "SSE4.2 is part of the AVX baseline and must not be turned off",
+      );
     });
   }
 
@@ -340,8 +373,23 @@ describe("transcription sidecar CPU baseline", () => {
 
     assert.equal(assignments.length, 2);
     assert.ok(
-      assignments.some((line) => line !== offForm("GGML_NATIVE")),
+      assignments.some((line) => !isOffForm(line, "GGML_NATIVE")),
       "an OFF-only check would accept this toolchain",
+    );
+  });
+
+  it("reads an uppercase SET() as the assignment CMake sees", () => {
+    const assignments = optionAssignments(
+      activeLines(
+        'set(GGML_AVX2 OFF CACHE BOOL "" FORCE)\nSET(GGML_AVX2 ON CACHE BOOL "" FORCE)\n',
+      ),
+      "GGML_AVX2",
+    );
+
+    assert.equal(assignments.length, 2);
+    assert.ok(
+      assignments.some((line) => !isOffForm(line, "GGML_AVX2")),
+      "a case-sensitive match would miss the uppercase line entirely",
     );
   });
 
