@@ -43,8 +43,137 @@ export type ScrollListPageProps<Item> = {
   itemWrapperSx?: SxProps<Theme>;
   itemContainerSx?: SxProps<Theme>;
   emptyState?: ReactNode;
+  /**
+   * True only while the initial load is in flight and no settled rows exist yet.
+   * Callers with cached rows must pass `false` on background refresh so the list
+   * never re-skeletons over data the user already has (#406 §4).
+   */
+  loading?: boolean;
+  /** Content-shaped skeleton rendered in the list slot while `loading` is true. */
+  loadingState?: ReactNode;
   hasMore?: boolean;
   onLoadMore?: () => void;
+};
+
+const EmptyScrollListView = ({
+  title,
+  action,
+  subtitle,
+  headerMaxWidth,
+  contentMaxWidth,
+  loading = false,
+  loadingState,
+  emptyState,
+}: {
+  title: ReactNode;
+  action?: ReactNode;
+  subtitle?: ReactNode;
+  headerMaxWidth: ContainerProps["maxWidth"];
+  contentMaxWidth: ContainerProps["maxWidth"];
+  loading?: boolean;
+  loadingState?: ReactNode;
+  emptyState?: ReactNode;
+}) => {
+  const body = loading
+    ? loadingState
+    : emptyState || (
+        <Stack
+          spacing={1}
+          sx={{
+            alignItems: "center",
+          }}
+        >
+          <Typography
+            variant="h6"
+            component="h2"
+            sx={{
+              color: "text.secondary",
+            }}
+          >
+            It's quiet in here
+          </Typography>
+          <Typography
+            variant="body2"
+            sx={{
+              color: "text.secondary",
+            }}
+          >
+            There are no items to display.
+          </Typography>
+        </Stack>
+      );
+  return (
+    <>
+      <Box
+        sx={(theme) => ({
+          pr: 2,
+          // The page canvas is `level0` (PageLayout), so the sticky header
+          // band must sit on the same tier or it reads as an off-colour
+          // seam over the list content.
+          backgroundColor:
+            theme.vars?.palette.level0 ?? theme.palette.background.default,
+          position: "sticky",
+          top: 0,
+          zIndex: theme.zIndex.appBar,
+        })}
+      >
+        <Container maxWidth={headerMaxWidth} sx={{ pt: 1, pb: 4 }}>
+          <Stack spacing={1.5}>
+            <Stack
+              direction="row"
+              spacing={2}
+              sx={{
+                alignItems: "flex-start",
+                justifyContent: "space-between",
+              }}
+            >
+              <Typography
+                variant="h4"
+                component="h1"
+                sx={{
+                  fontWeight: 700,
+                }}
+              >
+                {title}
+              </Typography>
+              {action}
+            </Stack>
+            {subtitle ? (
+              <Typography
+                variant="subtitle1"
+                component="div"
+                sx={{
+                  color: "text.secondary",
+                }}
+              >
+                {subtitle}
+              </Typography>
+            ) : null}
+          </Stack>
+        </Container>
+      </Box>
+      <Box
+        sx={{
+          flex: 1,
+          display: "flex",
+          // A skeleton stands in for rows that start under the header, so it
+          // sits at the top of the list region; only a settled empty message
+          // centers itself in the viewport.
+          alignItems: loading ? "flex-start" : "center",
+          justifyContent: "center",
+          overflow: "auto",
+        }}
+      >
+        {/* Auto margins center content when it fits and collapse to zero when it overflows. */}
+        <Container
+          maxWidth={contentMaxWidth}
+          sx={{ pb: 8, my: loading ? 0 : "auto" }}
+        >
+          {body}
+        </Container>
+      </Box>
+    </>
+  );
 };
 
 export function ScrollListPage<Item>({
@@ -59,6 +188,8 @@ export function ScrollListPage<Item>({
   itemWrapperSx,
   itemContainerSx,
   emptyState,
+  loading,
+  loadingState,
   hasMore,
   onLoadMore,
 }: ScrollListPageProps<Item>) {
@@ -164,95 +295,16 @@ export function ScrollListPage<Item>({
       }}
     >
       {items.length === 0 ? (
-        <>
-          <Box
-            sx={(theme) => ({
-              pr: 2,
-              // The page canvas is `level0` (PageLayout), so the sticky header
-              // band must sit on the same tier or it reads as an off-colour
-              // seam over the list content.
-              backgroundColor:
-                theme.vars?.palette.level0 ?? theme.palette.background.default,
-              position: "sticky",
-              top: 0,
-              zIndex: theme.zIndex.appBar,
-            })}
-          >
-            <Container maxWidth={headerMaxWidth} sx={{ pt: 1, pb: 4 }}>
-              <Stack spacing={1.5}>
-                <Stack
-                  direction="row"
-                  spacing={2}
-                  sx={{
-                    alignItems: "flex-start",
-                    justifyContent: "space-between",
-                  }}
-                >
-                  <Typography
-                    variant="h4"
-                    component="h1"
-                    sx={{
-                      fontWeight: 700,
-                    }}
-                  >
-                    {title}
-                  </Typography>
-                  {action}
-                </Stack>
-                {subtitle ? (
-                  <Typography
-                    variant="subtitle1"
-                    component="div"
-                    sx={{
-                      color: "text.secondary",
-                    }}
-                  >
-                    {subtitle}
-                  </Typography>
-                ) : null}
-              </Stack>
-            </Container>
-          </Box>
-          <Box
-            sx={{
-              flex: 1,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              overflow: "auto",
-            }}
-          >
-            {/* Auto margins center content when it fits and collapse to zero when it overflows. */}
-            <Container maxWidth={contentMaxWidth} sx={{ pb: 8, my: "auto" }}>
-              {emptyState || (
-                <Stack
-                  spacing={1}
-                  sx={{
-                    alignItems: "center",
-                  }}
-                >
-                  <Typography
-                    variant="h6"
-                    component="h2"
-                    sx={{
-                      color: "text.secondary",
-                    }}
-                  >
-                    It's quiet in here
-                  </Typography>
-                  <Typography
-                    variant="body2"
-                    sx={{
-                      color: "text.secondary",
-                    }}
-                  >
-                    There are no items to display.
-                  </Typography>
-                </Stack>
-              )}
-            </Container>
-          </Box>
-        </>
+        <EmptyScrollListView
+          title={title}
+          action={action}
+          subtitle={subtitle}
+          headerMaxWidth={headerMaxWidth}
+          contentMaxWidth={contentMaxWidth}
+          loading={loading}
+          loadingState={loadingState}
+          emptyState={emptyState}
+        />
       ) : (
         <Box
           ref={scrollerRef}

@@ -17,8 +17,11 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import { importAudioFile } from "../../actions/transcriptions.actions";
+import type { TranscriptionsState } from "../../state/transcriptions.state";
 import { useAppStore } from "../../store";
 import { threadDayGroup, type ThreadDayGroup } from "../../utils/date.utils";
+import { refreshVisibleTranscriptions } from "../../utils/visible-transcriptions";
+import { HistoryListSkeleton } from "./HistoryListSkeleton";
 import { TranscriptionsSideEffects } from "./TranscriptionsSideEffects";
 import { TranscriptionRow } from "./TranscriptRow";
 import { ScrollListPage } from "../common/ScrollListPage";
@@ -130,12 +133,87 @@ const threadGroupLabel = (
   }
 };
 
+/**
+ * Empty vs error placeholder for a zero-row History view.
+ *
+ * #406 §4 asks that empty and error never collapse into the same copy: a database
+ * read failure must not tell the user they have no transcriptions, and it must
+ * offer a way to retry instead of stranding the page.
+ */
+const HistoryEmptyState = ({
+  status,
+  onRetry,
+}: {
+  status: TranscriptionsState["status"];
+  onRetry: () => void;
+}) => {
+  if (status === "error") {
+    return (
+      <Stack spacing={1.5} sx={{ alignItems: "center", px: 2 }}>
+        <Typography variant="h6" component="h2" sx={{ textAlign: "center" }}>
+          <FormattedMessage defaultMessage="Couldn't load your history." />
+        </Typography>
+        <Typography
+          variant="body2"
+          sx={{ color: "text.secondary", textAlign: "center" }}
+        >
+          <FormattedMessage defaultMessage="Try again, or restart mausVoice if the problem continues." />
+        </Typography>
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={onRetry}
+          sx={{ textTransform: "none", borderRadius: 999 }}
+        >
+          <FormattedMessage defaultMessage="Try again" />
+        </Button>
+      </Stack>
+    );
+  }
+  return (
+    <Stack spacing={1} sx={{ alignItems: "center", px: 2 }}>
+      <Typography variant="h6" component="h2" sx={{ textAlign: "center" }}>
+        <FormattedMessage defaultMessage="No transcriptions yet." />
+      </Typography>
+      <Typography
+        variant="body2"
+        sx={{ color: "text.secondary", textAlign: "center" }}
+      >
+        <FormattedMessage defaultMessage="Dictate something, or import an audio file to get started." />
+      </Typography>
+    </Stack>
+  );
+};
+
+// `idle` and `loading` both mean the initial repo read has not resolved yet:
+// `TranscriptionsSideEffects` starts the fetch in an effect after the first
+// render, so on that very first frame `status` is still `"idle"` with zero
+// rows. Showing `"No transcriptions yet."` on that frame is the flash #406
+// is about. Once `status === "success"` has settled, even a later refresh
+// with items already in memory keeps the list visible (ScrollListPage only
+// swaps to `loadingState` when `items.length === 0`).
+const isInitialHistoryLoading = (
+  count: number,
+  status: TranscriptionsState["status"],
+): boolean => count === 0 && (status === "idle" || status === "loading");
+
+const retryHistoryLoad = async () => {
+  try {
+    await refreshVisibleTranscriptions(() => true);
+  } catch (error) {
+    showErrorSnackbar(error);
+  }
+};
+
 export default function TranscriptionsPage() {
   const intl = useIntl();
   const styleLabelId = useId();
   const languageLabelId = useId();
   const transcriptionIds = useAppStore(
     (state) => state.transcriptions.transcriptionIds,
+  );
+  const transcriptionStatus = useAppStore(
+    (state) => state.transcriptions.status,
   );
   const transcriptionCreatedAtSignature = useAppStore((state) =>
     state.transcriptions.transcriptionIds
@@ -167,6 +245,11 @@ export default function TranscriptionsPage() {
   );
 
   const groupLabel = (group: ThreadDayGroup) => threadGroupLabel(intl, group);
+
+  const isInitialLoading = isInitialHistoryLoading(
+    transcriptionIds.length,
+    transcriptionStatus,
+  );
 
   const handleImport = async () => {
     setIsImporting(true);
@@ -220,22 +303,13 @@ export default function TranscriptionsPage() {
               <FormattedMessage defaultMessage="Import audio" />
             </Button>
           }
+          loading={isInitialLoading}
+          loadingState={<HistoryListSkeleton />}
           emptyState={
-            <Stack spacing={1} sx={{ alignItems: "center", px: 2 }}>
-              <Typography
-                variant="h6"
-                component="h2"
-                sx={{ textAlign: "center" }}
-              >
-                <FormattedMessage defaultMessage="No transcriptions yet." />
-              </Typography>
-              <Typography
-                variant="body2"
-                sx={{ color: "text.secondary", textAlign: "center" }}
-              >
-                <FormattedMessage defaultMessage="Dictate something, or import an audio file to get started." />
-              </Typography>
-            </Stack>
+            <HistoryEmptyState
+              status={transcriptionStatus}
+              onRetry={() => void retryHistoryLoad()}
+            />
           }
           items={transcriptionIds}
           computeItemKey={(id) => id}
