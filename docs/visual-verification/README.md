@@ -214,24 +214,38 @@ what counts as motion. Load it before the first capture, not after the stills lo
 The skill owns the storyboard, the encode and the vision read; this page owns what the
 recording has to prove and how it reaches the pull request.
 
-The tools live outside the tree, the same as every other capture: the payload at
-`vendor/sandbox-toolchain` carries `ffmpeg`, `ffprobe`, `gifsicle`, `tesseract` and
-Chromium, and `playwright-core` installs under `/tmp`. Nothing added for a recording
-enters `package.json`, and `NODE_PATH` is what lets the skill's `capture.mjs` find a
-package that lives outside the repository:
+The harness is `scripts/verify/ui-harness.mjs` and it drives the simulated desktop:
+`dev:preview` on port 1420, which is the real app against a fake Tauri bridge, so a
+recording needs no desktop build and no browser download. One setup, one doctor
+check, one record command:
 
 ```bash
-npm install --prefix /tmp/ui-capture-deps playwright-core
-export NODE_PATH=/tmp/ui-capture-deps/node_modules
-export PLAYWRIGHT_CHROMIUM_PATH=<vendor>/system/tools/bin/chromium
+node scripts/verify/ui-harness.mjs setup     # Chromium in /tmp/chr, playwright-core in /tmp
+node scripts/verify/ui-harness.mjs doctor    # every prerequisite, with the fix for each
+node scripts/verify/ui-harness.mjs record \
+  docs/visual-verification/storyboards/desktop-home-history.json
 ```
 
-Then record the branch's real app on port 1420, encode at 30fps, and validate:
+`setup` puts both downloads outside the tree, the same as every other capture, and
+nothing it installs enters `package.json`. `record` runs capture, encode and
+validate with the environment each stage needs, and prints the GIF, the inspect
+sheet and the report. `docs/visual-verification/harness.md` is the reference page:
+what the simulated desktop is, the bundled storyboards, the selectors that survive
+a copy change, and every failure mode with its fix.
+
+`docs/visual-verification/storyboards/` ships three flows: Home and its history,
+and the settings sections split across two clips by the fifteen-second rule. Copy
+one rather than starting from an empty file.
+
+The env, if you run a stage by hand. The vendored payload at
+`vendor/sandbox-toolchain` carries `ffmpeg`, `ffprobe`, `gifsicle`, `tesseract`
+and Chromium; `NODE_PATH` is what lets the skill's `capture.mjs` find a
+`playwright-core` that lives outside the repository:
 
 ```bash
-node .agents/skills/ui-capture/scripts/capture.mjs /tmp/storyboard.json --out .qa-artifacts/capture
-node .agents/skills/ui-capture/scripts/encode.mjs .qa-artifacts/capture --width 1100
-node .agents/skills/ui-capture/scripts/validate.mjs .qa-artifacts/capture
+export NODE_PATH=/tmp/ui-capture-deps/node_modules
+export PLAYWRIGHT_CHROMIUM_PATH=/tmp/chr/chromium
+export PLAYWRIGHT_SANDBOX_LIBS=/tmp/chr/lib:/tmp/chr
 ```
 
 The recording is the one capture that runs with motion **on**. Section 2 reduces motion so
@@ -248,6 +262,10 @@ Four rules make the clip evidence rather than decoration:
   the button is a failed capture, not a rendering quirk.
 - **Every clip carries a caption naming its step**, so the recording explains itself
   without the diff. Read the captions back with `tesseract` when it is available.
+- **What covers the surface is closed before the shutter.** Tip cards and one-time
+  announcements mount per route and land over the rows under review, so the
+  storyboard runs a `dismiss` step after each navigation and after a scroll that
+  reveals new rows. The count left open is recorded in `timeline.json`.
 - **The clip is under 10MB.** GitHub renders an animated GIF inline up to that size and
   links it past it, which puts the evidence one click away from the person reviewing it.
   Shrink with `--width 900 --max-seconds 12` before shortening the storyboard.
@@ -286,6 +304,10 @@ pixels win and the code changes.
   cramped" into "3px of air on both sides". Quote the numbers in the report.
 - Prefer crop-and-magnify to squinting at a full frame. A 3× or 4× crop of a single row
   shows whether a stroke is even and whether a gutter is real.
+- Read the inspect sheet, then the named stills, then the clip. The sheet is twelve
+  frames spread across the whole recording including the last one, so the changed
+  state is in it; the stills are the states the storyboard claims; the clip is the
+  only place the motion itself is judged.
 - Compare against a reference when one exists: the design doc, the previous release, a
   comparable shipped product. Say what you compared.
 

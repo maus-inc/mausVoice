@@ -217,6 +217,9 @@ const main = async () => {
   };
 
   const timeline = [];
+  // What the `dismiss` step closed, so the report can say the surface was clear
+  // instead of leaving it to the reader to trust the frames.
+  const dismissed = [];
   const record = (step, startFrame) => {
     timeline.push({ ...step, startFrame, endFrame: frameIndex });
   };
@@ -290,6 +293,40 @@ const main = async () => {
         await page.mouse.wheel(step.dx ?? 0, step.dy ?? 400);
         break;
       }
+      case "dismiss": {
+        // Tip cards and one-time announcements sit over exactly the rows a
+        // reviewer needs to see, and they render per route: a route that was
+        // clean before a copy change can carry one afterwards. They are not the
+        // subject of the capture, so they are closed here rather than reported as
+        // a defect, and this step never fails when there is nothing to close.
+        //
+        // The close button is found by its own attribute, not by its label: the
+        // label is translated, so a label selector stops matching the moment the
+        // app is in Spanish and the loop silently dismisses nothing.
+        const selector = step.selector ?? '[data-tip-card="true"]';
+        const attempts = step.attempts ?? 4;
+        for (let attempt = 0; attempt < attempts; attempt += 1) {
+          const clicked = await page.evaluate((sel) => {
+            const card = document.querySelector(sel);
+            if (!card) return false;
+            const close = card.querySelector("button[aria-label], button");
+            if (!close) return false;
+            close.click();
+            return true;
+          }, selector);
+          if (!clicked) break;
+          await page.waitForTimeout(step.ms ?? 300);
+        }
+        const remaining = await page.evaluate(
+          (sel) => document.querySelectorAll(sel).length,
+          selector,
+        );
+        if (remaining > 0 && step.strict) {
+          throw new Error(`dismiss: ${remaining} element(s) still match ${selector}`);
+        }
+        dismissed.push({ selector, remaining });
+        break;
+      }
       case "screenshot": {
         const label = (step.label ?? `shot-${timeline.length + 1}`).replace(/[^\w.-]+/g, "_");
         await page.screenshot({ path: join(shotsDir, `${label}.png`), fullPage: Boolean(step.fullPage) });
@@ -323,6 +360,7 @@ const main = async () => {
     gifFps: targetFps,
     gifFrames,
     timeline,
+    dismissed,
     errors,
   };
   writeFileSync(join(outDir, "timeline.json"), JSON.stringify(manifest, null, 2));
@@ -330,6 +368,9 @@ const main = async () => {
   await context.close();
   await browser.close();
 
+  for (const d of dismissed) {
+    log(`[capture] dismiss ${d.selector}: ${d.remaining} left`);
+  }
   log(`[capture] ${frameIndex} frames in ${(durationMs / 1000).toFixed(2)}s ` +
       `(${manifest.captureFps} fps effective), target ${targetFps} fps -> ${gifFrames} gif frames`);
   if (errors.length) {

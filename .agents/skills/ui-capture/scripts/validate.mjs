@@ -177,7 +177,13 @@ else checks.push({ id: "length", ok: false, detail: `only ${stats.frames} frames
 /* 4. Inspection sheet: 12 evenly spaced frames, labelled, in one image. */
 const inspect = join(reviewDir, "inspect-sheet.png");
 const sampleCount = 12;
-const step = Math.max(1, Math.floor(stats.frames / sampleCount));
+// Space the samples across the whole clip, endpoints included. Dividing by
+// sampleCount and stepping that far selects 0..(11*step), which stops short of
+// the end: on a 166-frame clip the sheet showed frames 0 to 143, so the last
+// second and a half, exactly where a dialog or the changed state lands, was
+// never in the image a reviewer reads first. Dividing by sampleCount - 1 puts
+// the final frame in the sheet.
+const step = Math.max(1, Math.floor((stats.frames - 1) / (sampleCount - 1)));
 run(["-y", "-i", gifFile,
   "-vf", `select='not(mod(n\\,${step}))',scale=426:-1,tile=4x3:padding=6:margin=6`,
   "-frames:v", "1", inspect]);

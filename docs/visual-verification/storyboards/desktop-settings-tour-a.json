@@ -1,0 +1,37 @@
+{
+  "name": "desktop-settings-tour-a",
+  "description": "Opens Settings from the sidebar and walks Overview, Dictation, AI and models, Shortcuts. The second half of the tour is desktop-settings-tour-b.json; the fifteen-second rule splits it there.",
+  "url": "http://127.0.0.1:1420/dashboard?previewPopup=hidden",
+  "viewport": { "width": 1152, "height": 720 },
+  "fps": 30,
+  "captureFps": 60,
+  "settleMs": 900,
+  "tailMs": 900,
+  "steps": [
+    { "action": "badge", "text": "settings-tour-a" },
+    { "action": "subtitle", "text": "Open Settings from the sidebar" },
+    { "action": "move", "selector": "nav[aria-label=\"Dashboard navigation\"] [role=\"button\"]:has-text(\"Settings\")", "ms": 450 },
+    { "action": "click", "selector": "nav[aria-label=\"Dashboard navigation\"] [role=\"button\"]:has-text(\"Settings\")", "ms": 0 },
+    { "action": "wait", "ms": 1000 },
+    { "action": "dismiss" },
+    { "action": "screenshot", "label": "settings-overview" },
+
+    { "action": "subtitle", "text": "Dictation" },
+    { "action": "move", "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/dictation\"]", "ms": 400 },
+    { "action": "click", "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/dictation\"]", "ms": 0 },
+    { "action": "wait", "ms": 650 },
+    { "action": "screenshot", "label": "settings-dictation" },
+
+    { "action": "subtitle", "text": "AI and models" },
+    { "action": "move", "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/ai-models\"]", "ms": 400 },
+    { "action": "click", "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/ai-models\"]", "ms": 0 },
+    { "action": "wait", "ms": 650 },
+    { "action": "screenshot", "label": "settings-ai-models" },
+
+    { "action": "subtitle", "text": "Shortcuts" },
+    { "action": "move", "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/shortcuts\"]", "ms": 400 },
+    { "action": "click", "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/shortcuts\"]", "ms": 0 },
+    { "action": "wait", "ms": 900 },
+    { "action": "screenshot", "label": "settings-shortcuts" }
+  ]
+}

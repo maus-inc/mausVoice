@@ -45,9 +45,14 @@ For each captured flow, under an output directory:
 ## Toolchain
 
 The scripts need `ffmpeg`, `ffprobe`, and `gifsicle`, plus `playwright-core` and a
-Chromium it can launch. `capture.mjs` requires `playwright-core` at load time, and
-this repository deliberately has no browser dependency of its own, so install the
-automation library outside the tree and point `NODE_PATH` at it:
+Chromium it can launch. `scripts/verify/ui-harness.mjs setup` installs the last two
+outside the tree and `doctor` reports every missing prerequisite with its fix;
+`docs/visual-verification/harness.md` is the reference page for both. What follows
+is what that setup does, and why, so a failure is diagnosable.
+
+`capture.mjs` requires `playwright-core` at load time, and this repository
+deliberately has no browser dependency of its own, so install the automation
+library outside the tree and point `NODE_PATH` at it:
 
 ```bash
 npm install --prefix /tmp/ui-capture-deps playwright-core
@@ -115,6 +120,11 @@ routes of its own beyond a demo page per component group, so it is the surface f
 demo group that has no app route. Add `?previewPopup=hidden` to keep the preview-only
 toolbar out of the frame, and pick the scenario the change affects.
 
+Run `node scripts/verify/ui-harness.mjs doctor` first. It checks the app on 1420,
+the browser, `playwright-core` resolution and the media tools, and prints the fix
+for each one that is missing, so a failed recording is diagnosed before the
+storyboard is blamed.
+
 Confirm the flow works before you record it. `pnpm --filter @maus-inc/preview test`
 covers the preview surface, and `scripts/verify/` holds the screenshot harness that
 already walks the settings pages and the microphone dialog. Reuse their URL variables,
@@ -155,7 +165,8 @@ The action set is in `references/storyboard.md`. The ones that matter most:
 `move` glides the cursor to a target, `click` presses and releases with a
 ripple, `hover`, `drag`, `dblclick`, `type` and `scroll` cover the rest of the
 mouse and keyboard. `subtitle` sets the caption. `screenshot` saves a labelled
-still. `wait` holds a state long enough to read.
+still. `wait` holds a state long enough to read. `dismiss` closes an overlapping
+tip card or announcement and reports how many it found still open.
 
 Point `selector` at a real control using the repo's role and text locators. A
 capture where the cursor lands beside the button is a failed capture, not a
@@ -167,12 +178,27 @@ reviewer watches a short clip. Split a long flow into two clips.
 ### 3. Capture
 
 ```bash
+node scripts/verify/ui-harness.mjs record docs/visual-verification/storyboards/desktop-home-history.json
+```
+
+That is the harness: it checks the prerequisites, runs the three stages with the
+env each one needs, and prints what to inspect. To run a stage by hand, or to
+record a storyboard that lives elsewhere:
+
+```bash
 node .agents/skills/ui-capture/scripts/capture.mjs storyboard.json --out .qa-artifacts/capture
 ```
 
 This launches Chromium, installs the overlay before the first paint, runs the
 storyboard, and writes viewport frames at up to 60fps. Capture at 60 and encode
-at 30: the extra frames are what make the encode smooth rather than stuttery.
+at 30: the extra frames are what make the encode smooth rather than stuttery. On a
+two-vCPU sandbox the measured rate lands near 20 to 25fps, which `timeline.json`
+records and the encode follows; the clip still plays at wall-clock speed.
+
+Three storyboards ship in `docs/visual-verification/storyboards/`, one for Home
+and its history and two for the settings sections, and `storyboards` lists them.
+Copy one rather than starting from an empty file: the selectors in them are the
+ones that survive a copy change.
 
 ### 4. Encode
 
@@ -194,13 +220,17 @@ open the images it writes and read them.
 node .agents/skills/ui-capture/scripts/validate.mjs .qa-artifacts/capture
 ```
 
-The validator writes `review/inspect-sheet.png` and `review/subtitle-strip.png`
-and a `validate-report.json` with mechanical checks: the clip moves, the moving
+The validator writes `review/inspect-sheet.png`, twelve frames spread across the
+whole clip and including the last one, `review/subtitle-strip.png`, and a
+`validate-report.json` with mechanical checks: the clip moves, the moving
 frames are at 30fps, the length is sane, the caption band is present, and, with
 `tesseract` installed, the caption text reads back as the storyboard text. Those
 checks prove the clip moves, is smooth, and says the right words. They cannot
 prove the pixels show the right screen. That part is a vision read, and it is
 required.
+
+The sheet is a sample of twelve frames; the `screenshots/` stills are the named
+states you claim. Open both, and open the still for each state that matters.
 
 Open both images and answer every question:
 
@@ -279,3 +309,6 @@ fabricated GIF.
 - `scripts/capture.mjs`, `scripts/encode.mjs`, `scripts/validate.mjs` the three
   pipeline stages.
 - `examples/example-storyboard.json` a working storyboard for this repo.
+- `docs/visual-verification/harness.md` setup, the simulated desktop, the bundled
+  storyboards, and every failure mode with its fix.
+- `docs/visual-verification/storyboards/` the recorded flows this repo ships.

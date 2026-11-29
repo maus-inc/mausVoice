@@ -1,0 +1,48 @@
+{
+  "name": "desktop-home-history",
+  "description": "Home opens on the overview, scrolls to Recent transcriptions, opens the full history, scrolls the list, and opens one transcript's details.",
+  "url": "http://127.0.0.1:1420/dashboard?previewPopup=hidden",
+  "viewport": { "width": 1152, "height": 720 },
+  "fps": 30,
+  "captureFps": 60,
+  "settleMs": 900,
+  "tailMs": 900,
+  "steps": [
+    { "action": "badge", "text": "home-history" },
+    { "action": "subtitle", "text": "Home opens on the overview" },
+    { "action": "wait", "ms": 700 },
+    { "action": "dismiss" },
+    { "action": "screenshot", "label": "home" },
+
+    { "action": "subtitle", "text": "Click Home in the sidebar" },
+    { "action": "move", "selector": "nav[aria-label=\"Dashboard navigation\"] [role=\"button\"]:has-text(\"Home\")", "ms": 400 },
+    { "action": "click", "selector": "nav[aria-label=\"Dashboard navigation\"] [role=\"button\"]:has-text(\"Home\")", "ms": 0 },
+    { "action": "wait", "ms": 600 },
+
+    { "action": "subtitle", "text": "Scroll down to Recent transcriptions" },
+    { "action": "move", "selector": "#home-recent-transcriptions-heading", "ms": 400 },
+    { "action": "scroll", "dy": 480 },
+    { "action": "wait", "ms": 600 },
+    { "action": "screenshot", "label": "recent-transcriptions" },
+
+    { "action": "subtitle", "text": "Open the full history" },
+    { "action": "move", "selector": "[role=\"button\"]:has-text(\"View all\")", "ms": 400 },
+    { "action": "click", "selector": "[role=\"button\"]:has-text(\"View all\")", "ms": 0 },
+    { "action": "wait", "ms": 900 },
+    { "action": "dismiss" },
+    { "action": "wait", "ms": 300 },
+    { "action": "screenshot", "label": "history" },
+
+    { "action": "subtitle", "text": "Scroll through the history list" },
+    { "action": "move", "selector": "main", "ms": 300 },
+    { "action": "scroll", "dy": 220 },
+    { "action": "wait", "ms": 500 },
+    { "action": "dismiss" },
+
+    { "action": "subtitle", "text": "Open a transcript's details" },
+    { "action": "move", "selector": "main button[aria-label=\"View transcription details\"]", "ms": 400 },
+    { "action": "click", "selector": "main button[aria-label=\"View transcription details\"]", "ms": 0 },
+    { "action": "wait", "ms": 1500 },
+    { "action": "screenshot", "label": "transcript-details" }
+  ]
+}

@@ -116,6 +116,25 @@ Clicks a field, if given, then types text.
 | `dx` | number | `0` | Horizontal wheel delta |
 | `dy` | number | `400` | Vertical wheel delta. Positive scrolls down |
 
+### `dismiss`
+
+Closes an overlapping announcement before the next frame: a tip card, a one-time
+notice, a banner that mounts after the route settles. It never fails when there is
+nothing to close, so it is safe in a storyboard that runs on a route which may or
+may not carry one.
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `selector` | string | `[data-tip-card="true"]` | Container to look for. The close button inside it is found by `button[aria-label]`, not by its label, because the label is translated |
+| `attempts` | number | `4` | How many cards to try closing in a row |
+| `ms` | number | `300` | Wait between attempts |
+| `strict` | boolean | `false` | Fail the capture when anything still matches after the attempts |
+
+Place it after every navigation and again after a scroll that reveals new rows: the
+announcements render per route and can mount a beat after the page settles. The
+number left open is written to `timeline.json` and printed, so the report can say
+the surface was clear.
+
 ### `screenshot`
 
 Saves a still to `screenshots/<label>.png`. Use it for the named states a
