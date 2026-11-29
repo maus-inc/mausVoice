@@ -1,6 +1,6 @@
 import { Box, Tooltip } from "@mui/material";
 import { Flame } from "lucide-react";
-import { FormattedMessage, useIntl } from "react-intl";
+import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import type {
   DailyActivityStatus,
   DailyWordActivity,
@@ -28,6 +28,43 @@ type HomeAnalyticsGridProps = {
   toMetrics?: HomeMetricValues;
 };
 
+const metricValues = (
+  streak: number,
+  wordsThisMonth: number,
+  wordsTotal: number,
+  dictationSpeed: DictationSpeed | null,
+): HomeMetricValues => ({
+  streak,
+  wordsThisMonth,
+  wordsTotal,
+  dictationSpeedWpm: dictationSpeed?.wpm ?? null,
+  dictationSpeedSampleCount: dictationSpeed?.sampleCount ?? null,
+});
+
+const settledSpeed = (metrics: HomeMetricValues): DictationSpeed | null => {
+  if (metrics.dictationSpeedWpm === null) return null;
+  return {
+    wpm: metrics.dictationSpeedWpm,
+    sampleCount: metrics.dictationSpeedSampleCount ?? 1,
+  };
+};
+
+const speedTooltip = (intl: IntlShape, speed: DictationSpeed | null) => {
+  if (speed === null) {
+    return intl.formatMessage({
+      defaultMessage:
+        "Dictation speed needs text and a valid recording duration.",
+    });
+  }
+  return intl.formatMessage(
+    {
+      defaultMessage:
+        "Average words per minute across your last {count, plural, one {# dictation} other {# dictations}}. Compared against a median typing speed of 40 WPM.",
+    },
+    { count: speed.sampleCount },
+  );
+};
+
 export const HomeAnalyticsGrid = ({
   streak,
   wordsThisMonth,
@@ -45,24 +82,17 @@ export const HomeAnalyticsGrid = ({
     ? activityHeatmap.dark[4]
     : activityHeatmap.light[4];
 
-  const current: HomeMetricValues = {
+  const current = metricValues(
     streak,
     wordsThisMonth,
     wordsTotal,
-    dictationSpeedWpm: dictationSpeed?.wpm ?? null,
-    dictationSpeedSampleCount: dictationSpeed?.sampleCount ?? null,
-  };
+    dictationSpeed,
+  );
   const from = fromMetrics ?? current;
   const to = toMetrics ?? current;
   // The speed copy follows the value the card settles on, so a multiplier never
   // describes a number that is still rolling in.
-  const displayedSpeed: DictationSpeed | null =
-    to.dictationSpeedWpm === null
-      ? null
-      : {
-          wpm: to.dictationSpeedWpm,
-          sampleCount: to.dictationSpeedSampleCount ?? 1,
-        };
+  const displayedSpeed = settledSpeed(to);
 
   return (
     <Box
@@ -134,20 +164,7 @@ export const HomeAnalyticsGrid = ({
       </Box>
       <Box data-home-grid-area="speed" sx={{ gridArea: "speed", minWidth: 0 }}>
         <Tooltip
-          title={
-            displayedSpeed
-              ? intl.formatMessage(
-                  {
-                    defaultMessage:
-                      "Average words per minute across your last {count, plural, one {# dictation} other {# dictations}}. Compared against a median typing speed of 40 WPM.",
-                  },
-                  { count: displayedSpeed.sampleCount },
-                )
-              : intl.formatMessage({
-                  defaultMessage:
-                    "Dictation speed needs text and a valid recording duration.",
-                })
-          }
+          title={speedTooltip(intl, displayedSpeed)}
           arrow
           describeChild
           placement="bottom"
