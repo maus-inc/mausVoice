@@ -124,6 +124,35 @@ export const LOCAL_MODEL_OPTIONS: LocalModelOption[] = LOCAL_WHISPER_MODELS.map(
   }),
 );
 
+/**
+ * The same models named without their download size.
+ *
+ * The picker shows the size because choosing a model is choosing what to
+ * download. A row that reports the model already on this computer is not
+ * offering that choice, and the parenthetical is what pushed the name onto a
+ * second line in the Overview at every width the app allows, so one place
+ * reads the short name and the catalogue keeps the full one.
+ */
+export const LOCAL_MODEL_SHORT_LABELS: Record<
+  LocalWhisperModel,
+  MessageDescriptor
+> = {
+  "parakeet-ctc-0.6b": defineMessage({
+    defaultMessage: "NVIDIA Parakeet CTC 0.6B",
+  }),
+  "parakeet-tdt-0.6b": defineMessage({
+    defaultMessage: "NVIDIA Parakeet TDT 0.6B",
+  }),
+  "canary-1b": defineMessage({ defaultMessage: "NVIDIA Canary 1B" }),
+  "sense-voice": defineMessage({ defaultMessage: "SenseVoice" }),
+  tiny: defineMessage({ defaultMessage: "Whisper Tiny" }),
+  base: defineMessage({ defaultMessage: "Whisper Base" }),
+  small: defineMessage({ defaultMessage: "Whisper Small" }),
+  medium: defineMessage({ defaultMessage: "Whisper Medium" }),
+  turbo: defineMessage({ defaultMessage: "Whisper Large v3 Turbo" }),
+  large: defineMessage({ defaultMessage: "Whisper Large v3" }),
+};
+
 // Every canonical model id resolves to itself; legacy/alternate spellings as
 // persisted by older builds or entered manually map onto the canonical value.
 const CANONICAL_MODEL_ALIASES = Object.fromEntries(

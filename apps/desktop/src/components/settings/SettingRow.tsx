@@ -20,8 +20,7 @@ import {
   rowSx,
   settingsCardContentInset,
   settingsCardSx,
-  settingGlyphProps,
-  settingsRowLeadingSlotWidth,
+  settingsRowLeadingSlotFloor,
   SettingRowText,
   type SettingIconTone,
   SettingRowValue,
@@ -46,16 +45,13 @@ const leadingSlotSx: SystemStyleObject<Theme> = {
   display: "flex",
   alignItems: "center",
   flexShrink: 0,
-  // A floor, not a fixed width. The floor is whichever is larger: the shared
-  // 22px glyph size, or the width a row already reserves for its leading slot.
-  // Both terms are tokens, so the comment states the rule rather than a number a
-  // token change would quietly falsify. A row with a glyph measures the floor and
-  // the titles share one edge; the one mark wider than the floor, the identity
-  // row's avatar, takes a slot of its own instead of being centred through both
-  // of its neighbours. Centred in a fixed slot a 48px picture reached 13px into
-  // the 16px gutter, leaving 3px of air against its own title and 3px from the
-  // card edge, which reads as a crammed row.
-  minWidth: Math.max(settingGlyphProps.size, settingsRowLeadingSlotWidth),
+  // A floor, not a fixed width, shared with the summary rows so both kinds of
+  // row start their words on one column. The one mark wider than the floor,
+  // the identity row's avatar, takes a slot of its own instead of being centred
+  // through both of its neighbours. Centred in a fixed slot a 48px picture
+  // reached 13px into the 16px gutter, leaving 3px of air against its own title
+  // and 3px from the card edge, which reads as a crammed row.
+  minWidth: settingsRowLeadingSlotFloor,
   color: "text.secondary",
   // A flex item shrinks by default, so without this the wider avatar would be
   // squeezed to the floor and the face cropped.
@@ -554,6 +550,14 @@ export type SettingGroupProps = {
    * where it reads as another thing to check instead of a way to go deeper.
    */
   action?: ReactNode;
+  /**
+   * Drops the margin a group normally keeps below itself.
+   *
+   * For a group that is a card in a row of its own: the Overview spaces its two
+   * cards, so the margin belongs to that row rather than to each card, and the
+   * same space has to hold when the row wraps into a column.
+   */
+  flush?: boolean;
   children: ReactNode;
 };
 
@@ -615,6 +619,7 @@ export const SettingGroup = ({
   description,
   danger,
   action,
+  flush = false,
   children,
 }: SettingGroupProps) => {
   if (Children.toArray(children).length === 0) {
@@ -622,7 +627,7 @@ export const SettingGroup = ({
   }
 
   return (
-    <Box component="section" sx={{ mb: 4 }}>
+    <Box component="section" sx={{ mb: flush ? 0 : 4 }}>
       <Box sx={groupHeadingRowSx}>
         <Typography
           // A destructive group is presented as a label rather than as an equal

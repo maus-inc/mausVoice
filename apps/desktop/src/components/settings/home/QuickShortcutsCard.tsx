@@ -66,6 +66,12 @@ export const QuickShortcutsCard = () => {
           <FormattedMessage defaultMessage="All shortcuts" />
         </SettingGroupLink>
       }
+      // The Overview lays this card beside another one rather than under it, so
+      // the margin that normally separates two groups would fall outside the
+      // row and do nothing. Cleared here, the page's own gap is the only space
+      // between the two cards; stacked, the same page gap is the only space
+      // between them vertically.
+      flush
     >
       {status !== "success" ? (
         <Stack
