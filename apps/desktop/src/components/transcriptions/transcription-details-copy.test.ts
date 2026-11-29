@@ -9,6 +9,7 @@ vi.mock("react-intl", async (importOriginal) => {
 
 import { TRANSCRIPTION_AUDIO_WARNING_CODES } from "../../actions/transcribe-store.rules";
 import en from "../../i18n/locales/en.json";
+import es from "../../i18n/locales/es.json";
 import { API_KEY_WARNING_CODES } from "../../utils/user.utils";
 import { buildTranscriptionWarnings } from "./transcription-details-copy";
 
@@ -44,6 +45,23 @@ describe("buildTranscriptionWarnings", () => {
     for (const warning of warnings) {
       expect(warning).not.toMatch(/^audio_snapshot_/);
       expect(warning).toContain("no playback or retranscription audio");
+    }
+  });
+
+  it("resolves the audio-loss codes in a non-English locale", () => {
+    const intl = createIntl({ locale: "es", messages: es }, createIntlCache());
+
+    const warnings = buildTranscriptionWarnings(
+      {
+        warnings: Object.values(TRANSCRIPTION_AUDIO_WARNING_CODES),
+      } as never,
+      intl,
+    );
+
+    expect(warnings).toHaveLength(2);
+    for (const warning of warnings) {
+      expect(warning).not.toContain("no playback or retranscription audio");
+      expect(warning).toContain("retranscripción");
     }
   });
 
