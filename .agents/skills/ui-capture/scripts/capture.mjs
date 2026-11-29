@@ -127,6 +127,17 @@ const reducedMotion =
   board.reducedMotion === "reduce" || argv.includes("--reduced-motion")
     ? "reduce"
     : "no-preference";
+// The app follows the system scheme, so a dark clip is a capture setting rather
+// than a second storyboard. Light stays the default: it is what the stills in the
+// repository are.
+const colorScheme = board.colorScheme === "dark" || argv.includes("--dark")
+  ? "dark"
+  : "light";
+// `new URL("http://[::1]/").hostname` is `::1`, without the brackets, so the
+// bracket form would never match.
+const isLoopback = (hostname) =>
+  ["127.0.0.1", "localhost", "::1"].includes(hostname.replace(/^\[|\]$/g, ""));
+const allowExternal = argv.includes("--allow-external-origin");
 const scale = board.deviceScaleFactor ?? 1;
 
 /* ------------------------------------------------------------------ *
@@ -155,8 +166,26 @@ const main = async () => {
     // show the animation the code ships, not an accessibility override nobody
     // asked for.
     reducedMotion,
+    colorScheme,
   });
   const page = await context.newPage();
+  // The initial URL is checked above, but a loopback page can redirect anywhere
+  // and that destination would already be open in a browser without a sandbox.
+  // Document navigations are held to the same rule; subresources are left alone,
+  // because a local dev server is allowed to load its own bundles.
+  if (!allowExternal) {
+    await page.route("**/*", (route) => {
+      const request = route.request();
+      if (
+        request.resourceType() === "document" &&
+        !isLoopback(new URL(request.url()).hostname)
+      ) {
+        log(`[capture] blocked navigation to ${request.url()}`);
+        return route.abort("blockedbyclient");
+      }
+      return route.continue();
+    });
+  }
   await page.addInitScript({ path: OVERLAY });
 
   const errors = [];
@@ -171,10 +200,7 @@ const main = async () => {
 // An external origin needs --allow-external-origin, and a reason in the PR.
 {
   const target = new URL(url);
-  const loopback = ["127.0.0.1", "localhost", "::1", "[::1]"].includes(
-    target.hostname,
-  );
-  if (!loopback && !argv.includes("--allow-external-origin")) {
+  if (!isLoopback(target.hostname) && !allowExternal) {
     log(
       `[capture] refusing to open ${target.origin}: this capture records the app on loopback.` +
         " Pass --allow-external-origin only when the storyboard genuinely needs it.",

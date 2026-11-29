@@ -38,6 +38,7 @@ import { fileURLToPath } from "node:url";
 import {
   claimArtifactDir,
   claimLock,
+  positional,
   createLogger,
   printDoctor,
   probeTool,
@@ -308,13 +309,40 @@ const untar = (file, into, args = []) => {
 
 /* -------------------------------- install ------------------------------- */
 
+/**
+ * Install something once, and prove it finished.
+ *
+ * One extracted file is not proof that the archive unpacked: an interrupted
+ * `tar` leaves the tree half written and the marker present, and every later run
+ * skips the repair. The marker is written after the install returns, so it means
+ * the install completed rather than started.
+ */
 const installUnless = (marker, description, install) => {
-  if (existsSync(marker)) {
+  const done = `${marker}.complete`;
+  if (existsSync(marker) && existsSync(done)) {
     say(`${basename(marker)} already present`);
     return;
   }
+  if (existsSync(marker)) {
+    say(`${basename(marker)} is incomplete, installing it again`);
+    rmSync(marker, { recursive: true, force: true });
+  }
   say(description);
   install();
+  mkdirSync(dirname(done), { recursive: true });
+  writeFileSync(done, "");
+};
+
+/**
+ * The archive for an install, from the cache when the cache is whole.
+ *
+ * Re-unpacking is cheap and local; re-downloading 416MB because a marker was
+ * missing is not. A cached archive that matches its digest is used as is.
+ */
+const ensureArchive = (prefix, count, outFile, minimumBytes) => {
+  if (existsSync(outFile) && !digestProblem(outFile, prefix)) return outFile;
+  rmSync(outFile, { force: true });
+  return fetchParts(prefix, count, outFile, minimumBytes);
 };
 
 const installSysroot = () =>
@@ -322,7 +350,7 @@ const installSysroot = () =>
     join(SYSROOT, "usr", "bin", "Xvfb"),
     "fetching the Debian 12 sysroot (416MB packed)",
     () => {
-      const archive = fetchParts(
+      const archive = ensureArchive(
         "system/debian12-dev-sysroot.tar.xz",
         5,
         join(VENDOR, "sysroot.tar.xz"),
@@ -359,7 +387,12 @@ const stageRustArchive = (pkg, staging) => {
   }
   if (!existsSync(archive)) fetchBranchFile(source, archive);
   const unpacked = join(staging, pkg.replace(/\.tar\.xz$/, ""));
-  if (!existsSync(unpacked)) untar(archive, staging);
+  const done = `${unpacked}.complete`;
+  if (!existsSync(done)) {
+    rmSync(unpacked, { recursive: true, force: true });
+    untar(archive, staging);
+    writeFileSync(done, "");
+  }
   return unpacked;
 };
 
@@ -387,7 +420,7 @@ const installCrates = () =>
     join(CARGO_VENDOR, "gtk-0.18.2"),
     "fetching the vendored crate tree (131MB packed)",
     () => {
-      const archive = fetchParts(
+      const archive = ensureArchive(
         "rust/cargo-vendor.tar.xz",
         2,
         join(VENDOR, "cargo-vendor.tar.xz"),
@@ -527,6 +560,16 @@ const mediaToolOk = (name) => {
   return Boolean(binary) && probeTool(binary);
 };
 
+/** The subtitles filter comes from libass, which a static build can lack. */
+const ffmpegHasSubtitles = () => {
+  const ffmpeg = tool("ffmpeg");
+  if (!ffmpeg) return false;
+  const result = spawnSync(ffmpeg, ["-hide_banner", "-filters"], {
+    encoding: "utf8",
+  });
+  return /\bsubtitles\b/.test(`${result.stdout ?? ""}${result.stderr ?? ""}`);
+};
+
 const ffmpegHasX11grab = () => {
   const ffmpeg = tool("ffmpeg");
   if (!ffmpeg) return false;
@@ -578,6 +621,11 @@ const doctorChecks = () => [
     name: "ffmpeg with x11grab",
     ok: ffmpegHasX11grab(),
     fix: "install ffmpeg, or put the vendored system/tools/bin on PATH",
+  },
+  {
+    name: "ffmpeg with the subtitles filter",
+    ok: ffmpegHasSubtitles(),
+    fix: "the vendored build has libass; a system ffmpeg without it cannot burn captions",
   },
   {
     name: "ffprobe",
@@ -1226,9 +1274,7 @@ const reportArtifacts = (outDir) => {
 /* -------------------------------- scenario ------------------------------ */
 
 const requireRecordInputs = () => {
-  const scenarioArg = argv
-    .slice(1)
-    .find((a) => !a.startsWith("--") && a.endsWith(".json"));
+  const scenarioArg = positional(argv, 1, { options: ["--out", "--width"] });
   if (!scenarioArg)
     fail(
       "record needs a scenario path, for example docs/visual-verification/pill-scenarios/dictation-phases.json",
@@ -1240,6 +1286,10 @@ const requireRecordInputs = () => {
       "the pill is not built; run: node scripts/verify/pill-harness.mjs build",
     );
   if (!ffmpegHasX11grab()) fail("ffmpeg with x11grab is required; run doctor");
+  // Captions are burned in with libass, after the capture. Finding out then
+  // wastes the recording.
+  if (!ffmpegHasSubtitles())
+    fail("ffmpeg with the subtitles filter is required; run doctor");
   // The encoder probes the GIF after writing it, so a missing ffprobe would
   // surface after the capture and the encode have already been paid for.
   if (!mediaToolOk("ffprobe"))

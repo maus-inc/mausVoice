@@ -108,6 +108,9 @@ that decide whether a clip reads:
   `[data-tip-card="true"]` by default and never fails when there is nothing to
   close; it spends its whole attempt budget, so a card that mounts a beat after
   the route settles is still caught.
+- `colorScheme` and `reducedMotion` set what the page is told the system prefers:
+  `"dark"` records the dark theme, `"reduce"` records the reduced-motion branch.
+  Both default to what the repository's stills already use, light and motion on.
 - A storyboard's `url` must be on the app's origin, `http://127.0.0.1:1420`. The
   capture browser runs without a sandbox, and a storyboard is a file in the tree,
   so an arbitrary `url` would make a recording a way to reach anything the sandbox

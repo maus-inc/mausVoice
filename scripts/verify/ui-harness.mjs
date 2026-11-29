@@ -41,6 +41,7 @@ import { fileURLToPath } from "node:url";
 import {
   claimArtifactDir,
   createLogger,
+  positional,
   printDoctor,
   probeTool,
   readOption,
@@ -254,9 +255,7 @@ const listStoryboards = () => {
 
 /** Fail before any work starts when the storyboard or a prerequisite is missing. */
 const requireRecordInputs = () => {
-  const storyboardArg = argv
-    .slice(1)
-    .find((a) => !a.startsWith("--") && a.endsWith(".json"));
+  const storyboardArg = positional(argv, 1, { options: ["--out", "--width"] });
   if (!storyboardArg)
     fail(
       "record needs a storyboard path, for example docs/visual-verification/storyboards/desktop-home-history.json",
@@ -328,7 +327,12 @@ const record = () => {
     allowedRoots: [join(ROOT, ".qa-artifacts"), "/tmp"],
     fail,
   });
-  const width = opt("--width", "1100");
+  // The encoder scales to this width for both the GIF and the MP4, and
+  // `yuv420p` needs an even width: an odd `--width` fails the encode after the
+  // capture has already run.
+  const width = String(
+    Math.max(2, Math.round(Number(opt("--width", "1100")) / 2) * 2),
+  );
   // Two recordings of one flow would clear each other's frames, and capture.mjs
   // would then encode a mix of both.
   const lock = claimArtifactDir({

@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   closeSync,
   existsSync,
@@ -186,7 +187,12 @@ export const claimLock = ({ lock, describe, fail }) => {
 
 export const claimArtifactDir = ({ dir, lockRoot, fail }) =>
   claimLock({
-    lock: resolve(lockRoot, `${dir.split(/[\\/]/).pop()}.pid`),
+    // Keyed by the whole path: two recordings into different directories that
+    // share a basename are different recordings and must not block each other.
+    lock: resolve(
+      lockRoot,
+      `${createHash("sha256").update(resolve(dir)).digest("hex").slice(0, 12)}.pid`,
+    ),
     describe: dir,
     fail,
   });
@@ -203,4 +209,25 @@ export const releaseArtifactDir = (lock, { log = () => {} } = {}) => {
   } catch (error) {
     log(`could not release ${lock}: ${error.message}`);
   }
+};
+
+/**
+ * The first positional argument after a command.
+ *
+ * A flag's value is not a positional: `--out /tmp/x.json` is a directory that
+ * happens to end in `.json`, and reading it as the storyboard fails a valid
+ * command. Options that take a value are listed by name, so one with no value
+ * cannot swallow the argument that follows it.
+ */
+export const positional = (argv, from, { options = [] } = {}) => {
+  for (let i = from; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (options.includes(arg)) {
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("--")) continue;
+    return arg;
+  }
+  return null;
 };

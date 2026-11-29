@@ -189,7 +189,9 @@ The action set is in `references/storyboard.md`. The ones that matter most:
 `move` glides the cursor to a target, `click` presses and releases with a
 ripple, `hover`, `drag`, `dblclick`, `type` and `scroll` cover the rest of the
 mouse and keyboard. `subtitle` sets the caption. `screenshot` saves a labelled
-still. `wait` holds a state long enough to read. `dismiss` closes an overlapping
+still. `wait` holds a state long enough to read. A storyboard can also set `colorScheme: "dark"` and `reducedMotion: "reduce"`, so
+the dark theme and the reduced-motion branch are settings of the capture rather
+than separate flows. `dismiss` closes an overlapping
 tip card or announcement and reports how many it found still open.
 
 Point `selector` at a real control using the repo's role and text locators. A
