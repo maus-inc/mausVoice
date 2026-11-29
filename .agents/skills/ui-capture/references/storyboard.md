@@ -148,7 +148,7 @@ split into clips later. It performs no page action.
 
 ## Selectors
 
-Use the repo's conventions: roles and visible text, as `e2e/*.spec.ts` does.
+Use the repo's conventions: roles and visible text, as `scripts/verify/` does.
 Examples:
 
 - `[aria-label="Settings"]`

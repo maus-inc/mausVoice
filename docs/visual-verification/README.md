@@ -21,6 +21,14 @@ It does not apply to work with no rendered surface: CI scripts, Rust transcripti
 plumbing, package metadata. Say so in the pull request instead of staying silent, and
 name the reason.
 
+**A change that moves needs a recording, not a still.** A transition, an animation, a
+drag, a scroll, a dialog opening or closing, a hover state, a loading state resolving, a
+recording or progress indicator, or a control that reports state over time cannot be
+evidenced by a screenshot: the thing under review exists only between the frames. Those
+changes record a GIF with `.agents/skills/ui-capture/` (section 2b below), attach it to
+the pull request beside the stills, and still run every other step on this page. A still
+offered in place of the recording is a claim the reviewer has no way to check.
+
 `engineering/design-skills.md` decides the mode for anything captured or attached.
 `docs/visual-verification/**` and every screenshot attached to a pull request are
 Illustrated, which is stricter than the product mode the component itself ships under.
@@ -199,6 +207,64 @@ Two traps that cost a whole pass:
   clean while the pixels are wrong. Scope the probe to the leading slot, and let the crop
   decide.
 
+## 2b. When the change moves, record a GIF
+
+`.agents/skills/ui-capture/SKILL.md` is the recording pipeline and the decision table for
+what counts as motion. Load it before the first capture, not after the stills look wrong.
+The skill owns the storyboard, the encode and the vision read; this page owns what the
+recording has to prove and how it reaches the pull request.
+
+The tools live outside the tree, the same as every other capture: the payload at
+`vendor/sandbox-toolchain` carries `ffmpeg`, `ffprobe`, `gifsicle`, `tesseract` and
+Chromium, and `playwright-core` installs under `/tmp`. Nothing added for a recording
+enters `package.json`, and `NODE_PATH` is what lets the skill's `capture.mjs` find a
+package that lives outside the repository:
+
+```bash
+npm install --prefix /tmp/ui-capture-deps playwright-core
+export NODE_PATH=/tmp/ui-capture-deps/node_modules
+export PLAYWRIGHT_CHROMIUM_PATH=<vendor>/system/tools/bin/chromium
+```
+
+Then record the branch's real app on port 1420, encode at 30fps, and validate:
+
+```bash
+node .agents/skills/ui-capture/scripts/capture.mjs /tmp/storyboard.json --out .qa-artifacts/capture
+node .agents/skills/ui-capture/scripts/encode.mjs .qa-artifacts/capture --width 1100
+node .agents/skills/ui-capture/scripts/validate.mjs .qa-artifacts/capture
+```
+
+The recording is the one capture that runs with motion **on**. Section 2 reduces motion so
+the stills are comparable, and a clip recorded under `prefers-reduced-motion: reduce` shows
+the reduced path rather than the change under review. Record with it off, and record the
+reduced path as a second, shorter clip whenever the change touches it, because that branch
+is a real code path and the one most likely to be broken.
+
+Four rules make the clip evidence rather than decoration:
+
+- **One flow per clip, about fifteen seconds.** A reviewer watches a short recording.
+  Two clips that each show one change beat one clip that shows a tour.
+- **The pointer is visible and lands on the control it acts on.** A cursor that misses
+  the button is a failed capture, not a rendering quirk.
+- **Every clip carries a caption naming its step**, so the recording explains itself
+  without the diff. Read the captions back with `tesseract` when it is available.
+- **The clip is under 10MB.** GitHub renders an animated GIF inline up to that size and
+  links it past it, which puts the evidence one click away from the person reviewing it.
+  Shrink with `--width 900 --max-seconds 12` before shortening the storyboard.
+
+The mechanical checks prove the clip moves, is smooth, carries captions and, with OCR,
+says the words the storyboard gave it. They cannot prove the pixels show the right
+screen. That is the vision read in section 3, applied to the frames and to
+`review/inspect-sheet.png`: the cursor lands where the caption says, the changed state
+appears, the before and after differ in the way the change promises, and the motion is
+the one the issue asked for. A recording that passes `validate.mjs` and shows the wrong
+movement is a failed recording. Fix the storyboard or the code, and record it again.
+
+Pair the clip with the stills rather than replacing them. `capture.mjs` writes a
+`screenshots/` still for every named state, and those stills are what the dark-frame
+requirement in section 4 is about: a recording shows the movement, and the frames are
+what a reviewer inspects without pressing play.
+
 ## 3. Inspect the pixels, and let them drive the code
 
 This is the step that is skipped and the reason this page exists.
@@ -263,9 +329,18 @@ evidence that is not read.
   and look at it with the same care, then state in the description that the light pass
   ran and what it showed. Attach a light frame only when the change is about light: a
   light-mode contrast fix, a shadow, a token that only resolves once in each scheme.
+- **A recording follows the same commit, embed and delete cycle.** A GIF is pinned like
+  a frame: stage it under `docs/assets/`, commit it as `<pin-sha>`, embed
+  `raw/<pin-sha>/...` above the folds, and delete it in the next commit. Keep it under
+  10MB, and confirm the pinned URL answers `200` or `302` rather than `404`.
+  `scripts/ci/check-visual-evidence.mjs` counts a GIF as an image, so it satisfies the
+  unfolded-image requirement, but the checker cannot tell a recording from a still: a
+  motion change that arrives without one is the author's omission, not the checker's.
 - **Before and after, named.** A single frame of the new state does not show a change.
   Pair the base commit's frame with the head commit's frame for each touched surface,
-  labelled with the commit so the pair can be reproduced.
+  labelled with the commit so the pair can be reproduced. For a motion change, record the
+  base and the head flow rather than only the head: a clip of the new animation says
+  nothing about what it replaced.
 - **State which surfaces were not captured**, and why, in the same section. A missing
   frame that is admitted is honest; a missing frame that is implied is a wrong claim.
 
@@ -305,7 +380,9 @@ Record the visual verification details in the pull request description inside a 
 under `docs/visual-verification/`, because PR verification records do not need to land in
 the base branch. Include the capture method, the base and head SHAs, the pinned screenshot
 commit SHA, the measurements behind each claim, what looked wrong and what changed
-because of it, and the manual steps a reviewer can follow. Add a permanent Markdown
+because of it, and the manual steps a reviewer can follow. For a motion change, add the
+storyboard path, the captured flow, the clip's duration and size, and what the frames
+showed that the stills could not. Add a permanent Markdown
 record under `docs/visual-verification/` only when a human asks to keep one in the
 repository.
 
@@ -317,10 +394,13 @@ distinction is the honest part.
 - [ ] Change alters something a person sees, or I said why not.
 - [ ] `dev:preview` running; scenario and route named.
 - [ ] Browser and scripts outside the repository; nothing added to the tree.
-- [ ] Dark and light captured at the claim's viewport; motion reduced; overlays dismissed.
+- [ ] Dark and light captured at the claim's viewport; motion reduced for the stills; overlays dismissed.
+- [ ] The change moves, so a GIF is recorded with `ui-capture`, watched, validated, and
+      attached. Or the change does not move, and I said why a still is enough.
 - [ ] Every frame inspected, including the upper-left region and the dialog round trip.
 - [ ] What looked wrong changed the code, or came to the human with both options.
 - [ ] Before/after dark frames pinned in a commit, embedded above the folds in the PR description via `raw/<pin-sha>/...`, and deleted in the next commit. Repeated after every subsequent UI edit.
+- [ ] Motion clip pinned and embedded the same way, under 10MB, and re-recorded after any edit that changes what it shows.
 - [ ] Light pass stated in the description; any light frame attached only where it is the subject.
 - [ ] Uncaptured surfaces and the reason listed.
 - [ ] Detailed measurements and visual verification notes recorded in a folded `<details>` block in the PR description, with no per-PR verification doc or temporary PNGs left in the final tree.
