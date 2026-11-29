@@ -113,8 +113,9 @@ export function changeThemeScheme(
   fallbackTimer = setTimeout(() => release(id), THEME_CROSSFADE_DURATION_MS);
 }
 
+/** Forces pending style and layout work to run now, so the next change is a transition start. */
 const flushStyle = (): void => {
-  void window.getComputedStyle(document.body).color;
+  window.getComputedStyle(document.body).getPropertyValue("color");
 };
 
 /** True while an explicit crossfade owns the scheme change. */
@@ -138,7 +139,7 @@ export function installThemeSchemeGuard(
       return;
     }
     target.setAttribute(THEME_SNAP_ATTRIBUTE, "");
-    void window.getComputedStyle(document.body).color;
+    flushStyle();
     target.removeAttribute(THEME_SNAP_ATTRIBUTE);
   });
   observer.observe(target, {
