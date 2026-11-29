@@ -48,8 +48,10 @@ export const getRecordingDurationMs = (
   if (
     !Number.isSafeInteger(sampleCount) ||
     sampleCount <= 0 ||
-    !Number.isFinite(rate) ||
-    rate <= 0
+    !Number.isInteger(rate) ||
+    rate <= 0 ||
+    // The recording header reserves the high u32 bit for capture failure.
+    rate > 0x7fffffff
   )
     return null;
   const durationMs = Math.round((sampleCount / rate) * 1000);

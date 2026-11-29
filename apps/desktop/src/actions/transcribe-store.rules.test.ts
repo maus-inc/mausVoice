@@ -15,9 +15,19 @@ describe("captured recording duration", () => {
     (count) => expect(getRecordingDurationMs(count, 16000)).toBeNull(),
   );
 
-  it.each([0, -16000, NaN, Infinity, -Infinity, Number.MIN_VALUE])(
-    "rejects invalid or overflowing timing at rate %s",
-    (rate) => expect(getRecordingDurationMs(16000, rate)).toBeNull(),
+  it.each([
+    0,
+    -16000,
+    NaN,
+    Infinity,
+    -Infinity,
+    Number.MIN_VALUE,
+    0.5,
+    16000.5,
+    0x80000000,
+    0x100000000,
+  ])("rejects invalid or overflowing timing at rate %s", (rate) =>
+    expect(getRecordingDurationMs(16000, rate)).toBeNull(),
   );
 
   it("does not turn a sub-millisecond capture into a zero-duration sample", () => {
