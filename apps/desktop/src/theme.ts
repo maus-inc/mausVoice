@@ -34,6 +34,13 @@ import {
   easeOutQuint,
 } from "./styles/motion";
 import { THEME_MODE_STORAGE_KEY } from "./utils/local-storage.utils";
+import {
+  THEME_CROSSFADE_ATTRIBUTE,
+  THEME_CROSSFADE_DURATION_MS,
+  THEME_CROSSFADE_EASING,
+  THEME_CROSSFADE_PROPERTIES,
+  THEME_SNAP_ATTRIBUTE,
+} from "./utils/theme-transition.utils";
 
 const easeOut = cssEase(easeOutQuint);
 
@@ -145,7 +152,11 @@ export const THEME_PROVIDER_CONFIG = {
   defaultMode: "system",
   modeStorageKey: THEME_MODE_STORAGE_KEY,
   storageManager: guardedThemeStorageManager,
-  disableTransitionOnChange: true,
+  // MUI's guard suppressed every transition on every scheme change, which also
+  // blocked the explicit crossfade. Scheme changes are now scoped: explicit
+  // choices crossfade through THEME_CROSSFADE_ATTRIBUTE, and every other change
+  // snaps through installThemeSchemeGuard (see theme-transition.utils.ts).
+  disableTransitionOnChange: false,
 } as const;
 
 export const theme = createTheme({
@@ -332,9 +343,10 @@ export const theme = createTheme({
           WebkitFontSmoothing: "antialiased",
           MozOsxFontSmoothing: "grayscale",
           textRendering: "optimizeLegibility",
-          // Scheme flips must snap. A body background transition smears every
-          // surface when light/dark/system changes (better-ui: suppress
-          // transitions on theme switch).
+          // No transition here. Explicit Light/Dark/System choices crossfade
+          // through the scoped `html[data-theme-crossfade]` rule below. Every
+          // other scheme change snaps through `data-theme-snap`. See
+          // docs/decisions/theme-change-crossfades-only-on-pointer-choice.md.
         },
         // Browser-owned surfaces. Theme them from the palette so every drawing
         // plane shares the design instead of shipping platform defaults.
@@ -342,6 +354,29 @@ export const theme = createTheme({
           caretColor: themeParam.vars.palette.text?.primary,
           fontVariantNumeric: "tabular-nums",
         },
+        // Explicit Light/Dark/System choices only. The window is set by
+        // changeThemeScheme and lists palette paint, never `all`, so layout,
+        // transforms, and shadows snap.
+        [`html[${THEME_CROSSFADE_ATTRIBUTE}] *, html[${THEME_CROSSFADE_ATTRIBUTE}] *::before, html[${THEME_CROSSFADE_ATTRIBUTE}] *::after`]:
+          {
+            transitionProperty: THEME_CROSSFADE_PROPERTIES.join(", "),
+            transitionDuration: `${THEME_CROSSFADE_DURATION_MS}ms`,
+            transitionTimingFunction: THEME_CROSSFADE_EASING,
+            transitionDelay: "0ms",
+          },
+        // The View Transition path (changeThemeScheme) crossfades the root
+        // snapshot. Give it the same duration and easing as the CSS path. The
+        // app starts no other view transition, so this group rule is safe.
+        "::view-transition-group(root)": {
+          animationDuration: `${THEME_CROSSFADE_DURATION_MS}ms`,
+          animationTimingFunction: THEME_CROSSFADE_EASING,
+        },
+        // Every other scheme change lands without a transition. The guard
+        // forces a style flush while this applies, then removes it.
+        [`html[${THEME_SNAP_ATTRIBUTE}] *, html[${THEME_SNAP_ATTRIBUTE}] *::before, html[${THEME_SNAP_ATTRIBUTE}] *::after`]:
+          {
+            transition: "none !important",
+          },
         "::selection": {
           backgroundColor: `rgba(${accent.light.rgb}, 0.25)`,
           color: "inherit",

@@ -64,7 +64,7 @@ describe("theme mode configuration", () => {
       defaultMode: "system",
       modeStorageKey: THEME_MODE_STORAGE_KEY,
       storageManager: guardedThemeStorageManager,
-      disableTransitionOnChange: true,
+      disableTransitionOnChange: false,
     });
     expect(indexHtml).toContain(
       `localStorage.getItem("${THEME_MODE_STORAGE_KEY}")`,
