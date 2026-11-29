@@ -1,6 +1,6 @@
 import { Brush, RefreshCw, Zap } from "lucide-react";
 import { ProviderLogo } from "../../common/provider-logos/ProviderLogo";
-import { Alert, Chip, Stack } from "@mui/material";
+import { Alert, Box, Chip, Stack } from "@mui/material";
 import type { ApiKey, StylingMode } from "@maus-inc/types";
 import type { ChangeEvent } from "react";
 import { useEffect, useState } from "react";
@@ -14,6 +14,7 @@ import {
 } from "../../../actions/user.actions";
 import { logOnRejection } from "../../../utils/promise.utils";
 import { getEffectiveStylingMode } from "../../../utils/feature.utils";
+import { isPostProcessingOff } from "../../../utils/post-processing.utils";
 import {
   apiKeyNeedsAttention,
   apiKeyNeedsReentry,
@@ -32,7 +33,11 @@ import { openAssistantModeDialog } from "../../../actions/assistant-mode.actions
 import { setTipAction } from "../../onboarding/tip-actions";
 import { useSettingsFocus } from "../settings-highlight";
 import { useSettingsAvailability } from "../settings-availability";
-import { settingGlyphProps } from "../setting-row-chassis";
+import { LocalStylingNotice } from "../../styling/LocalStylingNotice";
+import {
+  settingGlyphProps,
+  settingsRowLeadingSlotFloor,
+} from "../setting-row-chassis";
 import {
   PersonalApiKeyDialog,
   type PersonalApiKeyProvider,
@@ -202,7 +207,6 @@ export default function AiModelsSettingsPage() {
     stylingMode,
     disableAutoStyleLoading,
     fastStyleShortDictationsEnabled,
-    postProcessingMode,
   ] = useAppStore(
     (state) =>
       [
@@ -232,9 +236,13 @@ export default function AiModelsSettingsPage() {
         getEffectiveStylingMode(state),
         state.local.disableAutoStyleLoading ?? false,
         getMyUserPreferences(state)?.fastStyleShortDictationsEnabled ?? true,
-        state.settings.aiPostProcessing.mode,
       ] as const,
   );
+
+  // Sourced from the engine's own predicate rather than from the switch's
+  // stored preference: the notice describes what will run, and the preference
+  // only says what the user would like to run.
+  const postProcessingOff = useAppStore(isPostProcessingOff);
 
   const handleStylingModeChange = (value: StylingMode) => {
     logOnRejection(setStylingMode(value), "settings page: setStylingMode");
@@ -319,7 +327,7 @@ export default function AiModelsSettingsPage() {
           }
           onClick={() => openDialog("aiPostProcessingDialogOpen")}
         />
-        {postProcessingMode !== "none" && (
+        {availability.fast_styling_for_short_dictations && (
           <SettingToggleRow
             settingKey="fast_styling_for_short_dictations"
             title={
@@ -332,6 +340,17 @@ export default function AiModelsSettingsPage() {
             checked={fastStyleShortDictationsEnabled}
             onChange={handleToggleFastStyleShortDictations}
           />
+        )}
+        {postProcessingOff && (
+          <Box sx={{ display: "flex", gap: 2, px: 2, py: 1.5 }}>
+            {/* The row's leading lane, held open so the notice starts on the
+                same column as the titles it explains. */}
+            <Box
+              aria-hidden
+              sx={{ width: settingsRowLeadingSlotFloor, flexShrink: 0 }}
+            />
+            <LocalStylingNotice />
+          </Box>
         )}
       </SettingGroup>
 

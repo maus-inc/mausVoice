@@ -114,6 +114,22 @@ describe("settings availability", () => {
     expect(availability().dictation_limit).toBe(true);
   });
 
+  it("hides the fast-styling switch exactly when AI post-processing is off", () => {
+    render();
+    // `INITIAL_APP_STATE` resolves to the off mode. The switch decides whether
+    // a short dictation skips the provider call, so with no provider call to
+    // skip there is nothing for it to configure.
+    expect(availability().fast_styling_for_short_dictations).toBe(false);
+
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.aiPostProcessing.mode = "api";
+      }),
+    );
+
+    expect(availability().fast_styling_for_short_dictations).toBe(true);
+  });
+
   it("retires the row once the loaded key list says it does not apply", () => {
     produceAppState((draft) => {
       draft.settings.apiKeysStatus = "success";

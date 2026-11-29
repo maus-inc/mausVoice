@@ -7,13 +7,13 @@ import { loadTones, setActiveTone } from "../../actions/tone.actions";
 import { useAsyncEffect } from "../../hooks/async.hooks";
 import type { TonesLoadStatus } from "../../state/tones.state";
 import { useAppStore } from "../../store";
-import { getGenerativePrefs } from "../../utils/user.utils";
+import { isPostProcessingOff } from "../../utils/post-processing.utils";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { ScrollListPage } from "../common/ScrollListPage";
 import { skeletonBarSx } from "../common/skeleton-bar.styles";
 import { ToneSelect } from "../tones/ToneSelect";
-import { PostProcessingDisabledTooltip } from "./PostProcessingDisabledTooltip";
 import { AppStylingRow } from "./AppStylingRow";
+import { LocalStylingNotice } from "./LocalStylingNotice";
 
 const APP_TARGET_SKELETON_WIDTHS = ["28%", "34%", "24%"] as const;
 
@@ -122,27 +122,27 @@ export function AppStylingLayout() {
     void setActiveTone(toneId);
   }, []);
 
-  const isPostProcessingDisabled = useAppStore(
-    (state) => getGenerativePrefs(state).mode === "none",
-  );
+  const postProcessingOff = useAppStore(isPostProcessingOff);
 
   return (
     <ScrollListPage
       title={<FormattedMessage defaultMessage="Writing Styles" />}
       subtitle={
-        <FormattedMessage defaultMessage="Choose how you want to sound based on what app you're using." />
+        postProcessingOff ? (
+          <LocalStylingNotice />
+        ) : (
+          <FormattedMessage defaultMessage="Choose how you want to sound based on what app you're using." />
+        )
       }
       action={
-        <PostProcessingDisabledTooltip disabled={isPostProcessingDisabled}>
-          <ToneSelect
-            value={activeToneId}
-            trueDefault={true}
-            onToneChange={handleActiveToneChange}
-            formControlSx={{ minWidth: 200 }}
-            label={intl.formatMessage({ defaultMessage: "Default style" })}
-            disabled={isPostProcessingDisabled}
-          />
-        </PostProcessingDisabledTooltip>
+        <ToneSelect
+          value={activeToneId}
+          trueDefault={true}
+          onToneChange={handleActiveToneChange}
+          formControlSx={{ minWidth: 200 }}
+          label={intl.formatMessage({ defaultMessage: "Default style" })}
+          postProcessingOff={postProcessingOff}
+        />
       }
       items={sortedAppTargetIds}
       loading={isInitialLoading}
