@@ -142,7 +142,7 @@ A scenario is the pill's stdin script plus the narration a recording needs.
 | --- | --- |
 | `send` | Messages written to the pill's stdin, in order, as JSON lines |
 | `levelsMs` | While this step runs, emit microphone levels at 15Hz, the way the host does, so the waveform moves |
-| `holdMs` | Hold the state with no messages, so it can be read |
+| `holdMs` | Hold the state with no messages, so it can be read. It also moves the clock: an effect with a fixed lifetime has to fit inside the holds after it. The flame runs five seconds, so a hold that pushes the burn-out between two steps leaves no frame of it |
 | `caption` | The subtitle drawn under the frame for this step |
 | `label` | Save `screenshots/<label>.png` for this step |
 | `sampleAt` | Where in the step that still is taken, `0` to `1`, default `0.6`. Lower it when the animation peaks early |

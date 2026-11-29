@@ -18,12 +18,13 @@
     {
       "caption": "Flame holds the streak message",
       "label": "02-hold",
-      "holdMs": 3200
+      "holdMs": 1600
     },
     {
       "caption": "Flame burns out to the idle pill",
       "label": "03-burnout",
-      "holdMs": 2600
+      "holdMs": 2600,
+      "sampleAt": 0.35
     }
   ]
 }
