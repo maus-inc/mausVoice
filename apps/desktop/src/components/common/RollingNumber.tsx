@@ -97,11 +97,13 @@ const rollTravel = (
     const offset = direction === "up" ? fromIndex + index : fromIndex - index;
     return glyphs[(offset + 10) % 10];
   });
-  return {
-    strip,
-    startY: "0%",
-    targetY: `-${(distance / (distance + 1)) * 100}%`,
-  };
+  const travel = (distance / (distance + 1)) * 100;
+  if (direction === "down") {
+    // Target first so the lower digit enters from above and the wheel turns
+    // downward with the value.
+    return { strip: strip.reverse(), startY: `-${travel}%`, targetY: "0%" };
+  }
+  return { strip, startY: "0%", targetY: `-${travel}%` };
 };
 
 const travelFor = (

@@ -94,7 +94,8 @@ describe("RollingNumber", () => {
 
     const rolling = wheels("rolling");
     const units = rolling[rolling.length - 1];
-    expect(units.textContent).toBe("09");
+    expect(units.getAttribute("data-direction")).toBe("down");
+    expect(units.textContent).toBe("90");
   });
 
   it("adds a leading digit and its separator without dropping the group", () => {
