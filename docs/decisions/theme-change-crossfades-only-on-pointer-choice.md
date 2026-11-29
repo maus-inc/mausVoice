@@ -43,7 +43,10 @@ platform rather than by capability. See the Hindsight report
      Pointer clicks report `detail >= 1`. Other engines were not checked.
    - Reduced motion always snaps.
    - Where `document.startViewTransition` exists and the platform is not Linux,
-     the change runs inside a view transition.
+     the change runs inside a view transition. The browser snapshots the root
+     and crossfades the snapshot for 150 ms. That snapshot includes shadows,
+     gradients, and canvas content as they appear on screen. It is one group
+     animation, not a per-element animation, and it moves no layout.
    - Everywhere else, `html[data-theme-crossfade]` opens for 150 ms. While it is
      open, only palette paint transitions: `background-color`, `border-color`,
      `color`, `fill`, `stroke`, `outline-color`, and `text-decoration-color`.
@@ -56,9 +59,11 @@ platform rather than by capability. See the Hindsight report
 
 ## Consequences
 
-- Canvas and media are not themed by CSS. The view transition path snapshots the
-  rendered root, so it crossfades what is on screen. The CSS path does not, and a
-  canvas repaints only when its component redraws. Canvas and media were not
+- Canvas and media are not themed by CSS. The view transition path crossfades
+  the rendered root snapshot, so canvas content crossfades with it. The CSS path
+  does not, and a canvas repaints only when its component redraws. That gap is
+  why the two paths do not match exactly, and the difference is intentional for
+  Linux. Canvas and media were not
   inspected one by one in this change; see the PR body for the inventory status. Native
   surfaces (Direct2D, Core Graphics, Cairo) do not follow the web scheme and are
   static here.

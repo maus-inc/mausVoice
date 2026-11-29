@@ -1013,7 +1013,7 @@ Frameless custom chrome: drag region + theme toggle + logo + window controls; in
 Bar 40px (DESIGN.md says ~46 — code is 40), level1 @ .88/.92 + blur(18px) saturate(1.2) + titleBarShadow, bottom hairline .06/.05, zIndex 20. Controls 16px glyphs in 28px buttons; theme toggle 28×28 radius 12 secondary, menu items 16px icons + check. Drag region full-bleed + double-click toggles maximize. Dragging it restores a maximized window under the pointer before the move starts.
 
 ## Motion
-Toggle transitions 150ms easeOut (bg/color/transform). Choosing Light, Dark or System with a pointer crossfades palette surfaces, borders and text over 150ms easeOut, and nothing else. Canvas content crossfades only where the View Transition API runs (macOS and Windows); on Linux it snaps. Keyboard choices, system changes and reduced motion snap. Maximize glyph morphs Square↔Copy via MorphNavIcon; no bounce.
+Toggle transitions 150ms easeOut (bg/color/transform). Choosing Light, Dark or System with a pointer crossfades the scheme over 150ms easeOut. Where the View Transition API runs (macOS and Windows) the whole root snapshot crossfades, including shadows and canvas. On Linux only palette paint (surfaces, borders, text) crossfades, and canvas content repaints when it redraws. Keyboard choices, system changes and reduced motion snap. Maximize glyph morphs Square↔Copy via MorphNavIcon; no bounce.
 
 ## States
 light/dark/system · roomy (>627px, including 800px minWidth) / compact controls (≤627px, wordmark kept) / ellipsis truncation / wordmark hidden (≤261–267px) · maximized/unmaximized icon · hover/press on controls · drag/double-click (Tauri only) · resize grips (Tauri only).
