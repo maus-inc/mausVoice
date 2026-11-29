@@ -120,6 +120,13 @@ const outDir = resolve(opt("--out", board.outDir ?? ".qa-artifacts/capture"));
 const targetFps = Number(opt("--fps", board.fps ?? 30));
 const captureFps = Number(opt("--capture-fps", board.captureFps ?? 60));
 const viewport = board.viewport ?? { width: 1280, height: 800 };
+// Motion is the default because a clip exists to show the motion the code ships.
+// A change that touches the reduced path needs `"reducedMotion": "reduce"` in the
+// storyboard (or --reduced-motion), or that branch cannot be recorded at all.
+const reducedMotion =
+  board.reducedMotion === "reduce" || argv.includes("--reduced-motion")
+    ? "reduce"
+    : "no-preference";
 const scale = board.deviceScaleFactor ?? 1;
 
 /* ------------------------------------------------------------------ *
@@ -144,9 +151,10 @@ const main = async () => {
   const context = await browser.newContext({
     viewport,
     deviceScaleFactor: scale,
-    // A stable clock and no prefers-reduced-motion surprises: the capture must
-    // show the animation the code actually ships, not an accessibility override.
-    reducedMotion: "no-preference",
+    // Motion on unless the storyboard asks for the reduced path: the capture must
+    // show the animation the code ships, not an accessibility override nobody
+    // asked for.
+    reducedMotion,
   });
   const page = await context.newPage();
   await page.addInitScript({ path: OVERLAY });
@@ -158,6 +166,22 @@ const main = async () => {
   });
 
   const url = board.url ?? "http://127.0.0.1:48921/";
+// The browser runs without a sandbox, so a storyboard is not allowed to point it
+// at an arbitrary host: this capture records the app on the loopback interface.
+// An external origin needs --allow-external-origin, and a reason in the PR.
+{
+  const target = new URL(url);
+  const loopback = ["127.0.0.1", "localhost", "::1", "[::1]"].includes(
+    target.hostname,
+  );
+  if (!loopback && !argv.includes("--allow-external-origin")) {
+    log(
+      `[capture] refusing to open ${target.origin}: this capture records the app on loopback.` +
+        " Pass --allow-external-origin only when the storyboard genuinely needs it.",
+    );
+    process.exit(2);
+  }
+}
   log(`[capture] ${board.name ?? "storyboard"} -> ${url}`);
   await page.goto(url, { waitUntil: "load", timeout: 60_000 });
   await page.waitForTimeout(board.settleMs ?? 600);

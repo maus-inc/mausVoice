@@ -127,7 +127,14 @@ const appIsUp = () => {
 /* --------------------------------- setup --------------------------------- */
 
 const setup = () => {
-  if (!existsSync(CHROMIUM)) {
+  // Presence is not readiness: a binary whose shared libraries went missing is
+  // still a file, and treating it as installed leaves `doctor` reporting a
+  // failure that `setup` refuses to repair.
+  if (!chromiumRuns()) {
+    if (existsSync(CHROMIUM)) {
+      log(`[harness] ${CHROMIUM} does not run; installing it again`);
+      rmSync(CHROMIUM, { force: true });
+    }
     log(
       "[harness] installing Chromium from npm into /tmp/chr (no browser CDN)",
     );

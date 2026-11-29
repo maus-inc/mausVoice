@@ -419,9 +419,17 @@ const installTools = () => {
 
 const installTool = (name) => {
   const path = join(XTOOLS, name);
-  if (existsSync(path)) return;
-  say(`fetching ${name}`);
-  fetchBranchFile(`system/tools/bin/${name}`, path);
+  const source = `system/tools/bin/${name}`;
+  // A direct download that was interrupted leaves a file that exists. Checking
+  // the digest is what tells a tool from its first half.
+  if (existsSync(path) && digestProblem(path, source)) {
+    say(`${name} did not match its digest, fetching it again`);
+    rmSync(path, { force: true });
+  }
+  if (!existsSync(path)) {
+    say(`fetching ${name}`);
+    fetchBranchFile(source, path);
+  }
   spawnSync("chmod", ["+x", path]);
 };
 
@@ -525,7 +533,9 @@ const ffmpegHasX11grab = () => {
   const result = spawnSync(ffmpeg, ["-hide_banner", "-devices"], {
     encoding: "utf8",
   });
-  return /x11grab/.test(result.stdout ?? "");
+  // ffmpeg prints the device list on whichever stream it feels like, and a build
+  // that logs it to stderr would otherwise read as "x11grab is missing".
+  return /x11grab/.test(`${result.stdout ?? ""}${result.stderr ?? ""}`);
 };
 
 const doctorChecks = () => [
@@ -770,8 +780,20 @@ const startDisplay = async (width, height) => {
   say(`display ${DISPLAY} up at ${width}x${height}`);
 };
 
-const stopDisplay = () => {
-  if (xvfb && xvfb.exitCode === null) xvfb.kill("SIGTERM");
+const stopDisplay = async () => {
+  if (xvfb && xvfb.exitCode === null) {
+    const server = xvfb;
+    const exited = new Promise((done) => server.once("exit", done));
+    server.kill("SIGTERM");
+    // The lock is released only once the server is gone: a display that still
+    // answers a probe after the signal would be reused by the next run and then
+    // disappear under it.
+    await Promise.race([
+      exited,
+      sleep(5_000).then(() => server.kill("SIGKILL")),
+    ]);
+    await Promise.race([exited, sleep(2_000)]);
+  }
   xvfb = null;
   releaseArtifactDir(displayLock, { log: say });
   displayLock = null;
@@ -1333,7 +1355,7 @@ const record = async () => {
     await sleep(200);
     await stopCapture(capture);
     if (pill.exitCode === null) pill.kill("SIGTERM");
-    stopDisplay();
+    await stopDisplay();
   }
 
   const frameCount = readdirSync(framesRaw).filter((file) =>
