@@ -26,7 +26,7 @@ The encode prints a warning with the exact numbers when the result is too big.
 
 The overlay cursor and the real pointer move together, but a `move` or `click`
 still needs a selector that resolves to the control. Check the selector against
-the element in `e2e/*.spec.ts`. If the control only appears after a previous
+the element in `scripts/verify/`. If the control only appears after a previous
 step, add a `wait` or an earlier step that opens it.
 
 ## The cursor and the hover state disagree
@@ -40,14 +40,14 @@ app's own transition first.
 ## Fonts look wrong or text is clipped
 
 The capture uses whatever fonts the container has. A missing system font falls
-back and can change the layout. Run `npm run dev:browser` once by hand and look
+back and can change the layout. Run `pnpm --filter desktop dev:preview` once by hand and look
 at the page in the same container before capturing. If a font is missing, the
 app has a real rendering defect in that environment, which is worth reporting.
 
 ## The sandbox has no browser
 
-`capture.mjs` resolves Chromium the same way `playwright.config.ts` does. In
-order: `PLAYWRIGHT_CHROMIUM_PATH`, the Playwright bundled browser, the
+`capture.mjs` resolves Chromium in this order: `PLAYWRIGHT_CHROMIUM_PATH`, the
+Playwright bundled browser, the
 `@sparticuz/chromium` package, then a few well-known paths. The fourth delivery
 (G25) now ships Chromium 156 in the vendored toolchain on `vendor/sandbox-toolchain`
 at `system/tools/bin/chromium`, so on the Linux x86-64 sandbox point
@@ -69,6 +69,19 @@ in `engineering/sandbox-coverage-gaps.md`, delivered), which `FETCH.md` step 6 p
 on `PATH`; `tesseract` (G19) and Chromium 156 (G25) are in the same tree.
 On macOS or any other platform, use that platform's install command above; the
 payload is a Debian x86-64 tree and does not apply.
+
+Two traps when lifting binaries out of that tree instead of extracting it whole:
+
+- **`ffprobe` is not optional.** `encode.mjs` exits 3 with a message when it is
+  absent, because a produced GIF it cannot read back is not a verified encode. Fetch
+  both binaries.
+- **`ffmpeg`, `ffprobe` and `gifsicle` are static; `tesseract` is not.** Copied on
+  its own it fails with `libtesseract.so.5: cannot open shared object file`, then
+  `libarchive.so.13`, and the chain continues. Extract the tree with its `lib/`
+  directory beside `bin/`, which is what `FETCH.md` means by "copy the whole
+  `system/tools/` tree, never individual files", or set `LD_LIBRARY_PATH` to that
+  `lib/`. `validate.mjs` skips only the OCR check when `tesseract` will not start,
+  and says so in the report.
 
 ## The clip is a still image
 

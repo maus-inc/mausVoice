@@ -1,0 +1,42 @@
+{
+  "name": "desktop-settings-tour-b",
+  "description": "Continues the settings tour from Overview through Appearance, Privacy and data, System, Account. Pair it with desktop-settings-tour-a.json.",
+  "url": "http://127.0.0.1:1420/dashboard/settings?previewPopup=hidden",
+  "viewport": { "width": 1152, "height": 720 },
+  "fps": 30,
+  "captureFps": 60,
+  "settleMs": 900,
+  "tailMs": 900,
+  "steps": [
+    { "action": "badge", "text": "settings-tour-b" },
+    { "action": "subtitle", "text": "Settings, continuing from Overview" },
+    { "action": "wait", "ms": 700 },
+    { "action": "dismiss" },
+    { "action": "screenshot", "label": "settings-overview" },
+
+    { "action": "subtitle", "text": "Appearance" },
+    { "action": "move", "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/appearance\"]", "ms": 400 },
+    { "action": "click", "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/appearance\"]", "ms": 0 },
+    { "action": "wait", "ms": 650 },
+    { "action": "screenshot", "label": "settings-appearance" },
+
+    { "action": "subtitle", "text": "Privacy and data" },
+    { "action": "move", "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/privacy-data\"]", "ms": 400 },
+    { "action": "click", "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/privacy-data\"]", "ms": 0 },
+    { "action": "wait", "ms": 650 },
+    { "action": "screenshot", "label": "settings-privacy-data" },
+
+    { "action": "subtitle", "text": "System" },
+    { "action": "move", "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/system\"]", "ms": 400 },
+    { "action": "click", "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/system\"]", "ms": 0 },
+    { "action": "wait", "ms": 900 },
+    { "action": "dismiss" },
+    { "action": "screenshot", "label": "settings-system" },
+
+    { "action": "subtitle", "text": "Account" },
+    { "action": "move", "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/account\"]", "ms": 400 },
+    { "action": "click", "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/account\"]", "ms": 0 },
+    { "action": "wait", "ms": 900 },
+    { "action": "screenshot", "label": "settings-account" }
+  ]
+}
