@@ -64,6 +64,88 @@ type DigitSlotProps = {
   separator: string;
 };
 
+type Travel = {
+  strip: string[];
+  startY: string;
+  targetY: string;
+};
+
+const enterTravel = (toDigit: string, direction: Direction): Travel => ({
+  strip: [toDigit],
+  startY: direction === "up" ? "100%" : "-100%",
+  targetY: "0%",
+});
+
+const leaveTravel = (fromDigit: string, direction: Direction): Travel => ({
+  strip: [fromDigit],
+  startY: "0%",
+  targetY: direction === "up" ? "-100%" : "100%",
+});
+
+const rollTravel = (
+  glyphs: string[],
+  fromIndex: number,
+  toIndex: number,
+  direction: Direction,
+): Travel => {
+  const steps =
+    direction === "up"
+      ? (toIndex - fromIndex + 10) % 10
+      : (fromIndex - toIndex + 10) % 10;
+  const distance = steps === 0 ? 1 : steps;
+  const strip = Array.from({ length: distance + 1 }, (_, index) => {
+    const offset = direction === "up" ? fromIndex + index : fromIndex - index;
+    return glyphs[(offset + 10) % 10];
+  });
+  return {
+    strip,
+    startY: "0%",
+    targetY: `-${(distance / (distance + 1)) * 100}%`,
+  };
+};
+
+const travelFor = (
+  glyphs: string[],
+  fromDigit: string | null,
+  toDigit: string | null,
+  direction: Direction,
+  entering: boolean,
+  leaving: boolean,
+): Travel | null => {
+  if (entering) return enterTravel(toDigit ?? "", direction);
+  if (leaving) return leaveTravel(fromDigit ?? "", direction);
+  const fromIndex = glyphs.indexOf(fromDigit ?? "");
+  const toIndex = glyphs.indexOf(toDigit ?? "");
+  if (fromIndex < 0 || toIndex < 0) return null;
+  return rollTravel(glyphs, fromIndex, toIndex, direction);
+};
+
+const slotState = (entering: boolean, leaving: boolean) => {
+  if (entering) return "entering";
+  if (leaving) return "leaving";
+  return "rolling";
+};
+
+const slotWidths = (
+  entering: boolean,
+  leaving: boolean,
+  contentWidth: number | null,
+) => {
+  if (entering) {
+    return {
+      style: { width: 0 },
+      animate: { width: contentWidth ?? "1ch" },
+    };
+  }
+  if (leaving) {
+    return {
+      style: { width: contentWidth ?? "1ch" },
+      animate: { width: 0 },
+    };
+  }
+  return { style: {}, animate: undefined };
+};
+
 const DigitSlot = ({
   glyphs,
   fromDigit,
@@ -98,51 +180,18 @@ const DigitSlot = ({
     return staticDigit;
   }
 
-  const fromIndex = fromDigit === null ? -1 : glyphs.indexOf(fromDigit);
-  const toIndex = toDigit === null ? -1 : glyphs.indexOf(toDigit);
-  if (rolling && (fromIndex < 0 || toIndex < 0)) {
-    return staticDigit;
-  }
+  const travel = travelFor(
+    glyphs,
+    fromDigit,
+    toDigit,
+    direction,
+    entering,
+    leaving,
+  );
+  if (!travel) return staticDigit;
 
-  let strip: string[];
-  let targetY: string;
-  let startY: string;
-
-  if (entering) {
-    strip = [toDigit ?? ""];
-    startY = direction === "up" ? "100%" : "-100%";
-    targetY = "0%";
-  } else if (leaving) {
-    strip = [fromDigit ?? ""];
-    startY = "0%";
-    targetY = direction === "up" ? "-100%" : "100%";
-  } else {
-    const steps =
-      direction === "up"
-        ? (toIndex - fromIndex + 10) % 10
-        : (fromIndex - toIndex + 10) % 10;
-    const travel = steps === 0 ? 1 : steps;
-    strip = Array.from({ length: travel + 1 }, (_, index) =>
-      direction === "up"
-        ? glyphs[(fromIndex + index) % 10]
-        : glyphs[(fromIndex - index + 10) % 10],
-    );
-    startY = "0%";
-    targetY = `-${(travel / (travel + 1)) * 100}%`;
-  }
-
-  const widthStyle = entering
-    ? { width: 0 }
-    : leaving
-      ? { width: contentWidth ?? "1ch" }
-      : {};
-  const widthAnimate = entering
-    ? { width: contentWidth ?? "1ch" }
-    : leaving
-      ? { width: 0 }
-      : undefined;
-
-  const state = entering ? "entering" : leaving ? "leaving" : "rolling";
+  const widths = slotWidths(entering, leaving, contentWidth);
+  const state = slotState(entering, leaving);
 
   return (
     <motion.span
@@ -152,9 +201,9 @@ const DigitSlot = ({
         display: "inline-flex",
         alignItems: "baseline",
         overflow: "hidden",
-        ...widthStyle,
+        ...widths.style,
       }}
-      animate={widthAnimate}
+      animate={widths.animate}
       transition={{ ...odometerRoll, delay }}
     >
       <span
@@ -178,11 +227,11 @@ const DigitSlot = ({
         >
           <motion.span
             style={{ display: "block" }}
-            initial={{ y: startY }}
-            animate={{ y: targetY }}
+            initial={{ y: travel.startY }}
+            animate={{ y: travel.targetY }}
             transition={{ ...odometerRoll, delay }}
           >
-            {strip.map((glyph, index) => (
+            {travel.strip.map((glyph, index) => (
               <span
                 key={`${glyph}-${index}`}
                 style={{ display: "block", height: "1em", lineHeight: 1 }}
