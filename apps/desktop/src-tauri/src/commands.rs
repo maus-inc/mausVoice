@@ -1012,9 +1012,10 @@ static PRIVATE_HTTP_CANCELLATIONS: once_cell::sync::Lazy<
 /// This string reaches the renderer and the user-visible toast, so it carries
 /// no port, pinned address, or header value. It still separates the cases an
 /// operator acts on differently: nothing listening yet, a connection that
-/// timed out, and a connection that died with the response half-read. The last
-/// one is what a sidecar that crashes mid-inference looks like from here, and
-/// it used to be indistinguishable from every other failure.
+/// timed out, a request that ended before a response header arrived, and a body
+/// that stopped part way. The middle two are what a sidecar that crashes
+/// mid-inference looks like from here, and both used to be indistinguishable
+/// from every other failure.
 fn private_http_transport_failure(error: &reqwest::Error) -> String {
     let category = if error.is_timeout() {
         "the connection timed out"
@@ -1023,9 +1024,11 @@ fn private_http_transport_failure(error: &reqwest::Error) -> String {
     } else if error.is_body() || error.is_decode() {
         "the response body was interrupted"
     } else if error.is_request() {
-        // reqwest reports a peer that closes before the response headers as a
-        // request-level failure; this is the shape a crashed sidecar leaves.
-        "the connection closed before the response completed"
+        // reqwest folds several failures into the request kind: a peer that
+        // closes before its response headers, and a response whose headers
+        // never parse both arrive here. Naming the observation rather than the
+        // cause keeps a malformed response from being reported as a closure.
+        "the request failed before a response header arrived"
     } else {
         "the exchange failed before a response completed"
     };
@@ -10518,7 +10521,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn private_http_transport_failure_names_a_connection_closed_mid_response() {
+    async fn private_http_transport_failure_names_a_request_that_ended_early() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -10532,12 +10535,12 @@ mod tests {
             .get(format!("http://{address}/health"))
             .send()
             .await
-            .expect_err("a connection closed before the response must fail");
+            .expect_err("a request that ends before its response must fail");
         server.await.unwrap();
 
         assert_eq!(
             private_http_transport_failure(&error),
-            "Private-network request failed: the connection closed before the response completed"
+            "Private-network request failed: the request failed before a response header arrived"
         );
     }
 

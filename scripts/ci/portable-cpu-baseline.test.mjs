@@ -20,6 +20,67 @@ const activeLines = (source) =>
     .map((line) => line.trim())
     .filter((line) => line.length > 0 && !line.startsWith("#"));
 
+/**
+ * The one form an option may ever be set to. CMake accepts TRUE, 1 and YES as
+ * true and the last set() wins, so a check that looks for ON alone lets a later
+ * assignment re-enable an option the baseline forbids.
+ */
+const offForm = (option) => `set(${option} OFF CACHE BOOL "" FORCE)`;
+
+/** Every active assignment of one option in a toolchain file. */
+export const optionAssignments = (lines, option) =>
+  lines.filter((line) => line.startsWith(`set(${option} `));
+
+/**
+ * Every active CMAKE_TOOLCHAIN_FILE assignment in a workflow, with the line it
+ * sits on. Comments are excluded because prose about the variable is not an
+ * assignment; a commented-out export sets nothing.
+ */
+export const toolchainAssignments = (source) =>
+  source
+    .split("\n")
+    .map((text, index) => ({ text: text.trim(), index }))
+    .filter(
+      ({ text }) =>
+        text.length > 0 &&
+        !text.startsWith("#") &&
+        /CMAKE_TOOLCHAIN_FILE["']?\s*[:=]/.test(text),
+    );
+
+/**
+ * The `key:` or `shared-key:` of every Swatinem/rust-cache step, in order.
+ *
+ * One key per step, because a workflow with a verification cache and a build
+ * cache has two, and a single match anywhere would accept a release build cache
+ * that no longer follows the toolchain.
+ */
+export const rustCacheKeys = (source) => {
+  const lines = source.split("\n");
+  const keys = [];
+
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!/^\s*uses:\s*Swatinem\/rust-cache@/.test(lines[index])) continue;
+
+    const indent = lines[index].length - lines[index].trimStart().length;
+    let key = null;
+
+    for (let cursor = index + 1; cursor < lines.length; cursor += 1) {
+      const line = lines[cursor];
+
+      if (line.trim() === "") continue;
+      // A step ends where the indentation drops below the `uses:` line: the
+      // next step's `- name:` or the next job's key.
+      if (line.length - line.trimStart().length < indent) break;
+
+      const match = /^\s*(?:shared-)?key:\s*(.+)$/.exec(line);
+
+      if (match) key = match[1].trim();
+    }
+    keys.push(key);
+  }
+  return keys;
+};
+
 // Which platform a step or job belongs to. A workflow that names the right
 // file in the wrong job still builds the wrong baseline, so the check below
 // reads the owning step and runner, not just the filename.
@@ -67,6 +128,10 @@ const WIDER_THAN_BASELINE = [
   "GGML_AMX_BF16",
 ];
 
+// The expression every cargo cache key must carry.
+const TOOLCHAIN_HASH =
+  /hashFiles\('packages\/rust_transcription\/cmake\/\*-ci-toolchain\.cmake'\)/;
+
 const WORKFLOWS = [
   ".github/workflows/build-desktop.yml",
   ".github/workflows/release.yml",
@@ -76,12 +141,25 @@ const WORKFLOWS = [
 describe("transcription sidecar CPU baseline", () => {
   for (const [platform, path] of Object.entries(TOOLCHAINS)) {
     it(`disables native tuning in the ${platform} toolchain`, () => {
+      const assignments = optionAssignments(
+        activeLines(read(path)),
+        "GGML_NATIVE",
+      );
+
       assert.ok(
-        activeLines(read(path)).includes(
-          'set(GGML_NATIVE OFF CACHE BOOL "" FORCE)',
-        ),
+        assignments.length > 0,
         `${platform} must set GGML_NATIVE OFF outside a comment`,
       );
+      // Every assignment, not a search for the OFF form: a later
+      // `set(GGML_NATIVE ON ...)` would re-enable native tuning and pick the
+      // runner's own CPU, while an OFF-only check stayed green.
+      for (const line of assignments) {
+        assert.equal(
+          line,
+          offForm("GGML_NATIVE"),
+          `GGML_NATIVE must only ever be set OFF, got: ${line}`,
+        );
+      }
     });
 
     it(`pins every instruction set wider than the baseline off in ${platform}`, () => {
@@ -91,9 +169,7 @@ describe("transcription sidecar CPU baseline", () => {
         // Every assignment, not just a search for ON: CMake accepts TRUE, 1 and
         // YES as true, and a later set() wins, so a second line could re-enable
         // the option while an ON-only check stayed green.
-        const assignments = lines.filter((line) =>
-          line.startsWith(`set(${option} `),
-        );
+        const assignments = optionAssignments(lines, option);
 
         assert.ok(
           assignments.length > 0,
@@ -102,7 +178,7 @@ describe("transcription sidecar CPU baseline", () => {
         for (const line of assignments) {
           assert.equal(
             line,
-            `set(${option} OFF CACHE BOOL "" FORCE)`,
+            offForm(option),
             `${option} must only ever be set OFF, got: ${line}`,
           );
         }
@@ -127,38 +203,44 @@ describe("transcription sidecar CPU baseline", () => {
     it(`selects the portable toolchains from ${workflow}`, () => {
       const source = read(workflow);
       const lines = source.split("\n");
-      // Comments are excluded because prose about the variable is not an
-      // assignment; a commented-out export sets nothing.
-      const assignments = lines
-        .map((text, index) => ({ text: text.trim(), index }))
-        .filter(
-          ({ text }) =>
-            text.length > 0 &&
-            !text.startsWith("#") &&
-            /CMAKE_TOOLCHAIN_FILE["']?\s*[:=]/.test(text),
-        );
+      const assignments = toolchainAssignments(source);
 
       assert.ok(
         assignments.length > 0,
         `${workflow} never sets CMAKE_TOOLCHAIN_FILE, so CMake keeps its default baseline`,
       );
-      for (const { text } of assignments) {
-        assert.ok(
-          toolchainNames.some((name) => text.includes(name)),
-          `${workflow} points CMAKE_TOOLCHAIN_FILE somewhere else: ${text}`,
-        );
-      }
       for (const [platform, path] of Object.entries(TOOLCHAINS)) {
         const name = path.split("/").at(-1);
-        const assignment = assignments.find(({ text }) => text.includes(name));
 
-        assert.ok(assignment, `${workflow} must pass ${name} to CMake`);
+        assert.ok(
+          assignments.some(({ text }) => text.includes(name)),
+          `${workflow} must pass ${name} to CMake`,
+        );
+      }
+      // Every assignment, not the first one that names a toolchain. A release
+      // workflow sets the variable once to verify the baseline and once to
+      // build, so checking the first would let the build step export another
+      // platform's file and still pass.
+      for (const { text, index } of assignments) {
+        const name = toolchainNames.find((candidate) =>
+          text.includes(candidate),
+        );
+
+        assert.ok(
+          name,
+          `${workflow} points CMAKE_TOOLCHAIN_FILE somewhere else: ${text}`,
+        );
+
+        const platform = Object.keys(TOOLCHAINS).find((candidate) =>
+          TOOLCHAINS[candidate].endsWith(name),
+        );
+
         // A Linux job that exported the macOS file would satisfy a name-only
         // search while shipping the wrong baseline.
         assert.match(
-          owningContext(lines, assignment.index),
+          owningContext(lines, index),
           PLATFORM_MATCHERS[platform],
-          `${workflow} sets ${name} in a step that does not belong to ${platform}`,
+          `${workflow} sets ${name} in a step that does not belong to ${platform}: ${text}`,
         );
       }
     });
@@ -167,16 +249,29 @@ describe("transcription sidecar CPU baseline", () => {
   for (const workflow of WORKFLOWS) {
     it(`retires the cargo cache when the baseline changes in ${workflow}`, () => {
       const source = read(workflow);
+      const keys = rustCacheKeys(source);
 
+      assert.ok(
+        keys.length > 0,
+        `${workflow} caches cargo without Swatinem/rust-cache`,
+      );
       // whisper-rs-sys declares no rerun-if-env-changed for the toolchain, so a
       // restored target directory keeps the instruction set of the run that
-      // filled it. The cache key has to carry the toolchain content, or the fix
-      // reaches CI on a fresh runner and never reaches a cached release build.
-      assert.match(
-        source,
-        /key:.*hashFiles\('packages\/rust_transcription\/cmake\/\*-ci-toolchain\.cmake'\)/,
-        `${workflow} must hash the toolchain files into its cargo cache key`,
-      );
+      // filled it. Every cache key has to carry the toolchain content, or the
+      // fix reaches CI on a fresh runner and never reaches a cached release
+      // build: release.yml fills a verification cache and a build cache, and
+      // one untracked key is enough to ship the old baseline.
+      for (const key of keys) {
+        assert.ok(
+          key,
+          `${workflow} has a rust-cache step with no key, so the toolchain cannot retire it`,
+        );
+        assert.match(
+          key,
+          TOOLCHAIN_HASH,
+          `${workflow} must hash the toolchain files into every cargo cache key, got: ${key}`,
+        );
+      }
     });
   }
 
@@ -230,6 +325,75 @@ describe("transcription sidecar CPU baseline", () => {
         `${workflow} must list the guard in every paths filter`,
       );
     }
+  });
+
+  // The checks above read the repository, so these fixtures prove each one
+  // still discriminates: a helper that accepted everything would leave every
+  // assertion above green.
+  it("rejects a later GGML_NATIVE assignment that enables native tuning", () => {
+    const assignments = optionAssignments(
+      activeLines(
+        'set(GGML_NATIVE OFF CACHE BOOL "" FORCE)\nset(GGML_NATIVE ON CACHE BOOL "" FORCE)\n',
+      ),
+      "GGML_NATIVE",
+    );
+
+    assert.equal(assignments.length, 2);
+    assert.ok(
+      assignments.some((line) => line !== offForm("GGML_NATIVE")),
+      "an OFF-only check would accept this toolchain",
+    );
+  });
+
+  it("validates every toolchain assignment against its own platform", () => {
+    const source = [
+      "jobs:",
+      "  verify:",
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      "      - name: Verify the baseline",
+      "        env:",
+      "          CMAKE_TOOLCHAIN_FILE: packages/rust_transcription/cmake/linux-ci-toolchain.cmake",
+      "  build:",
+      "    runs-on: macos-latest",
+      "    steps:",
+      "      - name: Build",
+      "        env:",
+      "          CMAKE_TOOLCHAIN_FILE: packages/rust_transcription/cmake/linux-ci-toolchain.cmake",
+    ].join("\n");
+    const lines = source.split("\n");
+    const misowned = toolchainAssignments(source).filter(
+      ({ text, index }) =>
+        text.includes("linux-ci-toolchain.cmake") &&
+        !PLATFORM_MATCHERS.linux.test(owningContext(lines, index)),
+    );
+
+    // The first assignment is the one a `find` would pick, and it is correct.
+    // Only the second one is wrong, which is the case that used to pass.
+    assert.equal(misowned.length, 1);
+  });
+
+  it("checks every rust-cache step rather than one matching key", () => {
+    const source = [
+      "    steps:",
+      "      - name: Cache verify",
+      "        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2",
+      "        with:",
+      "          key: verify-${{ hashFiles('packages/rust_transcription/cmake/*-ci-toolchain.cmake') }}",
+      "      - name: Cache build",
+      "        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2",
+      "        with:",
+      "          workspaces: |",
+      "            apps/desktop/src-tauri -> target",
+      "          key: build-only",
+    ].join("\n");
+    const keys = rustCacheKeys(source);
+
+    assert.equal(keys.length, 2);
+    assert.ok(
+      keys.some((key) => key && !TOOLCHAIN_HASH.test(key)),
+      "a single `some` over the file would accept the untracked build cache",
+    );
   });
 
   it("documents the AVX requirement next to the startup guard", () => {

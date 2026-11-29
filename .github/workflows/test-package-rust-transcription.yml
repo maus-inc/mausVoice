@@ -3,6 +3,8 @@ name: Test Package Rust Transcription
 on:
   push:
     paths:
+      - ".github/workflows/build-desktop.yml"
+      - ".github/workflows/release.yml"
       - "scripts/ci/portable-cpu-baseline.test.mjs"
       - "scripts/ci/run-with-diagnostics.sh"
       - "scripts/ci/sherpa-onnx-link-mode.test.mjs"
@@ -19,6 +21,8 @@ on:
   # the package and reasonably concluded it was covered elsewhere.
   pull_request:
     paths:
+      - ".github/workflows/build-desktop.yml"
+      - ".github/workflows/release.yml"
       - "scripts/ci/portable-cpu-baseline.test.mjs"
       - "scripts/ci/run-with-diagnostics.sh"
       - "scripts/ci/sherpa-onnx-link-mode.test.mjs"
