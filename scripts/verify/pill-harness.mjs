@@ -93,6 +93,45 @@ const artifactDir = (raw, name) =>
     fail,
   });
 
+/* A recording clears its output directory, so two recordings of one scenario
+ * would delete each other's frames half way through and both would fail with a
+ * confusing error. The lock names the run that owns the directory, and a lock
+ * left by a dead process is taken over. */
+const lockDir = join(ROOT, ".qa-artifacts", ".locks");
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const claimOutput = (outDir) => {
+  mkdirSync(lockDir, { recursive: true });
+  const lock = join(lockDir, `${basename(outDir)}.pid`);
+  if (existsSync(lock)) {
+    const holder = Number(readFileSync(lock, "utf8"));
+    if (holder && holder !== process.pid && alive(holder))
+      fail(
+        `${outDir} is being written by pid ${holder}. Wait for it, or pass --out for a second recording.`,
+      );
+  }
+  writeFileSync(lock, String(process.pid));
+  return lock;
+};
+
+const releaseOutput = (lock) => {
+  if (!lock) return;
+  try {
+    if (Number(readFileSync(lock, "utf8")) === process.pid)
+      rmSync(lock, { force: true });
+  } catch {
+    // Already gone, which is the state we wanted.
+  }
+};
+
 /* --------------------------------- env ---------------------------------- */
 
 /** The environment a GTK client and the X tools need on this host. */
@@ -589,6 +628,9 @@ const xvfbLog = join(VENDOR, "Xvfb.log");
  * then trips over, so every long-lived child is tracked and reaped on exit. */
 const children = new Set();
 
+// The output lock this run holds, released with the children.
+let heldLock = null;
+
 const track = (child) => {
   children.add(child);
   child.on("exit", () => children.delete(child));
@@ -596,6 +638,8 @@ const track = (child) => {
 };
 
 const reap = () => {
+  releaseOutput(heldLock);
+  heldLock = null;
   for (const child of children) {
     try {
       child.kill("SIGTERM");
@@ -708,6 +752,10 @@ const stopDisplay = () => {
 
 /* --------------------------------- pill --------------------------------- */
 
+// The pipe error a pill raised, keyed by process, so `send` can report it
+// without taking the whole pill handle apart.
+const stdinErrors = new WeakMap();
+
 const startPill = (extraEnv = {}) => {
   const pill = track(
     spawn(BINARY, [], {
@@ -721,7 +769,14 @@ const startPill = (extraEnv = {}) => {
       stdio: ["pipe", "pipe", "pipe"],
     }),
   );
-  const state = { stderr: "", stdout: "" };
+  const state = { stderr: "", stdout: "", stdinError: "" };
+  // A write into a pipe the pill has already closed fails asynchronously, and an
+  // unhandled stream error would end the run with a stack instead of the message
+  // that could not be delivered; `send` reports it on the next attempt.
+  pill.stdin.on("error", (error) => {
+    state.stdinError = error.message;
+  });
+  stdinErrors.set(pill, state);
   pill.stderr.on("data", (chunk) => {
     state.stderr += String(chunk);
   });
@@ -753,6 +808,9 @@ const send = (pill, message) => {
     );
   if (pill.stdin.destroyed)
     fail(`cannot send ${message.type}: the pill's stdin is closed`, 1);
+  const piped = stdinErrors.get(pill);
+  if (piped?.stdinError)
+    fail(`cannot send ${message.type}: ${piped.stdinError}`, 1);
   try {
     pill.stdin.write(`${JSON.stringify(message)}\n`);
   } catch (error) {
@@ -873,7 +931,9 @@ const runStep = async (context, step) => {
   const sampleAt = Number(step.sampleAt ?? 0.6);
   if (step.label)
     context.marks.push({
-      label: step.label,
+      // The label names a file inside `screenshots/`; `..` in it would write
+      // outside the artefacts directory.
+      label: safeName(step.label, `shot-${context.marks.length + 1}`),
       atMs: startMs + (endMs - startMs) * sampleAt,
     });
   say(`${(endMs / 1000).toFixed(1)}s  ${step.caption ?? ""}`);
@@ -1182,6 +1242,8 @@ const record = async () => {
   const framesRaw = join(outDir, "frames-raw");
   const framesDir = join(outDir, "frames");
   const shotsDir = join(outDir, "screenshots");
+  const lock = claimOutput(outDir);
+  heldLock = lock;
   rmSync(outDir, { recursive: true, force: true });
   for (const dir of [framesRaw, framesDir, shotsDir])
     mkdirSync(dir, { recursive: true });
@@ -1296,6 +1358,8 @@ const record = async () => {
   });
   writeTimeline(outDir, delivered);
   runStage("validate", [join(SKILL, "scripts", "validate.mjs"), outDir]);
+  releaseOutput(lock);
+  heldLock = null;
   reportArtifacts(outDir);
 };
 

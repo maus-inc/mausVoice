@@ -305,22 +305,21 @@ const main = async () => {
         // app is in Spanish and the loop silently dismisses nothing.
         const selector = step.selector ?? '[data-tip-card="true"]';
         const attempts = step.attempts ?? 4;
-        for (let attempt = 0; attempt < attempts; attempt += 1) {
-          const clicked = await page.evaluate((sel) => {
+        const count = () =>
+          page.evaluate((sel) => document.querySelectorAll(sel).length, selector);
+        // A card can arrive after the page settles, so a poll that finds nothing
+        // is a miss, not an answer: keep trying for the whole attempt budget
+        // instead of giving up on the first empty look.
+        let remaining = await count();
+        for (let attempt = 0; attempt < attempts && remaining > 0; attempt += 1) {
+          await page.evaluate((sel) => {
             const card = document.querySelector(sel);
-            if (!card) return false;
-            const close = card.querySelector("button[aria-label], button");
-            if (!close) return false;
-            close.click();
-            return true;
+            const close = card?.querySelector("button[aria-label], button");
+            close?.click();
           }, selector);
-          if (!clicked) break;
           await page.waitForTimeout(step.ms ?? 300);
+          remaining = await count();
         }
-        const remaining = await page.evaluate(
-          (sel) => document.querySelectorAll(sel).length,
-          selector,
-        );
         if (remaining > 0 && step.strict) {
           throw new Error(`dismiss: ${remaining} element(s) still match ${selector}`);
         }

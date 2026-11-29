@@ -16,12 +16,13 @@
     { "action": "move", "selector": "nav.settings-layout-navigation >> a:has-text(\"Shortcuts\")", "ms": 600 },
     { "action": "click", "selector": "nav.settings-layout-navigation >> a:has-text(\"Shortcuts\")" },
     { "action": "wait", "ms": 700 },
+    { "action": "dismiss" },
     { "action": "screenshot", "label": "settings-shortcuts" },
 
-    { "action": "subtitle", "text": "Toggle the first switch" },
-    { "action": "move", "selector": "[role=\"switch\"]", "ms": 500 },
-    { "action": "click", "selector": "[role=\"switch\"]" },
+    { "action": "subtitle", "text": "Open the hotkey shortcuts" },
+    { "action": "move", "selector": "#setting-hotkey_shortcuts", "ms": 500 },
+    { "action": "click", "selector": "#setting-hotkey_shortcuts" },
     { "action": "wait", "ms": 900 },
-    { "action": "screenshot", "label": "switch-toggled" }
+    { "action": "screenshot", "label": "hotkey-shortcuts" }
   ]
 }

@@ -174,12 +174,13 @@ order, while the capture loop records frames underneath.
     { "action": "move", "selector": "nav.settings-layout-navigation >> a:has-text(\"Shortcuts\")", "ms": 600 },
     { "action": "click", "selector": "nav.settings-layout-navigation >> a:has-text(\"Shortcuts\")" },
     { "action": "wait", "ms": 700 },
+    { "action": "dismiss" },
     { "action": "screenshot", "label": "settings-shortcuts" },
-    { "action": "subtitle", "text": "Toggle the first switch" },
-    { "action": "move", "selector": "[role=\"switch\"]", "ms": 500 },
-    { "action": "click", "selector": "[role=\"switch\"]" },
+    { "action": "subtitle", "text": "Open the hotkey shortcuts" },
+    { "action": "move", "selector": "#setting-hotkey_shortcuts", "ms": 500 },
+    { "action": "click", "selector": "#setting-hotkey_shortcuts" },
     { "action": "wait", "ms": 900 },
-    { "action": "screenshot", "label": "switch-toggled" }
+    { "action": "screenshot", "label": "hotkey-shortcuts" }
   ]
 }
 ```
@@ -193,7 +194,11 @@ tip card or announcement and reports how many it found still open.
 
 Point `selector` at a real control using the repo's role and text locators. A
 capture where the cursor lands beside the button is a failed capture, not a
-rendering quirk.
+rendering quirk. Check the control exists on the page you navigated to: a
+`[role="switch"]` is on the rows that toggle a setting, not on the rows that open
+a dialog, and a selector that matches nothing fails the whole clip after the
+capture has already run. `dismiss` before a screenshot on any page a tip can
+land on; it reports `0 left` and costs nothing when there was no tip.
 
 Write one storyboard per flow, and keep each under about fifteen seconds. A
 reviewer watches a short clip. Split a long flow into two clips.
