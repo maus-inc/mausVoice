@@ -38,6 +38,9 @@ const speech = vi.hoisted(() => ({
     writes: [] as ArrayBuffer[],
     hangStop: false,
     stopError: null as string | null,
+    // Runs inside the stop call, before the callback answers, so a test can
+    // deliver the recognizer's final segment in the window the real SDK uses.
+    beforeStop: null as (() => void) | null,
     // The stop callback the session is waiting on while `hangStop` holds it.
     // Kept rather than dropped so a test can deliver it late, as the SDK does.
     parkedStop: null as (() => void) | null,
@@ -172,6 +175,8 @@ vi.mock("microsoft-cognitiveservices-speech-sdk", () => ({
       onStopped: () => void,
       onError?: (message: string) => void,
     ) {
+      speech.streaming.beforeStop?.();
+      speech.streaming.beforeStop = null;
       if (speech.streaming.hangStop) {
         speech.streaming.parkedStop = onStopped;
         return;
@@ -267,6 +272,7 @@ beforeEach(() => {
   speech.streaming.writes = [];
   speech.streaming.hangStop = false;
   speech.streaming.parkedStop = null;
+  speech.streaming.beforeStop = null;
   speech.streaming.stopError = null;
   recognized.handler = null;
   // The probe logs every failure it raises, which keeps the run readable and
@@ -504,6 +510,24 @@ describe("createAzureStreamingSession finalize", () => {
     });
   });
 
+  it("keeps the last recognized segment that lands before the stop answers", async () => {
+    const session = await startWithTranscript("earlier words");
+    // The recognizer emits the tail of the recording after the push stream
+    // closes and just before its stop callback. A transcript read before that
+    // event, or a stop that copied the value when it started waiting, would
+    // return "earlier words" and lose the tail.
+    speech.streaming.beforeStop = () => {
+      recognized.handler?.(null, {
+        result: { reason: "recognized", text: "and the last words" },
+      });
+    };
+
+    await expect(session.finalize()).resolves.toEqual({
+      transcript: "earlier words and the last words",
+      settlement: "confirmed",
+    });
+  });
+
   it("keeps the first stop's answer when a second stop arrives", async () => {
     const session = await startWithTranscript("settled once");
 
@@ -565,6 +589,7 @@ describe("createAzureStreamingSession finalize", () => {
       expect(parked).toBeTypeOf("function");
       speech.streaming.hangStop = false;
       speech.streaming.parkedStop = null;
+      speech.streaming.beforeStop = null;
       parked?.();
       await vi.advanceTimersByTimeAsync(0);
       expect(outcome.settlement).toBe("timeout");

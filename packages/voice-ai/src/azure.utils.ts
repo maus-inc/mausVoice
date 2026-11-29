@@ -915,7 +915,7 @@ export type CreateAzureStreamingSessionArgs = {
 const settleAzureStop = ({
   recognizer,
   canceledAfterStartup,
-  transcript,
+  readTranscript,
   closeRecognizer,
   resolveFinalize,
 }: {
@@ -926,7 +926,13 @@ const settleAzureStop = ({
     ) => void;
   };
   canceledAfterStartup: boolean;
-  transcript: string;
+  /**
+   * Read when the stop settles, not when it starts. The recognizer emits its
+   * last `recognized` event after the push stream closes, and that event is
+   * the tail of the recording, so a value captured before it would return the
+   * transcript one segment short.
+   */
+  readTranscript: () => string;
   closeRecognizer: () => void;
   resolveFinalize: (outcome: AzureFinalizationOutcome) => void;
 }): void => {
@@ -944,6 +950,7 @@ const settleAzureStop = ({
     if (settled) return;
     settled = true;
     clearTimeout(timeout);
+    const transcript = readTranscript();
     console.log(logLine, transcript.length);
     closeRecognizer();
     resolveFinalize({ transcript, settlement });
@@ -1225,7 +1232,7 @@ export const createAzureStreamingSession = async ({
               settleAzureStop({
                 recognizer: activeRecognizer,
                 canceledAfterStartup,
-                transcript: fullTranscript,
+                readTranscript: () => fullTranscript,
                 closeRecognizer,
                 resolveFinalize,
               });

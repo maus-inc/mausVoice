@@ -448,6 +448,36 @@ describe("Deepgram stop ordering (issue #398)", () => {
     ]);
   });
 
+  it("keeps a Results message that lands in the same tick as the closing Metadata", async () => {
+    const { session, socket } = await startLiveSession();
+    // Both messages arrive in one delivery burst. The last words are in the
+    // Results, and the Metadata that ends the wait arrives behind them. A
+    // transcript captured when the Metadata was parsed, rather than when the
+    // stop settles, would drop the words the user said last.
+    socket.onmessage?.({
+      data: JSON.stringify({
+        type: "Results",
+        is_final: true,
+        speech_final: true,
+        channel: { alternatives: [{ transcript: "the very last words" }] },
+      }),
+    } as MessageEvent);
+
+    const pending = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 16_000,
+    });
+    await vi.waitFor(() =>
+      expect(socket.frames.some((f) => f.includes("CloseStream"))).toBe(true),
+    );
+    sendMetadata(socket);
+
+    await expect(pending).resolves.toMatchObject({
+      rawTranscript: "the very last words",
+      warnings: [],
+    });
+  });
+
   it("keeps the first stop's answer when a second stop arrives", async () => {
     const { session, socket } = await startLiveSession();
     sendResults(socket, "settled once", { isFinal: true, speechFinal: true });
