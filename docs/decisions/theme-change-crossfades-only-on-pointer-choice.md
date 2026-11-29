@@ -1,0 +1,83 @@
+# Theme changes crossfade only on pointer choice, and every other change snaps
+
+Date: 2026-11-29
+Status: accepted
+
+## Context
+
+Issue #304 asks for a smooth, controlled transition when the user switches
+between Light, Dark, and System.
+
+The app turned off every transition on every scheme change. It did this with
+`disableTransitionOnChange: true` on the MUI color-scheme provider. MUI injects
+`*{transition:none!important}` for each change, and that guard also blocks an
+explicit crossfade. The guard ran for every change: explicit choices, OS-driven
+changes in System mode, and the first resolve.
+
+Three constraints shape the design:
+
+- `apps/desktop/DESIGN.md` says keyboard-invoked actions never animate.
+- `apps/desktop/DESIGN.md` says reduced motion is honored by the global
+  kill-switch in `theme.ts`.
+- `scripts/ui-lint.mjs` rejects `transition: all`.
+
+Platform support is uneven. MDN lists the View Transition API for Chromium 111+,
+Firefox 144+, and Safari 18+. On Linux, WebKitGTK 2.52.x reportedly crashes the
+web process when a page starts a view transition without GPU acceleration. The
+reports do not say whether the app can detect that state, so Linux is excluded by
+platform rather than by capability. See the Hindsight report
+(https://github.com/Tomotsugu-dev/Hindsight/pull/203) and the block/buzz report
+(https://github.com/block/buzz-app/issues/2931).
+
+## Decision
+
+1. `disableTransitionOnChange` is `false`. The blanket guard is removed.
+2. `installThemeSchemeGuard` in `apps/desktop/src/utils/theme-transition.utils.ts`
+   watches `data-mui-color-scheme`. Any change that did not come from
+   `changeThemeScheme` snaps. The snap applies a `data-theme-snap` rule, forces a
+   style flush, and removes the rule. The observer runs as a microtask, before any
+   rendering, so the snap is atomic with the attribute write.
+3. `changeThemeScheme(apply, { animate })` handles explicit choices:
+   - `animate` is false for keyboard activations. In Chromium 153, pressing
+     Enter on a MUI `MenuItem` reaches `onClick` as a click with `detail === 0`.
+     Pointer clicks report `detail >= 1`. Other engines were not checked.
+   - Reduced motion always snaps.
+   - Where `document.startViewTransition` exists and the platform is not Linux,
+     the change runs inside a view transition.
+   - Everywhere else, `html[data-theme-crossfade]` opens for 150 ms. While it is
+     open, only palette paint transitions: `background-color`, `border-color`,
+     `color`, `fill`, `stroke`, `outline-color`, and `text-decoration-color`.
+     Shadows, gradients, layout, and transforms snap.
+4. The duration is `duration.fast` (150 ms) with `easeOutCubic`. The issue asks
+   for 150 to 250 ms and `DESIGN.md` asks for 120 to 180 ms for settings
+   transitions. 150 ms is the one value that satisfies both.
+5. Each flush side of the change runs inside the same task as the change. The
+   window timer starts after the second flush.
+
+## Consequences
+
+- Canvas and media are not themed by CSS. The view transition path snapshots the
+  rendered root, so it crossfades what is on screen. The CSS path does not, and a
+  canvas repaints only when its component redraws. Canvas and media were not
+  inspected one by one in this change; see the PR body for the inventory status. Native
+  surfaces (Direct2D, Core Graphics, Cairo) do not follow the web scheme and are
+  static here.
+- Browser scrollbar pseudo-elements do not transition. They snap, and they stay
+  readable throughout.
+- The view transition group rule (`::view-transition-group(root)`) applies
+  globally. The app starts no other view transitions. Any future view transition
+  must set its own duration or use view transition types.
+- Linux always takes the CSS path. Revisit when the WebKitGTK fix is in the
+  minimum supported version.
+- Windows (WebView2) and macOS (WKWebView) take the view transition when the
+  engine supports it. Those platforms were not exercised in a real WebView here.
+
+## Failed approaches
+
+- Keeping MUI's guard and bypassing it for explicit choices. MUI injects
+  `*{transition:none!important}` on every scheme change, and the provider config
+  offers no way to scope it to explicit choices.
+- Closing the crossfade window on a timer that starts at the attribute write.
+  When the main thread was busy, the first style flush with the new scheme landed
+  after the window closed. The transition was cancelled and the color jumped.
+  The fix flushes styles on both sides of the change inside the same task.
