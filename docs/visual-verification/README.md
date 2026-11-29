@@ -216,8 +216,10 @@ recording has to prove and how it reaches the pull request.
 
 The harness is `scripts/verify/ui-harness.mjs` and it drives the simulated desktop:
 `dev:preview` on port 1420, which is the real app against a fake Tauri bridge, so a
-recording needs no desktop build and no browser download. One setup, one doctor
-check, one record command:
+recording needs no desktop build. It does need a browser: `setup` fetches a pinned
+Chromium build from the npm registry once, into `/tmp/chr`, so nothing is installed
+for you to manage and nothing enters `package.json`. One setup, one doctor check,
+one record command:
 
 ```bash
 node scripts/verify/ui-harness.mjs setup     # Chromium in /tmp/chr, playwright-core in /tmp
