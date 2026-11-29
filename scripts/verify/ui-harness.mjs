@@ -33,15 +33,18 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  rmSync,
   statSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  claimArtifactDir,
   createLogger,
   printDoctor,
   probeTool,
   readOption,
+  releaseArtifactDir,
   resolveArtifactDir,
   safeName,
 } from "./lib/harness.mjs";
@@ -278,7 +281,18 @@ const record = () => {
     fail,
   });
   const width = opt("--width", "1100");
+  // Two recordings of one flow would clear each other's frames, and capture.mjs
+  // would then encode a mix of both.
+  const lock = claimArtifactDir({
+    dir: outDir,
+    lockRoot: join(ROOT, ".qa-artifacts", ".locks"),
+    fail,
+  });
+  process.on("exit", () => releaseArtifactDir(lock, { log }));
   mkdirSync(outDir, { recursive: true });
+  // Labels come from the storyboard, so a relabelled step would otherwise leave
+  // the previous run's still behind under a name nothing produces any more.
+  rmSync(join(outDir, "screenshots"), { recursive: true, force: true });
 
   log(`[harness] recording ${basename(storyboard)} -> ${outDir}`);
   log("");
@@ -300,6 +314,7 @@ const record = () => {
     outDir,
   ]);
 
+  releaseArtifactDir(lock, { log });
   const gif = join(outDir, "out.gif");
   const inspect = join(outDir, "review", "inspect-sheet.png");
   const stepReport = join(outDir, "review", "validate-report.json");

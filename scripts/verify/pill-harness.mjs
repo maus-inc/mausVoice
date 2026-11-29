@@ -36,10 +36,13 @@ import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
+  claimArtifactDir,
+  claimLock,
   createLogger,
   printDoctor,
   probeTool,
   readOption,
+  releaseArtifactDir,
   resolveArtifactDir,
   safeName,
 } from "./lib/harness.mjs";
@@ -93,55 +96,14 @@ const artifactDir = (raw, name) =>
     fail,
   });
 
-/* A recording clears its output directory, so two recordings of one scenario
- * would delete each other's frames half way through and both would fail with a
- * confusing error. The lock names the run that owns the directory, and a lock
- * left by a dead process is taken over. */
+/* The lock itself lives in the shared harness library, because both harnesses
+ * clear an output directory and both need the same guarantee. */
 const lockDir = join(ROOT, ".qa-artifacts", ".locks");
 
-const alive = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
+const claimOutput = (outDir) =>
+  claimArtifactDir({ dir: outDir, lockRoot: lockDir, fail });
 
-const claimOutput = (outDir) => {
-  mkdirSync(lockDir, { recursive: true });
-  const lock = join(lockDir, `${basename(outDir)}.pid`);
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    // `wx` creates the file only if it does not exist, so two runs cannot both
-    // win the same directory between a check and a write.
-    try {
-      const fd = openSync(lock, "wx");
-      writeFileSync(fd, String(process.pid));
-      closeSync(fd);
-      return lock;
-    } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-    }
-    const holder = Number(readFileSync(lock, "utf8").trim() || "0");
-    if (holder && holder !== process.pid && alive(holder))
-      fail(
-        `${outDir} is being written by pid ${holder}. Wait for it, or pass --out for a second recording.`,
-      );
-    // The holder is gone: take the lock over.
-    rmSync(lock, { force: true });
-  }
-  fail(`could not claim ${outDir}: another run keeps taking the lock`);
-};
-
-const releaseOutput = (lock) => {
-  if (!lock) return;
-  try {
-    if (Number(readFileSync(lock, "utf8")) === process.pid)
-      rmSync(lock, { force: true });
-  } catch {
-    // Already gone, which is the state we wanted.
-  }
-};
+const releaseOutput = (lock) => releaseArtifactDir(lock, { log: say });
 
 /* --------------------------------- env ---------------------------------- */
 
@@ -658,8 +620,9 @@ const xvfbLog = join(VENDOR, "Xvfb.log");
  * then trips over, so every long-lived child is tracked and reaped on exit. */
 const children = new Set();
 
-// The output lock this run holds, released with the children.
+// The output and display locks this run holds, released with the children.
 let heldLock = null;
+let displayLock = null;
 
 const track = (child) => {
   children.add(child);
@@ -670,6 +633,8 @@ const track = (child) => {
 const reap = () => {
   releaseOutput(heldLock);
   heldLock = null;
+  releaseArtifactDir(displayLock, { log: say });
+  displayLock = null;
   for (const child of children) {
     try {
       child.kill("SIGTERM");
@@ -756,7 +721,19 @@ const awaitDisplay = async (stderr) => {
  * every panel, so sharing an existing display of a different size would clip the
  * panel or move the subject out of the crop.
  */
+const displayLockPath = () =>
+  join(lockDir, `display-${DISPLAY.replace(/[^\w]+/g, "")}.pid`);
+
 const startDisplay = async (width, height) => {
+  // The lock is claimed before anything is reused or restarted: a display that
+  // another run is recording on must not be killed to make room, and it must not
+  // be reused either, because the run that started it stops it when it finishes
+  // and would cut this capture off half way through.
+  displayLock = claimLock({
+    lock: displayLockPath(),
+    describe: `display ${DISPLAY}`,
+    fail,
+  });
   const size = displayUp() ? displayGeometry() : null;
   const matches = size && size.width === width && size.height === height;
   if (matches) {
@@ -768,8 +745,8 @@ const startDisplay = async (width, height) => {
       `display ${DISPLAY} is ${size.width}x${size.height}, restarting at ${width}x${height}`,
     );
     // Only the server this harness installed is restarted. Killing whatever
-    // answers on the display number would take a concurrent run, or a desktop
-    // session that happens to use it, down with it.
+    // answers on the display number would take a desktop session that happens to
+    // use it down with it.
     spawnSync("pkill", [
       "-f",
       `${join(SYSROOT, "usr", "bin", "Xvfb")} ${DISPLAY} `,
@@ -788,6 +765,8 @@ const startDisplay = async (width, height) => {
 const stopDisplay = () => {
   if (xvfb && xvfb.exitCode === null) xvfb.kill("SIGTERM");
   xvfb = null;
+  releaseArtifactDir(displayLock, { log: say });
+  displayLock = null;
 };
 
 /* --------------------------------- pill --------------------------------- */
@@ -1054,7 +1033,7 @@ const renderCaptions = ({
   framesDir,
   segments,
   bandHeight,
-  fps,
+  captureFps,
   focus,
 }) => {
   const width = Math.round(focus.width * focus.scale);
@@ -1076,7 +1055,7 @@ const renderCaptions = ({
       "error",
       "-y",
       "-framerate",
-      String(fps),
+      String(captureFps),
       "-start_number",
       "1",
       "-i",
@@ -1366,7 +1345,10 @@ const record = async () => {
     framesDir,
     segments: context.segments,
     bandHeight,
-    fps,
+    // The rate the frames actually arrived at: giving ffmpeg the requested rate
+    // makes a slow capture a fast clip and every caption after the first arrives
+    // late.
+    captureFps: measuredFps,
     focus,
   });
   const outWidth = Math.round(focus.width * focus.scale);

@@ -1,5 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { join, resolve, sep } from "node:path";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 
 /**
  * The parts every recording harness needs.
@@ -100,4 +109,67 @@ export const resolveArtifactDir = ({
     );
   }
   return dir;
+};
+
+/**
+ * Claim a lock file for this process.
+ *
+ * A recording clears its output directory before it writes, so two recordings of
+ * one flow would delete each other's frames half way through and both would fail
+ * with an error that blames the encoder. The lock names the run that owns the
+ * directory; a lock left by a process that is gone is taken over.
+ *
+ * `open(…, "wx")` is the claim: it creates the file only if it does not exist, so
+ * two runs cannot both win between a check and a write.
+ */
+export const claimLock = ({ lock, describe, fail }) => {
+  mkdirSync(dirname(lock), { recursive: true });
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const fd = openSync(lock, "wx");
+      writeFileSync(fd, String(process.pid));
+      closeSync(fd);
+      return lock;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+    const holder = Number(readFileSync(lock, "utf8").trim() || "0");
+    if (holder && holder !== process.pid && alive(holder)) {
+      fail(
+        `${describe} is held by pid ${holder}. Wait for it, or pass --out / PILL_DISPLAY to record elsewhere.`,
+      );
+    }
+    rmSync(lock, { force: true });
+  }
+  fail(`could not claim ${describe}: another run keeps taking the lock`);
+  return lock;
+};
+
+export const claimArtifactDir = ({ dir, lockRoot, fail }) =>
+  claimLock({
+    lock: resolve(lockRoot, `${dir.split(/[\\/]/).pop()}.pid`),
+    describe: dir,
+    fail,
+  });
+
+export const releaseArtifactDir = (lock, { log = () => {} } = {}) => {
+  if (!lock) return;
+  try {
+    if (
+      existsSync(lock) &&
+      Number(readFileSync(lock, "utf8").trim()) === process.pid
+    ) {
+      rmSync(lock, { force: true });
+    }
+  } catch (error) {
+    log(`could not release ${lock}: ${error.message}`);
+  }
 };
