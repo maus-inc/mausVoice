@@ -4,19 +4,21 @@
  * Why recreated: the real component loads audio bytes from the transcription
  * repo and plays via WebAudio (repos/actions chain unavailable in preview).
  * Layout, styles, and waveform-bar math are copied verbatim from
- * components/transcriptions/AudioPlayerPill.tsx + utils/audio-playback.utils:
+ * components/transcriptions/AudioPlayerPill.tsx + utils/audio-playback.utils,
+ * while reusing the real AudioPlaybackButton (MetalChrome circle + springPop)
+ * and AudioWaveformBars (GPU-composited translateX progress veil + reduced-motion):
  *  radius 999 · 1px divider border · level1 · px1 py0.25 gap1 · maxWidth 350 ·
  *  IconButton p0.5 · body2 secondary tnum duration minWidth 42 ·
  *  bars: width clamp 2–4, gap 2, count 24–120 (default 58),
  *  height 35+value*55%, radius spacing 0.25, primary.main fill,
- *  progress veil level1 @ .5, left-transition 140ms linear.
+ *  progress veil level1 @ .5, transform translateX(progress%) 150ms linear.
  * Playback is a simulated clock; the deterministic outline comes from a
  * seeded PRNG keyed by transcriptionId (the real buildWaveformOutline is
  * content-derived — flagged in the spec file).
  */
-import PauseRoundedIcon from "@mui/icons-material/PauseRounded";
-import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
-import { Box, IconButton, Typography } from "@mui/material";
+import { AudioPlaybackButton } from "@desktop/components/transcriptions/AudioPlaybackButton";
+import { AudioWaveformBars } from "@desktop/components/transcriptions/AudioWaveformBars";
+import { Box, Typography } from "@mui/material";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSpecValue } from "../lib/spec-store";
 
@@ -36,10 +38,7 @@ const formatDuration = (durationMs?: number | null): string => {
   return `${minutes}:${seconds.toString().padStart(2, "0")}`;
 };
 
-const seededOutline = (
-  seed: string,
-  count: number,
-): { id: string; value: number }[] => {
+const seededOutline = (seed: string, count: number): number[] => {
   let h = 2166136261;
   for (const character of seed) {
     h ^= character.codePointAt(0) ?? 0;
@@ -51,10 +50,7 @@ const seededOutline = (
     h ^= h >>> 16;
     return (h >>> 0) / 4294967296;
   };
-  return Array.from({ length: count }, (_, position) => ({
-    id: `${seed}-sample-${position}`,
-    value: MIN_BAR + rand() * (1 - MIN_BAR),
-  }));
+  return Array.from({ length: count }, () => MIN_BAR + rand() * (1 - MIN_BAR));
 };
 
 export const AudioPlayerPillPreview = ({
@@ -144,19 +140,11 @@ export const AudioPlayerPillPreview = ({
         alignSelf: "flex-start",
       }}
     >
-      <IconButton
-        aria-label={isPlaying ? "Pause audio" : "Play audio"}
-        size="small"
-        onClick={() => !disabled && setIsPlaying((p) => !p)}
+      <AudioPlaybackButton
+        isPlaying={isPlaying}
         disabled={disabled}
-        sx={{ p: 0.5 }}
-      >
-        {isPlaying ? (
-          <PauseRoundedIcon fontSize="small" />
-        ) : (
-          <PlayArrowRoundedIcon fontSize="small" />
-        )}
-      </IconButton>
+        onClick={() => !disabled && setIsPlaying((p) => !p)}
+      />
       <Typography
         variant="body2"
         sx={{
@@ -169,6 +157,13 @@ export const AudioPlayerPillPreview = ({
       </Typography>
       <Box
         ref={containerRef}
+        role="slider"
+        tabIndex={disabled ? -1 : 0}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(progressPercent)}
+        aria-disabled={disabled || undefined}
+        aria-label="Playback position"
         sx={{
           display: "flex",
           alignItems: "center",
@@ -178,36 +173,19 @@ export const AudioPlayerPillPreview = ({
           mx: 0.5,
           position: "relative",
           overflow: "hidden",
+          borderRadius: 0.5,
+          "&:focus-visible": {
+            outline: "2px solid",
+            outlineColor: "primary.main",
+            outlineOffset: 2,
+          },
         }}
       >
-        <Box sx={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
-          <Box
-            sx={(theme) => ({
-              position: "absolute",
-              top: 0,
-              bottom: 0,
-              left: `${progressPercent}%`,
-              right: 0,
-              backgroundColor:
-                theme.vars?.palette.level1 ?? theme.palette.background.paper,
-              opacity: 0.5,
-              transition: "left 140ms linear",
-            })}
-          />
-        </Box>
-        {bars.map(({ id, value }) => (
-          <Box
-            key={id}
-            sx={(theme) => ({
-              flex: "0 0 auto",
-              width: `${barWidth}px`,
-              borderRadius: theme.spacing(0.25),
-              backgroundColor: theme.vars?.palette.primary.main,
-              height: `${Math.round(35 + value * 55)}%`,
-              transition: "opacity 140ms ease",
-            })}
-          />
-        ))}
+        <AudioWaveformBars
+          values={bars}
+          barWidth={barWidth}
+          progressPercent={progressPercent}
+        />
       </Box>
       {actions}
     </Box>

@@ -127,4 +127,31 @@ describe("StyleHotkeysDialog post-processing gate", () => {
     expect(findEditableHotkey()).toBeDefined();
     expect(findButton("Save")?.disabled).toBe(false);
   });
+
+  it("renders a skeleton while style hotkeys are loading and an error alert when loading fails", async () => {
+    setPostProcessingEnabled(true);
+    produceAppState((draft) => {
+      draft.toneById = {};
+      draft.tones.status = "loading";
+    });
+    await renderDialog();
+
+    expect(
+      document.body.querySelector(
+        '[data-testid="style-hotkeys-dialog-skeleton"]',
+      ),
+    ).not.toBeNull();
+    expect(findButton("Save")?.disabled).toBe(true);
+
+    act(() => {
+      produceAppState((draft) => {
+        draft.tones.status = "error";
+      });
+    });
+
+    expect(
+      document.body.querySelector('[data-testid="style-hotkeys-dialog-error"]'),
+    ).not.toBeNull();
+    expect(findButton("Save")?.disabled).toBe(true);
+  });
 });

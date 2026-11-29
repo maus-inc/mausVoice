@@ -17,6 +17,7 @@ import { useId, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
 import { logMicrophoneReadiness } from "../../actions/native.actions";
+import { BusyButtonLabel } from "../common/BusyButtonLabel";
 import { useAsyncData } from "../../hooks/async.hooks";
 import { produceAppState, useAppStore } from "../../store";
 import { getEffectiveStylingMode } from "../../utils/feature.utils";
@@ -272,16 +273,25 @@ export const DiagnosticsDialog = () => {
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={handleClose}>
+        <Button onClick={handleClose} disabled={exporting}>
           <FormattedMessage defaultMessage="Close" />
         </Button>
         <Button
           variant="contained"
-          startIcon={<Download size={20} strokeWidth={1.9} />}
+          startIcon={
+            exporting ? undefined : <Download size={20} strokeWidth={1.9} />
+          }
           onClick={handleDownload}
           disabled={exporting}
+          aria-busy={exporting}
         >
-          <FormattedMessage defaultMessage="Download" />
+          {exporting ? (
+            <BusyButtonLabel>
+              <FormattedMessage defaultMessage="Download" />
+            </BusyButtonLabel>
+          ) : (
+            <FormattedMessage defaultMessage="Download" />
+          )}
         </Button>
       </DialogActions>
     </Dialog>

@@ -16,7 +16,12 @@ export const ListLoadErrorState = ({
   title,
   onRetry,
 }: ListLoadErrorStateProps) => (
-  <Stack spacing={1.5} sx={{ alignItems: "center", px: 2 }}>
+  <Stack
+    role="status"
+    data-testid="list-load-error-state"
+    spacing={1.5}
+    sx={{ alignItems: "center", px: 2 }}
+  >
     <Typography variant="h6" component="h2" sx={{ textAlign: "center" }}>
       {title}
     </Typography>

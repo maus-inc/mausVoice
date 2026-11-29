@@ -102,7 +102,7 @@ const UpdateProgress = ({
     <FormattedMessage defaultMessage="Installing update..." />
   );
   return (
-    <Stack spacing={1}>
+    <Stack spacing={1} role="status" aria-live="polite">
       <LinearProgress
         variant={percent != null ? "determinate" : "indeterminate"}
         value={percent ?? undefined}
@@ -131,6 +131,7 @@ const UpdateProgress = ({
             variant="caption"
             sx={{
               color: "text.secondary",
+              fontVariantNumeric: "tabular-nums",
             }}
           >
             {progressLabel}
@@ -223,9 +224,10 @@ const UpdateDialogActions = ({
         variant="contained"
         onClick={onInstall}
         disabled={isUpdating}
+        aria-busy={isUpdating || undefined}
         endIcon={
           isUpdating ? (
-            <CircularProgress size={16} color="inherit" />
+            <CircularProgress size={16} color="inherit" aria-hidden="true" />
           ) : (
             <ArrowUpwardOutlined />
           )

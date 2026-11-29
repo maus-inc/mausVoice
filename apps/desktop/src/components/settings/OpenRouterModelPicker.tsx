@@ -1,7 +1,7 @@
 import { Check, ChevronDown, Search, Star, X } from "lucide-react";
 import {
   Box,
-  CircularProgress,
+  Button,
   Divider,
   IconButton,
   InputAdornment,
@@ -24,6 +24,7 @@ import {
 import { useAppStore } from "../../store";
 import { useNoHoverPointer } from "../../styles/motion";
 import { activeRowSx } from "../../styles/selection";
+import { skeletonBarSx } from "../common/skeleton-bar.styles";
 
 type OpenRouterModelPickerProps = {
   apiKeyId: string;
@@ -46,6 +47,36 @@ type ListItem =
   | { type: "model"; model: OpenRouterModel; isFavorite: boolean }
   | { type: "divider" };
 
+const MODEL_SKELETON_ROWS = [
+  { nameWidth: "46%", idWidth: "62%" },
+  { nameWidth: "54%", idWidth: "70%" },
+  { nameWidth: "38%", idWidth: "56%" },
+  { nameWidth: "50%", idWidth: "66%" },
+  { nameWidth: "42%", idWidth: "58%" },
+] as const;
+
+const OpenRouterModelListSkeleton = () => {
+  const intl = useIntl();
+  return (
+    <Stack
+      role="status"
+      aria-busy="true"
+      aria-label={intl.formatMessage({ defaultMessage: "Loading models..." })}
+      data-testid="openrouter-models-skeleton"
+      spacing={0.5}
+      sx={{ height: 320, px: 1.5, py: 1.5, overflow: "hidden" }}
+    >
+      <Box sx={{ ...skeletonBarSx, width: 88, height: 11, mb: 0.75 }} />
+      {MODEL_SKELETON_ROWS.map((row, index) => (
+        <Stack key={index} spacing={0.5} sx={{ py: 1 }}>
+          <Box sx={{ ...skeletonBarSx, width: row.nameWidth, height: 13 }} />
+          <Box sx={{ ...skeletonBarSx, width: row.idWidth, height: 11 }} />
+        </Stack>
+      ))}
+    </Stack>
+  );
+};
+
 const ModelRow = ({
   model,
   selected,
@@ -55,6 +86,7 @@ const ModelRow = ({
 }: ModelRowProps) => {
   const intl = useIntl();
   const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
   const noHover = useNoHoverPointer();
   const favoriteLabel = isFavorite
     ? intl.formatMessage({ defaultMessage: "Remove from favorites" })
@@ -62,9 +94,25 @@ const ModelRow = ({
 
   return (
     <Box
+      role="option"
+      tabIndex={0}
+      aria-selected={selected}
       onClick={onSelect}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onSelect();
+        }
+      }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setFocused(false);
+        }
+      }}
       data-active={selected}
       sx={{
         pl: 1.25,
@@ -75,6 +123,11 @@ const ModelRow = ({
         alignItems: "center",
         gap: 1,
         borderRadius: 1,
+        "&:focus-visible": {
+          outline: "2px solid",
+          outlineColor: "primary.main",
+          outlineOffset: -2,
+        },
         ...activeRowSx,
       }}
     >
@@ -102,7 +155,7 @@ const ModelRow = ({
           {model.id}
         </Typography>
       </Box>
-      {(hovered || isFavorite || noHover) && (
+      {(hovered || focused || isFavorite || noHover) && (
         <IconButton
           size="small"
           aria-label={favoriteLabel}
@@ -316,9 +369,18 @@ export const OpenRouterModelPicker = ({
   if (!expanded) {
     return (
       <Paper
+        component="button"
+        type="button"
+        disabled={disabled}
+        aria-expanded="false"
         variant="outlined"
         onClick={handleExpand}
         sx={{
+          width: "100%",
+          textAlign: "left",
+          font: "inherit",
+          color: "inherit",
+          bgcolor: "background.paper",
           px: 1.5,
           py: 1,
           cursor: disabled ? "default" : "pointer",
@@ -328,6 +390,11 @@ export const OpenRouterModelPicker = ({
           opacity: disabled ? 0.5 : 1,
           "&:hover": {
             borderColor: disabled ? "divider" : "action.active",
+          },
+          "&:focus-visible": {
+            outline: "2px solid",
+            outlineColor: "primary.main",
+            outlineOffset: 2,
           },
         }}
       >
@@ -371,38 +438,33 @@ export const OpenRouterModelPicker = ({
       />
 
       {/* Loading state */}
-      {modelsStatus === "loading" && (
-        <Stack
-          spacing={1}
-          sx={{
-            alignItems: "center",
-            py: 4,
-          }}
-        >
-          <CircularProgress size={24} />
-          <Typography
-            variant="body2"
-            sx={{
-              color: "text.secondary",
-            }}
-          >
-            <FormattedMessage defaultMessage="Loading models..." />
-          </Typography>
-        </Stack>
+      {(modelsStatus === "idle" || modelsStatus === "loading") && (
+        <OpenRouterModelListSkeleton />
       )}
 
       {/* Error state */}
       {modelsStatus === "error" && (
         <Stack
+          role="alert"
+          data-testid="openrouter-models-error"
           spacing={1}
           sx={{
+            height: 320,
             alignItems: "center",
-            py: 4,
+            justifyContent: "center",
+            px: 2,
           }}
         >
           <Typography variant="body2" color="error">
             <FormattedMessage defaultMessage="Failed to load models" />
           </Typography>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => void loadOpenRouterModels()}
+          >
+            <FormattedMessage defaultMessage="Try again" />
+          </Button>
         </Stack>
       )}
 

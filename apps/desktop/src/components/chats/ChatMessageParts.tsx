@@ -5,7 +5,14 @@ import {
   HourglassEmptyRounded,
   LoopRounded,
 } from "@mui/icons-material";
-import { Box, Button, Collapse, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Collapse,
+  Stack,
+  Typography,
+  useMediaQuery,
+} from "@mui/material";
 import { useEffect, useId, useState } from "react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import type { ChatMessage, ChatPart, ChatToolStatus } from "@maus-inc/types";
@@ -13,6 +20,7 @@ import { retryAssistant } from "../../actions/chat.actions";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import type { AgentRunState } from "../../state/agent.state";
 import { useAppStore } from "../../store";
+import { reducedMotionQuery } from "../../styles/motion";
 import {
   partsForMessage,
   persistedRunOutcomeOf,
@@ -173,6 +181,7 @@ export const ReasoningPart = ({
   useEffect(() => {
     setOpen(part.open);
   }, [part.open]);
+  const prefersReducedMotion = useMediaQuery(reducedMotionQuery);
   const panelId = `reasoning-panel-${useId()}`;
   return (
     <Box>
@@ -204,7 +213,11 @@ export const ReasoningPart = ({
           <FormattedMessage defaultMessage="Thought process" />
         )}
       </Button>
-      <Collapse in={open} id={panelId}>
+      <Collapse
+        in={open}
+        id={panelId}
+        timeout={prefersReducedMotion ? 0 : "auto"}
+      >
         <Typography
           variant="caption"
           color="text.secondary"

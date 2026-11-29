@@ -51,6 +51,7 @@ export const ToneEditDialog = ({
   } = editor;
   const {
     isBusy,
+    isSaving,
     isConfirmOpen,
     setIsConfirmOpen,
     isDiscardOpen,
@@ -146,6 +147,7 @@ export const ToneEditDialog = ({
         <ToneEditActions
           isSystem={tone.isSystem}
           isBusy={isBusy}
+          isSaving={isSaving}
           canSave={!sourceChanged && isValid && hasChanges}
           onDelete={() => setIsConfirmOpen(true)}
           onClose={handleRequestClose}

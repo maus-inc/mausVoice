@@ -7,6 +7,10 @@ import { produceAppState } from "../../store";
 import { getActivityDateRange } from "../../utils/activity-grid.utils";
 import { getLogger } from "../../utils/log.utils";
 import { subscribeToDailyActivityChanges } from "../../utils/daily-activity.events";
+import {
+  getLocalDataClearGeneration,
+  isLocalDataClearRequested,
+} from "../../utils/local-data-write-gate";
 
 type HomeSideEffectsProps = {
   today: Date;
@@ -33,6 +37,7 @@ export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
 
   const loadDailyActivity = useCallback(async () => {
     const requestId = ++activityRequestRef.current;
+    const clearGeneration = getLocalDataClearGeneration();
     produceAppState((draft) => {
       if (draft.home.dailyActivityStatus !== "success") {
         draft.home.dailyActivityStatus = "loading";
@@ -43,13 +48,25 @@ export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
         startDate,
         endDate,
       );
-      if (activityRequestRef.current !== requestId) return;
+      if (
+        activityRequestRef.current !== requestId ||
+        clearGeneration !== getLocalDataClearGeneration() ||
+        isLocalDataClearRequested()
+      ) {
+        return;
+      }
       produceAppState((draft) => {
         draft.home.dailyActivity = activity;
         draft.home.dailyActivityStatus = "success";
       });
     } catch (error) {
-      if (activityRequestRef.current !== requestId) return;
+      if (
+        activityRequestRef.current !== requestId ||
+        clearGeneration !== getLocalDataClearGeneration() ||
+        isLocalDataClearRequested()
+      ) {
+        return;
+      }
       getLogger().warning(`Failed to load daily activity: ${error}`);
       produceAppState((draft) => {
         draft.home.dailyActivityStatus = "error";

@@ -967,11 +967,13 @@ export const AITranscriptionConfiguration = ({
               <Stack
                 direction="row"
                 spacing={1}
+                role="status"
+                aria-live="polite"
                 sx={{
                   alignItems: "center",
                 }}
               >
-                <CircularProgress size={14} />
+                <CircularProgress size={14} aria-hidden="true" />
                 <Typography
                   variant="caption"
                   sx={{

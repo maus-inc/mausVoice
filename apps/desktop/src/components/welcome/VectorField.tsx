@@ -1,13 +1,15 @@
-import { useTheme } from "@mui/material";
+import { useMediaQuery, useTheme } from "@mui/material";
 import chroma from "chroma-js";
 import { useEffect, useMemo, useRef } from "react";
 import { useWindowSize } from "../../hooks/helper.hooks";
+import { reducedMotionQuery } from "../../styles/motion";
 import { Perlin } from "../../utils/math.utils";
 
 export const VectorField = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { width, height } = useWindowSize();
   const theme = useTheme();
+  const prefersReducedMotion = useMediaQuery(reducedMotionQuery);
 
   // Initialize Perlin noise generator
   const perlin = useMemo(() => new Perlin(), []);
@@ -98,7 +100,9 @@ export const VectorField = () => {
         }
       }
 
-      animationFrameId = requestAnimationFrame(render);
+      if (!prefersReducedMotion) {
+        animationFrameId = requestAnimationFrame(render);
+      }
     };
 
     render();
@@ -106,11 +110,12 @@ export const VectorField = () => {
     return () => {
       cancelAnimationFrame(animationFrameId);
     };
-  }, [width, height, perlin, theme]);
+  }, [width, height, perlin, theme, prefersReducedMotion]);
 
   return (
     <canvas
       ref={canvasRef}
+      aria-hidden="true"
       style={{
         position: "absolute",
         top: 0,

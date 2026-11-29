@@ -15,6 +15,7 @@ import {
   Select,
   Stack,
   Typography,
+  useMediaQuery,
 } from "@mui/material";
 import { OpenRouterProviderRouting as ProviderRoutingType } from "@maus-inc/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -25,8 +26,15 @@ import {
   updateOpenRouterProviderRouting,
 } from "../../actions/openrouter.actions";
 import { useAppStore } from "../../store";
-import { cssTransition, duration } from "../../styles/motion";
+import {
+  cssTransition,
+  duration,
+  reducedMotionQuery,
+} from "../../styles/motion";
 import { skeletonBarSx } from "../common/skeleton-bar.styles";
+
+const useReducedCollapseTimeout = (): number | "auto" =>
+  useMediaQuery(reducedMotionQuery) ? 0 : "auto";
 
 type OpenRouterProviderRoutingProps = {
   apiKeyId: string;
@@ -165,6 +173,7 @@ export const OpenRouterProviderRouting = ({
 }: OpenRouterProviderRoutingProps) => {
   const [expanded, setExpanded] = useState(false);
   const [saving, setSaving] = useState(false);
+  const collapseTimeout = useReducedCollapseTimeout();
 
   // Get providers from state
   const providers = useAppStore((state) => state.settings.openRouterProviders);
@@ -364,7 +373,7 @@ export const OpenRouterProviderRouting = ({
       </Box>
 
       {/* Expanded content */}
-      <Collapse in={expanded}>
+      <Collapse in={expanded} timeout={collapseTimeout}>
         <Paper
           variant="outlined"
           sx={{

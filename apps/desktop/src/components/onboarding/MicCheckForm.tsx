@@ -299,12 +299,14 @@ export const MicCheckForm = () => {
           >
             <Button
               variant="text"
+              disabled={recordingState === "stopping"}
               onClick={() => void handleChangeMicrophone()}
             >
               <FormattedMessage defaultMessage="Try another mic" />
             </Button>
             <Button
               variant="contained"
+              disabled={recordingState === "stopping"}
               onClick={() => void handleConfirm()}
               endIcon={<ArrowForward />}
             >

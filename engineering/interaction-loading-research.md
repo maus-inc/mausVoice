@@ -182,6 +182,56 @@ API keys yet"` while `apiKeysStatus === "idle"`. Fix: render a 5-row
   through `duration.enter` / `duration.exit` / `cssEase` and suppress keyframe motion
   under `prefersReducedMotion`, and sync `native-pill.tsx` + `specs/native-pill.md`
   with `rust_pill_shared`.
+- **F31 — Chat conversation message loading/error/empty states and local-data-clear stale-read guards.**
+  `chats/ConversationLayout.tsx` flashed `"No messages yet"` and starter chips while
+  `loadChatMessages(conversationId)` was in flight or had failed, and `loadDailyActivity()`
+  (`HomeSideEffects.tsx`), `loadConversations()`, and `loadChatMessages()` (`chat.actions.ts`)
+  could commit stale reads across a local-data clear. Fix: track
+  `messageLoadStatusByConversationId` in `chat.state.ts` and `chat.actions.ts`, preserve
+  settled statuses across route revisits in `ChatsSideEffects.tsx`, render
+  `ConversationMessagesSkeleton` while `"loading"` and `ListLoadErrorState` on `"error"`,
+  and guard `loadDailyActivity`, `loadConversations`, and `loadChatMessages` with
+  `getLocalDataClearGeneration()` / `isLocalDataClearRequested()`.
+- **F32 — `OpenRouterModelPicker` keyboard operability, height-matched skeleton, and error retry.**
+  `settings/OpenRouterModelPicker.tsx` rendered its collapsed trigger as a non-button
+  `<Paper>` and `ModelRow` as a non-focusable `<Box>`, collapsed from 320px to a short
+  centered spinner while loading, and provided no retry action on `"error"`. Fix: convert
+  the collapsed trigger to `<Paper component="button" type="button" aria-expanded="false">`,
+  make `ModelRow` keyboard-operable (`role="option"`, `tabIndex={0}`, `aria-selected`,
+  `Enter`/`Space`, focus-revealed favorite button), replace the spinner with a 320px
+  `OpenRouterModelListSkeleton`, and add a retryable `role="alert"` error state.
+- **F33/F34 — `StyleHotkeysDialog` & `ChangelogDialog` content-shaped skeletons, `UpdateDialog` tabular progress, and `LoadingApp` accessible name.**
+  `settings/StyleHotkeysDialog.tsx` rendered an empty dialog with an enabled `"Save"`
+  button before tones/hotkeys loaded or when loading failed; `root/ChangelogDialog.tsx`
+  rendered a bare 18px `CircularProgress` and flashed loading over already-loaded release
+  notes on reopen; `root/UpdateDialog.tsx` rendered byte/percentage progress without
+  `tabular-nums` or `role="status"`; `root/LoadingApp.tsx` omitted an `aria-label` on
+  `DotMatrixLoader`. Fix: add `StyleHotkeysDialogSkeleton` and a retryable error alert
+  with disabled `"Save"`, add `ChangelogDialogSkeleton` while preserving cached entries
+  on reopen, add `fontVariantNumeric: "tabular-nums"` and `role="status"` to
+  `UpdateProgress`, and supply a localized `aria-label` in `LoadingApp.tsx`.
+- **F35 — Busy-button feedback (`BusyButtonLabel` & `aria-busy`) and in-flight guards across dialogs and Composer.**
+  `composer/ComposerPage.tsx` replaced `"Apply"` with a bare `CircularProgress` and
+  omitted `aria-pressed` on the voice instruction toggle, `role="alert"` on `editError`,
+  and `tabular-nums` on word counts; `tones/ToneEditActions.tsx`,
+  `settings/DiagnosticsDialog.tsx`, and `settings/ChangePasswordDialog.tsx` lacked
+  `BusyButtonLabel` / `aria-busy` (and `ChangePasswordDialog.tsx` lacked an in-flight
+  guard); `root/UpdateDialog.tsx`, `settings/UpdateSettingSection.tsx`,
+  `transcriptions/TranscriptionDetailsDialog.tsx`, and
+  `migration/voquill-migration-copy.tsx` swapped button icons with `CircularProgress`
+  without `aria-busy`. Fix: standardize on `BusyButtonLabel`, `aria-busy`, `aria-pressed`,
+  `role="alert"`, `tabular-nums`, and in-flight guards across all affected controls.
+- **F36/F37 — Reduced-motion guards (`VectorField`, `AudioWaveform`, `Collapse`) and Preview slice parity.**
+  `welcome/VectorField.tsx` ran an infinite `requestAnimationFrame` canvas loop even under
+  `prefers-reduced-motion: reduce`; `common/AudioWaveform.tsx` advanced wave phase
+  horizontally under reduced motion; `login/LoginForm.tsx`, `chats/ChatMessageParts.tsx`,
+  and `settings/OpenRouterProviderRouting.tsx` animated `<Collapse>` under reduced motion;
+  `onboarding/MicCheckForm.tsx` left action buttons enabled while `"stopping"`; and
+  `apps/preview/src/recreated/{audio-player-pill.tsx,slices.tsx}` lagged desktop on
+  `AudioPlaybackButton`, `AudioWaveformBars`, `role="slider"`, `aria-label="Edit style"`,
+  and `aria-busy`. Fix: gate `VectorField`, `AudioWaveform` phase advance, and `<Collapse>`
+  timeouts on `reducedMotionQuery`, disable `MicCheckForm` actions while `"stopping"`, and
+  sync the Preview slices and generated spec (`apps/preview/specs/audio-player-pill.md`).
 
 ## Verification approach
 

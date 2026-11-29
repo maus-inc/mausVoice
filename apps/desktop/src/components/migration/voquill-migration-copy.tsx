@@ -93,9 +93,10 @@ export const VoquillMigrationRetryButton = ({
     variant={variant}
     onClick={onRetry}
     disabled={disabled || retrying}
+    aria-busy={retrying}
     startIcon={
       retrying ? (
-        <CircularProgress size={14} color="inherit" />
+        <CircularProgress size={14} color="inherit" aria-hidden="true" />
       ) : (
         <RefreshCw size={14} strokeWidth={1.9} />
       )
