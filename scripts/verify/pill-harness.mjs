@@ -37,6 +37,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
   claimArtifactDir,
+  lockRootFor,
   claimLock,
   positional,
   createLogger,
@@ -98,11 +99,16 @@ const artifactDir = (raw, name) =>
   });
 
 /* The lock itself lives in the shared harness library, because both harnesses
- * clear an output directory and both need the same guarantee. */
-const lockDir = join(ROOT, ".qa-artifacts", ".locks");
-
+ * clear an output directory and both need the same guarantee. Where the lock file
+ * goes depends on the destination: a `/tmp` directory is shared with every other
+ * checkout, and a lock kept in this one would not stop the other from clearing the
+ * same frames. */
 const claimOutput = (outDir) =>
-  claimArtifactDir({ dir: outDir, lockRoot: lockDir, fail });
+  claimArtifactDir({
+    dir: outDir,
+    lockRoot: lockRootFor(outDir, ROOT),
+    fail,
+  });
 
 const releaseOutput = (lock) => releaseArtifactDir(lock, { log: say });
 
@@ -800,8 +806,13 @@ const awaitDisplay = async (stderr) => {
  * every panel, so sharing an existing display of a different size would clip the
  * panel or move the subject out of the crop.
  */
+// The display is a machine-wide resource: two checkouts both start `:99`, and a
+// lock kept in one of them would let the other restart the server mid-recording.
+// It goes in the same machine-wide place as a `/tmp` destination's lock.
+const DISPLAY_LOCKS = "/tmp/.qa-locks";
+
 const displayLockPath = () =>
-  join(lockDir, `display-${DISPLAY.replace(/[^\w]+/g, "")}.pid`);
+  join(DISPLAY_LOCKS, `display-${DISPLAY.replace(/[^\w]+/g, "")}.pid`);
 
 const startDisplay = async (width, height) => {
   // The lock is claimed before anything is reused or restarted: a display that
@@ -1020,8 +1031,22 @@ const startCapture = (framesDir, width, height, fps) =>
     ),
   );
 
+/**
+ * How the encoder ended, said the way a log can use it.
+ *
+ * A child killed by a signal has no exit code: `exitCode` is null and the signal
+ * lives in `signalCode`. Reporting "exit null" for the one case this check exists
+ * for would send the reader looking for the wrong thing.
+ */
+const captureEnd = (capture) =>
+  capture.exitCode !== null
+    ? `exit ${capture.exitCode}`
+    : capture.signalCode
+      ? `SIG${capture.signalCode}`
+      : "no status";
+
 const stopCapture = async (capture) => {
-  if (capture.exitCode !== null) return capture.exitCode;
+  if (capture.exitCode !== null) return captureEnd(capture);
   const exited = new Promise((done) => capture.once("exit", done));
   capture.kill("SIGINT");
   // A child that never answers SIGINT must not hang the run.
@@ -1029,7 +1054,7 @@ const stopCapture = async (capture) => {
     exited,
     sleep(5_000).then(() => capture.kill("SIGKILL")),
   ]);
-  return capture.exitCode;
+  return captureEnd(capture);
 };
 
 /* --------------------------------- steps -------------------------------- */
@@ -1399,7 +1424,7 @@ const record = async () => {
   const started = Date.now();
   const capture = startCapture(framesRaw, screen.width, screen.height, fps);
   let captureErr = "";
-  let captureStatus = null;
+  let captureEnded = "not started";
   capture.stderr.on("data", (chunk) => {
     captureErr += String(chunk);
   });
@@ -1418,7 +1443,7 @@ const record = async () => {
     if (pill.exitCode === null && pill.stdin.writable)
       pill.stdin.write(`${JSON.stringify({ type: "quit" })}\n`);
     await sleep(200);
-    captureStatus = await stopCapture(capture);
+    captureEnded = await stopCapture(capture);
     if (pill.exitCode === null) pill.kill("SIGTERM");
     await stopDisplay();
   }
@@ -1434,12 +1459,12 @@ const record = async () => {
   // ffmpeg can stop early on a full disk or a display that went away and still
   // leave 20 frames behind: enough to encode, and not enough to be the flow.
   // ffmpeg exits 255 when SIGINT ends it, which is how every recording ends; any
-  // other status means it stopped on its own, and it can do that with a partial
+  // other ending means it stopped on its own, and it can do that with a partial
   // frame sequence that still looks like a complete capture. A child that ignored
-  // SIGINT and had to be killed reports no status at all.
-  if (captureStatus !== 0 && captureStatus !== 255)
+  // SIGINT and had to be killed reports its signal instead of a code.
+  if (!["exit 0", "exit 255"].includes(captureEnded))
     fail(
-      `the capture ended with exit ${captureStatus} after ${frameCount} frames. ${captureErr.slice(-300)}`,
+      `the capture ended with ${captureEnded} after ${frameCount} frames. ${captureErr.slice(-300)}`,
       1,
     );
   // The rate is the spacing of the frames themselves. `context.started` is before
