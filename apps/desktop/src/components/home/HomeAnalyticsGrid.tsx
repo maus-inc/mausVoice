@@ -79,7 +79,6 @@ export const HomeAnalyticsGrid = ({
         sx={{
           gridArea: "total",
           minWidth: 0,
-          alignSelf: "stretch",
         }}
       >
         <HomeMetricCard

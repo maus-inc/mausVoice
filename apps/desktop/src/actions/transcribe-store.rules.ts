@@ -40,6 +40,22 @@ export const shouldRecordSuppressedUsage = (input: {
   input.incognitoEnabled &&
   !input.ephemeralSessionActive;
 
+/** Captured PCM timing is independent of snapshot persistence and inference time. */
+export const getRecordingDurationMs = (
+  sampleCount: number,
+  rate: number,
+): number | null => {
+  if (
+    !Number.isSafeInteger(sampleCount) ||
+    sampleCount <= 0 ||
+    !Number.isFinite(rate) ||
+    rate <= 0
+  )
+    return null;
+  const durationMs = Math.round((sampleCount / rate) * 1000);
+  return Number.isSafeInteger(durationMs) && durationMs > 0 ? durationMs : null;
+};
+
 /**
  * A failed recording keeps its WAV only when the user opted in, so no audio
  * file is left on disk with no row pointing at it.

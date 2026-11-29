@@ -132,6 +132,27 @@ describe("browser preview transport", () => {
     expect(getAppState().transcriptions.transcriptionIds).toHaveLength(3);
   });
 
+  it("preserves captured duration through preview seeding, update and reload without audio", async () => {
+    const rows = await invokePreviewCommand<Record<string, unknown>[]>(
+      "transcription_list",
+      { limit: 20, offset: 0 },
+    );
+    const row = rows.find((item) => item.id === "transcription-brief")!;
+    expect(row.recordingDurationMs).toBe(12_500);
+    await invokePreviewCommand("transcription_update", {
+      transcription: { ...row, audio: undefined, transcript: "edited preview" },
+    });
+    const reloaded = await invokePreviewCommand<Record<string, unknown>[]>(
+      "transcription_list",
+      { limit: 20, offset: 0 },
+    );
+    expect(reloaded.find((item) => item.id === row.id)).toMatchObject({
+      recordingDurationMs: 12_500,
+      transcript: "edited preview",
+    });
+    expect(reloaded.find((item) => item.id === row.id)?.audio).toBeUndefined();
+  });
+
   it("appends warnings without replacing the current preview transcription", async () => {
     const before = await invokePreviewCommand<Record<string, unknown>[]>(
       "transcription_list",

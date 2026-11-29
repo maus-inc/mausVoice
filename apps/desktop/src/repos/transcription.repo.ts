@@ -74,7 +74,7 @@ export type ListTranscriptionsParams = {
   offset?: number;
 };
 
-const toLocalTranscription = (
+export const toLocalTranscription = (
   transcription: Transcription,
 ): LocalTranscription => ({
   id: transcription.id,

@@ -87,6 +87,7 @@ import {
 } from "../utils/local-data-write-gate";
 import {
   buildProviderTimingKey,
+  getRecordingDurationMs,
   readStoragePreferences,
   shouldPersistAudioSnapshot,
   shouldRecordSuppressedUsage,
@@ -1375,11 +1376,7 @@ const persistStoredRow = async (
     transcriptionFailed,
     preserveAudioOnFailure,
   });
-  const capturedDurationMs = Math.round((sampleCount / rate) * 1000);
-  const recordingDurationMs =
-    Number.isSafeInteger(capturedDurationMs) && capturedDurationMs > 0
-      ? capturedDurationMs
-      : null;
+  const recordingDurationMs = getRecordingDurationMs(sampleCount, rate);
   const payloadSamples = Array.isArray(input.audio.samples)
     ? input.audio.samples.slice()
     : Array.from(input.audio.samples ?? []);

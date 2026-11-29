@@ -3,6 +3,7 @@ import { countWords } from "@maus-inc/utilities";
 import type { DailyWordActivity } from "../types/home.types";
 import { dateFromLocalDateKey, toLocalDateKey } from "../utils/date.utils";
 import { toLocalUser } from "../repos/user.repo";
+import { toLocalTranscription } from "../repos/transcription.repo";
 import { toLocalPreferences } from "../repos/preferences.repo";
 import { getAppState, setAppState } from "../store";
 import { LOCAL_USER_ID } from "../utils/user.utils";
@@ -391,50 +392,6 @@ const toLocalApiKey = (apiKey: PreviewData["apiKeys"][number]): WireRecord => ({
   azureRegion: apiKey.azureRegion ?? null,
   includeV1Path: apiKey.includeV1Path ?? null,
   transcriptionPath: apiKey.transcriptionPath ?? null,
-});
-
-const toLocalTranscription = (
-  transcription: PreviewData["transcriptions"][number],
-): WireRecord => ({
-  id: transcription.id,
-  transcript: transcription.transcript,
-  timestamp: new Date(transcription.createdAt).valueOf(),
-  audio: orNull(transcription.audio),
-  modelSize: orNull(transcription.modelSize),
-  inferenceDevice: orNull(transcription.inferenceDevice),
-  rawTranscript: orNull(transcription.rawTranscript),
-  sanitizedTranscript: orNull(transcription.sanitizedTranscript),
-  transcriptionPrompt: orNull(transcription.transcriptionPrompt),
-  postProcessPrompt: orNull(transcription.postProcessPrompt),
-  transcriptionApiKeyId: orNull(transcription.transcriptionApiKeyId),
-  postProcessApiKeyId: orNull(transcription.postProcessApiKeyId),
-  transcriptionMode: orNull(transcription.transcriptionMode),
-  postProcessMode: orNull(transcription.postProcessMode),
-  postProcessDevice: orNull(transcription.postProcessDevice),
-  postProcessModel: orNull(transcription.postProcessModel),
-  postProcessProvider: orNull(transcription.postProcessProvider),
-  postProcessFailed: orNull(transcription.postProcessFailed),
-  postProcessEditFailed: orNull(transcription.postProcessEditFailed),
-  postProcessEditFailureCount: orNull(
-    transcription.postProcessEditFailureCount,
-  ),
-  postProcessEditAutoRetryUsed: orNull(
-    transcription.postProcessEditAutoRetryUsed,
-  ),
-  postProcessEditRetryToneId: orNull(transcription.postProcessEditRetryToneId),
-  postProcessEditRetryLanguageCode: orNull(
-    transcription.postProcessEditRetryLanguageCode,
-  ),
-  postProcessEditRetryClaimCount: orNull(
-    transcription.postProcessEditRetryClaimCount,
-  ),
-  postProcessFallback: orNull(transcription.postProcessFallback),
-  postProcessError: orNull(transcription.postProcessError),
-  transcriptionDurationMs: orNull(transcription.transcriptionDurationMs),
-  postprocessDurationMs: orNull(transcription.postprocessDurationMs),
-  warnings: orNull(transcription.warnings),
-  remoteStatus: orNull(transcription.remoteStatus),
-  remoteDeviceId: orNull(transcription.remoteDeviceId),
 });
 
 const toLocalConversation = (
