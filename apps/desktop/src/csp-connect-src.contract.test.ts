@@ -271,10 +271,22 @@ ${advice}`,
       isAllowed("http", "ipc.localhost", connectSources),
       "connect-src must allow the Windows IPC origin http://ipc.localhost",
     ).toBe(true);
+    // Only the exact origin may match the IPC host: a wildcard or scheme-wide
+    // source that also covered ipc.localhost would widen the IPC surface
+    // beyond the app itself. isAllowed models host wildcards such as
+    // http://*.localhost; the two universal sources need naming directly.
     expect(
-      connectSources,
-      "connect-src must not use a wildcard to reach the IPC origins",
-    ).not.toContain("*");
+      connectSources.filter((source) =>
+        isAllowed("http", "ipc.localhost", [source]),
+      ),
+      "only http://ipc.localhost itself may match the Windows IPC host",
+    ).toEqual(["http://ipc.localhost"]);
+    expect(
+      connectSources.filter(
+        (source) => source === "*" || source === "http://*",
+      ),
+      "no universal source may cover the Windows IPC host",
+    ).toEqual([]);
   });
 
   it("allows iframe embed hosts via frame-src", () => {
