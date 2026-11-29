@@ -93,16 +93,23 @@ const rollTravel = (
       ? (toIndex - fromIndex + 10) % 10
       : (fromIndex - toIndex + 10) % 10;
   const distance = steps === 0 ? 1 : steps;
-  const strip = Array.from({ length: distance + 1 }, (_, index) => {
-    const offset = direction === "up" ? fromIndex + index : fromIndex - index;
-    return glyphs[(offset + 10) % 10];
-  });
   const travel = (distance / (distance + 1)) * 100;
   if (direction === "down") {
     // Target first so the lower digit enters from above and the wheel turns
     // downward with the value.
-    return { strip: strip.reverse(), startY: `-${travel}%`, targetY: "0%" };
+    return {
+      strip: Array.from(
+        { length: distance + 1 },
+        (_, index) => glyphs[(toIndex + index) % 10],
+      ),
+      startY: `-${travel}%`,
+      targetY: "0%",
+    };
   }
+  const strip = Array.from(
+    { length: distance + 1 },
+    (_, index) => glyphs[(fromIndex + index) % 10],
+  );
   return { strip, startY: "0%", targetY: `-${travel}%` };
 };
 
