@@ -1141,6 +1141,11 @@ export const createAzureStreamingSession = async ({
               closePushStream();
 
               let settled = false;
+              // Declared before `settle` reads it: a callback can fire between
+              // here and the arming below only if the push stream closes the
+              // recognizer synchronously, and in that case the guard is what
+              // stops a second settlement rather than a stale handle.
+              let timeout: ReturnType<typeof setTimeout> | undefined;
               const settle = (
                 settlement: StreamingFinalizeSettlement,
                 logLine: string,
@@ -1156,7 +1161,7 @@ export const createAzureStreamingSession = async ({
                 });
               };
 
-              const timeout = setTimeout(() => {
+              timeout = setTimeout(() => {
                 settle(
                   "timeout",
                   "[Azure Streaming] Timeout reached, finalizing with transcript length:",

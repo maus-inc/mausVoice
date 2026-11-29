@@ -371,7 +371,11 @@ const startElevenLabsStreaming = async (
 
         isFinalized = true;
 
-        if (!ws || ws.readyState !== WebSocket.OPEN) {
+        // Read the socket once. `cleanup` below nulls `ws`, so a second read
+        // after it is always null and the branch would look like it had no
+        // socket to close even when it did.
+        const socketOpen = ws?.readyState === WebSocket.OPEN;
+        if (!socketOpen) {
           cleanup();
           settleFinalize({ transcript: getText(), settlement: "not_open" });
           return;
