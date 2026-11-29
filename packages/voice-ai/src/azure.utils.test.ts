@@ -504,6 +504,22 @@ describe("createAzureStreamingSession finalize", () => {
     });
   });
 
+  it("keeps the first stop's answer when a second stop arrives", async () => {
+    const session = await startWithTranscript("settled once");
+
+    const first = await session.finalize();
+    // A second stop must report what the first one proved and must not close
+    // the recognizer again.
+    const second = await session.finalize();
+
+    expect(first).toEqual({
+      transcript: "settled once",
+      settlement: "confirmed",
+    });
+    expect(second).toEqual(first);
+    expect(speech.streaming.recognizerCloses).toBe(1);
+  });
+
   it("waits longer than the old 2 s for the final result", async () => {
     vi.useFakeTimers();
     try {

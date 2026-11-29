@@ -448,6 +448,42 @@ describe("Deepgram stop ordering (issue #398)", () => {
     ]);
   });
 
+  it("keeps the first stop's answer when a second stop arrives", async () => {
+    const { session, socket } = await startLiveSession();
+    sendResults(socket, "settled once", { isFinal: true, speechFinal: true });
+
+    const first = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 16_000,
+    });
+    // The stop has to be on the wire before the server can answer it.
+    await vi.waitFor(() =>
+      expect(socket.frames.some((f) => f.includes("CloseStream"))).toBe(true),
+    );
+    sendMetadata(socket);
+    const firstResult = await first;
+
+    // A second stop can arrive from a retried handler or a double click. It
+    // must report what the first one proved, not a fresh unconfirmed state,
+    // and it must not re-open or re-close the socket.
+    const second = await session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 16_000,
+    });
+
+    expect(firstResult).toMatchObject({
+      rawTranscript: "settled once",
+      warnings: [],
+    });
+    expect(second).toMatchObject({
+      rawTranscript: "settled once",
+      warnings: [],
+    });
+    expect(socket.frames.filter((f) => f.includes("CloseStream"))).toHaveLength(
+      1,
+    );
+  });
+
   it("reports a socket that is already gone as unsent audio", async () => {
     const { session, socket } = await startLiveSession();
     sendResults(socket, "partial session");
