@@ -532,7 +532,7 @@ Patch-only (constants + handlers in source). Changes apply to all call sites.
 
 - Status: **reused** — real theme + real components.
 - Source of truth: \`${D}/theme.ts\` (MuiTooltip), \`ConditionalTooltip.tsx\`, \`ToolParamsTooltip.tsx\`, \`onboarding/BouncyTooltip.tsx\`.
-- Used in: global (MuiTooltip); ToolParams in ToolPermissionPrompt; Conditional in PostProcessingDisabledTooltip; Bouncy in TutorialForm.
+- Used in: global (MuiTooltip); ToolParams in ToolPermissionPrompt; Conditional in SettingSummaryRow; Bouncy in TutorialForm.
 
 ## Purpose
 Hover hints; conditional passthrough; JSON param inspector; onboarding attention bubble.

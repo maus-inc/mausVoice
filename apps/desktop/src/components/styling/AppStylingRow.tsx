@@ -9,7 +9,7 @@ import {
 } from "../../actions/app-target.actions";
 import { useAppStore } from "../../store";
 import { isMacOS } from "../../utils/env.utils";
-import { getGenerativePrefs } from "../../utils/user.utils";
+import { isPostProcessingOff } from "../../utils/post-processing.utils";
 import { ListTile } from "../common/ListTile";
 import {
   MenuPopoverBuilder,
@@ -17,7 +17,6 @@ import {
 } from "../common/MenuPopover";
 import { StorageImage } from "../common/StorageImage";
 import { ToneSelect } from "../tones/ToneSelect";
-import { PostProcessingDisabledTooltip } from "./PostProcessingDisabledTooltip";
 
 export type AppStylingRowProps = {
   id: string;
@@ -26,9 +25,7 @@ export type AppStylingRowProps = {
 export const AppStylingRow = ({ id }: AppStylingRowProps) => {
   const intl = useIntl();
   const target = useAppStore((state) => getRec(state.appTargetById, id));
-  const isPostProcessingDisabled = useAppStore(
-    (state) => getGenerativePrefs(state).mode === "none",
-  );
+  const postProcessingOff = useAppStore(isPostProcessingOff);
 
   const handleToneChange = useCallback(
     (toneId: string | null) => {
@@ -154,15 +151,14 @@ export const AppStylingRow = ({ id }: AppStylingRowProps) => {
         alignItems: "center",
       }}
     >
-      <PostProcessingDisabledTooltip disabled={isPostProcessingDisabled}>
-        <ToneSelect
-          value={toneValue}
-          onToneChange={handleToneChange}
-          addToneTargetId={target?.id ?? null}
-          disabled={!target || isPostProcessingDisabled}
-          formControlSx={{ minWidth: 140 }}
-        />
-      </PostProcessingDisabledTooltip>
+      <ToneSelect
+        value={toneValue}
+        onToneChange={handleToneChange}
+        addToneTargetId={target?.id ?? null}
+        disabled={!target}
+        postProcessingOff={postProcessingOff}
+        formControlSx={{ minWidth: 140 }}
+      />
       {!isMacOS() && (
         <MenuPopoverBuilder items={pasteKeybindMenuItems}>
           {({ ref, open, isOpen }) => (

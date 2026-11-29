@@ -1,6 +1,5 @@
-import { Stack, Typography } from "@mui/material";
+import { Stack } from "@mui/material";
 import { useCallback } from "react";
-import { FormattedMessage } from "react-intl";
 import {
   setPreferredPostProcessingApiKeyId,
   setPreferredPostProcessingMode,
@@ -10,11 +9,8 @@ import { getEffectivePostProcessingMode } from "../../utils/user.utils";
 import { type PostProcessingMode } from "../../types/ai.types";
 import { AnimateSwitch } from "../common/AnimateIn";
 import { SegmentedControl } from "../common/SegmentedControl";
+import { LocalStylingNotice } from "../styling/LocalStylingNotice";
 import { ApiKeyList } from "./ApiKeyList";
-
-export function maybeArrayElements<T>(visible: boolean, values: T[]): T[] {
-  return visible ? values : [];
-}
 
 export const AIPostProcessingConfiguration = () => {
   const postProcessing = useAppStore(
@@ -50,22 +46,7 @@ export const AIPostProcessingConfiguration = () => {
       />
 
       <AnimateSwitch activeKey={effectiveMode}>
-        {effectiveMode === "none" && (
-          <Typography
-            variant="body2"
-            sx={{
-              color: "text.secondary",
-            }}
-          >
-            {/* Scoped to the built-in styles on purpose. `canApplyFastStyle`
-                only knows the eight built-in tone ids, because a custom tone
-                carries a free-form prompt that no local transform can honour;
-                those take the raw transcript with post-processing off. Promising
-                every selected style would be applied locally sent a custom-tone
-                user a promise the app does not keep. */}
-            <FormattedMessage defaultMessage="LLM post-processing is off. Built-in writing styles with fast local transforms are still applied instantly, with no network call. Custom styles need LLM post-processing." />
-          </Typography>
-        )}
+        {effectiveMode === "none" && <LocalStylingNotice />}
 
         {effectiveMode === "api" && (
           <ApiKeyList
