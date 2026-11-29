@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { join, resolve, sep } from "node:path";
 
 /**
  * The parts every recording harness needs.
@@ -61,4 +62,42 @@ export const printDoctor = ({ log, say, checks }) => {
     `${failed.length} prerequisite(s) missing. A recording cannot run until they are fixed.`,
   );
   return failed.length;
+};
+
+/**
+ * A scenario or storyboard name, made safe to use as a directory.
+ *
+ * Stripping `..` is the point: `..` survives a `[^\w.-]+` filter, and a flow
+ * named `..` would resolve its output to the repository root, which the
+ * recording then clears before it writes.
+ */
+export const safeName = (raw, fallback = "capture") => {
+  const cleaned = String(raw)
+    .replace(/[^\w.-]+/g, "-")
+    .replace(/^[.-]+/, "")
+    .replace(/[.-]+$/, "");
+  return cleaned || fallback;
+};
+
+/**
+ * Resolve an output directory and refuse anything outside the artifact roots.
+ *
+ * A recording deletes its output directory before writing, so the path is not a
+ * preference: it is a delete target reachable from a flag or a flow name.
+ */
+export const resolveArtifactDir = ({
+  repoRoot,
+  value,
+  name,
+  allowedRoots,
+  fail,
+}) => {
+  const dir = resolve(repoRoot, value ?? join(".qa-artifacts", safeName(name)));
+  const inside = allowedRoots.some((root) => dir.startsWith(`${root}${sep}`));
+  if (!inside) {
+    fail(
+      `refusing to write into ${dir}: artifacts stay under ${allowedRoots.join(" or ")}`,
+    );
+  }
+  return dir;
 };

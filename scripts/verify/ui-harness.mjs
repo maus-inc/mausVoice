@@ -42,6 +42,8 @@ import {
   printDoctor,
   probeTool,
   readOption,
+  resolveArtifactDir,
+  safeName,
 } from "./lib/harness.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -55,7 +57,7 @@ const STORYBOARD_DIR = join(ROOT, "docs", "visual-verification", "storyboards");
 const CHROMIUM_DIR = "/tmp/chr";
 const CHROMIUM = join(CHROMIUM_DIR, "chromium");
 const CHROMIUM_LIBS = `${CHROMIUM_DIR}/lib:${CHROMIUM_DIR}`;
-const DEPS_DIR = "/tmp/ui-capture-deps";
+const DEPS_DIR = process.env.UI_CAPTURE_DEPS_DIR ?? "/tmp/ui-capture-deps";
 const NODE_PATH = join(DEPS_DIR, "node_modules");
 const APP_URL = "http://127.0.0.1:1420";
 const MEDIA_TOOLS = ["ffmpeg", "ffprobe", "gifsicle"];
@@ -242,15 +244,31 @@ const requireRecordInputs = () => {
   return storyboard;
 };
 
+/** Fail on the field that is wrong, rather than inside capture.mjs. */
+const requireBoardShape = (board, label) => {
+  if (typeof board.url !== "string" || !board.url) fail(`${label} has no url`);
+  if (!Array.isArray(board.steps) || board.steps.length === 0) {
+    fail(`${label} has no steps; a storyboard needs at least one`);
+  }
+  const invalid = board.steps.findIndex(
+    (step) => !step || typeof step !== "object",
+  );
+  if (invalid >= 0) fail(`${label} step ${invalid + 1} is not an object`);
+};
+
 const record = () => {
   const storyboard = requireRecordInputs();
 
   const board = JSON.parse(readFileSync(storyboard, "utf8"));
-  const name = String(board.name ?? basename(storyboard, ".json")).replace(
-    /[^\w.-]+/g,
-    "-",
-  );
-  const outDir = resolve(ROOT, opt("--out", join(".qa-artifacts", name)));
+  requireBoardShape(board, basename(storyboard));
+  const name = safeName(board.name ?? basename(storyboard, ".json"));
+  const outDir = resolveArtifactDir({
+    repoRoot: ROOT,
+    value: opt("--out", null),
+    name,
+    allowedRoots: [join(ROOT, ".qa-artifacts"), "/tmp"],
+    fail,
+  });
   const width = opt("--width", "1100");
   mkdirSync(outDir, { recursive: true });
 

@@ -34,7 +34,11 @@ node scripts/verify/pill-harness.mjs record \
 `record` runs display, capture, encode and validate, and prints the GIF, the
 inspect sheet and the report. Everything it installs lives under
 `/tmp/pill-vendor`, and it builds into `/tmp/pill-target`; never move either into
-the workspace.
+the workspace. `timeline.json` records the measured rate, the named stills and
+the captions in the delivered GIF's own frame base, and `gif-frames/` holds the
+frames that caption read-back indexes. Two runs at once on one host need
+`PILL_SCRATCH` and `PILL_DISPLAY` each; `docs/visual-verification/pill-harness.md`
+has the command.
 
 ## Writing a scenario
 

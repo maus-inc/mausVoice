@@ -189,6 +189,41 @@ differ, and a reviewer should know them before reading a frame:
 | The panel is clipped at the bottom | the scenario's `screen` is shorter than the pill's window | raise `screen.height`; the harness prints a warning when it does not fit |
 | The celebration throws particles off the top | the crop is smaller than the animation | drop `focus`, or raise `screen.height` |
 | A GIF is choppy | the display was under load while frames were captured | `timeline.json` records the measured rate; re-record on an idle host |
+| `display :99 is already in use` | another recording, or a run that was killed before the fix above | `pgrep -a Xvfb`, kill the stale server, or record with `PILL_DISPLAY=101` |
+| The caption is a second or two off the pill state | the clock was started after the encoder's lead-in | fixed: the clock starts with the capture, so `startMs` and the frames share an origin |
+
+## What the artifacts say
+
+`record` writes the same directory the browser harness does, plus the two files
+that explain the clip:
+
+- `timeline.json` holds what the run measured: `captureFps`, the captured frame
+  count, the window geometry, the named `marks` behind `screenshots/`, and every
+  caption segment with its `startMs`/`endMs`. It also carries `gif`, the file
+  that was delivered and its own frame base, and `timeline[]`, the caption
+  segments rewritten as `action: "subtitle"` steps in that base. `validate.mjs`
+  reads `timeline[]` to OCR the caption under each segment, which is why the
+  indices are in the GIF's frames and not the capture's: `encode.mjs` re-times
+  the clip with `fps=`, so capture frame 40 and GIF frame 40 are different
+  moments.
+- `gif-frames/` holds the frames that read-back indexes, re-timed from the
+  capture the same way the encoder does it. `validate.mjs` prefers them over
+  `frames/` when they exist. Without `tesseract` installed it reports
+  `caption text was not read back` and the rest of the checks still run.
+
+Only one run at a time can use display `:99`, and two runs on one host would
+also share `/tmp/pill-vendor`. For a second concurrent recording, give each run
+its own scratch tree and display:
+
+```bash
+PILL_SCRATCH=/tmp/pill-b PILL_DISPLAY=101 \
+  node scripts/verify/pill-harness.mjs record docs/visual-verification/pill-scenarios/flame.json
+```
+
+`setup` and `build` are needed once per scratch tree, so this is for a second
+agent on a shared host, not for every recording. A run interrupted with Ctrl-C
+kills the pill, the encoder and the display before it exits, so the next attempt
+does not find the port taken.
 
 ## Reading the result
 

@@ -40,6 +40,8 @@ import {
   printDoctor,
   probeTool,
   readOption,
+  resolveArtifactDir,
+  safeName,
 } from "./lib/harness.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -54,14 +56,17 @@ const PILL_CRATE = join(ROOT, "packages", "rust_gtk_pill");
 const FONT = join(PILL_CRATE, "fonts", "Satoshi-Medium.ttf");
 
 /* Everything installed for the harness, in one place. A second location would be
- * a second thing to explain when a display fails to start. */
-const VENDOR = "/tmp/pill-vendor";
+ * a second thing to explain when a display fails to start. The subtree is
+ * derived from PILL_SCRATCH so two agents recording at once on one host do not
+ * clear each other's 400MB vendor tree. */
+const SCRATCH = process.env.PILL_SCRATCH ?? "/tmp";
+const VENDOR = join(SCRATCH, "pill-vendor");
 const SYSROOT = join(VENDOR, "sysroot");
 const RUST = join(VENDOR, "rust");
 const CARGO_VENDOR = join(VENDOR, "cargo-vendor");
 const CARGO_HOME = join(VENDOR, "cargo-home");
 const XTOOLS = join(VENDOR, "xtools");
-const TARGET = "/tmp/pill-target";
+const TARGET = join(SCRATCH, "pill-target");
 const BINARY = join(TARGET, "release", "mausvoice-gtk-pill");
 const VENDOR_BRANCH = "vendor/sandbox-toolchain";
 const DISPLAY = `:${process.env.PILL_DISPLAY ?? "99"}`;
@@ -72,6 +77,21 @@ const { log, say, fail } = createLogger("[pill]");
 const argv = process.argv.slice(2);
 const command = argv[0];
 const opt = readOption(argv);
+
+/* A recording clears its output directory before it writes, so every path that
+ * reaches `rmSync` is reachable from a scenario name or a flag. Both are pinned
+ * to the two places artifacts may live: a scenario named `..` used to resolve
+ * the output to the repository root. */
+const ARTIFACT_ROOTS = [join(ROOT, ".qa-artifacts"), "/tmp"];
+
+const artifactDir = (raw, name) =>
+  resolveArtifactDir({
+    repoRoot: ROOT,
+    value: raw,
+    name,
+    allowedRoots: ARTIFACT_ROOTS,
+    fail,
+  });
 
 /* --------------------------------- env ---------------------------------- */
 
@@ -100,11 +120,18 @@ const cargoEnv = () => ({
   PKG_CONFIG_SYSROOT_DIR: SYSROOT,
 });
 
-/** An executable from the payload's tools tree, or the host PATH. */
+/**
+ * An executable from the payload's tools tree, or the host PATH.
+ *
+ * The name reaches the shell as a positional argument, never interpolated into
+ * the command text: a helper that builds `command -v ${name}` is a command
+ * injection waiting for its first dynamic caller, even when every caller today
+ * passes a literal.
+ */
 const tool = (name) => {
   const vendored = join(XTOOLS, name);
   if (existsSync(vendored)) return vendored;
-  const found = spawnSync("sh", ["-lc", `command -v ${name}`], {
+  const found = spawnSync("sh", ["-c", 'command -v "$1"', "sh", name], {
     encoding: "utf8",
   }).stdout.trim();
   return found || null;
@@ -141,7 +168,7 @@ const vendorSha = () => {
  * includes an 80MB ffmpeg, and a captured buffer of that size trips the default
  * spawnSync limit before the transfer finishes.
  */
-const fetchBranchFile = (path, outFile) => {
+const fetchRawBranchFile = (path, outFile) => {
   const sha = vendorSha();
   const fd = openSync(outFile, "w");
   const result = spawnSync(
@@ -165,6 +192,56 @@ const fetchBranchFile = (path, outFile) => {
   );
 };
 
+/** A file from the vendor branch whose digest the manifest records. */
+const fetchBranchFile = (path, outFile) => {
+  fetchRawBranchFile(path, outFile);
+  verifyDigest(outFile, path);
+  return outFile;
+};
+
+/**
+ * The trust anchor for every download.
+ *
+ * The payload is a build artifact served from a branch, not a package a registry
+ * resolved for us, so a truncated or substituted transfer would otherwise reach
+ * the linker. The manifest is fetched once, then every file this harness
+ * downloads is checked against it, including the reassembled archives.
+ */
+const MANIFEST = join(VENDOR, "MANIFEST.sha256");
+let manifestEntries = null;
+
+const manifest = () => {
+  if (manifestEntries) return manifestEntries;
+  if (!existsSync(MANIFEST)) fetchRawBranchFile("MANIFEST.sha256", MANIFEST);
+  manifestEntries = new Map(
+    readFileSync(MANIFEST, "utf8")
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/))
+      .filter((parts) => parts.length === 2)
+      .map(([digest, path]) => [path, digest]),
+  );
+  return manifestEntries;
+};
+
+const sha256 = (file) =>
+  spawnSync("sha256sum", [file], { encoding: "utf8" }).stdout.split(/\s+/)[0] ??
+  "";
+
+/** Path as the manifest names it, which is relative to the branch root. */
+const verifyDigest = (file, manifestPath) => {
+  const expected = manifest().get(manifestPath);
+  if (!expected)
+    fail(
+      `${manifestPath} is not in MANIFEST.sha256, so its transfer cannot be trusted`,
+    );
+  const actual = sha256(file);
+  if (actual !== expected) {
+    fail(
+      `${basename(file)} failed its digest check: expected ${expected}, got ${actual}`,
+    );
+  }
+};
+
 /** Fetch a split file and reassemble it, retrying a truncated transfer. */
 const fetchParts = (prefix, count, outFile, minimumBytes) => {
   const dir = join(VENDOR, "parts", basename(outFile));
@@ -176,6 +253,9 @@ const fetchParts = (prefix, count, outFile, minimumBytes) => {
     outFile,
     Buffer.concat(parts.map((part) => readFileSync(part))),
   );
+  // The manifest records the reassembled archive as well as each part, so the
+  // concatenation is checked rather than trusted.
+  verifyDigest(outFile, prefix);
   return outFile;
 };
 
@@ -321,26 +401,30 @@ const installTool = (name) => {
  * installed already satisfies them.
  */
 const linkXkb = () => {
-  const xkbcomp = join(SYSROOT, "usr", "bin", "xkbcomp");
-  if (!existsSync(xkbcomp) || existsSync("/usr/bin/xkbcomp")) return;
-  say("linking xkbcomp and xkeyboard-config for Xvfb (sudo)");
-  const link = spawnSync(
-    "sudo",
-    ["-n", "ln", "-sf", xkbcomp, "/usr/bin/xkbcomp"],
-    { encoding: "utf8" },
+  // The two lookups Xvfb makes are independent: a host can ship xkbcomp and no
+  // xkeyboard-config, and the server still dies on the missing keymap data.
+  linkIfMissing(
+    join(SYSROOT, "usr", "bin", "xkbcomp"),
+    "/usr/bin/xkbcomp",
+    "xkbcomp",
   );
-  if (link.status !== 0) {
-    say("could not link /usr/bin/xkbcomp, so Xvfb will fail to start");
-    say(`  fix: sudo ln -sf ${xkbcomp} /usr/bin/xkbcomp`);
-  }
-  spawnSync("sudo", ["-n", "mkdir", "-p", "/usr/share/X11"]);
-  spawnSync("sudo", [
-    "-n",
-    "ln",
-    "-sfn",
+  linkIfMissing(
     join(SYSROOT, "usr", "share", "X11", "xkb"),
     "/usr/share/X11/xkb",
-  ]);
+    "xkeyboard-config",
+  );
+};
+
+const linkIfMissing = (target, linkPath, label) => {
+  if (!existsSync(target) || existsSync(linkPath)) return;
+  say(`linking ${label} so Xvfb can start (sudo)`);
+  spawnSync("sudo", ["-n", "mkdir", "-p", dirname(linkPath)]);
+  const link = spawnSync("sudo", ["-n", "ln", "-sfn", target, linkPath], {
+    encoding: "utf8",
+  });
+  if (link.status === 0) return;
+  say(`could not link ${linkPath}, so Xvfb will fail to start`);
+  say(`  fix: sudo ln -sfn ${target} ${linkPath}`);
 };
 
 const setup = () => {
@@ -387,8 +471,11 @@ const build = () => {
 
 /* --------------------------------- doctor ------------------------------- */
 
+const xdotool = () => tool("xdotool");
+
 const displayUp = () =>
-  spawnSync(join(XTOOLS, "xdotool"), ["getdisplaygeometry"], {
+  Boolean(xdotool()) &&
+  spawnSync(xdotool(), ["getdisplaygeometry"], {
     env: xEnv({ DISPLAY }),
     encoding: "utf8",
   }).status === 0;
@@ -497,8 +584,41 @@ const listScenarios = () => {
 let xvfb = null;
 const xvfbLog = join(VENDOR, "Xvfb.log");
 
+/* Children that outlive a single call. A Ctrl-C at the wrong moment used to
+ * leave Xvfb holding the display and ffmpeg writing frames, which the next run
+ * then trips over, so every long-lived child is tracked and reaped on exit. */
+const children = new Set();
+
+const track = (child) => {
+  children.add(child);
+  child.on("exit", () => children.delete(child));
+  return child;
+};
+
+const reap = () => {
+  for (const child of children) {
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      // Already gone, which is the state we wanted.
+    }
+  }
+  children.clear();
+};
+
+for (const [signal, code] of [
+  ["SIGINT", 130],
+  ["SIGTERM", 143],
+]) {
+  process.on(signal, () => {
+    reap();
+    process.exit(code);
+  });
+}
+process.on("exit", reap);
+
 const displayGeometry = () => {
-  const out = spawnSync(join(XTOOLS, "xdotool"), ["getdisplaygeometry"], {
+  const out = spawnSync(xdotool(), ["getdisplaygeometry"], {
     env: xEnv({ DISPLAY }),
     encoding: "utf8",
   });
@@ -508,18 +628,20 @@ const displayGeometry = () => {
 
 const spawnXvfb = (width, height) => {
   appendFileSync(xvfbLog, "\n--- new Xvfb ---\n");
-  const server = spawn(
-    join(SYSROOT, "usr", "bin", "Xvfb"),
-    [
-      DISPLAY,
-      "-screen",
-      "0",
-      `${width}x${height}x24`,
-      "-nolisten",
-      "tcp",
-      "-noreset",
-    ],
-    { env: xEnv({ DISPLAY: "" }), stdio: ["ignore", "ignore", "pipe"] },
+  const server = track(
+    spawn(
+      join(SYSROOT, "usr", "bin", "Xvfb"),
+      [
+        DISPLAY,
+        "-screen",
+        "0",
+        `${width}x${height}x24`,
+        "-nolisten",
+        "tcp",
+        "-noreset",
+      ],
+      { env: xEnv({ DISPLAY: "" }), stdio: ["ignore", "ignore", "pipe"] },
+    ),
   );
   let stderr = "";
   server.stderr.on("data", (chunk) => {
@@ -529,13 +651,25 @@ const spawnXvfb = (width, height) => {
   return () => stderr;
 };
 
+/**
+ * Wait for the display to answer.
+ *
+ * The check for an existing server and the spawn are not atomic, so a second
+ * process can win the display number first. That is not a failure: the server
+ * exits with "already active" and the display is up, which is all this needs.
+ */
 const awaitDisplay = async (stderr) => {
   for (let i = 0; i < 100; i += 1) {
     if (displayUp()) return;
-    if (xvfb?.exitCode !== null)
+    if (xvfb?.exitCode !== null) {
+      if (/already active|in use/i.test(stderr()) && displayUp()) {
+        say(`display ${DISPLAY} was started concurrently, reusing it`);
+        return;
+      }
       fail(
         `Xvfb exited (${xvfb?.exitCode}): ${stderr().split("\n").filter(Boolean).slice(-3).join(" | ")}`,
       );
+    }
     await sleep(100);
   }
   fail(`Xvfb did not come up on ${DISPLAY}. See ${xvfbLog}`);
@@ -575,16 +709,18 @@ const stopDisplay = () => {
 /* --------------------------------- pill --------------------------------- */
 
 const startPill = (extraEnv = {}) => {
-  const pill = spawn(BINARY, [], {
-    env: xEnv({
-      DISPLAY,
-      GDK_BACKEND: "x11",
-      GDK_SCALE: "1",
-      GSK_RENDERER: "cairo",
-      ...extraEnv,
+  const pill = track(
+    spawn(BINARY, [], {
+      env: xEnv({
+        DISPLAY,
+        GDK_BACKEND: "x11",
+        GDK_SCALE: "1",
+        GSK_RENDERER: "cairo",
+        ...extraEnv,
+      }),
+      stdio: ["pipe", "pipe", "pipe"],
     }),
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+  );
   const state = { stderr: "", stdout: "" };
   pill.stderr.on("data", (chunk) => {
     state.stderr += String(chunk);
@@ -602,8 +738,27 @@ const startPill = (extraEnv = {}) => {
   return { pill, ready, stderr: () => state.stderr };
 };
 
-const send = (pill, message) =>
-  pill.stdin.write(`${JSON.stringify(message)}\n`);
+/**
+ * Write one message to the pill, and fail loudly when it cannot land.
+ *
+ * A write into a closed pipe raises EPIPE asynchronously, which would otherwise
+ * surface as an unhandled error far from the step that caused it; a write that
+ * returns false means the pipe is full and the message is still buffered.
+ */
+const send = (pill, message) => {
+  if (pill.exitCode !== null)
+    fail(
+      `cannot send ${message.type}: the pill exited with ${pill.exitCode}`,
+      1,
+    );
+  if (pill.stdin.destroyed)
+    fail(`cannot send ${message.type}: the pill's stdin is closed`, 1);
+  try {
+    pill.stdin.write(`${JSON.stringify(message)}\n`);
+  } catch (error) {
+    fail(`cannot send ${message.type}: ${error.message}`, 1);
+  }
+};
 
 /** The pill window's id and geometry, or null while it has not mapped yet. */
 const pillWindow = () => {
@@ -671,28 +826,30 @@ const levelTriple = (frame) =>
 /* -------------------------------- capture ------------------------------- */
 
 const startCapture = (framesDir, width, height, fps) =>
-  spawn(
-    tool("ffmpeg"),
-    [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-y",
-      "-f",
-      "x11grab",
-      "-draw_mouse",
-      "0",
-      "-framerate",
-      String(fps),
-      "-video_size",
-      `${width}x${height}`,
-      "-i",
-      DISPLAY,
-      "-pix_fmt",
-      "rgb24",
-      join(framesDir, "f%06d.png"),
-    ],
-    { env: xEnv(), stdio: ["ignore", "ignore", "pipe"] },
+  track(
+    spawn(
+      tool("ffmpeg"),
+      [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "x11grab",
+        "-draw_mouse",
+        "0",
+        "-framerate",
+        String(fps),
+        "-video_size",
+        `${width}x${height}`,
+        "-i",
+        DISPLAY,
+        "-pix_fmt",
+        "rgb24",
+        join(framesDir, "f%06d.png"),
+      ],
+      { env: xEnv(), stdio: ["ignore", "ignore", "pipe"] },
+    ),
   );
 
 const stopCapture = async (capture) => {
@@ -732,7 +889,13 @@ const assTimestamp = (ms) => {
 };
 
 const escapeAss = (text) =>
-  text.replace(/\{/g, "(").replace(/\}/g, ")").replace(/\r?\n/g, "\\N");
+  text
+    // A backslash is ASS's own escape character, so it is doubled before the
+    // other rewrites; otherwise `\N` in a caption becomes a line break.
+    .replace(/\\/g, "\\\\")
+    .replace(/\{/g, "(")
+    .replace(/\}/g, ")")
+    .replace(/\r?\n/g, "\\N");
 
 /**
  * The caption track.
@@ -790,7 +953,12 @@ const renderCaptions = ({
 }) => {
   const width = Math.round(focus.width * focus.scale);
   const height = Math.round(focus.height * focus.scale);
-  const assDir = "/tmp/pill-captions";
+  // Keyed by display: two concurrent runs must not overwrite each other's
+  // subtitle file mid-encode.
+  const assDir = join(
+    SCRATCH,
+    `pill-captions${DISPLAY.replace(/[^\w]+/g, "-")}`,
+  );
   mkdirSync(assDir, { recursive: true });
   const assFile = join(assDir, "captions.ass");
   writeFileSync(assFile, assScript({ segments, width, height, bandHeight }));
@@ -820,6 +988,78 @@ const renderCaptions = ({
 };
 
 /* ------------------------------- artifacts ------------------------------ */
+
+const writeTimeline = (outDir, value) =>
+  writeFileSync(join(outDir, "timeline.json"), JSON.stringify(value, null, 2));
+
+/**
+ * Describe the clip that was actually delivered.
+ *
+ * encode.mjs resamples the capture to the GIF rate, so a caption's start frame
+ * in the capture is not its start frame in the GIF. The frames are extracted
+ * beside the GIF and the timeline is expressed in the GIF's own frame base;
+ * validate.mjs reads that instead of the capture when the directory is present,
+ * which is what lets an installed tesseract check a pill clip.
+ */
+const recordDeliveredTimeline = ({ outDir, facts, segments }) => {
+  const report = JSON.parse(
+    readFileSync(join(outDir, "encode-report.json"), "utf8"),
+  );
+  const { file, fps: gifFps, frames: gifFrames } = report.gif;
+  const gifFramesDir = join(outDir, "gif-frames");
+  mkdirSync(gifFramesDir, { recursive: true });
+  for (const stale of readdirSync(gifFramesDir))
+    rmSync(join(gifFramesDir, stale));
+  // The GIF is a `fps=` resample of these frames, so resampling them the same
+  // way reproduces the frame the reviewer sees at each index. Demuxing the GIF
+  // instead does not work: ffmpeg decodes it at a fixed rate and hands back more
+  // frames than the file has.
+  const result = spawnSync(tool("ffmpeg"), [
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-y",
+    "-framerate",
+    String(facts.captureFps),
+    "-i",
+    join(outDir, "frames", "f%06d.png"),
+    "-vf",
+    `fps=${gifFps}`,
+    "-q:v",
+    "2",
+    "-start_number",
+    "0",
+    join(gifFramesDir, "f%06d.jpg"),
+  ]);
+  if (result.status !== 0) {
+    fail(
+      `could not re-time the capture to the GIF: ${String(result.stderr).slice(-300)}`,
+    );
+  }
+  const extracted = readdirSync(gifFramesDir).filter((name) =>
+    name.endsWith(".jpg"),
+  ).length;
+  // gifsicle merges identical consecutive frames into one with a longer delay,
+  // so the delivered clip holds fewer frames than the resampled sequence. The
+  // sequence is what the timeline indexes: a merged frame shows exactly the
+  // pixels of the frame it was merged from.
+  if (extracted < gifFrames) {
+    fail(
+      `${file} reports ${gifFrames} frames but only ${extracted} were extracted`,
+      1,
+    );
+  }
+  return {
+    ...facts,
+    gif: { file, fps: gifFps, frames: gifFrames, sampledFrames: extracted },
+    timeline: segments.map((segment) => ({
+      action: "subtitle",
+      text: segment.caption,
+      startFrame: Math.round((segment.startMs / 1000) * gifFps),
+      endFrame: Math.round((segment.endMs / 1000) * gifFps),
+    })),
+  };
+};
 
 const writeStills = ({
   marks,
@@ -906,18 +1146,27 @@ const focusOf = (scenario, screen) => {
   };
 };
 
+/** Fail with the field that is wrong, rather than three steps later. */
+const requireSteps = (scenario, label) => {
+  if (!Array.isArray(scenario.steps) || scenario.steps.length === 0) {
+    fail(`${label} has no steps; a scenario needs at least one`);
+  }
+  const invalid = scenario.steps.findIndex(
+    (step) => !step || typeof step !== "object",
+  );
+  if (invalid >= 0) fail(`${label} step ${invalid + 1} is not an object`);
+};
+
 const parseScenario = (path) => {
   const scenario = JSON.parse(readFileSync(path, "utf8"));
+  requireSteps(scenario, basename(path));
   const screen = {
     width: Number(scenario.screen?.width ?? 640),
     height: Number(scenario.screen?.height ?? 400),
   };
   return {
     scenario,
-    name: String(scenario.name ?? basename(path, ".json")).replace(
-      /[^\w.-]+/g,
-      "-",
-    ),
+    name: safeName(scenario.name ?? basename(path, ".json")),
     screen,
     focus: focusOf(scenario, screen),
     fps: Number(scenario.fps ?? 30),
@@ -929,7 +1178,7 @@ const record = async () => {
   const scenarioPath = requireRecordInputs();
   const { scenario, name, screen, focus, fps, bandHeight } =
     parseScenario(scenarioPath);
-  const outDir = resolve(ROOT, opt("--out", join(".qa-artifacts", name)));
+  const outDir = artifactDir(opt("--out", null), name);
   const framesRaw = join(outDir, "frames-raw");
   const framesDir = join(outDir, "frames");
   const shotsDir = join(outDir, "screenshots");
@@ -959,6 +1208,10 @@ const record = async () => {
     );
   }
 
+  // The clock starts with the capture, not after the lead-in below: frames are
+  // already being written while ffmpeg settles, and a clock started afterwards
+  // shifts every caption and every named still about 400ms early.
+  const started = Date.now();
   const capture = startCapture(framesRaw, screen.width, screen.height, fps);
   let captureErr = "";
   capture.stderr.on("data", (chunk) => {
@@ -966,7 +1219,7 @@ const record = async () => {
   });
   await sleep(400);
 
-  const context = { pill, started: Date.now(), segments: [], marks: [] };
+  const context = { pill, started, segments: [], marks: [] };
   // The encoder, the pill and the display are owned by this run, so they are
   // released on the failure path too: a scenario that throws must not leave an
   // ffmpeg writing frames or a display holding the port for the next attempt.
@@ -1003,26 +1256,23 @@ const record = async () => {
   });
   const outWidth = Math.round(focus.width * focus.scale);
   const outHeight = Math.round(focus.height * focus.scale);
-  writeFileSync(
-    join(outDir, "timeline.json"),
-    JSON.stringify(
-      {
-        name,
-        scenario: basename(scenarioPath),
-        url: `x11grab:${DISPLAY}`,
-        viewport: { width: outWidth, height: outHeight + bandHeight },
-        focus,
-        capturedFrames: frameCount,
-        captureFps: measuredFps,
-        gifFps: fps,
-        segments: context.segments,
-        marks: context.marks,
-        window,
-      },
-      null,
-      2,
-    ),
-  );
+  const facts = {
+    name,
+    scenario: basename(scenarioPath),
+    url: `x11grab:${DISPLAY}`,
+    viewport: { width: outWidth, height: outHeight + bandHeight },
+    focus,
+    capturedFrames: frameCount,
+    captureFps: measuredFps,
+    gifFps: fps,
+    segments: context.segments,
+    marks: context.marks,
+    window,
+  };
+  // Written before the encode because encode.mjs reads captureFps, gifFps and
+  // viewport from it, then rewritten once the delivery exists so the caption
+  // read-back indexes the frames a reviewer actually sees.
+  writeTimeline(outDir, facts);
   writeStills({
     marks: context.marks,
     framesDir,
@@ -1039,6 +1289,12 @@ const record = async () => {
     "--width",
     gifWidth,
   ]);
+  const delivered = recordDeliveredTimeline({
+    outDir,
+    facts,
+    segments: context.segments,
+  });
+  writeTimeline(outDir, delivered);
   runStage("validate", [join(SKILL, "scripts", "validate.mjs"), outDir]);
   reportArtifacts(outDir);
 };

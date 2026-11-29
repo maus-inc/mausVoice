@@ -177,15 +177,18 @@ else checks.push({ id: "length", ok: false, detail: `only ${stats.frames} frames
 /* 4. Inspection sheet: 12 evenly spaced frames, labelled, in one image. */
 const inspect = join(reviewDir, "inspect-sheet.png");
 const sampleCount = 12;
-// Space the samples across the whole clip, endpoints included. Dividing by
-// sampleCount and stepping that far selects 0..(11*step), which stops short of
-// the end: on a 166-frame clip the sheet showed frames 0 to 143, so the last
-// second and a half, exactly where a dialog or the changed state lands, was
-// never in the image a reviewer reads first. Dividing by sampleCount - 1 puts
-// the final frame in the sheet.
-const step = Math.max(1, Math.floor((stats.frames - 1) / (sampleCount - 1)));
+// Space the samples across the whole clip, endpoints included, and name each
+// index. `not(mod(n,step))` looks equivalent and is not: the sheet stops at the
+// last multiple of the step, which on a 160-frame clip with a step of 14 is
+// frame 154, so the final state, exactly where a dialog or the changed state
+// lands, is missing from the image a reviewer reads first. Naming the indices
+// puts the last frame in the sheet every time.
+const sampleIndices = [...new Set(
+  Array.from({ length: sampleCount }, (_, i) => Math.round((i * (stats.frames - 1)) / (sampleCount - 1))),
+)];
+const sampleSelect = sampleIndices.map((n) => `eq(n\\,${n})`).join("+");
 run(["-y", "-i", gifFile,
-  "-vf", `select='not(mod(n\\,${step}))',scale=426:-1,tile=4x3:padding=6:margin=6`,
+  "-vf", `select='${sampleSelect}',scale=426:-1,tile=4x3:padding=6:margin=6`,
   "-frames:v", "1", inspect]);
 checks.push({ id: "inspect-sheet", ok: existsSync(inspect), detail: basename(inspect) });
 
@@ -195,9 +198,12 @@ const strip = join(reviewDir, "subtitle-strip.png");
 const bandH = Math.max(40, Math.round(stats.height * 0.16));
 const bandY = stats.height - bandH - Math.round(stats.height * 0.02);
 const stripCount = Math.min(stats.frames, 16);
-const stripStep = Math.max(1, Math.floor(stats.frames / stripCount));
+const stripIndices = [...new Set(
+  Array.from({ length: stripCount }, (_, i) => Math.round((i * (stats.frames - 1)) / (stripCount - 1))),
+)];
+const stripSelect = stripIndices.map((n) => `eq(n\\,${n})`).join("+");
 const stripOut = tryRun(["-y", "-i", gifFile,
-  "-vf", `select='not(mod(n\\,${stripStep}))',crop=iw:${bandH}:0:${Math.max(0, bandY)},scale=760:-1,tile=1x${stripCount}`,
+  "-vf", `select='${stripSelect}',crop=iw:${bandH}:0:${Math.max(0, bandY)},scale=760:-1,tile=1x${stripCount}`,
   "-frames:v", "1", strip]);
 checks.push({ id: "subtitle-strip", ok: Boolean(stripOut) && existsSync(strip), detail: basename(strip) });
 
@@ -240,6 +246,12 @@ const haveTesseract = have("tesseract");
 let captionCheck = null;
 if (haveTesseract && existsSync(timelinePath2)) {
   const tl = JSON.parse(readFileSync(timelinePath2, "utf8"));
+  // A capture can keep the frames of the delivered GIF itself (the pill harness
+  // does), because it re-times the clip with `fps=` during encode: an index into
+  // the raw capture then points at a different moment than the one a reviewer
+  // sees. Prefer those frames when present.
+  const gifFramesDir = join(baseDir, "gif-frames");
+  const frameDir = existsSync(gifFramesDir) ? gifFramesDir : join(baseDir, "frames");
   const steps = (tl.timeline ?? []).filter((s) => Number.isFinite(s.startFrame));
   const subs = steps
     .map((s, i) => ({ s, i }))
@@ -255,7 +267,7 @@ if (haveTesseract && existsSync(timelinePath2)) {
     const start = s.startFrame + 2;
     const end = Math.max(start + 1, nextStart);
     const mid = Math.min(end - 1, start + Math.floor((end - start) / 2));
-    const framePath = join(baseDir, "frames", `f${String(mid).padStart(6, "0")}.jpg`);
+    const framePath = join(frameDir, `f${String(mid).padStart(6, "0")}.jpg`);
     if (!existsSync(framePath)) continue;
     const shot = join(reviewDir, `caption-${results.length}.png`);
     // Keep only near-white pixels as black text on white, then upscale for OCR.
