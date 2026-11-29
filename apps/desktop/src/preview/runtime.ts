@@ -189,7 +189,6 @@ type PreviewDatabase = {
 };
 
 const clone = <T>(value: T): T => structuredClone(value);
-const orNull = <T>(value: T | null | undefined): T | null => value ?? null;
 const resolveBackfillEntry = (
   id: string,
   transcription: WireRecord,
