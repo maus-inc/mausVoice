@@ -1,0 +1,115 @@
+{
+  "name": "transcription-incomplete-dark",
+  "description": "Issue 398: the third history row is a transcript whose provider never confirmed the end of the recording. It keeps its text and says the transcript may be missing the last words.",
+  "url": "http://127.0.0.1:1420/dashboard/transcriptions?previewPopup=hidden",
+  "viewport": {
+    "width": 1024,
+    "height": 640
+  },
+  "fps": 24,
+  "captureFps": 30,
+  "settleMs": 2500,
+  "tailMs": 900,
+  "steps": [
+    {
+      "action": "badge",
+      "text": "issue-398"
+    },
+    {
+      "action": "subtitle",
+      "text": "History lists four transcriptions, one of them incomplete"
+    },
+    {
+      "action": "wait",
+      "ms": 2500
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "wait",
+      "ms": 400
+    },
+    {
+      "action": "screenshot",
+      "label": "history"
+    },
+    {
+      "action": "subtitle",
+      "text": "Scroll down to the older transcriptions"
+    },
+    {
+      "action": "move",
+      "selector": "main",
+      "ms": 300
+    },
+    {
+      "action": "scroll",
+      "dy": 640
+    },
+    {
+      "action": "wait",
+      "ms": 800
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "screenshot",
+      "label": "incomplete-row"
+    },
+    {
+      "action": "subtitle",
+      "text": "Open the row whose provider never confirmed the ending"
+    },
+    {
+      "action": "move",
+      "selector": ":nth-match(main button[aria-label=\"View transcription details\"], 3)",
+      "ms": 500
+    },
+    {
+      "action": "click",
+      "selector": ":nth-match(main button[aria-label=\"View transcription details\"], 3)",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 1600
+    },
+    {
+      "action": "screenshot",
+      "label": "details-warnings"
+    },
+    {
+      "action": "subtitle",
+      "text": "The Warnings section names the provider and keeps the text"
+    },
+    {
+      "action": "wait",
+      "ms": 900
+    },
+    {
+      "action": "subtitle",
+      "text": "Performance still records the provider, mode and duration"
+    },
+    {
+      "action": "move",
+      "selector": "main",
+      "ms": 300
+    },
+    {
+      "action": "scroll",
+      "dy": 420
+    },
+    {
+      "action": "wait",
+      "ms": 800
+    },
+    {
+      "action": "screenshot",
+      "label": "details-performance"
+    }
+  ],
+  "quality": 62,
+  "colorScheme": "dark"
+}
