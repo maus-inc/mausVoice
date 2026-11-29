@@ -1021,7 +1021,7 @@ const startCapture = (framesDir, width, height, fps) =>
   );
 
 const stopCapture = async (capture) => {
-  if (capture.exitCode !== null) return;
+  if (capture.exitCode !== null) return capture.exitCode;
   const exited = new Promise((done) => capture.once("exit", done));
   capture.kill("SIGINT");
   // A child that never answers SIGINT must not hang the run.
@@ -1029,6 +1029,7 @@ const stopCapture = async (capture) => {
     exited,
     sleep(5_000).then(() => capture.kill("SIGKILL")),
   ]);
+  return capture.exitCode;
 };
 
 /* --------------------------------- steps -------------------------------- */
@@ -1398,6 +1399,7 @@ const record = async () => {
   const started = Date.now();
   const capture = startCapture(framesRaw, screen.width, screen.height, fps);
   let captureErr = "";
+  let captureStatus = null;
   capture.stderr.on("data", (chunk) => {
     captureErr += String(chunk);
   });
@@ -1416,7 +1418,7 @@ const record = async () => {
     if (pill.exitCode === null && pill.stdin.writable)
       pill.stdin.write(`${JSON.stringify({ type: "quit" })}\n`);
     await sleep(200);
-    await stopCapture(capture);
+    captureStatus = await stopCapture(capture);
     if (pill.exitCode === null) pill.kill("SIGTERM");
     await stopDisplay();
   }
@@ -1427,6 +1429,17 @@ const record = async () => {
   if (frameCount < 20)
     fail(
       `only ${frameCount} frames were captured. ${captureErr.slice(-300)}`,
+      1,
+    );
+  // ffmpeg can stop early on a full disk or a display that went away and still
+  // leave 20 frames behind: enough to encode, and not enough to be the flow.
+  // ffmpeg exits 255 when SIGINT ends it, which is how every recording ends; any
+  // other status means it stopped on its own, and it can do that with a partial
+  // frame sequence that still looks like a complete capture. A child that ignored
+  // SIGINT and had to be killed reports no status at all.
+  if (captureStatus !== 0 && captureStatus !== 255)
+    fail(
+      `the capture ended with exit ${captureStatus} after ${frameCount} frames. ${captureErr.slice(-300)}`,
       1,
     );
   // The rate is the spacing of the frames themselves. `context.started` is before

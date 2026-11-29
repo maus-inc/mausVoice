@@ -198,17 +198,31 @@ export const lockRootFor = (dir, repoRoot) =>
     ? resolve(repoRoot, ".qa-artifacts", ".locks")
     : resolve(dirname(dir), ".qa-locks");
 
-export const claimArtifactDir = ({ dir, lockRoot, fail }) =>
-  claimLock({
+export const claimArtifactDir = ({ dir, lockRoot, fail }) => {
+  // A destination that contains the lock directory would be cleared by the same
+  // run that holds a lock in it, and every concurrent recording would lose its
+  // guard. `.qa-artifacts/.locks` is a name someone can type.
+  const target = resolve(dir);
+  const locks = resolve(lockRoot);
+  if (
+    target === locks ||
+    locks.startsWith(`${target}${sep}`) ||
+    basename(target) === ".locks"
+  )
+    fail(
+      `${target} is the lock directory, or contains it; choose a directory of its own`,
+    );
+  return claimLock({
     // Keyed by the whole path: two recordings into different directories that
     // share a basename are different recordings and must not block each other.
     lock: resolve(
       lockRoot,
-      `${createHash("sha256").update(resolve(dir)).digest("hex").slice(0, 12)}.pid`,
+      `${createHash("sha256").update(target).digest("hex").slice(0, 12)}.pid`,
     ),
     describe: dir,
     fail,
   });
+};
 
 export const releaseArtifactDir = (lock, { log = () => {} } = {}) => {
   if (!lock) return;

@@ -313,9 +313,10 @@ const requireRecordInputs = () => {
       `the simulated desktop is not answering on ${APP_URL}. Start it with: pnpm --filter desktop dev:preview`,
     );
   }
-  // encode.mjs needs all three. Discovering that after a full capture wastes the
-  // capture, so they are checked before the browser starts.
-  for (const tool of ["ffmpeg", "ffprobe", "gifsicle"]) {
+  // encode.mjs cannot run without ffmpeg and ffprobe; gifsicle only makes the GIF
+  // smaller, so a machine without it still records (encode.mjs says so). Checked
+  // before the browser starts, because finding out after a capture wastes it.
+  for (const tool of ["ffmpeg", "ffprobe"]) {
     if (!probeTool(tool)) {
       fail(
         `${tool} is required by the encode stage; run doctor for the fix, or put the vendored system/tools/bin on PATH`,
