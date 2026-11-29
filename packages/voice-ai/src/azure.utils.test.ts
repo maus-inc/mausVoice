@@ -543,6 +543,60 @@ describe("createAzureStreamingSession finalize", () => {
     });
   });
 
+  it("does not claim confirmation from a second stop that overtakes the first", async () => {
+    const session = await startWithTranscript("still waiting");
+    // Hold the stop callback so the second stop arrives while the first is
+    // still waiting for the recognizer: nothing is confirmed at that point.
+    speech.streaming.hangStop = true;
+
+    const first = session.finalize();
+    const firstOutcome = first.then((outcome) => outcome);
+
+    let secondSettled = false;
+    const second = session.finalize().then((outcome) => {
+      secondSettled = true;
+      return outcome;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(secondSettled).toBe(false);
+
+    // The recognizer answers once, and both callers read that answer.
+    speech.streaming.parkedStop?.();
+
+    await expect(firstOutcome).resolves.toEqual({
+      transcript: "still waiting",
+      settlement: "confirmed",
+    });
+    await expect(second).resolves.toEqual({
+      transcript: "still waiting",
+      settlement: "confirmed",
+    });
+    expect(speech.streaming.recognizerCloses).toBe(1);
+  });
+
+  it("keeps a cancellation that lands while a second stop is waiting", async () => {
+    const session = await startWithTranscript("words before the drop");
+    speech.streaming.hangStop = true;
+
+    const first = session.finalize();
+    const second = session.finalize();
+    // The connection drops after both stops are waiting. Neither may report a
+    // clean transcript, and the cancellation must reach both.
+    speech.streaming.beforeStop = null;
+    cancellation.handler?.(null, { errorDetails: "connection dropped" });
+    speech.streaming.parkedStop?.();
+
+    await expect(first).resolves.toEqual({
+      transcript: "words before the drop",
+      settlement: "socket_closed",
+    });
+    await expect(second).resolves.toEqual({
+      transcript: "words before the drop",
+      settlement: "socket_closed",
+    });
+  });
+
   it("keeps the first stop's answer when a second stop arrives", async () => {
     const session = await startWithTranscript("settled once");
 

@@ -941,8 +941,14 @@ const settleAzureStop = ({
   readTranscript: () => string;
   closeRecognizer: () => void;
   resolveFinalize: (outcome: AzureFinalizationOutcome) => void;
-}): void => {
+}): Promise<AzureFinalizationOutcome> => {
   let settled = false;
+  let releaseJoined: (outcome: AzureFinalizationOutcome) => void = () => {};
+  // Handed to a stop that arrives while this one is waiting, so both callers
+  // see the same transcript and the same settlement.
+  const joinedOutcome = new Promise<AzureFinalizationOutcome>((resolve) => {
+    releaseJoined = resolve;
+  });
   // Declared before `settle` reads it: a callback can fire between here and
   // the arming below only if closing the push stream settles the recognizer
   // synchronously, and in that case the guard stops a second settlement
@@ -959,7 +965,9 @@ const settleAzureStop = ({
     const transcript = readTranscript();
     console.log(logLine, transcript.length);
     closeRecognizer();
-    resolveFinalize({ transcript, settlement });
+    const outcome = { transcript, settlement };
+    releaseJoined(outcome);
+    resolveFinalize(outcome);
   };
 
   timeout = setTimeout(() => {
@@ -986,6 +994,8 @@ const settleAzureStop = ({
       );
     },
   );
+
+  return joinedOutcome;
 };
 
 export const createAzureStreamingSession = async ({
@@ -1214,16 +1224,42 @@ export const createAzureStreamingSession = async ({
             activePushStream.write(pcm16Buffer);
           };
 
+          // The stop that is still waiting for the recognizer's callback, and
+          // the answer the last one produced. A repeated stop needs both: while
+          // the first is waiting nothing is confirmed yet, and after an
+          // unconfirmed first stop a fresh "confirmed" would hide the
+          // cancellation that cost the recording its last words.
+          let pendingStop: Promise<AzureFinalizationOutcome> | null = null;
+          let settledStop: AzureFinalizationOutcome | null = null;
+
+          const settle = (
+            resolveFinalize: (outcome: AzureFinalizationOutcome) => void,
+            stop: Promise<AzureFinalizationOutcome>,
+          ) => {
+            pendingStop = stop;
+            void stop.then((outcome) => {
+              pendingStop = null;
+              settledStop = outcome;
+              resolveFinalize(outcome);
+            });
+          };
+
           const finalize = (): Promise<AzureFinalizationOutcome> => {
             return new Promise((resolveFinalize) => {
               if (isFinalized) {
                 console.log(
                   "[Azure Streaming] Already finalized, returning transcript",
                 );
-                resolveFinalize({
-                  transcript: fullTranscript,
-                  settlement: "confirmed",
-                });
+                if (pendingStop) {
+                  settle(resolveFinalize, pendingStop);
+                  return;
+                }
+                resolveFinalize(
+                  settledStop ?? {
+                    transcript: fullTranscript,
+                    settlement: "confirmed",
+                  },
+                );
                 return;
               }
 
@@ -1235,13 +1271,16 @@ export const createAzureStreamingSession = async ({
               // it still holds and calls the stop callback after it.
               closePushStream();
 
-              settleAzureStop({
-                recognizer: activeRecognizer,
-                wasCanceled: () => canceledAfterStartup,
-                readTranscript: () => fullTranscript,
-                closeRecognizer,
+              settle(
                 resolveFinalize,
-              });
+                settleAzureStop({
+                  recognizer: activeRecognizer,
+                  wasCanceled: () => canceledAfterStartup,
+                  readTranscript: () => fullTranscript,
+                  closeRecognizer,
+                  resolveFinalize: () => {},
+                }),
+              );
             });
           };
 
