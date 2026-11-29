@@ -1,11 +1,4 @@
-import {
-  AudioLines,
-  Bot,
-  Brush,
-  RefreshCw,
-  WandSparkles,
-  Zap,
-} from "lucide-react";
+import { Brush, RefreshCw, Zap } from "lucide-react";
 import { ProviderLogo } from "../../common/provider-logos/ProviderLogo";
 import { Alert, Chip, Stack } from "@mui/material";
 import type { ApiKey, StylingMode } from "@maus-inc/types";
@@ -29,6 +22,11 @@ import {
 } from "../../../utils/api-key.utils";
 import { findPersonalApiKey } from "../../../utils/personal-use.utils";
 import { SegmentedControl } from "../../common/SegmentedControl";
+import {
+  AssistantJobGlyph,
+  PostProcessingJobGlyph,
+  TranscriptionJobGlyph,
+} from "../model-job-glyphs";
 import { SettingGroup, SettingRow, SettingToggleRow } from "../SettingRow";
 import { openAssistantModeDialog } from "../../../actions/assistant-mode.actions";
 import { setTipAction } from "../../onboarding/tip-actions";
@@ -284,7 +282,7 @@ export default function AiModelsSettingsPage() {
           description={
             <FormattedMessage defaultMessage="Where speech becomes text: on this computer, or through a provider." />
           }
-          icon={<AudioLines {...settingGlyphProps} />}
+          icon={<TranscriptionJobGlyph {...settingGlyphProps} />}
           control={
             transcriptionAttentionState ? (
               <SelectedKeyAttentionChip state={transcriptionAttentionState} />
@@ -313,7 +311,7 @@ export default function AiModelsSettingsPage() {
           description={
             <FormattedMessage defaultMessage="Cleanup and rewriting applied to dictated text before it is inserted." />
           }
-          icon={<WandSparkles {...settingGlyphProps} />}
+          icon={<PostProcessingJobGlyph {...settingGlyphProps} />}
           control={
             postProcessingAttentionState ? (
               <SelectedKeyAttentionChip state={postProcessingAttentionState} />
@@ -344,7 +342,7 @@ export default function AiModelsSettingsPage() {
           description={
             <FormattedMessage defaultMessage="Ask questions, edit text, and run tools from the same place you dictate." />
           }
-          icon={<Bot {...settingGlyphProps} />}
+          icon={<AssistantJobGlyph {...settingGlyphProps} />}
           control={
             agentAttentionState ? (
               <SelectedKeyAttentionChip state={agentAttentionState} />
