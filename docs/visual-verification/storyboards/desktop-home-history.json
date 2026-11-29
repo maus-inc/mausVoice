@@ -1,7 +1,7 @@
 {
   "name": "desktop-home-history",
-  "description": "Home opens on the overview, scrolls to Recent transcriptions, opens the full history, scrolls the list, and opens one transcript's details.",
-  "url": "http://127.0.0.1:1420/dashboard?previewPopup=hidden",
+  "description": "Opens the full history, returns to Home through the sidebar, scrolls to Recent transcriptions, opens the full history again, and opens one transcript's details.",
+  "url": "http://127.0.0.1:1420/dashboard/transcriptions?previewPopup=hidden",
   "viewport": { "width": 1152, "height": 720 },
   "fps": 30,
   "captureFps": 60,
@@ -9,15 +9,17 @@
   "tailMs": 900,
   "steps": [
     { "action": "badge", "text": "home-history" },
-    { "action": "subtitle", "text": "Home opens on the overview" },
+    { "action": "subtitle", "text": "The full history lists every transcription" },
+    { "action": "wait", "ms": 700 },
+    { "action": "dismiss" },
+    { "action": "screenshot", "label": "history" },
+
+    { "action": "subtitle", "text": "Back to Home from the sidebar" },
+    { "action": "move", "selector": "nav[aria-label=\"Dashboard navigation\"] [role=\"button\"]:has-text(\"Home\")", "ms": 400 },
+    { "action": "click", "selector": "nav[aria-label=\"Dashboard navigation\"] [role=\"button\"]:has-text(\"Home\")", "ms": 0 },
     { "action": "wait", "ms": 700 },
     { "action": "dismiss" },
     { "action": "screenshot", "label": "home" },
-
-    { "action": "subtitle", "text": "Click Home in the sidebar" },
-    { "action": "move", "selector": "nav[aria-label=\"Dashboard navigation\"] [role=\"button\"]:has-text(\"Home\")", "ms": 400 },
-    { "action": "click", "selector": "nav[aria-label=\"Dashboard navigation\"] [role=\"button\"]:has-text(\"Home\")", "ms": 0 },
-    { "action": "wait", "ms": 600 },
 
     { "action": "subtitle", "text": "Scroll down to Recent transcriptions" },
     { "action": "move", "selector": "#home-recent-transcriptions-heading", "ms": 400 },
