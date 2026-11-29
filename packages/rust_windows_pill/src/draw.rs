@@ -379,14 +379,15 @@ fn draw_loading(
         ) {
             gfx.fill_loading_scrim(&scrim);
         }
+        // Reuse the scrim measurement to place the label rather than
+        // measuring the same text again inside a centred draw.
         let text_alpha = rust_pill_shared::loading_stage_text_alpha(expand_t);
-        gfx.draw_text_centered(
+        gfx.draw_text_top_left(
             &stage,
-            rx,
-            ry,
-            pill_w,
-            pill_h,
+            rx + (pill_w - text_w) / 2.0,
+            ry + (pill_h - text_h) / 2.0,
             12.0,
+            false,
             false,
             [1.0, 1.0, 1.0, text_alpha],
         );
