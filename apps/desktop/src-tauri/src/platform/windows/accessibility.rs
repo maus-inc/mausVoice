@@ -2101,7 +2101,7 @@ pub(crate) fn check_typing_tip_target_eligibility(
 
     let fg = super::input::get_foreground_window_target_info();
     let fg_hwnd = fg.hwnd;
-    let uia_probe = run_on_uia_thread(|| {
+    let uia_probe = run_on_uia_thread(move || {
         with_automation(|automation| unsafe {
             let focused = automation.GetFocusedElement()?;
             // The queued closure runs after the foreground snapshot above, so

@@ -15,7 +15,6 @@ import {
   Volume2,
 } from "lucide-react";
 import { Link, Stack, Typography } from "@mui/material";
-import type { ChangeEvent } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useNavigate } from "react-router-dom";
@@ -66,6 +65,7 @@ import { SettingGroup, SettingRow, SettingToggleRow } from "../SettingRow";
 import { SettingNumberField, SettingSelect } from "../SettingRowControls";
 import { settingGlyphProps } from "../setting-row-chassis";
 import { logOnRejection } from "../../../utils/promise.utils";
+import { togglePageSetting } from "../toggle-page-setting";
 import { useSettingsAvailability } from "../settings-availability";
 import { useSavedNumberField } from "../../../hooks/use-saved-number-field";
 
@@ -87,16 +87,19 @@ const openDialog = (
  * preference has been set. The store compares selector results deeply, so a
  * fresh tuple per call is the intended shape here.
  */
+const pick = <T,>(value: T | null | undefined, fallback: T): T =>
+  value ?? fallback;
+
 const selectDictationState = (state: AppState) => {
   const preferences = getMyUserPreferences(state);
   const user = getMyUser(state);
   return [
-    user?.preferredLanguage ?? getDetectedSystemLocale(),
-    preferences?.spokenCommandsEnabled ?? true,
-    preferences?.hallucinationFilterEnabled ?? true,
-    preferences?.inDictationStyleSwitchingEnabled ?? false,
-    preferences?.realtimeOutputEnabled ?? false,
-    preferences?.reviewBeforeInsert ?? false,
+    pick(user?.preferredLanguage, getDetectedSystemLocale()),
+    pick(preferences?.spokenCommandsEnabled, true),
+    pick(preferences?.hallucinationFilterEnabled, true),
+    pick(preferences?.inDictationStyleSwitchingEnabled, false),
+    pick(preferences?.realtimeOutputEnabled, false),
+    pick(preferences?.reviewBeforeInsert, false),
     getEffectiveDictationLimitMinutes(preferences),
     getEffectiveHandsFreeDelayMs(preferences),
     getGenerativePrefs(state).mode !== "none",
@@ -249,12 +252,6 @@ export default function DictationSettingsPage() {
     invalidMessage: () => outOfRangeMessage(MAX_HANDS_FREE_DELAY_SECONDS),
     context: "settings page: setHandsFreeDelayMs",
   });
-
-  const togglePageSetting =
-    (action: (enabled: boolean) => Promise<void> | void, label: string) =>
-    (event: ChangeEvent<HTMLInputElement>) => {
-      logOnRejection(Promise.resolve(action(event.target.checked)), label);
-    };
 
   return (
     <>

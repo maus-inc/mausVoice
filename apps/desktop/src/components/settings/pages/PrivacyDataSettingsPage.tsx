@@ -22,6 +22,7 @@ import {
   setPreserveAudioOnFailure,
 } from "../../../actions/user.actions";
 import { logOnRejection } from "../../../utils/promise.utils";
+import { togglePageSetting as toggle } from "../toggle-page-setting";
 import { getMyUserPreferences } from "../../../utils/user.utils";
 import { ConfirmDialog } from "../../common/ConfirmDialog";
 import { AudioTransmissionDisclosure } from "../AudioTransmissionDisclosure";
@@ -67,12 +68,6 @@ export default function PrivacyDataSettingsPage() {
     autoLearnFromEditsEnabled,
   ] = useAppStore(selectPrivacyToggles);
   const [confirmSurcharge, setConfirmSurcharge] = useState(false);
-
-  const toggle =
-    (action: (enabled: boolean) => Promise<void> | void, label: string) =>
-    (event: ChangeEvent<HTMLInputElement>) => {
-      logOnRejection(Promise.resolve(action(event.target.checked)), label);
-    };
 
   const handleToggleElevenLabsKeyterms = (
     event: ChangeEvent<HTMLInputElement>,

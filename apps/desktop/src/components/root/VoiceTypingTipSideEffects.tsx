@@ -123,6 +123,20 @@ const canBeginTargetProbe = (
   );
 };
 
+const showWhenEditorEligible = async (
+  getPathname: () => string,
+  isStale: () => boolean,
+): Promise<void> => {
+  // The focused-element check runs at prompt time, so a masked field that
+  // took focus during the probes suppresses the tip.
+  if ((await isFocusedWebviewEligible()) && !isStale()) {
+    showVoiceTypingTipPrompt({
+      pathname: getPathname(),
+      mirrorToPill: false,
+    });
+  }
+};
+
 const probeTargetAndShowPrompt = async (
   getPathname: () => string,
   isStale: () => boolean,
@@ -132,12 +146,7 @@ const probeTargetAndShowPrompt = async (
   }
 
   if (typeof document !== "undefined" && document.hasFocus()) {
-    if ((await isFocusedWebviewEligible()) && !isStale()) {
-      showVoiceTypingTipPrompt({
-        pathname: getPathname(),
-        mirrorToPill: false,
-      });
-    }
+    await showWhenEditorEligible(getPathname, isStale);
     return;
   }
 
@@ -147,14 +156,8 @@ const probeTargetAndShowPrompt = async (
   }
   if (mirrorToPill === false) {
     // The window regained focus during the awaits above, so this shows the
-    // webview prompt again: rerun the focused-element check so a masked field
-    // that took focus mid-probe suppresses the tip.
-    if ((await isFocusedWebviewEligible()) && !isStale()) {
-      showVoiceTypingTipPrompt({
-        pathname: getPathname(),
-        mirrorToPill: false,
-      });
-    }
+    // webview prompt again after a fresh eligibility check.
+    await showWhenEditorEligible(getPathname, isStale);
     return;
   }
   // The pill mirror targets typing in another app, so the webview element is

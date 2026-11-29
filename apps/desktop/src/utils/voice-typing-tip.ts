@@ -39,7 +39,6 @@ import { createWallClockTracker } from "./wall-clock.utils";
 export {
   VOICE_TYPING_TIP_DISMISS_WINDOW_MS,
   VOICE_TYPING_TIP_SNOOZE_MS,
-  VOICE_TYPING_TIP_SNOOZE_ROLLBACK_TOLERANCE_MS,
   normalizeVoiceTypingTipLocalState,
   type VoiceTypingTipLocalState,
 };
@@ -673,7 +672,7 @@ const getPreferenceOrRouteExclusion = (
   return null;
 };
 
-const getDialogOrSessionExclusion = (
+const getSystemSessionExclusion = (
   state: AppState,
 ): VoiceTypingTipExclusionReason | null => {
   if (state.isRecordingHotkey) return "recording_hotkey";
@@ -688,6 +687,12 @@ const getDialogOrSessionExclusion = (
   ) {
     return "incognito";
   }
+  return null;
+};
+
+const getWorkflowExclusion = (
+  state: AppState,
+): VoiceTypingTipExclusionReason | null => {
   if (state.activeRecordingMode !== null || state.overlayPhase !== "idle") {
     return "active_dictation_or_overlay";
   }
@@ -696,6 +701,11 @@ const getDialogOrSessionExclusion = (
   if (state.autoLearn.proposal !== null) return "auto_learn_prompt";
   return null;
 };
+
+const getDialogOrSessionExclusion = (
+  state: AppState,
+): VoiceTypingTipExclusionReason | null =>
+  getSystemSessionExclusion(state) ?? getWorkflowExclusion(state);
 
 export const getVoiceTypingTipExclusionReason = (
   state: AppState,

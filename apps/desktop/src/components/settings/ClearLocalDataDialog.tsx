@@ -60,6 +60,22 @@ const describeClearFailure = (error: unknown, intl: IntlShape): string => {
   });
 };
 
+const describeClearCleanupError = (
+  error: unknown,
+  stoppingSubsystems: boolean,
+  intl: IntlShape,
+): string => {
+  if (stoppingSubsystems) {
+    return intl.formatMessage({
+      defaultMessage:
+        "Local data was cleared, but mausVoice could not confirm that recording or keyboard monitoring stopped. Try again to finish resetting this device.",
+    });
+  }
+  const message =
+    error instanceof Error ? error.message : "Failed to clear local data.";
+  return describeClearFailure(error, intl) || message;
+};
+
 const useLocalDataClearState = () => {
   const [clearStarted, setClearStarted] = useState(false);
   const [recoveryRequired, setRecoveryRequired] = useState(false);
@@ -196,15 +212,8 @@ export const ClearLocalDataDialog = () => {
         "Failed to clear local data",
         typeof error === "string" ? new Error(error) : error,
       );
-      const message =
-        error instanceof Error ? error.message : "Failed to clear local data.";
       setErrorMessage(
-        stoppingSubsystems
-          ? intl.formatMessage({
-              defaultMessage:
-                "Local data was cleared, but mausVoice could not confirm that recording or keyboard monitoring stopped. Try again to finish resetting this device.",
-            })
-          : describeClearFailure(error, intl) || message,
+        describeClearCleanupError(error, stoppingSubsystems, intl),
       );
       clearInFlight.current = false;
       setIsClearing(false);
