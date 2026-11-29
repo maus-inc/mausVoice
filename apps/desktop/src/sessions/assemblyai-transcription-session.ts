@@ -134,7 +134,12 @@ export const startAssemblyAIStreaming = async (
 
         if (!ws || ws.readyState !== WebSocket.OPEN) {
           cleanup();
-          settleFinalize({ transcript: getText(), settlement: "not_open" });
+          const outcome = {
+            transcript: getText(),
+            settlement: "not_open" as const,
+          };
+          bookkeeper.record(outcome);
+          settleFinalize(outcome);
           return;
         }
 

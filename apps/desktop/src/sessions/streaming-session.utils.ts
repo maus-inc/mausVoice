@@ -205,6 +205,13 @@ export type FinalizeBookkeeper = {
    * message arrives, so the second caller must wait for it too.
    */
   pendingOutcome: () => Promise<FinalizationOutcome> | null;
+  /**
+   * Records the outcome of a stop that failed before it started waiting, for
+   * example a stream that is already gone. Nothing is in flight to release,
+   * but a later stop must still report this settlement instead of claiming the
+   * recording was confirmed.
+   */
+  record: (outcome: FinalizationOutcome) => void;
 };
 
 /**
@@ -249,6 +256,9 @@ export const createFinalizeBookkeeper = (options: {
     },
     settledOutcome: () => finished,
     pendingOutcome: () => pendingOutcome,
+    record: (outcome) => {
+      finished = outcome;
+    },
     begin: (begin) => {
       let resolveJoined: (outcome: FinalizationOutcome) => void = () => {};
       pendingOutcome = new Promise<FinalizationOutcome>((resolve) => {

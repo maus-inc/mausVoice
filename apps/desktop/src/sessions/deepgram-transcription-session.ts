@@ -128,7 +128,12 @@ const startDeepgramStreaming = async (
         // provider. That is a different failure from a provider that is slow to
         // confirm, and the caller reports it as such.
         cleanup();
-        settleFinalize({ transcript: getText(), settlement: "not_open" });
+        const outcome = {
+          transcript: getText(),
+          settlement: "not_open" as const,
+        };
+        bookkeeper.record(outcome);
+        settleFinalize(outcome);
         return;
       }
 

@@ -485,6 +485,30 @@ describe("ElevenLabs stop ordering (issue #398)", () => {
     });
   });
 
+  it("keeps reporting unsent audio when a stop is repeated after the socket went", async () => {
+    const { session, socket } = await startSession();
+    socket.onmessage?.({
+      data: JSON.stringify({
+        message_type: "partial_transcript",
+        text: "half",
+      }),
+    });
+    socket.close();
+    socket.readyState = FakeWebSocket.CLOSED;
+
+    const first = await session.finalize({ samples: [], sampleRate: 16000 });
+    expect(first.warnings).toHaveLength(1);
+
+    // There is still no evidence the tail arrived, so a retried stop must
+    // report the same warning rather than a clean transcript.
+    await expect(
+      session.finalize({ samples: [], sampleRate: 16000 }),
+    ).resolves.toMatchObject({
+      rawTranscript: first.rawTranscript,
+      warnings: first.warnings,
+    });
+  });
+
   it("bounds the wait with the shared ElevenLabs bound, not 6 s", async () => {
     vi.useFakeTimers();
     const { session } = await startSession();

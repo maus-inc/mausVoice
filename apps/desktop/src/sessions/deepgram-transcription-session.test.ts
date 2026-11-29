@@ -601,6 +601,28 @@ describe("Deepgram stop ordering (issue #398)", () => {
     ]);
   });
 
+  it("keeps reporting unsent audio when a stop is repeated after the socket went", async () => {
+    const { session, socket } = await startLiveSession();
+    sendResults(socket, "half a sentence");
+    socket.close();
+    socket.readyState = MockWebSocket.CLOSED;
+
+    const first = await session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 16_000,
+    });
+    expect(first.warnings).toHaveLength(1);
+
+    // A retried stop must not turn "the end was never sent" into a clean
+    // transcript: there is still no evidence the words arrived.
+    await expect(
+      session.finalize({ samples: new Float32Array(), sampleRate: 16_000 }),
+    ).resolves.toMatchObject({
+      rawTranscript: first.rawTranscript,
+      warnings: first.warnings,
+    });
+  });
+
   it("waits the shared Deepgram bound rather than 3 s, then reports the timeout", async () => {
     vi.useFakeTimers();
     try {

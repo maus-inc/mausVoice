@@ -423,6 +423,32 @@ describe("AssemblyAI stop ordering (issue #398)", () => {
     });
   });
 
+  it("keeps reporting unsent audio when a stop is repeated after the socket went", async () => {
+    const session = await startAssemblyAIStreaming("test-key", 16000, []);
+    const socket = createdSockets.at(-1)!;
+    socket.onmessage?.({
+      data: JSON.stringify({
+        type: "Turn",
+        end_of_turn: true,
+        turn_order: 0,
+        transcript: "half a sentence",
+      }),
+    });
+    socket.close();
+    socket.readyState = FakeWebSocket.CLOSED;
+
+    const first = await session.finalize();
+    expect(first).toMatchObject({
+      transcript: "half a sentence",
+      settlement: "not_open",
+    });
+
+    await expect(session.finalize()).resolves.toMatchObject({
+      transcript: "half a sentence",
+      settlement: "not_open",
+    });
+  });
+
   it("bounds the wait with the shared AssemblyAI bound, not a fixed 2 s", async () => {
     vi.useFakeTimers();
     const session = await startAssemblyAIStreaming("test-key", 16000, []);

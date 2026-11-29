@@ -408,7 +408,12 @@ const startElevenLabsStreaming = async (
         const socketOpen = ws?.readyState === WebSocket.OPEN;
         if (!socketOpen) {
           cleanup();
-          settleFinalize({ transcript: getText(), settlement: "not_open" });
+          const outcome = {
+            transcript: getText(),
+            settlement: "not_open" as const,
+          };
+          bookkeeper.record(outcome);
+          settleFinalize(outcome);
           return;
         }
 
