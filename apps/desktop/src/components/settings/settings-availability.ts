@@ -14,6 +14,7 @@ import {
 } from "../../utils/user.utils";
 import { globalKeyStreamIsLive } from "../../utils/keyboard.utils";
 import { getPlatform } from "../../utils/platform.utils";
+import { isPostProcessingOff } from "../../utils/post-processing.utils";
 import { isPillPlacementAvailable } from "./PillPlacementSetting";
 import type { SettingAvailability } from "../../utils/settings-registry";
 
@@ -40,6 +41,7 @@ export const useSettingsAvailability = (): SettingAvailability => {
         transcriptionPrefs.mode,
       ),
       stylingMode: getEffectiveStylingMode(state),
+      postProcessingOff: isPostProcessingOff(state),
       incognitoModeEnabled: preferences?.incognitoModeEnabled ?? false,
       transcriptionProvider:
         transcriptionPrefs.mode === "api" ? transcriptionPrefs.provider : null,
@@ -87,6 +89,7 @@ export const useSettingsAvailability = (): SettingAvailability => {
   const {
     dictationLimitEnabled,
     stylingMode,
+    postProcessingOff,
     incognitoModeEnabled,
     transcriptionProvider,
     audioDisclosureVisible,
@@ -116,6 +119,12 @@ export const useSettingsAvailability = (): SettingAvailability => {
       // permanent hiding of a control that never depended on it.
       dictation_limit: dictationLimitEnabled,
       automatic_style_loading: stylingMode === "manual",
+      // Hidden, not disabled. The preference decides whether a short dictation
+      // skips the provider call; with post-processing off there is no provider
+      // call to skip, because local styling is the only thing that can run.
+      // Keeping a switch on screen for a choice that no longer exists was what
+      // made the off state read as a partial setting rather than as one.
+      fast_styling_for_short_dictations: !postProcessingOff,
       include_incognito_in_stats: incognitoModeEnabled,
       learn_from_corrections: supportsCorrectionWatch,
       always_run_as_administrator: isWindows,
@@ -137,6 +146,7 @@ export const useSettingsAvailability = (): SettingAvailability => {
     [
       dictationLimitEnabled,
       stylingMode,
+      postProcessingOff,
       incognitoModeEnabled,
       supportsCorrectionWatch,
       isWindows,

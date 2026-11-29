@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { VoquillMigrationReport } from "@maus-inc/desktop-native-apis";
-import type { ApiKey } from "@maus-inc/types";
+import type { ApiKey, Tone } from "@maus-inc/types";
 import { ThemeProvider } from "@mui/material";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -39,6 +39,15 @@ const makeAttentionKey = (id: string): ApiKey => ({
   credentialStatus: "needs_reentry",
   credentialIssue: "legacy_encryption",
   createdAt: "2026-11-24T00:00:00Z",
+});
+
+const makeSystemTone = (id: string, name: string, sortOrder: number): Tone => ({
+  id,
+  name,
+  promptTemplate: `${name} prompt`,
+  isSystem: true,
+  createdAt: 0,
+  sortOrder,
 });
 
 const makeMigrationReport = (
@@ -135,6 +144,53 @@ describe("AiModelsSettingsPage", () => {
     );
     expect(container.textContent).toContain(
       "Previous Voquill Cloud mode selections were reset to local or off during migration. Choose a local model or personal API provider below.",
+    );
+  });
+
+  it("explains the local fallback in the off state and drops it once a provider is set", () => {
+    setAppState((s) => ({
+      ...s,
+      toneById: {
+        default: makeSystemTone("default", "Polished", 0),
+        email: makeSystemTone("email", "Email", 2),
+      },
+      settings: {
+        ...s.settings,
+        aiPostProcessing: { ...s.settings.aiPostProcessing, mode: "none" },
+      },
+    }));
+
+    render();
+
+    // The off state has to say that styling still happens and that a custom
+    // style does not. It names no individual styles: that list read as a
+    // quality promise for the structured styles and had to be translated and
+    // ordered, so the docs carry it instead.
+    expect(container.textContent).toContain("AI post-processing is off");
+    expect(container.textContent).toContain(
+      "Built-in styles still run on this device, with no network call. Custom styles need AI.",
+    );
+    expect(container.textContent).not.toContain("Polished and Email");
+    // The switch decides whether a short dictation skips the provider call. In
+    // the off state there is no provider call, so offering it would present the
+    // same choice twice and imply the local styling could be turned off here.
+    expect(container.textContent).not.toContain(
+      "Fast styling for short dictations",
+    );
+
+    act(() => {
+      setAppState((s) => ({
+        ...s,
+        settings: {
+          ...s.settings,
+          aiPostProcessing: { ...s.settings.aiPostProcessing, mode: "api" },
+        },
+      }));
+    });
+
+    expect(container.textContent).not.toContain("AI post-processing is off");
+    expect(container.textContent).toContain(
+      "Fast styling for short dictations",
     );
   });
 

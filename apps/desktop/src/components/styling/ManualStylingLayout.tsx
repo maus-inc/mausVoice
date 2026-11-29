@@ -1,4 +1,4 @@
-import { Link, Stack, Typography } from "@mui/material";
+import { Box, Link, Stack, Typography } from "@mui/material";
 import { FormattedMessage } from "react-intl";
 import { loadTones } from "../../actions/tone.actions";
 import { useAsyncEffect } from "../../hooks/async.hooks";
@@ -8,9 +8,11 @@ import {
   SWITCH_WRITING_STYLE_BACKWARD_HOTKEY,
   SWITCH_WRITING_STYLE_FORWARD_HOTKEY,
 } from "../../utils/keyboard.utils";
+import { isPostProcessingOff } from "../../utils/post-processing.utils";
 import { getActiveManualToneIds } from "../../utils/tone.utils";
 import { HotkeyBadge } from "../common/HotkeyBadge";
 import { ScrollListPage } from "../common/ScrollListPage";
+import { LocalStylingNotice } from "./LocalStylingNotice";
 import { ManualAddStyle } from "./ManualAddStyle";
 import { ManualStylingRow } from "./ManualStylingRow";
 
@@ -85,11 +87,31 @@ export function ManualStylingLayout() {
   }, []);
 
   const toneIds = useAppStore((state) => getActiveManualToneIds(state));
+  const postProcessingOff = useAppStore(isPostProcessingOff);
 
   return (
     <ScrollListPage
       title={<FormattedMessage defaultMessage="Writing Styles" />}
-      subtitle={<StylingSubtitle />}
+      subtitle={
+        postProcessingOff ? (
+          // The list below mixes built-in styles with custom prompts, and only
+          // the first kind can run without a provider. The note says which is
+          // which before a style is picked, not after a dictation comes back
+          // unstyled.
+          //
+          // A block, not a stack: the subtitle interpolates hotkey badges into
+          // its sentence, and a flex container would stack each part of that
+          // sentence on its own line.
+          <Box>
+            <StylingSubtitle />
+            <Box sx={{ mt: 1.5 }}>
+              <LocalStylingNotice />
+            </Box>
+          </Box>
+        ) : (
+          <StylingSubtitle />
+        )
+      }
       action={<ManualAddStyle />}
       items={toneIds}
       computeItemKey={(id) => id}
