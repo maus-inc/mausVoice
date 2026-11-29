@@ -14,7 +14,7 @@ Bar 40px (DESIGN.md says ~46 — code is 40), level1 @ .88/.92 + blur(18px) satu
 
 ## Motion
 
-Toggle transitions 150ms easeOut (bg/color/transform). Choosing Light, Dark or System with a pointer crossfades the palette over 150ms easeOut (canvas, surfaces, borders, text) and nothing else; keyboard choices, system changes and reduced motion snap. Maximize glyph morphs Square↔Copy via MorphNavIcon; no bounce.
+Toggle transitions 150ms easeOut (bg/color/transform). Choosing Light, Dark or System with a pointer crossfades palette surfaces, borders and text over 150ms easeOut, and nothing else. Canvas content crossfades only where the View Transition API runs (macOS and Windows); on Linux it snaps. Keyboard choices, system changes and reduced motion snap. Maximize glyph morphs Square↔Copy via MorphNavIcon; no bounce.
 
 ## States
 
