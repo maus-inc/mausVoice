@@ -1,26 +1,117 @@
-import { Stack, Typography } from "@mui/material";
+import { Box, Stack, Typography } from "@mui/material";
 import { useCallback } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
+import { showErrorSnackbar } from "../../actions/app.actions";
+import { loadAppTargets } from "../../actions/app-target.actions";
 import { loadTones, setActiveTone } from "../../actions/tone.actions";
 import { useAsyncEffect } from "../../hooks/async.hooks";
+import type { TonesLoadStatus } from "../../state/tones.state";
 import { useAppStore } from "../../store";
 import { getGenerativePrefs } from "../../utils/user.utils";
+import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { ScrollListPage } from "../common/ScrollListPage";
+import { skeletonBarSx } from "../common/skeleton-bar.styles";
 import { ToneSelect } from "../tones/ToneSelect";
 import { PostProcessingDisabledTooltip } from "./PostProcessingDisabledTooltip";
 import { AppStylingRow } from "./AppStylingRow";
+
+const APP_TARGET_SKELETON_WIDTHS = ["28%", "34%", "24%"] as const;
+
+const AppStylingListSkeleton = ({ label }: { label: string }) => (
+  <Box
+    role="status"
+    aria-busy="true"
+    aria-label={label}
+    data-testid="app-styling-list-skeleton"
+  >
+    {APP_TARGET_SKELETON_WIDTHS.map((nameWidth, index) => (
+      <Stack
+        key={index}
+        direction="row"
+        spacing={1.5}
+        sx={{ alignItems: "center", justifyContent: "space-between", py: 1.25 }}
+      >
+        <Stack
+          direction="row"
+          spacing={1.5}
+          sx={{ alignItems: "center", flex: 1 }}
+        >
+          <Box
+            sx={{
+              ...skeletonBarSx,
+              width: 32,
+              height: 32,
+              borderRadius: 1.5,
+              flexShrink: 0,
+            }}
+          />
+          <Box sx={{ ...skeletonBarSx, width: nameWidth, height: 16 }} />
+        </Stack>
+        <Box
+          sx={{
+            ...skeletonBarSx,
+            width: 140,
+            height: 32,
+            borderRadius: 1.5,
+            flexShrink: 0,
+          }}
+        />
+      </Stack>
+    ))}
+  </Box>
+);
+
+const isPendingStatus = (status: TonesLoadStatus): boolean =>
+  status === "idle" || status === "loading";
+
+const isInitialAppStylingLoading = (
+  count: number,
+  tonesStatus: TonesLoadStatus,
+  appTargetsStatus: TonesLoadStatus,
+): boolean =>
+  count === 0 &&
+  tonesStatus !== "error" &&
+  appTargetsStatus !== "error" &&
+  (isPendingStatus(tonesStatus) || isPendingStatus(appTargetsStatus));
+
+const isInitialAppStylingError = (
+  count: number,
+  tonesStatus: TonesLoadStatus,
+  appTargetsStatus: TonesLoadStatus,
+): boolean =>
+  count === 0 && (tonesStatus === "error" || appTargetsStatus === "error");
+
+const retryAppStylingLoad = async () => {
+  try {
+    await Promise.all([loadTones(), loadAppTargets()]);
+  } catch (error) {
+    showErrorSnackbar(error);
+  }
+};
 
 export function AppStylingLayout() {
   const intl = useIntl();
 
   useAsyncEffect(async () => {
-    await loadTones();
+    await retryAppStylingLoad();
   }, []);
 
   const sortedAppTargetIds = useAppStore((state) =>
     Object.values(state.appTargetById)
       .sort((left, right) => left.name.localeCompare(right.name))
       .map((target) => target.id),
+  );
+  const tonesStatus = useAppStore((state) => state.tones.status);
+  const appTargetsStatus = useAppStore((state) => state.tones.appTargetsStatus);
+  const isInitialLoading = isInitialAppStylingLoading(
+    sortedAppTargetIds.length,
+    tonesStatus,
+    appTargetsStatus,
+  );
+  const isInitialError = isInitialAppStylingError(
+    sortedAppTargetIds.length,
+    tonesStatus,
+    appTargetsStatus,
   );
 
   const activeToneId = useAppStore((state) => {
@@ -54,31 +145,46 @@ export function AppStylingLayout() {
         </PostProcessingDisabledTooltip>
       }
       items={sortedAppTargetIds}
+      loading={isInitialLoading}
+      loadingState={
+        <AppStylingListSkeleton
+          label={intl.formatMessage({ defaultMessage: "Loading app styles" })}
+        />
+      }
       computeItemKey={(id) => id}
       renderItem={(id) => <AppStylingRow key={id} id={id} />}
       emptyState={
-        <Stack
-          spacing={1}
-          sx={{
-            alignItems: "flex-start",
-            width: 300,
-            alignSelf: "center",
-            mx: "auto",
-          }}
-        >
-          <Typography variant="h6">
-            <FormattedMessage defaultMessage="How it works" />
-          </Typography>
-          <Typography variant="body2">
-            <FormattedMessage defaultMessage="1. Open up the app you want to style (like Slack or Chrome)." />
-          </Typography>
-          <Typography variant="body2">
-            <FormattedMessage defaultMessage='2. Click on the mausVoice icon in the menu bar, and click "Register current app".' />
-          </Typography>
-          <Typography variant="body2">
-            <FormattedMessage defaultMessage="3. Go back to mausVoice, and select a writing style for that app." />
-          </Typography>
-        </Stack>
+        isInitialError ? (
+          <ListLoadErrorState
+            title={
+              <FormattedMessage defaultMessage="Couldn't load your app styles." />
+            }
+            onRetry={() => void retryAppStylingLoad()}
+          />
+        ) : (
+          <Stack
+            spacing={1}
+            sx={{
+              alignItems: "flex-start",
+              width: 300,
+              alignSelf: "center",
+              mx: "auto",
+            }}
+          >
+            <Typography variant="h6">
+              <FormattedMessage defaultMessage="How it works" />
+            </Typography>
+            <Typography variant="body2">
+              <FormattedMessage defaultMessage="1. Open up the app you want to style (like Slack or Chrome)." />
+            </Typography>
+            <Typography variant="body2">
+              <FormattedMessage defaultMessage='2. Click on the mausVoice icon in the menu bar, and click "Register current app".' />
+            </Typography>
+            <Typography variant="body2">
+              <FormattedMessage defaultMessage="3. Go back to mausVoice, and select a writing style for that app." />
+            </Typography>
+          </Stack>
+        )
       }
     />
   );

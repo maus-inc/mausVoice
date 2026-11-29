@@ -11,12 +11,59 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { MAX_PREVIEW_SAMPLE_LEN } from "../../actions/tone-preview.actions";
 import type { TonePreviewFields } from "../../actions/tone-preview.actions";
 import type { useTonePreview } from "./useTonePreview";
 import { countLabel } from "./tone-form.utils";
+
+export const TonePreviewStatus = ({
+  preview,
+  unavailableExtra,
+}: {
+  preview: ReturnType<typeof useTonePreview>;
+  unavailableExtra?: ReactNode;
+}) => {
+  if (preview.status === "running") {
+    return (
+      <Box role="status" sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+        <CircularProgress size={18} />
+        <Typography variant="body2" color="text.secondary">
+          <FormattedMessage defaultMessage="Styling the sample..." />
+        </Typography>
+      </Box>
+    );
+  }
+  if (preview.status === "done") {
+    return (
+      <Alert severity="success">
+        <Typography variant="body2" sx={{ whiteSpace: "pre-wrap" }}>
+          {preview.output}
+        </Typography>
+      </Alert>
+    );
+  }
+  if (preview.status === "error") {
+    return (
+      <Alert severity="error">
+        <AlertTitle>
+          <FormattedMessage defaultMessage="Preview failed." />
+        </AlertTitle>
+        {preview.error}
+      </Alert>
+    );
+  }
+  if (preview.status === "unavailable") {
+    return (
+      <Alert severity="info">
+        <FormattedMessage defaultMessage="No text-generation provider is configured, so the preview cannot run." />
+        {unavailableExtra ? <> {unavailableExtra}</> : null}
+      </Alert>
+    );
+  }
+  return null;
+};
 
 type TonePreviewPanelProps = {
   preview: ReturnType<typeof useTonePreview>;
@@ -72,6 +119,7 @@ export const TonePreviewPanel = ({
               size="small"
               onClick={() => preview.run(fields, sampleText)}
               disabled={preview.status === "running" || !canRun}
+              aria-busy={preview.status === "running" || undefined}
             >
               <FormattedMessage defaultMessage="Run preview" />
             </Button>
@@ -81,34 +129,7 @@ export const TonePreviewPanel = ({
               </Button>
             )}
           </Box>
-          {preview.status === "running" && (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-              <CircularProgress size={18} />
-              <Typography variant="body2" color="text.secondary">
-                <FormattedMessage defaultMessage="Styling the sample..." />
-              </Typography>
-            </Box>
-          )}
-          {preview.status === "done" && (
-            <Alert severity="success">
-              <Typography variant="body2" sx={{ whiteSpace: "pre-wrap" }}>
-                {preview.output}
-              </Typography>
-            </Alert>
-          )}
-          {preview.status === "error" && (
-            <Alert severity="error">
-              <AlertTitle>
-                <FormattedMessage defaultMessage="Preview failed." />
-              </AlertTitle>
-              {preview.error}
-            </Alert>
-          )}
-          {preview.status === "unavailable" && (
-            <Alert severity="info">
-              <FormattedMessage defaultMessage="No text-generation provider is configured, so the preview cannot run." />
-            </Alert>
-          )}
+          <TonePreviewStatus preview={preview} />
         </Stack>
       </AccordionDetails>
     </Accordion>

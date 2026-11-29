@@ -1141,6 +1141,9 @@ const supportsContext = (key: SettingsApiKey, context: ApiKeyListContext) => {
 const generateApiKeyId = () =>
   `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
+const isPendingApiKeysStatus = (status: string): boolean =>
+  status === "idle" || status === "loading";
+
 export const ApiKeyList = ({
   selectedApiKeyId,
   onChange,
@@ -1358,6 +1361,8 @@ export const ApiKeyList = ({
   const loadingState = (
     <Stack
       spacing={1}
+      role="status"
+      aria-busy="true"
       sx={{
         alignItems: "center",
       }}
@@ -1436,7 +1441,8 @@ export const ApiKeyList = ({
     </Stack>
   );
 
-  const shouldShowLoading = status === "loading" && apiKeys.length === 0;
+  const shouldShowLoading =
+    isPendingApiKeysStatus(status) && apiKeys.length === 0;
   const shouldShowError = status === "error" && apiKeys.length === 0;
   const shouldShowEmpty =
     apiKeys.length === 0 &&

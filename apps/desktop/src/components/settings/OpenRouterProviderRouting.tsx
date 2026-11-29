@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, ChevronDown, Plus, X } from "lucide-react";
 import {
   Box,
+  Button,
   Checkbox,
   Collapse,
   FormControl,
@@ -25,6 +26,7 @@ import {
 } from "../../actions/openrouter.actions";
 import { useAppStore } from "../../store";
 import { cssTransition, duration } from "../../styles/motion";
+import { skeletonBarSx } from "../common/skeleton-bar.styles";
 
 type OpenRouterProviderRoutingProps = {
   apiKeyId: string;
@@ -90,6 +92,70 @@ const ProviderOrderRow = ({
         <X size={20} strokeWidth={1.9} />
       </IconButton>
     </Paper>
+  );
+};
+
+const ProviderAddControl = ({
+  hasLoadedProviders,
+  providersStatus,
+  availableToAdd,
+  onAddProvider,
+}: {
+  hasLoadedProviders: boolean;
+  providersStatus: "idle" | "loading" | "success" | "error";
+  availableToAdd: Array<{ slug: string; name: string }>;
+  onAddProvider: (slug: string) => void;
+}) => {
+  const intl = useIntl();
+  if (!hasLoadedProviders && providersStatus === "loading") {
+    return (
+      <Box
+        role="status"
+        aria-busy="true"
+        aria-label={intl.formatMessage({ defaultMessage: "Loading providers" })}
+        data-testid="openrouter-providers-skeleton"
+        sx={{ ...skeletonBarSx, width: 200, height: 40, borderRadius: 1.5 }}
+      />
+    );
+  }
+  if (!hasLoadedProviders && providersStatus === "error") {
+    return (
+      <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+        <Typography variant="body2" color="text.secondary" role="status">
+          <FormattedMessage defaultMessage="Couldn't load providers." />
+        </Typography>
+        <Button size="small" onClick={() => void loadOpenRouterProviders()}>
+          <FormattedMessage defaultMessage="Try again" />
+        </Button>
+      </Stack>
+    );
+  }
+  if (availableToAdd.length === 0) return null;
+  return (
+    <FormControl size="small" sx={{ minWidth: 200 }}>
+      <InputLabel id="add-provider-label">
+        <FormattedMessage defaultMessage="Add provider" />
+      </InputLabel>
+      <Select
+        labelId="add-provider-label"
+        value=""
+        label={<FormattedMessage defaultMessage="Add provider" />}
+        onChange={(e) => onAddProvider(e.target.value)}
+        startAdornment={
+          <Plus
+            size={20}
+            strokeWidth={1.9}
+            style={{ marginRight: 4, flexShrink: 0 }}
+          />
+        }
+      >
+        {availableToAdd.map((provider) => (
+          <MenuItem key={provider.slug} value={provider.slug}>
+            {provider.name}
+          </MenuItem>
+        ))}
+      </Select>
+    </FormControl>
   );
 };
 
@@ -230,6 +296,10 @@ export const OpenRouterProviderRouting = ({
     <Box sx={{ mt: 1.5 }}>
       {/* Collapsed header */}
       <Box
+        component="button"
+        type="button"
+        disabled={disabled}
+        aria-expanded={expanded}
         onClick={handleToggleExpand}
         sx={{
           display: "flex",
@@ -238,6 +308,17 @@ export const OpenRouterProviderRouting = ({
           cursor: disabled ? "default" : "pointer",
           opacity: disabled ? 0.5 : 1,
           py: 0.5,
+          px: 0,
+          border: 0,
+          background: "transparent",
+          font: "inherit",
+          textAlign: "left",
+          borderRadius: 1,
+          "&:focus-visible": {
+            outline: "2px solid",
+            outlineColor: "primary.main",
+            outlineOffset: 2,
+          },
           // The chevron rests muted and lifts to the title's tone on hover, so
           // the header answers the pointer. Without the resting colour it would
           // inherit `text.primary` and the hover rule would change nothing.
@@ -332,32 +413,12 @@ export const OpenRouterProviderRouting = ({
                 </Stack>
               )}
 
-              {availableToAdd.length > 0 && (
-                <FormControl size="small" sx={{ minWidth: 200 }}>
-                  <InputLabel id="add-provider-label">
-                    <FormattedMessage defaultMessage="Add provider" />
-                  </InputLabel>
-                  <Select
-                    labelId="add-provider-label"
-                    value=""
-                    label={<FormattedMessage defaultMessage="Add provider" />}
-                    onChange={(e) => handleAddProvider(e.target.value)}
-                    startAdornment={
-                      <Plus
-                        size={20}
-                        strokeWidth={1.9}
-                        style={{ marginRight: 4, flexShrink: 0 }}
-                      />
-                    }
-                  >
-                    {availableToAdd.map((provider) => (
-                      <MenuItem key={provider.slug} value={provider.slug}>
-                        {provider.name}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-              )}
+              <ProviderAddControl
+                hasLoadedProviders={providers.length > 0}
+                providersStatus={providersStatus}
+                availableToAdd={availableToAdd}
+                onAddProvider={handleAddProvider}
+              />
             </Box>
 
             {/* Allow Fallbacks */}
