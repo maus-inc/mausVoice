@@ -246,10 +246,9 @@ const startElevenLabsStreaming = async (
       }
 
       if (force && pendingSampleCountRef.value === 0) {
-        // Guard the terminal commit send the same way sendAudioChunk guards a
-        // normal send. A socket that closes between the readyState check and
-        // this send would otherwise reject finalize() instead of degrading to
-        // a transcript.
+        // A forced flush with nothing queued still sends the closing commit. It
+        // carries no audio and no padding, and it is what asks the server to
+        // commit whatever it is still holding as a partial.
         sendTerminalCommit();
         return;
       }
@@ -264,19 +263,25 @@ const startElevenLabsStreaming = async (
           break;
         }
 
-        let chunk = drain(chunkSize);
-        if (force && chunk.length > 0 && chunk.length < minSamplesPerChunk) {
-          const padded = new Float32Array(minSamplesPerChunk);
-          padded.set(chunk);
-          chunk = padded;
-        }
-
+        // A forced flush sends the tail as it is. Padding it up to the 20 ms
+        // minimum would add audio the user never spoke, and the commit rides
+        // this frame, so the padding would be part of the recording.
+        const chunk = drain(chunkSize);
         if (chunk.length === 0) {
           break;
         }
 
+        // Only the last drained frame carries the commit. Earlier frames are
+        // ordinary audio and must not close the utterance early.
         const isLastChunk = force && pendingSampleCountRef.value === 0;
         sendAudioChunk(chunk, isLastChunk);
+
+        if (isLastChunk) {
+          // A closing commit behind the flagged frame, so the server commits
+          // even if the flag on that frame is not honoured. Empty audio, the
+          // same frame the no-audio branch above sends.
+          sendTerminalCommit();
+        }
       }
     };
 

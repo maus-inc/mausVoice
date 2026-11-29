@@ -8,13 +8,7 @@ import {
 } from "../utils/prompt.utils";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
-import {
-  isUnconfirmedSettlement,
-  unconfirmedFinalizationWarning,
-  type FinalizationSettlement,
-} from "./finalization-contract";
 import type { FinalizationOutcome } from "./streaming-session.utils";
-import type { TranscriptionSessionResult } from "../types/transcription-session.types";
 import { getStartupAbortReason } from "./provider-startup.utils";
 
 const PROVIDER_LABEL = "Azure";
@@ -72,7 +66,10 @@ export class AzureTranscriptionSession extends BaseApiTranscriptionSession {
           const outcome = await streamSession.finalize();
           return {
             transcript: outcome.transcript,
-            settlement: outcome.settlement as FinalizationSettlement,
+            // The voice-ai package reports the same settlement union this
+            // module imports, so this is a narrowing and not a cast to a
+            // different vocabulary.
+            settlement: outcome.settlement,
           };
         },
       };
@@ -88,13 +85,3 @@ export class AzureTranscriptionSession extends BaseApiTranscriptionSession {
     return false;
   }
 }
-
-/** The warning a row carries when Azure never confirmed it finished. */
-export const azureUnconfirmedWarning = (
-  settlement: FinalizationSettlement,
-): string | null =>
-  isUnconfirmedSettlement(settlement)
-    ? unconfirmedFinalizationWarning(PROVIDER_LABEL, settlement)
-    : null;
-
-export type { TranscriptionSessionResult };

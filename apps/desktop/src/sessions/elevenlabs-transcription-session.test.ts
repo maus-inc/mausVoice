@@ -344,6 +344,10 @@ describe("ElevenLabs audio retention across a socket close", () => {
   });
 });
 
+/** Samples in one base64 PCM16 payload, as the session builds it. */
+const sampleCount = (base64: string): number =>
+  Buffer.from(base64, "base64").byteLength / 2;
+
 /** The last message the session sent, decoded. */
 const lastSent = (socket: FakeWebSocket): Record<string, unknown> => {
   const frame = socket.sent.at(-1);
@@ -370,7 +374,7 @@ describe("ElevenLabs stop ordering (issue #398)", () => {
     });
   };
 
-  it("commits the final audio chunk instead of leaving it queued", async () => {
+  it("commits the queued tail instead of leaving it in the app", async () => {
     const { session, socket } = await startSession();
     // A partial chunk: 10 ms is held back by the 20 ms minimum, so a stop has
     // to force it out or the last words never leave the app.
@@ -380,13 +384,18 @@ describe("ElevenLabs stop ordering (issue #398)", () => {
     const pending = session.finalize({ samples: [], sampleRate: 16000 });
     await Promise.resolve();
 
-    // One frame, and it is the tail carrying the commit. Audio left in the
-    // queue at stop is the words nobody hears.
-    expect(socket.sent.length).toBe(1);
-    const frame = lastSent(socket);
-    expect(frame.message_type).toBe("input_audio_chunk");
-    expect(frame.commit).toBe(true);
-    expect(frame.audio_base_64).not.toBe("");
+    // Two frames: the tail, committed, then the closing commit that asks for
+    // whatever the server still holds. Audio left in the queue at stop is the
+    // words nobody hears.
+    expect(socket.sent.length).toBe(2);
+    const tail = JSON.parse(socket.sent[0]!) as Record<string, unknown>;
+    expect(tail.message_type).toBe("input_audio_chunk");
+    expect(tail.commit).toBe(true);
+    expect(tail.audio_base_64).not.toBe("");
+    // 10 ms of audio is under the 20 ms minimum chunk. The tail is sent as it
+    // is, not padded with silence, because the padding would be part of the
+    // committed recording.
+    expect(sampleCount(tail.audio_base_64 as string)).toBe(160);
 
     sendCommitted(socket, "the last words");
     await expect(pending).resolves.toMatchObject({
@@ -395,17 +404,17 @@ describe("ElevenLabs stop ordering (issue #398)", () => {
     });
   });
 
-  it("sends a closing commit when the last audio chunk already went out", async () => {
+  it("sends one closing commit when the last audio chunk already went out", async () => {
     const { session, socket } = await startSession();
     // A whole minimum-sized chunk goes out on write, so at stop there is no
-    // audio left to flush. The closing commit is what tells the server that
-    // the audio is over.
+    // audio left to flush.
     session.writeAudioChunk(chunk());
     socket.sent.length = 0;
 
     const pending = session.finalize({ samples: [], sampleRate: 16000 });
     await Promise.resolve();
 
+    expect(socket.sent.length).toBe(1);
     expect(lastSent(socket)).toMatchObject({
       message_type: "input_audio_chunk",
       audio_base_64: "",
