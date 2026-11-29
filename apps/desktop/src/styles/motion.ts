@@ -17,6 +17,24 @@ export const duration = {
   exit: 0.18,
 } as const;
 
+/**
+ * Build a CSS `transition` value from the shared tokens.
+ *
+ * Product surfaces were each writing their own `"opacity 150ms ease"` string,
+ * which drifts from the motion language one hardcoded literal at a time. This
+ * keeps the duration and easing coming from {@link duration} and the shared
+ * curves, so a hover fade in Settings and a hover fade in Chats acknowledge at
+ * the same speed with the same ease-out. Defaults to the fast-feedback token;
+ * pass `duration.base` for a slower state change or a specific curve where the
+ * surface already speaks it. `motion-token-coverage.test.ts` fails any new
+ * hardcoded transition time so the drift cannot quietly return.
+ */
+export const cssTransition = (
+  property: string,
+  seconds: number = duration.fast,
+  ease: readonly number[] = easeOutCubic,
+): string => `${property} ${seconds}s ${cssEase(ease)}`;
+
 /** Continuous loading spin: one full turn on the base pulse, never eased. */
 export const spinContinuous = {
   repeat: Infinity,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   cssEase,
+  cssTransition,
   duration,
   easeInOutCubic,
   easeOutCubic,
@@ -61,5 +62,19 @@ describe("motion profiles", () => {
     expect(skeletonPulse.minOpacity).toBeGreaterThan(0.3);
     expect(skeletonPulse.maxOpacity).toBeLessThanOrEqual(1);
     expect(skeletonPulse.minOpacity).toBeLessThan(skeletonPulse.maxOpacity);
+  });
+
+  it("builds CSS transitions from the shared duration and easing tokens", () => {
+    // Default is the fast-feedback token with the shared ease-out curve.
+    expect(cssTransition("opacity")).toBe(
+      `opacity ${duration.fast}s ${cssEase(easeOutCubic)}`,
+    );
+    // A slower state change and a specific curve are explicit, not literal.
+    expect(cssTransition("flex-grow", duration.exit, easeOutQuint)).toBe(
+      `flex-grow ${duration.exit}s ${cssEase(easeOutQuint)}`,
+    );
+    // The emitted string carries no hardcoded millisecond literal, which is
+    // what the motion-token-coverage guard relies on.
+    expect(cssTransition("background-color")).not.toMatch(/\d+ms/);
   });
 });

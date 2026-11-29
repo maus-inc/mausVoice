@@ -6,6 +6,7 @@ import { FormattedMessage, useIntl } from "react-intl";
 import { useLocalStorage } from "../../hooks/local-storage.hooks";
 import { useAppStore } from "../../store";
 import { getMyUser } from "../../utils/user.utils";
+import { cssTransition } from "../../styles/motion";
 import { StorageImage } from "../common/StorageImage";
 
 type ChecklistItem = {
@@ -26,7 +27,7 @@ function ChecklistRow({ item }: { item: ChecklistItem }) {
         px: 0.5,
         borderRadius: 1,
         "&:hover": { bgcolor: "var(--app-palette-level1)" },
-        transition: "background-color 0.15s",
+        transition: cssTransition("background-color"),
       }}
     >
       {item.done ? (

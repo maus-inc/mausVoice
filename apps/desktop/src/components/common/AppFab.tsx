@@ -1,5 +1,6 @@
 import { Box, Fab, Stack, type FabProps } from "@mui/material";
 import React, { useLayoutEffect, useRef, useState } from "react";
+import { cssTransition, duration } from "../../styles/motion";
 
 export type AppFabProps = Omit<FabProps, "variant"> & {
   onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
@@ -45,7 +46,7 @@ export const AppFab = ({
       disabled={disabled}
       sx={{
         minWidth: labelWidth,
-        transition: "transform 100ms var(--ease-out-cubic)",
+        transition: cssTransition("transform", duration.instant),
         "&:active:not(:disabled)": {
           transform: "scale(0.97)",
         },

@@ -1,0 +1,115 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+/**
+ * The motion language depends on one source of timing.
+ *
+ * #406 §2 says motion values must come from the shared system rather than
+ * arbitrary component-level timings, and #311's acceptance criteria ask for
+ * shared tokens that define consistent timing/easing. The drift this suite
+ * exists to catch is quiet: a surface writes `transition: "opacity 150ms ease"`
+ * inline, the value looks close enough to a token that nobody flags it, and a
+ * year later forty surfaces each acknowledge at their own speed with their own
+ * curve. A behavioural test cannot see a hardcoded string, so this reads the
+ * sources the same way `settings-row-icon-coverage.test.ts` does: every CSS
+ * `transition` in a product component has to build its duration and easing from
+ * `styles/motion` (via `cssTransition`), not a literal.
+ *
+ * Scope is deliberately the CSS `transition` string, which is where the drift
+ * lived. Framer `transition={{ duration: … }}` objects are a separate surface
+ * (the onboarding celebration entrances use longer staggered timings on
+ * purpose) and are not audited here.
+ */
+
+const REPO_ROOT = new URL("../../../../", import.meta.url);
+const COMPONENTS_DIR = new URL("apps/desktop/src/components/", REPO_ROOT);
+
+/**
+ * Surfaces allowed to keep a hardcoded CSS transition time, each with the
+ * reason it is an exception rather than drift. Empty today: the #406 pass
+ * routed every product surface through the tokens. A new entry here is a
+ * sentence someone has to justify, exactly like the icon-coverage exception
+ * list — it is not a place to silence the guard for convenience.
+ */
+const EXCEPTIONS: Record<string, string> = {};
+
+/** Every non-test component source, found rather than listed. */
+const discoverSources = (dir: URL): string[] => {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = new URL(entry.name + (entry.isDirectory() ? "/" : ""), dir);
+    if (entry.isDirectory()) {
+      out.push(...discoverSources(full));
+    } else if (entry.name.endsWith(".tsx") && !entry.name.includes(".test.")) {
+      out.push(fileURLToPath(full));
+    }
+  }
+  return out;
+};
+
+/**
+ * A hardcoded time literal inside a CSS `transition` value.
+ *
+ * Matches the `transition:` key followed by a quoted string or template literal
+ * whose text contains a number with an `ms`/`s` unit. A value built from
+ * `cssTransition(...)` is a call, not a literal, and a template that interpolates
+ * `${cssTransition(...)}` carries no digit-with-unit, so both pass. The unit
+ * requirement is what keeps framer's unitless `duration: 0.2` out of scope.
+ */
+const TRANSITION_LITERAL =
+  /transition:\s*(["'`])((?:(?!\1)[\s\S])*?\b\d+(?:\.\d+)?(?:ms|s)\b(?:(?!\1)[\s\S])*?)\1/g;
+
+type Violation = { file: string; line: number; text: string };
+
+const findViolations = (path: string): Violation[] => {
+  const rel = relative(fileURLToPath(REPO_ROOT), path).replace(/\\/g, "/");
+  const source = readFileSync(path, "utf8");
+  const violations: Violation[] = [];
+  const lines = source.split("\n");
+  lines.forEach((line, i) => {
+    TRANSITION_LITERAL.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = TRANSITION_LITERAL.exec(line)) !== null) {
+      violations.push({ file: rel, line: i + 1, text: match[2].trim() });
+    }
+  });
+  return violations;
+};
+
+describe("motion token coverage", () => {
+  it("builds every product CSS transition from the shared tokens", () => {
+    const sources = discoverSources(COMPONENTS_DIR);
+    expect(sources.length).toBeGreaterThan(0);
+
+    const violations = sources.flatMap(findViolations).filter((v) => {
+      const key = v.file.replace("apps/desktop/src/components/", "");
+      return !(key in EXCEPTIONS);
+    });
+
+    const report = violations
+      .map((v) => `${v.file}:${v.line}  transition: "${v.text}"`)
+      .join("\n");
+    expect(
+      violations,
+      `Hardcoded CSS transition timings found:\n${report}`,
+    ).toEqual([]);
+  });
+
+  it("keeps the exception list honest", () => {
+    // An exception that no longer matches a real violation is dead weight and
+    // hides the next drift, so every named exception must still be load-bearing.
+    const sources = discoverSources(COMPONENTS_DIR);
+    const all = sources.flatMap(findViolations);
+    for (const key of Object.keys(EXCEPTIONS)) {
+      const stillViolates = all.some(
+        (v) => v.file.replace("apps/desktop/src/components/", "") === key,
+      );
+      expect(
+        stillViolates,
+        `Exception ${key} no longer matches a violation`,
+      ).toBe(true);
+    }
+  });
+});

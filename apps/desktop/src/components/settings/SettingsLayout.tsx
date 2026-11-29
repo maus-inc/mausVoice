@@ -24,6 +24,7 @@ import {
   type SettingHit,
 } from "../../utils/settings-registry";
 import { visuallyHidden } from "../../styles/a11y";
+import { cssTransition } from "../../styles/motion";
 import { useSettingsAvailability } from "./settings-availability";
 import { SETTINGS_PAGE_COPY } from "./settings-page-copy";
 import {
@@ -77,7 +78,7 @@ const SettingsRailLink = ({
       color: selected ? "text.primary" : "text.secondary",
       textDecoration: "none",
       whiteSpace: "nowrap",
-      transition: "color 150ms ease",
+      transition: cssTransition("color"),
       "&:hover": { color: "text.primary" },
       "&:focus-visible": {
         outline: "2px solid",

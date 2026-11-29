@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Box } from "@mui/material";
+import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
 
 export type SplitLayoutProps = {
   weights: number[];
@@ -47,7 +48,11 @@ export const SplitLayout = ({ weights, children }: SplitLayoutProps) => {
               flexGrow: grow,
               flexShrink: 1,
               flexBasis: 0,
-              transition: "flex-grow 180ms cubic-bezier(0.23, 1, 0.32, 1)",
+              transition: cssTransition(
+                "flex-grow",
+                duration.exit,
+                easeOutQuint,
+              ),
             }}
             onTransitionEnd={(e) => {
               if (

@@ -14,6 +14,7 @@ import {
   chromeWash,
 } from "../../styles/palette";
 import { hairline, titleBarShadow } from "../../styles/shadows";
+import { cssTransition } from "../../styles/motion";
 import { isTauriRuntime } from "../../utils/env.utils";
 import { getPlatform, type Platform } from "../../utils/platform.utils";
 import { LogoWithText } from "../common/LogoWithText";
@@ -522,7 +523,7 @@ const TrafficButton = ({
         justifyContent: "center",
         backgroundColor: color,
         color: dark ? "rgba(0, 0, 0, 0.6)" : "rgba(0, 0, 0, 0.55)",
-        transition: "filter 120ms ease",
+        transition: cssTransition("filter"),
         // The hover rule lives on the button, not on the dot. The hit target is
         // six pixels larger on each side than the painted dot, so a `:hover`
         // scoped to the dot left the outer ring of a perfectly reachable target

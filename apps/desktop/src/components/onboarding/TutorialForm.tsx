@@ -32,6 +32,7 @@ import {
 } from "../../utils/keyboard.utils";
 import { POLISHED_TONE_ID, EMAIL_TONE_ID } from "../../utils/tone.utils";
 import { getMyUser } from "../../utils/user.utils";
+import { cssTransition, duration } from "../../styles/motion";
 import { DictationInstruction } from "../common/DictationInstruction";
 import { HotkeyBadge } from "../common/HotkeyBadge";
 import { BouncyTooltip } from "./BouncyTooltip";
@@ -483,7 +484,7 @@ const TutorialStepper = ({
             height: 8,
             borderRadius: "50%",
             bgcolor: stepIndex === index ? "primary.main" : "action.disabled",
-            transition: "background-color 0.2s ease",
+            transition: cssTransition("background-color", duration.base),
             cursor: "pointer",
             "&:hover": {
               bgcolor: stepIndex === index ? "primary.main" : "action.hover",

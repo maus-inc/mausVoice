@@ -7,6 +7,7 @@ import {
   type AvatarReadError,
 } from "../../utils/avatar.utils";
 import { UserAvatar } from "../common/UserAvatar";
+import { cssTransition } from "../../styles/motion";
 
 const AVATAR_PREVIEW_SIZE = 96;
 
@@ -54,7 +55,7 @@ const AvatarHoverScrim = () => (
       color: "common.white",
       bgcolor: "rgba(0, 0, 0, 0.45)",
       opacity: 0,
-      transition: "opacity 150ms ease",
+      transition: cssTransition("opacity"),
     }}
   >
     <Camera size={20} strokeWidth={1.9} />

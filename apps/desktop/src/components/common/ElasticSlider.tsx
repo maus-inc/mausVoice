@@ -12,6 +12,7 @@ import {
   type SliderCommitQueue,
   createSliderCommitQueue,
 } from "./slider-commit-queue";
+import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
 
 export type ElasticSliderProps = {
   /**
@@ -68,14 +69,14 @@ export const buildElasticSliderSx = (
     borderRadius: 99,
     backgroundColor: rail,
     opacity: 1,
-    transition: "height 160ms var(--ease-out-quint)",
+    transition: cssTransition("height", duration.fast, easeOutQuint),
   },
   "& .MuiSlider-track": {
     height: 4,
     borderRadius: 99,
     border: "none",
     backgroundColor: fill,
-    transition: "height 160ms var(--ease-out-quint)",
+    transition: cssTransition("height", duration.fast, easeOutQuint),
   },
   "& .MuiSlider-thumb": {
     width: 16,
