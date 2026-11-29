@@ -1493,7 +1493,15 @@ const record = async () => {
   });
 
   say("encoding the GIF");
-  const gifWidth = opt("--width", String(Math.min(outWidth, 640)));
+  // `encode.mjs` writes a `yuv420p` MP4 at this width, which cannot hold an odd
+  // number: an odd `--width` fails the encode after the GIF is already written.
+  const gifWidth = String(
+    Math.max(
+      2,
+      Math.round(Number(opt("--width", String(Math.min(outWidth, 640)))) / 2) *
+        2,
+    ),
+  );
   runStage("encode", [
     join(SKILL, "scripts", "encode.mjs"),
     outDir,
