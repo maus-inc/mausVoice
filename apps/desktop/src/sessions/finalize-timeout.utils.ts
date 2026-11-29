@@ -1,15 +1,24 @@
 import type { TranscriptionSessionResult } from "../types/transcription-session.types";
 import { finalizeTimedOutWarning } from "./finalization-contract";
 
+/** The label the stop path gives its own bound, also used to recognise it. */
+export const FINALIZE_TIMEOUT_LABEL = "Transcription finalize";
+
 /**
  * Whether an error is the stop path's outer bound firing.
+ *
+ * The label is part of the test on purpose. A provider error, or a provider's
+ * own bound, can carry the same `timed out after <ms>ms` wording, and treating
+ * one of those as the outer bound would replace the real failure, and the text
+ * it carries, with an empty row that only says this app gave up waiting.
  *
  * The stop path wraps the whole finalize in `withTimeout`, which rejects with
  * `<label> timed out after <ms>ms`. Matching it here keeps the expression out
  * of the component that runs the stop.
  */
 export const isFinalizeTimeoutError = (error: unknown): boolean =>
-  error instanceof Error && /timed out after \d+ms/.test(error.message);
+  error instanceof Error &&
+  error.message.startsWith(`${FINALIZE_TIMEOUT_LABEL} timed out after `);
 
 /**
  * The result the stop path keeps when finalization exceeded its outer bound.

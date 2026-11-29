@@ -106,7 +106,22 @@ export const startAssemblyAIStreaming = async (
           getLogger().info(
             `[${LOGGER_PREFIX}] Already finalized, returning transcript`,
           );
-          settleFinalize({ transcript: getText(), settlement: "confirmed" });
+          // A second stop must not answer for the first. While the first is still
+          // waiting nothing has been confirmed, so this caller joins that wait;
+          // once it has finished its settlement is reused, rather than claiming a
+          // fresh `confirmed`, which would erase the warning that recorded an
+          // unconfirmed stop.
+          const joined = bookkeeper.pendingOutcome();
+          if (joined) {
+            void joined.then(settleFinalize);
+            return;
+          }
+          settleFinalize(
+            bookkeeper.settledOutcome() ?? {
+              transcript: getText(),
+              settlement: "confirmed",
+            },
+          );
           return;
         }
 

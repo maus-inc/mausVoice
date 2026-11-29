@@ -190,6 +190,21 @@ export type FinalizeBookkeeper = {
    * socket close cannot settle the same finalize twice.
    */
   complete: (settlement: FinalizationSettlement) => void;
+  /**
+   * The transcript and settlement of the finalize that already finished, or
+   * `null` while none has. A second stop reports this instead of claiming its
+   * own `confirmed`: while the first stop is still waiting, "already
+   * finalized" means nothing has been confirmed yet, and after an unconfirmed
+   * first stop it would erase the warning that recorded it.
+   */
+  settledOutcome: () => FinalizationOutcome | null;
+  /**
+   * The finalize that is still waiting, or `null` when none is. A stop that
+   * arrives while another is in flight joins that one instead of answering on
+   * its behalf: nothing has been confirmed until the provider's terminal
+   * message arrives, so the second caller must wait for it too.
+   */
+  pendingOutcome: () => Promise<FinalizationOutcome> | null;
 };
 
 /**
@@ -205,13 +220,16 @@ export const createFinalizeBookkeeper = (options: {
     getText: () => string;
     settle: (outcome: FinalizationOutcome) => void;
   } | null = null;
+  let pendingOutcome: Promise<FinalizationOutcome> | null = null;
   let timeout: ReturnType<typeof setTimeout> | null = null;
+  let finished: FinalizationOutcome | null = null;
 
   const complete = (settlement: FinalizationSettlement) => {
     if (timeout) {
       clearTimeout(timeout);
       timeout = null;
     }
+    pendingOutcome = null;
     if (pending) {
       const current = pending;
       pending = null;
@@ -220,7 +238,8 @@ export const createFinalizeBookkeeper = (options: {
         current.getText().length,
       );
       cleanup();
-      current.settle({ transcript: current.getText(), settlement });
+      finished = { transcript: current.getText(), settlement };
+      current.settle(finished);
     }
   };
 
@@ -228,8 +247,23 @@ export const createFinalizeBookkeeper = (options: {
     get pending() {
       return pending !== null;
     },
+    settledOutcome: () => finished,
+    pendingOutcome: () => pendingOutcome,
     begin: (begin) => {
-      pending = begin;
+      let resolveJoined: (outcome: FinalizationOutcome) => void = () => {};
+      pendingOutcome = new Promise<FinalizationOutcome>((resolve) => {
+        resolveJoined = resolve;
+      });
+      // Settling the caller also releases any stop that joined this one, so
+      // both callers see the same transcript and the same settlement.
+      const settleCaller = begin.settle;
+      pending = {
+        getText: begin.getText,
+        settle: (outcome) => {
+          settleCaller(outcome);
+          resolveJoined(outcome);
+        },
+      };
     },
     armTimeout: (timeoutMs, timeoutMessage) => {
       timeout = setTimeout(() => {

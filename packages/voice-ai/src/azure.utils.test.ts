@@ -528,6 +528,21 @@ describe("createAzureStreamingSession finalize", () => {
     });
   });
 
+  it("reports a cancellation that lands while the stop is still waiting", async () => {
+    const session = await startWithTranscript("words before the drop");
+    // The connection drops after the stop is already waiting for its
+    // callback. The cancellation arrives while the wait is in flight, which is
+    // the window a value captured when the stop started would miss.
+    speech.streaming.beforeStop = () => {
+      cancellation.handler?.(null, { errorDetails: "connection dropped" });
+    };
+
+    await expect(session.finalize()).resolves.toEqual({
+      transcript: "words before the drop",
+      settlement: "socket_closed",
+    });
+  });
+
   it("keeps the first stop's answer when a second stop arrives", async () => {
     const session = await startWithTranscript("settled once");
 

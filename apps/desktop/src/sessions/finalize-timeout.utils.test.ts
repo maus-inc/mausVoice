@@ -17,10 +17,20 @@ describe("isFinalizeTimeoutError", () => {
     expect(isFinalizeTimeoutError(error)).toBe(true);
   });
 
-  it("recognises a bound produced under any label", () => {
+  it("ignores a bound produced under another label", () => {
+    // Every provider and every other caller in the app builds its own bound
+    // with the same `timed out after <ms>ms` wording. Only the stop path's own
+    // label means the outer bound fired; matching the wording alone turned a
+    // provider's timeout, whose message explains what went wrong, into an
+    // empty row that only said this app gave up.
     expect(
       isFinalizeTimeoutError(
         new Error("Batch transcription timed out after 500ms"),
+      ),
+    ).toBe(false);
+    expect(
+      isFinalizeTimeoutError(
+        new Error("Transcription finalize timed out after 500ms"),
       ),
     ).toBe(true);
   });

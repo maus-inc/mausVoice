@@ -337,6 +337,56 @@ describe("AssemblyAI stop ordering (issue #398)", () => {
     });
   });
 
+  it("does not let a second stop answer before the first is confirmed", async () => {
+    const session = await startAssemblyAIStreaming("test-key", 16000, []);
+    const socket = createdSockets.at(-1)!;
+
+    const first = session.finalize();
+    await flushMicrotasks();
+    expect(socket.sent.some((raw) => raw.includes("Terminate"))).toBe(true);
+
+    // The second stop arrives while the first is still waiting for the
+    // Termination message: nothing is confirmed yet, so it must wait too.
+    let secondSettled = false;
+    const second = session.finalize().then((outcome) => {
+      secondSettled = true;
+      return outcome;
+    });
+    await flushMicrotasks();
+    expect(secondSettled).toBe(false);
+
+    socket.onmessage?.({ data: JSON.stringify({ type: "Termination" }) });
+
+    await expect(first).resolves.toEqual({
+      transcript: "",
+      settlement: "confirmed",
+    });
+    await expect(second).resolves.toEqual({
+      transcript: "",
+      settlement: "confirmed",
+    });
+  });
+
+  it("does not launder an unconfirmed stop into a confirmed second one", async () => {
+    const session = await startAssemblyAIStreaming("test-key", 16000, []);
+    const socket = createdSockets.at(-1)!;
+
+    const first = session.finalize();
+    await flushMicrotasks();
+    // The socket goes before Termination, so the first stop has no proof the
+    // tail arrived. A retried stop must report that, not a clean transcript.
+    socket.onclose?.({ code: 1006 });
+
+    await expect(first).resolves.toEqual({
+      transcript: "",
+      settlement: "socket_closed",
+    });
+    await expect(session.finalize()).resolves.toEqual({
+      transcript: "",
+      settlement: "socket_closed",
+    });
+  });
+
   it("does not resolve on a socket close that beats the final turn", async () => {
     const session = await startAssemblyAIStreaming("test-key", 16000, []);
     const socket = createdSockets.at(-1)!;

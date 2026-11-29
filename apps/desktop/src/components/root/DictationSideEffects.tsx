@@ -69,6 +69,7 @@ import {
 } from "./dictation-start-guards";
 import { FINALIZATION_BOUNDS } from "../../sessions/finalization-bounds";
 import {
+  FINALIZE_TIMEOUT_LABEL,
   finalizeTimeoutResult,
   isFinalizeTimeoutError,
 } from "../../sessions/finalize-timeout.utils";
@@ -1862,7 +1863,7 @@ export const DictationSideEffects = () => {
       const transcription = withTimeout(
         sessionRef.current?.finalize(audio) ?? Promise.resolve(undefined),
         FINALIZE_TIMEOUT_MS,
-        "Transcription finalize",
+        FINALIZE_TIMEOUT_LABEL,
       ).catch((error: unknown): TranscriptionSessionResult | undefined => {
         // The outer bound exists so a hung provider cannot block the stop path
         // forever. Losing the result with it is not acceptable: the captured

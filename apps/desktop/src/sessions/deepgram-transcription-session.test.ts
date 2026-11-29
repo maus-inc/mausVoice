@@ -7,6 +7,7 @@ class MockWebSocket {
   static readonly OPEN = 1;
   static readonly CLOSING = 2;
   static readonly CLOSED = 3;
+  static readonly instances: MockWebSocket[] = [];
 
   readonly url: string;
   readonly protocols: string | string[] | undefined;
@@ -35,6 +36,7 @@ class MockWebSocket {
     this.url = String(url);
     this.protocols = protocols;
     sockets.push(this);
+    MockWebSocket.instances.push(this);
   }
 }
 
@@ -73,6 +75,7 @@ const waitForSocket = async (): Promise<MockSocket> => {
 
 beforeEach(() => {
   sockets.length = 0;
+  MockWebSocket.instances.length = 0;
   vi.stubGlobal("WebSocket", MockWebSocket);
 });
 
@@ -512,6 +515,73 @@ describe("Deepgram stop ordering (issue #398)", () => {
     expect(socket.frames.filter((f) => f.includes("CloseStream"))).toHaveLength(
       1,
     );
+  });
+
+  it("does not claim confirmation from a second stop that overtakes the first", async () => {
+    const { session, socket } = await startLiveSession();
+    sendResults(socket, "still waiting", { isFinal: true, speechFinal: true });
+
+    const first = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 16_000,
+    });
+    await vi.waitFor(() =>
+      expect(socket.frames.some((f) => f.includes("CloseStream"))).toBe(true),
+    );
+
+    // The second stop arrives while the first is still waiting for the closing
+    // Metadata. Nothing has been confirmed yet, so it must keep waiting on the
+    // same promise rather than hand back `confirmed`.
+    let secondSettled = false;
+    const second = session
+      .finalize({ samples: new Float32Array(), sampleRate: 16_000 })
+      .then((r) => {
+        secondSettled = true;
+        return r;
+      });
+    // Give anything that could settle the second stop the chance to run.
+    for (let i = 0; i < 50; i += 1) await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(secondSettled).toBe(false);
+    expect(MockWebSocket.instances).toHaveLength(1);
+
+    sendMetadata(socket);
+    await vi.waitFor(() => expect(secondSettled).toBe(true));
+    await expect(first).resolves.toMatchObject({ warnings: [] });
+    await expect(second).resolves.toMatchObject({
+      rawTranscript: "still waiting",
+      warnings: [],
+    });
+    expect(socket.frames.filter((f) => f.includes("CloseStream"))).toHaveLength(
+      1,
+    );
+  });
+
+  it("keeps the unconfirmed warning when a second stop follows a failed one", async () => {
+    const { session, socket } = await startLiveSession();
+    sendResults(socket, "spoken before the drop");
+
+    const first = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 16_000,
+    });
+    await vi.waitFor(() =>
+      expect(socket.frames.some((f) => f.includes("CloseStream"))).toBe(true),
+    );
+    socket.onclose?.({ code: 1006, reason: "network lost" } as CloseEvent);
+    const firstResult = await first;
+    expect(firstResult.warnings).toHaveLength(1);
+
+    // The retry must not launder the failure into a clean transcript.
+    const second = await session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 16_000,
+    });
+
+    expect(second).toMatchObject({
+      rawTranscript: "spoken before the drop",
+      warnings: firstResult.warnings,
+    });
   });
 
   it("reports a socket that is already gone as unsent audio", async () => {

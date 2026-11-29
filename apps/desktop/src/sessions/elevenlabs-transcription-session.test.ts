@@ -583,6 +583,62 @@ describe("ElevenLabs stop ordering (issue #398)", () => {
     expect(socket.readyState).toBe(FakeWebSocket.CLOSED);
   });
 
+  it("does not let a second stop answer before the first is confirmed", async () => {
+    const { session, socket } = await startSession();
+    session.writeAudioChunk(new Float32Array(160).fill(0.5));
+
+    const first = session.finalize({ samples: [], sampleRate: 16000 });
+    await Promise.resolve();
+
+    // The second stop arrives while the first is still waiting for the
+    // committed transcript: nothing is confirmed yet, so it must wait too.
+    let secondSettled = false;
+    const second = session
+      .finalize({ samples: [], sampleRate: 16000 })
+      .then((outcome) => {
+        secondSettled = true;
+        return outcome;
+      });
+    await Promise.resolve();
+    expect(secondSettled).toBe(false);
+
+    sendCommitted(socket, "the very last words");
+
+    await expect(first).resolves.toMatchObject({
+      rawTranscript: "the very last words",
+      warnings: [],
+    });
+    await expect(second).resolves.toMatchObject({
+      rawTranscript: "the very last words",
+      warnings: [],
+    });
+    // The first stop sent the tail and the closing commit; the second must not
+    // send another commit for audio that has already gone.
+    expect(
+      socket.sent.filter((raw) => JSON.parse(raw).commit === true),
+    ).toHaveLength(2);
+  });
+
+  it("does not launder an unconfirmed stop into a confirmed second one", async () => {
+    const { session, socket } = await startSession();
+    session.writeAudioChunk(new Float32Array(160).fill(0.5));
+
+    const first = session.finalize({ samples: [], sampleRate: 16000 });
+    socket.close();
+
+    const firstResult = await first;
+    expect(firstResult.warnings).toEqual([
+      "ElevenLabs disconnected before reporting the end of the recording, so the transcript may be missing the last words.",
+    ]);
+
+    // The retry must report what the first stop proved, not a clean transcript.
+    const second = await session.finalize({ samples: [], sampleRate: 16000 });
+    expect(second).toMatchObject({
+      rawTranscript: firstResult.rawTranscript,
+      warnings: firstResult.warnings,
+    });
+  });
+
   it("reports a socket close during finalization as unconfirmed and keeps the text", async () => {
     const { session, socket } = await startSession();
     socket.onmessage?.({

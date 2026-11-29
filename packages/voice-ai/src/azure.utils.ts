@@ -914,7 +914,7 @@ export type CreateAzureStreamingSessionArgs = {
  */
 const settleAzureStop = ({
   recognizer,
-  canceledAfterStartup,
+  wasCanceled,
   readTranscript,
   closeRecognizer,
   resolveFinalize,
@@ -925,7 +925,13 @@ const settleAzureStop = ({
       onError?: (message: string) => void,
     ) => void;
   };
-  canceledAfterStartup: boolean;
+  /**
+   * Read when the stop settles, not when it starts. A cancellation can arrive
+   * while the stop is still waiting for its callback, and a value captured
+   * before that would report the recording as confirmed after the very
+   * disconnect that cost it its final result.
+   */
+  wasCanceled: () => boolean;
   /**
    * Read when the stop settles, not when it starts. The recognizer emits its
    * last `recognized` event after the push stream closes, and that event is
@@ -966,8 +972,8 @@ const settleAzureStop = ({
   recognizer.stopContinuousRecognitionAsync(
     () => {
       settle(
-        canceledAfterStartup ? "socket_closed" : "confirmed",
-        canceledAfterStartup
+        wasCanceled() ? "socket_closed" : "confirmed",
+        wasCanceled()
           ? "[Azure Streaming] Recognition stopped after a cancellation, final transcript length:"
           : "[Azure Streaming] Recognition stopped, final transcript length:",
       );
@@ -1231,7 +1237,7 @@ export const createAzureStreamingSession = async ({
 
               settleAzureStop({
                 recognizer: activeRecognizer,
-                canceledAfterStartup,
+                wasCanceled: () => canceledAfterStartup,
                 readTranscript: () => fullTranscript,
                 closeRecognizer,
                 resolveFinalize,
