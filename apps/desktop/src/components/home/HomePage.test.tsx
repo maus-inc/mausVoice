@@ -194,6 +194,47 @@ describe("HomePage analytics", () => {
     ).toBeTruthy();
   });
 
+  it.each([true, false])(
+    "exposes the speed explanation on keyboard focus (available: %s)",
+    (available) => {
+      vi.useFakeTimers();
+      try {
+        if (!available) {
+          const state = structuredClone(getAppState());
+          state.transcriptions.transcriptionIds = [];
+          setAppState(state, true);
+        }
+        act(() => {
+          root.render(
+            <IntlProvider locale="en" messages={en}>
+              <MemoryRouter initialEntries={["/dashboard"]}>
+                <HomePage />
+              </MemoryRouter>
+            </IntlProvider>,
+          );
+        });
+        const target = container.querySelector<HTMLElement>(
+          '[data-home-grid-area="speed"] [tabindex="0"]',
+        );
+        expect(target).not.toBeNull();
+        act(() => {
+          target!.focus();
+          vi.advanceTimersByTime(200);
+        });
+        expect(document.activeElement).toBe(target);
+        const tooltip = document.querySelector('[role="tooltip"]');
+        expect(tooltip?.textContent).toContain(
+          available
+            ? "Average words per minute across your last 1 dictation"
+            : "Dictation speed needs text and a valid recording duration.",
+        );
+        expect(target!.getAttribute("aria-describedby")).toBe(tooltip?.id);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("keeps the total metric in the right compact column without speed data", () => {
     const state = structuredClone(getAppState());
     state.transcriptions.transcriptionIds = [];
@@ -252,8 +293,8 @@ describe("HomePage analytics", () => {
     ).toContain("14 WPM");
     expect(
       container
-        .querySelector('[data-home-grid-area="speed"] [aria-label]')
-        ?.getAttribute("aria-label"),
+        .querySelector('[data-home-grid-area="speed"] [title]')
+        ?.getAttribute("title"),
     ).toContain("last 1 dictation");
     const unavailable = structuredClone(getAppState());
     unavailable.transcriptionById["recent-one"]!.recordingDurationMs = null;

@@ -104,9 +104,10 @@ export const HomeAnalyticsGrid = ({
                 })
           }
           arrow
+          describeChild
           placement="bottom"
         >
-          <Box>
+          <Box tabIndex={0}>
             <HomeMetricCard
               value={intl.formatMessage(
                 { defaultMessage: "{wpm} WPM" },
