@@ -86,6 +86,8 @@ import {
   withLocalDataWrite,
 } from "../utils/local-data-write-gate";
 import {
+  TRANSCRIPTION_AUDIO_WARNING_CODES,
+  type TranscriptionAudioWarningCode,
   buildProviderTimingKey,
   getRecordingDurationMs,
   readStoragePreferences,
@@ -1046,6 +1048,7 @@ const buildTranscriptionRecord = ({
   input,
   transcriptionId,
   audioSnapshot,
+  warnings,
   recordingDurationMs,
   transcriptionFailed,
   createdAt,
@@ -1054,6 +1057,7 @@ const buildTranscriptionRecord = ({
   input: StoreTranscriptionInput;
   transcriptionId: string;
   audioSnapshot: TranscriptionAudioSnapshot | undefined;
+  warnings: string[];
   recordingDurationMs: number | null;
   transcriptionFailed: boolean;
   createdAt: string;
@@ -1102,7 +1106,7 @@ const buildTranscriptionRecord = ({
   postprocessDurationMs: orNull(
     input.postProcessMetadata.postprocessDurationMs,
   ),
-  warnings: input.warnings.length > 0 ? input.warnings : null,
+  warnings: warnings.length > 0 ? warnings : null,
   remoteStatus: orNull(input.remoteStatus),
   remoteDeviceId: orNull(input.remoteDeviceId),
 });
@@ -1365,6 +1369,39 @@ const recordSuppressedUsage = (plan: StorePlan): StoreTranscriptionOutput => {
   return { transcription: null, wordCount: wordsAdded };
 };
 
+/**
+ * Why a stored row has no audio snapshot, as a stable warning code, or null
+ * when the absence is an intentional privacy decision the row already
+ * explains.
+ *
+ * A failed write and an empty capture must not be indistinguishable from
+ * preserve-audio-off on a failed transcription. The details dialog resolves
+ * the code to a localized message; the raw IPC error stays in the log, where
+ * `persistAudioSnapshot` already put it.
+ */
+const getAudioSnapshotLossWarning = (input: {
+  persistAudio: boolean;
+  hasSnapshot: boolean;
+  transcriptionFailed: boolean;
+  preserveAudioOnFailure: boolean;
+  rate: number;
+  sampleCount: number;
+}): TranscriptionAudioWarningCode | null => {
+  if (input.hasSnapshot) {
+    return null;
+  }
+  if (input.persistAudio) {
+    return TRANSCRIPTION_AUDIO_WARNING_CODES.saveFailed;
+  }
+  if (input.transcriptionFailed && !input.preserveAudioOnFailure) {
+    return null;
+  }
+  if (input.rate <= 0 || input.sampleCount === 0) {
+    return TRANSCRIPTION_AUDIO_WARNING_CODES.missing;
+  }
+  return null;
+};
+
 const persistStoredRow = async (
   plan: StorePlan,
 ): Promise<StoreTranscriptionOutput> => {
@@ -1388,11 +1425,24 @@ const persistStoredRow = async (
         lease,
       )
     : undefined;
+  const audioLossWarning = getAudioSnapshotLossWarning({
+    persistAudio,
+    hasSnapshot: audioSnapshot !== undefined,
+    transcriptionFailed,
+    preserveAudioOnFailure,
+    rate,
+    sampleCount,
+  });
+  const warnings =
+    audioLossWarning && !input.warnings.includes(audioLossWarning)
+      ? [...input.warnings, audioLossWarning]
+      : input.warnings;
 
   const transcription = buildTranscriptionRecord({
     input,
     transcriptionId: plan.transcriptionId,
     audioSnapshot,
+    warnings,
     recordingDurationMs,
     transcriptionFailed,
     createdAt: input.createdAt ?? dayjs().toISOString(),

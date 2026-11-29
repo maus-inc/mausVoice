@@ -372,14 +372,22 @@ fn draw_loading(
         let stage = rust_pill_shared::text_fit::elide_to_width(stage, max_w, "…", |s| {
             gfx.measure_text(s, 12.0, false).0
         });
+        // Feathered scrim behind the rendered bounds, below the text.
+        let (text_w, text_h) = gfx.measure_text(&stage, 12.0, false);
+        if let Some(scrim) = rust_pill_shared::loading_scrim_for_centered_text!(
+            rx, ry, pill_w, pill_h, text_w, text_h, expand_t
+        ) {
+            gfx.fill_loading_scrim(&scrim);
+        }
+        // Reuse the scrim measurement to place the label rather than
+        // measuring the same text again inside a centred draw.
         let text_alpha = rust_pill_shared::loading_stage_text_alpha(expand_t);
-        gfx.draw_text_centered(
+        gfx.draw_text_top_left(
             &stage,
-            rx,
-            ry,
-            pill_w,
-            pill_h,
+            rx + (pill_w - text_w) / 2.0,
+            ry + (pill_h - text_h) / 2.0,
             12.0,
+            false,
             false,
             [1.0, 1.0, 1.0, text_alpha],
         );
