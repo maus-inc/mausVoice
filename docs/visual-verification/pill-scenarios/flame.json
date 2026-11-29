@@ -1,0 +1,29 @@
+{
+  "name": "pill-flame",
+  "description": "The streak flame: the pill catches fire, holds the streak message, then burns out.",
+  "screen": { "width": 640, "height": 520 },
+  "focus": { "width": 360, "height": 300, "scale": 1.5 },
+  "fps": 30,
+  "tailMs": 500,
+  "steps": [
+    {
+      "caption": "Streak flame ignites on the pill",
+      "label": "01-ignite",
+      "send": [
+        { "type": "visibility", "visibility": "persistent" },
+        { "type": "flame", "message": "7 day streak" }
+      ],
+      "holdMs": 2400
+    },
+    {
+      "caption": "Flame holds the streak message",
+      "label": "02-hold",
+      "holdMs": 3200
+    },
+    {
+      "caption": "Flame burns out to the idle pill",
+      "label": "03-burnout",
+      "holdMs": 2600
+    }
+  ]
+}

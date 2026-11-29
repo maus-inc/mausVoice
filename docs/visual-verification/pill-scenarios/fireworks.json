@@ -1,0 +1,40 @@
+{
+  "name": "pill-fireworks",
+  "description": "The milestone celebration: fireworks launch from the pill, bloom, and fall away.",
+  "screen": {
+    "width": 640,
+    "height": 520
+  },
+  "fps": 30,
+  "tailMs": 500,
+  "steps": [
+    {
+      "caption": "Fireworks launch from the pill",
+      "label": "01-launch",
+      "send": [
+        {
+          "type": "visibility",
+          "visibility": "persistent"
+        },
+        {
+          "type": "fireworks",
+          "message": "10,000 words dictated"
+        }
+      ],
+      "holdMs": 2600,
+      "sampleAt": 0.75
+    },
+    {
+      "caption": "Bursts bloom above the message",
+      "label": "02-burst",
+      "holdMs": 3400,
+      "sampleAt": 0.15
+    },
+    {
+      "caption": "Sparkles fall back to the pill",
+      "label": "03-fall",
+      "holdMs": 4200,
+      "sampleAt": 0.1
+    }
+  ]
+}

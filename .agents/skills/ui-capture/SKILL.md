@@ -100,6 +100,29 @@ The vendored `chromium` is a shim that sets `LD_LIBRARY_PATH` for the payload's 
 libraries, so it starts without the host's NSS and NSPR; `PLAYWRIGHT_SANDBOX_LIBS`
 is only for a bare binary that needs them supplied separately.
 
+## The native pill
+
+The pill in `packages/rust_gtk_pill` is a GTK overlay with no DOM, so this
+pipeline cannot record it, and an HTML imitation of it is not evidence. It has its
+own harness, which runs the compiled binary on an `Xvfb` display and captures the
+server's pixels:
+
+```bash
+node scripts/verify/pill-harness.mjs setup    # once per sandbox
+node scripts/verify/pill-harness.mjs build
+node scripts/verify/pill-harness.mjs record \
+  docs/visual-verification/pill-scenarios/dictation-phases.json
+```
+
+It drives the same stdin protocol the host uses, then runs this skill's `encode.mjs`
+and `validate.mjs` unchanged, so a pill clip produces the same artifacts and is
+reviewed the same way. A pill change is always motion, so it is always a GIF.
+
+Read `references/pill.md` before writing a scenario, and
+`docs/visual-verification/pill-harness.md` when something will not start. The one
+environment limit to state in the report: this sandbox has no compositor, so the
+pill's translucent body composites against black and only the X11 window path runs.
+
 ## Workflow
 
 Run the six steps in order. Steps 3 and 4 are mechanical. Steps 1, 2, 5 and 6 are
@@ -302,6 +325,8 @@ fabricated GIF.
 
 - `references/storyboard.md` the full storyboard schema, every action, and the
   field each one takes.
+- `references/pill.md` the native pill: when it needs its own harness, the
+  scenario fields, and the rules that keep a pill recording honest.
 - `references/troubleshooting.md` choppy output, oversized GIFs, cursor
   desync, missing fonts, and the sandbox browser.
 - `scripts/overlay.js` the mouse, ripple and subtitle overlay, installed as an
@@ -312,3 +337,7 @@ fabricated GIF.
 - `docs/visual-verification/harness.md` setup, the simulated desktop, the bundled
   storyboards, and every failure mode with its fix.
 - `docs/visual-verification/storyboards/` the recorded flows this repo ships.
+- `docs/visual-verification/pill-harness.md` the native pill's harness: the Xvfb
+  display, the sysroot build, the scenarios, and every failure mode with its fix.
+- `docs/visual-verification/pill-scenarios/` the recorded pill flows this repo
+  ships.

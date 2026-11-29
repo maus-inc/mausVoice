@@ -237,6 +237,25 @@ a copy change, and every failure mode with its fix.
 and the settings sections split across two clips by the fifteen-second rule. Copy
 one rather than starting from an empty file.
 
+### The native pill records through its own harness
+
+The pill is a GTK overlay with no DOM, so the browser pipeline cannot see it, and
+an HTML imitation of it is not evidence. `scripts/verify/pill-harness.mjs` runs the
+compiled binary on an Xvfb display, drives it over the same stdin protocol the host
+uses, and captures the server's pixels. It then runs the same encode and validate
+stages, so a pill clip produces the same artifacts and is reviewed the same way.
+
+```bash
+node scripts/verify/pill-harness.mjs setup    # once per sandbox: sysroot, Rust, crates
+node scripts/verify/pill-harness.mjs build    # the pill binary
+node scripts/verify/pill-harness.mjs record \
+  docs/visual-verification/pill-scenarios/dictation-phases.json
+```
+
+`docs/visual-verification/pill-harness.md` is the reference page: the scenario
+fields, the message vocabulary, what the environment cannot show, and every failure
+mode with its fix. `docs/visual-verification/pill-scenarios/` ships six flows.
+
 The env, if you run a stage by hand. The vendored payload at
 `vendor/sandbox-toolchain` carries `ffmpeg`, `ffprobe`, `gifsicle`, `tesseract`
 and Chromium; `NODE_PATH` is what lets the skill's `capture.mjs` find a

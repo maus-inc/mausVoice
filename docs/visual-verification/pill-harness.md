@@ -1,0 +1,204 @@
+# Recording the native pill
+
+How to record `packages/rust_gtk_pill` itself, on a real X display, in a sandbox
+with no desktop. This page is the companion to `docs/visual-verification/harness.md`:
+that one records the browser-rendered app, this one records the GTK overlay that
+sits above everything else on a person's screen.
+
+The harness is `scripts/verify/pill-harness.mjs`.
+
+## Why the pill needs its own harness
+
+The pill is Cairo and GTK. It has no DOM, no page, and no accessible tree, so the
+browser pipeline cannot see it at all. The tempting substitute, an HTML card that
+looks like the pill, is not evidence: it is a second implementation that drifts
+from the Rust layer the moment either changes, and nothing in the review catches
+the drift.
+
+So this harness starts an X server, runs the compiled binary inside it, drives it
+over the same stdin protocol the real host uses, and captures the pixels the
+server receives. Nothing about the pill is re-created: the binary, its fonts, its
+animations, and its IPC parsing are the shipped ones.
+
+| A pill capture needs | Where it comes from |
+| --- | --- |
+| The pill's own pixels | `packages/rust_gtk_pill`, built against the vendored GTK sysroot |
+| A display to draw on | `Xvfb` from `system/debian12-dev-sysroot` on the vendor branch |
+| The host's messages | JSON lines on stdin, the vocabulary `packages/rust_gtk_pill/test.sh` already drives |
+| A GTK stack to link | `libgtk-3`, `libgtk-layer-shell`, Cairo, Pango in the same sysroot |
+| A toolchain | Rust 1.88.0 and 1114 vendored crates from `rust/` on the vendor branch |
+| Window geometry | `xdotool` from `system/tools/bin` |
+| Frames | `ffmpeg -f x11grab`, the same encoder the browser harness uses |
+
+Nothing is downloaded from a package mirror, nothing is added to `package.json`,
+and the desktop app is never built, so a pill change can be recorded in about
+twenty seconds instead of after a Tauri build.
+
+This harness records the GTK pill, which is the one that runs on Linux. The macOS
+and Windows pills in `packages/rust_macos_pill` and `packages/rust_windows_pill`
+need their own host and their own capture, and cannot be recorded from this
+sandbox; say so in the pull request rather than implying a cross-platform capture.
+It is also not a CI gate. It needs sudo for two links and about 700MB of downloads,
+so it is an agent-driven procedure, run when a change touches the pill.
+
+## Setup, once per sandbox
+
+```bash
+node scripts/verify/pill-harness.mjs setup     # sysroot, Rust, crates, X tools, xkb links
+node scripts/verify/pill-harness.mjs build     # the pill, about 90 seconds cold
+node scripts/verify/pill-harness.mjs doctor    # every prerequisite, with the fix for each
+```
+
+`setup` puts everything under `/tmp/pill-vendor` and builds into `/tmp/pill-target`.
+Never move any of it into the workspace: the sandbox snapshots the workspace, and
+the sysroot alone is 1.5GB extracted.
+
+Two of its steps need root and are the two that people rediscover the hard way:
+
+- `Xvfb` compiles its keymap with `xkbcomp` at the path baked into the server, and
+  reads `xkeyboard-config` from `/usr/share/X11/xkb`. Neither exists in this
+  sandbox, so the server exits with `Failed to activate virtual core keyboard`.
+  `setup` links `/usr/bin/xkbcomp` and `/usr/share/X11/xkb` at the sysroot copies.
+  Both links are idempotent.
+- The sysroot ships the GTK stack, so a build needs `PKG_CONFIG_PATH` pointing at
+  both `usr/share/pkgconfig` (which holds `xproto.pc` and `renderproto.pc`, without
+  which even `cairo.pc` fails to resolve) and `usr/lib/x86_64-linux-gnu/pkgconfig`,
+  plus `PKG_CONFIG_SYSROOT_DIR` so the linker looks inside the sysroot.
+  `build` sets all three.
+
+`doctor` checks the display pieces, the toolchain, the built binary, `ffmpeg`'s
+x11grab device, `gifsicle`, the caption font, and the bundled scenarios. Run it
+before blaming a scenario.
+
+## The bundled scenarios
+
+```bash
+node scripts/verify/pill-harness.mjs scenarios
+```
+
+| Scenario | What it shows |
+| --- | --- |
+| `dictation-phases.json` | The dictation pill idle, recording with a style name and live levels, transcribing, then idle again |
+| `assistant-conversation.json` | The compact panel, a voice turn, transcription, reasoning, a tool call, and a streamed answer |
+| `assistant-permission-typing.json` | A tool permission prompt, its resolution, typed input, and the panel closing back to the pill |
+| `toasts.json` | A plain notice, one with an action button, an error toast, and an early dismissal |
+| `flame.json` | The streak flame igniting, holding its message, and burning out |
+| `fireworks.json` | The milestone celebration launching, blooming, and falling away |
+
+Each is under fifteen seconds, because a reviewer watches a short clip. A flow
+that does not fit belongs in a second scenario.
+
+## Record one
+
+```bash
+node scripts/verify/pill-harness.mjs record \
+  docs/visual-verification/pill-scenarios/dictation-phases.json
+```
+
+The command starts a display, waits for the pill to report ready, captures the
+screen at 30fps, drives the steps, then runs the same encode and validate stages
+the browser harness uses, so one review habit covers both surfaces:
+
+```text
+[pill] recorded
+  gif        .qa-artifacts/pill-dictation-phases/out.gif  (503KB)
+  inspect    .qa-artifacts/pill-dictation-phases/review/inspect-sheet.png
+  report     .qa-artifacts/pill-dictation-phases/review/validate-report.json
+```
+
+Artifacts land beside the browser captures, under `.qa-artifacts/`, which is
+ignored. A recording is not committed; it reaches the pull request through the
+pin-and-delete flow in `docs/visual-verification/README.md` section 4.
+
+Options: `--out DIR`, `--width PX`. `PILL_DISPLAY` chooses the X display number,
+default `99`.
+
+## What a scenario says
+
+A scenario is the pill's stdin script plus the narration a recording needs.
+
+```json
+{
+  "name": "pill-dictation-phases",
+  "description": "Dictation pill across its three phases",
+  "screen": { "width": 640, "height": 400 },
+  "focus": { "width": 320, "height": 200, "scale": 2 },
+  "fps": 30,
+  "steps": [
+    {
+      "caption": "Recording, Professional style selected",
+      "label": "02-recording",
+      "send": [
+        { "type": "style_info", "count": 3, "name": "Professional" },
+        { "type": "phase", "phase": "recording" }
+      ],
+      "levelsMs": 2400
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `send` | Messages written to the pill's stdin, in order, as JSON lines |
+| `levelsMs` | While this step runs, emit microphone levels at 15Hz, the way the host does, so the waveform moves |
+| `holdMs` | Hold the state with no messages, so it can be read |
+| `caption` | The subtitle drawn under the frame for this step |
+| `label` | Save `screenshots/<label>.png` for this step |
+| `sampleAt` | Where in the step that still is taken, `0` to `1`, default `0.6`. Lower it when the animation peaks early |
+| `screen` | The X screen to run, default `640x400`. Raise the height for the celebrations, which throw particles above the pill |
+| `focus` | Crop and zoom the subject: `width` and `height` of the crop, taken from the screen's bottom centre, and `scale` to enlarge it |
+
+The message vocabulary is the one `packages/rust_gtk_pill/test.sh` drives and the
+host actually sends: `visibility`, `style_info`, `phase`, `levels`, `window_size`,
+`assistant_state`, `toast`, `dismiss_toast`, `fireworks`, `flame`, `quit`. Read
+that script for a working example of every message, including the assistant
+payloads with messages, streaming, and permissions.
+
+## What is exact, and what differs from a desktop
+
+The pill's pixels are exact. The pill receives its real messages and paints with
+its real renderer, fonts and animations. Three properties of the environment do
+differ, and a reviewer should know them before reading a frame:
+
+- **No compositor.** This sandbox has none, so the pill's translucent background
+  and its rounded corners composite against the black root instead of a desktop.
+  Everything drawn on the pill, the text, the waveform, the icons, the toasts and
+  the animations, is unaffected; the body of the pill reads slightly darker than
+  it does over a wallpaper. A compositor would fix it and none is vendored.
+- **The X11 window path, not layer-shell.** `main.rs` re-execs with
+  `GDK_BACKEND=x11` when layer-shell is unavailable, which is exactly what happens
+  on this display. A change that only touches the layer-shell path needs a
+  compositing Wayland session and cannot be recorded here; say so rather than
+  recording the fallback and calling it the feature.
+- **Synthetic microphone levels.** `levelsMs` emits the same shape of amplitudes
+  the host feeds from the microphone. The waveform is the pill's own renderer;
+  only the input numbers are generated, because there is no microphone.
+
+## What goes wrong, and the fix
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `Xvfb exited` with `Failed to activate virtual core keyboard` | `xkbcomp` or `xkeyboard-config` is not where the server looks | `node scripts/verify/pill-harness.mjs setup` re-links both (needs sudo) |
+| `the pill never mapped a window` | the pill only shows itself after a `visibility` message | the harness sends one before it looks; if it persists, check `doctor` and `/tmp/pill-vendor/Xvfb.log` |
+| `cargo build` fails in `cairo-sys-rs` | `PKG_CONFIG_PATH` is missing the sysroot's `share/pkgconfig` | use `build`, which sets the three pkg-config variables |
+| `fetching ffmpeg failed` | `gh api` truncates large blobs when stdout is captured | fixed: the fetch writes through a file descriptor |
+| `No such filter: 'drawtext'` | the vendored ffmpeg is a static build without freetype | fixed: captions are an ASS track rendered with libass |
+| Captions exist but `validate.mjs` reports 0% | caption text below the checker's luma threshold | fixed: captions are pure white |
+| A still contradicts its caption | the still was taken on a segment boundary | fixed: stills are sampled inside the step, at `sampleAt` |
+| The panel is clipped at the bottom | the scenario's `screen` is shorter than the pill's window | raise `screen.height`; the harness prints a warning when it does not fit |
+| The celebration throws particles off the top | the crop is smaller than the animation | drop `focus`, or raise `screen.height` |
+| A GIF is choppy | the display was under load while frames were captured | `timeline.json` records the measured rate; re-record on an idle host |
+
+## Reading the result
+
+The same four steps as the browser harness, on the pill's artifacts:
+
+1. Open `review/inspect-sheet.png` and check each frame matches the caption under
+   it, and that the pill shows the state the step claims.
+2. Open `screenshots/*.png`, one per named state, at full size.
+3. Open `out.gif` and watch it once. An animation can look wrong in motion and
+   fine as a still.
+4. Record what you saw in the pull request, per
+   `docs/visual-verification/README.md` section 6, and name any surface you could
+   not record, with the reason.
