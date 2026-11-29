@@ -915,7 +915,7 @@ export type CreateAzureStreamingSessionArgs = {
 const settleAzureStop = ({
   recognizer,
   canceledAfterStartup,
-  describeTranscript,
+  transcript,
   closeRecognizer,
   resolveFinalize,
 }: {
@@ -926,7 +926,7 @@ const settleAzureStop = ({
     ) => void;
   };
   canceledAfterStartup: boolean;
-  describeTranscript: () => string;
+  transcript: string;
   closeRecognizer: () => void;
   resolveFinalize: (outcome: AzureFinalizationOutcome) => void;
 }): void => {
@@ -944,9 +944,9 @@ const settleAzureStop = ({
     if (settled) return;
     settled = true;
     clearTimeout(timeout);
-    console.log(logLine, describeTranscript().length);
+    console.log(logLine, transcript.length);
     closeRecognizer();
-    resolveFinalize({ transcript: describeTranscript(), settlement });
+    resolveFinalize({ transcript, settlement });
   };
 
   timeout = setTimeout(() => {
@@ -1225,7 +1225,7 @@ export const createAzureStreamingSession = async ({
               settleAzureStop({
                 recognizer: activeRecognizer,
                 canceledAfterStartup,
-                describeTranscript: () => fullTranscript,
+                transcript: fullTranscript,
                 closeRecognizer,
                 resolveFinalize,
               });
