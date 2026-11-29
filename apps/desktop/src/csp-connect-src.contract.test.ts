@@ -253,6 +253,30 @@ ${advice}`,
     ).toEqual([]);
   });
 
+  it("allows the Tauri IPC origins that raw-body commands are fetched from", () => {
+    // `stop_recording` and `store_transcription_audio` take a raw binary
+    // body, so Tauri cannot send them over the JSON postMessage transport:
+    // it fetches the custom IPC protocol instead, from `ipc://localhost` on
+    // unix and `http://ipc.localhost` on Windows (the pair Tauri's own
+    // config documentation names for connect-src). When connect-src misses
+    // the Windows origin, the fetch is CSP-blocked, invoke falls back to
+    // postMessage, and the raw-body command rejects every call while JSON
+    // commands keep working — transcription rows then save without their
+    // audio snapshot. Keep both origins allowed, and never via a wildcard.
+    expect(
+      connectSources,
+      "connect-src must allow the unix IPC scheme ipc:",
+    ).toContain("ipc:");
+    expect(
+      isAllowed("http", "ipc.localhost", connectSources),
+      "connect-src must allow the Windows IPC origin http://ipc.localhost",
+    ).toBe(true);
+    expect(
+      connectSources,
+      "connect-src must not use a wildcard to reach the IPC origins",
+    ).not.toContain("*");
+  });
+
   it("allows iframe embed hosts via frame-src", () => {
     for (const host of ["www.youtube.com", "www.youtube-nocookie.com"]) {
       expect(
