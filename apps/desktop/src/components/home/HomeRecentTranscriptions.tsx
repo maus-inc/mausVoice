@@ -1,15 +1,58 @@
-import { useCallback, useMemo } from "react";
-import { Box, Chip, Typography } from "@mui/material";
+import { useCallback, useMemo, type ReactNode } from "react";
+import { Box, Button, Chip, Stack, Typography } from "@mui/material";
 import { FormattedMessage } from "react-intl";
 import { useNavigate } from "react-router-dom";
+import { showErrorSnackbar } from "../../actions/app.actions";
+import type { TranscriptionsState } from "../../state/transcriptions.state";
 import { useAppStore } from "../../store";
+import { refreshVisibleTranscriptions } from "../../utils/visible-transcriptions";
+import { HistoryListSkeleton } from "../transcriptions/HistoryListSkeleton";
 import { TranscriptionRow } from "../transcriptions/TranscriptRow";
+
+const retryRecentTranscriptions = async () => {
+  try {
+    await refreshVisibleTranscriptions(() => true);
+  } catch (error) {
+    showErrorSnackbar(error);
+  }
+};
+
+const renderZeroRecentState = (
+  status: TranscriptionsState["status"],
+): ReactNode => {
+  if (status === "idle" || status === "loading") {
+    return <HistoryListSkeleton rows={2} />;
+  }
+  if (status === "error") {
+    return (
+      <Stack spacing={1} sx={{ alignItems: "flex-start", mt: 1 }}>
+        <Typography variant="body2" sx={{ color: "text.secondary" }}>
+          <FormattedMessage defaultMessage="Couldn't load your history." />
+        </Typography>
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={() => void retryRecentTranscriptions()}
+          sx={{ textTransform: "none", borderRadius: 999 }}
+        >
+          <FormattedMessage defaultMessage="Try again" />
+        </Button>
+      </Stack>
+    );
+  }
+  return (
+    <Typography variant="body2" sx={{ color: "text.secondary", mt: 1 }}>
+      <FormattedMessage defaultMessage="No transcriptions yet." />
+    </Typography>
+  );
+};
 
 export const HomeRecentTranscriptions = () => {
   const navigate = useNavigate();
   const recentIds = useAppStore(
     (state) => state.transcriptions.transcriptionIds,
   );
+  const status = useAppStore((state) => state.transcriptions.status);
   const topIds = useMemo(() => recentIds.slice(0, 2), [recentIds]);
   const handleViewAll = useCallback(() => {
     navigate("/dashboard/transcriptions");
@@ -43,9 +86,7 @@ export const HomeRecentTranscriptions = () => {
           </Box>
         </>
       ) : (
-        <Typography variant="body2" sx={{ color: "text.secondary", mt: 1 }}>
-          <FormattedMessage defaultMessage="No transcriptions yet." />
-        </Typography>
+        renderZeroRecentState(status)
       )}
     </Box>
   );

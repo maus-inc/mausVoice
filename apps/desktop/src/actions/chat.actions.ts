@@ -223,7 +223,12 @@ const syncConversationsFromRepo = async (): Promise<void> => {
 export const loadConversations = (): Promise<void> => {
   const work = (async () => {
     produceAppState((draft) => {
-      draft.chat.status = "loading";
+      // Only mark loading before the first successful hydration so background
+      // refreshes or route revisits do not flash the initial list skeleton
+      // over a settled conversation list or settled empty state (#406 §4).
+      if (draft.chat.status !== "success") {
+        draft.chat.status = "loading";
+      }
     });
 
     try {

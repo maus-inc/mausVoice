@@ -24,24 +24,41 @@ export const loadDictionary = async (): Promise<void> => {
     !isLocalDataClearRequested() &&
     clearGeneration === getLocalDataClearGeneration();
 
-  while (true) {
-    if (!isClearStillSame()) return;
-    const beforeWait = dictionaryMutationRevision();
-    await waitForDictionaryMutations();
-    if (!isClearStillSame()) return;
-    const revision = dictionaryMutationRevision();
-    if (beforeWait !== revision) continue;
-    const terms = await getTermRepo().listTerms();
-    if (!isClearStillSame()) return;
-    if (revision !== dictionaryMutationRevision()) continue;
-    const activeTerms = terms.sort(
-      (a, b) => dayjs(b.createdAt).valueOf() - dayjs(a.createdAt).valueOf(),
-    );
-    produceAppState((draft) => {
-      registerTerms(draft, terms);
-      draft.dictionary.termIds = activeTerms.map((term) => term.id);
-    });
-    return;
+  if (!isClearStillSame()) return;
+  produceAppState((draft) => {
+    if (draft.dictionary.status !== "success") {
+      draft.dictionary.status = "loading";
+    }
+  });
+
+  try {
+    while (true) {
+      if (!isClearStillSame()) return;
+      const beforeWait = dictionaryMutationRevision();
+      await waitForDictionaryMutations();
+      if (!isClearStillSame()) return;
+      const revision = dictionaryMutationRevision();
+      if (beforeWait !== revision) continue;
+      const terms = await getTermRepo().listTerms();
+      if (!isClearStillSame()) return;
+      if (revision !== dictionaryMutationRevision()) continue;
+      const activeTerms = terms.sort(
+        (a, b) => dayjs(b.createdAt).valueOf() - dayjs(a.createdAt).valueOf(),
+      );
+      produceAppState((draft) => {
+        registerTerms(draft, terms);
+        draft.dictionary.termIds = activeTerms.map((term) => term.id);
+        draft.dictionary.status = "success";
+      });
+      return;
+    }
+  } catch (error) {
+    if (isClearStillSame()) {
+      produceAppState((draft) => {
+        draft.dictionary.status = "error";
+      });
+    }
+    throw error;
   }
 };
 

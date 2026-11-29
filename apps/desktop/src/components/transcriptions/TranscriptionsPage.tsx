@@ -19,11 +19,16 @@ import { showErrorSnackbar } from "../../actions/app.actions";
 import { importAudioFile } from "../../actions/transcriptions.actions";
 import type { TranscriptionsState } from "../../state/transcriptions.state";
 import { useAppStore } from "../../store";
-import { threadDayGroup, type ThreadDayGroup } from "../../utils/date.utils";
+import {
+  formatThreadDayGroupLabel,
+  threadDayGroup,
+  type ThreadDayGroup,
+} from "../../utils/date.utils";
 import { refreshVisibleTranscriptions } from "../../utils/visible-transcriptions";
 import { HistoryListSkeleton } from "./HistoryListSkeleton";
 import { TranscriptionsSideEffects } from "./TranscriptionsSideEffects";
 import { TranscriptionRow } from "./TranscriptRow";
+import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { ScrollListPage } from "../common/ScrollListPage";
 import {
   AUTO_LANGUAGE,
@@ -119,20 +124,6 @@ const useTranscriptionDayLabels = (
     return labels;
   }, [transcriptionIds, transcriptionCreatedAtSignature]);
 
-const threadGroupLabel = (
-  intl: ReturnType<typeof useIntl>,
-  group: ThreadDayGroup,
-): string => {
-  switch (group) {
-    case "today":
-      return intl.formatMessage({ defaultMessage: "Today" });
-    case "yesterday":
-      return intl.formatMessage({ defaultMessage: "Yesterday" });
-    case "earlier":
-      return intl.formatMessage({ defaultMessage: "Earlier" });
-  }
-};
-
 /**
  * Empty vs error placeholder for a zero-row History view.
  *
@@ -149,25 +140,12 @@ const HistoryEmptyState = ({
 }) => {
   if (status === "error") {
     return (
-      <Stack spacing={1.5} sx={{ alignItems: "center", px: 2 }}>
-        <Typography variant="h6" component="h2" sx={{ textAlign: "center" }}>
+      <ListLoadErrorState
+        title={
           <FormattedMessage defaultMessage="Couldn't load your history." />
-        </Typography>
-        <Typography
-          variant="body2"
-          sx={{ color: "text.secondary", textAlign: "center" }}
-        >
-          <FormattedMessage defaultMessage="Try again, or restart mausVoice if the problem continues." />
-        </Typography>
-        <Button
-          size="small"
-          variant="outlined"
-          onClick={onRetry}
-          sx={{ textTransform: "none", borderRadius: 999 }}
-        >
-          <FormattedMessage defaultMessage="Try again" />
-        </Button>
-      </Stack>
+        }
+        onRetry={onRetry}
+      />
     );
   }
   return (
@@ -244,7 +222,8 @@ export default function TranscriptionsPage() {
     transcriptionCreatedAtSignature,
   );
 
-  const groupLabel = (group: ThreadDayGroup) => threadGroupLabel(intl, group);
+  const groupLabel = (group: ThreadDayGroup) =>
+    formatThreadDayGroupLabel(intl, group);
 
   const isInitialLoading = isInitialHistoryLoading(
     transcriptionIds.length,

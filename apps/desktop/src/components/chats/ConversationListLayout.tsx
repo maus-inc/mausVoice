@@ -5,14 +5,22 @@ import {
   InputAdornment,
   InputBase,
   List,
+  Stack,
   Typography,
 } from "@mui/material";
 import { useMemo, useState, type ReactNode } from "react";
-import { FormattedMessage, useIntl } from "react-intl";
+import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
+import { loadConversations } from "../../actions/chat.actions";
+import type { ChatState } from "../../state/chat.state";
 import { useAppStore } from "../../store";
-import { threadDayGroup, type ThreadDayGroup } from "../../utils/date.utils";
+import {
+  formatThreadDayGroupLabel,
+  threadDayGroup,
+  type ThreadDayGroup,
+} from "../../utils/date.utils";
 import { FadingScrollArea } from "../common/FadingScrollArea";
 import { MetalChrome } from "../common/MetalChrome";
+import { skeletonBarSx } from "../common/skeleton-bar.styles";
 import { ConversationListItem } from "./ConversationListItem";
 
 type ConversationListLayoutProps = {
@@ -24,6 +32,7 @@ type ConversationListLayoutProps = {
 };
 
 const GROUP_ORDER: ThreadDayGroup[] = ["today", "yesterday", "earlier"];
+const SKELETON_TITLE_WIDTHS = ["74%", "62%", "80%"] as const;
 
 const EmptyListMessage = ({ message }: { message: ReactNode }) => (
   <Box
@@ -40,6 +49,70 @@ const EmptyListMessage = ({ message }: { message: ReactNode }) => (
     </Typography>
   </Box>
 );
+
+const ConversationListSkeleton = ({ label }: { label: string }) => (
+  <Stack
+    role="status"
+    aria-busy="true"
+    aria-label={label}
+    data-testid="conversation-list-skeleton"
+    spacing={0.5}
+    sx={{ px: 0.5, py: 0.5 }}
+  >
+    {SKELETON_TITLE_WIDTHS.map((titleWidth, index) => (
+      <Stack
+        key={index}
+        spacing={0.75}
+        sx={{ px: 1.25, py: 1, borderRadius: 1.5 }}
+      >
+        <Box sx={{ ...skeletonBarSx, width: titleWidth, height: 13 }} />
+        <Box sx={{ ...skeletonBarSx, width: 52, height: 10 }} />
+      </Stack>
+    ))}
+  </Stack>
+);
+
+const renderEmptyConversationList = (
+  status: ChatState["status"],
+  loadingLabel: string,
+): ReactNode => {
+  if (status === "idle" || status === "loading") {
+    return <ConversationListSkeleton label={loadingLabel} />;
+  }
+  if (status === "error") {
+    return (
+      <Stack
+        spacing={1}
+        sx={{
+          flexGrow: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          px: 1.5,
+        }}
+      >
+        <Typography
+          variant="body2"
+          sx={{ color: "text.secondary", textAlign: "center" }}
+        >
+          <FormattedMessage defaultMessage="Couldn't load your conversations." />
+        </Typography>
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={() => void loadConversations()}
+          sx={{ textTransform: "none", borderRadius: 999 }}
+        >
+          <FormattedMessage defaultMessage="Try again" />
+        </Button>
+      </Stack>
+    );
+  }
+  return (
+    <EmptyListMessage
+      message={<FormattedMessage defaultMessage="No conversations" />}
+    />
+  );
+};
 
 const useConversationListGroups = (
   conversationIds: string[],
@@ -82,6 +155,76 @@ const useConversationListGroups = (
   return { conversations, filtered, grouped };
 };
 
+const ConversationListBody = ({
+  status,
+  hasConversations,
+  hasFilteredConversations,
+  grouped,
+  selectedId,
+  intl,
+  onSelect,
+  onDelete,
+}: {
+  status: ChatState["status"];
+  hasConversations: boolean;
+  hasFilteredConversations: boolean;
+  grouped: ReturnType<typeof useConversationListGroups>["grouped"];
+  selectedId: string | null;
+  intl: IntlShape;
+  onSelect: (id: string) => void;
+  onDelete: (id: string) => void;
+}) => {
+  if (!hasConversations) {
+    return renderEmptyConversationList(
+      status,
+      intl.formatMessage({ defaultMessage: "Loading conversations" }),
+    );
+  }
+  if (!hasFilteredConversations) {
+    return (
+      <EmptyListMessage
+        message={<FormattedMessage defaultMessage="No threads found" />}
+      />
+    );
+  }
+  return (
+    <FadingScrollArea fadeHeight={16} sx={{ px: 0, py: 0.5 }}>
+      {grouped.occupied.map((group) => (
+        <Box key={group} sx={{ mb: 0.5 }}>
+          {grouped.showLabels ? (
+            <Typography
+              variant="caption"
+              sx={{
+                display: "block",
+                px: 1.25,
+                pt: 0.75,
+                pb: 0.25,
+                color: "text.secondary",
+                fontWeight: 600,
+                letterSpacing: "0.04em",
+                textTransform: "uppercase",
+              }}
+            >
+              {formatThreadDayGroupLabel(intl, group)}
+            </Typography>
+          ) : null}
+          <List disablePadding>
+            {grouped.buckets[group].map((conversation) => (
+              <ConversationListItem
+                key={conversation.id}
+                conversation={conversation}
+                selected={conversation.id === selectedId}
+                onSelect={() => onSelect(conversation.id)}
+                onDelete={() => onDelete(conversation.id)}
+              />
+            ))}
+          </List>
+        </Box>
+      ))}
+    </FadingScrollArea>
+  );
+};
+
 export const ConversationListLayout = ({
   selectedId,
   fullWidth = false,
@@ -91,6 +234,7 @@ export const ConversationListLayout = ({
 }: ConversationListLayoutProps) => {
   const intl = useIntl();
   const conversationIds = useAppStore((s) => s.chat.conversationIds);
+  const status = useAppStore((s) => s.chat.status);
   const conversationById = useAppStore((s) => s.conversationById);
   const [query, setQuery] = useState("");
 
@@ -100,87 +244,6 @@ export const ConversationListLayout = ({
     query,
     intl,
   );
-
-  const groupLabel = (group: ThreadDayGroup) => {
-    switch (group) {
-      case "today":
-        return intl.formatMessage({ defaultMessage: "Today" });
-      case "yesterday":
-        return intl.formatMessage({ defaultMessage: "Yesterday" });
-      case "earlier":
-        return intl.formatMessage({ defaultMessage: "Earlier" });
-    }
-    // No `default` here, deliberately. An earlier revision added one to satisfy a
-    // non-blocking "expected a default case" rule, and its comment claimed the
-    // analyser could not see that the switch is exhaustive. TypeScript does check
-    // it — an exhaustive switch over a union with a declared return type is what
-    // makes TS2366 possible at all.
-    //
-    // A `default` deletes that, and this function's return type is a rendered
-    // label: were a new day group ever added and not handled, the failure would
-    // be a silently wrong heading rather than a build error. Note the default it
-    // replaced returned "Earlier", so that failure mode was a plausible-looking
-    // wrong label, not an obvious blank.
-    //
-    // What was actually verified: adding a fourth member to `ThreadDayGroup`
-    // breaks the build, as TS2741 at the `Record<ThreadDayGroup, ...>` buckets
-    // initialiser further up — which is reached before this switch. That Record
-    // is what catches it. This switch's own contribution to exhaustiveness was
-    // not separately observed, and an earlier draft of this comment claimed a
-    // TS2366 here that was never actually seen.
-  };
-
-  let listBody: ReactNode;
-  if (conversations.length === 0) {
-    listBody = (
-      <EmptyListMessage
-        message={<FormattedMessage defaultMessage="No conversations" />}
-      />
-    );
-  } else if (filtered.length === 0) {
-    listBody = (
-      <EmptyListMessage
-        message={<FormattedMessage defaultMessage="No threads found" />}
-      />
-    );
-  } else {
-    listBody = (
-      <FadingScrollArea fadeHeight={16} sx={{ px: 0, py: 0.5 }}>
-        {grouped.occupied.map((group) => (
-          <Box key={group} sx={{ mb: 0.5 }}>
-            {grouped.showLabels ? (
-              <Typography
-                variant="caption"
-                sx={{
-                  display: "block",
-                  px: 1.25,
-                  pt: 0.75,
-                  pb: 0.25,
-                  color: "text.secondary",
-                  fontWeight: 600,
-                  letterSpacing: "0.04em",
-                  textTransform: "uppercase",
-                }}
-              >
-                {groupLabel(group)}
-              </Typography>
-            ) : null}
-            <List disablePadding>
-              {grouped.buckets[group].map((conversation) => (
-                <ConversationListItem
-                  key={conversation.id}
-                  conversation={conversation}
-                  selected={conversation.id === selectedId}
-                  onSelect={() => onSelect(conversation.id)}
-                  onDelete={() => onDelete(conversation.id)}
-                />
-              ))}
-            </List>
-          </Box>
-        ))}
-      </FadingScrollArea>
-    );
-  }
 
   return (
     <Box
@@ -248,7 +311,16 @@ export const ConversationListLayout = ({
         />
       ) : null}
 
-      {listBody}
+      <ConversationListBody
+        status={status}
+        hasConversations={conversations.length > 0}
+        hasFilteredConversations={filtered.length > 0}
+        grouped={grouped}
+        selectedId={selectedId}
+        intl={intl}
+        onSelect={onSelect}
+        onDelete={onDelete}
+      />
     </Box>
   );
 };

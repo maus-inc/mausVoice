@@ -1,32 +1,16 @@
 import { Box, Divider, Stack } from "@mui/material";
-import { keyframes } from "@mui/material/styles";
 import { useIntl } from "react-intl";
-import {
-  cssEase,
-  reducedMotionQuery,
-  skeletonPulse,
-} from "../../styles/motion";
-
-const skeletonBreath = keyframes`
-  0%, 100% { opacity: ${skeletonPulse.minOpacity}; }
-  50% { opacity: ${skeletonPulse.maxOpacity}; }
-`;
-
-const barSx = {
-  borderRadius: 0.75,
-  bgcolor: "action.hover",
-  animation: `${skeletonBreath} ${skeletonPulse.duration}s ${cssEase(skeletonPulse.ease)} infinite`,
-  [`@media ${reducedMotionQuery}`]: {
-    animation: "none",
-    opacity: skeletonPulse.minOpacity,
-  },
-} as const;
+import { skeletonBarSx } from "../common/skeleton-bar.styles";
 
 const ROW_TEXT_WIDTHS = [
   ["88%", "62%"],
   ["76%", "48%"],
   ["82%", "54%"],
 ] as const;
+
+export type HistoryListSkeletonProps = {
+  rows?: number;
+};
 
 /**
  * Content-shaped placeholder for the History list during initial hydration.
@@ -37,8 +21,9 @@ const ROW_TEXT_WIDTHS = [
  * while SQLite is still answering (#406 §4). Uses the shared `skeletonPulse`
  * token rather than a component-local shimmer.
  */
-export const HistoryListSkeleton = () => {
+export const HistoryListSkeleton = ({ rows = 3 }: HistoryListSkeletonProps) => {
   const intl = useIntl();
+  const visibleRows = ROW_TEXT_WIDTHS.slice(0, rows);
   return (
     <Box
       role="status"
@@ -48,17 +33,17 @@ export const HistoryListSkeleton = () => {
       })}
       data-testid="history-list-skeleton"
     >
-      {ROW_TEXT_WIDTHS.map(([firstLine, secondLine], index) => (
+      {visibleRows.map(([firstLine, secondLine], index) => (
         <Box key={index}>
           <Box sx={{ mt: 1.5, py: 0.5 }}>
-            <Box sx={{ ...barSx, width: 96, height: 12 }} />
+            <Box sx={{ ...skeletonBarSx, width: 96, height: 12 }} />
             <Stack spacing={0.75} sx={{ my: 1.25 }}>
-              <Box sx={{ ...barSx, width: firstLine, height: 14 }} />
-              <Box sx={{ ...barSx, width: secondLine, height: 14 }} />
+              <Box sx={{ ...skeletonBarSx, width: firstLine, height: 14 }} />
+              <Box sx={{ ...skeletonBarSx, width: secondLine, height: 14 }} />
             </Stack>
             <Box
               sx={{
-                ...barSx,
+                ...skeletonBarSx,
                 width: "100%",
                 maxWidth: 350,
                 height: 30,
