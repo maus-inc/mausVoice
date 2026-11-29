@@ -40,6 +40,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   claimArtifactDir,
+  lockRootFor,
   createLogger,
   positional,
   printDoctor,
@@ -375,7 +376,7 @@ const record = () => {
   // would then encode a mix of both.
   const lock = claimArtifactDir({
     dir: outDir,
-    lockRoot: join(ROOT, ".qa-artifacts", ".locks"),
+    lockRoot: lockRootFor(outDir, ROOT),
     fail,
   });
   process.on("exit", () => releaseArtifactDir(lock, { log }));
@@ -388,6 +389,16 @@ const record = () => {
   // index this clip with the other one's frames.
   rmSync(join(outDir, "gif-frames"), { recursive: true, force: true });
   rmSync(join(outDir, "timeline.json"), { force: true });
+  // Everything the run produces is removed first, so a failed capture or encode
+  // cannot leave the previous run's clip and reports looking like this one's.
+  for (const stale of [
+    "out.gif",
+    "out.mp4",
+    "encode-report.json",
+    "contact-sheet.png",
+    "review",
+  ])
+    rmSync(join(outDir, stale), { recursive: true, force: true });
 
   log(`[harness] recording ${basename(storyboard)} -> ${outDir}`);
   log("");

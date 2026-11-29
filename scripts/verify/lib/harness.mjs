@@ -185,6 +185,19 @@ export const claimLock = ({ lock, describe, fail }) => {
   return lock;
 };
 
+/**
+ * Where the lock files for a destination live.
+ *
+ * Inside the repository when the destination is, so the locks are visible with the
+ * artefacts they guard. A destination under `/tmp` is shared with every other
+ * checkout on this machine, and a lock in *this* checkout would not stop a second
+ * one from writing the same files, so the lock goes beside the destination.
+ */
+export const lockRootFor = (dir, repoRoot) =>
+  dir.startsWith(resolve(repoRoot, ".qa-artifacts"))
+    ? resolve(repoRoot, ".qa-artifacts", ".locks")
+    : resolve(dirname(dir), ".qa-locks");
+
 export const claimArtifactDir = ({ dir, lockRoot, fail }) =>
   claimLock({
     // Keyed by the whole path: two recordings into different directories that

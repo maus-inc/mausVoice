@@ -139,7 +139,10 @@ const colorScheme = board.colorScheme === "dark" || argv.includes("--dark")
 const APP_ORIGIN = "http://127.0.0.1:1420";
 const allowExternal = argv.includes("--allow-external-origin");
 const isAllowed = (target) =>
-  allowExternal || target.origin === APP_ORIGIN;
+  allowExternal ||
+  target.origin === APP_ORIGIN ||
+  // Generated in the page: no network, nothing to reach.
+  ["data:", "blob:", "about:", "devtools:"].includes(target.protocol);
 const scale = board.deviceScaleFactor ?? 1;
 
 /* ------------------------------------------------------------------ *
@@ -171,18 +174,14 @@ const main = async () => {
     colorScheme,
   });
   // The initial URL is checked above, but the page can leave it after it loads:
-  // a redirect, or a `target="_blank"` link, which opens a page of its own. The
-  // route is on the context so it covers those popups too, and only documents are
-  // held to the rule, because a local dev server is allowed to load its own
-  // bundles.
+  // a redirect, a `target="_blank"` link that opens a page of its own, or a script
+  // that fetches another local service. Every request is held to the one origin,
+  // and the route is on the context so popups are covered too.
   if (!allowExternal) {
     await context.route("**/*", (route) => {
       const request = route.request();
-      if (
-        request.resourceType() === "document" &&
-        !isAllowed(new URL(request.url()))
-      ) {
-        log(`[capture] blocked navigation to ${request.url()}`);
+      if (!isAllowed(new URL(request.url()))) {
+        log(`[capture] blocked ${request.resourceType()} to ${request.url()}`);
         return route.abort("blockedbyclient");
       }
       return route.continue();
