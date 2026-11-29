@@ -903,7 +903,7 @@ describe("ActivityHeatmap", () => {
     );
   });
 
-  it("avoids flashing a skeleton during refreshes when activity data is already available", () => {
+  it("avoids flashing a skeleton during refreshes and remounts when activity is settled", () => {
     // Direct loading render with cached activity keeps the heatmap visible.
     renderHeatmap(42, "loading");
     expect(
@@ -923,7 +923,28 @@ describe("ActivityHeatmap", () => {
       "Your dictation activity will appear here.",
     );
 
-    // Recovering from an error still displays the skeleton while retrying.
+    // Unmounting and remounting with settled empty or populated data does not flash skeleton.
+    act(() => root.unmount());
+    root = createRoot(container);
+    renderHeatmap(0, "success");
+    expect(
+      container.querySelector('[data-testid="activity-heatmap-skeleton"]'),
+    ).toBeNull();
+    expect(container.textContent).toContain(
+      "Your dictation activity will appear here.",
+    );
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    renderHeatmap(42, "success");
+    expect(
+      container.querySelector('[data-testid="activity-heatmap-skeleton"]'),
+    ).toBeNull();
+    expect(
+      container.querySelectorAll('[data-testid="activity-day"]'),
+    ).toHaveLength(ACTIVITY_HEATMAP_WEEKS * 7);
+
+    // Recovering from an error still displays the skeleton while retrying and settles back to ready.
     renderHeatmap(0, "error");
     expect(container.textContent).toContain(
       "Daily activity could not be loaded.",
@@ -932,5 +953,12 @@ describe("ActivityHeatmap", () => {
     expect(
       container.querySelector('[data-testid="activity-heatmap-skeleton"]'),
     ).not.toBeNull();
+    renderHeatmap(12, "success");
+    expect(
+      container.querySelector('[data-testid="activity-heatmap-skeleton"]'),
+    ).toBeNull();
+    expect(
+      container.querySelectorAll('[data-testid="activity-day"]'),
+    ).toHaveLength(ACTIVITY_HEATMAP_WEEKS * 7);
   });
 });

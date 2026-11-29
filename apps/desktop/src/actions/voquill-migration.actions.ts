@@ -5,6 +5,7 @@ import {
   retryVoquillMigration,
 } from "../repos/voquill-migration.repo";
 import { getAppState, produceAppState } from "../store";
+import { notifyDailyActivityChanged } from "../utils/daily-activity.events";
 import { getLogger } from "../utils/log.utils";
 import {
   getLocalDataClearGeneration,
@@ -217,6 +218,9 @@ const executeVoquillMigrationRetry = async (
         loadTones(),
         loadAppTargets(),
       ]);
+      if (isClearStillSame(clearGeneration)) {
+        notifyDailyActivityChanged();
+      }
     }
 
     return report;
