@@ -8,7 +8,12 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import en from "../../i18n/locales/en.json";
-import { MODEL_JOB_GLYPHS } from "./model-job-glyphs";
+import {
+  AssistantJobGlyph,
+  MODEL_JOB_GLYPHS,
+  PostProcessingJobGlyph,
+  TranscriptionJobGlyph,
+} from "./model-job-glyphs";
 import { SettingRow } from "./SettingRow";
 import { SettingSummaryRow } from "./SettingSummaryRow";
 import {
@@ -137,6 +142,17 @@ describe("model job glyphs", () => {
       "postProcessing",
       "transcription",
     ]);
+  });
+
+  it("hands the page the very components the record holds", () => {
+    // The page renders the named exports, because a JSX element type has to be
+    // a PascalCase identifier, and the card reads the record. If the two ever
+    // stopped pointing at the same bindings the vocabulary would split in
+    // exactly the way this file exists to prevent, silently, because both
+    // spellings would still be lucide icons.
+    expect(MODEL_JOB_GLYPHS.transcription).toBe(TranscriptionJobGlyph);
+    expect(MODEL_JOB_GLYPHS.postProcessing).toBe(PostProcessingJobGlyph);
+    expect(MODEL_JOB_GLYPHS.assistant).toBe(AssistantJobGlyph);
   });
 
   it("gives each job a distinct mark", () => {

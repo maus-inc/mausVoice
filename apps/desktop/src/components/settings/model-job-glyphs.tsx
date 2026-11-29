@@ -28,8 +28,21 @@ import { AudioLines, MessagesSquare, WandSparkles } from "lucide-react";
  *
  * All three are drawn at `settingGlyphProps`, like every other settings glyph.
  */
+export const TranscriptionJobGlyph = AudioLines;
+export const PostProcessingJobGlyph = WandSparkles;
+export const AssistantJobGlyph = MessagesSquare;
+
+/**
+ * The same three components, keyed by the job they name.
+ *
+ * A JSX element type has to be a PascalCase identifier, so the page renders the
+ * named exports above rather than \`<MODEL_JOB_GLYPHS.assistant />\`; this record
+ * is what the card and the vocabulary test iterate, and it is composed from the
+ * very same bindings, so adding a fourth job cannot reach one and miss the
+ * other.
+ */
 export const MODEL_JOB_GLYPHS = {
-  transcription: AudioLines,
-  postProcessing: WandSparkles,
-  assistant: MessagesSquare,
+  transcription: TranscriptionJobGlyph,
+  postProcessing: PostProcessingJobGlyph,
+  assistant: AssistantJobGlyph,
 } as const;

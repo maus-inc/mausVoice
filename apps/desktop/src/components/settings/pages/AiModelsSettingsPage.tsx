@@ -22,7 +22,11 @@ import {
 } from "../../../utils/api-key.utils";
 import { findPersonalApiKey } from "../../../utils/personal-use.utils";
 import { SegmentedControl } from "../../common/SegmentedControl";
-import { MODEL_JOB_GLYPHS } from "../model-job-glyphs";
+import {
+  AssistantJobGlyph,
+  PostProcessingJobGlyph,
+  TranscriptionJobGlyph,
+} from "../model-job-glyphs";
 import { SettingGroup, SettingRow, SettingToggleRow } from "../SettingRow";
 import { openAssistantModeDialog } from "../../../actions/assistant-mode.actions";
 import { setTipAction } from "../../onboarding/tip-actions";
@@ -278,7 +282,7 @@ export default function AiModelsSettingsPage() {
           description={
             <FormattedMessage defaultMessage="Where speech becomes text: on this computer, or through a provider." />
           }
-          icon={<MODEL_JOB_GLYPHS.transcription {...settingGlyphProps} />}
+          icon={<TranscriptionJobGlyph {...settingGlyphProps} />}
           control={
             transcriptionAttentionState ? (
               <SelectedKeyAttentionChip state={transcriptionAttentionState} />
@@ -307,7 +311,7 @@ export default function AiModelsSettingsPage() {
           description={
             <FormattedMessage defaultMessage="Cleanup and rewriting applied to dictated text before it is inserted." />
           }
-          icon={<MODEL_JOB_GLYPHS.postProcessing {...settingGlyphProps} />}
+          icon={<PostProcessingJobGlyph {...settingGlyphProps} />}
           control={
             postProcessingAttentionState ? (
               <SelectedKeyAttentionChip state={postProcessingAttentionState} />
@@ -338,7 +342,7 @@ export default function AiModelsSettingsPage() {
           description={
             <FormattedMessage defaultMessage="Ask questions, edit text, and run tools from the same place you dictate." />
           }
-          icon={<MODEL_JOB_GLYPHS.assistant {...settingGlyphProps} />}
+          icon={<AssistantJobGlyph {...settingGlyphProps} />}
           control={
             agentAttentionState ? (
               <SelectedKeyAttentionChip state={agentAttentionState} />
