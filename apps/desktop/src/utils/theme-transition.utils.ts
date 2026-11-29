@@ -1,0 +1,149 @@
+import { flushSync } from "react-dom";
+import {
+  cssEase,
+  duration,
+  easeOutCubic,
+  reducedMotionQuery,
+} from "../styles/motion";
+import { getPlatform } from "./env.utils";
+
+/**
+ * Set on `<html>` only while an explicit Light, Dark, or System choice
+ * crossfades. The palette-driven properties below transition for that window
+ * and nothing else.
+ */
+export const THEME_CROSSFADE_ATTRIBUTE = "data-theme-crossfade";
+
+/**
+ * Set on `<html>` for the instant of a scheme change that must not animate:
+ * OS-driven changes in System mode, keyboard-invoked choices, and the initial
+ * resolve. Applying it forces the new scheme to land before any transition can
+ * start.
+ */
+export const THEME_SNAP_ATTRIBUTE = "data-theme-snap";
+
+/**
+ * Palette-driven paint only. Shadows, gradients, layout, and transforms are
+ * deliberately absent: they snap at the start of the change instead of
+ * animating each one separately.
+ */
+export const THEME_CROSSFADE_PROPERTIES = [
+  "background-color",
+  "border-color",
+  "color",
+  "fill",
+  "stroke",
+  "outline-color",
+  "text-decoration-color",
+] as const;
+
+export const THEME_CROSSFADE_DURATION_MS = Math.round(duration.fast * 1000);
+export const THEME_CROSSFADE_EASING = cssEase(easeOutCubic);
+
+let generation = 0;
+let crossfadeInFlight = false;
+let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+
+const prefersReducedMotion = (): boolean =>
+  typeof window !== "undefined" &&
+  typeof window.matchMedia === "function" &&
+  window.matchMedia(reducedMotionQuery).matches;
+
+/**
+ * Same-document view transitions run where the engine supports them. Linux is
+ * excluded: WebKitGTK 2.52.x can crash the web process when a page starts a
+ * view transition without GPU acceleration, and a page cannot detect that
+ * state. Linux therefore takes the CSS crossfade.
+ */
+export const canUseViewTransition = (): boolean =>
+  typeof document.startViewTransition === "function" &&
+  getPlatform() !== "linux";
+
+const release = (id: number): void => {
+  if (id !== generation) {
+    return;
+  }
+  crossfadeInFlight = false;
+  document.documentElement.removeAttribute(THEME_CROSSFADE_ATTRIBUTE);
+};
+
+/**
+ * Applies a Light, Dark, or System change. Pass `animate: false` for
+ * keyboard-invoked choices (DESIGN.md: keyboard-invoked actions never animate).
+ * Reduced motion always snaps.
+ */
+export function changeThemeScheme(
+  apply: () => void,
+  options: { animate: boolean },
+): void {
+  const id = ++generation;
+  clearTimeout(fallbackTimer);
+
+  if (!options.animate || prefersReducedMotion()) {
+    crossfadeInFlight = false;
+    document.documentElement.removeAttribute(THEME_CROSSFADE_ATTRIBUTE);
+    apply();
+    return;
+  }
+
+  crossfadeInFlight = true;
+
+  if (canUseViewTransition()) {
+    const transition = document.startViewTransition(() => {
+      flushSync(apply);
+    });
+    // A newer change skips this transition, which rejects `ready` with
+    // AbortError. The newer change owns the window, so the skip is expected.
+    transition.ready.catch(() => {});
+    transition.finished.then(
+      () => release(id),
+      () => release(id),
+    );
+    return;
+  }
+
+  // Style is flushed on both sides of the change, inside this task. The
+  // transition then starts from the old colors and runs to the new ones on its
+  // own clock. Leaving the flush to a later frame loses the transition when the
+  // main thread is busy, because the window can close before the first frame.
+  document.documentElement.setAttribute(THEME_CROSSFADE_ATTRIBUTE, "");
+  flushStyle();
+  flushSync(apply);
+  flushStyle();
+  fallbackTimer = setTimeout(() => release(id), THEME_CROSSFADE_DURATION_MS);
+}
+
+const flushStyle = (): void => {
+  void window.getComputedStyle(document.body).color;
+};
+
+/** True while an explicit crossfade owns the scheme change. */
+export const isThemeCrossfadeActive = (): boolean => crossfadeInFlight;
+
+/**
+ * Snaps every scheme change that did not come from {@link changeThemeScheme}.
+ * MUI's `disableTransitionOnChange` did this for all changes, but it also
+ * blocked the explicit crossfade, so it is turned off in the provider config.
+ *
+ * The observer runs as a microtask after MUI writes the attribute and before
+ * any rendering. Forcing a style flush inside it, with the snap rule applied,
+ * lands the new scheme without starting transitions.
+ */
+export function installThemeSchemeGuard(
+  colorSchemeAttribute: string,
+  target: HTMLElement = document.documentElement,
+): () => void {
+  const observer = new MutationObserver(() => {
+    if (crossfadeInFlight) {
+      return;
+    }
+    target.setAttribute(THEME_SNAP_ATTRIBUTE, "");
+    void window.getComputedStyle(document.body).color;
+    target.removeAttribute(THEME_SNAP_ATTRIBUTE);
+  });
+  observer.observe(target, {
+    attributes: true,
+    attributeFilter: [colorSchemeAttribute],
+  });
+  return () => observer.disconnect();
+}
