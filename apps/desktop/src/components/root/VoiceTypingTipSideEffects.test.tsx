@@ -315,6 +315,43 @@ describe("VoiceTypingTipSideEffects", () => {
     expect(mocks.showToast).toHaveBeenCalledTimes(1);
   });
 
+  it("probes the native target on the detector path before mirroring", async () => {
+    hasFocusSpy.mockReturnValue(false);
+    mocks.windowVisible = false;
+    mocks.windowFocused = false;
+
+    await mountEffects();
+    await typeSustainedViaKeysHeld();
+
+    // The detector path must consult the native probe before any prompt, the
+    // same way the interactive path does.
+    expect(mocks.checkEligibility).toHaveBeenCalled();
+    const prompt = getAppState().voiceTypingTipPrompt;
+    expect(prompt?.mirroredOnPill).toBe(true);
+  });
+
+  it("suppresses the detector mirror when the prompt-time probe reports secure input", async () => {
+    hasFocusSpy.mockReturnValue(false);
+    mocks.windowVisible = false;
+    mocks.windowFocused = false;
+    mocks.checkEligibility.mockResolvedValue({
+      status: "ok",
+      data: "secure_input",
+    });
+
+    await mountEffects();
+    await typeSustainedViaKeysHeld();
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+
+    // Secure input observed right before the prompt suppresses it even
+    // though the interactive probe of the same typing looked fine.
+    expect(mocks.checkEligibility).toHaveBeenCalled();
+    expect(getAppState().voiceTypingTipPrompt).toBeNull();
+    expect(mocks.showToast).not.toHaveBeenCalled();
+  });
+
   it("falls back to webview KeyboardEvent.code when hotkeyStrategy is bridge", async () => {
     hasFocusSpy.mockReturnValue(true);
     mocks.checkEligibility.mockResolvedValue({

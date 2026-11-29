@@ -223,6 +223,33 @@ pub fn classify_windows_focus(meta: &WindowsFocusMetadata) -> TypingTipTargetEli
     }
 }
 
+/// Serializes typing-tip probes across IPC waits. A timed-out command keeps
+/// this ownership until its native closure completes, so a new probe never
+/// queues another closure behind a stalled one on the shared accessibility
+/// worker.
+pub(crate) struct TypingTipProbeOwnership(());
+
+static TYPING_TIP_PROBE_OWNED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+impl TypingTipProbeOwnership {
+    pub(crate) fn try_acquire() -> Option<Self> {
+        use std::sync::atomic::Ordering;
+        if TYPING_TIP_PROBE_OWNED.swap(true, Ordering::SeqCst) {
+            None
+        } else {
+            Some(Self(()))
+        }
+    }
+}
+
+impl Drop for TypingTipProbeOwnership {
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering;
+        TYPING_TIP_PROBE_OWNED.store(false, Ordering::SeqCst);
+    }
+}
+
 pub fn check_typing_tip_target_eligibility() -> TypingTipTargetEligibility {
     #[cfg(target_os = "macos")]
     {
@@ -479,5 +506,14 @@ mod tests {
             }),
             TypingTipTargetEligibility::Eligible
         );
+    }
+
+    #[test]
+    fn typing_tip_probe_ownership_holds_until_dropped() {
+        let first = TypingTipProbeOwnership::try_acquire().expect("first probe");
+        assert!(TypingTipProbeOwnership::try_acquire().is_none());
+        drop(first);
+        let second = TypingTipProbeOwnership::try_acquire().expect("probe after release");
+        drop(second);
     }
 }

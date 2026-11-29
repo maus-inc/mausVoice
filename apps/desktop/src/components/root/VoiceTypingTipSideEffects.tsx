@@ -142,10 +142,29 @@ const probeTargetAndShowPrompt = async (
   }
 
   const mirrorToPill = await resolveExternalPromptMirrorMode();
-  if (mirrorToPill !== null && !isStale()) {
+  if (mirrorToPill === null || isStale()) {
+    return;
+  }
+  if (mirrorToPill === false) {
+    // The window regained focus during the awaits above, so this shows the
+    // webview prompt again: rerun the focused-element check so a masked field
+    // that took focus mid-probe suppresses the tip.
+    if ((await isFocusedWebviewEligible()) && !isStale()) {
+      showVoiceTypingTipPrompt({
+        pathname: getPathname(),
+        mirrorToPill: false,
+      });
+    }
+    return;
+  }
+  // The pill mirror targets typing in another app, so the webview element is
+  // usually not editable and eligibility cannot be required here. A secure
+  // input that took focus during the probe still suppresses the tip.
+  const activeNow = document.activeElement;
+  if (classifyWebviewActiveElement(activeNow) !== "secure_input") {
     showVoiceTypingTipPrompt({
       pathname: getPathname(),
-      mirrorToPill,
+      mirrorToPill: true,
     });
   }
 };
@@ -193,7 +212,7 @@ export const VoiceTypingTipSideEffects = () => {
 
     registerVoiceTypingTipCooldownListener((untilMs) => {
       probeGeneration += 1;
-      detectorRef.current.applyCooldown(untilMs);
+      detectorRef.current.applyCooldown(untilMs, Date.now());
     });
 
     const triggerWhenTargetSafe = async () => {

@@ -6191,11 +6191,21 @@ pub async fn check_focused_paste_target() -> Result<PasteTargetState, String> {
 #[specta::specta]
 pub async fn check_typing_tip_target_eligibility(
 ) -> Result<crate::platform::typing_tip::TypingTipTargetEligibility, String> {
+    // Ownership releases inside the blocking task, not at the IPC timeout: a
+    // timed-out probe still occupies the shared accessibility worker, and the
+    // next probe must not queue behind it.
+    let Some(ownership) = crate::platform::typing_tip::TypingTipProbeOwnership::try_acquire()
+    else {
+        return Err(
+            "check_typing_tip_target_eligibility: previous probe still running".to_string(),
+        );
+    };
     tokio::time::timeout(
         std::time::Duration::from_millis(750),
-        tauri::async_runtime::spawn_blocking(
-            crate::platform::typing_tip::check_typing_tip_target_eligibility,
-        ),
+        tauri::async_runtime::spawn_blocking(move || {
+            let _ownership = ownership;
+            crate::platform::typing_tip::check_typing_tip_target_eligibility()
+        }),
     )
     .await
     .map_err(|_| "check_typing_tip_target_eligibility timed out".to_string())?

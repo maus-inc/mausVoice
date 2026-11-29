@@ -21,6 +21,7 @@ import {
   classifyWebviewActiveElement,
   doesElementOverlapBottomRightCorner,
   getVoiceTypingTipExclusionReason,
+  getVoiceTypingTipSnoozeRemainingMs,
   isVoiceTypingTipSnoozed,
   normalizeVoiceTypingTipLocalState,
   recordVoiceTypingTipNoThanks,
@@ -507,5 +508,119 @@ describe("exclusions, readiness, and corner collision", () => {
         800,
       ),
     ).toBe(false);
+  });
+});
+
+describe("snooze across clock rollbacks", () => {
+  it("cancels a snooze whose deadline outlives its window instead of re-anchoring an hour", () => {
+    const t0 = 1_700_000_000_000;
+    const state = recordVoiceTypingTipNoThanks(
+      INITIAL_VOICE_TYPING_TIP_LOCAL_STATE,
+      t0,
+    ).state;
+    expect(isVoiceTypingTipSnoozed(state, t0 + 60_000)).toBe(true);
+
+    // The clock jumps back 24 hours mid-snooze. The stored deadline is then
+    // far outside its one hour window, and the old read clamp kept returning
+    // exactly one hour, so the snooze never ended. A jump this size cancels
+    // the courtesy window instead.
+    const rolledBackNowMs = t0 + 60_000 - 24 * 3_600_000;
+    expect(getVoiceTypingTipSnoozeRemainingMs(state, rolledBackNowMs)).toBe(0);
+    expect(isVoiceTypingTipSnoozed(state, rolledBackNowMs)).toBe(false);
+  });
+
+  it("absorbs tiny backwards corrections inside the tolerance", () => {
+    const t0 = 1_700_000_000_000;
+    const state = recordVoiceTypingTipNoThanks(
+      INITIAL_VOICE_TYPING_TIP_LOCAL_STATE,
+      t0,
+    ).state;
+    const jitteredNowMs = t0 + 1_000 - 5_000;
+    const remainingMs = getVoiceTypingTipSnoozeRemainingMs(
+      state,
+      jitteredNowMs,
+    );
+    // The 5s jitter rides along instead of re-anchoring a fresh hour.
+    expect(remainingMs).toBe(VOICE_TYPING_TIP_SNOOZE_MS + 4_000);
+    expect(isVoiceTypingTipSnoozed(state, jitteredNowMs)).toBe(true);
+  });
+
+  it("keeps normal expiry semantics without rollbacks", () => {
+    const t0 = 1_700_000_000_000;
+    const state = recordVoiceTypingTipNoThanks(
+      INITIAL_VOICE_TYPING_TIP_LOCAL_STATE,
+      t0,
+    ).state;
+    expect(
+      getVoiceTypingTipSnoozeRemainingMs(state, t0 + 3_599_000),
+    ).toBeGreaterThan(0);
+    expect(
+      isVoiceTypingTipSnoozed(state, t0 + VOICE_TYPING_TIP_SNOOZE_MS + 1),
+    ).toBe(false);
+  });
+});
+
+describe("SustainedTypingDetector clock rollbacks", () => {
+  it("keeps the post-close cooldown a real 30 minutes across a rollback", () => {
+    const detector = new SustainedTypingDetector();
+    detector.applyCooldown(1_810_000, 10_000);
+
+    const rolledBackNowMs = 10_000 - 86_400_000;
+    const during = detector.onHeldKeysChange(["KeyA"], [], rolledBackNowMs);
+    expect(during.qualifyingTransitions).toBe(0);
+
+    const nearEnd = detector.onHeldKeysChange(
+      ["KeyB"],
+      [],
+      rolledBackNowMs + 1_799_000,
+    );
+    expect(nearEnd.qualifyingTransitions).toBe(0);
+
+    const after = detector.onHeldKeysChange(
+      ["KeyC"],
+      [],
+      rolledBackNowMs + 1_810_000,
+    );
+    expect(after.qualifyingTransitions).toBe(1);
+  });
+
+  it("keeps burst elapsed time real across a rollback instead of counting negative time", () => {
+    const detector = new SustainedTypingDetector();
+    detector.onHeldKeysChange(["KeyA"], [], 1_000);
+    detector.onHeldKeysChange([], [], 1_040);
+
+    const rolledBackNowMs = 1_000 - 86_400_000;
+    const keys = [
+      "KeyT",
+      "KeyH",
+      "KeyI",
+      "KeyS",
+      "KeyI",
+      "KeyS",
+      "KeyA",
+      "KeyN",
+      "KeyO",
+      "KeyP",
+      "KeyE",
+      "KeyQ",
+    ];
+
+    let t = rolledBackNowMs;
+    let triggeredAt: number | null = null;
+    for (const key of keys) {
+      const down = detector.onHeldKeysChange([key], [["Function"]], t);
+      detector.onHeldKeysChange([], [["Function"]], t + 40);
+      if (down.readyToTrigger && triggeredAt === null) {
+        triggeredAt = t;
+        // The burst began 40ms of real time before the rollback sample, and
+        // the tracker re-anchors it there.
+        expect(down.elapsedMs).toBe(t - rolledBackNowMs + 40);
+      }
+      t += 500;
+    }
+
+    // 5000ms of typing after the rollback sample plus the 40ms that already
+    // elapsed before it crosses the strict 5000ms rule for the first time.
+    expect(triggeredAt).toBe(rolledBackNowMs + 5_000);
   });
 });

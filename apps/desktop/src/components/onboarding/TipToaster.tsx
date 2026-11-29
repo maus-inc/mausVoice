@@ -130,15 +130,24 @@ const useVoiceTypingTipDockLeft = (
     const updateDock = () => {
       setDockBottomLeft(shouldShiftVoiceTipToLeft());
     };
+    // Tabbing within the card is not a new editor focus: reflowing here would
+    // unmount the dock and destroy the control the user just reached.
+    const handleFocusIn = (event: FocusEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('[data-voice-typing-tip="true"]')) {
+        return;
+      }
+      updateDock();
+    };
     updateDock();
     window.addEventListener("resize", updateDock);
-    window.addEventListener("focusin", updateDock);
+    window.addEventListener("focusin", handleFocusIn);
     // Scroll events do not bubble, so listen in the capture phase to catch
     // inner scrollable panes moving a focused field into the bottom-right.
     window.addEventListener("scroll", updateDock, true);
     return () => {
       window.removeEventListener("resize", updateDock);
-      window.removeEventListener("focusin", updateDock);
+      window.removeEventListener("focusin", handleFocusIn);
       window.removeEventListener("scroll", updateDock, true);
     };
   }, [voiceTypingTipPrompt]);
@@ -185,7 +194,7 @@ export const TipToaster = () => {
           position: "fixed",
           right: 16,
           bottom: rightStackBottom,
-          zIndex: 1100,
+          zIndex: (stackTheme) => stackTheme.zIndex.tipToaster,
           display: "flex",
           flexDirection: "column",
           gap: 2,
@@ -214,7 +223,7 @@ export const TipToaster = () => {
             position: "fixed",
             left: 16,
             bottom: 16,
-            zIndex: 1100,
+            zIndex: (stackTheme) => stackTheme.zIndex.tipToaster,
             pointerEvents: "auto",
           }}
         >

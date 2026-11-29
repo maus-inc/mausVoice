@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 use windows::core::{Interface, BSTR};
+use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
     COINIT_APARTMENTTHREADED,
@@ -28,6 +29,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_TitleBarControlTypeId, UIA_ToolBarControlTypeId, UIA_TreeControlTypeId,
     UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_WindowControlTypeId,
 };
+use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOT};
 
 // ---------------------------------------------------------------------------
 // Dedicated STA thread for all UIA work.
@@ -670,14 +672,19 @@ unsafe fn extract_text_from_element(
     Ok(texts)
 }
 
-fn get_control_type(element: &IUIAutomationElement) -> i32 {
+fn try_get_control_type(element: &IUIAutomationElement) -> windows::core::Result<i32> {
     unsafe {
-        element
-            .GetCurrentPropertyValue(UIA_ControlTypePropertyId)
-            .ok()
-            .map(|v| v.Anonymous.Anonymous.Anonymous.lVal)
-            .unwrap_or(0)
+        Ok(element
+            .GetCurrentPropertyValue(UIA_ControlTypePropertyId)?
+            .Anonymous
+            .Anonymous
+            .Anonymous
+            .lVal)
     }
+}
+
+fn get_control_type(element: &IUIAutomationElement) -> i32 {
+    try_get_control_type(element).unwrap_or(0)
 }
 
 fn get_element_name(element: &IUIAutomationElement) -> Option<String> {
@@ -2093,11 +2100,30 @@ pub(crate) fn check_typing_tip_target_eligibility(
     use crate::platform::typing_tip::{classify_windows_focus, WindowsFocusMetadata};
 
     let fg = super::input::get_foreground_window_target_info();
+    let fg_hwnd = fg.hwnd;
     let uia_probe = run_on_uia_thread(|| {
         with_automation(|automation| unsafe {
             let focused = automation.GetFocusedElement()?;
+            // The queued closure runs after the foreground snapshot above, so
+            // prove the focused element still belongs to that window before
+            // its title and process metadata are trusted together.
+            let focused_hwnd = focused.CurrentNativeWindowHandle()?;
+            let focused_root = GetAncestor(focused_hwnd, GA_ROOT);
+            let focused_root = if focused_root.0.is_null() {
+                focused_hwnd
+            } else {
+                focused_root
+            };
+            if Some(focused_root.0 as isize) != fg_hwnd {
+                return Err(windows::core::Error::new(
+                    E_FAIL,
+                    "foreground window changed during the typing tip probe",
+                ));
+            }
             let is_password = focused.CurrentIsPassword()?.as_bool();
-            let control_type = get_control_type(&focused);
+            // A failed control-type read must fail the probe instead of
+            // reading as a text control.
+            let control_type = try_get_control_type(&focused)?;
             let pid = focused.CurrentProcessId().ok().unwrap_or(0);
             let identity = if pid > 0 {
                 capture_app_identity(pid as u32)

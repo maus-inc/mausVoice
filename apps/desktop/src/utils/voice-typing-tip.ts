@@ -11,6 +11,7 @@ import {
   VOICE_TYPING_TIP_MIN_BURST_MS,
   VOICE_TYPING_TIP_MIN_KEYSTROKES,
   VOICE_TYPING_TIP_SNOOZE_MS,
+  VOICE_TYPING_TIP_SNOOZE_ROLLBACK_TOLERANCE_MS,
   normalizeVoiceTypingTipLocalState,
   type VoiceTypingTipLocalState,
 } from "../state/voice-typing-tip.state";
@@ -33,10 +34,12 @@ import { isPermissionAuthorized } from "./permission.utils";
 import { getPlatform } from "./platform.utils";
 import { isSimulatedTypingSuppressed } from "./simulated-typing-guard";
 import { getMyUser, getTranscriptionPrefs } from "./user.utils";
+import { createWallClockTracker } from "./wall-clock.utils";
 
 export {
   VOICE_TYPING_TIP_DISMISS_WINDOW_MS,
   VOICE_TYPING_TIP_SNOOZE_MS,
+  VOICE_TYPING_TIP_SNOOZE_ROLLBACK_TOLERANCE_MS,
   normalizeVoiceTypingTipLocalState,
   type VoiceTypingTipLocalState,
 };
@@ -62,11 +65,20 @@ export const getVoiceTypingTipSnoozeRemainingMs = (
   if (!tipState.enabled || tipState.snoozedUntilMs === null) {
     return 0;
   }
-  const clampedUntil = Math.min(
-    tipState.snoozedUntilMs,
-    nowMs + VOICE_TYPING_TIP_SNOOZE_MS,
-  );
-  return Math.max(0, clampedUntil - nowMs);
+  const remainingMs = tipState.snoozedUntilMs - nowMs;
+  if (remainingMs <= 0) {
+    return 0;
+  }
+  // Only a backwards clock jump leaves a deadline beyond its own window.
+  // Absorb tiny corrections, and let a larger jump cancel the snooze instead
+  // of re-clamping to a fresh hour on every read, which would never expire.
+  if (
+    remainingMs >
+    VOICE_TYPING_TIP_SNOOZE_MS + VOICE_TYPING_TIP_SNOOZE_ROLLBACK_TOLERANCE_MS
+  ) {
+    return 0;
+  }
+  return remainingMs;
 };
 
 export type RecordNoThanksOutcome = {
@@ -330,6 +342,7 @@ export class SustainedTypingDetector {
   private qualifyingTransitions = 0;
   private previousProseKeys = new Set<string>();
   private cooldownUntilMs = 0;
+  private readonly clock = createWallClockTracker();
 
   reset(): void {
     this.burstStartedAtMs = null;
@@ -338,7 +351,26 @@ export class SustainedTypingDetector {
     this.previousProseKeys.clear();
   }
 
-  applyCooldown(untilMs: number): void {
+  /**
+   * Re-anchors every stored timestamp when the system clock jumped backwards,
+   * so burst elapsed time and the post-close cooldown stay real elapsed time.
+   */
+  private reconcileClock(nowMs: number): void {
+    const rolledBackMs = this.clock.observe(nowMs);
+    if (rolledBackMs <= 0) {
+      return;
+    }
+    if (this.burstStartedAtMs !== null) {
+      this.burstStartedAtMs -= rolledBackMs;
+    }
+    if (this.lastTransitionAtMs !== null) {
+      this.lastTransitionAtMs -= rolledBackMs;
+    }
+    this.cooldownUntilMs -= rolledBackMs;
+  }
+
+  applyCooldown(untilMs: number, nowMs: number = Date.now()): void {
+    this.reconcileClock(nowMs);
     this.cooldownUntilMs = Math.max(this.cooldownUntilMs, untilMs);
     this.reset();
   }
@@ -408,6 +440,7 @@ export class SustainedTypingDetector {
     configuredCombos: readonly (readonly string[])[],
     nowMs: number,
   ): SustainedTypingProgress {
+    this.reconcileClock(nowMs);
     const verdict = classifyHeldKeysSample(heldKeys, configuredCombos);
     if (verdict.kind === "reset") {
       this.reset();
@@ -431,6 +464,7 @@ export class SustainedTypingDetector {
     configuredCombos: readonly (readonly string[])[],
     nowMs: number,
   ): SustainedTypingProgress {
+    this.reconcileClock(nowMs);
     if (options.repeat) {
       return this.currentProgress(nowMs);
     }
@@ -748,6 +782,8 @@ export const formatShortcutComboForDisplay = (
   return combo.map((key) => getPrettyKeyName(key)).join(" + ");
 };
 
+export const VOICE_TYPING_TIP_CARD_WIDTH_PX = 340;
+
 export const doesElementOverlapBottomRightCorner = (
   rect: Pick<
     DOMRectReadOnly,
@@ -759,7 +795,10 @@ export const doesElementOverlapBottomRightCorner = (
   if (rect.width <= 0 || rect.height <= 0) {
     return false;
   }
-  const toastLeft = Math.max(16, viewportWidth - 372);
+  const toastLeft = Math.max(
+    16,
+    viewportWidth - VOICE_TYPING_TIP_CARD_WIDTH_PX - 32,
+  );
   const toastRight = viewportWidth - 16;
   const toastTop = Math.max(16, viewportHeight - 168);
   const toastBottom = viewportHeight - 16;

@@ -3,6 +3,10 @@ export const VOICE_TYPING_TIP_MIN_KEYSTROKES = 8;
 export const VOICE_TYPING_TIP_MAX_GAP_MS = 1_800;
 export const VOICE_TYPING_TIP_NO_THANKS_DELAY_MS = 10_000;
 export const VOICE_TYPING_TIP_SNOOZE_MS = 60 * 60 * 1_000;
+// A snooze deadline can only outlive its own window when the system clock
+// moved backwards. Tiny NTP corrections are absorbed; larger jumps cancel
+// the courtesy window instead of re-anchoring it for another full hour.
+export const VOICE_TYPING_TIP_SNOOZE_ROLLBACK_TOLERANCE_MS = 30_000;
 export const VOICE_TYPING_TIP_DISMISS_WINDOW_MS = 7 * 24 * 60 * 60 * 1_000;
 export const VOICE_TYPING_TIP_AUTO_DISABLE_THRESHOLD = 5;
 // Re-prompting is a session-level courtesy window, not a short timer: a

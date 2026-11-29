@@ -1198,6 +1198,14 @@ unsafe fn check_typing_tip_target_eligibility_impl(
     );
     CFRelease(focused);
 
+    // The workspace identity was read before the AX walk, so re-read it now:
+    // focus can move between those reads, and mixed identity must never
+    // classify as eligible.
+    let (bundle_id_after, app_name_after) = frontmost_bundle_and_name();
+    if bundle_id_after != bundle_id || app_name_after != workspace_app_name {
+        return TypingTipTargetEligibility::Unknown;
+    }
+
     classify_macos_focus(&MacosFocusMetadata {
         secure_event_input_enabled: false,
         bundle_id,

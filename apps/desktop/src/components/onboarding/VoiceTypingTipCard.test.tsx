@@ -209,6 +209,7 @@ describe("VoiceTypingTipCard in TipToaster", () => {
   });
 
   it("cancels the 10s reveal timer cleanly when dismissed or disabled before 10s", async () => {
+    const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout");
     await mountToaster();
 
     await act(async () => {
@@ -229,11 +230,13 @@ describe("VoiceTypingTipCard in TipToaster", () => {
       vi.advanceTimersByTime(15_000);
     });
 
+    expect(clearTimeoutSpy).toHaveBeenCalled();
     expect(getAppState().voiceTypingTipPrompt).toBeNull();
     expect(
       document.querySelector('[data-voice-typing-tip-no-thanks="true"]'),
     ).toBeNull();
 
+    clearTimeoutSpy.mockClear();
     await act(async () => {
       showVoiceTypingTipPrompt({
         pathname: "/dashboard",
@@ -243,7 +246,126 @@ describe("VoiceTypingTipCard in TipToaster", () => {
       setVoiceTypingTipEnabled(false, 41_000);
       vi.advanceTimersByTime(15_000);
     });
+    expect(clearTimeoutSpy).toHaveBeenCalled();
     expect(getAppState().voiceTypingTipPrompt).toBeNull();
+    clearTimeoutSpy.mockRestore();
+  });
+
+  it("restores focus to the editor the user moved to before dismissing", async () => {
+    await mountToaster();
+
+    const editorA = document.createElement("textarea");
+    const editorB = document.createElement("textarea");
+    document.body.append(editorA, editorB);
+    await act(async () => {
+      editorA.focus();
+    });
+
+    await act(async () => {
+      showVoiceTypingTipPrompt({
+        pathname: "/dashboard",
+        mirrorToPill: false,
+        nowMs: 60_000,
+      });
+    });
+
+    await act(async () => {
+      editorB.focus();
+    });
+    const closeBtn = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Dismiss voice typing tip"]',
+    );
+    await act(async () => {
+      closeBtn?.click();
+    });
+
+    expect(getAppState().voiceTypingTipPrompt).toBeNull();
+    expect(document.activeElement).toBe(editorB);
+    editorA.remove();
+    editorB.remove();
+  });
+
+  it("never treats tip card controls as the user's last editor", async () => {
+    await mountToaster();
+
+    const editor = document.createElement("textarea");
+    document.body.append(editor);
+    await act(async () => {
+      editor.focus();
+    });
+
+    await act(async () => {
+      showVoiceTypingTipPrompt({
+        pathname: "/dashboard",
+        mirrorToPill: false,
+        nowMs: 80_000,
+      });
+    });
+
+    const cardButton = document.querySelector<HTMLButtonElement>(
+      '[data-voice-typing-tip="true"] button',
+    );
+    expect(cardButton).not.toBeNull();
+    await act(async () => {
+      cardButton?.focus();
+    });
+
+    const closeBtn = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Dismiss voice typing tip"]',
+    );
+    await act(async () => {
+      closeBtn?.click();
+    });
+
+    expect(document.activeElement).toBe(editor);
+    editor.remove();
+  });
+
+  it("does not re-dock the tip when focus moves into the tip card itself", async () => {
+    await mountToaster();
+
+    const editor = document.createElement("textarea");
+    document.body.append(editor);
+    await act(async () => {
+      editor.focus();
+    });
+
+    await act(async () => {
+      showVoiceTypingTipPrompt({
+        pathname: "/dashboard",
+        mirrorToPill: false,
+        nowMs: 100_000,
+      });
+    });
+
+    expect(
+      document.querySelector('[data-voice-typing-tip-dock="bottom-right"]'),
+    ).not.toBeNull();
+
+    // The card sits inside the bottom-right corner, so a focusin target
+    // inside the card must not dock the card away from itself.
+    const cardButton = document.querySelector<HTMLButtonElement>(
+      '[data-voice-typing-tip="true"] button',
+    );
+    expect(cardButton).not.toBeNull();
+    cardButton!.getBoundingClientRect = () =>
+      ({
+        left: window.innerWidth - 250,
+        right: window.innerWidth - 50,
+        top: window.innerHeight - 150,
+        bottom: window.innerHeight - 50,
+        width: 200,
+        height: 100,
+      }) as DOMRect;
+
+    await act(async () => {
+      cardButton?.focus();
+    });
+
+    expect(
+      document.querySelector('[data-voice-typing-tip-dock="bottom-right"]'),
+    ).not.toBeNull();
+    editor.remove();
   });
 
   it("routes primary CTA to locatePill when ready and to setup dialog when incomplete without starting capture", async () => {

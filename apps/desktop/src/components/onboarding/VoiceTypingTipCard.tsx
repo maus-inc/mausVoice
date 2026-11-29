@@ -13,7 +13,10 @@ import {
 import { useAppStore } from "../../store";
 import { duration } from "../../styles/motion";
 import { hairline, premiumSurface } from "../../styles/shadows";
-import { classifyWebviewActiveElement } from "../../utils/voice-typing-tip";
+import {
+  VOICE_TYPING_TIP_CARD_WIDTH_PX,
+  classifyWebviewActiveElement,
+} from "../../utils/voice-typing-tip";
 import { tipActionButtonSx } from "./TipCard";
 
 /**
@@ -33,13 +36,27 @@ export const VoiceTypingTipCard = () => {
     if (!prompt || typeof document === "undefined") {
       return;
     }
-    const active = document.activeElement;
-    if (
-      active instanceof HTMLElement &&
-      classifyWebviewActiveElement(active) === "eligible"
-    ) {
-      previouslyFocusedEditableRef.current = active;
-    }
+    const trackEditor = (target: Element | null) => {
+      if (!(target instanceof HTMLElement)) {
+        return;
+      }
+      if (target.closest('[data-voice-typing-tip="true"]')) {
+        return;
+      }
+      if (classifyWebviewActiveElement(target) === "eligible") {
+        previouslyFocusedEditableRef.current = target;
+      }
+    };
+    trackEditor(document.activeElement);
+    // The user can move between editors while the tip is up; closing it must
+    // hand focus back to the editor they ended on, never one they left.
+    const handleFocusIn = (event: FocusEvent) => {
+      trackEditor(event.target instanceof Element ? event.target : null);
+    };
+    window.addEventListener("focusin", handleFocusIn, true);
+    return () => {
+      window.removeEventListener("focusin", handleFocusIn, true);
+    };
   }, [prompt]);
 
   const restoreFocusToEditor = () => {
@@ -91,7 +108,7 @@ export const VoiceTypingTipCard = () => {
           })}
           onKeyDown={handleKeyDown}
           sx={(cardTheme) => ({
-            width: 340,
+            width: VOICE_TYPING_TIP_CARD_WIDTH_PX,
             maxWidth: "calc(100vw - 32px)",
             borderRadius: `${cardTheme.shape.borderRadius}px`,
             px: 2,
