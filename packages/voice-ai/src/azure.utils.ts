@@ -901,6 +901,80 @@ export type CreateAzureStreamingSessionArgs = {
   signal?: AbortSignal;
 };
 
+/**
+ * Ends an Azure stop exactly once and reports how it ended.
+ *
+ * Kept out of the session body because the three ways a stop can finish (the
+ * timeout, the stop callback, and a stop that fails) would otherwise nest
+ * another three levels inside the promise that awaited them.
+ *
+ * A cancellation after startup ends recognition without a final result for the
+ * audio already sent, and the SDK still reports the later stop as a success.
+ * That case settles as `socket_closed` so the row does not claim completeness.
+ */
+const settleAzureStop = ({
+  recognizer,
+  canceledAfterStartup,
+  describeTranscript,
+  closeRecognizer,
+  resolveFinalize,
+}: {
+  recognizer: {
+    stopContinuousRecognitionAsync: (
+      onStopped: () => void,
+      onError?: (message: string) => void,
+    ) => void;
+  };
+  canceledAfterStartup: boolean;
+  describeTranscript: () => string;
+  closeRecognizer: () => void;
+  resolveFinalize: (outcome: AzureFinalizationOutcome) => void;
+}): void => {
+  let settled = false;
+  // Declared before `settle` reads it: a callback can fire between here and
+  // the arming below only if closing the push stream settles the recognizer
+  // synchronously, and in that case the guard stops a second settlement
+  // rather than a stale handle.
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+
+  const settle = (
+    settlement: StreamingFinalizeSettlement,
+    logLine: string,
+  ): void => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timeout);
+    console.log(logLine, describeTranscript().length);
+    closeRecognizer();
+    resolveFinalize({ transcript: describeTranscript(), settlement });
+  };
+
+  timeout = setTimeout(() => {
+    settle(
+      "timeout",
+      "[Azure Streaming] Timeout reached, finalizing with transcript length:",
+    );
+  }, AZURE_FINALIZE_TIMEOUT_MS);
+
+  recognizer.stopContinuousRecognitionAsync(
+    () => {
+      settle(
+        canceledAfterStartup ? "socket_closed" : "confirmed",
+        canceledAfterStartup
+          ? "[Azure Streaming] Recognition stopped after a cancellation, final transcript length:"
+          : "[Azure Streaming] Recognition stopped, final transcript length:",
+      );
+    },
+    (error) => {
+      console.error("[Azure Streaming] Error stopping recognition:", error);
+      settle(
+        "socket_closed",
+        "[Azure Streaming] Recognition failed to stop, final transcript length:",
+      );
+    },
+  );
+};
+
 export const createAzureStreamingSession = async ({
   subscriptionKey,
   region,
@@ -1148,58 +1222,13 @@ export const createAzureStreamingSession = async ({
               // it still holds and calls the stop callback after it.
               closePushStream();
 
-              let settled = false;
-              // Declared before `settle` reads it: a callback can fire between
-              // here and the arming below only if the push stream closes the
-              // recognizer synchronously, and in that case the guard is what
-              // stops a second settlement rather than a stale handle.
-              let timeout: ReturnType<typeof setTimeout> | undefined;
-              const settle = (
-                settlement: StreamingFinalizeSettlement,
-                logLine: string,
-              ) => {
-                if (settled) return;
-                settled = true;
-                clearTimeout(timeout);
-                console.log(logLine, fullTranscript.length);
-                closeRecognizer();
-                resolveFinalize({
-                  transcript: fullTranscript,
-                  settlement,
-                });
-              };
-
-              timeout = setTimeout(() => {
-                settle(
-                  "timeout",
-                  "[Azure Streaming] Timeout reached, finalizing with transcript length:",
-                );
-              }, AZURE_FINALIZE_TIMEOUT_MS);
-
-              activeRecognizer.stopContinuousRecognitionAsync(
-                () => {
-                  // A cancellation after startup means the final result for
-                  // the audio already sent never arrived, and the SDK reports
-                  // the stop as successful anyway. Calling that `confirmed`
-                  // would hide the missing words from the row.
-                  settle(
-                    canceledAfterStartup ? "socket_closed" : "confirmed",
-                    canceledAfterStartup
-                      ? "[Azure Streaming] Recognition stopped after a cancellation, final transcript length:"
-                      : "[Azure Streaming] Recognition stopped, final transcript length:",
-                  );
-                },
-                (error) => {
-                  console.error(
-                    "[Azure Streaming] Error stopping recognition:",
-                    error,
-                  );
-                  settle(
-                    "socket_closed",
-                    "[Azure Streaming] Recognition failed to stop, final transcript length:",
-                  );
-                },
-              );
+              settleAzureStop({
+                recognizer: activeRecognizer,
+                canceledAfterStartup,
+                describeTranscript: () => fullTranscript,
+                closeRecognizer,
+                resolveFinalize,
+              });
             });
           };
 
