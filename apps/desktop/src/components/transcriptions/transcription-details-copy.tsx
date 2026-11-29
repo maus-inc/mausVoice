@@ -15,6 +15,10 @@ import {
   isUnusableResponseWarning,
 } from "../../actions/transcriptions.actions";
 import {
+  TRANSCRIPTION_AUDIO_WARNING_CODES,
+  type TranscriptionAudioWarningCode,
+} from "../../actions/transcribe-store.rules";
+import {
   API_KEY_WARNING_CODES,
   type ApiKeyWarningCode,
 } from "../../utils/user.utils";
@@ -69,6 +73,38 @@ const resolveApiKeyWarning = (
     return null;
   }
   const descriptor = API_KEY_WARNING_BY_CODE[warning as ApiKeyWarningCode];
+  return intl.formatMessage(descriptor);
+};
+
+const AUDIO_WARNING_MESSAGES = defineMessages({
+  saveFailed: {
+    defaultMessage:
+      "Recording audio could not be saved, so this transcription has no playback or retranscription audio.",
+  },
+  missing: {
+    defaultMessage:
+      "No usable recording audio was captured, so this transcription has no playback or retranscription audio.",
+  },
+});
+
+const AUDIO_WARNING_BY_CODE: Record<
+  TranscriptionAudioWarningCode,
+  MessageDescriptor
+> = {
+  [TRANSCRIPTION_AUDIO_WARNING_CODES.saveFailed]:
+    AUDIO_WARNING_MESSAGES.saveFailed,
+  [TRANSCRIPTION_AUDIO_WARNING_CODES.missing]: AUDIO_WARNING_MESSAGES.missing,
+};
+
+const resolveAudioWarning = (
+  warning: string,
+  intl: IntlShape,
+): string | null => {
+  if (!Object.hasOwn(AUDIO_WARNING_BY_CODE, warning)) {
+    return null;
+  }
+  const descriptor =
+    AUDIO_WARNING_BY_CODE[warning as TranscriptionAudioWarningCode];
   return intl.formatMessage(descriptor);
 };
 
@@ -177,6 +213,10 @@ export const buildTranscriptionWarnings = (
       const apiKeyWarning = resolveApiKeyWarning(warning, intl);
       if (apiKeyWarning) {
         return apiKeyWarning;
+      }
+      const audioWarning = resolveAudioWarning(warning, intl);
+      if (audioWarning) {
+        return audioWarning;
       }
       if (isPostProcessErrorCategory(warning)) {
         return resolveCategoryWarning(
