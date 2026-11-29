@@ -8,6 +8,7 @@ import {
   SelectChangeEvent,
   Stack,
   Tooltip,
+  Typography,
   type SxProps,
   type Theme,
 } from "@mui/material";
@@ -18,6 +19,7 @@ import { FormattedMessage, useIntl } from "react-intl";
 import { setLocalStorageValue } from "../../actions/local-storage.actions";
 import { openToneEditorDialog } from "../../actions/tone.actions";
 import { useAppStore } from "../../store";
+import { toneNeedsLlm } from "../../utils/post-processing.utils";
 import { getSortedToneIds } from "../../utils/tone.utils";
 import { getMyUserPreferences } from "../../utils/user.utils";
 
@@ -32,6 +34,11 @@ type ToneSelectProps = {
   selectSize?: "small" | "medium";
   label?: string;
   trueDefault?: boolean;
+  /**
+   * Whether AI post-processing is off. Styles that only a provider can apply
+   * then say so in the menu instead of promising text the app will not produce.
+   */
+  postProcessingOff?: boolean;
 };
 
 export const ToneSelect = ({
@@ -43,6 +50,7 @@ export const ToneSelect = ({
   selectSize = "small",
   label,
   trueDefault,
+  postProcessingOff = false,
 }: ToneSelectProps) => {
   const intl = useIntl();
   const toneById = useAppStore((state) => state.toneById);
@@ -131,7 +139,14 @@ export const ToneSelect = ({
                 width: "100%",
               }}
             >
-              <div>{tone.name}</div>
+              <Stack sx={{ minWidth: 0 }}>
+                <div>{tone.name}</div>
+                {postProcessingOff && toneNeedsLlm(tone) && (
+                  <Typography variant="caption" color="text.secondary">
+                    <FormattedMessage defaultMessage="Needs AI post-processing" />
+                  </Typography>
+                )}
+              </Stack>
               {tone.isGlobal ? (
                 <Tooltip
                   title={intl.formatMessage({

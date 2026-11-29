@@ -20,7 +20,6 @@ import { getHotkeyRepo } from "../../repos";
 import { produceAppState, useAppStore } from "../../store";
 import { applyReplacedStyleHotkeys } from "../../utils/style-hotkey";
 import { createId } from "../../utils/id.utils";
-import { isStyleSelectionAvailable } from "../../utils/post-processing.utils";
 import {
   getHotkeyCombosForAction,
   getSwitchToStyleActionName,
@@ -28,9 +27,7 @@ import {
   syncHotkeyCombosToNative,
 } from "../../utils/keyboard.utils";
 import { HotKey } from "../common/HotKey";
-import { HotkeyBadge } from "../common/HotkeyBadge";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
-import { PostProcessingDisabledTooltip } from "../styling/PostProcessingDisabledTooltip";
 
 type StyleHotkeyRow = {
   toneId: string;
@@ -64,10 +61,7 @@ const hasKeyConflict = (rows: StyleHotkeyRow[]): boolean => {
   return false;
 };
 
-const useStyleHotkeyDraft = (
-  open: boolean,
-  styleSelectionAvailable: boolean,
-) => {
+const useStyleHotkeyDraft = (open: boolean) => {
   const toneById = useAppStore((state) => state.toneById);
   const tones = useMemo(
     () =>
@@ -105,14 +99,6 @@ const useStyleHotkeyDraft = (
     // wipe in-progress edits.
   }, [open, tones]);
 
-  useEffect(() => {
-    if (open && !styleSelectionAvailable) {
-      produceAppState((draft) => {
-        draft.isRecordingHotkey = false;
-      });
-    }
-  }, [open, styleSelectionAvailable]);
-
   const hasConflict = useMemo(() => hasKeyConflict(rows), [rows]);
 
   return {
@@ -131,7 +117,6 @@ export const StyleHotkeysDialog = () => {
   const titleId = useId();
   const descriptionId = useId();
   const open = useAppStore((state) => state.settings.styleHotkeysDialogOpen);
-  const styleSelectionAvailable = useAppStore(isStyleSelectionAvailable);
   const {
     rows,
     setRows,
@@ -141,7 +126,7 @@ export const StyleHotkeysDialog = () => {
     setIsSaving,
     saveInFlight,
     hasConflict,
-  } = useStyleHotkeyDraft(open, styleSelectionAvailable);
+  } = useStyleHotkeyDraft(open);
   const intl = useIntl();
 
   const dismiss = () => {
@@ -155,7 +140,7 @@ export const StyleHotkeysDialog = () => {
   };
 
   const save = async () => {
-    if (isSaving || saveInFlight.current || !styleSelectionAvailable) return;
+    if (isSaving || saveInFlight.current) return;
     saveInFlight.current = true;
     setIsSaving(true);
     try {
@@ -279,7 +264,7 @@ export const StyleHotkeysDialog = () => {
           >
             <FormattedMessage defaultMessage="Assign a shortcut to select a style directly. Leave a row empty to disable its shortcut." />
           </Typography>
-          {styleSelectionAvailable && hasConflict && (
+          {hasConflict && (
             <Alert severity="warning" variant="outlined">
               <FormattedMessage defaultMessage="Some style shortcuts overlap and may be difficult to trigger." />
             </Alert>
@@ -291,43 +276,27 @@ export const StyleHotkeysDialog = () => {
               spacing={1.5}
               sx={{ alignItems: "center" }}
             >
-              {styleSelectionAvailable ? (
-                <HotKey
-                  ariaLabel={intl.formatMessage(
-                    { defaultMessage: "Shortcut for {style}" },
-                    { style: row.toneName },
-                  )}
-                  value={row.keys}
-                  disabled={isSaving}
-                  onChange={(keys) =>
-                    setRows((current) =>
-                      current.map((candidate) =>
-                        candidate.toneId === row.toneId
-                          ? { ...candidate, keys }
-                          : candidate,
-                      ),
-                    )
-                  }
-                />
-              ) : (
-                <PostProcessingDisabledTooltip disabled>
-                  <Button
-                    variant="outlined"
-                    disabled
-                    sx={{ width: 200, height: 40, textTransform: "none" }}
-                  >
-                    {row.keys.length > 0 ? (
-                      <HotkeyBadge keys={row.keys} />
-                    ) : (
-                      <FormattedMessage defaultMessage="Set hotkey" />
-                    )}
-                  </Button>
-                </PostProcessingDisabledTooltip>
-              )}
+              <HotKey
+                ariaLabel={intl.formatMessage(
+                  { defaultMessage: "Shortcut for {style}" },
+                  { style: row.toneName },
+                )}
+                value={row.keys}
+                disabled={isSaving}
+                onChange={(keys) =>
+                  setRows((current) =>
+                    current.map((candidate) =>
+                      candidate.toneId === row.toneId
+                        ? { ...candidate, keys }
+                        : candidate,
+                    ),
+                  )
+                }
+              />
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Typography variant="body2">{row.toneName}</Typography>
               </Box>
-              {styleSelectionAvailable && row.keys.length > 0 && (
+              {row.keys.length > 0 && (
                 <IconButton
                   size="small"
                   disabled={isSaving}
@@ -358,7 +327,7 @@ export const StyleHotkeysDialog = () => {
         <Button
           variant="contained"
           onClick={() => void save()}
-          disabled={isSaving || !styleSelectionAvailable}
+          disabled={isSaving}
           aria-busy={isSaving || undefined}
         >
           {isSaving ? (

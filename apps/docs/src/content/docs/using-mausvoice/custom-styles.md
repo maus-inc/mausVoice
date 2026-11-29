@@ -7,6 +7,8 @@ sidebar:
 
 Open **Writing Styles** and choose **New style** or **Add Style → New style**. A style needs a name (up to 120 characters) and a non-empty prompt (up to 8,000 characters). In Based on app mode, creating from an app row immediately assigns the new style to that target. Closing a draft with changes asks whether to discard it; choose Cancel to keep editing. While creation is in progress, wait for it to finish before closing the wizard.
 
+A custom style is a prompt for the post-processing provider, so it only applies while **AI post processing** is on. With post-processing off, the built-in styles still run as local transforms and a custom style takes the raw transcript.
+
 A useful prompt says what to preserve as well as what to change:
 
 ```text

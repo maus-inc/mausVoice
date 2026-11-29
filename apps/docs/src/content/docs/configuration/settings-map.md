@@ -43,7 +43,8 @@ The overview brings frequently used shortcuts and the currently selected models 
 
 - **Deepgram API key** and **Groq API key** are quick credential forms for fast streaming transcription and generative post-processing respectively. Each row leads with that provider's own brand mark.
 - **AI transcription** chooses Local or API processing, the local model and device, or a task-compatible provider record. Gladia records expose `solaria-1` and support live plus batch and import transcription.
-- **AI post processing** chooses API or Off and a generative provider record.
+- **AI post processing** chooses API or Off and a generative provider record. While it is off, the section names the built-in styles that still run as local transforms and says that custom styles need a provider.
+- **Fast styling for short dictations** appears only while AI post processing is on. It decides whether a short dictation skips the provider call; with post-processing off the built-in styles always run locally, so there is no provider call to skip.
 - **Assistant mode** is the command and chat workflow, with a separate provider, shortcut, feature switch, and optional power mode.
 - **Styling mode** selects **Based on app** or **Manual**.
 - **Automatic style loading** loads the style assigned to the app that was focused when dictation began, in Manual styling mode.
