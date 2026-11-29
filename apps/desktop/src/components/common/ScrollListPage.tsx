@@ -59,6 +59,60 @@ export type ScrollListPageProps<Item> = {
   onLoadMore?: () => void;
 };
 
+/**
+ * The zero-item body: a top-aligned loading placeholder while the first page is
+ * in flight, otherwise the settled empty state (or a quiet default). Kept as its
+ * own component so the loading/empty branching stays out of the list page's
+ * render path.
+ */
+function ListPlaceholder({
+  loading,
+  loadingState,
+  emptyState,
+  contentMaxWidth,
+}: {
+  loading: boolean;
+  loadingState?: ReactNode;
+  emptyState?: ReactNode;
+  contentMaxWidth: ContainerProps["maxWidth"];
+}) {
+  const content = loading ? (
+    loadingState
+  ) : emptyState ? (
+    emptyState
+  ) : (
+    <Stack spacing={1} sx={{ alignItems: "center" }}>
+      <Typography variant="h6" component="h2" sx={{ color: "text.secondary" }}>
+        It's quiet in here
+      </Typography>
+      <Typography variant="body2" sx={{ color: "text.secondary" }}>
+        There are no items to display.
+      </Typography>
+    </Stack>
+  );
+  return (
+    <Box
+      sx={{
+        flex: 1,
+        display: "flex",
+        // A loading placeholder sits where the rows will arrive (top aligned);
+        // a settled empty state stays centred in the canvas.
+        alignItems: loading ? "flex-start" : "center",
+        justifyContent: "center",
+        overflow: "auto",
+      }}
+    >
+      {/* Auto margins center content when it fits and collapse to zero when it overflows. */}
+      <Container
+        maxWidth={contentMaxWidth}
+        sx={{ pb: 8, ...(loading ? { pt: 1 } : { my: "auto" }) }}
+      >
+        {content}
+      </Container>
+    </Box>
+  );
+}
+
 export function ScrollListPage<Item>({
   title,
   action,
@@ -227,54 +281,12 @@ export function ScrollListPage<Item>({
               </Stack>
             </Container>
           </Box>
-          <Box
-            sx={{
-              flex: 1,
-              display: "flex",
-              // A loading placeholder sits where the rows will arrive (top
-              // aligned); a settled empty state stays centred in the canvas.
-              alignItems: loading ? "flex-start" : "center",
-              justifyContent: "center",
-              overflow: "auto",
-            }}
-          >
-            {/* Auto margins center content when it fits and collapse to zero when it overflows. */}
-            <Container
-              maxWidth={contentMaxWidth}
-              sx={{ pb: 8, ...(loading ? { pt: 1 } : { my: "auto" }) }}
-            >
-              {loading ? (
-                loadingState
-              ) : emptyState ? (
-                emptyState
-              ) : (
-                <Stack
-                  spacing={1}
-                  sx={{
-                    alignItems: "center",
-                  }}
-                >
-                  <Typography
-                    variant="h6"
-                    component="h2"
-                    sx={{
-                      color: "text.secondary",
-                    }}
-                  >
-                    It's quiet in here
-                  </Typography>
-                  <Typography
-                    variant="body2"
-                    sx={{
-                      color: "text.secondary",
-                    }}
-                  >
-                    There are no items to display.
-                  </Typography>
-                </Stack>
-              )}
-            </Container>
-          </Box>
+          <ListPlaceholder
+            loading={loading}
+            loadingState={loadingState}
+            emptyState={emptyState}
+            contentMaxWidth={contentMaxWidth}
+          />
         </>
       ) : (
         <Box

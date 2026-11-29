@@ -132,6 +132,51 @@ const threadGroupLabel = (
   }
 };
 
+/**
+ * The settled zero-row body: a truthful empty state, or — when the load failed —
+ * an error message with a retry. Kept separate so the error/empty branching
+ * stays out of the page's render path.
+ */
+function HistoryEmptyState({
+  isError,
+  onRetry,
+}: {
+  isError: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <Stack spacing={1} sx={{ alignItems: "center", px: 2 }}>
+      <Typography variant="h6" component="h2" sx={{ textAlign: "center" }}>
+        {isError ? (
+          <FormattedMessage defaultMessage="Couldn't load your history." />
+        ) : (
+          <FormattedMessage defaultMessage="No transcriptions yet." />
+        )}
+      </Typography>
+      <Typography
+        variant="body2"
+        sx={{ color: "text.secondary", textAlign: "center" }}
+      >
+        {isError ? (
+          <FormattedMessage defaultMessage="Something went wrong reading your transcriptions." />
+        ) : (
+          <FormattedMessage defaultMessage="Dictate something, or import an audio file to get started." />
+        )}
+      </Typography>
+      {isError ? (
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={onRetry}
+          sx={{ textTransform: "none", borderRadius: 999, mt: 1 }}
+        >
+          <FormattedMessage defaultMessage="Try again" />
+        </Button>
+      ) : null}
+    </Stack>
+  );
+}
+
 export default function TranscriptionsPage() {
   const intl = useIntl();
   const styleLabelId = useId();
@@ -239,47 +284,10 @@ export default function TranscriptionsPage() {
           loading={isInitialLoading}
           loadingState={<HistoryListSkeleton />}
           emptyState={
-            transcriptionStatus === "error" ? (
-              <Stack spacing={1} sx={{ alignItems: "center", px: 2 }}>
-                <Typography
-                  variant="h6"
-                  component="h2"
-                  sx={{ textAlign: "center" }}
-                >
-                  <FormattedMessage defaultMessage="Couldn't load your history." />
-                </Typography>
-                <Typography
-                  variant="body2"
-                  sx={{ color: "text.secondary", textAlign: "center" }}
-                >
-                  <FormattedMessage defaultMessage="Something went wrong reading your transcriptions." />
-                </Typography>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={retryHistoryLoad}
-                  sx={{ textTransform: "none", borderRadius: 999, mt: 1 }}
-                >
-                  <FormattedMessage defaultMessage="Try again" />
-                </Button>
-              </Stack>
-            ) : (
-              <Stack spacing={1} sx={{ alignItems: "center", px: 2 }}>
-                <Typography
-                  variant="h6"
-                  component="h2"
-                  sx={{ textAlign: "center" }}
-                >
-                  <FormattedMessage defaultMessage="No transcriptions yet." />
-                </Typography>
-                <Typography
-                  variant="body2"
-                  sx={{ color: "text.secondary", textAlign: "center" }}
-                >
-                  <FormattedMessage defaultMessage="Dictate something, or import an audio file to get started." />
-                </Typography>
-              </Stack>
-            )
+            <HistoryEmptyState
+              isError={transcriptionStatus === "error"}
+              onRetry={retryHistoryLoad}
+            />
           }
           items={transcriptionIds}
           computeItemKey={(id) => id}
