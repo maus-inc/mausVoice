@@ -30,10 +30,16 @@ records that rather than claiming a fix.
 All captures come from the settings verification harness
 (`/verify-harness/settings.html?page=home&theme=<light|dark>`), which mounts the
 real `SettingsLayout` and the real pages behind a stand-in for the app shell. The
-**before** frame is this branch's base commit `e7095c0` checked out into its own
+**before** frame is this branch's base commit `0a97f7e` checked out into its own
 worktree and served on a second port; the **after** frame is the working tree. The
-hotkey fixture was applied to both, so the only difference between the frames is
-the product change.
+hotkey fixture was applied to both, and so was the provider seed described below,
+so the only difference between the frames is the product change.
+
+The harness carries one flag the product does not, `?models=glyphs|providers`. It
+selects which leading mark the models card draws: `glyphs` (the default) is the
+state of a machine with nothing configured, and `providers` seeds a usable key for
+each row so the marks can be checked against the provider artwork. Both sets of
+captures below come from that one page, differing only in that flag.
 
 | File | Surface |
 | --- | --- |
@@ -99,7 +105,7 @@ created, and the credit for the arrangement belongs to the earlier work.
 | Title column inset from the card's inside edge | 17px | 17px |
 | Row height, Shortcuts | 59 / 59 / 56 | 59 / 59 / 56 |
 | Row height, Your models | 86.4 / 63.2 / 63.2 | **63.2 / 63.2 / 63.2** |
-| Your models card height, 1280 | 258.7 | **235.5** |
+| Your models card height, 1280 | 214.7 | **191.5** |
 
 The two cards already shared one row chassis and one title column: every row on both
 cards starts its words 17px inside its card's edge, measured across all six rows.
@@ -140,10 +146,13 @@ two ways.
 ### Provider marks
 
 `ProviderLogo` still draws each provider's published artwork at the same 22px box
-inside the same lane, un-recoloured. Captured on the preview's provider fixture
-(`#/provider-marks`) as the real `<YourModelsCard />` with three different providers
-selected — AssemblyAI for transcription, OpenRouter for post processing, Groq for the
-assistant — on both builds, in both schemes:
+inside the same lane, un-recoloured. Captured from the same settings harness with
+`&models=providers`, which seeds a usable key per row so the real `<YourModelsCard />`
+resolves to three providers — Groq for transcription, OpenRouter for post processing,
+Deepgram for the assistant — on both builds, in both schemes. The seed is the app's
+own record shape, and it draws the same marks the preview's `#/provider-marks` fixture
+does; the harness is used here so that every capture in this document comes from one
+page and one seed.
 
 | File | Surface |
 | --- | --- |
@@ -152,7 +161,7 @@ assistant — on both builds, in both schemes:
 
 ![Provider marks on the Overview card, base over branch](../assets/settings-overview-370/provider-marks.light.png)
 
-AssemblyAI's `A`, OpenRouter's ringed `a` and Groq's `g` are unchanged between the
+Groq's `g`, OpenRouter's ringed `a` and Deepgram's `D` are unchanged between the
 two builds in both schemes: same colour, same shape, same 22px box. A provider mark
 stands in for the job glyph when a provider is selected, which is why this card shows
 three marks and no `AudioLines`, `WandSparkles` or `MessagesSquare` — the glyphs are
@@ -163,9 +172,9 @@ what a row falls back to when no provider is configured.
 The row wraps below 1280. At 1100, 900 and 800 the cards stack, each spans the
 reading column, both start at the same left edge as the heading, and the gap between
 them is 32px — the number the side-by-side case has always shown, now held when the
-row wraps. Both cards measured 220px and 235.5px tall in every arrangement, so no row
-wraps differently when the cards stack, and the page has no horizontal overflow at
-800, 900, 1100 or 1280.
+row wraps. The Shortcuts card measured 176px tall in every arrangement and the
+models card 191.5px, so no row wraps differently when the cards stack, and the page
+has no horizontal overflow at 800, 900, 1100, 1280 or 1400.
 
 ## Gates run
 

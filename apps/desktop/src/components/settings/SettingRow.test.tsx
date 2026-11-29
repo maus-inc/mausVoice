@@ -447,6 +447,13 @@ describe("SettingRow", () => {
     // margin falls outside that row and does nothing. Side by side the page's
     // gap is what a person sees between the cards, so `flush` is how the card
     // stops carrying space that only ever applied when it was one of a column.
+    //
+    // What this proves is the margin the two sections emit: one cleared, one
+    // kept. It cannot prove the space a person sees, because jsdom lays nothing
+    // out and there are no rectangles to subtract, so the 32px a reader sees
+    // between the two cards is measured from the rendered window by
+    // `scripts/verify/shot-settings.mjs`, which fails the gate when the gap and
+    // the row's own `gap` disagree.
     render(
       <ThemeProvider theme={theme}>
         <SettingGroup title="Shortcuts" flush>
@@ -462,7 +469,7 @@ describe("SettingRow", () => {
     expect(sections).toHaveLength(2);
     expect(getComputedStyle(sections[0]).marginBottom).toBe("0px");
     // A group in a column keeps the rhythm every other settings page has. The
-    // theme hand jsdom a `calc(4 * var(--app-spacing))` string, and
+    // theme hands jsdom a `calc(4 * var(--app-spacing))` string, and
     // `Number.parseFloat` on that is NaN for every value it could hold, so an
     // expectation built on the parsed number would compare NaN with NaN and
     // hold whatever the margin was. Comparing the length itself, with the

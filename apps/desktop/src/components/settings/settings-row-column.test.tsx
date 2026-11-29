@@ -98,6 +98,12 @@ describe("settings row leading column", () => {
     for (const lane of lanes) {
       expect(lane.parentElement?.firstElementChild).toBe(lane);
       expect(lane.className.toString()).not.toContain("setting-row-label");
+      // The same reserved width, not merely a lane somewhere on the row. This
+      // is the number that decides where each title starts, and it is the one
+      // that differed when the two rows measured two different things.
+      expect(getComputedStyle(lane).minWidth).toBe(
+        `${settingsRowLeadingSlotFloor}px`,
+      );
     }
   });
 
