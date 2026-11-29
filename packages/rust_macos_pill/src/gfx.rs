@@ -425,6 +425,27 @@ impl Ctx {
 
     // ── Gradients ─────────────────────────────────────────────────
 
+    /// Builds a CoreGraphics gradient from `(location, r, g, b, a)` stops.
+    /// Caller releases the gradient and the returned colour space.
+    unsafe fn make_gradient(
+        stops: &[(f64, f64, f64, f64, f64)],
+    ) -> (CGGradientRef, CGColorSpaceRef) {
+        let color_space = CGColorSpaceCreateDeviceRGB();
+        let mut components = Vec::with_capacity(stops.len() * 4);
+        let mut locations = Vec::with_capacity(stops.len());
+        for &(loc, r, g, b, a) in stops {
+            locations.push(loc);
+            components.extend_from_slice(&[r, g, b, a]);
+        }
+        let gradient = CGGradientCreateWithColorComponents(
+            color_space,
+            components.as_ptr(),
+            locations.as_ptr(),
+            stops.len(),
+        );
+        (gradient, color_space)
+    }
+
     pub fn draw_gradient_raw(
         &self,
         x1: f64,
@@ -434,22 +455,7 @@ impl Ctx {
         stops: &[(f64, f64, f64, f64, f64)],
     ) {
         unsafe {
-            let color_space = CGColorSpaceCreateDeviceRGB();
-            let mut components = Vec::with_capacity(stops.len() * 4);
-            let mut locations = Vec::with_capacity(stops.len());
-            for &(loc, r, g, b, a) in stops {
-                locations.push(loc);
-                components.push(r);
-                components.push(g);
-                components.push(b);
-                components.push(a);
-            }
-            let gradient = CGGradientCreateWithColorComponents(
-                color_space,
-                components.as_ptr(),
-                locations.as_ptr(),
-                stops.len(),
-            );
+            let (gradient, color_space) = Self::make_gradient(stops);
             CGContextDrawLinearGradient(
                 self.cg,
                 gradient,
@@ -487,22 +493,7 @@ impl Ctx {
         self.arc(0.0, 0.0, 1.0, 0.0, 2.0 * std::f64::consts::PI);
         self.clip();
         unsafe {
-            let color_space = CGColorSpaceCreateDeviceRGB();
-            let mut components = Vec::with_capacity(stops.len() * 4);
-            let mut locations = Vec::with_capacity(stops.len());
-            for &(loc, r, g, b, a) in stops {
-                locations.push(loc);
-                components.push(r);
-                components.push(g);
-                components.push(b);
-                components.push(a);
-            }
-            let gradient = CGGradientCreateWithColorComponents(
-                color_space,
-                components.as_ptr(),
-                locations.as_ptr(),
-                stops.len(),
-            );
+            let (gradient, color_space) = Self::make_gradient(stops);
             CGContextDrawRadialGradient(
                 self.cg,
                 gradient,

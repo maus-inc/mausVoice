@@ -616,16 +616,20 @@ pub fn loading_stage_scrim(
     }
     let center_x = (text_x + text_w / 2.0).clamp(rx, rx + pill_w);
     let center_y = (text_y + text_h / 2.0).clamp(ry, ry + pill_h);
-    // Radial distance (in unit-ellipse space) at which the core edge sits,
-    // averaged over the axes; clamped so the flat region always leaves a
-    // visible fade even when the pill clamps the feather away.
-    let flat_fraction = ((core_w / outer_w) + (core_h / outer_h)) / 2.0;
+    // Flat region must cover the whole rendered label, so its stop is the
+    // normalised radial distance of a text corner (the farthest point of
+    // the rect in unit-ellipse space), clamped so a fade always remains.
+    let radius_x = outer_w / 2.0;
+    let radius_y = outer_h / 2.0;
+    let flat_fraction = ((text_w / 2.0 / radius_x).powi(2) + (text_h / 2.0 / radius_y).powi(2))
+        .sqrt()
+        .clamp(0.0, 0.9);
     Some(LoadingStageScrim {
         center_x,
         center_y,
-        radius_x: outer_w / 2.0,
-        radius_y: outer_h / 2.0,
-        flat_fraction: flat_fraction.clamp(0.0, 0.85),
+        radius_x,
+        radius_y,
+        flat_fraction,
         alpha,
     })
 }
@@ -4824,6 +4828,9 @@ mod tests {
         let long = loading_stage_scrim(40.0, 20.0, 120.0, 32.0, 48.0, 30.0, 104.0, 12.0, 1.0)
             .expect("long label gets a scrim");
         assert!(long.radius_x > short.radius_x);
+        // The flat region covers the wide label's corners, not just its
+        // axis midpoints: the fade only begins at the clamped corner stop.
+        assert!((long.stops()[1].0 - 0.9).abs() < 1e-12);
         assert!(long.center_x - long.radius_x >= 40.0 - 1e-12);
         assert!(long.center_x + long.radius_x <= 160.0 + 1e-12);
         // Feather: flat core then transparent edge, peak scales with expand_t.

@@ -89,6 +89,16 @@ fn color(r: f64, g: f64, b: f64, a: f64) -> D2D1_COLOR_F {
     }
 }
 
+fn d2d_stops(stops: &[(f64, [f64; 4])]) -> Vec<D2D1_GRADIENT_STOP> {
+    stops
+        .iter()
+        .map(|(pos, c)| D2D1_GRADIENT_STOP {
+            position: *pos as f32,
+            color: color(c[0], c[1], c[2], c[3]),
+        })
+        .collect()
+}
+
 fn centered_scale(current: Matrix3x2, cx: f64, cy: f64, sx: f64, sy: f64) -> Matrix3x2 {
     Matrix3x2::scale_around(sx as f32, sy as f32, vec2(cx, cy)) * current
 }
@@ -591,13 +601,7 @@ impl Gfx {
         ey: f64,
         stops: &[(f64, [f64; 4])],
     ) {
-        let d2d_stops: Vec<D2D1_GRADIENT_STOP> = stops
-            .iter()
-            .map(|(pos, c)| D2D1_GRADIENT_STOP {
-                position: *pos as f32,
-                color: color(c[0], c[1], c[2], c[3]),
-            })
-            .collect();
+        let d2d_stops = d2d_stops(stops);
         unsafe {
             let stop_col = self
                 .rt
@@ -722,13 +726,7 @@ impl Gfx {
             .iter()
             .map(|(off, a)| (*off, [0.0, 0.0, 0.0, *a]))
             .collect();
-        let d2d_stops: Vec<D2D1_GRADIENT_STOP> = stops
-            .iter()
-            .map(|(pos, c)| D2D1_GRADIENT_STOP {
-                position: *pos as f32,
-                color: color(c[0], c[1], c[2], c[3]),
-            })
-            .collect();
+        let d2d_stops = d2d_stops(&stops);
         unsafe {
             let stop_col = self
                 .rt
