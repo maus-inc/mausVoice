@@ -12,17 +12,13 @@ import {
 } from "../utils/prompt.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
 import { drainSamples } from "./audio-buffer.utils";
-import {
-  BaseApiTranscriptionSession,
-  withPartialTranscript,
-} from "./base-api-transcription-session";
+import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
 import { createTranscriptAccumulator } from "./transcript-accumulator.utils";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
   attachStreamingSocketHandlers,
-  closeStreamingSocket,
-  createFinalizeBookkeeper,
   createStartupSettler,
+  createStreamSessionRuntime,
   describeProviderError,
   type FinalizationOutcome,
 } from "./streaming-session.utils";
@@ -184,8 +180,6 @@ const startElevenLabsStreaming = async (
     const pendingSampleCountRef = { value: 0 };
     const transcriptState = createTranscriptAccumulator();
 
-    const getText = () => transcriptState.text();
-
     const resetBuffers = () => {
       pendingChunks = [];
       pendingSampleCountRef.value = 0;
@@ -346,98 +340,53 @@ const startElevenLabsStreaming = async (
       }
     };
 
-    const cleanup = () => {
-      // Detach before closing: a socket that fires `onclose` synchronously
-      // inside close() re-enters cleanup and must observe null here.
-      const socket = ws;
-      ws = null;
-      closeStreamingSocket(socket, resetBuffers, "ElevenLabs WebSocket");
-    };
-
-    const bookkeeper = createFinalizeBookkeeper({
-      cleanup,
+    const { cleanup, finalize, bookkeeper } = createStreamSessionRuntime({
       loggerPrefix: "ElevenLabs WebSocket",
-    });
-
-    const finalize = (): Promise<FinalizationOutcome> => {
-      return new Promise((resolveFinalize, rejectFinalize) => {
-        const settleFinalize = (outcome: FinalizationOutcome) => {
-          if (sessionError) {
-            rejectFinalize(
-              withPartialTranscript(sessionError, outcome.transcript),
-            );
-          } else {
-            resolveFinalize(outcome);
-          }
-        };
-
-        getLogger().verbose(
-          "[ElevenLabs WebSocket] Finalize called, isFinalized:",
-          isFinalized,
-          "ws state:",
-          ws?.readyState,
-        );
-        if (isFinalized) {
-          getLogger().verbose(
-            "[ElevenLabs WebSocket] Already finalized, returning transcript",
-          );
-          // A second stop must not answer for the first. While the first is still
-          // waiting nothing has been confirmed, so this caller joins that wait;
-          // once it has finished its settlement is reused, rather than claiming a
-          // fresh `confirmed`, which would erase the warning that recorded an
-          // unconfirmed stop.
-          const joined = bookkeeper.pendingOutcome();
-          if (joined) {
-            void joined.then(settleFinalize);
-            return;
-          }
-          settleFinalize(
-            bookkeeper.settledOutcome() ?? {
-              transcript: getText(),
-              settlement: "confirmed",
-            },
-          );
-          return;
-        }
-
+      isFinalized: () => isFinalized,
+      readSessionError: () => sessionError,
+      readSocket: () => ws,
+      clearSocket: () => {
+        ws = null;
+      },
+      reset: resetBuffers,
+      readText: () => transcriptState.text(),
+      // ElevenLabs keeps its own queue rather than the shared buffer, since a
+      // chunk has to carry the commit flag, so its flush is its own.
+      markFinalized: () => {
         isFinalized = true;
-
-        // Read the socket once. `cleanup` below nulls `ws`, so a second read
-        // after it is always null and the branch would look like it had no
-        // socket to close even when it did.
-        const socketOpen = ws?.readyState === WebSocket.OPEN;
-        if (!socketOpen) {
-          cleanup();
-          const outcome = {
-            transcript: getText(),
-            settlement: "not_open" as const,
-          };
-          bookkeeper.record(outcome);
-          settleFinalize(outcome);
-          return;
-        }
-
-        bookkeeper.begin({ getText, settle: settleFinalize });
-        bookkeeper.armTimeout(
-          FINALIZATION_BOUNDS.elevenLabsMs,
-          "Timeout waiting for final transcript, length:",
-        );
-        committedSegmentsAtStop = committedSegments;
         flushPendingSamples(true);
         getLogger().verbose(
           "[ElevenLabs WebSocket] Total chunks sent:",
           sentChunkCount,
           "- waiting for final transcript...",
         );
-        // The provider can only answer audio it has not answered yet. With no
-        // outstanding audio and no partial in flight, everything spoken is
-        // already in a committed transcript, and waiting out the bound would
-        // report every ordinary stop as unconfirmed.
-        if (!stopIsUnconfirmed()) {
-          bookkeeper.complete("confirmed");
+      },
+      send: (stop) => {
+        // Read the socket once. `cleanup` nulls `ws`, so a second read after
+        // it is always null and the branch would look like it had no socket
+        // to close even when it did.
+        const socketOpen = ws?.readyState === WebSocket.OPEN;
+        if (!socketOpen) {
+          cleanup();
+          stop.answer("not_open");
+          return;
         }
-      });
-    };
+
+        committedSegmentsAtStop = committedSegments;
+        // The provider can only answer audio it has not answered yet. With
+        // no outstanding audio and no partial in flight, everything spoken
+        // is already in a committed transcript, and waiting out the bound
+        // would report every ordinary stop as unconfirmed.
+        if (!stopIsUnconfirmed()) {
+          stop.answer("confirmed");
+          return;
+        }
+        stop.armTimeout(
+          FINALIZATION_BOUNDS.elevenLabsMs,
+          "Timeout waiting for final transcript, length:",
+        );
+      },
+    });
 
     const settler = createStartupSettler<ElevenLabsStreamingSession>({
       signal,

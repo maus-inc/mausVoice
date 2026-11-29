@@ -1,6 +1,12 @@
 import { addStartupAbortListener } from "./provider-startup.utils";
 import { getLogger } from "../utils/log.utils";
-import type { AudioChunkBuffer } from "./transcription-stream.utils";
+import {
+  createAudioChunkBuffer,
+  type AudioChunkBuffer,
+} from "./transcription-stream.utils";
+
+type FramedAudioBuffer = AudioChunkBuffer & { sentChunkCount: () => number };
+import { withPartialTranscript } from "./base-api-transcription-session";
 import type { FinalizationSettlement } from "./finalization-contract";
 
 /** Returns a safe, user-facing provider error detail without coercing objects. */
@@ -168,21 +174,253 @@ export type FinalizationOutcome = {
   settlement: FinalizationSettlement;
 };
 
+/** The two moves a provider's stop body makes after the shared prologue. */
+export type StreamStop = {
+  /**
+   * Answers the caller with `settlement` and the text the recording has now.
+   * The settlement is recorded, so a later stop reports it instead of claiming
+   * confirmation.
+   */
+  readonly answer: (settlement: FinalizationSettlement) => void;
+  /**
+   * Opens the wait for the provider's terminal message, bounded by
+   * `timeoutMs`, and answers the caller from it.
+   */
+  readonly armTimeout: (timeoutMs: number, timeoutMessage: string) => void;
+};
+
+/**
+ * The stop every streaming provider shares, from the first check for a
+ * repeated call to the moment its terminal message settles the call. The
+ * provider supplies only what is its own: how to mark the session finalized
+ * and flush what it still holds, and what to send on the wire.
+ *
+ * A stop that arrives while another is in flight, or after one has answered,
+ * never reaches `send`: it reports what the earlier stop proved. While the
+ * first stop is waiting nothing has been confirmed, and after an unconfirmed
+ * first stop a fresh `confirmed` would erase the warning that recorded it.
+ */
+const runStreamStop = (options: {
+  bookkeeper: FinalizeBookkeeper;
+  loggerPrefix: string;
+  isFinalized: () => boolean;
+  markFinalized: () => void;
+  /** Reads the socket field, which the runtime checks before sending. */
+  readSocket: () => WebSocket | null;
+  /** Whether that socket can still carry frames. */
+  isSocketOpen: () => boolean;
+  getText: () => string;
+  readSessionError: () => Error | null;
+  send: (stop: StreamStop, socket: WebSocket) => void;
+}): Promise<FinalizationOutcome> => {
+  const {
+    bookkeeper,
+    loggerPrefix,
+    isFinalized,
+    markFinalized,
+    isSocketOpen,
+    getText,
+    readSessionError,
+    readSocket,
+    send,
+  } = options;
+
+  return new Promise<FinalizationOutcome>((resolve, reject) => {
+    // The error is read when the stop answers, not when it opens: the provider
+    // can reject the session while the stop is already waiting for its
+    // terminal message.
+    const finish = (outcome: FinalizationOutcome) => {
+      const error = readSessionError();
+      if (error) {
+        reject(withPartialTranscript(error, outcome.transcript));
+        return;
+      }
+      resolve(outcome);
+    };
+
+    getLogger().verbose(
+      `[${loggerPrefix}] Finalize called, isFinalized:`,
+      isFinalized(),
+    );
+
+    if (isFinalized()) {
+      getLogger().verbose(
+        `[${loggerPrefix}] Already finalized, returning transcript`,
+      );
+      const joined = bookkeeper.pendingOutcome();
+      if (joined) {
+        void joined.then(finish);
+        return;
+      }
+      resolve(
+        bookkeeper.settledOutcome() ?? {
+          transcript: getText(),
+          settlement: "confirmed",
+        },
+      );
+      return;
+    }
+
+    markFinalized();
+
+    const answer = (settlement: FinalizationSettlement) => {
+      const outcome = { transcript: getText(), settlement };
+      bookkeeper.record(outcome);
+      finish(outcome);
+    };
+
+    // A stop with no open socket is answered here rather than in every
+    // provider's send body: nothing can reach the server, so the tail of the
+    // recording is lost and that is reported as `not_open`, not as a
+    // confirmation nobody gave.
+    const socket = readSocket();
+    if (!socket || !isSocketOpen()) {
+      answer("not_open");
+      return;
+    }
+    send(
+      {
+        answer,
+        armTimeout: (timeoutMs, timeoutMessage) =>
+          void bookkeeper
+            .begin({ getText, timeoutMs, timeoutMessage })
+            .then(finish),
+      },
+      socket,
+    );
+  });
+};
+
+/** What a streaming session supplies to `createStreamSessionRuntime`. */
+export type StreamSessionRuntimeOptions = {
+  loggerPrefix: string;
+  /** True once a stop has begun; writes after it are dropped. */
+  isFinalized: () => boolean;
+  /** Sets that flag when the stop begins. */
+  markFinalized: () => void;
+  /** Reads the error that turned the session into a failure, if any. */
+  readSessionError: () => Error | null;
+  /** Reads the socket field, which cleanup replaces with null. */
+  readSocket: () => WebSocket | null;
+  /** Clears the socket field. */
+  clearSocket: () => void;
+  /** Resets whatever the session buffers locally. */
+  reset: () => void;
+  /** Reads the accumulated transcript. */
+  readText: () => string;
+  /**
+   * The chunk framing, when the session buffers audio through the shared one.
+   * The runtime builds it over the same socket reader, so both the framing and
+   * the flush at stop happen in one place instead of once per provider. `log`
+   * is the level the chunk count is reported at, the one thing they differed
+   * on.
+   */
+  audio?: {
+    sampleRate: number;
+    minChunkDurationMs: number;
+    maxChunkDurationMs: number;
+    log: "info" | "verbose";
+  };
+  /** The provider's own end of the stop. */
+  send: (stop: StreamStop, socket: WebSocket) => void;
+};
+
+/**
+ * The stop machinery every streaming session wires the same way: cleanup that
+ * detaches the socket before closing it, the bookkeeper that settles a stop
+ * once, and the stop itself. A provider supplies only what is its own.
+ */
+export const createStreamSessionRuntime = (
+  options: StreamSessionRuntimeOptions,
+): {
+  getText: () => string;
+  cleanup: () => void;
+  finalize: () => Promise<FinalizationOutcome>;
+  /** The socket handlers settle the stop through this. */
+  bookkeeper: FinalizeBookkeeper;
+  /** The shared audio framing, when `audio` was supplied. */
+  buffer: FramedAudioBuffer | null;
+} => {
+  const {
+    loggerPrefix,
+    isFinalized,
+    readSessionError,
+    readSocket,
+    clearSocket,
+    reset,
+    readText,
+    markFinalized,
+    audio,
+    send,
+  } = options;
+
+  // Detach before closing: a socket that fires `onclose` synchronously inside
+  // close() re-enters cleanup and must observe a null socket here.
+  const cleanup = () => {
+    const socket = readSocket();
+    clearSocket();
+    closeStreamingSocket(socket, reset, loggerPrefix);
+  };
+
+  const buffer = audio
+    ? createAudioChunkBuffer(readSocket, { ...audio, loggerPrefix })
+    : null;
+  const getText = () => readText();
+  const bookkeeper = createFinalizeBookkeeper({ cleanup, loggerPrefix });
+  const isSocketOpen = () => {
+    const socket = readSocket();
+    return socket !== null && socket.readyState === WebSocket.OPEN;
+  };
+  // Every session marks itself finalized and flushes its tail in the same
+  // order, so the runtime does it and the provider passes only the flush.
+  // Marking the stop finalized sends the tail first: the flush is part of the
+  // stop, because audio still held when the stream ends is audio nobody hears.
+  const markStop = () => {
+    markFinalized();
+    if (!buffer) return;
+    buffer.flush(true);
+    getLogger()[audio?.log ?? "verbose"](
+      `[${loggerPrefix}] Total chunks sent:`,
+      buffer.sentChunkCount(),
+    );
+  };
+
+  return {
+    getText,
+    cleanup,
+    bookkeeper,
+    buffer,
+    finalize: () =>
+      runStreamStop({
+        bookkeeper,
+        loggerPrefix,
+        isFinalized,
+        markFinalized: markStop,
+        isSocketOpen,
+        readSocket,
+        getText,
+        readSessionError,
+        send,
+      }),
+  };
+};
+
+/**
+ * The timeout/resolver bookkeeping shared by the providers that wait for the
+ * server to flush a final transcript after being told the stream is over.
+ */
 export type FinalizeBookkeeper = {
   /** True while a finalize call is holding a resolver. */
   readonly pending: boolean;
   /**
-   * Registers the resolver of an in-flight finalize along with the transcript
-   * to report. The provider captures its text here, when the wait starts, so
-   * settling reads one value instead of reaching back into session state that
-   * cleanup may already have touched.
+   * Registers the stop's resolver with its transcript reader and arms the
+   * bound for the provider's terminal message. Returns the stop's promise.
    */
-  begin: (begin: {
+  begin: (options: {
     getText: () => string;
-    settle: (outcome: FinalizationOutcome) => void;
-  }) => void;
-  /** Sets the "stop waiting for the final transcript" deadline. */
-  armTimeout: (timeoutMs: number, timeoutMessage: string) => void;
+    timeoutMs: number;
+    timeoutMessage: string;
+  }) => Promise<FinalizationOutcome>;
   /**
    * Settles the pending finalize (if any) with `settlement`: clears the
    * timeout, cleans up the socket, and resolves with the accumulated
@@ -193,16 +431,15 @@ export type FinalizeBookkeeper = {
   /**
    * The transcript and settlement of the finalize that already finished, or
    * `null` while none has. A second stop reports this instead of claiming its
-   * own `confirmed`: while the first stop is still waiting, "already
-   * finalized" means nothing has been confirmed yet, and after an unconfirmed
-   * first stop it would erase the warning that recorded it.
+   * own `confirmed`: while the first stop is still waiting nothing has been
+   * confirmed yet, and after an unconfirmed first stop it would erase the
+   * warning that recorded it.
    */
   settledOutcome: () => FinalizationOutcome | null;
   /**
    * The finalize that is still waiting, or `null` when none is. A stop that
    * arrives while another is in flight joins that one instead of answering on
-   * its behalf: nothing has been confirmed until the provider's terminal
-   * message arrives, so the second caller must wait for it too.
+   * its behalf.
    */
   pendingOutcome: () => Promise<FinalizationOutcome> | null;
   /**
@@ -214,10 +451,6 @@ export type FinalizeBookkeeper = {
   record: (outcome: FinalizationOutcome) => void;
 };
 
-/**
- * The timeout/resolver bookkeeping shared by the providers that wait for the
- * server to flush a final transcript after being told the stream is over.
- */
 export const createFinalizeBookkeeper = (options: {
   cleanup: () => void;
   loggerPrefix: string;
@@ -237,17 +470,16 @@ export const createFinalizeBookkeeper = (options: {
       timeout = null;
     }
     pendingOutcome = null;
-    if (pending) {
-      const current = pending;
-      pending = null;
-      getLogger().verbose(
-        `[${loggerPrefix}] Completing finalize (${settlement}) with transcript length:`,
-        current.getText().length,
-      );
-      cleanup();
-      finished = { transcript: current.getText(), settlement };
-      current.settle(finished);
-    }
+    if (!pending) return;
+    const current = pending;
+    pending = null;
+    getLogger().verbose(
+      `[${loggerPrefix}] Completing finalize (${settlement}) with transcript length:`,
+      current.getText().length,
+    );
+    cleanup();
+    finished = { transcript: current.getText(), settlement };
+    current.settle(finished);
   };
 
   return {
@@ -259,38 +491,32 @@ export const createFinalizeBookkeeper = (options: {
     record: (outcome) => {
       finished = outcome;
     },
-    begin: (begin) => {
+    begin: ({ getText, timeoutMs, timeoutMessage }) => {
       let resolveJoined: (outcome: FinalizationOutcome) => void = () => {};
       pendingOutcome = new Promise<FinalizationOutcome>((resolve) => {
         resolveJoined = resolve;
       });
-      // Settling the caller also releases any stop that joined this one, so
-      // both callers see the same transcript and the same settlement.
-      const settleCaller = begin.settle;
-      pending = {
-        getText: begin.getText,
-        settle: (outcome) => {
-          settleCaller(outcome);
-          resolveJoined(outcome);
-        },
-      };
-    },
-    armTimeout: (timeoutMs, timeoutMessage) => {
+      // Settling the stop also releases any stop that joined it, so both
+      // callers see the same transcript and the same settlement.
+      const stop = new Promise<FinalizationOutcome>((resolve) => {
+        pending = {
+          getText,
+          settle: (outcome) => {
+            resolve(outcome);
+            resolveJoined(outcome);
+          },
+        };
+      });
       timeout = setTimeout(() => {
         getLogger().warning(`[${loggerPrefix}] ${timeoutMessage}`, timeoutMs);
         complete("timeout");
       }, timeoutMs);
+      return stop;
     },
     complete,
   };
 };
 
-/**
- * Streams every chunk into the provider socket's send buffer, even while the
- * socket is still connecting: `flush()` is a no-op until the socket is OPEN
- * and `onopen` drains the backlog, so speech captured during connect is not
- * lost. Chunks written after finalization are dropped.
- */
 export const createBufferedChunkWriter = (options: {
   buffer: AudioChunkBuffer;
   isFinalized: () => boolean;

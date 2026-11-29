@@ -5,19 +5,14 @@ import {
   buildProviderVocabulary,
   collectDictionaryEntries,
 } from "../utils/prompt.utils";
-import {
-  BaseApiTranscriptionSession,
-  withPartialTranscript,
-} from "./base-api-transcription-session";
+import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
 import { createTranscriptAccumulator } from "./transcript-accumulator.utils";
-import { createAudioChunkBuffer } from "./transcription-stream.utils";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
   attachStreamingSocketHandlers,
-  closeStreamingSocket,
   createBufferedChunkWriter,
-  createFinalizeBookkeeper,
   createStartupSettler,
+  createStreamSessionRuntime,
   describeProviderError,
   type FinalizationOutcome,
 } from "./streaming-session.utils";
@@ -54,116 +49,57 @@ export const startAssemblyAIStreaming = async (
     let sessionError: Error | null = null;
     const transcriptState = createTranscriptAccumulator();
 
-    const buffer = createAudioChunkBuffer(() => ws, {
-      sampleRate,
-      minChunkDurationMs: 50,
-      maxChunkDurationMs: 100,
-      loggerPrefix: LOGGER_PREFIX,
-    });
-
     let currentTurn: number | undefined;
 
-    const getText = () => transcriptState.text();
-
-    const writeAudioChunk = createBufferedChunkWriter({
-      buffer,
-      isFinalized: () => isFinalized || sessionError !== null,
-      loggerPrefix: LOGGER_PREFIX,
-    });
-
-    const cleanup = () => {
-      // Detach before closing: a socket that fires `onclose` synchronously
-      // inside close() re-enters cleanup and must observe null here.
-      const socket = ws;
-      ws = null;
-      closeStreamingSocket(socket, () => buffer.reset(), LOGGER_PREFIX);
-    };
-
-    const bookkeeper = createFinalizeBookkeeper({
+    const {
       cleanup,
+      finalize,
+      bookkeeper,
+      buffer: audioBuffer,
+    } = createStreamSessionRuntime({
       loggerPrefix: LOGGER_PREFIX,
-    });
-
-    const finalize = (): Promise<FinalizationOutcome> => {
-      return new Promise((resolveFinalize, rejectFinalize) => {
-        const settleFinalize = (outcome: FinalizationOutcome) => {
-          if (sessionError) {
-            rejectFinalize(
-              withPartialTranscript(sessionError, outcome.transcript),
-            );
-          } else {
-            resolveFinalize(outcome);
-          }
-        };
-
-        getLogger().info(
-          `[${LOGGER_PREFIX}] Finalize called, isFinalized:`,
-          isFinalized,
-          "ws state:",
-          ws?.readyState,
-        );
-        if (isFinalized) {
-          getLogger().info(
-            `[${LOGGER_PREFIX}] Already finalized, returning transcript`,
-          );
-          // A second stop must not answer for the first. While the first is still
-          // waiting nothing has been confirmed, so this caller joins that wait;
-          // once it has finished its settlement is reused, rather than claiming a
-          // fresh `confirmed`, which would erase the warning that recorded an
-          // unconfirmed stop.
-          const joined = bookkeeper.pendingOutcome();
-          if (joined) {
-            void joined.then(settleFinalize);
-            return;
-          }
-          settleFinalize(
-            bookkeeper.settledOutcome() ?? {
-              transcript: getText(),
-              settlement: "confirmed",
-            },
-          );
-          return;
-        }
-
-        isFinalized = true;
-        buffer.flush(true);
-        getLogger().info(
-          `[${LOGGER_PREFIX}] Total chunks sent:`,
-          buffer.sentChunkCount(),
-        );
-
-        if (!ws || ws.readyState !== WebSocket.OPEN) {
-          cleanup();
-          const outcome = {
-            transcript: getText(),
-            settlement: "not_open" as const,
-          };
-          bookkeeper.record(outcome);
-          settleFinalize(outcome);
-          return;
-        }
-
+      audio: {
+        sampleRate,
+        minChunkDurationMs: 50,
+        maxChunkDurationMs: 100,
+        log: "info",
+      },
+      isFinalized: () => isFinalized,
+      readSessionError: () => sessionError,
+      readSocket: () => ws,
+      clearSocket: () => {
+        ws = null;
+      },
+      reset: () => audioBuffer?.reset(),
+      readText: () => transcriptState.text(),
+      markFinalized: () => (isFinalized = true),
+      send: (stop, socket) => {
         // Terminate finalizes the open turn and the server answers with its
         // final `Turn` for the buffered audio and then a `Termination`
         // message. Waiting for the socket to close, as this did, returned
         // before either of those, and a 2 s timer cannot stand in for the
         // provider's own completion signal.
-        bookkeeper.begin({ getText, settle: settleFinalize });
-        bookkeeper.armTimeout(
+        stop.armTimeout(
           FINALIZATION_BOUNDS.assemblyAiMs,
           "Timeout waiting for the final transcript, length:",
         );
         getLogger().info(`[${LOGGER_PREFIX}] Sending Terminate message...`);
         try {
-          ws.send(JSON.stringify({ type: "Terminate" }));
+          socket.send(JSON.stringify({ type: "Terminate" }));
         } catch (error) {
           getLogger().warning(
             `[${LOGGER_PREFIX}] Failed to send Terminate: ${error}`,
           );
           bookkeeper.complete("not_open");
         }
-      });
-    };
+      },
+    });
+
+    const writeAudioChunk = createBufferedChunkWriter({
+      buffer: audioBuffer!,
+      isFinalized: () => isFinalized || sessionError !== null,
+      loggerPrefix: LOGGER_PREFIX,
+    });
 
     const settler = createStartupSettler<AssemblyAIStreamingSession>({
       signal,
@@ -211,7 +147,7 @@ export const startAssemblyAIStreaming = async (
 
     const handleSessionBegin = () => {
       getLogger().info(`[${LOGGER_PREFIX}] Session ready`);
-      buffer.flush(false);
+      audioBuffer?.flush(false);
       settler.resolveStartup();
     };
 
