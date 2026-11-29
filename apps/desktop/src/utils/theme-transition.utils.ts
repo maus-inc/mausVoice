@@ -55,7 +55,7 @@ const prefersReducedMotion = (): boolean =>
  * view transition without GPU acceleration, and a page cannot detect that
  * state. Linux therefore takes the CSS crossfade.
  */
-export const canUseViewTransition = (): boolean =>
+const canUseViewTransition = (): boolean =>
   typeof document.startViewTransition === "function" &&
   getPlatform() !== "linux";
 
