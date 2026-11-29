@@ -3,6 +3,9 @@ name: Test Package Rust Transcription
 on:
   push:
     paths:
+      - ".github/workflows/build-desktop.yml"
+      - ".github/workflows/release.yml"
+      - "scripts/ci/portable-cpu-baseline.test.mjs"
       - "scripts/ci/run-with-diagnostics.sh"
       - "scripts/ci/sherpa-onnx-link-mode.test.mjs"
       - "scripts/ci/sherpa-build-script-tests.mjs"
@@ -18,6 +21,9 @@ on:
   # the package and reasonably concluded it was covered elsewhere.
   pull_request:
     paths:
+      - ".github/workflows/build-desktop.yml"
+      - ".github/workflows/release.yml"
+      - "scripts/ci/portable-cpu-baseline.test.mjs"
       - "scripts/ci/run-with-diagnostics.sh"
       - "scripts/ci/sherpa-onnx-link-mode.test.mjs"
       - "scripts/ci/sherpa-build-script-tests.mjs"
@@ -91,6 +97,14 @@ jobs:
         shell: bash
         run: node --test scripts/ci/sherpa-build-script-tests.test.mjs
 
+      - name: Test the sidecar CPU baseline
+        # The release sidecar is a static ggml build with no runtime dispatch
+        # between instruction-set variants, so the toolchain files decide which
+        # CPUs can run it. This workflow runs on pull requests as well as pushes,
+        # which is why the guard lives here: a push-only workflow would judge a
+        # changed baseline only after the merge.
+        shell: bash
+        run: node --test scripts/ci/portable-cpu-baseline.test.mjs
       - name: Test the ONNX Runtime download contracts
         # Node-only and it reads `build.rs` from the checkout, so it runs before
         # the toolchain like the two steps above. It pins the default source
@@ -105,6 +119,7 @@ jobs:
         with:
           workspaces: |
             packages/rust_transcription -> packages/rust_transcription/target
+          key: ${{ matrix.os }}-${{ hashFiles('packages/rust_transcription/cmake/*-ci-toolchain.cmake') }}
       - name: Install system dependencies (Linux)
         if: matrix.os == 'ubuntu-24.04'
         run: |

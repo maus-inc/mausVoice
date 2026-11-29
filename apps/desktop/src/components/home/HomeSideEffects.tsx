@@ -29,10 +29,10 @@ const useRefreshCurrentUser = () => {
 export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
   const refresh = useRefreshCurrentUser();
   const activityRequestRef = useRef(0);
+  const { startDate, endDate } = getActivityDateRange(today);
 
   const loadDailyActivity = useCallback(async () => {
     const requestId = ++activityRequestRef.current;
-    const range = getActivityDateRange(today);
     produceAppState((draft) => {
       if (draft.home.dailyActivityStatus !== "success") {
         draft.home.dailyActivityStatus = "loading";
@@ -40,8 +40,8 @@ export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
     });
     try {
       const activity = await getDailyActivityRepo().listDailyActivity(
-        range.startDate,
-        range.endDate,
+        startDate,
+        endDate,
       );
       if (activityRequestRef.current !== requestId) return;
       produceAppState((draft) => {
@@ -55,7 +55,7 @@ export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
         draft.home.dailyActivityStatus = "error";
       });
     }
-  }, [today]);
+  }, [startDate, endDate]);
 
   useEffect(() => {
     let current = true;
@@ -75,40 +75,19 @@ export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
   }, [refresh]);
 
   useEffect(() => {
-    loadDailyActivity();
-    return () => {
-      activityRequestRef.current += 1;
-    };
-  }, [loadDailyActivity]);
-
-  useEffect(() => {
-    // Focus and visibility only re-sync the profile, which has no change event.
-    // Daily activity refreshes through the initial/date-range effect above and
-    // DAILY_ACTIVITY_CHANGED_EVENT, which every usage writer emits after its
-    // transaction commits. Reloading activity here made incidental window
-    // focus (title-bar drags, alt-tab returns) re-request the heatmap range.
-    const handleRefresh = () => {
-      refresh().catch((error: unknown) => {
-        getLogger().warning(`Failed to refresh current user: ${error}`);
-      });
-    };
-    const handleVisibility = () => {
-      if (document.visibilityState === "visible") handleRefresh();
-    };
+    // Activity refreshes only on initial mount, date-range changes, or explicit
+    // mutation events, never on incidental window focus/visibility transitions
+    // (such as title-bar drags or focus switching).
     const unsubscribeActivity = subscribeToDailyActivityChanges(() => {
-      loadDailyActivity();
+      void loadDailyActivity();
     });
-
-    window.addEventListener("focus", handleRefresh);
-    document.addEventListener("visibilitychange", handleVisibility);
+    void loadDailyActivity();
 
     return () => {
       activityRequestRef.current += 1;
       unsubscribeActivity();
-      window.removeEventListener("focus", handleRefresh);
-      document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [refresh, loadDailyActivity]);
+  }, [loadDailyActivity]);
 
   return null;
 };
