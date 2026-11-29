@@ -127,9 +127,9 @@ describe("browser preview transport", () => {
       { limit: 20, offset: 0 },
     );
 
-    expect(second).toHaveLength(3);
+    expect(second).toHaveLength(4);
     expect(second[0].transcript).not.toBe("Changed outside the mock database");
-    expect(getAppState().transcriptions.transcriptionIds).toHaveLength(3);
+    expect(getAppState().transcriptions.transcriptionIds).toHaveLength(4);
   });
 
   it("appends warnings without replacing the current preview transcription", async () => {

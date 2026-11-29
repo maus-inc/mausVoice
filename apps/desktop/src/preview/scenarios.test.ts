@@ -32,7 +32,7 @@ describe("browser preview scenarios", () => {
   it("seeds a representative workspace without any credential material", () => {
     const snapshot = createPreviewScenario("populated");
 
-    expect(snapshot.data.transcriptions).toHaveLength(3);
+    expect(snapshot.data.transcriptions).toHaveLength(4);
     expect(snapshot.data.dailyActivity.length).toBeGreaterThan(0);
     expect(snapshot.data.terms).toHaveLength(3);
     expect(snapshot.data.conversations).toHaveLength(2);
@@ -44,9 +44,11 @@ describe("browser preview scenarios", () => {
         }),
       ]),
     );
+    // Newest first, which is the order the History list renders.
     expect(snapshot.state.transcriptions.transcriptionIds).toEqual([
       "transcription-brief",
       "transcription-status",
+      "transcription-incomplete",
       "transcription-email",
     ]);
     expect(snapshot.state.settings.apiKeysStatus).toBe("success");
