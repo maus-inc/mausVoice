@@ -1007,6 +1007,35 @@ static PRIVATE_HTTP_CANCELLATIONS: once_cell::sync::Lazy<
     std::sync::Mutex<std::collections::HashMap<String, PrivateHttpCancellationState>>,
 > = once_cell::sync::Lazy::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
+/// Describes why a loopback exchange failed, without echoing the request URL.
+///
+/// This string reaches the renderer and the user-visible toast, so it carries
+/// no port, pinned address, or header value. It still separates the cases an
+/// operator acts on differently: nothing listening yet, a connection that
+/// timed out, a request that ended before a response header arrived, and a body
+/// that stopped part way. The middle two are what a sidecar that crashes
+/// mid-inference looks like from here, and both used to be indistinguishable
+/// from every other failure.
+fn private_http_transport_failure(error: &reqwest::Error) -> String {
+    let category = if error.is_timeout() {
+        "the connection timed out"
+    } else if error.is_connect() {
+        "the connection was refused or could not be established"
+    } else if error.is_body() || error.is_decode() {
+        "the response body was interrupted"
+    } else if error.is_request() {
+        // reqwest folds several failures into the request kind: a peer that
+        // closes before its response headers, and a response whose headers
+        // never parse both arrive here. Naming the observation rather than the
+        // cause keeps a malformed response from being reported as a closure.
+        "the request failed before a response header arrived"
+    } else {
+        "the exchange failed before a response completed"
+    };
+
+    format!("Private-network request failed: {category}")
+}
+
 fn prune_private_http_prestart_cancellations(
     requests: &mut std::collections::HashMap<String, PrivateHttpCancellationState>,
 ) {
@@ -1699,8 +1728,11 @@ async fn read_private_http_response_body(
             _ = &mut *cancellation => {
                 return Err(PRIVATE_HTTP_CANCELLED_ERROR.to_string());
             }
+            // A server that sends headers and then truncates the body fails
+            // here rather than in `send`, so the same classification has to
+            // cover both halves of the exchange.
             result = response.chunk() => result
-                .map_err(|_| "Unable to read the private-network response".to_string())?,
+                .map_err(|error| private_http_transport_failure(&error))?,
         };
         let Some(chunk) = chunk else {
             break;
@@ -1826,7 +1858,7 @@ async fn execute_http_request(
         let next_response = tokio::select! {
             _ = &mut cancellation => return Err(PRIVATE_HTTP_CANCELLED_ERROR.to_string()),
             result = builder.send() => result
-                .map_err(|_| "Private-network request failed".to_string())?,
+                .map_err(|error| private_http_transport_failure(&error))?,
         };
 
         let status = next_response.status();
@@ -10455,6 +10487,98 @@ mod tests {
             &public,
         )
         .is_err());
+    }
+
+    /// Mirrors the private-network client, which disables proxies for loopback
+    /// targets. An inherited `HTTP_PROXY` would otherwise send these requests
+    /// to the proxy, and the refused-connection case would pass for the wrong
+    /// reason.
+    fn loopback_test_client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("a proxy-free client must build")
+    }
+
+    #[tokio::test]
+    async fn private_http_transport_failure_names_a_refused_connection() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let error = loopback_test_client()
+            .get(format!("http://127.0.0.1:{port}/health"))
+            .send()
+            .await
+            .expect_err("a closed loopback port must fail the request");
+
+        let message = private_http_transport_failure(&error);
+        assert_eq!(
+            message,
+            "Private-network request failed: the connection was refused or could not be established"
+        );
+        assert!(!message.contains(&port.to_string()));
+    }
+
+    #[tokio::test]
+    async fn private_http_transport_failure_names_a_request_that_ended_early() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            // Accept the request, then close without writing a response. That
+            // is what a sidecar that faults mid-inference leaves behind.
+            let (socket, _) = listener.accept().await.unwrap();
+            drop(socket);
+        });
+
+        let error = loopback_test_client()
+            .get(format!("http://{address}/health"))
+            .send()
+            .await
+            .expect_err("a request that ends before its response must fail");
+        server.await.unwrap();
+
+        assert_eq!(
+            private_http_transport_failure(&error),
+            "Private-network request failed: the request failed before a response header arrived"
+        );
+    }
+
+    #[tokio::test]
+    async fn private_http_transport_failure_reaches_the_body_reader() {
+        use tokio::io::AsyncWriteExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            // Headers arrive, so `send` succeeds; the body then stops halfway
+            // through the length it promised, which is what a sidecar killed
+            // during inference leaves behind.
+            let (mut socket, _) = listener.accept().await.unwrap();
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 64\r\n\r\npartial")
+                .await
+                .unwrap();
+            socket.flush().await.unwrap();
+            drop(socket);
+        });
+
+        let response = loopback_test_client()
+            .get(format!("http://{address}/health"))
+            .send()
+            .await
+            .expect("headers alone must not fail the request");
+        let (_cancel, mut cancellation) = tokio::sync::oneshot::channel::<()>();
+
+        let error = read_private_http_response_body(response, 1_024, &mut cancellation)
+            .await
+            .expect_err("a truncated body must fail the read");
+        server.await.unwrap();
+
+        assert_eq!(
+            error,
+            "Private-network request failed: the response body was interrupted"
+        );
     }
 
     #[tokio::test]
