@@ -95,6 +95,15 @@ extern "C" {
         end_point: CGPoint,
         options: u32,
     );
+    fn CGContextDrawRadialGradient(
+        c: CGContextRef,
+        gradient: CGGradientRef,
+        start_center: CGPoint,
+        start_radius: f64,
+        end_center: CGPoint,
+        end_radius: f64,
+        options: u32,
+    );
 }
 
 pub struct TextExtents {
@@ -416,6 +425,27 @@ impl Ctx {
 
     // ── Gradients ─────────────────────────────────────────────────
 
+    /// Builds a CoreGraphics gradient from `(location, r, g, b, a)` stops.
+    /// Caller releases the gradient and the returned colour space.
+    unsafe fn make_gradient(
+        stops: &[(f64, f64, f64, f64, f64)],
+    ) -> (CGGradientRef, CGColorSpaceRef) {
+        let color_space = CGColorSpaceCreateDeviceRGB();
+        let mut components = Vec::with_capacity(stops.len() * 4);
+        let mut locations = Vec::with_capacity(stops.len());
+        for &(loc, r, g, b, a) in stops {
+            locations.push(loc);
+            components.extend_from_slice(&[r, g, b, a]);
+        }
+        let gradient = CGGradientCreateWithColorComponents(
+            color_space,
+            components.as_ptr(),
+            locations.as_ptr(),
+            stops.len(),
+        );
+        (gradient, color_space)
+    }
+
     pub fn draw_gradient_raw(
         &self,
         x1: f64,
@@ -425,22 +455,7 @@ impl Ctx {
         stops: &[(f64, f64, f64, f64, f64)],
     ) {
         unsafe {
-            let color_space = CGColorSpaceCreateDeviceRGB();
-            let mut components = Vec::with_capacity(stops.len() * 4);
-            let mut locations = Vec::with_capacity(stops.len());
-            for &(loc, r, g, b, a) in stops {
-                locations.push(loc);
-                components.push(r);
-                components.push(g);
-                components.push(b);
-                components.push(a);
-            }
-            let gradient = CGGradientCreateWithColorComponents(
-                color_space,
-                components.as_ptr(),
-                locations.as_ptr(),
-                stops.len(),
-            );
+            let (gradient, color_space) = Self::make_gradient(stops);
             CGContextDrawLinearGradient(
                 self.cg,
                 gradient,
@@ -451,6 +466,47 @@ impl Ctx {
             CGGradientRelease(gradient);
             CGColorSpaceRelease(color_space);
         }
+    }
+
+    /// Paints the loading stage-text scrim: a black radial gradient, flat
+    /// at the centre and fading out to the ellipse radii.
+    pub fn draw_loading_scrim(&self, scrim: &rust_pill_shared::LoadingStageScrim) {
+        let (cx, cy, radius_x, radius_y) = (
+            scrim.center_x,
+            scrim.center_y,
+            scrim.radius_x,
+            scrim.radius_y,
+        );
+        if !(radius_x > 0.0 && radius_y > 0.0 && radius_x.is_finite() && radius_y.is_finite()) {
+            return;
+        }
+        let stops: Vec<(f64, f64, f64, f64, f64)> = scrim
+            .stops()
+            .iter()
+            .map(|(off, a)| (*off, 0.0, 0.0, 0.0, *a))
+            .collect();
+        let stops = &stops[..];
+        self.save();
+        self.translate(cx, cy);
+        self.scale(radius_x, radius_y);
+        self.new_sub_path();
+        self.arc(0.0, 0.0, 1.0, 0.0, 2.0 * std::f64::consts::PI);
+        self.clip();
+        unsafe {
+            let (gradient, color_space) = Self::make_gradient(stops);
+            CGContextDrawRadialGradient(
+                self.cg,
+                gradient,
+                CGPoint { x: 0.0, y: 0.0 },
+                0.0,
+                CGPoint { x: 0.0, y: 0.0 },
+                1.0,
+                0,
+            );
+            CGGradientRelease(gradient);
+            CGColorSpaceRelease(color_space);
+        }
+        self.restore();
     }
 
     #[allow(clippy::too_many_arguments)]

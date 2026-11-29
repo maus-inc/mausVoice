@@ -89,6 +89,16 @@ fn color(r: f64, g: f64, b: f64, a: f64) -> D2D1_COLOR_F {
     }
 }
 
+fn d2d_stops(stops: &[(f64, [f64; 4])]) -> Vec<D2D1_GRADIENT_STOP> {
+    stops
+        .iter()
+        .map(|(pos, c)| D2D1_GRADIENT_STOP {
+            position: *pos as f32,
+            color: color(c[0], c[1], c[2], c[3]),
+        })
+        .collect()
+}
+
 fn centered_scale(current: Matrix3x2, cx: f64, cy: f64, sx: f64, sy: f64) -> Matrix3x2 {
     Matrix3x2::scale_around(sx as f32, sy as f32, vec2(cx, cy)) * current
 }
@@ -591,13 +601,7 @@ impl Gfx {
         ey: f64,
         stops: &[(f64, [f64; 4])],
     ) {
-        let d2d_stops: Vec<D2D1_GRADIENT_STOP> = stops
-            .iter()
-            .map(|(pos, c)| D2D1_GRADIENT_STOP {
-                position: *pos as f32,
-                color: color(c[0], c[1], c[2], c[3]),
-            })
-            .collect();
+        let d2d_stops = d2d_stops(stops);
         unsafe {
             let stop_col = self
                 .rt
@@ -702,6 +706,53 @@ impl Gfx {
                 .unwrap();
 
             self.rt.FillGeometry(&geom, &brush, None);
+        }
+    }
+
+    /// Paints the loading stage-text scrim: a black radial gradient, flat
+    /// at the centre and fading out to the ellipse radii.
+    pub(crate) fn fill_loading_scrim(&self, scrim: &rust_pill_shared::LoadingStageScrim) {
+        let (cx, cy, radius_x, radius_y) = (
+            scrim.center_x,
+            scrim.center_y,
+            scrim.radius_x,
+            scrim.radius_y,
+        );
+        if !(radius_x > 0.0 && radius_y > 0.0 && radius_x.is_finite() && radius_y.is_finite()) {
+            return;
+        }
+        let stops: Vec<(f64, [f64; 4])> = scrim
+            .stops()
+            .iter()
+            .map(|(off, a)| (*off, [0.0, 0.0, 0.0, *a]))
+            .collect();
+        let d2d_stops = d2d_stops(&stops);
+        unsafe {
+            let stop_col = self
+                .rt
+                .CreateGradientStopCollection(&d2d_stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                .unwrap();
+            let brush = self
+                .rt
+                .CreateRadialGradientBrush(
+                    &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                        center: vec2(cx, cy),
+                        gradientOriginOffset: vec2(0.0, 0.0),
+                        radiusX: radius_x as f32,
+                        radiusY: radius_y as f32,
+                    },
+                    None,
+                    &stop_col,
+                )
+                .unwrap();
+            self.rt.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: vec2(cx, cy),
+                    radiusX: radius_x as f32,
+                    radiusY: radius_y as f32,
+                },
+                &brush,
+            );
         }
     }
 

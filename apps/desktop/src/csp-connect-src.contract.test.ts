@@ -253,6 +253,42 @@ ${advice}`,
     ).toEqual([]);
   });
 
+  it("allows the Tauri IPC origins that raw-body commands are fetched from", () => {
+    // `store_transcription_audio` takes a raw binary request body, so Tauri
+    // cannot send it over the JSON postMessage transport: it fetches the
+    // custom IPC protocol instead, from `ipc://localhost` on
+    // unix and `http://ipc.localhost` on Windows (the pair Tauri's own
+    // config documentation names for connect-src). When connect-src misses
+    // the Windows origin, the fetch is CSP-blocked, invoke falls back to
+    // postMessage, and the raw-body command rejects every call while JSON
+    // commands keep working — transcription rows then save without their
+    // audio snapshot. Keep both origins allowed, and never via a wildcard.
+    expect(
+      connectSources,
+      "connect-src must allow the unix IPC scheme ipc:",
+    ).toContain("ipc:");
+    expect(
+      isAllowed("http", "ipc.localhost", connectSources),
+      "connect-src must allow the Windows IPC origin http://ipc.localhost",
+    ).toBe(true);
+    // Only the exact origin may match the IPC host: a wildcard or scheme-wide
+    // source that also covered ipc.localhost would widen the IPC surface
+    // beyond the app itself. isAllowed models host wildcards such as
+    // http://*.localhost; the two universal sources need naming directly.
+    expect(
+      connectSources.filter((source) =>
+        isAllowed("http", "ipc.localhost", [source]),
+      ),
+      "only http://ipc.localhost itself may match the Windows IPC host",
+    ).toEqual(["http://ipc.localhost"]);
+    expect(
+      connectSources.filter(
+        (source) => source === "*" || source === "http://*",
+      ),
+      "no universal source may cover the Windows IPC host",
+    ).toEqual([]);
+  });
+
   it("allows iframe embed hosts via frame-src", () => {
     for (const host of ["www.youtube.com", "www.youtube-nocookie.com"]) {
       expect(

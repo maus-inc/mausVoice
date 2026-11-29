@@ -1,4 +1,11 @@
 import { createTheme, type Shadows, type Theme } from "@mui/material/styles";
+
+declare module "@mui/material/styles" {
+  interface ZIndex {
+    tipToaster: number;
+  }
+}
+
 import { stopComposingEscape } from "./components/common/ime-keyboard";
 import type { StorageManager } from "@mui/system/cssVars";
 import { withLocalDataWriteSync } from "./utils/local-data-write-gate";
@@ -145,6 +152,10 @@ export const theme = createTheme({
   cssVariables: {
     cssVarPrefix: "app",
     colorSchemeSelector: THEME_COLOR_SCHEME_SELECTOR,
+  },
+
+  zIndex: {
+    tipToaster: 1100,
   },
 
   colorSchemes: {
