@@ -9,7 +9,9 @@ underneath the whole run.
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | string | `capture` | Label used in the timeline and the badge |
-| `url` | string | `http://127.0.0.1:48921/` | Page to open. Use `?seed=project` for the fake open project |
+| `colorScheme` | `"light"` \| `"dark"` | `"light"` | Emulated `prefers-color-scheme`. The app follows it, so a dark clip is a setting rather than a second storyboard (`--dark` does the same from the CLI) |
+| `reducedMotion` | `"no-preference"` \| `"reduce"` | `"no-preference"` | Emulated `prefers-reduced-motion`. Record the reduced path as its own clip when the change touches it (`--reduced-motion`) |
+| `url` | string | `http://127.0.0.1:1420/` | Page to open. Use `?seed=project` for the fake open project. It has to be on the app's origin, and that is the only origin allowed: the capture browser is local and unsandboxed, so another host, or another local port, is another service this storyboard has no business reaching. `--allow-external-origin` is the explicit exception |
 | `viewport` | object | `{width:1280,height:800}` | Browser viewport. Match the size you want in the GIF |
 | `deviceScaleFactor` | number | `1` | Capture scale. Keep 1 for a GIF; 2 doubles the bytes for no gain on screen |
 | `fps` | number | `30` | Target GIF frame rate |
@@ -116,6 +118,27 @@ Clicks a field, if given, then types text.
 | `dx` | number | `0` | Horizontal wheel delta |
 | `dy` | number | `400` | Vertical wheel delta. Positive scrolls down |
 
+### `dismiss`
+
+Closes an overlapping announcement before the next frame: a tip card, a one-time
+notice, a banner that mounts after the route settles. It never fails when there is
+nothing to close, so it is safe in a storyboard that runs on a route which may or
+may not carry one.
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `selector` | string | `[data-tip-card="true"]` | Container to look for. The close button inside it is found by `button[aria-label]`, not by its label, because the label is translated |
+| `attempts` | number | `4` | Look-and-close rounds. The budget is always spent, so a card that mounts late is still caught |
+| `ms` | number | `300` | Wait between attempts |
+| `strict` | boolean | `false` | Fail the capture when anything still matches after the attempts |
+
+Place it after every navigation and again after a scroll that reveals new rows: the
+announcements render per route and can mount a beat after the page settles. An
+empty look does not end the step, because the card it is looking for is often not
+mounted yet; the whole budget of `attempts` x `ms` is spent either way, which is
+about a second at the defaults. The number left open is written to `timeline.json`
+and printed, so the report can say the surface was clear.
+
 ### `screenshot`
 
 Saves a still to `screenshots/<label>.png`. Use it for the named states a
@@ -148,7 +171,7 @@ split into clips later. It performs no page action.
 
 ## Selectors
 
-Use the repo's conventions: roles and visible text, as `e2e/*.spec.ts` does.
+Use the repo's conventions: roles and visible text, as `scripts/verify/` does.
 Examples:
 
 - `[aria-label="Settings"]`

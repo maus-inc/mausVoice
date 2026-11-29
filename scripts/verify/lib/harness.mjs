@@ -1,0 +1,282 @@
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  realpathSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
+
+/**
+ * The parts every recording harness needs.
+ *
+ * Two harnesses live in `scripts/verify`: one drives the browser-rendered app,
+ * one drives the native pill on an X display. They share the vocabulary of an
+ * operator tool (a tag, a doctor table, a way to read a flag) and nothing else,
+ * so that vocabulary is here rather than copied into both.
+ */
+
+/** A logger that prefixes every line with the harness's tag. */
+export const createLogger = (tag) => ({
+  log: (line = "") => process.stdout.write(`${line}\n`),
+  say: (line = "") => process.stdout.write(`${tag} ${line}\n`),
+  fail: (message, code = 2) => {
+    process.stdout.write(`${tag} ${message}\n`);
+    process.exit(code);
+  },
+});
+
+/** Read `--name value` out of argv, with a fallback. */
+export const readOption = (argv) => (name, fallback) => {
+  const index = argv.indexOf(name);
+  const value = index >= 0 ? argv[index + 1] : null;
+  return value ? value : fallback;
+};
+
+/**
+ * Whether a command answers with a version.
+ *
+ * The spelling is not shared: `ffmpeg` and `ffprobe` exit 8 on `--version` and 0
+ * on `-version`, `gifsicle` is the reverse. Checking one spelling reports a
+ * working tool as missing, which sends an agent to fix something that was never
+ * broken, so both spellings are tried.
+ */
+export const probeTool = (binary) =>
+  ["-version", "--version"].some(
+    (spelling) =>
+      spawnSync(binary, [spelling], { stdio: "ignore" }).status === 0,
+  );
+
+/**
+ * Print a doctor table and report how many prerequisites are missing.
+ *
+ * The checks are data, so each harness declares what it needs without also
+ * carrying the formatting and the exit rule.
+ */
+export const printDoctor = ({ log, say, checks }) => {
+  say("doctor");
+  for (const { name, ok, fix } of checks) {
+    log(`  ${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : `\n       fix: ${fix}`}`);
+  }
+  const failed = checks.filter((check) => !check.ok);
+  log("");
+  if (failed.length === 0) {
+    say("every prerequisite is in place.");
+    return 0;
+  }
+  say(
+    `${failed.length} prerequisite(s) missing. A recording cannot run until they are fixed.`,
+  );
+  return failed.length;
+};
+
+/**
+ * A scenario or storyboard name, made safe to use as a directory.
+ *
+ * Stripping `..` is the point: `..` survives a `[^\w.-]+` filter, and a flow
+ * named `..` would resolve its output to the repository root, which the
+ * recording then clears before it writes.
+ */
+export const safeName = (raw, fallback = "capture") => {
+  const cleaned = String(raw)
+    .replace(/[^\w.-]+/g, "-")
+    .replace(/^[.-]+/, "")
+    .replace(/[.-]+$/, "");
+  return cleaned || fallback;
+};
+
+/**
+ * Resolve an output directory and refuse anything outside the artifact roots.
+ *
+ * A recording deletes its output directory before writing, so the path is not a
+ * preference: it is a delete target reachable from a flag or a flow name.
+ */
+/**
+ * The path a directory really has, resolving the parts that already exist.
+ *
+ * A path can sit under an allowed root and still be a symlink pointing out of
+ * it, and a recording deletes the directory it resolves to. Comparing real paths
+ * is what closes that, so the check is made on the destination as the filesystem
+ * resolves it, not on the text of the flag.
+ */
+const realish = (target) => {
+  const missing = [];
+  let current = resolve(target);
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) return resolve(target);
+    missing.unshift(basename(current));
+    current = parent;
+  }
+  try {
+    return join(realpathSync(current), ...missing);
+  } catch {
+    return resolve(target);
+  }
+};
+
+export const resolveArtifactDir = ({
+  repoRoot,
+  value,
+  name,
+  allowedRoots,
+  fail,
+}) => {
+  const dir = resolve(repoRoot, value ?? join(".qa-artifacts", safeName(name)));
+  const real = realish(dir);
+  // A strict child, never the root itself: a recording clears the directory it
+  // resolves to, so `--out /tmp` would empty /tmp instead of one artefact folder.
+  const inside = allowedRoots.some((root) => {
+    const realRoot = realish(root);
+    return real !== realRoot && real.startsWith(`${realRoot}${sep}`);
+  });
+  if (!inside) {
+    fail(
+      `refusing to write into ${dir}: artifacts stay in a directory under ${allowedRoots.join(" or ")}, never the root itself`,
+    );
+  }
+  return dir;
+};
+
+/**
+ * Claim a lock file for this process.
+ *
+ * A recording clears its output directory before it writes, so two recordings of
+ * one flow would delete each other's frames half way through and both would fail
+ * with an error that blames the encoder. The lock names the run that owns the
+ * directory; a lock left by a process that is gone is taken over.
+ *
+ * `open(…, "wx")` is the claim: it creates the file only if it does not exist, so
+ * two runs cannot both win between a check and a write.
+ */
+export const claimLock = ({ lock, describe, fail }) => {
+  mkdirSync(dirname(lock), { recursive: true });
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const fd = openSync(lock, "wx");
+      writeFileSync(fd, String(process.pid));
+      closeSync(fd);
+      return lock;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+    const holder = Number(readFileSync(lock, "utf8").trim() || "0");
+    if (holder && holder !== process.pid && alive(holder)) {
+      fail(
+        `${describe} is held by pid ${holder}. Wait for it, or pass --out / PILL_DISPLAY to record elsewhere.`,
+      );
+    }
+    rmSync(lock, { force: true });
+  }
+  fail(`could not claim ${describe}: another run keeps taking the lock`);
+  return lock;
+};
+
+/**
+ * Where the lock files for a destination live.
+ *
+ * Inside the repository when the destination is, so the locks are visible with the
+ * artefacts they guard. A destination under `/tmp` is shared with every other
+ * checkout on this machine, and a lock in *this* checkout would not stop a second
+ * one from writing the same files, so the lock goes beside the destination.
+ */
+export const lockRootFor = (dir, repoRoot) =>
+  dir.startsWith(resolve(repoRoot, ".qa-artifacts"))
+    ? resolve(repoRoot, ".qa-artifacts", ".locks")
+    : resolve(dirname(dir), ".qa-locks");
+
+export const claimArtifactDir = ({ dir, lockRoot, fail }) => {
+  // A destination that contains the lock directory would be cleared by the same
+  // run that holds a lock in it, and every concurrent recording would lose its
+  // guard. `.qa-artifacts/.locks` is a name someone can type.
+  const target = resolve(dir);
+  const locks = resolve(lockRoot);
+  if (
+    target === locks ||
+    locks.startsWith(`${target}${sep}`) ||
+    basename(target) === ".locks"
+  )
+    fail(
+      `${target} is the lock directory, or contains it; choose a directory of its own`,
+    );
+  return claimLock({
+    // Keyed by the whole path: two recordings into different directories that
+    // share a basename are different recordings and must not block each other.
+    lock: resolve(
+      lockRoot,
+      `${createHash("sha256").update(target).digest("hex").slice(0, 12)}.pid`,
+    ),
+    describe: dir,
+    fail,
+  });
+};
+
+export const releaseArtifactDir = (lock, { log = () => {} } = {}) => {
+  if (!lock) return;
+  try {
+    if (
+      existsSync(lock) &&
+      Number(readFileSync(lock, "utf8").trim()) === process.pid
+    ) {
+      rmSync(lock, { force: true });
+    }
+  } catch (error) {
+    log(`could not release ${lock}: ${error.message}`);
+  }
+};
+
+/**
+ * The first positional argument after a command.
+ *
+ * A flag's value is not a positional: `--out /tmp/x.json` is a directory that
+ * happens to end in `.json`, and reading it as the storyboard fails a valid
+ * command. Options that take a value are listed by name, so one with no value
+ * cannot swallow the argument that follows it.
+ */
+export const positional = (argv, from, { options = [] } = {}) => {
+  for (let i = from; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (options.includes(arg)) {
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("--")) continue;
+    return arg;
+  }
+  return null;
+};
+
+/**
+ * List the flow files a harness ships, one line each.
+ *
+ * Both harnesses answer "what can I record?" from a directory of JSON, and the
+ * answer should not drift between them.
+ */
+export const listBundled = ({ dir, noun, say, log, fail }) => {
+  if (!existsSync(dir)) fail(`no ${noun}s at ${dir}`);
+  const files = readdirSync(dir)
+    .filter((file) => file.endsWith(".json"))
+    .sort();
+  if (files.length === 0) fail(`no ${noun}s at ${dir}`);
+  say(`bundled ${noun}s`);
+  for (const file of files) {
+    const flow = JSON.parse(readFileSync(join(dir, file), "utf8"));
+    log(`  ${file}`);
+    log(`    ${flow.description ?? flow.name}`);
+  }
+  log("");
+};

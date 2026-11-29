@@ -87,3 +87,25 @@ What replaced it:
 - The guides annotate only what the captured surface can point at. Where the app has no stable hook for a badge, the figure carries a caption and the copy moves into the page.
 
 Surfaces the app never paints in its webview, which is the pill and its review panel, no longer appear as figures at all. The guides describe them in prose and show the settings that control them, which is what a reader can open and check.
+
+## Correction, 2026-11-29: the sandbox can run the pill, just not publish it
+
+The rejection above rests on a premise that has since expired: "it needs the app
+running under Xvfb with the vendored Rust toolchain and a GTK session, which the
+agent sandbox does not have." The vendored sysroot carries Xvfb, GTK 3, GTK
+layer-shell and the X libraries, and the vendored Rust toolchain builds the pill
+against it in about ninety seconds. What the sandbox lacks is a compositor, which
+is a fidelity limit on the recording, not a reason it cannot be made.
+
+That changes how a pill change is evidenced, and not how a guide figure is made:
+
+- A pill change is recorded with `scripts/verify/pill-harness.mjs`, which runs the
+  compiled binary on an Xvfb display and captures the server's pixels. The
+  procedure is `docs/visual-verification/pill-harness.md`. A recording is evidence
+  and it never ships; it is pinned into a pull request and deleted.
+- Guide figures stay captured from the running app. A pill figure would be a
+  committed asset of a surface the guides describe in prose, and the recording
+  path is the wrong tool for a static illustration.
+- The rejection of a redrawn pill stands. The reason never was "the sandbox cannot
+  run it"; it was that a recreation drifts from the pixels the Rust layer paints
+  and nothing notices. The harness closes that gap by recording the real binary.
