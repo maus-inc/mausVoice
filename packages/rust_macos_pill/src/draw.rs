@@ -379,16 +379,8 @@ fn draw_loading(
         let tx = rx + (pill_w - ext.width) / 2.0 - ext.x_bearing;
         let ty = ry + (pill_h - ext.height) / 2.0 - ext.y_bearing;
         // Feathered scrim behind the rendered bounds, below the text.
-        if let Some(scrim) = rust_pill_shared::loading_stage_scrim(
-            rx,
-            ry,
-            pill_w,
-            pill_h,
-            rx + (pill_w - ext.width) / 2.0,
-            ry + (pill_h - ext.height) / 2.0,
-            ext.width,
-            ext.height,
-            expand_t,
+        if let Some(scrim) = rust_pill_shared::loading_scrim_for_centered_text!(
+            rx, ry, pill_w, pill_h, ext.width, ext.height, expand_t
         ) {
             ctx.draw_loading_scrim(&scrim);
         }

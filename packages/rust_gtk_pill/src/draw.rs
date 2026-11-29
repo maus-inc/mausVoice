@@ -478,16 +478,14 @@ fn draw_loading(
         // just skipping the frame.
         if let Ok(ext) = cr.text_extents(&stage) {
             // Feathered scrim behind the rendered bounds, below the text.
-            if let Some(scrim) = rust_pill_shared::loading_stage_scrim(
+            if let Some(scrim) = rust_pill_shared::loading_scrim_for_centered_text!(
                 rx,
                 ry,
                 pill_w,
                 pill_h,
-                rx + (pill_w - ext.width()) / 2.0,
-                ry + (pill_h - ext.height()) / 2.0,
                 ext.width(),
                 ext.height(),
-                expand_t,
+                expand_t
             ) {
                 draw_stage_scrim(cr, &scrim);
             }

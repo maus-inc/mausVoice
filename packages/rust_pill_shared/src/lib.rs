@@ -630,6 +630,26 @@ pub fn loading_stage_scrim(
     })
 }
 
+/// Scrim for stage text centred in the pill: derives the text's top-left
+/// from its measured size, then defers to [`loading_stage_scrim`]. A macro
+/// so each renderer passes its own native measurement expression.
+#[macro_export]
+macro_rules! loading_scrim_for_centered_text {
+    ($rx:expr, $ry:expr, $w:expr, $h:expr, $tw:expr, $th:expr, $expand:expr) => {
+        $crate::loading_stage_scrim(
+            $rx,
+            $ry,
+            $w,
+            $h,
+            $rx + ($w - $tw) / 2.0,
+            $ry + ($h - $th) / 2.0,
+            $tw,
+            $th,
+            $expand,
+        )
+    };
+}
+
 /// Geometry and opacities for one frame of the pill loading bar.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LoadingBarLayout {
@@ -4853,11 +4873,13 @@ mod tests {
             assert!(body.contains("bar.track_alpha") && body.contains("bar.indicator_alpha"));
             assert!(body.contains("rust_pill_shared::loading_stage_text_alpha("));
             assert!(body.contains("rust_pill_shared::loading_stage_text_budget("));
-            assert!(body.contains("rust_pill_shared::loading_stage_scrim("));
+            assert!(body.contains("rust_pill_shared::loading_scrim_for_centered_text!("));
             assert!(body.contains("rust_pill_shared::text_fit::elide_to_width("));
             let bar_pos = body.find("rust_pill_shared::loading_bar_layout(").unwrap();
             let stage_pos = body.find("if let Some(stage) = stage").unwrap();
-            let scrim_pos = body.find("rust_pill_shared::loading_stage_scrim(").unwrap();
+            let scrim_pos = body
+                .find("rust_pill_shared::loading_scrim_for_centered_text!(")
+                .unwrap();
             assert!(
                 bar_pos < scrim_pos && stage_pos < scrim_pos,
                 "{crate_dir}: scrim must follow the bar and the rendered stage bounds"

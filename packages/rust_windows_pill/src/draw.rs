@@ -374,16 +374,8 @@ fn draw_loading(
         });
         // Feathered scrim behind the rendered bounds, below the text.
         let (text_w, text_h) = gfx.measure_text(&stage, 12.0, false);
-        if let Some(scrim) = rust_pill_shared::loading_stage_scrim(
-            rx,
-            ry,
-            pill_w,
-            pill_h,
-            rx + (pill_w - text_w) / 2.0,
-            ry + (pill_h - text_h) / 2.0,
-            text_w,
-            text_h,
-            expand_t,
+        if let Some(scrim) = rust_pill_shared::loading_scrim_for_centered_text!(
+            rx, ry, pill_w, pill_h, text_w, text_h, expand_t
         ) {
             gfx.fill_loading_scrim(&scrim);
         }
