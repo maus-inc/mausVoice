@@ -106,7 +106,15 @@ that decide whether a clip reads:
   region you want scrolled first. The app's shell scrolls `main`, not the window.
 - `dismiss` closes overlapping announcements. It targets
   `[data-tip-card="true"]` by default and never fails when there is nothing to
-  close.
+  close; it spends its whole attempt budget, so a card that mounts a beat after
+  the route settles is still caught.
+- A storyboard's `url` must be on the app's origin, `http://127.0.0.1:1420`. The
+  capture browser runs without a sandbox, and a storyboard is a file in the tree,
+  so an arbitrary `url` would make a recording a way to reach anything the sandbox
+  can reach. `record` refuses any other origin.
+- `--out` must name a directory inside `.qa-artifacts` or `/tmp`, not one of those
+  roots itself: the recording clears the directory it resolves to, and a symlink
+  that points outside is refused too.
 
 Selectors that survive a copy change, in the order to prefer them:
 

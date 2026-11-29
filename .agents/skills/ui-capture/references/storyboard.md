@@ -9,7 +9,7 @@ underneath the whole run.
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | string | `capture` | Label used in the timeline and the badge |
-| `url` | string | `http://127.0.0.1:48921/` | Page to open. Use `?seed=project` for the fake open project |
+| `url` | string | `http://127.0.0.1:48921/` | Page to open. Use `?seed=project` for the fake open project. It has to be on the app's own origin (`http://127.0.0.1:1420`); the capture browser is a local tool, and a storyboard that pointed it elsewhere would be a way to reach whatever this machine can reach |
 | `viewport` | object | `{width:1280,height:800}` | Browser viewport. Match the size you want in the GIF |
 | `deviceScaleFactor` | number | `1` | Capture scale. Keep 1 for a GIF; 2 doubles the bytes for no gain on screen |
 | `fps` | number | `30` | Target GIF frame rate |

@@ -283,6 +283,22 @@ const requireRecordInputs = () => {
 /** Fail on the field that is wrong, rather than inside capture.mjs. */
 const requireBoardShape = (board, label) => {
   if (typeof board.url !== "string" || !board.url) fail(`${label} has no url`);
+  // The capture browser runs without a sandbox, and a storyboard is a file in the
+  // repository: letting its `url` point anywhere turns a recording into a way to
+  // reach whatever the sandbox can reach. The flow records this app, so the
+  // origin is the app's.
+  const app = new URL(APP_URL);
+  let target;
+  try {
+    target = new URL(board.url);
+  } catch {
+    fail(`${label} url is not a URL: ${board.url}`);
+  }
+  if (target.origin !== app.origin) {
+    fail(
+      `${label} points at ${target.origin}; a storyboard records this app, so its url must be on ${app.origin}`,
+    );
+  }
   if (!Array.isArray(board.steps) || board.steps.length === 0) {
     fail(`${label} has no steps; a storyboard needs at least one`);
   }

@@ -128,13 +128,15 @@ export const resolveArtifactDir = ({
 }) => {
   const dir = resolve(repoRoot, value ?? join(".qa-artifacts", safeName(name)));
   const real = realish(dir);
+  // A strict child, never the root itself: a recording clears the directory it
+  // resolves to, so `--out /tmp` would empty /tmp instead of one artefact folder.
   const inside = allowedRoots.some((root) => {
     const realRoot = realish(root);
-    return real === realRoot || real.startsWith(`${realRoot}${sep}`);
+    return real !== realRoot && real.startsWith(`${realRoot}${sep}`);
   });
   if (!inside) {
     fail(
-      `refusing to write into ${dir}: artifacts stay under ${allowedRoots.join(" or ")}`,
+      `refusing to write into ${dir}: artifacts stay in a directory under ${allowedRoots.join(" or ")}, never the root itself`,
     );
   }
   return dir;
