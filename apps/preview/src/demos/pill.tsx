@@ -44,7 +44,7 @@ export const NativePillDemo = () => {
       </DemoSection>
       <DemoSection
         title="Interactive"
-        hint="Phase + hover drive the expand spring (stiffness 200). Reduced motion renders the rest frame statically."
+        hint="Phase + hover drive the expand spring (stiffness 320, critically damped). Reduced motion renders the rest frame statically."
       >
         <TryIt>
           switch phases — the pill breathes between collapsed and expanded.

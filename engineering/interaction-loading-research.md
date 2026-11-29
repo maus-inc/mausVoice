@@ -145,6 +145,43 @@ transcriptions yet."` whenever `items.length === 0`, and `refreshVisibleTranscri
   `StylingDialog.tsx`, and `ToneSelect.tsx`. Fix: convert `"Skip"` to `component="button"`
   with `:focus-visible`, add `tabular-nums`, expose the favorite star on
   `useNoHoverPointer()`, and supply localized `aria-label`s across all 10 locales.
+- **F23/F24 — Writing Styles (`ManualStylingLayout` & `AppStylingLayout`) loading, error, and ghost-row states.**
+  `tones.state.ts` lacked `status` and `appTargetsStatus` fields; before `loadTones()`
+  settled, `ManualStylingLayout` rendered a nameless ghost `<ManualStylingRow id="default" />`
+  with empty title/subtitle and Edit/Delete actions (or `"No styles yet"` on failure),
+  while `AppStylingLayout` only called `loadTones()` on mount and flashed the `"How it
+works"` empty state before `loadAppTargets()` settled. Fix: track `tones.status` and
+  `tones.appTargetsStatus` in `loadTones()` and `loadAppTargets()`, filter unresolved
+  ghost IDs in `ManualStylingLayout`, wire `ManualStylingListSkeleton` /
+  `AppStylingListSkeleton` and `ListLoadErrorState` into `ScrollListPage`, and add
+  stable `key`s to `StylingSubtitle` interpolated elements.
+- **F25/F26 — Keyboard Shortcuts dialog & API key list initial loading vs error.**
+  `ShortcutsDialog.tsx` rendered platform default bindings when `hotkeysStatus === "idle"`
+  or `"error"` (unlike `QuickShortcutsCard.tsx`) and collapsed to a centered 24px
+  `CircularProgress` when `hotkeysStatus === "loading"`; `ApiKeyList.tsx` flashed `"No
+API keys yet"` while `apiKeysStatus === "idle"`. Fix: render a 5-row
+  `ShortcutsDialogSkeleton` for `"idle" | "loading"` and a retryable error state for
+  `"error"` in `ShortcutsDialog.tsx`, and include `status === "idle"` in
+  `ApiKeyList.tsx`'s `shouldShowLoading` (`role="status"`, `aria-busy="true"`).
+- **F27/F28 — OpenRouter provider routing, local model probes, and style preview status.**
+  `OpenRouterProviderRouting.tsx` rendered its `"Advanced Routing"` header as a
+  non-button `<Box>` without `aria-expanded` and rendered nothing when
+  `openRouterProvidersStatus` was `"loading"` or `"error"`; `OllamaModelPicker.tsx`,
+  `OpenAICompatibleModelPicker.tsx`, `TonePreviewPanel.tsx`, and `ToneCreateReview.tsx`
+  lacked `role="status"` / `role="alert"` / `aria-busy` on their async probe and preview
+  indicators. Fix: convert the routing header to `component="button"` with
+  `aria-expanded` and `:focus-visible`, add a skeleton and retryable error row for
+  OpenRouter providers, and add `role="status"`, `role="alert"`, and `aria-busy` to
+  model probes and style previews.
+- **F29/F30 — Onboarding `BouncyTooltip` reduced-motion guard and Preview native pill parity.**
+  `onboarding/BouncyTooltip.tsx` hardcoded `0.25s ease-out` / `0.2s ease-in` and still
+  ran vertical `translateY` animations under `prefers-reduced-motion: reduce`;
+  `apps/preview/src/recreated/native-pill.tsx` lagged `packages/rust_pill_shared` on
+  expand stiffness (`200` vs `320`), idle hover label alpha (`1.0` vs `0.55`), and the
+  feathered contrast scrim behind loading `stage_text`. Fix: route `BouncyTooltip`
+  through `duration.enter` / `duration.exit` / `cssEase` and suppress keyframe motion
+  under `prefersReducedMotion`, and sync `native-pill.tsx` + `specs/native-pill.md`
+  with `rust_pill_shared`.
 
 ## Verification approach
 

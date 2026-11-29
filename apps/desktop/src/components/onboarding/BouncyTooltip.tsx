@@ -1,5 +1,11 @@
 import { Box, keyframes, useMediaQuery } from "@mui/material";
 import { ReactNode, useEffect, useRef } from "react";
+import {
+  cssEase,
+  duration,
+  easeInOutCubic,
+  easeOutCubic,
+} from "../../styles/motion";
 import { darkInk, ink } from "../../styles/palette";
 
 const fadeInUp = keyframes`
@@ -71,17 +77,17 @@ export const BouncyTooltip = ({
   }, [visible]);
 
   const getAnimation = () => {
+    if (prefersReducedMotion) {
+      return "none";
+    }
     if (visible) {
-      const entrance = `${fadeInUp} 0.25s ease-out ${delay}s both`;
-      if (prefersReducedMotion) {
-        return entrance;
-      }
+      const entrance = `${fadeInUp} ${duration.enter}s ${cssEase(easeOutCubic)} ${delay}s both`;
       return `${entrance}, ${nudge} 1.6s cubic-bezier(0.34, 1.4, 0.64, 1) ${
         delay + 0.4
       }s ${NUDGE_ITERATIONS}`;
     }
     if (hasBeenVisible.current) {
-      return `${fadeOutDown} 0.2s ease-in forwards`;
+      return `${fadeOutDown} ${duration.exit}s ${cssEase(easeInOutCubic)} forwards`;
     }
     return "none";
   };
@@ -105,7 +111,13 @@ export const BouncyTooltip = ({
             : align === "right"
               ? "flex-end"
               : "center",
-        opacity: !visible && !hasBeenVisible.current ? 0 : undefined,
+        opacity: prefersReducedMotion
+          ? visible
+            ? 1
+            : 0
+          : !visible && !hasBeenVisible.current
+            ? 0
+            : undefined,
         animation: getAnimation(),
         pointerEvents: visible ? "auto" : "none",
       }}
