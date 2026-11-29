@@ -310,6 +310,24 @@ describe("storeTranscription audio retention", () => {
     },
   );
 
+  it.each([0.5, 16000.5, 0x80000000, 0x100000001])(
+    "does not manufacture legacy fallback audio for invalid rate %s",
+    async (sampleRate) => {
+      setPrefs({});
+      invokeMock.mockResolvedValue({
+        filePath: "invalid.wav",
+        durationMs: 1000,
+      });
+      const result = await storeTranscription(
+        buildInput({ audio: { samples: new Float32Array(1), sampleRate } }),
+      );
+      expect(result.transcription?.recordingDurationMs).toBeNull();
+      expect(result.transcription?.audio).toBeUndefined();
+      expect(invokeMock).not.toHaveBeenCalled();
+      expect(result.wordCount).toBe(2);
+    },
+  );
+
   it("captures duration before awaiting the snapshot write", async () => {
     setPrefs({});
     invokeMock.mockResolvedValue({ filePath: "saved.wav", durationMs: 99 });

@@ -40,6 +40,10 @@ export const shouldRecordSuppressedUsage = (input: {
   input.incognitoEnabled &&
   !input.ephemeralSessionActive;
 
+// The recording header reserves the high u32 bit for capture failure.
+const isValidRecordingRate = (rate: number): boolean =>
+  Number.isInteger(rate) && rate > 0 && rate <= 0x7fffffff;
+
 /** Captured PCM timing is independent of snapshot persistence and inference time. */
 export const getRecordingDurationMs = (
   sampleCount: number,
@@ -48,10 +52,7 @@ export const getRecordingDurationMs = (
   if (
     !Number.isSafeInteger(sampleCount) ||
     sampleCount <= 0 ||
-    !Number.isInteger(rate) ||
-    rate <= 0 ||
-    // The recording header reserves the high u32 bit for capture failure.
-    rate > 0x7fffffff
+    !isValidRecordingRate(rate)
   )
     return null;
   const durationMs = Math.round((sampleCount / rate) * 1000);
@@ -68,7 +69,7 @@ export const shouldPersistAudioSnapshot = (input: {
   transcriptionFailed: boolean;
   preserveAudioOnFailure: boolean;
 }): boolean =>
-  input.rate > 0 &&
+  isValidRecordingRate(input.rate) &&
   input.sampleCount > 0 &&
   !(input.transcriptionFailed && !input.preserveAudioOnFailure);
 
