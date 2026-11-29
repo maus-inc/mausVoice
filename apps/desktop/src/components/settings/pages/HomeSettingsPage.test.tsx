@@ -253,10 +253,33 @@ describe("HomeSettingsPage", () => {
   it("names the local model and where it runs", () => {
     render();
 
-    expect(row("AI transcription")?.textContent).toContain(
-      "Whisper Tiny (77 MB)",
-    );
+    // The size belongs to the picker, where choosing a model is choosing a
+    // download. This row reports the model already in use, and the parenthetical
+    // is what pushed its name onto a second line at every window width.
+    expect(row("AI transcription")?.textContent).toContain("Whisper Tiny");
+    expect(row("AI transcription")?.textContent).not.toContain("77 MB");
     expect(row("AI transcription")?.textContent).toContain("On this computer");
+  });
+
+  it("names a long local model without its size either", () => {
+    render();
+    act(() => {
+      setAppState((state) => ({
+        ...state,
+        settings: {
+          ...state.settings,
+          aiTranscription: {
+            ...state.settings.aiTranscription,
+            modelSize: "parakeet-ctc-0.6b",
+          },
+        },
+      }));
+    });
+
+    expect(row("AI transcription")?.textContent).toContain(
+      "NVIDIA Parakeet CTC 0.6B",
+    );
+    expect(row("AI transcription")?.textContent).not.toContain("613 MB");
   });
 
   it("calls a local model missing only once its statuses have loaded", () => {

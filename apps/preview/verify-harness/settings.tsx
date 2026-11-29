@@ -22,10 +22,18 @@
  * plugin's internals are part of that seam: the app asks the platform for its
  * name while rendering and never resolves until it gets one.
  *
- * The app state is seeded and empty of user data, which the settings pages do
- * not read. The overview is the exception: its "shortcuts you use most" card
- * shows that it is loading, because nothing has recorded a shortcut in a
- * harness that has never dictated anything.
+ * The app state is seeded, and empty of user data, with two exceptions the
+ * overview reads: a healthy keyboard listener with a bound set of shortcuts, so
+ * its Shortcuts card shows rows instead of the loading state it would show in
+ * an app that has never dictated, and a successful API-key status, so the
+ * provider rows describe a configured machine rather than an unconfigured one.
+ *
+ * The models card leads each row either with a provider's own mark or, when
+ * nothing is configured, with the generic glyph for the job. Which of the two a
+ * capture shows is the whole difference `?models=glyphs|providers` exists for,
+ * and it defaults to `glyphs`, the state an unconfigured machine is in and the
+ * one issue #370 changed: three job glyphs, one vocabulary. `providers` seeds a
+ * usable key for each row so the marks can be checked against the artwork.
  */
 import "@desktop/styles/fonts.css";
 import "@desktop/styles/tokens.css";
@@ -37,6 +45,15 @@ import { MemoryRouter, Navigate, Route, Routes } from "react-router-dom";
 import { THEME_PROVIDER_CONFIG, theme } from "@desktop/theme";
 import { SettingsLayout } from "@desktop/components/settings/SettingsLayout";
 import en from "@desktop/i18n/locales/en.json";
+import {
+  ADD_TO_DICTIONARY_HOTKEY,
+  CANCEL_TRANSCRIPTION_HOTKEY,
+  DICTATE_HOTKEY,
+  OPEN_CHAT_HOTKEY,
+} from "@desktop/utils/keyboard.utils";
+import type { Hotkey } from "@maus-inc/types";
+import type { AppState } from "@desktop/state/app.state";
+import type { SettingsApiKey } from "@desktop/state/settings.state";
 import { installFakeTauri } from "./fake-tauri";
 
 /**
@@ -97,6 +114,84 @@ const LazyPage = ({ id }: { id: string }) => {
   return Page ? <Page /> : null;
 };
 
+/**
+ * The shortcuts the harness binds, in the shape the hotkey store uses.
+ *
+ * `actionName` carries the app's action ids rather than display names: the card
+ * matches a record to a row by that field, which is why a seed that looked
+ * plausible still rendered an empty list.
+ */
+const HARNESS_HOTKEYS: Hotkey[] = [
+  {
+    id: "harness-dictate",
+    actionName: DICTATE_HOTKEY,
+    // Keyboard event codes, which is what the listener stores: a modifier
+    // carries its side and a letter is `Key` plus the letter. A display word
+    // such as "Ctrl" is not a code, and the badge would draw it as a keycap
+    // named Ctrl instead of the platform's own modifier glyph.
+    keys: ["ControlLeft", "ShiftLeft", "KeyD"],
+  },
+  {
+    id: "harness-cancel",
+    actionName: CANCEL_TRANSCRIPTION_HOTKEY,
+    keys: ["ControlLeft", "Escape"],
+  },
+  { id: "harness-dictionary", actionName: ADD_TO_DICTIONARY_HOTKEY, keys: [] },
+  {
+    id: "harness-chat",
+    actionName: OPEN_CHAT_HOTKEY,
+    keys: ["ControlLeft", "ShiftLeft", "KeyC"],
+  },
+];
+
+/**
+ * The API-key records the models card resolves a provider from.
+ *
+ * `keyFull` stands in for a credential the app could decrypt; without it a row
+ * resolves to "not configured" and draws the generic job glyph, which is the
+ * state this harness was already showing and the one the card is least often
+ * in when a person opens settings.
+ */
+const HARNESS_API_KEYS: SettingsApiKey[] = [
+  {
+    id: "harness-groq",
+    name: "Groq key",
+    provider: "groq",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    keyFull: "gsk_harness_groq",
+    keySuffix: "9f2a",
+  },
+  {
+    id: "harness-openrouter",
+    name: "OpenRouter key",
+    provider: "openrouter",
+    createdAt: "2026-01-02T00:00:00.000Z",
+    keyFull: "sk-or_harness_openrouter",
+    keySuffix: "11be",
+  },
+  {
+    id: "harness-deepgram",
+    name: "Deepgram key",
+    provider: "deepgram",
+    createdAt: "2026-01-03T00:00:00.000Z",
+    keyFull: "dg_harness_deepgram",
+    keySuffix: "4c7d",
+  },
+];
+
+/**
+ * Which leading mark the models card should draw, from `?models=`.
+ *
+ * Read once at module scope rather than through a subscription: the harness
+ * seeds the store before first paint and never changes it afterwards, so the
+ * value has one lifetime and threading a hook through the seed would suggest a
+ * reactivity the harness does not have.
+ */
+const MODELS_STATE = (() => {
+  const requested = new URLSearchParams(window.location.search).get("models");
+  return requested === "providers" ? "providers" : "glyphs";
+})();
+
 const App = () => {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -112,9 +207,46 @@ const App = () => {
         // `"healthy"` health below through, hiding rows in every capture.
         const state = structuredClone(INITIAL_APP_STATE);
         state.userPrefs = createDefaultPreferences();
-        state.settings.apiKeysStatus = "success";
+        // The Overview's models card leads each row with the provider's own
+        // mark when the row resolves to a configured provider, and falls back
+        // to the job's generic glyph otherwise. Seeded with only a status, every
+        // row resolved to "not configured" and every capture showed the
+        // fallback, so the card was verified in the one state it is least often
+        // in. These are the app's own records, not a card-specific stub: the
+        // API-key page reads the same table, and `keyFull` is what makes a row
+        // count as configured rather than as a key awaiting re-entry.
+        if (MODELS_STATE === "providers") {
+          state.settings.apiKeys = HARNESS_API_KEYS;
+          state.settings.apiKeysStatus = "success";
+          state.apiKeyById = Object.fromEntries(
+            HARNESS_API_KEYS.map((key) => [key.id, { ...key, userId: "u1" }]),
+          ) as AppState["apiKeyById"];
+          // One provider per row, so the three marks on the card are three
+          // different marks rather than the same one three times. The mode has
+          // to say "api" as well: the card reports the mode the app would
+          // actually dispatch with, so a provider selected under a local mode
+          // is not a configured provider and still draws the fallback glyph.
+          state.settings.aiTranscription.mode = "api";
+          state.settings.aiTranscription.selectedApiKeyId = "harness-groq";
+          state.settings.aiPostProcessing.mode = "api";
+          state.settings.aiPostProcessing.selectedApiKeyId =
+            "harness-openrouter";
+          state.settings.agentMode.mode = "api";
+          state.settings.agentMode.selectedApiKeyId = "harness-deepgram";
+        } else {
+          state.settings.apiKeysStatus = "success";
+        }
         state.hotkeyStrategy = "listener";
         state.keyboardListenerHealth = "healthy_grab";
+        // The Overview's Shortcuts card reports the keys that are bound, and an
+        // empty store is what it shows as "Loading" forever. The rest of the
+        // surface reads the same records when a shortcut row is opened, so the
+        // seed is the app's own shape rather than a card-specific stub.
+        state.hotkeyById = Object.fromEntries(
+          HARNESS_HOTKEYS.map((hotkey) => [hotkey.id, hotkey]),
+        );
+        state.settings.hotkeyIds = HARNESS_HOTKEYS.map((hotkey) => hotkey.id);
+        state.settings.hotkeysStatus = "success";
         setAppState(state, true);
         setReady(true);
       } catch (cause) {

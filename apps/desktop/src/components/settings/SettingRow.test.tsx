@@ -442,6 +442,45 @@ describe("SettingRow", () => {
     );
   });
 
+  it("lets a group that is one card in a row give up its spacing", () => {
+    // The Overview puts two groups side by side, and a group's own bottom
+    // margin falls outside that row and does nothing. Side by side the page's
+    // gap is what a person sees between the cards, so `flush` is how the card
+    // stops carrying space that only ever applied when it was one of a column.
+    //
+    // What this proves is the margin the two sections emit: one cleared, one
+    // kept. It cannot prove the space a person sees, because jsdom lays nothing
+    // out and there are no rectangles to subtract, so the 32px a reader sees
+    // between the two cards is measured from the rendered window by
+    // `scripts/verify/shot-settings.mjs`, which fails the gate when the gap and
+    // the row's own `gap` disagree.
+    render(
+      <ThemeProvider theme={theme}>
+        <SettingGroup title="Shortcuts" flush>
+          <SettingRow settingKey="hotkey_shortcuts" title="Hold to dictate" />
+        </SettingGroup>
+        <SettingGroup title="Your models">
+          <SettingRow settingKey="ai_transcription" title="Whisper Tiny" />
+        </SettingGroup>
+      </ThemeProvider>,
+    );
+
+    const sections = Array.from(container.querySelectorAll("section"));
+    expect(sections).toHaveLength(2);
+    expect(getComputedStyle(sections[0]).marginBottom).toBe("0px");
+    // A group in a column keeps the rhythm every other settings page has. The
+    // theme hands jsdom a `calc(4 * var(--app-spacing))` string, and
+    // `Number.parseFloat` on that is NaN for every value it could hold, so an
+    // expectation built on the parsed number would compare NaN with NaN and
+    // hold whatever the margin was. Comparing the length itself, with the
+    // variable's fallback stripped the way the action-inset case above does,
+    // is the only form here that can fail.
+    expect(getComputedStyle(sections[1]).marginBottom).toBe(
+      theme.spacing(4).replace(/var\((--app-spacing), [^)]+\)/, "var($1)"),
+    );
+    expect(getComputedStyle(sections[1]).marginBottom).not.toBe("0px");
+  });
+
   it("draws nothing for a group with no rows to show", () => {
     render(
       <ThemeProvider theme={theme}>

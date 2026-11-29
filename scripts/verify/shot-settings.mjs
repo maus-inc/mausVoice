@@ -125,8 +125,34 @@ const measure = `(() => {
         action: action ? { text: action.textContent.trim(), ...box(action) } : null,
         rowContentRight,
         card: card ? box(card) : null,
+        // The whole group, heading included, because that is the flex item the
+        // page gap actually spaces. The card's own edges are a different
+        // measurement: stacked, the next group's heading sits between them, so
+        // card to card reads wider than the gap a person asked for.
+        item: box(section),
         rows: card ? card.children.length : 0,
         columns,
+        // The row that holds these cards, so the gap between two of them can
+        // be read where it is actually drawn. A group's own margin falls
+        // outside that row and says nothing about the space a person sees. A
+        // theme gap computes to a calc expression, which no arithmetic here can
+        // read, so the row's own gap is resolved by giving a throwaway box that
+        // width and asking the layout how wide it came out.
+        rowGap: (() => {
+          const parent = section.parentElement;
+          if (!parent) return null;
+          const style = getComputedStyle(parent);
+          if (!/flex|grid/.test(style.display) || style.gap === "normal") {
+            return null;
+          }
+          const probe = document.createElement("div");
+          probe.style.position = "absolute";
+          probe.style.width = style.gap;
+          parent.appendChild(probe);
+          const resolved = probe.getBoundingClientRect().width;
+          probe.remove();
+          return Math.round(resolved * 10) / 10;
+        })(),
       };
     }),
     overflowX: document.documentElement.scrollWidth - window.innerWidth,
@@ -262,6 +288,31 @@ for (const { width, height } of SIZES) {
       (metrics.heading.y < 0 || metrics.heading.y + metrics.heading.h > height)
     ) {
       note(`${width}px ${id} clipping`, `heading at y=${metrics.heading.y}`);
+    }
+
+    // Two groups that share a row must sit exactly the row's gap apart, and two
+    // groups that wrap onto separate lines must sit that same gap apart. A
+    // group's own bottom margin does nothing beside a neighbour and adds to the
+    // row gap once the row wraps, which is how the Overview measured 32px side
+    // by side and 64px stacked from the same two cards. Measured here rather
+    // than in a unit test because jsdom emits no layout to measure.
+    // Only a page that puts its groups in a spaced row is judged: the other
+    // pages stack theirs in a plain column, where each group's own margin is the
+    // space and no row gap applies.
+    const spaced = metrics.groups.filter((group) => group.rowGap !== null);
+    for (let i = 1; i < spaced.length; i += 1) {
+      const before = spaced[i - 1].item;
+      const after = spaced[i].item;
+      const gap =
+        Math.abs(before.y - after.y) < 1
+          ? after.x - before.right
+          : after.y - (before.y + before.h);
+      if (Math.abs(gap - spaced[i].rowGap) > 0.5) {
+        note(
+          `${width}px ${id} "group gap"`,
+          `${gap.toFixed(1)}px between groups, the row states ${spaced[i].rowGap}px`,
+        );
+      }
     }
 
     // Derived columns rather than every label: the report is read as a diff,
