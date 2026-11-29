@@ -378,6 +378,12 @@ fn draw_loading(
         let ext = ctx.text_extents(&stage);
         let tx = rx + (pill_w - ext.width) / 2.0 - ext.x_bearing;
         let ty = ry + (pill_h - ext.height) / 2.0 - ext.y_bearing;
+        // Feathered scrim behind the rendered bounds, below the text.
+        if let Some(scrim) = rust_pill_shared::loading_scrim_for_centered_text!(
+            rx, ry, pill_w, pill_h, ext.width, ext.height, expand_t
+        ) {
+            ctx.draw_loading_scrim(&scrim);
+        }
         let text_alpha = rust_pill_shared::loading_stage_text_alpha(expand_t);
         ctx.set_source_rgba(1.0, 1.0, 1.0, text_alpha);
         ctx.move_to(tx, ty);
