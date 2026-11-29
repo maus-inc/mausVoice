@@ -22,13 +22,28 @@ const { platformState, windowMocks, focusHandlers, showError } = vi.hoisted(
       startDragging: vi.fn(() => Promise.resolve()),
       isMaximized: vi.fn(() => Promise.resolve(false)),
       isMinimized: vi.fn(() => Promise.resolve(false)),
-      onResized: vi.fn((): Promise<() => void> => Promise.resolve(vi.fn())),
+      onResized: vi.fn((_handler: () => void): Promise<() => void> =>
+        Promise.resolve(vi.fn()),
+      ),
       outerSize: vi.fn(() => Promise.resolve({ width: 1280, height: 800 })),
       innerSize: vi.fn((): Promise<{ width: number; height: number }> =>
         windowMocks.outerSize(),
       ),
       scaleFactor: vi.fn(() => Promise.resolve(1)),
       isFocused: vi.fn(() => Promise.resolve(true)),
+      // The drag-to-restore path measures the grab point and the placement
+      // through these four, so a fake without them fails the restore instead
+      // of exercising it.
+      innerPosition: vi.fn(() => Promise.resolve({ x: 0, y: 0 })),
+      cursorPosition: vi.fn((): Promise<{ x: number; y: number } | null> =>
+        Promise.resolve({ x: 0, y: 0 }),
+      ),
+      currentMonitor: vi.fn(() =>
+        Promise.resolve({ workArea: { position: { x: 0, y: 0 } } }),
+      ),
+      setPosition: vi.fn((_position: { x: number; y: number }) =>
+        Promise.resolve(undefined),
+      ),
       onFocusChanged: vi.fn((..._args: unknown[]): Promise<() => void> =>
         Promise.resolve(vi.fn()),
       ),
@@ -59,6 +74,10 @@ vi.mock("../../utils/env.utils", () => ({
 
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => windowMocks,
+  // The drag-to-restore placement reads the pointer and the monitor as module
+  // functions, not as window methods.
+  cursorPosition: () => windowMocks.cursorPosition(),
+  currentMonitor: () => windowMocks.currentMonitor(),
 }));
 
 vi.mock("./ThemeModeToggle", () => ({
@@ -482,6 +501,89 @@ describe("TitleBar on Windows and Linux", () => {
       document.removeEventListener("mousedown", documentMouseDown);
       document.removeEventListener("mouseup", documentMouseUp);
     }
+  });
+});
+
+describe("TitleBar drag-to-restore on a maximized window", () => {
+  beforeEach(() => {
+    platformState.value = "windows";
+    windowMocks.isMaximized.mockResolvedValue(true);
+    // The default fakes settle the restore at once; the wait for the restored
+    // size is covered on its own in `useWindowDrag.test.ts`.
+    windowMocks.onResized.mockImplementation(
+      (handler: () => void): Promise<() => void> => {
+        // Fire before, not after, the resize lands in the window metrics, so
+        // the restore's wait sees the same event the density code does. The
+        // hook only needs the event to have happened; the placement then reads
+        // the size the fake reports.
+        handler();
+        return Promise.resolve(() => undefined);
+      },
+    );
+  });
+
+  it("restores the window and keeps the drag when the bar is dragged down", async () => {
+    await renderBar();
+    const dragRegion = requireDragRegion();
+
+    await act(async () => {
+      dragRegion.dispatchEvent(
+        new MouseEvent("mousedown", {
+          bubbles: true,
+          button: 0,
+          detail: 1,
+          clientX: 640,
+          clientY: 20,
+        }),
+      );
+    });
+    windowMocks.cursorPosition.mockResolvedValue({ x: 640, y: 60 });
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent("mousemove", {
+          bubbles: true,
+          buttons: 1,
+          clientX: 640,
+          clientY: 60,
+        }),
+      );
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+    });
+
+    // One restore, one placement derived from the grab point, and the OS then
+    // carries the drag from there.
+    expect(windowMocks.unmaximize).toHaveBeenCalledTimes(1);
+    const [placed] = windowMocks.setPosition.mock.calls[0];
+    // The grab is a fraction of the bar, so the window lands with that same
+    // fraction of its width to the left of the pointer.
+    expect({ x: placed.x, y: placed.y }).toEqual({
+      x: 640 - (640 / 1280) * 1280,
+      y: 60 - 20,
+    });
+    expect(windowMocks.startDragging).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a stationary double-click toggling maximize instead of restoring", async () => {
+    await renderBar();
+    const dragRegion = requireDragRegion();
+
+    await act(async () => {
+      dragRegion.dispatchEvent(
+        new MouseEvent("mousedown", {
+          bubbles: true,
+          button: 0,
+          detail: 2,
+          clientX: 640,
+          clientY: 20,
+        }),
+      );
+      dragRegion.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    expect(windowMocks.unmaximize).toHaveBeenCalledTimes(1);
+    expect(windowMocks.startDragging).not.toHaveBeenCalled();
+    expect(buttonByLabel("Maximize")).toBeTruthy();
   });
 });
 
@@ -949,6 +1051,76 @@ it("ignores minimized resize ticks so minimizing a wide or maximized window does
 
   expect(buttonByLabel("Restore")).toBeTruthy();
   expect(pxOf(requireByLabel("Close"), "width")).toBe(captionButtonSize(false));
+});
+
+it("goes back to the maximized caption after a title-bar drag restores the window", async () => {
+  // A drag restore calls `unmaximize()` from the drag hook, outside the caption
+  // button. If it does not report the restored state, the bar keeps saying
+  // "Restore", keeps the resize handles disabled, and sends the next press down
+  // the maximized path. This is the state the person is left looking at.
+  let fireResize: (() => void) | undefined;
+  windowMocks.onResized.mockImplementation(((
+    handler: () => void,
+  ): Promise<() => void> => {
+    fireResize = handler;
+    return Promise.resolve(() => undefined);
+  }) as never);
+  windowMocks.isMaximized.mockResolvedValue(true);
+  windowMocks.innerSize.mockResolvedValue({ width: 1920, height: 1080 });
+  windowMocks.cursorPosition.mockResolvedValue({ x: 300, y: 20 });
+  await renderBar();
+  // `bindAsyncUnlisten` defers the subscription by a microtask, so the handler
+  // is only captured once the effect has settled.
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(fireResize).toBeTruthy();
+  expect(buttonByLabel("Restore")).toBeTruthy();
+
+  const region = document.querySelector(
+    "[data-tauri-drag-region]",
+  ) as HTMLElement;
+  expect(region).toBeTruthy();
+
+  await act(async () => {
+    region.dispatchEvent(
+      new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        detail: 1,
+        clientX: 300,
+        clientY: 20,
+      }),
+    );
+  });
+  await act(async () => {
+    window.dispatchEvent(
+      new MouseEvent("mousemove", {
+        bubbles: true,
+        cancelable: true,
+        buttons: 1,
+        clientX: 340,
+        clientY: 20,
+      }),
+    );
+    await Promise.resolve();
+  });
+
+  // No resize event is fired: the point is that the drag restore reports the
+  // state itself. If the caption only changed on a resize, the person would be
+  // left looking at "Restore" on a restored window until something else moved
+  // the window, which is exactly the stale state this guards.
+  windowMocks.isMaximized.mockResolvedValue(false);
+  windowMocks.innerSize.mockResolvedValue({ width: 1157, height: 727 });
+  await act(async () => {
+    fireResize?.();
+    await new Promise((resolve) => window.setTimeout(resolve, 20));
+    await Promise.resolve();
+  });
+
+  expect(buttonByLabel("Maximize")).toBeTruthy();
+  expect(buttonByLabel("Restore")).toBeNull();
 });
 
 it("discards an in-flight resize measurement that started before an optimistic maximize toggle", async () => {
