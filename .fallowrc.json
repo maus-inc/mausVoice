@@ -27,7 +27,9 @@
     "scripts/verify/click-settings.mjs",
     "scripts/verify/shot-mic-dialog.mjs",
     "scripts/verify/sweep-preview.mjs",
-    "apps/desktop/webdriver/specs/contracts.spec.ts"
+    "apps/desktop/webdriver/specs/contracts.spec.ts",
+    "scripts/verify/ui-harness.mjs",
+    "scripts/verify/pill-harness.mjs"
   ],
   "usedClassMembers": ["setExpansionFlags", "setPhase", "validateAvailability"],
   "boundaries": {

@@ -129,6 +129,13 @@ if (!have("ffmpeg")) {
   log("[encode] ffmpeg not found. Install it: sudo apt-get install -y ffmpeg (Debian) or brew install ffmpeg (macOS).");
   process.exit(3);
 }
+// ffprobe is a separate binary in the vendored payload, so a host can have ffmpeg
+// without it. Checked here rather than left to probe(), which would throw ENOENT
+// after the GIF had already been written and read like a failed encode.
+if (!have("ffprobe")) {
+  log("[encode] ffprobe not found. Install it with ffmpeg, or put the vendored system/tools/bin on PATH.");
+  process.exit(3);
+}
 const haveGifsicle = have("gifsicle");
 
 const timelinePath = join(captureDir, "timeline.json");
