@@ -45,9 +45,7 @@ export const HomeAnalyticsGrid = ({
         minWidth: 0,
         gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
         // Pair left- and right-aligned metrics in each compact row.
-        gridTemplateAreas: dictationSpeed
-          ? '"streak total" "month speed" "activity activity"'
-          : '"streak total" "month ." "activity activity"',
+        gridTemplateAreas: '"streak total" "month speed" "activity activity"',
         gap: 1.5,
         alignItems: "stretch",
         "@container home-page (min-width: 560px)": {
@@ -56,9 +54,7 @@ export const HomeAnalyticsGrid = ({
             "minmax(140px, 1fr) minmax(0, 1.82fr) minmax(140px, 1fr)",
           gridTemplateRows: "repeat(2, minmax(76px, auto))",
           rowGap: 1.375,
-          gridTemplateAreas: dictationSpeed
-            ? '"streak activity total" "month activity speed"'
-            : '"streak activity total" "month activity total"',
+          gridTemplateAreas: '"streak activity total" "month activity speed"',
         },
       }}
     >
@@ -83,7 +79,6 @@ export const HomeAnalyticsGrid = ({
         sx={{
           gridArea: "total",
           minWidth: 0,
-          alignSelf: dictationSpeed ? "stretch" : "center",
         }}
       >
         <HomeMetricCard
@@ -92,42 +87,49 @@ export const HomeAnalyticsGrid = ({
           align="right"
         />
       </Box>
-      {dictationSpeed ? (
-        <Box
-          data-home-grid-area="speed"
-          sx={{ gridArea: "speed", minWidth: 0 }}
+      <Box data-home-grid-area="speed" sx={{ gridArea: "speed", minWidth: 0 }}>
+        <Tooltip
+          title={
+            dictationSpeed
+              ? intl.formatMessage(
+                  {
+                    defaultMessage:
+                      "Average words per minute across your last {count, plural, one {# dictation} other {# dictations}}. Compared against a median typing speed of 40 WPM.",
+                  },
+                  { count: dictationSpeed.sampleCount },
+                )
+              : intl.formatMessage({
+                  defaultMessage:
+                    "Dictation speed needs text and a valid recording duration.",
+                })
+          }
+          arrow
+          describeChild
+          placement="bottom"
         >
-          <Tooltip
-            title={intl.formatMessage(
-              {
-                defaultMessage:
-                  "Average words per minute across your last {count, plural, one {# dictation} other {# dictations}}. Compared against a median typing speed of 40 WPM.",
-              },
-              { count: dictationSpeed.sampleCount },
-            )}
-            arrow
-            placement="bottom"
-          >
-            <Box>
-              <HomeMetricCard
-                value={intl.formatMessage(
-                  { defaultMessage: "{wpm} WPM" },
-                  { wpm: dictationSpeed.wpm },
-                )}
-                detail={
+          <Box tabIndex={0}>
+            <HomeMetricCard
+              value={intl.formatMessage(
+                { defaultMessage: "{wpm} WPM" },
+                { wpm: dictationSpeed?.wpm ?? "--" },
+              )}
+              detail={
+                dictationSpeed ? (
                   <FormattedMessage
                     defaultMessage="{multiplier}x faster than typing"
                     values={{
                       multiplier: (dictationSpeed.wpm / 40).toFixed(1),
                     }}
                   />
-                }
-                align="right"
-              />
-            </Box>
-          </Tooltip>
-        </Box>
-      ) : null}
+                ) : (
+                  <FormattedMessage defaultMessage="Dictation speed unavailable" />
+                )
+              }
+              align="right"
+            />
+          </Box>
+        </Tooltip>
+      </Box>
       <Box
         data-home-grid-area="activity"
         sx={{

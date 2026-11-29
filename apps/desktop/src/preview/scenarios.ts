@@ -278,6 +278,7 @@ const previewTranscriptions: Transcription[] = [
       "The new onboarding flow should make the microphone check feel optional until people are ready to try dictation. Walk them through picking a hotkey first, then show the floating pill and explain what each state means — idle, recording, thinking, and pasting. End with a short practice prompt they can repeat out loud, and only then mention the history page where every transcription lands with its audio attached.",
     isDeleted: false,
     audio: { filePath: "preview://audio/brief", durationMs: 12_500 },
+    recordingDurationMs: 12_500,
     modelSize: "small",
     inferenceDevice: "CPU",
     rawTranscript:

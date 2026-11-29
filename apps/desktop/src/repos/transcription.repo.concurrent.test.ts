@@ -45,3 +45,35 @@ it("tracks native creation until it settles, including failures", async () => {
   expect(drained).toBe(true);
   expect(transcriptionCreationRevision()).toBeGreaterThan(before + 1);
 });
+
+it("round-trips independent duration through create, update and reload without audio", async () => {
+  const rows = new Map<string, Record<string, unknown>>();
+  invoke.mockImplementation(
+    async (
+      command: string,
+      args: { transcription?: Record<string, unknown> },
+    ) => {
+      if (command === "transcription_list") return [...rows.values()];
+      const row = structuredClone(args.transcription!);
+      rows.set(String(row.id), row);
+      return row;
+    },
+  );
+  const repo = new LocalTranscriptionRepo();
+  const created = await repo.createTranscription({
+    id: "duration",
+    transcript: "hello world",
+    createdAt: "2026-11-29T00:00:00Z",
+    createdByUserId: "user",
+    isDeleted: false,
+    recordingDurationMs: 12_345,
+  });
+  expect(rows.get("duration")?.recordingDurationMs).toBe(12_345);
+  expect(created.recordingDurationMs).toBe(12_345);
+  await repo.updateTranscription({ ...created, transcript: "edited text" });
+  const [reloaded] = await repo.listTranscriptions();
+  expect(reloaded?.recordingDurationMs).toBe(12_345);
+  expect(reloaded?.transcript).toBe("edited text");
+  expect(reloaded?.audio).toBeUndefined();
+  invoke.mockReset();
+});

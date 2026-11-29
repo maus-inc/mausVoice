@@ -10,7 +10,7 @@ import Steps from "../../../components/guides/Steps.astro";
 import Step from "../../../components/guides/Step.astro";
 import Callout from "../../../components/guides/Callout.astro";
 
-Home is the default dashboard. It shows the current streak, words this month, lifetime words, recent dictations, and a daily activity heatmap for the past 53 calendar weeks. Dictation speed appears when recent saved recordings include audio-duration data.
+Home is the default dashboard. It shows the current streak, words this month, lifetime words, recent dictations, and a daily activity heatmap for the past 53 calendar weeks. Dictation speed uses captured recording duration stored with each successful dictation. It does not need a saved audio file. When no recent dictation has valid text and duration, the card shows "-- WPM" without changing the grid.
 
 The heatmap is the part people ask about, because its colour scale is compressed on purpose and its range is longer than it looks. This page reads it left to right.
 
@@ -20,7 +20,7 @@ The heatmap is the part people ask about, because its colour scale is compressed
   id="home-heatmap"
   alt="The Home analytics grid: streak, words this month, lifetime words and dictation speed around the daily-word heatmap and its legend"
   title="Anatomy of the daily-word heatmap"
-  caption="Captured from the running app in the dark theme. The grid runs 53 weeks, Monday first, and the capture opens on the latest week. The dictation-speed card is absent here because the captured history carries no audio durations."
+  caption="Captured from the running app in the dark theme. The grid runs 53 weeks, Monday first, and the capture opens on the latest week. This earlier capture predates the unavailable-speed placeholder. The current grid keeps the dictation-speed position when recording duration is unavailable."
   annotations={[
     { n: 1, title: "Weekday rail", detail: "Seven rows, Monday at the top. Only every other label is drawn, so the rail stays quiet at ten-pixel cells." },
     { n: 2, title: "One cell per local date", detail: "The colour is the word count for that date. Dates group by the device's local calendar, not UTC, so a dictation at 23:50 belongs to the day you experienced." },

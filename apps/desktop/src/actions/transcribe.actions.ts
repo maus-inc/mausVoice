@@ -87,6 +87,7 @@ import {
 } from "../utils/local-data-write-gate";
 import {
   buildProviderTimingKey,
+  getRecordingDurationMs,
   readStoragePreferences,
   shouldPersistAudioSnapshot,
   shouldRecordSuppressedUsage,
@@ -1045,6 +1046,7 @@ const buildTranscriptionRecord = ({
   input,
   transcriptionId,
   audioSnapshot,
+  recordingDurationMs,
   transcriptionFailed,
   createdAt,
   createdByUserId,
@@ -1052,6 +1054,7 @@ const buildTranscriptionRecord = ({
   input: StoreTranscriptionInput;
   transcriptionId: string;
   audioSnapshot: TranscriptionAudioSnapshot | undefined;
+  recordingDurationMs: number | null;
   transcriptionFailed: boolean;
   createdAt: string;
   createdByUserId: string;
@@ -1064,6 +1067,7 @@ const buildTranscriptionRecord = ({
   createdByUserId,
   isDeleted: false,
   audio: audioSnapshot,
+  recordingDurationMs,
   modelSize: orNull(input.transcriptionMetadata.modelSize),
   inferenceDevice: orNull(input.transcriptionMetadata.inferenceDevice),
   rawTranscript: input.rawTranscript ?? input.transcript ?? "",
@@ -1372,6 +1376,7 @@ const persistStoredRow = async (
     transcriptionFailed,
     preserveAudioOnFailure,
   });
+  const recordingDurationMs = getRecordingDurationMs(sampleCount, rate);
   const payloadSamples = Array.isArray(input.audio.samples)
     ? input.audio.samples.slice()
     : Array.from(input.audio.samples ?? []);
@@ -1388,6 +1393,7 @@ const persistStoredRow = async (
     input,
     transcriptionId: plan.transcriptionId,
     audioSnapshot,
+    recordingDurationMs,
     transcriptionFailed,
     createdAt: input.createdAt ?? dayjs().toISOString(),
     createdByUserId: getMyEffectiveUserId(plan.state),
