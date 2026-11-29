@@ -1,5 +1,5 @@
 import { getRec } from "@maus-inc/utilities";
-import { AudioLines, Bot, WandSparkles, type LucideIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useAppStore } from "../../../store";
 import type { AppState } from "../../../state/app.state";
@@ -13,6 +13,7 @@ import {
 import type { ApiKeyListContext } from "../ApiKeyList";
 import {
   LOCAL_MODEL_OPTIONS,
+  LOCAL_MODEL_SHORT_LABELS,
   normalizeLocalWhisperModel,
 } from "../../../utils/local-transcription.utils";
 import { apiKeyNeedsReentry } from "../../../utils/api-key.utils";
@@ -29,6 +30,7 @@ import {
   hasProviderLogo,
   ProviderLogo,
 } from "../../common/provider-logos/ProviderLogo";
+import { MODEL_JOB_GLYPHS } from "../model-job-glyphs";
 import { SettingSummaryRow } from "../SettingSummaryRow";
 import { settingGlyphProps } from "../setting-row-chassis";
 import { settingsPagePath } from "../settings-routes";
@@ -128,6 +130,15 @@ export const YourModelsCard = () => {
   const localModel = LOCAL_MODEL_OPTIONS.find(
     (option) => option.value === transcriptionModel,
   );
+  // The catalogue name is written with its download size, which is what the
+  // model picker needs and what a card reporting the current choice does not:
+  // the row has one line for the name, and the parenthetical is what pushed
+  // "Whisper Tiny" onto two of them at every window width the app allows.
+  const localModelShortName = localModel
+    ? intl.formatMessage(
+        LOCAL_MODEL_SHORT_LABELS[localModel.value] ?? localModel.label,
+      )
+    : transcriptionModel;
 
   const cloud = intl.formatMessage({ defaultMessage: "Cloud" });
   const onThisComputer = intl.formatMessage({
@@ -193,9 +204,7 @@ export const YourModelsCard = () => {
   const localModelMissing = transcriptionStatusesLoaded && !transcriptionReady;
   // The catalogue name when this build knows the model, and the raw id when it
   // does not, so a model added ahead of its entry still names itself.
-  const localModelName = localModel
-    ? intl.formatMessage(localModel.label)
-    : transcriptionModel;
+  const localModelName = localModelShortName;
 
   const transcriptionSummary: ModelSummary =
     transcriptionMode === "local"
@@ -246,24 +255,33 @@ export const YourModelsCard = () => {
           <FormattedMessage defaultMessage="Manage models" />
         </SettingGroupLink>
       }
+      // See `QuickShortcutsCard`: the two Overview cards space themselves, so
+      // this one does not also carry the margin that spaces groups on a page.
+      flush
     >
       <SettingSummaryRow
         linksTo="ai_transcription"
-        icon={leadingGlyph(transcriptionSummary, AudioLines)}
+        icon={leadingGlyph(
+          transcriptionSummary,
+          MODEL_JOB_GLYPHS.transcription,
+        )}
         subtitle={<FormattedMessage defaultMessage="AI transcription" />}
         title={transcriptionSummary.model}
         value={transcriptionSummary.location}
       />
       <SettingSummaryRow
         linksTo="ai_post_processing"
-        icon={leadingGlyph(postProcessingSummary, WandSparkles)}
+        icon={leadingGlyph(
+          postProcessingSummary,
+          MODEL_JOB_GLYPHS.postProcessing,
+        )}
         subtitle={<FormattedMessage defaultMessage="AI post processing" />}
         title={postProcessingSummary.model}
         value={postProcessingSummary.location}
       />
       <SettingSummaryRow
         linksTo="assistant_mode"
-        icon={leadingGlyph(agentSummary, Bot)}
+        icon={leadingGlyph(agentSummary, MODEL_JOB_GLYPHS.assistant)}
         subtitle={<FormattedMessage defaultMessage="Assistant mode" />}
         title={agentSummary.model}
         value={agentSummary.location}

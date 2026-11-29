@@ -11,6 +11,7 @@ const {
   loadDictionaryMock,
   loadTonesMock,
   loadAppTargetsMock,
+  notifyDailyActivityChangedMock,
   clearGenerationRef,
   clearRequestedRef,
 } = vi.hoisted(() => ({
@@ -23,8 +24,14 @@ const {
   loadDictionaryMock: vi.fn(),
   loadTonesMock: vi.fn(),
   loadAppTargetsMock: vi.fn(),
+  notifyDailyActivityChangedMock: vi.fn(),
   clearGenerationRef: { current: 0 },
   clearRequestedRef: { current: false },
+}));
+
+vi.mock("../utils/daily-activity.events", () => ({
+  notifyDailyActivityChanged: (...args: unknown[]) =>
+    notifyDailyActivityChangedMock(...args),
 }));
 
 vi.mock("../utils/local-data-write-gate", async (importOriginal) => {
@@ -137,6 +144,7 @@ describe("voquill-migration.actions", () => {
     loadDictionaryMock.mockReset().mockResolvedValue(undefined);
     loadTonesMock.mockReset().mockResolvedValue(undefined);
     loadAppTargetsMock.mockReset().mockResolvedValue(undefined);
+    notifyDailyActivityChangedMock.mockReset();
   });
 
   it("loads and stores the migration report", async () => {
@@ -191,6 +199,7 @@ describe("voquill-migration.actions", () => {
     expect(loadDictionaryMock).toHaveBeenCalledTimes(1);
     expect(loadTonesMock).toHaveBeenCalledTimes(1);
     expect(loadAppTargetsMock).toHaveBeenCalledTimes(1);
+    expect(notifyDailyActivityChangedMock).toHaveBeenCalledTimes(1);
   });
 
   it("does not reload profile data when retry remains failed", async () => {
@@ -205,6 +214,7 @@ describe("voquill-migration.actions", () => {
     expect(result.status).toBe("failed");
     expect(refreshCurrentUserMock).not.toHaveBeenCalled();
     expect(loadApiKeysMock).not.toHaveBeenCalled();
+    expect(notifyDailyActivityChangedMock).not.toHaveBeenCalled();
   });
 
   it("coalesces concurrent retry calls behind a single in-flight backend invocation", async () => {
@@ -381,7 +391,8 @@ describe("voquill-migration.actions", () => {
     await inFlightDismiss;
     expect(getAppState().voquillMigration.dismissing).toBe(false);
 
-    // 4. Clear occurs mid-retry -> retrying does not stay stuck true.
+    // 4. Clear occurs mid-retry -> retrying does not stay stuck true and activity is not notified.
+    notifyDailyActivityChangedMock.mockClear();
     let resolveRetry!: (report: VoquillMigrationReport) => void;
     retryMigrationMock.mockImplementationOnce(
       () =>
@@ -397,6 +408,39 @@ describe("voquill-migration.actions", () => {
     );
     await inFlightRetry;
     expect(getAppState().voquillMigration.retrying).toBe(false);
+    expect(notifyDailyActivityChangedMock).not.toHaveBeenCalled();
+
+    // 5. Clear occurs after DB promotion during follow-up profile refresh -> activity is not notified.
+    setAppState((s) => ({
+      ...s,
+      voquillMigration: {
+        ...s.voquillMigration,
+        status: "success",
+        report: makeReport({
+          status: "failed",
+          databasePhase: "failed",
+          canRetry: true,
+        }),
+      },
+    }));
+    let resolveRefreshAfterPromote!: () => void;
+    refreshCurrentUserMock.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRefreshAfterPromote = resolve;
+        }),
+    );
+    retryMigrationMock.mockResolvedValueOnce(
+      makeReport({ status: "completed", databasePhase: "migrated" }),
+    );
+    const retryWhileClearDuringRefresh = runVoquillMigrationRetry();
+    await vi.waitFor(() => {
+      expect(refreshCurrentUserMock).toHaveBeenCalledTimes(1);
+    });
+    clearGenerationRef.current = 5;
+    resolveRefreshAfterPromote();
+    await retryWhileClearDuringRefresh;
+    expect(notifyDailyActivityChangedMock).not.toHaveBeenCalled();
   });
 
   it("records dismissFailed in Zustand on dismissal error and clears it on reset or success", async () => {

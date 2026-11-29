@@ -15,6 +15,13 @@ import { YourModelsCard } from "../home/YourModelsCard";
  * same as every other settings page. Centring the cards here instead put the
  * free space *between* the heading and the cards, which is what made the page
  * look like it had come apart.
+ *
+ * The gap is this row's own, and it is the whole gap. Both cards are groups,
+ * and a group normally carries the margin that separates it from the next
+ * group; side by side that margin falls outside the row and does nothing, while
+ * the row's spacing is what a person actually sees between the two cards. So
+ * the cards are asked to be flush and the row spaces them once — the same 32px
+ * whether they sit beside each other or, on a narrow window, stack.
  */
 export default function HomeSettingsPage() {
   return (
