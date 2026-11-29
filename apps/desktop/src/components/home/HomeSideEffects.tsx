@@ -82,11 +82,15 @@ export const HomeSideEffects = ({ today }: HomeSideEffectsProps) => {
   }, [loadDailyActivity]);
 
   useEffect(() => {
+    // Focus and visibility only re-sync the profile, which has no change event.
+    // Daily activity refreshes through the initial/date-range effect above and
+    // DAILY_ACTIVITY_CHANGED_EVENT, which every usage writer emits after its
+    // transaction commits. Reloading activity here made incidental window
+    // focus (title-bar drags, alt-tab returns) re-request the heatmap range.
     const handleRefresh = () => {
       refresh().catch((error: unknown) => {
         getLogger().warning(`Failed to refresh current user: ${error}`);
       });
-      loadDailyActivity();
     };
     const handleVisibility = () => {
       if (document.visibilityState === "visible") handleRefresh();

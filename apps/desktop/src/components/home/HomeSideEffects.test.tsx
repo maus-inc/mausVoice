@@ -91,24 +91,84 @@ describe("HomeSideEffects daily activity refresh", () => {
     expect(getAppState().home.dailyActivityStatus).toBe("success");
   });
 
-  it("refreshes activity when the dashboard is focused or a usage event commits", async () => {
+  it("does not refetch activity on incidental focus or visibility changes", async () => {
     await mount();
     mocks.listActivity.mockClear();
+    mocks.refresh.mockClear();
 
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
       await Promise.resolve();
-      await Promise.resolve();
     });
-    expect(mocks.listActivity).toHaveBeenCalledTimes(1);
+    expect(mocks.listActivity).not.toHaveBeenCalled();
+    // The profile resync on focus is unrelated behavior and must survive.
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
 
+    const setVisibility = (value: DocumentVisibilityState) => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => value,
+      });
+    };
+    try {
+      setVisibility("hidden");
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        await Promise.resolve();
+      });
+      expect(mocks.refresh).toHaveBeenCalledTimes(1);
+
+      setVisibility("visible");
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        await Promise.resolve();
+      });
+      expect(mocks.listActivity).not.toHaveBeenCalled();
+      expect(mocks.refresh).toHaveBeenCalledTimes(2);
+    } finally {
+      Reflect.deleteProperty(document, "visibilityState");
+    }
+    expect(getAppState().home.dailyActivityStatus).toBe("success");
+  });
+
+  it("refreshes activity when a usage event commits and keeps settled content visible", async () => {
+    await mount();
     mocks.listActivity.mockClear();
-    await act(async () => {
+
+    let resolveRefresh!: (
+      value: { localDate: string; wordCount: number }[],
+    ) => void;
+    mocks.listActivity.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve;
+        }),
+    );
+
+    act(() => {
       window.dispatchEvent(new Event(DAILY_ACTIVITY_CHANGED_EVENT));
+    });
+    const range = getActivityDateRange(today);
+    expect(mocks.listActivity).toHaveBeenCalledTimes(1);
+    expect(mocks.listActivity).toHaveBeenCalledWith(
+      range.startDate,
+      range.endDate,
+    );
+    // A background refresh must not regress status or discard loaded data.
+    expect(getAppState().home.dailyActivityStatus).toBe("success");
+    expect(getAppState().home.dailyActivity).toEqual([
+      { localDate: "2026-10-08", wordCount: 42 },
+    ]);
+
+    await act(async () => {
+      resolveRefresh([{ localDate: "2026-10-08", wordCount: 84 }]);
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(mocks.listActivity).toHaveBeenCalledTimes(1);
+    expect(getAppState().home.dailyActivity).toEqual([
+      { localDate: "2026-10-08", wordCount: 84 },
+    ]);
+    expect(getAppState().home.dailyActivityStatus).toBe("success");
   });
 
   it("loads the new local date range when midnight advances the date", async () => {
@@ -128,6 +188,79 @@ describe("HomeSideEffects daily activity refresh", () => {
       range.startDate,
       range.endDate,
     );
+  });
+
+  it("keeps an empty activity result stable during a background refresh", async () => {
+    mocks.listActivity.mockResolvedValue([]);
+    await mount();
+    expect(getAppState().home.dailyActivity).toEqual([]);
+    expect(getAppState().home.dailyActivityStatus).toBe("success");
+    mocks.listActivity.mockClear();
+
+    let resolveRefresh!: (
+      value: { localDate: string; wordCount: number }[],
+    ) => void;
+    mocks.listActivity.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve;
+        }),
+    );
+    act(() => {
+      window.dispatchEvent(new Event(DAILY_ACTIVITY_CHANGED_EVENT));
+    });
+    // An empty-but-settled heatmap must not fall back to the skeleton while
+    // the first usage of the day is being fetched.
+    expect(getAppState().home.dailyActivityStatus).toBe("success");
+    expect(getAppState().home.dailyActivity).toEqual([]);
+
+    await act(async () => {
+      resolveRefresh([{ localDate: "2026-10-08", wordCount: 5 }]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getAppState().home.dailyActivity).toEqual([
+      { localDate: "2026-10-08", wordCount: 5 },
+    ]);
+    expect(getAppState().home.dailyActivityStatus).toBe("success");
+  });
+
+  it("ignores a stale activity response once a newer range request starts", async () => {
+    let resolveStale!: (
+      value: { localDate: string; wordCount: number }[],
+    ) => void;
+    mocks.listActivity.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStale = resolve;
+        }),
+    );
+    act(() => {
+      root.render(<HomeSideEffects today={today} />);
+    });
+
+    const nextDay = new Date(2026, 9, 9, 12);
+    mocks.listActivity.mockResolvedValueOnce([
+      { localDate: "2026-10-09", wordCount: 7 },
+    ]);
+    await act(async () => {
+      root.render(<HomeSideEffects today={nextDay} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getAppState().home.dailyActivity).toEqual([
+      { localDate: "2026-10-09", wordCount: 7 },
+    ]);
+
+    await act(async () => {
+      resolveStale([{ localDate: "2026-10-08", wordCount: 999 }]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getAppState().home.dailyActivity).toEqual([
+      { localDate: "2026-10-09", wordCount: 7 },
+    ]);
+    expect(getAppState().home.dailyActivityStatus).toBe("success");
   });
 
   it("keeps a failed activity load visible without discarding the page", async () => {
@@ -164,9 +297,9 @@ describe("HomeSideEffects daily activity refresh", () => {
     });
     expect(getAppState().home.dailyActivityStatus).toBe("success");
 
-    // Returning to Home (unmount + remount) or focusing the window must keep
-    // status at "success" while refreshing so the rendered heatmap does not
-    // flash back to a skeleton.
+    // Returning to Home (unmount + remount) must keep status at "success"
+    // while refreshing so the rendered heatmap does not flash back to a
+    // skeleton.
     let resolveRefresh!: (
       value: { localDate: string; wordCount: number }[],
     ) => void;
@@ -194,10 +327,10 @@ describe("HomeSideEffects daily activity refresh", () => {
     ]);
     expect(getAppState().home.dailyActivityStatus).toBe("success");
 
-    // After a failure, retrying on focus transitions back through "loading".
+    // After a failure, the next usage event retries through "loading".
     mocks.listActivity.mockRejectedValueOnce(new Error("temporary failure"));
     await act(async () => {
-      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event(DAILY_ACTIVITY_CHANGED_EVENT));
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -213,7 +346,7 @@ describe("HomeSideEffects daily activity refresh", () => {
         }),
     );
     act(() => {
-      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event(DAILY_ACTIVITY_CHANGED_EVENT));
     });
     expect(getAppState().home.dailyActivityStatus).toBe("loading");
 
