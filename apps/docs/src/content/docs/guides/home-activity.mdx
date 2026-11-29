@@ -68,6 +68,12 @@ The chart is one region with three states, and the rest of Home keeps working in
 
 A date in the future is drawn as a transparent cell with no tooltip and no pointer events. It cannot be inspected, and it never looks busier than it is.
 
+## When a metric changes
+
+Home keeps the previous number on screen for a moment after the data changes, then rolls each changed digit to the new value. Only the digits that changed move, and a thousands separator stays with the digit on its left. If you leave Home and come back, the number you saw last is still there and rolls once to the current value.
+
+The speed card's multiplier follows the number it describes, so "3.7x faster than typing" changes when the speed settles, not before. With reduced motion enabled, the new value appears immediately with no roll. The moving digits are hidden from assistive technology, and the settled value is exposed once, so a screen reader never hears an intermediate number.
+
 ## Accessibility
 
 The chart does not rely on colour alone. A visually hidden summary states the active days and the total words for the past year, the legend states the direction of the scale, and the same data is exposed as a list of daily word counts. A cell's description has the same shape as its tooltip, so a sighted reader and a screen-reader user get the same sentence.

@@ -59,6 +59,27 @@ export const pressTransition: Transition = {
   ease: easeOutCubic,
 };
 
+/**
+ * Home metric odometer. The roll is a tween rather than a spring because an
+ * odometer never bounces and the settle time has to be predictable, so the
+ * displayed snapshot commits on the frame the digits land.
+ */
+export const odometer = {
+  /** Quiet window before a changed metric starts rolling. */
+  settleMs: 800,
+  /** One digit wheel's travel. */
+  rollSeconds: 0.55,
+  /** Left-to-right start offset between changed digit positions. */
+  staggerSeconds: 0.04,
+  /** Slack between the last wheel landing and the snapshot commit. */
+  commitBufferMs: 80,
+} as const;
+
+export const odometerRoll: Transition = {
+  duration: odometer.rollSeconds,
+  ease: easeOutQuint,
+};
+
 /** Shared enter/exit language: fade with a small rise in, lift out. */
 export const riseVariants: Variants = {
   hidden: { opacity: 0, y: 6, scale: 0.99 },

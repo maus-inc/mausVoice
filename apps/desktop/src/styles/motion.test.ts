@@ -10,6 +10,8 @@ import {
   exitTransition,
   fadeVariants,
   layoutTransition,
+  odometer,
+  odometerRoll,
   pressScale,
   pressTransition,
   riseVariants,
@@ -61,5 +63,15 @@ describe("motion profiles", () => {
     expect(skeletonPulse.minOpacity).toBeGreaterThan(0.3);
     expect(skeletonPulse.maxOpacity).toBeLessThanOrEqual(1);
     expect(skeletonPulse.minOpacity).toBeLessThan(skeletonPulse.maxOpacity);
+  });
+
+  it("keeps the odometer settle inside the issue range and the roll bounce-free", () => {
+    expect(odometer.settleMs).toBeGreaterThanOrEqual(700);
+    expect(odometer.settleMs).toBeLessThanOrEqual(1000);
+    expect(odometer.staggerSeconds).toBeGreaterThanOrEqual(0.03);
+    expect(odometer.staggerSeconds).toBeLessThanOrEqual(0.045);
+    expect(odometerRoll.duration).toBeGreaterThanOrEqual(0.45);
+    expect(odometerRoll.duration).toBeLessThanOrEqual(0.65);
+    expect(odometerRoll).not.toHaveProperty("type", "spring");
   });
 });

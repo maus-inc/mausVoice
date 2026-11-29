@@ -9,6 +9,8 @@ import type { DictationSpeed } from "../../utils/user.utils";
 import { activityHeatmapGeometry } from "../../styles/activity-heatmap";
 import { activityHeatmap } from "../../styles/palette";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
+import type { HomeMetricValues } from "../../state/home.state";
+import { RollingNumber } from "../common/RollingNumber";
 import { ActivityHeatmap } from "./ActivityHeatmap";
 import { HomeMetricCard } from "./HomeMetricCard";
 
@@ -20,6 +22,10 @@ type HomeAnalyticsGridProps = {
   activity: DailyWordActivity[];
   activityStatus: DailyActivityStatus;
   today: Date;
+  /** Values currently on screen. Defaults to the live values. */
+  fromMetrics?: HomeMetricValues;
+  /** Values the odometer settles on. Defaults to the live values. */
+  toMetrics?: HomeMetricValues;
 };
 
 export const HomeAnalyticsGrid = ({
@@ -30,12 +36,33 @@ export const HomeAnalyticsGrid = ({
   activity,
   activityStatus,
   today,
+  fromMetrics,
+  toMetrics,
 }: HomeAnalyticsGridProps) => {
   const intl = useIntl();
   const isDark = useIsDarkMode();
   const streakFlame = isDark
     ? activityHeatmap.dark[4]
     : activityHeatmap.light[4];
+
+  const current: HomeMetricValues = {
+    streak,
+    wordsThisMonth,
+    wordsTotal,
+    dictationSpeedWpm: dictationSpeed?.wpm ?? null,
+    dictationSpeedSampleCount: dictationSpeed?.sampleCount ?? null,
+  };
+  const from = fromMetrics ?? current;
+  const to = toMetrics ?? current;
+  // The speed copy follows the value the card settles on, so a multiplier never
+  // describes a number that is still rolling in.
+  const displayedSpeed: DictationSpeed | null =
+    to.dictationSpeedWpm === null
+      ? null
+      : {
+          wpm: to.dictationSpeedWpm,
+          sampleCount: to.dictationSpeedSampleCount ?? 1,
+        };
 
   return (
     <Box
@@ -63,14 +90,26 @@ export const HomeAnalyticsGrid = ({
         sx={{ gridArea: "streak", minWidth: 0 }}
       >
         <HomeMetricCard
-          value={intl.formatNumber(streak)}
+          value={
+            <RollingNumber
+              from={from.streak}
+              to={to.streak}
+              format={intl.formatNumber}
+            />
+          }
           label={<FormattedMessage defaultMessage="Day streak" />}
           icon={<Flame size={22} strokeWidth={1.9} color={streakFlame} />}
         />
       </Box>
       <Box data-home-grid-area="month" sx={{ gridArea: "month", minWidth: 0 }}>
         <HomeMetricCard
-          value={intl.formatNumber(wordsThisMonth)}
+          value={
+            <RollingNumber
+              from={from.wordsThisMonth}
+              to={to.wordsThisMonth}
+              format={intl.formatNumber}
+            />
+          }
           label={<FormattedMessage defaultMessage="Words this month" />}
         />
       </Box>
@@ -82,7 +121,13 @@ export const HomeAnalyticsGrid = ({
         }}
       >
         <HomeMetricCard
-          value={intl.formatNumber(wordsTotal)}
+          value={
+            <RollingNumber
+              from={from.wordsTotal}
+              to={to.wordsTotal}
+              format={intl.formatNumber}
+            />
+          }
           label={<FormattedMessage defaultMessage="Words total" />}
           align="right"
         />
@@ -90,13 +135,13 @@ export const HomeAnalyticsGrid = ({
       <Box data-home-grid-area="speed" sx={{ gridArea: "speed", minWidth: 0 }}>
         <Tooltip
           title={
-            dictationSpeed
+            displayedSpeed
               ? intl.formatMessage(
                   {
                     defaultMessage:
                       "Average words per minute across your last {count, plural, one {# dictation} other {# dictations}}. Compared against a median typing speed of 40 WPM.",
                   },
-                  { count: dictationSpeed.sampleCount },
+                  { count: displayedSpeed.sampleCount },
                 )
               : intl.formatMessage({
                   defaultMessage:
@@ -109,16 +154,27 @@ export const HomeAnalyticsGrid = ({
         >
           <Box tabIndex={0}>
             <HomeMetricCard
-              value={intl.formatMessage(
-                { defaultMessage: "{wpm} WPM" },
-                { wpm: dictationSpeed?.wpm ?? "--" },
-              )}
+              value={
+                <FormattedMessage
+                  defaultMessage="{wpm} WPM"
+                  values={{
+                    wpm: (
+                      <RollingNumber
+                        key="wpm"
+                        from={from.dictationSpeedWpm}
+                        to={to.dictationSpeedWpm}
+                        format={intl.formatNumber}
+                      />
+                    ),
+                  }}
+                />
+              }
               detail={
-                dictationSpeed ? (
+                displayedSpeed ? (
                   <FormattedMessage
                     defaultMessage="{multiplier}x faster than typing"
                     values={{
-                      multiplier: (dictationSpeed.wpm / 40).toFixed(1),
+                      multiplier: (displayedSpeed.wpm / 40).toFixed(1),
                     }}
                   />
                 ) : (
