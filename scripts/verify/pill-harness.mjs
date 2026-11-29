@@ -1463,7 +1463,9 @@ const record = async () => {
   const started = Date.now();
   const capture = startCapture(framesRaw, screen.width, screen.height, fps);
   let captureErr = "";
-  let captureEnded = "not started";
+  // Assigned in the `finally` below, on the success path as well as the failure
+  // path: an initial value here would never be read.
+  let captureEnded;
   capture.stderr.on("data", (chunk) => {
     captureErr += String(chunk);
   });
