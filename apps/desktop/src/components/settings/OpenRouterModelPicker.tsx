@@ -22,6 +22,7 @@ import {
   toggleOpenRouterFavoriteModel,
 } from "../../actions/openrouter.actions";
 import { useAppStore } from "../../store";
+import { useNoHoverPointer } from "../../styles/motion";
 import { activeRowSx } from "../../styles/selection";
 
 type OpenRouterModelPickerProps = {
@@ -54,6 +55,10 @@ const ModelRow = ({
 }: ModelRowProps) => {
   const intl = useIntl();
   const [hovered, setHovered] = useState(false);
+  const noHover = useNoHoverPointer();
+  const favoriteLabel = isFavorite
+    ? intl.formatMessage({ defaultMessage: "Remove from favorites" })
+    : intl.formatMessage({ defaultMessage: "Add to favorites" });
 
   return (
     <Box
@@ -97,9 +102,10 @@ const ModelRow = ({
           {model.id}
         </Typography>
       </Box>
-      {(hovered || isFavorite) && (
+      {(hovered || isFavorite || noHover) && (
         <IconButton
           size="small"
+          aria-label={favoriteLabel}
           onClick={(e) => {
             e.stopPropagation();
             onToggleFavorite();
@@ -124,6 +130,59 @@ const ModelRow = ({
           aria-label={intl.formatMessage({ defaultMessage: "Selected" })}
         />
       )}
+    </Box>
+  );
+};
+
+const ModelSearchHeader = ({
+  searchQuery,
+  onSearchChange,
+  onCollapse,
+}: {
+  searchQuery: string;
+  onSearchChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
+  onCollapse: () => void;
+}) => {
+  const intl = useIntl();
+  return (
+    <Box sx={{ p: 1.5, borderBottom: 1, borderColor: "divider" }}>
+      <TextField
+        fullWidth
+        size="small"
+        placeholder="Search models..."
+        value={searchQuery}
+        onChange={onSearchChange}
+        autoFocus
+        slotProps={{
+          input: {
+            startAdornment: (
+              <InputAdornment position="start">
+                <Search
+                  size={20}
+                  strokeWidth={1.9}
+                  style={{
+                    color: "var(--app-palette-text-secondary)",
+                  }}
+                />
+              </InputAdornment>
+            ),
+            endAdornment: (
+              <InputAdornment position="end">
+                <IconButton
+                  size="small"
+                  aria-label={intl.formatMessage({
+                    defaultMessage: "Close",
+                  })}
+                  onClick={onCollapse}
+                  edge="end"
+                >
+                  <X size={20} strokeWidth={1.9} />
+                </IconButton>
+              </InputAdornment>
+            ),
+          },
+        }}
+      />
     </Box>
   );
 };
@@ -305,38 +364,11 @@ export const OpenRouterModelPicker = ({
       }}
     >
       {/* Header with search */}
-      <Box sx={{ p: 1.5, borderBottom: 1, borderColor: "divider" }}>
-        <TextField
-          fullWidth
-          size="small"
-          placeholder="Search models..."
-          value={searchQuery}
-          onChange={handleSearchChange}
-          autoFocus
-          slotProps={{
-            input: {
-              startAdornment: (
-                <InputAdornment position="start">
-                  <Search
-                    size={20}
-                    strokeWidth={1.9}
-                    style={{
-                      color: "var(--app-palette-text-secondary)",
-                    }}
-                  />
-                </InputAdornment>
-              ),
-              endAdornment: (
-                <InputAdornment position="end">
-                  <IconButton size="small" onClick={handleCollapse} edge="end">
-                    <X size={20} strokeWidth={1.9} />
-                  </IconButton>
-                </InputAdornment>
-              ),
-            },
-          }}
-        />
-      </Box>
+      <ModelSearchHeader
+        searchQuery={searchQuery}
+        onSearchChange={handleSearchChange}
+        onCollapse={handleCollapse}
+      />
 
       {/* Loading state */}
       {modelsStatus === "loading" && (

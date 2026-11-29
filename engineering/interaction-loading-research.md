@@ -101,20 +101,50 @@ noted rather than imported.
   (`fontWeight: selected ? 600 : 400`) change weight on selection, shifting text width.
   Selection is already carried by colour / `activeRowSx`; the weight change is
   unnecessary movement (#406 §3). Fix: constant weight, keep the existing colour wash.
-- **F1/F4/F5 — History loading vs empty.** `TranscriptionsSideEffects` loads
-  asynchronously on mount, but `ScrollListPage` shows its empty state whenever
-  `items.length === 0`, and `refreshVisibleTranscriptions` never sets the (currently
-  dead) `transcriptions.status`. A user with existing history sees "No transcriptions
-  yet" flash before the list arrives, and revisiting a settled zero-row History view
-  would revert to loading if `status === "success"` is not preserved across unmount
-  and background refreshes. Fix: drive `status` through the load, preserve settled
-  `status` and `transcriptionIds` across route exits and background refreshes, add a
-  loading branch + content-shaped skeleton to `ScrollListPage`, retain settled rows
-  during refresh, and reserve the empty state for a settled zero-result load.
-- **F7 — style-file & multi-line token drift.** `common/typography-with-more.styles.ts`,
-  `common/ElasticSlider.tsx`, and other surfaces hardcoded `150ms`/`120ms`/`160ms`/`90ms`
-  timings. Extend the motion-token guard to style `.ts` files and multi-line CSS
-  `transition` declarations, and route every product transition through `cssTransition`.
+- **F1/F4/F5 — History & Home recent transcriptions loading vs empty/error.**
+  `TranscriptionsSideEffects` and `HomeSideEffects` load transcriptions asynchronously
+  on mount, but `ScrollListPage` and `HomeRecentTranscriptions` rendered `"No
+transcriptions yet."` whenever `items.length === 0`, and `refreshVisibleTranscriptions`
+  never updated the dead `transcriptions.status` field. Fix: drive `status` through
+  `refreshVisibleTranscriptions`, preserve settled `status: "success"` and
+  `transcriptionIds` across route exits and background refreshes, add `loading` +
+  `loadingState` support to `ScrollListPage` (`HistoryListSkeleton`, shared
+  `skeletonBarSx`), render a 2-row skeleton and retryable error state in
+  `HomeRecentTranscriptions`, and reserve `"No transcriptions yet."` for settled
+  zero-result loads.
+- **F17/F18 — Chats sidebar & Dictionary loading vs empty/error.**
+  `ConversationListLayout` ignored `state.chat.status`, showing `"No conversations"`
+  during initial loading and repository failures, while `ChatsSideEffects` wiped
+  `conversationIds` and reset `status` to `"idle"` on unmount. Similarly,
+  `loadDictionary` never updated `state.dictionary.status` (`"idle" | "loading" |
+"success" | "error"`), causing `DictionaryPage` to flash `ScrollListPage`'s empty
+  state before `listTerms()` resolved. Fix: preserve settled `chat.status === "success"`
+  across route exits and background refreshes, render `ConversationListSkeleton` and a
+  retryable error state in `ConversationListLayout`, drive `dictionary.status` in
+  `loadDictionary`, and wire `DictionaryListSkeleton` + `DictionaryErrorState` into
+  `DictionaryPage` while keeping #306's settled empty copy untouched.
+- **F7 — style-file, multi-line, and route-shell token drift.**
+  `common/typography-with-more.styles.ts`, `common/ElasticSlider.tsx`,
+  `common/ListTile.tsx`, `dashboard/DashboardPage.tsx`, and 20 other surfaces hardcoded
+  `150ms`/`120ms`/`160ms`/`90ms`/`0.24s` timings. Fix: extend the motion-token guard
+  (`motion-token-coverage.test.ts`) to style `.ts` files and multi-line CSS
+  `transition` declarations, and route every product transition through `cssTransition`
+  and `duration.*`.
+- **F19/F20 — Reduced-motion gaps in shimmer, border pulse, and onboarding entrances.**
+  `chats/ChatMessageContent.tsx` (`ThinkingMessage`), `onboarding/TutorialForm.tsx`
+  (`tutorialFieldSx` border pulse and right-pane entrance), and
+  `onboarding/UnlockedProForm.tsx` (10 staggered transforms and a `0.8s` delay on the
+  `Continue` button) lacked reduced-motion guards. Fix: add `reducedMotionQuery` static
+  fallbacks (`role="status"` on `ThinkingMessage`) and `useReducedMotion()` guards so
+  reduced motion suppresses nonessential movement and never delays action access.
+- **F21/F22 — Accessible names, keyboard operability, and non-hover affordances.**
+  `home/GettingStartedList.tsx` rendered `"Skip"` as a non-button `Typography` span and
+  `{completed} of {total}` without `tabular-nums`; `settings/OpenRouterModelPicker.tsx`
+  hid its favorite `<IconButton>` on non-hover pointers and omitted `aria-label` on
+  icon-only controls alongside `OpenRouterProviderRouting.tsx`, `ApiKeyList.tsx`,
+  `StylingDialog.tsx`, and `ToneSelect.tsx`. Fix: convert `"Skip"` to `component="button"`
+  with `:focus-visible`, add `tabular-nums`, expose the favorite star on
+  `useNoHoverPointer()`, and supply localized `aria-label`s across all 10 locales.
 
 ## Verification approach
 

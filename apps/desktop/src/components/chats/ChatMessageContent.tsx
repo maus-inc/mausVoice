@@ -5,6 +5,7 @@ import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { reducedMotionQuery, skeletonPulse } from "../../styles/motion";
 import {
   chatBubbleMaxWidth,
   wrappableActionButtonSx,
@@ -260,6 +261,7 @@ const ThinkingMessage = () => {
   const theme = useTheme();
   return (
     <Typography
+      role="status"
       variant="body2"
       sx={{
         width: "fit-content",
@@ -269,7 +271,12 @@ const ThinkingMessage = () => {
         backgroundSize: "200% 100%",
         WebkitBackgroundClip: "text",
         backgroundClip: "text",
-        animation: `${thinkingShimmer} 1.6s linear infinite`,
+        animation: `${thinkingShimmer} ${skeletonPulse.duration}s linear infinite`,
+        [`@media ${reducedMotionQuery}`]: {
+          animation: "none",
+          backgroundImage: "none",
+          color: "text.secondary",
+        },
       }}
     >
       <FormattedMessage defaultMessage="Thinking…" />

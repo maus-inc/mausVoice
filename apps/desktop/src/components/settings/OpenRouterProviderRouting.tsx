@@ -17,7 +17,7 @@ import {
 } from "@mui/material";
 import { OpenRouterProviderRouting as ProviderRoutingType } from "@maus-inc/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { FormattedMessage } from "react-intl";
+import { FormattedMessage, useIntl } from "react-intl";
 import {
   getOpenRouterConfigForKey,
   loadOpenRouterProviders,
@@ -29,6 +29,68 @@ import { cssTransition, duration } from "../../styles/motion";
 type OpenRouterProviderRoutingProps = {
   apiKeyId: string;
   disabled?: boolean;
+};
+
+const ProviderOrderRow = ({
+  providerName,
+  isFirst,
+  isLast,
+  onMoveUp,
+  onMoveDown,
+  onRemove,
+}: {
+  providerName: string;
+  isFirst: boolean;
+  isLast: boolean;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onRemove: () => void;
+}) => {
+  const intl = useIntl();
+  return (
+    <Paper
+      variant="outlined"
+      sx={{
+        px: 1.5,
+        py: 0.75,
+        display: "flex",
+        alignItems: "center",
+        gap: 1,
+      }}
+    >
+      <Stack direction="row" spacing={0.25}>
+        <IconButton
+          size="small"
+          aria-label={intl.formatMessage({ defaultMessage: "Move up" })}
+          disabled={isFirst}
+          onClick={onMoveUp}
+          sx={{ p: 0.25 }}
+        >
+          <ArrowUp size={20} strokeWidth={1.9} />
+        </IconButton>
+        <IconButton
+          size="small"
+          aria-label={intl.formatMessage({ defaultMessage: "Move down" })}
+          disabled={isLast}
+          onClick={onMoveDown}
+          sx={{ p: 0.25 }}
+        >
+          <ArrowDown size={20} strokeWidth={1.9} />
+        </IconButton>
+      </Stack>
+      <Typography variant="body2" sx={{ flex: 1 }}>
+        {providerName}
+      </Typography>
+      <IconButton
+        size="small"
+        aria-label={intl.formatMessage({ defaultMessage: "Remove provider" })}
+        onClick={onRemove}
+        sx={{ p: 0.25 }}
+      >
+        <X size={20} strokeWidth={1.9} />
+      </IconButton>
+    </Paper>
+  );
 };
 
 export const OpenRouterProviderRouting = ({
@@ -257,46 +319,15 @@ export const OpenRouterProviderRouting = ({
               {providerOrder.length > 0 && (
                 <Stack spacing={0.5} sx={{ mb: 1.5 }}>
                   {providerOrder.map((provider, index) => (
-                    <Paper
+                    <ProviderOrderRow
                       key={provider}
-                      variant="outlined"
-                      sx={{
-                        px: 1.5,
-                        py: 0.75,
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 1,
-                      }}
-                    >
-                      <Stack direction="row" spacing={0.25}>
-                        <IconButton
-                          size="small"
-                          disabled={index === 0}
-                          onClick={() => handleMoveProvider(index, "up")}
-                          sx={{ p: 0.25 }}
-                        >
-                          <ArrowUp size={20} strokeWidth={1.9} />
-                        </IconButton>
-                        <IconButton
-                          size="small"
-                          disabled={index === providerOrder.length - 1}
-                          onClick={() => handleMoveProvider(index, "down")}
-                          sx={{ p: 0.25 }}
-                        >
-                          <ArrowDown size={20} strokeWidth={1.9} />
-                        </IconButton>
-                      </Stack>
-                      <Typography variant="body2" sx={{ flex: 1 }}>
-                        {getProviderName(provider)}
-                      </Typography>
-                      <IconButton
-                        size="small"
-                        onClick={() => handleRemoveProvider(index)}
-                        sx={{ p: 0.25 }}
-                      >
-                        <X size={20} strokeWidth={1.9} />
-                      </IconButton>
-                    </Paper>
+                      providerName={getProviderName(provider)}
+                      isFirst={index === 0}
+                      isLast={index === providerOrder.length - 1}
+                      onMoveUp={() => handleMoveProvider(index, "up")}
+                      onMoveDown={() => handleMoveProvider(index, "down")}
+                      onRemove={() => handleRemoveProvider(index)}
+                    />
                   ))}
                 </Stack>
               )}

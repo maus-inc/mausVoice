@@ -213,11 +213,22 @@ export function GettingStartedList() {
           </Typography>
           <Typography
             variant="caption"
+            component="button"
+            type="button"
             onClick={() => setDismissed(true)}
             sx={{
               color: "text.secondary",
               cursor: "pointer",
+              background: "none",
+              border: 0,
+              p: 0,
+              borderRadius: 0.5,
               "&:hover": { textDecoration: "underline" },
+              "&:focus-visible": {
+                outline: "2px solid",
+                outlineColor: "primary.main",
+                outlineOffset: 2,
+              },
             }}
           >
             <FormattedMessage defaultMessage="Skip" />
@@ -227,6 +238,7 @@ export function GettingStartedList() {
           variant="body2"
           sx={{
             color: "text.secondary",
+            fontVariantNumeric: "tabular-nums",
           }}
         >
           <FormattedMessage

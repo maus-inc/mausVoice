@@ -13,7 +13,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showConfetti, showErrorSnackbar } from "../../actions/app.actions";
@@ -25,7 +25,12 @@ import {
 import { isOnboardingNameDraftOwnedByAuth } from "../../state/onboarding.state";
 import { setSelectedToneId } from "../../actions/user.actions";
 import { produceAppState, useAppStore } from "../../store";
-import { cssTransition, duration } from "../../styles/motion";
+import {
+  cssTransition,
+  duration,
+  easeOutCubic,
+  reducedMotionQuery,
+} from "../../styles/motion";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import {
   DICTATE_HOTKEY,
@@ -281,6 +286,9 @@ const tutorialFieldSx = ({
       : {
           borderWidth: 2,
           animation: `${pulse} 1.5s ease-in-out infinite`,
+          [`@media ${reducedMotionQuery}`]: {
+            animation: "none",
+          },
         },
     "&:hover fieldset": {
       borderColor: isFieldFocused ? "#e0e0e0" : undefined,
@@ -671,6 +679,15 @@ const useTutorialToneSync = ({
   }, [stepIndex, userExists]);
 };
 
+const getTutorialRightPaneMotion = (reduceMotion: boolean | null) => ({
+  initial: reduceMotion ? (false as const) : { opacity: 0, y: 20 },
+  animate: { opacity: 1, y: 0 },
+  transition: {
+    duration: reduceMotion ? 0 : duration.enter,
+    ease: easeOutCubic,
+  },
+});
+
 export const TutorialForm = () => {
   const intl = useIntl();
   const [stepIndex, setStepIndex] = useState(0);
@@ -828,14 +845,11 @@ ${userName}`;
       <EmailStep {...fieldProps} overlay={tooltips} />
     );
 
+  const reduceMotion = useReducedMotion();
   const rightContent = (
     <Stack sx={{ width: "100%", maxWidth: 400, alignItems: "stretch" }}>
       {!initializing && (
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, ease: "easeOut" }}
-        >
+        <motion.div {...getTutorialRightPaneMotion(reduceMotion)}>
           {submissionFailed ? (
             <Stack spacing={2} sx={{ alignItems: "center", py: 2 }}>
               <Typography variant="body1" sx={{ textAlign: "center" }}>

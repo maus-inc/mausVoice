@@ -795,7 +795,7 @@ const ApiKeyCardAction = ({
   color,
   icon,
 }: {
-  title: React.ReactNode;
+  title: string;
   onClick: () => void;
   disabled: boolean;
   color?: "error";
@@ -805,6 +805,7 @@ const ApiKeyCardAction = ({
     <span>
       <IconButton
         size="small"
+        aria-label={title}
         color={color}
         onClick={onClick}
         disabled={disabled}
@@ -1086,13 +1087,13 @@ const ApiKeyCard = ({
             )}
           </Button>
           <ApiKeyCardAction
-            title={<FormattedMessage defaultMessage="Edit key" />}
+            title={intl.formatMessage({ defaultMessage: "Edit key" })}
             onClick={onEdit}
             disabled={deleting || testing}
             icon={<Pencil size={16} strokeWidth={1.9} />}
           />
           <ApiKeyCardAction
-            title={<FormattedMessage defaultMessage="Delete key" />}
+            title={intl.formatMessage({ defaultMessage: "Delete key" })}
             onClick={onDelete}
             disabled={deleting || testing}
             color="error"

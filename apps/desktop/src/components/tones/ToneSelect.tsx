@@ -144,6 +144,7 @@ export const ToneSelect = ({
               ) : !tone.isSystem ? (
                 <IconButton
                   size="small"
+                  aria-label={`${intl.formatMessage({ defaultMessage: "Edit style" })}: ${tone.name}`}
                   onClick={(event) => {
                     event.stopPropagation();
                     event.preventDefault();
