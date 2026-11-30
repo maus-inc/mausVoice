@@ -1,0 +1,85 @@
+# The native pill gets a circular arc as an opt-in loading indicator beside the stage text
+
+Date: 2026-11-30
+Status: accepted
+
+## Context
+
+While the pill is in `Phase::Loading`, the only loading indicator is a 2 px track with a
+sweeping bar and a feathered scrim behind the stage text (`Verbatim`). Issue #412 asks for a
+second, quieter presentation, `Circular`, selectable under Appearance Settings, Pill. The
+expanded pill is about 120 x 32 logical px, and the indicator must not sit behind the text.
+
+Evidence read before choosing the shape and speed:
+
+- Ding and Kyung, Journal of Consumer Research 53(1), 2026, doi 10.1093/jcr/ucaf037. The
+  paper reports a convex effect of rotation speed. Moderate speeds (2,000 to 2,500 ms per
+  rotation) gave the shortest perceived wait, against static, slow (over 10,000 ms) and fast
+  (400 to 500 ms) animations. The moderate and fast difference was small (partial eta squared
+  0.007). The 2,000 ms benchmark in #412 sits at the lower edge of the moderate band, so it is
+  a starting point, not a measured optimum for a 14 px arc.
+- Luo, Guo, Wang, Zhao and Lou, Frontiers in Psychology 17, 2026, doi
+  10.3389/fpsyg.2026.1977311. No significant difference between bar and circle indicators on
+  time perception. Circular contours gave shorter duration estimates and higher emotion
+  ratings than square contours. Progressive transparency increased perceived speed over a
+  static colour. These were fixed contours, not a rotating arc, so they support the trailing
+  falloff as a hypothesis only.
+- Pibernik, Dolić, Mandić and Kovač, Applied Sciences 13(2), 2023, doi 10.3390/app13020865.
+  In an eye-tracking comparison of eight prototypes, the repetitive circular indicator drew
+  the most fixations. Subjective duration tracked semantic novelty, not fixation count.
+  Generic indicators are cheaper to render. This supports a neutral, cheap arc.
+- Apple Human Interface Guidelines, Progress indicators. An indeterminate indicator signals
+  that work is happening. Apple advises keeping indicators moving, because a stationary one
+  reads as a stalled process, and advises against switching styles during one operation.
+- Li, Shi and Chai, International Journal of Human-Computer Interaction 42(12), 2026, doi
+  10.1080/10447318.2025.2573834. A systematic review of 38 articles on loading indicators.
+  Only its abstract was readable here, so no effect from the review is claimed.
+- Oshima, Komatsu, Yamanaka and Hayashi, International Journal of Human-Computer Interaction
+  41(23), 2025, doi 10.1080/10447318.2025.2492806. Four controlled experiments found slower
+  throbbers were judged shorter. Three in-vivo experiments on live sites found slower
+  throbbers judged longer. Laboratory speed findings therefore do not transfer to the pill
+  without measurement in the app.
+- Wang, Si, Ali and Feng, Journal of Theoretical and Applied Electronic Commerce Research
+  20(4), 2025, doi 10.3390/jtaer20040306. Dynamic loading animations shortened perceived
+  waits compared with static spinners across four online experiments. This supports having
+  motion at all, not any particular shape.
+
+## Decision
+
+Add `Circular` next to `Verbatim`. `Verbatim` stays the default and the fallback for
+existing users and for invalid stored values.
+
+The circular indicator is a thin track at low opacity, one brighter arc whose trailing end
+fades out, and a 2,000 ms clockwise revolution as a starting benchmark. The arc sits in its
+own slot beside the stage text. The text is centred in the space that remains and is never
+animated. All three renderers draw it through the shared `RingPainter` primitive, so one
+geometry function serves them.
+
+Rejected alternatives:
+
+- Conventional spinner. A uniform ring with no falloff is the conventional baseline. The arc
+  keeps a neutral shape and adds one feature, the trailing falloff, that the Luo et al.
+  results make worth testing. This change does not show that the falloff helps.
+- Sequential dots. None of the sources read here measured a dot cadence against a circular
+  arc. Dots add a second animated element and a stepping rhythm, and #412 scopes the change
+  to one indicator.
+- Progress fill or percentage ring. Excluded by #412, and the pill has no honest progress
+  value to show.
+
+Reduced motion (OS or mausVoice preference) freezes the arc at a fixed angle and keeps the
+track. The arc stays visible because a stationary indicator alone reads as stalled, the risk
+Apple's guidance describes. The stage text and the loading phase carry the status in that
+state.
+
+## Consequences
+
+- A user who selects `Circular` gets a quieter indicator. Nothing in this decision claims a
+  reduction in perceived waiting time. Measuring that in the app is a separate step, and no
+  change should state that the arc is faster to wait through.
+- The three renderers share one geometry helper, so a drift between platforms becomes a test
+  failure rather than a visual difference.
+- The reduced-motion frame is a static arc. It can look like progress, so the stage text is
+  the disambiguator. Revisit this if users report confusion.
+- Renderer drawing still needs a check on each platform. Linux runs here. macOS and Windows
+  code is compiled only through cross targets, so on-device behaviour is unverified until
+  the CI jobs and a manual check run.
