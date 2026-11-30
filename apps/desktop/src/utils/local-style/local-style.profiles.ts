@@ -76,7 +76,7 @@ export const LOCAL_STYLE_PROFILES: readonly LocalStyleProfile[] = [
     name: "Local custom",
     description: "Your own mix of cleanup, register and format options.",
     isBuiltin: false,
-    cleanup: { ...allCleanup(), discourse: false, style: false },
+    cleanup: { ...allCleanup(), discourse: false },
   }),
 ];
 

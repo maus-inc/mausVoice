@@ -211,11 +211,37 @@ const numberBullets = (text: string): string =>
     .map((line, index) => `${index + 1}. ${line.replace(/^[-*]\s*/, "")}`)
     .join("\n");
 
+const STRUCTURAL_FORMATS: ReadonlySet<LocalStyleFormat> = new Set([
+  "bullets",
+  "numbered",
+  "notes",
+]);
+
+const LINE_MARKER_RE = /^(?:[-*]|\d+\.)\s+/;
+const NOTES_LINE_RE = /^(?:- \[ \] |- )/;
+
+const isAlreadyFormatted = (
+  text: string,
+  format: LocalStyleFormat,
+): boolean => {
+  if (!STRUCTURAL_FORMATS.has(format)) return false;
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) return false;
+  if (format === "notes") {
+    return lines.every((line) => NOTES_LINE_RE.test(line));
+  }
+  return lines.every((line) => LINE_MARKER_RE.test(line));
+};
+
 const formatOutput = (
   corrected: string,
   profile: LocalStyleProfile,
   dictionaryTerms: readonly string[] | undefined,
 ): string => {
+  if (isAlreadyFormatted(corrected, profile.format)) return corrected;
   const toneId = FORMAT_TONE[profile.format];
   const formatted = applyFastStyle(corrected, toneId, {
     dictionaryTerms,

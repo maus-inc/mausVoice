@@ -72,7 +72,7 @@ const SELF_CORRECTION_UNPUNCTUATED_RE = new RegExp(
 );
 
 const SELF_CORRECTION_PUNCTUATED_RE =
-  /[^.!?\n]{1,60},\s*(?:actually|no|i mean|or rather|sorry|excuse me),?\s*/gi;
+  /(\S+)\s*,\s*(?:actually|no|i mean|or rather|sorry|excuse me),?\s*/gi;
 
 const LEADING_DISCOURSE_RE = /^(?:you know|i mean)\b[,\s]+/i;
 const LEADING_CONNECTIVE_RE = /^(?:so|well|okay|ok|right)\b[,\s]+/i;
