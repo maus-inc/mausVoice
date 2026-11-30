@@ -14,6 +14,7 @@ import {
 } from "../../actions/voice-activation.actions";
 import { useAppStore } from "../../store";
 import { getMyUserPreferences } from "../../utils/user.utils";
+import type { AppState } from "../../state/app.state";
 import {
   validateVoiceActivationPhrases,
   type VoiceActivationPhraseError,
@@ -129,29 +130,75 @@ const shouldShowPhraseError = (
   stop: string,
 ): boolean => error !== null && start.length > 0 && stop.length > 0;
 
+const selectVoiceActivationSettings = (state: AppState) => {
+  const prefs = getMyUserPreferences(state);
+  return {
+    enabled: prefs?.voiceActivationEnabled ?? false,
+    startPhrase: prefs?.voiceActivationStartPhrase ?? "",
+    stopPhrase: prefs?.voiceActivationStopPhrase ?? "",
+    sensitivity: prefs?.voiceActivationSensitivity ?? "balanced",
+    visual: prefs?.voiceActivationVisualFeedback ?? true,
+    audible: prefs?.voiceActivationAudibleFeedback ?? true,
+  };
+};
+
+type PhraseRowProps = {
+  value: string;
+  onChange: (value: string) => void;
+  onBlur: () => void;
+  placeholder: string;
+  ariaLabel: string;
+  invalid: boolean;
+};
+
+const PhraseInput = ({
+  value,
+  onChange,
+  onBlur,
+  placeholder,
+  ariaLabel,
+  invalid,
+}: PhraseRowProps) => (
+  <TextField
+    size="small"
+    value={value}
+    onChange={(event) => onChange(event.target.value)}
+    onBlur={onBlur}
+    placeholder={placeholder}
+    aria-label={ariaLabel}
+    aria-invalid={invalid}
+    aria-describedby={invalid ? PHRASE_ERROR_ID : undefined}
+  />
+);
+
+const StartPhraseRow = (props: PhraseRowProps) => (
+  <SettingRow
+    settingKey="voice_activation_start_phrase"
+    title={<FormattedMessage defaultMessage="Start phrase" />}
+    description={
+      <FormattedMessage defaultMessage="Say this to begin dictating." />
+    }
+    icon={<MessageSquare {...settingGlyphProps} />}
+    control={<PhraseInput {...props} />}
+  />
+);
+
+const StopPhraseRow = (props: PhraseRowProps) => (
+  <SettingRow
+    settingKey="voice_activation_stop_phrase"
+    title={<FormattedMessage defaultMessage="Stop phrase" />}
+    description={
+      <FormattedMessage defaultMessage="Say this to finish dictating." />
+    }
+    icon={<Square {...settingGlyphProps} />}
+    control={<PhraseInput {...props} />}
+  />
+);
+
 export const VoiceActivationSettingsSection = () => {
   const intl = useIntl();
-  const enabled = useAppStore(
-    (state) => getMyUserPreferences(state)?.voiceActivationEnabled ?? false,
-  );
-  const startPhrase = useAppStore(
-    (state) => getMyUserPreferences(state)?.voiceActivationStartPhrase ?? "",
-  );
-  const stopPhrase = useAppStore(
-    (state) => getMyUserPreferences(state)?.voiceActivationStopPhrase ?? "",
-  );
-  const sensitivity = useAppStore(
-    (state) =>
-      getMyUserPreferences(state)?.voiceActivationSensitivity ?? "balanced",
-  );
-  const visual = useAppStore(
-    (state) =>
-      getMyUserPreferences(state)?.voiceActivationVisualFeedback ?? true,
-  );
-  const audible = useAppStore(
-    (state) =>
-      getMyUserPreferences(state)?.voiceActivationAudibleFeedback ?? true,
-  );
+  const { enabled, startPhrase, stopPhrase, sensitivity, visual, audible } =
+    useAppStore(selectVoiceActivationSettings);
 
   const status = useVoiceActivationStatus(enabled);
 
@@ -161,6 +208,7 @@ export const VoiceActivationSettingsSection = () => {
   const error = validateVoiceActivationPhrases(startDraft, stopDraft);
   const canEnable = error === null;
   const showError = shouldShowPhraseError(error, startDraft, stopDraft);
+  const invalid = showError && !!error;
 
   const statusLabel = getStatusLabel(intl, status);
 
@@ -197,47 +245,21 @@ export const VoiceActivationSettingsSection = () => {
           {statusLabel}
         </Typography>
       ) : null}
-      <SettingRow
-        settingKey="voice_activation_start_phrase"
-        title={<FormattedMessage defaultMessage="Start phrase" />}
-        description={
-          <FormattedMessage defaultMessage="Say this to begin dictating." />
-        }
-        icon={<MessageSquare {...settingGlyphProps} />}
-        control={
-          <TextField
-            size="small"
-            value={startDraft}
-            onChange={(event) => setStartDraft(event.target.value)}
-            onBlur={() => void setVoiceActivationStartPhrase(startDraft)}
-            placeholder={intl.formatMessage({ defaultMessage: "Hey Maus" })}
-            aria-label={intl.formatMessage({ defaultMessage: "Start phrase" })}
-            aria-invalid={showError && !!error}
-            aria-describedby={showError && error ? PHRASE_ERROR_ID : undefined}
-          />
-        }
+      <StartPhraseRow
+        value={startDraft}
+        onChange={setStartDraft}
+        onBlur={() => void setVoiceActivationStartPhrase(startDraft)}
+        placeholder={intl.formatMessage({ defaultMessage: "Hey Maus" })}
+        ariaLabel={intl.formatMessage({ defaultMessage: "Start phrase" })}
+        invalid={invalid}
       />
-      <SettingRow
-        settingKey="voice_activation_stop_phrase"
-        title={<FormattedMessage defaultMessage="Stop phrase" />}
-        description={
-          <FormattedMessage defaultMessage="Say this to finish dictating." />
-        }
-        icon={<Square {...settingGlyphProps} />}
-        control={
-          <TextField
-            size="small"
-            value={stopDraft}
-            onChange={(event) => setStopDraft(event.target.value)}
-            onBlur={() => void setVoiceActivationStopPhrase(stopDraft)}
-            placeholder={intl.formatMessage({
-              defaultMessage: "Stop listening",
-            })}
-            aria-label={intl.formatMessage({ defaultMessage: "Stop phrase" })}
-            aria-invalid={showError && !!error}
-            aria-describedby={showError && error ? PHRASE_ERROR_ID : undefined}
-          />
-        }
+      <StopPhraseRow
+        value={stopDraft}
+        onChange={setStopDraft}
+        onBlur={() => void setVoiceActivationStopPhrase(stopDraft)}
+        placeholder={intl.formatMessage({ defaultMessage: "Stop listening" })}
+        ariaLabel={intl.formatMessage({ defaultMessage: "Stop phrase" })}
+        invalid={invalid}
       />
       {showError && error ? (
         <Typography
