@@ -45,28 +45,30 @@ An exit that is as slow as its entry reads as reluctance. Keep the asymmetry.
 
 ## Easings
 
-| Token            | Value                    | Intended use                                  |
-| ---------------- | ------------------------ | --------------------------------------------- |
-| `easeOutQuint`   | `0.23, 1, 0.32, 1`       | State changes that settle quickly and cleanly |
-| `easeOutCubic`   | `0.33, 1, 0.68, 1`       | Press feedback, gentler settle                |
-| `easeInOutCubic` | `0.645, 0.045, 0.355, 1` | A move with two ends, such as a reposition    |
+| Token              | Value                    | Intended use                                                  |
+| ------------------ | ------------------------ | ------------------------------------------------------------- |
+| `easeOutQuint`     | `0.23, 1, 0.32, 1`       | State changes that settle quickly and cleanly                 |
+| `easeOutCubic`     | `0.33, 1, 0.68, 1`       | Press feedback, gentler settle                                |
+| `easeInOutCubic`   | `0.645, 0.045, 0.355, 1` | A move with two ends, such as a reposition                    |
+| `odometerRollEase` | `0.45, 0, 0.1, 1`        | The Home metric wheel's outer width: accelerate, spin, settle |
 
 Use `cssEase(points)` to turn any of them into a `cubic-bezier()` string for CSS. Do
 not write a raw `cubic-bezier()` in a stylesheet or an `sx` prop.
 
 ## Springs
 
-| Token                | Stiffness              | Damping | Mass | Use it for                                       |
-| -------------------- | ---------------------- | ------- | ---- | ------------------------------------------------ |
-| `springSnappy`       | 420                    | 32      | 0.8  | Default entry. Fast, no overshoot worth noticing |
-| `springSoft`         | 280                    | 28      | 0.9  | Layout continuity, reordering, resizing          |
-| `springLayout`       | 240                    | 18      | 1.1  | The layout morph. Deliberately underdamped       |
-| `springPop`          | duration 0.3, bounce 0 |         |      | Icon swap: copy-confirm, voice-transcribe        |
-| `emphasisTransition` | 550                    | 16      | 0.7  | Brief emphasis pop for a state confirmation      |
+| Token                 | Stiffness                        | Damping | Mass | Use it for                                                     |
+| --------------------- | -------------------------------- | ------- | ---- | -------------------------------------------------------------- |
+| `springSnappy`        | 420                              | 32      | 0.8  | Default entry. Fast, no overshoot worth noticing               |
+| `springSoft`          | 280                              | 28      | 0.9  | Layout continuity, reordering, resizing                        |
+| `springLayout`        | 240                              | 18      | 1.1  | The layout morph. Deliberately underdamped                     |
+| `springPop`           | duration 0.3, bounce 0           |         |      | Icon swap: copy-confirm, voice-transcribe                      |
+| `emphasisTransition`  | 550                              | 16      | 0.7  | Brief emphasis pop for a state confirmation                    |
+| `odometerWheelSpring` | visualDuration 0.62, bounce 0.22 |         |      | The Home metric wheel's vertical settle; a small detent bounce |
 
-`springLayout` and `emphasisTransition` are the only two that may visibly overshoot,
-and they are reserved. Do not reach for an underdamped spring on a control the user
-activates often.
+`springLayout`, `emphasisTransition` and `odometerWheelSpring` may visibly
+overshoot. The odometer's bounce is deliberate so its stop reads as a detent. Do
+not reach for an underdamped spring on any other control the user activates often.
 
 ## Press feedback
 

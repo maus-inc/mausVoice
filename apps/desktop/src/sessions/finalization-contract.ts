@@ -1,0 +1,73 @@
+import type { StreamingFinalizeSettlement } from "@maus-inc/voice-ai";
+import { getIntl } from "../i18n";
+
+/**
+ * When a recording stops, every live provider has to be told that the audio is
+ * over and then actually finish the audio it already has. Stopping to wait on
+ * the wrong signal is how the last words of a dictation disappear: the stop
+ * path returns whatever text it holds and History records it as a complete
+ * transcription.
+ *
+ * This module owns the settlements and the wording for that handshake. The
+ * numbers live in `finalization-bounds.ts`, so a timeout change starts there;
+ * `finalization-contract.test.ts` proves those bounds fit inside the
+ * application's outer one.
+ */
+
+export type FinalizationSettlement = StreamingFinalizeSettlement;
+
+/** The settlements where the provider never told us it finished the recording. */
+export const isUnconfirmedSettlement = (
+  settlement: StreamingFinalizeSettlement,
+): boolean => settlement !== "confirmed";
+
+/**
+ * The warning a row carries when its provider never confirmed the end of the
+ * recording. The transcript is kept, because it is the audio the user actually
+ * spoke, and the warning is what stops the row claiming the result is complete.
+ */
+export const unconfirmedFinalizationWarning = (
+  providerLabel: string,
+  settlement: FinalizationSettlement,
+): string => {
+  const intl = getIntl();
+  if (settlement === "not_open") {
+    return intl.formatMessage(
+      {
+        defaultMessage:
+          "{provider} was no longer connected when the recording stopped, so the end of the recording could not be confirmed and the transcript may be missing the last words.",
+      },
+      { provider: providerLabel },
+    );
+  }
+  if (settlement === "socket_closed") {
+    return intl.formatMessage(
+      {
+        defaultMessage:
+          "{provider} disconnected before reporting the end of the recording, so the transcript may be missing the last words.",
+      },
+      { provider: providerLabel },
+    );
+  }
+  return intl.formatMessage(
+    {
+      defaultMessage:
+        "{provider} did not report the end of the recording before this app stopped waiting, so the transcript may be missing the last words.",
+    },
+    { provider: providerLabel },
+  );
+};
+
+/**
+ * The warning a row carries when the whole finalize step hit the outer bound.
+ * The session is hung rather than slow, so this names the failure instead of
+ * the provider's missing confirmation.
+ */
+export const finalizeTimedOutWarning = (timeoutMs: number): string =>
+  getIntl().formatMessage(
+    {
+      defaultMessage:
+        "Transcription did not finish within {seconds} seconds, so this transcript may be missing the last words.",
+    },
+    { seconds: Math.round(timeoutMs / 1000) },
+  );

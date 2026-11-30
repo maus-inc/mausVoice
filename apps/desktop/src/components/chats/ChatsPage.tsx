@@ -19,7 +19,7 @@ import {
   resolveReusableEmptyConversation,
 } from "../../actions/chat.actions";
 import { showErrorSnackbar } from "../../actions/app.actions";
-import { useAppStore } from "../../store";
+import { getAppState, useAppStore } from "../../store";
 import { createId } from "../../utils/id.utils";
 import { getLogger } from "../../utils/log.utils";
 import { ChatsSideEffects } from "./ChatsSideEffects";
@@ -536,6 +536,9 @@ export default function ChatsPage() {
   const title = useAppStore((s) =>
     selectedId ? s.conversationById[selectedId]?.title : undefined,
   );
+  const selectedConversationRegistered = useAppStore((s) =>
+    selectedId ? Object.hasOwn(s.conversationById, selectedId) : false,
+  );
   const compact = useMediaQuery("(max-width: 839px)");
   const [showList, setShowList] = useState(false);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -567,6 +570,20 @@ export default function ChatsPage() {
       });
     }
   }, [selectedId]);
+
+  // If a deep link failed initial conversation hydration and later registered
+  // `selectedId` on retry, reload messages so the thread hydrates its history.
+  useEffect(() => {
+    if (
+      selectedId &&
+      selectedConversationRegistered &&
+      !Object.hasOwn(getAppState().chatMessageIdsByConversationId, selectedId)
+    ) {
+      void loadChatMessages(selectedId).catch((error) => {
+        getLogger().error("Failed to load chat messages", error);
+      });
+    }
+  }, [selectedId, selectedConversationRegistered]);
 
   const intl = useIntl();
   const { handleSelect, handleNewChat, handleDelete, bumpNavigationIntent } =

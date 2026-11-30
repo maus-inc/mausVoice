@@ -3,7 +3,7 @@ import { Card, CardContent, Stack, Typography } from "@mui/material";
 
 type HomeMetricCardProps = {
   label?: ReactNode;
-  value: string;
+  value: ReactNode;
   icon?: ReactNode;
   detail?: ReactNode;
   align?: "left" | "right";

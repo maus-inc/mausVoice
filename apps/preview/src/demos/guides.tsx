@@ -3,8 +3,10 @@
  * running desktop app, so this demo exists to inspect the same component in
  * both themes without a build.
  */
-import { Box } from "@mui/material";
+import { Box, Button, Stack, Typography } from "@mui/material";
+import { useState } from "react";
 import type { DailyWordActivity } from "@maus-inc/desktop-native-apis";
+import { RollingNumber } from "@desktop/components/common/RollingNumber";
 import { HomeAnalyticsGrid } from "@desktop/components/home/HomeAnalyticsGrid";
 import { toLocalDateKey } from "@desktop/utils/date.utils";
 import { DemoSection } from "../components/demo-ui";
@@ -65,3 +67,38 @@ export const HomeHeatmapDemo = () => (
     </Box>
   </DemoSection>
 );
+
+const ODOMETER_VALUES = [8_599, 9_000, 12_340, 1_234, 0, 84_120];
+const odometerFormatter = new Intl.NumberFormat("en");
+const formatOdometer = (value: number) => odometerFormatter.format(value);
+
+export const RollingNumberDemo = () => {
+  const [pair, setPair] = useState({ from: 8_599, to: 8_599 });
+
+  const advance = () =>
+    setPair(({ to }) => {
+      const index = ODOMETER_VALUES.indexOf(to);
+      const next = ODOMETER_VALUES[(index + 1) % ODOMETER_VALUES.length];
+      return { from: to, to: next };
+    });
+
+  return (
+    <DemoSection
+      title="Rolling number (real component)"
+      hint="RollingNumber from apps/desktop/src/components/common. Each press rolls only the changed digits; separators stay put and leading digits enter or leave with their group."
+    >
+      <Stack spacing={3} sx={{ alignItems: "flex-start" }}>
+        <Typography variant="h3" sx={{ fontVariantNumeric: "tabular-nums" }}>
+          <RollingNumber
+            from={pair.from}
+            to={pair.to}
+            format={formatOdometer}
+          />
+        </Typography>
+        <Button variant="outlined" onClick={advance}>
+          Next value
+        </Button>
+      </Stack>
+    </DemoSection>
+  );
+};

@@ -11,6 +11,7 @@ import { INITIAL_APP_STATE } from "../../state/app.state";
 import { getAppState, setAppState } from "../../store";
 import { LOCAL_USER_ID } from "../../utils/user.utils";
 import { toLocalMonthKey } from "../../utils/date.utils";
+import { odometer } from "../../styles/motion";
 import { sampleTranscription } from "../../test/helpers/transcription-fixture";
 
 vi.mock("./HomeSideEffects", () => ({ HomeSideEffects: () => null }));
@@ -272,40 +273,57 @@ describe("HomePage analytics", () => {
   });
 
   it("shows WPM without audio and keeps the same grid when eligibility changes", () => {
-    const state = structuredClone(getAppState());
-    const row = state.transcriptionById["recent-one"]!;
-    row.audio = undefined;
-    row.recordingDurationMs = 10_000;
-    setAppState(state, true);
-    act(() => {
-      root.render(
-        <IntlProvider locale="en" messages={en}>
-          <MemoryRouter>
-            <HomePage />
-          </MemoryRouter>
-        </IntlProvider>,
+    vi.useFakeTimers();
+    try {
+      const state = structuredClone(getAppState());
+      const row = state.transcriptionById["recent-one"]!;
+      row.audio = undefined;
+      row.recordingDurationMs = 10_000;
+      setAppState(state, true);
+      act(() => {
+        root.render(
+          <IntlProvider locale="en" messages={en}>
+            <MemoryRouter>
+              <HomePage />
+            </MemoryRouter>
+          </IntlProvider>,
+        );
+      });
+      const grid = container.querySelector(
+        '[data-testid="home-analytics-grid"]',
       );
-    });
-    const grid = container.querySelector('[data-testid="home-analytics-grid"]');
-    const gridClass = grid?.className;
-    expect(
-      container.querySelector('[data-home-grid-area="speed"]')?.textContent,
-    ).toContain("14 WPM");
-    expect(
-      container
-        .querySelector('[data-home-grid-area="speed"] [title]')
-        ?.getAttribute("title"),
-    ).toContain("last 1 dictation");
-    const unavailable = structuredClone(getAppState());
-    unavailable.transcriptionById["recent-one"]!.recordingDurationMs = null;
-    act(() => {
-      setAppState(unavailable, true);
-    });
-    expect(grid?.className).toBe(gridClass);
-    expect(container.querySelectorAll("[data-home-grid-area]").length).toBe(5);
-    expect(
-      container.querySelector('[data-home-grid-area="speed"]')?.textContent,
-    ).toContain("-- WPM");
+      const gridClass = grid?.className;
+      expect(
+        container.querySelector('[data-home-grid-area="speed"]')?.textContent,
+      ).toContain("14 WPM");
+      expect(
+        container
+          .querySelector('[data-home-grid-area="speed"] [title]')
+          ?.getAttribute("title"),
+      ).toContain("last 1 dictation");
+      const unavailable = structuredClone(getAppState());
+      unavailable.transcriptionById["recent-one"]!.recordingDurationMs = null;
+      act(() => {
+        setAppState(unavailable, true);
+      });
+      expect(grid?.className).toBe(gridClass);
+      expect(container.querySelectorAll("[data-home-grid-area]").length).toBe(
+        5,
+      );
+      expect(
+        container.querySelector('[data-home-grid-area="speed"]')?.textContent,
+      ).toContain("14 WPM");
+
+      act(() => {
+        vi.advanceTimersByTime(odometer.settleMs);
+      });
+
+      expect(
+        container.querySelector('[data-home-grid-area="speed"]')?.textContent,
+      ).toContain("-- WPM");
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("does not show a previous month's cached total as current usage", () => {
     const previousMonth = new Date();

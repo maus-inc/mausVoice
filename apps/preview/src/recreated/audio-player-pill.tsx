@@ -91,8 +91,12 @@ export const AudioPlayerPillPreview = ({
 
   useEffect(() => {
     if (!isPlaying) return;
-    startedRef.current =
-      performance.now() - progressRef.current * totalDurationMs;
+    const initialProgress = progressRef.current >= 1 ? 0 : progressRef.current;
+    if (initialProgress !== progressRef.current) {
+      progressRef.current = initialProgress;
+      setProgress(initialProgress);
+    }
+    startedRef.current = performance.now() - initialProgress * totalDurationMs;
     let raf = 0;
     const tick = (now: number) => {
       const p = (now - startedRef.current) / totalDurationMs;
@@ -121,8 +125,12 @@ export const AudioPlayerPillPreview = ({
     if (seek === null) return;
     event.preventDefault();
     progressRef.current = seek;
-    startedRef.current = performance.now() - seek * totalDurationMs;
     setProgress(seek);
+    if (seek >= 1) {
+      setIsPlaying(false);
+      return;
+    }
+    startedRef.current = performance.now() - seek * totalDurationMs;
   };
 
   const count = useMemo(() => {

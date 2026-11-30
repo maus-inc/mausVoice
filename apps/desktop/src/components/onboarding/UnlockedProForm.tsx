@@ -48,7 +48,7 @@ const stepMotion = (
     ? {
         initial: { opacity: 0 },
         animate: { opacity: 1 },
-        transition,
+        transition: { duration: 0 },
       }
     : { ...variant, transition };
 

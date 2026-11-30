@@ -288,75 +288,175 @@ describe("attachStreamingSocketHandlers", () => {
 });
 
 describe("createFinalizeBookkeeper", () => {
-  it("resolves the pending finalize with the current text", () => {
-    const cleanup = vi.fn();
-    const bookkeeper = createFinalizeBookkeeper({
-      cleanup,
-      getText: () => "final text",
-      loggerPrefix: "Test",
+  const makeBookkeeper = (cleanup: () => void) =>
+    createFinalizeBookkeeper({ cleanup, loggerPrefix: "Test" });
+
+  const begin = (
+    bookkeeper: ReturnType<typeof createFinalizeBookkeeper>,
+    getText: () => string = () => "final text",
+  ) =>
+    bookkeeper.begin({
+      getText,
+      timeoutMs: 3000,
+      timeoutMessage: "Timeout reached:",
     });
-    const resolve = vi.fn();
+
+  it("answers the stop and the text captured when the wait began", async () => {
+    const cleanup = vi.fn();
+    const bookkeeper = makeBookkeeper(cleanup);
 
     expect(bookkeeper.pending).toBe(false);
-    bookkeeper.begin(resolve);
+    const stop = begin(bookkeeper);
     expect(bookkeeper.pending).toBe(true);
-    bookkeeper.complete();
+    bookkeeper.complete("confirmed");
 
-    expect(resolve).toHaveBeenCalledWith("final text");
+    await expect(stop).resolves.toEqual({
+      transcript: "final text",
+      settlement: "confirmed",
+    });
     expect(cleanup).toHaveBeenCalledTimes(1);
     expect(bookkeeper.pending).toBe(false);
   });
 
   it("is a no-op when nothing is pending", () => {
     const cleanup = vi.fn();
-    const bookkeeper = createFinalizeBookkeeper({
-      cleanup,
-      getText: () => "text",
-      loggerPrefix: "Test",
-    });
+    const bookkeeper = makeBookkeeper(cleanup);
 
-    expect(() => bookkeeper.complete()).not.toThrow();
+    expect(() => bookkeeper.complete("confirmed")).not.toThrow();
     expect(cleanup).not.toHaveBeenCalled();
   });
 
-  it("resolves when the armed timeout fires and ignores a later complete", () => {
+  it("settles as a timeout when the armed bound fires and ignores a later complete", async () => {
     vi.useFakeTimers();
-    const cleanup = vi.fn();
-    const bookkeeper = createFinalizeBookkeeper({
-      cleanup,
-      getText: () => "timed out text",
-      loggerPrefix: "Test",
-    });
-    const resolve = vi.fn();
+    try {
+      const bookkeeper = makeBookkeeper(vi.fn());
+      const stop = begin(bookkeeper, () => "timed out text");
+      vi.advanceTimersByTime(3000);
 
-    bookkeeper.begin(resolve);
-    bookkeeper.armTimeout(3000, "Timeout reached, length:");
-    vi.advanceTimersByTime(3000);
+      await expect(stop).resolves.toEqual({
+        transcript: "timed out text",
+        settlement: "timeout",
+      });
+      expect(bookkeeper.pending).toBe(false);
 
-    expect(resolve).toHaveBeenCalledWith("timed out text");
-    expect(bookkeeper.pending).toBe(false);
-
-    bookkeeper.complete();
-    expect(resolve).toHaveBeenCalledTimes(1);
+      bookkeeper.complete("confirmed");
+      await expect(stop).resolves.toEqual({
+        transcript: "timed out text",
+        settlement: "timeout",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("completes before the timeout without double-settling", () => {
+  it("completes before the timeout without double-settling", async () => {
     vi.useFakeTimers();
-    const cleanup = vi.fn();
-    const bookkeeper = createFinalizeBookkeeper({
-      cleanup,
-      getText: () => "early text",
-      loggerPrefix: "Test",
+    try {
+      const bookkeeper = makeBookkeeper(vi.fn());
+      const stop = begin(bookkeeper, () => "early text");
+      bookkeeper.complete("confirmed");
+      vi.advanceTimersByTime(5000);
+
+      await expect(stop).resolves.toEqual({
+        transcript: "early text",
+        settlement: "confirmed",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps working when cleanup closes a socket that settles synchronously", async () => {
+    // cleanup() closes the socket, whose `onclose` calls complete() again with
+    // a different settlement. The first settlement has to win and the second
+    // must not reach a cleared resolver.
+    let bookkeeper: ReturnType<typeof createFinalizeBookkeeper>;
+    const cleanup = vi.fn(() => bookkeeper.complete("socket_closed"));
+    bookkeeper = makeBookkeeper(cleanup);
+
+    const stop = begin(bookkeeper, () => "text");
+    bookkeeper.complete("confirmed");
+
+    await expect(stop).resolves.toEqual({
+      transcript: "text",
+      settlement: "confirmed",
     });
-    const resolve = vi.fn();
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
 
-    bookkeeper.begin(resolve);
-    bookkeeper.armTimeout(3000, "Timeout reached, length:");
-    bookkeeper.complete();
-    vi.advanceTimersByTime(5000);
+  it("releases a stop that joined the in-flight one with the same outcome", async () => {
+    const cleanup = vi.fn();
+    const bookkeeper = makeBookkeeper(cleanup);
+    const stop = begin(bookkeeper, () => "words");
 
-    expect(resolve).toHaveBeenCalledTimes(1);
-    expect(resolve).toHaveBeenCalledWith("early text");
+    const joined = bookkeeper.pendingOutcome();
+    expect(joined).not.toBeNull();
+
+    bookkeeper.complete("confirmed");
+
+    await expect(stop).resolves.toEqual({
+      transcript: "words",
+      settlement: "confirmed",
+    });
+    await expect(joined).resolves.toEqual({
+      transcript: "words",
+      settlement: "confirmed",
+    });
+    // Cleanup still runs exactly once, however many stops were waiting.
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops offering an in-flight promise once the stop has settled", async () => {
+    const bookkeeper = makeBookkeeper(vi.fn());
+    const stop = begin(bookkeeper, () => "words");
+
+    bookkeeper.complete("confirmed");
+
+    expect(bookkeeper.pendingOutcome()).toBeNull();
+    await stop;
+  });
+
+  it("keeps the last outcome for a later stop and records one that never began", async () => {
+    const bookkeeper = makeBookkeeper(vi.fn());
+    expect(bookkeeper.settledOutcome()).toBeNull();
+
+    const stop = begin(bookkeeper, () => "words");
+    bookkeeper.complete("socket_closed");
+    await stop;
+    expect(bookkeeper.settledOutcome()).toEqual({
+      transcript: "words",
+      settlement: "socket_closed",
+    });
+
+    // A stop that failed before it started waiting still leaves a record, so a
+    // retry reports it instead of claiming confirmation.
+    bookkeeper.record({ transcript: "later", settlement: "not_open" });
+    expect(bookkeeper.settledOutcome()).toEqual({
+      transcript: "later",
+      settlement: "not_open",
+    });
+  });
+
+  it("does not settle a stop twice when a terminal message follows a timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      const bookkeeper = makeBookkeeper(vi.fn());
+      const stop = begin(bookkeeper, () => "words");
+
+      vi.advanceTimersByTime(3000);
+      bookkeeper.complete("confirmed");
+
+      await expect(stop).resolves.toEqual({
+        transcript: "words",
+        settlement: "timeout",
+      });
+      expect(bookkeeper.settledOutcome()).toEqual({
+        transcript: "words",
+        settlement: "timeout",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
