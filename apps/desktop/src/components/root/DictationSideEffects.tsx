@@ -2463,11 +2463,13 @@ export const DictationSideEffects = () => {
         language: requestedLanguage,
       }: { mode: RecordingMode; language?: string | null },
       claim: (operation: number) => void,
+      voiceTake: { activated: boolean; keepFromSample: number | null } = {
+        activated: false,
+        keepFromSample: null,
+      },
     ) => {
-      // Consume the wake boundary once, before any early return, so a rejected
-      // voice start cannot leave it for a later manual start.
-      const keepFromSample = voiceKeepFromSampleRef.current;
-      voiceKeepFromSampleRef.current = null;
+      const keepFromSample = voiceTake.keepFromSample;
+      const voiceActivated = voiceTake.activated;
       const state = getAppState();
       assertDictationStartAvailable(
         hasActiveTakeRef.current,
@@ -2540,8 +2542,6 @@ export const DictationSideEffects = () => {
         getLogger().info(`Transcription prefs: mode=${transcriptPrefs.mode}`);
         let chunkAdmission: AudioChunkAdmission | null = null;
         const getChunkAdmission = () => chunkAdmission;
-        const voiceActivated = voiceOriginRef.current;
-        voiceOriginRef.current = false;
         const session = createTranscriptionSession(
           transcriptPrefs,
           getChunkAdmission,
@@ -2785,6 +2785,14 @@ export const DictationSideEffects = () => {
 
   const startDictationRecording = useCallback(
     async (claim: (operation: number) => void) => {
+      // Consume the wake boundary and origin once at entry, so a rejected start
+      // cannot leave them for a later manual start to inherit.
+      const voiceTake = {
+        activated: voiceOriginRef.current,
+        keepFromSample: voiceKeepFromSampleRef.current,
+      };
+      voiceOriginRef.current = false;
+      voiceKeepFromSampleRef.current = null;
       const state = getAppState();
       if (!getIsDictationUnlocked(state)) {
         getLogger().verbose("Dictation not unlocked, ignoring start");
@@ -2797,7 +2805,7 @@ export const DictationSideEffects = () => {
       }
 
       getLogger().info("Starting dictation recording");
-      await startRecording({ mode: "dictate" }, claim);
+      await startRecording({ mode: "dictate" }, claim, voiceTake);
     },
     [startRecording],
   );
