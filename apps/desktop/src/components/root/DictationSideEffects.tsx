@@ -208,6 +208,73 @@ const reportConversationOpenFailure = (error: unknown): void => {
   );
 };
 
+const playActivationCue = (
+  cue: "start" | "stop",
+  currentCue: "start" | "stop" | null,
+  audible: boolean | undefined,
+): void => {
+  if (currentCue !== cue || audible !== false) {
+    tryPlayAudioChime(
+      cue === "start" ? "start_recording_clip" : "stop_recording_clip",
+    );
+  }
+};
+
+const currentAudibleFeedback = (): boolean | undefined =>
+  getMyUserPreferences(getAppState())?.voiceActivationAudibleFeedback;
+
+const consumeActivationCue = (
+  cue: "start" | "stop",
+  cueRef: { current: "start" | "stop" | null },
+): void => {
+  playActivationCue(cue, cueRef.current, currentAudibleFeedback());
+  cueRef.current = null;
+};
+
+type ActivationHandle = {
+  start: () => void;
+  stop: () => void;
+};
+
+const handleVoiceActivationEvent = (
+  payload: { kind: string; cue?: string | null; phraseEndSample?: number },
+  cueRef: { current: "start" | "stop" | null },
+  activationRef: { current: ActivationHandle | null },
+): void => {
+  if (payload.kind === "start") {
+    cueRef.current = payload.cue === "start" ? "start" : null;
+    setPendingKeepFromSample(payload.phraseEndSample ?? null);
+    void activationRef.current?.start();
+  } else if (payload.kind === "stop") {
+    cueRef.current = payload.cue === "stop" ? "stop" : null;
+    void activationRef.current?.stop();
+  }
+};
+
+const subscribeVoiceActivation = (
+  cueRef: { current: "start" | "stop" | null },
+  activationRef: { current: ActivationHandle | null },
+): (() => void) => {
+  let unlisten: (() => void) | undefined;
+  let cancelled = false;
+  void listen<{
+    kind: string;
+    state: string;
+    phraseStartSample: number;
+    phraseEndSample: number;
+    cue: string | null;
+  }>("voice-activation://event", (event) => {
+    handleVoiceActivationEvent(event.payload, cueRef, activationRef);
+  }).then((cleanup) => {
+    if (cancelled) cleanup();
+    else unlisten = cleanup;
+  });
+  return () => {
+    cancelled = true;
+    unlisten?.();
+  };
+};
+
 const openPillConversationImpl = async (
   conversationId: string | undefined,
   isPendingPasteReview: boolean,
@@ -1292,14 +1359,6 @@ export const DictationSideEffects = () => {
   > | null>(null);
   const voiceActivationCueRef = useRef<"start" | "stop" | null>(null);
 
-  const shouldPlayActivationCue = (cue: "start" | "stop"): boolean => {
-    if (voiceActivationCueRef.current !== cue) return true;
-    return (
-      getMyUserPreferences(getAppState())?.voiceActivationAudibleFeedback !==
-      false
-    );
-  };
-
   const dictationController = useMemo(() => {
     const activation = bindRecordingActivation(
       async (claim) => {
@@ -1313,38 +1372,11 @@ export const DictationSideEffects = () => {
     return new ActivationController(activation.start, activation.stop, true);
   }, [revealPillForActivityIfHidden]);
 
-  useEffect(() => {
-    let unlisten: UnlistenFn | undefined;
-    let cancelled = false;
-    void listen<{
-      kind: string;
-      state: string;
-      phraseStartSample: number;
-      phraseEndSample: number;
-      cue: string | null;
-    }>("voice-activation://event", (event) => {
-      if (event.payload.kind === "start") {
-        voiceActivationCueRef.current =
-          event.payload.cue === "start" ? "start" : null;
-        setPendingKeepFromSample(event.payload.phraseEndSample);
-        void dictationActivationRef.current?.start();
-      } else if (event.payload.kind === "stop") {
-        voiceActivationCueRef.current =
-          event.payload.cue === "stop" ? "stop" : null;
-        void dictationActivationRef.current?.stop();
-      }
-    }).then((cleanup) => {
-      if (cancelled) {
-        cleanup();
-      } else {
-        unlisten = cleanup;
-      }
-    });
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
-  }, []);
+  useEffect(
+    () =>
+      subscribeVoiceActivation(voiceActivationCueRef, dictationActivationRef),
+    [],
+  );
 
   const agentController = useMemo(() => {
     const activation = bindRecordingActivation(
@@ -1650,10 +1682,7 @@ export const DictationSideEffects = () => {
     persistAllowedAtCapture: boolean;
   }> => {
     const persistAllowedAtCapture = isPersistenceAllowed();
-    if (shouldPlayActivationCue("stop")) {
-      tryPlayAudioChime("stop_recording_clip");
-    }
-    voiceActivationCueRef.current = null;
+    consumeActivationCue("stop", voiceActivationCueRef);
     getLogger().verbose("Invoking stop_recording and fetching a11y info");
     // Focus/app lookups (accessibility tree walk, icon extraction, app
     // target upsert) only feed post-processing and history, so they resolve
@@ -2510,10 +2539,7 @@ export const DictationSideEffects = () => {
         releaseAudioIntake(audioChunkUnlistenRef);
         audioChunkUnlistenRef.current = intake.unlisten;
 
-        if (shouldPlayActivationCue("start")) {
-          tryPlayAudioChime("start_recording_clip");
-        }
-        voiceActivationCueRef.current = null;
+        consumeActivationCue("start", voiceActivationCueRef);
         if (session.supportsStreaming()) {
           session.setInterimResultCallback(
             createCurrentSegmentGuard(
