@@ -1292,6 +1292,14 @@ export const DictationSideEffects = () => {
   > | null>(null);
   const voiceActivationCueRef = useRef<"start" | "stop" | null>(null);
 
+  const shouldPlayActivationCue = (cue: "start" | "stop"): boolean => {
+    if (voiceActivationCueRef.current !== cue) return true;
+    return (
+      getMyUserPreferences(getAppState())?.voiceActivationAudibleFeedback !==
+      false
+    );
+  };
+
   const dictationController = useMemo(() => {
     const activation = bindRecordingActivation(
       async (claim) => {
@@ -1642,10 +1650,7 @@ export const DictationSideEffects = () => {
     persistAllowedAtCapture: boolean;
   }> => {
     const persistAllowedAtCapture = isPersistenceAllowed();
-    if (
-      voiceActivationCueRef.current !== "stop" ||
-      getMyUserPreferences(getAppState())?.voiceActivationAudibleFeedback
-    ) {
+    if (shouldPlayActivationCue("stop")) {
       tryPlayAudioChime("stop_recording_clip");
     }
     voiceActivationCueRef.current = null;
@@ -2505,10 +2510,7 @@ export const DictationSideEffects = () => {
         releaseAudioIntake(audioChunkUnlistenRef);
         audioChunkUnlistenRef.current = intake.unlisten;
 
-        if (
-          voiceActivationCueRef.current !== "start" ||
-          getMyUserPreferences(getAppState())?.voiceActivationAudibleFeedback
-        ) {
+        if (shouldPlayActivationCue("start")) {
           tryPlayAudioChime("start_recording_clip");
         }
         voiceActivationCueRef.current = null;
