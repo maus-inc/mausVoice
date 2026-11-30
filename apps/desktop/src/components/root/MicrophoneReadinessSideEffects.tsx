@@ -738,8 +738,7 @@ function useMicrophoneInputs() {
   const voiceActivationEnabled = useAppStore(
     (state) => state.userPrefs?.voiceActivationEnabled ?? false,
   );
-  const enabled =
-    keepReadySetting === true || voiceActivationEnabled === true;
+  const enabled = keepReadySetting === true || voiceActivationEnabled === true;
   const prerollSeconds = useAppStore(
     (state) => state.userPrefs?.microphonePrerollSeconds ?? 0.5,
   );
