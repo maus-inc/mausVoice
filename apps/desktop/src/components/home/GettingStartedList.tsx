@@ -5,6 +5,7 @@ import { useMemo } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useLocalStorage } from "../../hooks/local-storage.hooks";
 import { useAppStore } from "../../store";
+import { cssTransition } from "../../styles/motion";
 import { getMyUser } from "../../utils/user.utils";
 import { StorageImage } from "../common/StorageImage";
 
@@ -26,7 +27,7 @@ function ChecklistRow({ item }: { item: ChecklistItem }) {
         px: 0.5,
         borderRadius: 1,
         "&:hover": { bgcolor: "var(--app-palette-level1)" },
-        transition: "background-color 0.15s",
+        transition: cssTransition("background-color"),
       }}
     >
       {item.done ? (
@@ -212,11 +213,22 @@ export function GettingStartedList() {
           </Typography>
           <Typography
             variant="caption"
+            component="button"
+            type="button"
             onClick={() => setDismissed(true)}
             sx={{
               color: "text.secondary",
               cursor: "pointer",
+              background: "none",
+              border: 0,
+              p: 0,
+              borderRadius: 0.5,
               "&:hover": { textDecoration: "underline" },
+              "&:focus-visible": {
+                outline: "2px solid",
+                outlineColor: "primary.main",
+                outlineOffset: 2,
+              },
             }}
           >
             <FormattedMessage defaultMessage="Skip" />
@@ -226,6 +238,7 @@ export function GettingStartedList() {
           variant="body2"
           sx={{
             color: "text.secondary",
+            fontVariantNumeric: "tabular-nums",
           }}
         >
           <FormattedMessage

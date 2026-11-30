@@ -10,6 +10,7 @@ import {
 } from "@mui/material";
 import { forwardRef, useState } from "react";
 import type { ReactNode } from "react";
+import { cssTransition, duration } from "../../styles/motion";
 import { OverflowTypography } from "./OverflowTypography";
 
 const normalizeSx = (sx?: SxProps | SxProps[]): SxProps[] => {
@@ -132,13 +133,10 @@ const ListTileContent = ({
   </Stack>
 );
 
-const ROW_TRANSITION = (theme: import("@mui/material/styles").Theme) =>
-  [
-    theme.transitions.create("background-color", {
-      duration: theme.transitions.duration.shortest,
-    }),
-    "transform 90ms var(--ease-out-cubic)",
-  ].join(", ");
+const ROW_TRANSITION = [
+  cssTransition("background-color"),
+  cssTransition("transform", duration.instant),
+].join(", ");
 
 const PRESS_STYLES = {
   "&:active:not(:disabled), &:focus-visible:active:not(:disabled), &.Mui-focusVisible:active:not(:disabled)":
@@ -220,7 +218,7 @@ const ListTileBody = ({
         onClick={onClick}
         disabled={disabled}
         disableRipple={disableRipple}
-        sx={(theme) => ({
+        sx={{
           position: "relative",
           zIndex: 1,
           transformOrigin: "center",
@@ -229,9 +227,9 @@ const ListTileBody = ({
           // Tested on macOS Apple Silicon, macOS Intel, Windows 11, and
           // Linux with integrated GPU. Press stays smooth without the hint.
           // Re-add willChange only if jank appears on low-end devices.
-          transition: ROW_TRANSITION(theme),
+          transition: ROW_TRANSITION,
           ...PRESS_STYLES,
-        })}
+        }}
       >
         {content}
       </ListItemButton>

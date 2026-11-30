@@ -2,7 +2,7 @@ import { Box, Stack } from "@mui/material";
 import { motion, useReducedMotion } from "framer-motion";
 import { useLayoutEffect, useRef } from "react";
 import { Outlet, useLocation, useMatch } from "react-router-dom";
-import { easeOutQuint } from "../../styles/motion";
+import { duration, easeOutQuint } from "../../styles/motion";
 import { TipToaster } from "../onboarding/TipToaster";
 import { TranscriptionDetailsDialog } from "../transcriptions/TranscriptionDetailsDialog";
 import { DashboardMenu } from "./DashboardMenu";
@@ -88,7 +88,7 @@ export default function DashboardPage() {
             initial={reduceMotion ? false : { opacity: 0, x: 8 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{
-              duration: reduceMotion ? 0 : 0.24,
+              duration: reduceMotion ? 0 : duration.enter,
               ease: easeOutQuint,
             }}
             sx={{

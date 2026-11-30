@@ -4,7 +4,6 @@ import {
   AccordionSummary,
   Box,
   Button,
-  CircularProgress,
   IconButton,
   Paper,
   Stack,
@@ -15,6 +14,7 @@ import { Mic } from "lucide-react";
 import { useEffect, useId, useMemo, useRef } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { countWords } from "../../utils/string.utils";
+import { BusyButtonLabel } from "../common/BusyButtonLabel";
 import { MetalChrome } from "../common/MetalChrome";
 import {
   useComposerFinish,
@@ -100,12 +100,16 @@ const ComposerTranscriptSection = ({
       aria-label={intl.formatMessage({ defaultMessage: "Transcript" })}
     />
     {editError && (
-      <Typography variant="caption" color="error">
+      <Typography variant="caption" color="error" role="alert">
         {editError}
       </Typography>
     )}
     <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-      <Typography variant="caption" color="text.secondary">
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{ fontVariantNumeric: "tabular-nums" }}
+      >
         <FormattedMessage
           defaultMessage="{count, plural, one {# word} other {# words}}"
           values={{ count: countWords(text) }}
@@ -198,6 +202,7 @@ const ComposerVoiceEditSection = ({
       <IconButton
         color={isListening ? "error" : "primary"}
         onClick={onToggleVoice}
+        aria-pressed={isListening}
         aria-label={intl.formatMessage({
           defaultMessage: "Dictate edit instruction",
         })}
@@ -211,10 +216,13 @@ const ComposerVoiceEditSection = ({
         variant="outlined"
         onClick={() => void onApply()}
         disabled={!instruction.trim() || isEditing || !hasGenerationProvider}
+        aria-busy={isEditing}
         sx={{ whiteSpace: "nowrap", minHeight: 40 }}
       >
         {isEditing ? (
-          <CircularProgress size={18} />
+          <BusyButtonLabel>
+            <FormattedMessage defaultMessage="Apply" />
+          </BusyButtonLabel>
         ) : (
           <FormattedMessage defaultMessage="Apply" />
         )}

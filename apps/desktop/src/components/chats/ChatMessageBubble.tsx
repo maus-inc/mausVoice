@@ -7,7 +7,11 @@ import {
   laterMessagesHaveToolActivity,
 } from "../../actions/chat.actions";
 import { getPendingPasteReview } from "../../actions/pending-paste-review.actions";
-import { useNoHoverPointer } from "../../styles/motion";
+import {
+  cssTransition,
+  duration,
+  useNoHoverPointer,
+} from "../../styles/motion";
 import { getLogger } from "../../utils/log.utils";
 import { useAppStore } from "../../store";
 import {
@@ -55,7 +59,7 @@ const MessageActions = ({
         // and focusable; only the pointer path is closed while it is idle.
         opacity: visible || noHover ? 1 : 0,
         pointerEvents: visible || noHover ? "auto" : "none",
-        transition: "opacity 120ms ease",
+        transition: cssTransition("opacity", duration.instant),
       }}
     >
       {items.map((item) => (

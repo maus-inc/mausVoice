@@ -10,10 +10,14 @@ import { setAppState } from "../../store";
 
 const mocks = vi.hoisted(() => ({
   send: vi.fn(),
+  loadMessages: vi.fn(),
   error: vi.fn(),
   showError: vi.fn(),
 }));
-vi.mock("../../actions/chat.actions", () => ({ sendChatMessage: mocks.send }));
+vi.mock("../../actions/chat.actions", () => ({
+  sendChatMessage: mocks.send,
+  loadChatMessages: mocks.loadMessages,
+}));
 vi.mock("../../actions/app.actions", () => ({
   showErrorSnackbar: mocks.showError,
 }));
@@ -101,4 +105,33 @@ it("reports a failed starter without copying its private error payload to logs",
   );
   expect(mocks.error.mock.calls).toEqual([["Failed to send message"]]);
   expect(mocks.showError).toHaveBeenCalledWith(error);
+});
+
+it("renders a message skeleton while loading and a retryable error state when loading fails", async () => {
+  mocks.loadMessages.mockResolvedValue(undefined);
+  const loadingState = structuredClone(INITIAL_APP_STATE);
+  loadingState.chat.messageLoadStatusByConversationId = { chat: "loading" };
+  setAppState(loadingState, true);
+
+  await render(<ConversationLayout conversationId="chat" />);
+  expect(
+    container.querySelector('[data-testid="conversation-messages-skeleton"]'),
+  ).not.toBeNull();
+  expect(container.querySelector('[role="button"]')).toBeNull();
+
+  act(() => {
+    const errorState = structuredClone(INITIAL_APP_STATE);
+    errorState.chat.messageLoadStatusByConversationId = { chat: "error" };
+    setAppState(errorState, true);
+  });
+
+  expect(
+    container.querySelector('[data-testid="list-load-error-state"]'),
+  ).not.toBeNull();
+  const retryButton = container.querySelector("button");
+  expect(retryButton).not.toBeNull();
+  await act(async () => {
+    retryButton?.click();
+  });
+  expect(mocks.loadMessages).toHaveBeenCalledWith("chat");
 });

@@ -24,6 +24,7 @@ import {
   type SettingHit,
 } from "../../utils/settings-registry";
 import { visuallyHidden } from "../../styles/a11y";
+import { cssTransition } from "../../styles/motion";
 import { useSettingsAvailability } from "./settings-availability";
 import { SETTINGS_PAGE_COPY } from "./settings-page-copy";
 import {
@@ -51,9 +52,9 @@ const settingsWideLayoutQuery = "@container settings-layout (min-width: 680px)";
  * The highlight is the text itself and nothing else. A filled box around the
  * current row made the rail look like a control standing beside the page rather
  * than the list of pages it is — and at eight rows, eight boxes waiting to be
- * filled is more furniture than navigation. Weight carries "you are here";
- * colour carries "this is live", which is the one thing a hovered row and the
- * current row share.
+ * filled is more furniture than navigation. Colour (`text.primary` vs
+ * `text.secondary`) carries "you are here"; weight stays constant so selecting
+ * a page never shifts the label's glyph width (#406 §4).
  */
 const SettingsRailLink = ({
   pageId,
@@ -73,11 +74,11 @@ const SettingsRailLink = ({
       px: 1.5,
       borderRadius: 1,
       fontSize: "0.8125rem",
-      fontWeight: selected ? 600 : 500,
+      fontWeight: 500,
       color: selected ? "text.primary" : "text.secondary",
       textDecoration: "none",
       whiteSpace: "nowrap",
-      transition: "color 150ms ease",
+      transition: cssTransition("color"),
       "&:hover": { color: "text.primary" },
       "&:focus-visible": {
         outline: "2px solid",

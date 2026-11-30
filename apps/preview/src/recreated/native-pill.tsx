@@ -12,16 +12,12 @@
  *  waveform: 3 white waves (freq .8/1.0/1.25, mult 1.6/1.35/1.05,
  *    offsets 0/.85/1.7, opacity 1/.78/.56), stroke 1.6, amplitude
  *    pill_h*0.75*clamp(level*mult, .03, 1.3), pad pill_h*0.1 ·
- *  loading: 2px track white .15, indicator 40% width white .7 ·
+ *  loading: 2px track white .15, indicator 40% width white .7; with stage_text:
+ *    dimmed track .08 / indicator .22 + feathered black .38 elliptical scrim ·
  *  paused: centered 40% bar white .45 on track white .1 ·
- *  idle label: Satoshi 12 white ("Click to dictate") ·
+ *  idle label: Satoshi 12 white .55*expand_t ("Click to dictate") ·
  *  edge gradients: black .9*expand_t, left 18% / right 15% ·
- *  expand spring stiffness 200.
- *
- * KNOWN UNKNOWN: the expand spring's damping ratio is not in constants.rs
- * (only SPRING_STIFFNESS 200). The recreation uses damping tuned to settle
- * without overshoot per DESIGN.md ("never spring-bounce on a tool") —
- * flagged in specs/native-pill.md.
+ *  expand spring stiffness 320, critically damped (2*sqrt(k) in rust_pill_shared::spring).
  */
 import { Box, Typography } from "@mui/material";
 import { useReducedMotion } from "framer-motion";
@@ -37,8 +33,8 @@ const MIN_W = 48;
 const MIN_H = 6;
 const IDLE_BG = 0.6;
 const BORDER_ALPHA = 0.3;
-const SPRING_K = 200;
-const SPRING_D = 2 * Math.sqrt(200); // critically damped — see header note
+const SPRING_K = 320;
+const SPRING_D = 2 * Math.sqrt(SPRING_K);
 const LEVEL_SMOOTHING = 0.18;
 const TARGET_DECAY = 0.985;
 const PHASE_STEP = 0.11;
@@ -53,6 +49,12 @@ const LOAD_IND_ALPHA = 0.7;
 const LOAD_DIM_TRACK_ALPHA = 0.08;
 const LOAD_DIM_IND_ALPHA = 0.22;
 const STAGE_TEXT_ALPHA = 0.9;
+const STAGE_SCRIM_ALPHA = 0.38;
+const STAGE_SCRIM_PAD_X = 8;
+const STAGE_SCRIM_PAD_Y = 4;
+const STAGE_SCRIM_FEATHER_X = 10;
+const STAGE_SCRIM_FEATHER_Y = 7;
+const LABEL_BASE_ALPHA = 0.55;
 
 const WAVES = [
   { frequency: 0.8, multiplier: 1.6, phaseOffset: 0, opacity: 1 },
@@ -138,9 +140,10 @@ const paintLoadingBar = (
   }
 };
 
-const paintStageLabel = (
+const paintStageScrim = (
   ctx: CanvasRenderingContext2D,
-  stage: string,
+  textW: number,
+  textH: number,
   opts: {
     rx: number;
     ry: number;
@@ -149,10 +152,53 @@ const paintStageLabel = (
     expand: number;
   },
 ) => {
+  const alpha = STAGE_SCRIM_ALPHA * Math.min(1, Math.max(0, opts.expand));
+  if (alpha <= 0 || textW <= 0 || textH <= 0) return;
+  const coreW = Math.min(textW + 2 * STAGE_SCRIM_PAD_X, opts.pillW);
+  const coreH = Math.min(textH + 2 * STAGE_SCRIM_PAD_Y, opts.pillH);
+  const outerW = Math.min(coreW + 2 * STAGE_SCRIM_FEATHER_X, opts.pillW);
+  const outerH = Math.min(coreH + 2 * STAGE_SCRIM_FEATHER_Y, opts.pillH);
+  const radiusX = outerW / 2;
+  const radiusY = outerH / 2;
+  if (radiusX <= 0 || radiusY <= 0) return;
+  const centerX = opts.rx + opts.pillW / 2;
+  const centerY = opts.ry + opts.pillH / 2;
+  const flatFraction = Math.min(
+    0.9,
+    Math.max(0, Math.hypot(textW / 2 / radiusX, textH / 2 / radiusY)),
+  );
+  ctx.save();
+  ctx.translate(centerX, centerY);
+  ctx.scale(radiusX, radiusY);
+  const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  grad.addColorStop(0, `rgba(0,0,0,${alpha.toFixed(3)})`);
+  grad.addColorStop(flatFraction, `rgba(0,0,0,${alpha.toFixed(3)})`);
+  grad.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(0, 0, 1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+};
+
+const paintStageLabel = (
+  ctx: CanvasRenderingContext2D,
+  stage: string,
+  opts: {
+    rx: number;
+    ry: number;
+    pillW: number;
+    pillH: number;
+    expandedW: number;
+    expand: number;
+  },
+) => {
   ctx.font = "12px Satoshi, system-ui, sans-serif";
-  const maxW = Math.max(opts.pillW - 16, 0);
+  const maxW = Math.max(Math.max(opts.pillW, opts.expandedW) - 16, 0);
   const label = elideTextToWidth(ctx, stage, maxW);
   if (!label) return;
+  const textW = Math.max(ctx.measureText(label).width, 1);
+  paintStageScrim(ctx, textW, 12, opts);
   ctx.fillStyle = `rgba(255,255,255,${(STAGE_TEXT_ALPHA * opts.expand).toFixed(3)})`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -330,7 +376,14 @@ export const NativePillCanvas = ({
             indicatorAlpha: baseInd * expand,
           });
           if (stage) {
-            paintStageLabel(ctx, stage, { rx, ry, pillW, pillH, expand });
+            paintStageLabel(ctx, stage, {
+              rx,
+              ry,
+              pillW,
+              pillH,
+              expandedW: s.expandedW,
+              expand,
+            });
           }
         });
       }
@@ -352,7 +405,7 @@ export const NativePillCanvas = ({
 
       if (expand > 0.5 && s.phase === "idle" && s.hovered) {
         ctx.font = "12px Satoshi, system-ui, sans-serif";
-        ctx.fillStyle = `rgba(255,255,255,${expand.toFixed(3)})`;
+        ctx.fillStyle = `rgba(255,255,255,${(LABEL_BASE_ALPHA * expand).toFixed(3)})`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText("Click to dictate", rx + pillW / 2, ry + pillH / 2 + 0.5);

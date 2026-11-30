@@ -84,6 +84,20 @@ export const threadDayGroup = (
   return "earlier";
 };
 
+export const formatThreadDayGroupLabel = (
+  intl: IntlShape,
+  group: ThreadDayGroup,
+): string => {
+  switch (group) {
+    case "today":
+      return intl.formatMessage({ defaultMessage: "Today" });
+    case "yesterday":
+      return intl.formatMessage({ defaultMessage: "Yesterday" });
+    case "earlier":
+      return intl.formatMessage({ defaultMessage: "Earlier" });
+  }
+};
+
 /** Compact time for chat surfaces, e.g. "10:40 PM". */
 export const formatShortTime = (intl: IntlShape, isoDate: string): string =>
   intl.formatTime(new Date(isoDate), {

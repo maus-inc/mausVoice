@@ -7,7 +7,10 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   state: {
     transcriptionById: {} as Record<string, Transcription>,
-    transcriptions: { transcriptionIds: [] as string[] },
+    transcriptions: {
+      transcriptionIds: [] as string[],
+      status: "idle" as "idle" | "loading" | "success" | "error",
+    },
   },
 }));
 vi.mock("../repos", () => ({
@@ -60,6 +63,7 @@ describe("visible transcription loads", () => {
     mocks.error.mockReset();
     mocks.state.transcriptionById = {};
     mocks.state.transcriptions.transcriptionIds = [];
+    mocks.state.transcriptions.status = "idle";
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -306,5 +310,105 @@ describe("visible transcription loads", () => {
     await refresh;
     expect(mocks.state.transcriptions.transcriptionIds).toEqual(["one"]);
     expect(mocks.list).toHaveBeenCalledTimes(2);
+  });
+
+  it("tracks loading -> success on initial hydration and preserves settled status during refresh", async () => {
+    const { refreshVisibleTranscriptions } =
+      await import("./visible-transcriptions");
+    const first = deferred<Transcription[]>();
+    mocks.list.mockReturnValueOnce(first.promise);
+
+    const initialLoad = refreshVisibleTranscriptions(() => true);
+    expect(mocks.state.transcriptions.status).toBe("loading");
+
+    first.resolve([row("one")]);
+    await initialLoad;
+    expect(mocks.state.transcriptions.status).toBe("success");
+
+    // A background refresh when rows are already in memory must not flip
+    // status back to "loading" and re-skeleton over settled data (#406 §4).
+    const second = deferred<Transcription[]>();
+    mocks.list.mockReturnValueOnce(second.promise);
+    const backgroundRefresh = refreshVisibleTranscriptions(() => true);
+    expect(mocks.state.transcriptions.status).toBe("success");
+    second.resolve([row("one"), row("two")]);
+    await backgroundRefresh;
+    expect(mocks.state.transcriptions.status).toBe("success");
+  });
+
+  it("keeps status as success across refreshes after settling with zero rows", async () => {
+    const { refreshVisibleTranscriptions } =
+      await import("./visible-transcriptions");
+    mocks.list.mockResolvedValueOnce([]);
+    await refreshVisibleTranscriptions(() => true);
+    expect(mocks.state.transcriptions.status).toBe("success");
+    expect(mocks.state.transcriptions.transcriptionIds).toEqual([]);
+
+    // Revisiting or refreshing an already-settled empty History view must not
+    // revert status to "loading" and flash the initial skeleton over the
+    // empty state.
+    const next = deferred<Transcription[]>();
+    mocks.list.mockReturnValueOnce(next.promise);
+    const revisit = refreshVisibleTranscriptions(() => true);
+    expect(mocks.state.transcriptions.status).toBe("success");
+    next.resolve([]);
+    await revisit;
+    expect(mocks.state.transcriptions.status).toBe("success");
+  });
+
+  it("marks status as error when the repository rejects and rethrows for the caller", async () => {
+    const { refreshVisibleTranscriptions } =
+      await import("./visible-transcriptions");
+    mocks.list.mockRejectedValueOnce(new Error("db locked"));
+
+    await expect(refreshVisibleTranscriptions(() => true)).rejects.toThrow(
+      "db locked",
+    );
+    expect(mocks.state.transcriptions.status).toBe("error");
+
+    // Retrying from an error state must transition back through "loading" to
+    // "success" once the repository recovers.
+    const retry = deferred<Transcription[]>();
+    mocks.list.mockReturnValueOnce(retry.promise);
+    const retryPromise = refreshVisibleTranscriptions(() => true);
+    expect(mocks.state.transcriptions.status).toBe("loading");
+    retry.resolve([row("recovered")]);
+    await retryPromise;
+    expect(mocks.state.transcriptions.status).toBe("success");
+
+    // A later background refresh that rejects must preserve the settled
+    // "success" status so route exit cleanup retains the cached rows.
+    mocks.list.mockRejectedValueOnce(new Error("transient busy"));
+    await expect(refreshVisibleTranscriptions(() => true)).rejects.toThrow(
+      "transient busy",
+    );
+    expect(mocks.state.transcriptions.status).toBe("success");
+    expect(mocks.state.transcriptions.transcriptionIds).toEqual(["recovered"]);
+  });
+
+  it("preserves a transcription inserted while an older repository snapshot is in flight", async () => {
+    const { refreshVisibleTranscriptions } =
+      await import("./visible-transcriptions");
+    const pending = deferred<Transcription[]>();
+    const older = row("older");
+    const insertedMidFlight: Transcription = {
+      ...row("inserted-mid-flight"),
+      createdAt: "2026-09-25T15:00:00.000Z",
+    };
+    mocks.list.mockReturnValueOnce(pending.promise);
+
+    const refresh = refreshVisibleTranscriptions(() => true);
+    mocks.state.transcriptionById = {
+      "inserted-mid-flight": insertedMidFlight,
+    };
+    mocks.state.transcriptions.transcriptionIds = ["inserted-mid-flight"];
+
+    pending.resolve([older]);
+    await refresh;
+
+    expect(mocks.state.transcriptions.transcriptionIds).toEqual([
+      "inserted-mid-flight",
+      "older",
+    ]);
   });
 });

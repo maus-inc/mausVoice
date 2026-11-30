@@ -17,6 +17,7 @@ import {
 import { MorphIcon } from "morphicons/react";
 import { useCallback, useMemo, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
+import { cssTransition } from "../../styles/motion";
 
 type ThemeChoice = "light" | "dark" | "system";
 
@@ -87,14 +88,11 @@ export const ThemeModeToggle = () => {
             borderRadius: 1.5,
             color: "text.secondary",
             // Motion per DESIGN.md: 120-180ms ease-out, no spring-bounce on tools.
-            transition: (theme) =>
-              theme.transitions.create(
-                ["background-color", "color", "transform"],
-                {
-                  duration: 150,
-                  easing: theme.transitions.easing.easeOut,
-                },
-              ),
+            transition: [
+              cssTransition("background-color"),
+              cssTransition("color"),
+              cssTransition("transform"),
+            ].join(", "),
             "&:hover": {
               backgroundColor: "action.hover",
               color: "text.primary",

@@ -291,6 +291,16 @@ describe("ChangelogDialog", () => {
 
     expect(document.body.textContent).toContain("No releases found yet.");
   });
+
+  it("renders a content-shaped skeleton while initially loading release history", async () => {
+    fetchChangelogMock.mockReturnValueOnce(new Promise(() => {}));
+    renderDialog();
+    await flush();
+
+    expect(
+      document.querySelector('[data-testid="changelog-dialog-skeleton"]'),
+    ).not.toBeNull();
+  });
 });
 
 it("renders the Close button from the selected locale's real catalog", async () => {

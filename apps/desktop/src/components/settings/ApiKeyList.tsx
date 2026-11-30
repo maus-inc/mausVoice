@@ -43,7 +43,7 @@ import { useAppStore } from "../../store";
 import { ProviderLogo } from "../common/provider-logos/ProviderLogo";
 import { getModelProviderRepo } from "../../repos";
 import type { FetchModelsOptions } from "../../repos/model-provider.repo";
-import { cssEase, duration, easeOutQuint } from "../../styles/motion";
+import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
 import { selectedOutlineSx } from "../../styles/selection";
 import {
   apiKeyNeedsAttention,
@@ -795,7 +795,7 @@ const ApiKeyCardAction = ({
   color,
   icon,
 }: {
-  title: React.ReactNode;
+  title: string;
   onClick: () => void;
   disabled: boolean;
   color?: "error";
@@ -805,6 +805,7 @@ const ApiKeyCardAction = ({
     <span>
       <IconButton
         size="small"
+        aria-label={title}
         color={color}
         onClick={onClick}
         disabled={disabled}
@@ -924,7 +925,7 @@ const ApiKeyCard = ({
           flexDirection: "column",
           gap: 1.5,
           width: "100%",
-          transition: "border-color 0.2s ease, box-shadow 0.2s ease",
+          transition: `${cssTransition("border-color", duration.base)}, ${cssTransition("box-shadow", duration.base)}`,
         },
         selected && selectedOutlineSx,
       ]}
@@ -977,7 +978,11 @@ const ApiKeyCard = ({
             color: "inherit",
             textAlign: "left",
             cursor: "pointer",
-            transition: `background-color ${duration.fast * 1000}ms ${cssEase(easeOutQuint)}`,
+            transition: cssTransition(
+              "background-color",
+              duration.fast,
+              easeOutQuint,
+            ),
             "&:hover": { bgcolor: "action.hover" },
             "&:focus-visible": {
               outline: `2px solid ${theme.vars?.palette.primary.main ?? theme.palette.primary.main}`,
@@ -1082,13 +1087,13 @@ const ApiKeyCard = ({
             )}
           </Button>
           <ApiKeyCardAction
-            title={<FormattedMessage defaultMessage="Edit key" />}
+            title={intl.formatMessage({ defaultMessage: "Edit key" })}
             onClick={onEdit}
             disabled={deleting || testing}
             icon={<Pencil size={16} strokeWidth={1.9} />}
           />
           <ApiKeyCardAction
-            title={<FormattedMessage defaultMessage="Delete key" />}
+            title={intl.formatMessage({ defaultMessage: "Delete key" })}
             onClick={onDelete}
             disabled={deleting || testing}
             color="error"
@@ -1135,6 +1140,9 @@ const supportsContext = (key: SettingsApiKey, context: ApiKeyListContext) => {
 
 const generateApiKeyId = () =>
   `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+const isPendingApiKeysStatus = (status: string): boolean =>
+  status === "idle" || status === "loading";
 
 export const ApiKeyList = ({
   selectedApiKeyId,
@@ -1353,6 +1361,8 @@ export const ApiKeyList = ({
   const loadingState = (
     <Stack
       spacing={1}
+      role="status"
+      aria-busy="true"
       sx={{
         alignItems: "center",
       }}
@@ -1431,7 +1441,8 @@ export const ApiKeyList = ({
     </Stack>
   );
 
-  const shouldShowLoading = status === "loading" && apiKeys.length === 0;
+  const shouldShowLoading =
+    isPendingApiKeysStatus(status) && apiKeys.length === 0;
   const shouldShowError = status === "error" && apiKeys.length === 0;
   const shouldShowEmpty =
     apiKeys.length === 0 &&

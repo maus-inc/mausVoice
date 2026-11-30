@@ -202,9 +202,14 @@ export const TranscriptionDetailsDialog = () => {
                       <Button
                         size="small"
                         variant="contained"
+                        aria-busy={isSavingFinal}
                         startIcon={
                           isSavingFinal ? (
-                            <CircularProgress size={16} color="inherit" />
+                            <CircularProgress
+                              size={16}
+                              color="inherit"
+                              aria-hidden="true"
+                            />
                           ) : (
                             <CheckRoundedIcon />
                           )
@@ -413,9 +418,10 @@ export const TranscriptionDetailsDialog = () => {
       </DialogContent>
       <DialogActions>
         <Button
+          aria-busy={isRetranscribing}
           startIcon={
             isRetranscribing ? (
-              <CircularProgress size={16} color="inherit" />
+              <CircularProgress size={16} color="inherit" aria-hidden="true" />
             ) : (
               retranscribeResultIcon
             )

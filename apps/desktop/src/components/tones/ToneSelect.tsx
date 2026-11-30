@@ -83,6 +83,10 @@ const ToneOptionLabel = ({
         !tone.isSystem && (
           <IconButton
             size="small"
+            aria-label={intl.formatMessage(
+              { defaultMessage: "Edit style: {toneName}" },
+              { toneName: tone.name },
+            )}
             onClick={(event) => {
               event.stopPropagation();
               event.preventDefault();

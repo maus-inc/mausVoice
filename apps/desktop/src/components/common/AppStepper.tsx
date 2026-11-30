@@ -7,6 +7,7 @@ import {
   type SxProps,
 } from "@mui/material";
 import { isDefined } from "@maus-inc/utilities";
+import { cssTransition, duration } from "../../styles/motion";
 
 export type AppStepperStep = {
   label: string;
@@ -36,10 +37,13 @@ export const AppStepper = ({
     py: 0.5,
   };
 
-  const transition = theme.transitions.create(
-    ["background-color", "padding", "font-size", "color", "transform"],
-    { duration: theme.transitions.duration.short },
-  );
+  const transition = [
+    cssTransition("background-color", duration.base),
+    cssTransition("padding", duration.base),
+    cssTransition("font-size", duration.base),
+    cssTransition("color", duration.base),
+    cssTransition("transform", duration.base),
+  ].join(", ");
 
   return (
     <Stepper activeStep={index} orientation="vertical" sx={sx}>

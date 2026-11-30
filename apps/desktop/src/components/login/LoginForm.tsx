@@ -1,4 +1,4 @@
-import { Collapse, Stack, Typography } from "@mui/material";
+import { Collapse, Stack, Typography, useMediaQuery } from "@mui/material";
 import { useEffect, useState } from "react";
 import { FormattedMessage } from "react-intl";
 import { useSearchParams } from "react-router-dom";
@@ -7,6 +7,7 @@ import { useOnExit } from "../../hooks/helper.hooks";
 import { useConsumeQueryParams } from "../../hooks/navigation.hooks";
 import { INITIAL_LOGIN_STATE, LoginMode } from "../../state/login.state";
 import { produceAppState, useAppStore } from "../../store";
+import { reducedMotionQuery } from "../../styles/motion";
 import { ResetPasswordForm } from "./ResetPasswordForm";
 import { ResetSentForm } from "./ResetSentForm";
 import { SignInForm } from "./SignInForm";
@@ -31,6 +32,11 @@ type LoginFormProps = {
   defaultMode?: LoginMode;
 };
 
+const useLoginCollapseTimeout = (animate: boolean): number => {
+  const prefersReducedMotion = useMediaQuery(reducedMotionQuery);
+  return animate && !prefersReducedMotion ? 400 : 0;
+};
+
 export const LoginForm = ({
   hideModeSwitch = false,
   defaultMode,
@@ -50,6 +56,7 @@ export const LoginForm = ({
 
   const mode = useMode();
   const errorMessage = useAppStore((state) => state.login.errorMessage);
+  const timeout = useLoginCollapseTimeout(animate);
 
   useOnExit(() => {
     produceAppState((draft) => {
@@ -65,8 +72,6 @@ export const LoginForm = ({
       }
     });
   });
-
-  const timeout = animate ? 400 : 0;
 
   return (
     <Stack spacing={1.5}>
@@ -113,6 +118,7 @@ export const LoginForm = ({
 
       {errorMessage && (
         <Typography
+          role="alert"
           color="error"
           sx={{
             textAlign: "center",

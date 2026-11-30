@@ -1,6 +1,6 @@
 import {
+  Box,
   Button,
-  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -9,10 +9,13 @@ import {
   Typography,
 } from "@mui/material";
 import { useId } from "react";
-import { FormattedMessage } from "react-intl";
+import { FormattedMessage, useIntl } from "react-intl";
+import { loadHotkeys } from "../../actions/hotkey.actions";
 import { produceAppState, useAppStore } from "../../store";
 import { getIsAssistantModeEnabled } from "../../utils/assistant-mode.utils";
 import { getEffectiveStylingMode } from "../../utils/feature.utils";
+import { logOnRejection } from "../../utils/promise.utils";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { HotkeySetting } from "./HotkeySetting";
 import {
   DIALOG_SHORTCUTS,
@@ -20,7 +23,52 @@ import {
   shortcutDescription,
 } from "./shortcut-copy";
 
+const SHORTCUT_SKELETON_ROWS = [
+  ["34%", "78%"],
+  ["38%", "72%"],
+  ["42%", "82%"],
+  ["36%", "74%"],
+  ["32%", "68%"],
+] as const;
+
+const ShortcutsDialogSkeleton = ({ label }: { label: string }) => {
+  const barSx = useSkeletonBarSx();
+  return (
+    <Stack
+      spacing={3}
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+      data-testid="shortcuts-dialog-skeleton"
+    >
+      {SHORTCUT_SKELETON_ROWS.map(([titleWidth, descriptionWidth]) => (
+        <Stack
+          key={`${titleWidth}-${descriptionWidth}`}
+          direction="row"
+          spacing={2}
+          sx={{ alignItems: "flex-start", justifyContent: "space-between" }}
+        >
+          <Stack spacing={0.75} sx={{ flex: 1 }}>
+            <Box sx={{ ...barSx, width: titleWidth, height: 16 }} />
+            <Box sx={{ ...barSx, width: descriptionWidth, height: 14 }} />
+          </Stack>
+          <Box
+            sx={{
+              ...barSx,
+              width: 112,
+              height: 36,
+              borderRadius: 1.5,
+              flexShrink: 0,
+            }}
+          />
+        </Stack>
+      ))}
+    </Stack>
+  );
+};
+
 export const ShortcutsDialog = () => {
+  const intl = useIntl();
   const titleId = useId();
   const descriptionId = useId();
   const assistantModeEnabled = useAppStore(getIsAssistantModeEnabled);
@@ -37,17 +85,36 @@ export const ShortcutsDialog = () => {
   };
 
   const renderContent = () => {
-    if (hotkeysStatus === "loading") {
+    if (hotkeysStatus === "idle" || hotkeysStatus === "loading") {
+      return (
+        <ShortcutsDialogSkeleton
+          label={intl.formatMessage({ defaultMessage: "Loading shortcuts" })}
+        />
+      );
+    }
+
+    if (hotkeysStatus === "error") {
       return (
         <Stack
           direction="row"
+          spacing={2}
           sx={{
-            justifyContent: "center",
+            py: 2,
             alignItems: "center",
-            py: 4,
+            justifyContent: "space-between",
           }}
         >
-          <CircularProgress size={24} />
+          <Typography variant="body2" color="text.secondary" role="status">
+            <FormattedMessage defaultMessage="Could not load shortcuts" />
+          </Typography>
+          <Button
+            size="small"
+            onClick={() =>
+              logOnRejection(loadHotkeys(), "shortcuts dialog: loadHotkeys")
+            }
+          >
+            <FormattedMessage defaultMessage="Try again" />
+          </Button>
         </Stack>
       );
     }

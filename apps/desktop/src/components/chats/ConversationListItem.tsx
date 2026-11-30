@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 import { Conversation } from "@maus-inc/types";
 import { formatShortDate, formatShortTime } from "../../utils/date.utils";
+import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
 import { surfaces, text } from "../../styles/palette";
 import {
   MenuPopoverBuilder,
@@ -33,20 +34,19 @@ const TimestampText = ({ value, hidden, hiddenShift }: TimestampTextProps) => (
   <Box
     component="span"
     aria-hidden={hidden ? "true" : undefined}
-    sx={(theme) => ({
+    sx={{
       gridArea: "1 / 1",
       opacity: hidden ? 0 : 1,
       transform: hidden ? `translateY(${hiddenShift}px)` : "none",
-      transition: theme.transitions.create(["opacity", "transform"], {
-        duration: theme.transitions.duration.short,
-        easing: theme.transitions.easing.easeOut,
-      }),
+      transition: [cssTransition("opacity"), cssTransition("transform")].join(
+        ", ",
+      ),
       // Users who prefer reduced motion get an instant swap with no slide.
       "@media (prefers-reduced-motion: reduce)": {
         transform: "none",
         transition: "none",
       },
-    })}
+    }}
   >
     {value}
   </Box>
@@ -213,7 +213,7 @@ export const ConversationListItem = ({
                 opacity: 1,
                 pointerEvents: "auto",
               },
-              transition: "opacity 150ms cubic-bezier(0.23, 1, 0.32, 1)",
+              transition: cssTransition("opacity", duration.fast, easeOutQuint),
               "@media (prefers-reduced-motion: reduce)": {
                 transition: "none",
               },

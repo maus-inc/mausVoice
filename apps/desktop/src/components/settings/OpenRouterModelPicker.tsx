@@ -1,7 +1,7 @@
 import { Check, ChevronDown, Search, Star, X } from "lucide-react";
 import {
   Box,
-  CircularProgress,
+  Button,
   Divider,
   IconButton,
   InputAdornment,
@@ -22,7 +22,9 @@ import {
   toggleOpenRouterFavoriteModel,
 } from "../../actions/openrouter.actions";
 import { useAppStore } from "../../store";
+import { useNoHoverPointer } from "../../styles/motion";
 import { activeRowSx } from "../../styles/selection";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 
 type OpenRouterModelPickerProps = {
   apiKeyId: string;
@@ -45,6 +47,41 @@ type ListItem =
   | { type: "model"; model: OpenRouterModel; isFavorite: boolean }
   | { type: "divider" };
 
+const MODEL_SKELETON_ROWS = [
+  { nameWidth: "46%", idWidth: "62%" },
+  { nameWidth: "54%", idWidth: "70%" },
+  { nameWidth: "38%", idWidth: "56%" },
+  { nameWidth: "50%", idWidth: "66%" },
+  { nameWidth: "42%", idWidth: "58%" },
+] as const;
+
+const OpenRouterModelListSkeleton = () => {
+  const intl = useIntl();
+  const barSx = useSkeletonBarSx();
+  return (
+    <Stack
+      role="status"
+      aria-busy="true"
+      aria-label={intl.formatMessage({ defaultMessage: "Loading models..." })}
+      data-testid="openrouter-models-skeleton"
+      spacing={0.5}
+      sx={{ height: 320, px: 1.5, py: 1.5, overflow: "hidden" }}
+    >
+      <Box sx={{ ...barSx, width: 88, height: 11, mb: 0.75 }} />
+      {MODEL_SKELETON_ROWS.map((row) => (
+        <Stack
+          key={`${row.nameWidth}-${row.idWidth}`}
+          spacing={0.5}
+          sx={{ py: 1 }}
+        >
+          <Box sx={{ ...barSx, width: row.nameWidth, height: 13 }} />
+          <Box sx={{ ...barSx, width: row.idWidth, height: 11 }} />
+        </Stack>
+      ))}
+    </Stack>
+  );
+};
+
 const ModelRow = ({
   model,
   selected,
@@ -54,18 +91,27 @@ const ModelRow = ({
 }: ModelRowProps) => {
   const intl = useIntl();
   const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const noHover = useNoHoverPointer();
+  const favoriteLabel = isFavorite
+    ? intl.formatMessage({ defaultMessage: "Remove from favorites" })
+    : intl.formatMessage({ defaultMessage: "Add to favorites" });
 
   return (
     <Box
-      onClick={onSelect}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setFocused(false);
+        }
+      }}
       data-active={selected}
       sx={{
         pl: 1.25,
         pr: 1.5,
         py: 1,
-        cursor: "pointer",
         display: "flex",
         alignItems: "center",
         gap: 1,
@@ -73,12 +119,37 @@ const ModelRow = ({
         ...activeRowSx,
       }}
     >
-      <Box sx={{ flex: 1, minWidth: 0 }}>
+      <Box
+        role="button"
+        tabIndex={0}
+        aria-pressed={selected}
+        onClick={onSelect}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onSelect();
+          }
+        }}
+        sx={{
+          flex: 1,
+          minWidth: 0,
+          cursor: "pointer",
+          borderRadius: 0.5,
+          "&:focus-visible": {
+            outline: "2px solid",
+            outlineColor: "primary.main",
+            outlineOffset: 2,
+          },
+        }}
+      >
         <Typography
           variant="body2"
           noWrap
           sx={{
-            fontWeight: selected ? 600 : 400,
+            // `activeRowSx` on the row and the trailing check carry selection;
+            // changing weight on select shifts the text width (#406 §4).
+            fontWeight: 500,
             lineHeight: 1.3,
           }}
         >
@@ -95,9 +166,10 @@ const ModelRow = ({
           {model.id}
         </Typography>
       </Box>
-      {(hovered || isFavorite) && (
+      {(hovered || focused || isFavorite || noHover) && (
         <IconButton
           size="small"
+          aria-label={favoriteLabel}
           onClick={(e) => {
             e.stopPropagation();
             onToggleFavorite();
@@ -122,6 +194,61 @@ const ModelRow = ({
           aria-label={intl.formatMessage({ defaultMessage: "Selected" })}
         />
       )}
+    </Box>
+  );
+};
+
+const ModelSearchHeader = ({
+  searchQuery,
+  onSearchChange,
+  onCollapse,
+}: {
+  searchQuery: string;
+  onSearchChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
+  onCollapse: () => void;
+}) => {
+  const intl = useIntl();
+  return (
+    <Box sx={{ p: 1.5, borderBottom: 1, borderColor: "divider" }}>
+      <TextField
+        fullWidth
+        size="small"
+        placeholder={intl.formatMessage({
+          defaultMessage: "Search models...",
+        })}
+        value={searchQuery}
+        onChange={onSearchChange}
+        autoFocus
+        slotProps={{
+          input: {
+            startAdornment: (
+              <InputAdornment position="start">
+                <Search
+                  size={20}
+                  strokeWidth={1.9}
+                  style={{
+                    color: "var(--app-palette-text-secondary)",
+                  }}
+                />
+              </InputAdornment>
+            ),
+            endAdornment: (
+              <InputAdornment position="end">
+                <IconButton
+                  size="small"
+                  aria-label={intl.formatMessage({
+                    defaultMessage: "Close",
+                  })}
+                  onClick={onCollapse}
+                  edge="end"
+                >
+                  <X size={20} strokeWidth={1.9} />
+                </IconButton>
+              </InputAdornment>
+            ),
+          },
+        }}
+      />
     </Box>
   );
 };
@@ -255,9 +382,18 @@ export const OpenRouterModelPicker = ({
   if (!expanded) {
     return (
       <Paper
+        component="button"
+        type="button"
+        disabled={disabled}
+        aria-expanded="false"
         variant="outlined"
         onClick={handleExpand}
         sx={{
+          width: "100%",
+          textAlign: "left",
+          font: "inherit",
+          color: "inherit",
+          bgcolor: "background.paper",
           px: 1.5,
           py: 1,
           cursor: disabled ? "default" : "pointer",
@@ -267,6 +403,11 @@ export const OpenRouterModelPicker = ({
           opacity: disabled ? 0.5 : 1,
           "&:hover": {
             borderColor: disabled ? "divider" : "action.active",
+          },
+          "&:focus-visible": {
+            outline: "2px solid",
+            outlineColor: "primary.main",
+            outlineOffset: 2,
           },
         }}
       >
@@ -303,72 +444,40 @@ export const OpenRouterModelPicker = ({
       }}
     >
       {/* Header with search */}
-      <Box sx={{ p: 1.5, borderBottom: 1, borderColor: "divider" }}>
-        <TextField
-          fullWidth
-          size="small"
-          placeholder="Search models..."
-          value={searchQuery}
-          onChange={handleSearchChange}
-          autoFocus
-          slotProps={{
-            input: {
-              startAdornment: (
-                <InputAdornment position="start">
-                  <Search
-                    size={20}
-                    strokeWidth={1.9}
-                    style={{
-                      color: "var(--app-palette-text-secondary)",
-                    }}
-                  />
-                </InputAdornment>
-              ),
-              endAdornment: (
-                <InputAdornment position="end">
-                  <IconButton size="small" onClick={handleCollapse} edge="end">
-                    <X size={20} strokeWidth={1.9} />
-                  </IconButton>
-                </InputAdornment>
-              ),
-            },
-          }}
-        />
-      </Box>
+      <ModelSearchHeader
+        searchQuery={searchQuery}
+        onSearchChange={handleSearchChange}
+        onCollapse={handleCollapse}
+      />
 
       {/* Loading state */}
-      {modelsStatus === "loading" && (
-        <Stack
-          spacing={1}
-          sx={{
-            alignItems: "center",
-            py: 4,
-          }}
-        >
-          <CircularProgress size={24} />
-          <Typography
-            variant="body2"
-            sx={{
-              color: "text.secondary",
-            }}
-          >
-            <FormattedMessage defaultMessage="Loading models..." />
-          </Typography>
-        </Stack>
+      {(modelsStatus === "idle" || modelsStatus === "loading") && (
+        <OpenRouterModelListSkeleton />
       )}
 
       {/* Error state */}
       {modelsStatus === "error" && (
         <Stack
+          role="alert"
+          data-testid="openrouter-models-error"
           spacing={1}
           sx={{
+            height: 320,
             alignItems: "center",
-            py: 4,
+            justifyContent: "center",
+            px: 2,
           }}
         >
           <Typography variant="body2" color="error">
             <FormattedMessage defaultMessage="Failed to load models" />
           </Typography>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => void loadOpenRouterModels()}
+          >
+            <FormattedMessage defaultMessage="Try again" />
+          </Button>
         </Stack>
       )}
 
