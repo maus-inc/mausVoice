@@ -13040,7 +13040,10 @@ pub fn voice_activation_start(
         &args.sidecar_url,
         &args.model,
     )?);
-    let sample_rate = recorder.current_sample_rate().unwrap_or(48_000);
+    let sample_rate = recorder
+        .current_sample_rate()
+        .or_else(|| warm.warm_sample_rate())
+        .unwrap_or(48_000);
     let (handle, tap) = crate::voice_activation::worker::spawn(
         crate::voice_activation::worker::WorkerConfig {
             start_phrase: args.start_phrase,

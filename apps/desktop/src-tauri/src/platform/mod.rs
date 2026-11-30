@@ -291,6 +291,16 @@ pub trait WarmCapture: Send + Sync {
     /// release the device.
     fn is_ready(&self) -> bool;
 
+    /// The capture rate of the held stream, if one is open.
+    ///
+    /// The voice activation worker resamples from this rate to 16 kHz, so a
+    /// wrong value would pitch-shift every phrase it recognises. A held stream
+    /// is already running, so its rate is the one a press will record at, and
+    /// it is the correct source before any recording has started.
+    fn warm_sample_rate(&self) -> Option<u32> {
+        None
+    }
+
     /// Whether a stream is held right now, usable or not.
     ///
     /// This is the structural question, and the exit path is why it exists: a

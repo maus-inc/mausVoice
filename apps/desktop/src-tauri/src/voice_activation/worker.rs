@@ -161,6 +161,12 @@ fn run(
                             } else if current == VaState::Dictating
                                 && phrase_detected(&normalized, &stop_phrase)
                             {
+                                // Record the boundary before the event reaches
+                                // the renderer, so the recording is already told
+                                // where to end by the time it stops.
+                                crate::platform::audio::set_pending_stop_boundary(
+                                    segment.start_sample,
+                                );
                                 publish(
                                     &app,
                                     &state,
