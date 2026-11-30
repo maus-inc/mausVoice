@@ -215,6 +215,12 @@ pub enum InMessage {
     PillPlacement {
         placement: String,
     },
+    /// The user's loading indicator choice: `verbatim` (the sweeping bar, the
+    /// default) or `circular`. Every platform accepts it. An unknown value is
+    /// read as `verbatim`, so a bad preference never hides the loading state.
+    LoadingIndicator {
+        style: String,
+    },
     /// Ask the pill to re-publish its current geometry.
     ///
     /// The pill only emits `PositionChanged` when the user moves it, so a

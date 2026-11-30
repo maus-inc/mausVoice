@@ -18,6 +18,7 @@ pub mod indicator;
 pub mod ipc;
 pub mod layout;
 pub mod level;
+pub mod loading_arc;
 pub mod messages;
 pub mod placement;
 pub mod restore;
@@ -4864,17 +4865,58 @@ mod tests {
             let path = manifest.join(format!("../{crate_dir}/src/draw.rs"));
             let src = std::fs::read_to_string(&path)
                 .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
-            let raw_body = src
-                .split("fn draw_loading(")
-                .nth(1)
-                .and_then(|rest| rest.split("\n}\n").next())
-                .unwrap_or_else(|| panic!("{crate_dir}: draw_loading not found"));
-            let body: String = raw_body
-                .lines()
-                .map(|line| line.split("//").next().unwrap_or(""))
-                .collect::<Vec<_>>()
-                .join("\n");
+            let function_body = |name: &str| -> String {
+                let raw = src
+                    .split(&format!("fn {name}("))
+                    .nth(1)
+                    .and_then(|rest| rest.split("\n}\n").next())
+                    .unwrap_or_else(|| panic!("{crate_dir}: {name} not found"));
+                raw.lines()
+                    .map(|line| line.split("//").next().unwrap_or(""))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
 
+            // The dispatcher picks one of the two indicators and nothing else.
+            let dispatch = function_body("draw_loading");
+            assert!(dispatch.contains("draw_loading_circular("), "{crate_dir}");
+            assert!(dispatch.contains("draw_loading_bar("), "{crate_dir}");
+            assert!(
+                !dispatch.contains(".save()") && !dispatch.contains("fill"),
+                "{crate_dir}"
+            );
+
+            // The circular indicator never paints a scrim behind text and
+            // draws the arc before the text and the edge gradient.
+            let circular = function_body("draw_loading_circular");
+            assert!(circular.contains("paint_circular_loading("), "{crate_dir}");
+            assert!(
+                circular.contains("loading_stage_text_alpha("),
+                "{crate_dir}"
+            );
+            assert!(circular.contains("layout.text_left"), "{crate_dir}");
+            assert!(
+                !circular.contains("loading_scrim_for_centered_text!("),
+                "{crate_dir}"
+            );
+            assert!(
+                circular.find("paint_circular_loading(").unwrap()
+                    < circular.find("loading_stage_text_alpha(").unwrap(),
+                "{crate_dir}: arc must be painted before the text"
+            );
+            assert_eq!(
+                circular.matches("draw_edge_gradient(").count(),
+                1,
+                "{crate_dir}"
+            );
+            assert_eq!(
+                circular.matches(".save()").count(),
+                circular.matches(".restore()").count(),
+                "{crate_dir}: circular save/restore must balance"
+            );
+
+            // The verbatim bar keeps the single-exit layout it has always had.
+            let body = function_body("draw_loading_bar");
             assert!(!body.contains("return;"));
             assert!(body.contains("rust_pill_shared::active_stage_text("));
             assert!(body.contains("bar.track_alpha") && body.contains("bar.indicator_alpha"));

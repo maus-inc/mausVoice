@@ -38,6 +38,11 @@ pub struct DictationIndicator<P: RecordingPhase> {
     pub current_level: Cell<f64>,
     pub target_level: Cell<f64>,
     pub loading_offset: Cell<f64>,
+    /// Angle of the circular loading arc, in turns. Reset with `loading_offset`.
+    pub loading_turn: Cell<f64>,
+    /// Which loading indicator the user chose. Set by the desktop side, and
+    /// read by every loading draw, so a change applies on the next frame.
+    pub loading_style: Cell<crate::loading_arc::LoadingIndicatorStyle>,
     pub pending_levels: RefCell<Vec<f32>>,
     pub stage_text: RefCell<Option<String>>,
     pub style_count: Cell<u32>,
@@ -74,6 +79,8 @@ impl<P: RecordingPhase> Default for DictationIndicator<P> {
             current_level: Cell::default(),
             target_level: Cell::default(),
             loading_offset: Cell::default(),
+            loading_turn: Cell::default(),
+            loading_style: Cell::default(),
             pending_levels: RefCell::default(),
             stage_text: RefCell::default(),
             style_count: Cell::default(),
@@ -116,8 +123,13 @@ impl<P: RecordingPhase> DictationIndicator<P> {
             self.stage_text.take();
         }
         if phase == P::LOADING && prev != P::LOADING {
-            self.loading_offset
-                .set(if reduced_motion() { 0.5 } else { 0.0 });
+            let reduced = reduced_motion();
+            self.loading_offset.set(if reduced { 0.5 } else { 0.0 });
+            self.loading_turn.set(if reduced {
+                crate::loading_arc::CIRCULAR_REDUCED_MOTION_TURN
+            } else {
+                0.0
+            });
         }
         if phase == P::IDLE && prev != P::IDLE {
             self.pending_levels.borrow_mut().clear();
@@ -125,7 +137,17 @@ impl<P: RecordingPhase> DictationIndicator<P> {
             self.current_level.set(0.0);
             self.wave_phase.set(0.0);
             self.loading_offset.set(0.0);
+            self.loading_turn.set(0.0);
         }
+    }
+
+    /// Applies the user's loading indicator choice from the desktop side.
+    ///
+    /// Takes the wire string so each renderer's message handler stays a single
+    /// line, and unknown values fall back to `Verbatim`.
+    pub fn apply_loading_style(&self, wire: &str) {
+        self.loading_style
+            .set(crate::loading_arc::LoadingIndicatorStyle::from_wire(wire));
     }
 }
 #[cfg(test)]
