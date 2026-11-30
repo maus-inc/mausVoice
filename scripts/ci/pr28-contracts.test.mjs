@@ -172,72 +172,76 @@ const balancedBlock = (text, openIndex) => {
 // assertion inside it then fails, or worse, a `doesNotMatch` passes for the wrong
 // reason. This finds the handler for a variant by its `fn on_*` name, then by the
 // arm that dispatches to it.
+// The arm that dispatches to `variant`, from its line to the next arm. Found by
+// its own line rather than by substring, so a mention in a comment is not one.
+const armText = (lines, variant) => {
+  const arm = new RegExp(`^ *InMessage::${variant}\\b`);
+  const start = lines.findIndex((line) => arm.test(line));
+  if (start === -1) return "";
+  const indent = /^ */.exec(lines[start])[0].length;
+  const next = new RegExp(`^ {0,${indent}}InMessage::[A-Z]`);
+  // The match closes before another arm appears when this one is last, and the
+  // text after that brace is not part of the arm. Without the stop, the arm ran
+  // to the end of the file and a handler defined below it read as a call.
+  const closes = new RegExp(`^ {0,${indent}}}`);
+  // The `=>` is found before the stop scan: a struct pattern can span lines and
+  // its closing brace sits at the arm's indent, so stopping at the first brace
+  // would cut the arm before the call that proves the handler is still used.
+  let end = start + 1;
+  while (end < lines.length && !lines[end].includes("=>")) {
+    if (next.test(lines[end]) || closes.test(lines[end])) break;
+    end += 1;
+  }
+  end += 1;
+  while (end < lines.length && !next.test(lines[end])) {
+    if (closes.test(lines[end])) break;
+    end += 1;
+  }
+  return lines.slice(start, end).join("\n");
+};
+
+// The text of `fn <name>(...) { ... }` whose name starts at `fnAt`, through its
+// matching closing brace. Braces inside Rust literals do not count.
+const fnText = (text, fnAt) => {
+  const fnStart = text.lastIndexOf("\n", fnAt) + 1;
+  let depth = 0;
+  for (let i = text.indexOf("{", fnAt); i < text.length; i += 1) {
+    const skip = skipRustLiteral(text, i, true);
+    if (skip > i) {
+      i = skip - 1;
+      continue;
+    }
+    if (text[i] === "{") depth += 1;
+    else if (text[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return collapse(text.slice(fnStart, i + 1));
+    }
+  }
+  return "";
+};
+
 const handlerBody = (path, variant) => {
   // Reads the file itself: `source` is collapsed, and on collapsed text a comment
   // that names a variant looks the same as the arm that matches it.
   const text = readRaw(path);
   const snake = variant.replace(/(?<!^)([A-Z])/g, "_$1").toLowerCase();
-  // The arm that dispatches to this variant, from its line to the next arm. Found
-  // by its own line rather than by substring, so a mention in a comment is not one.
-  const arm = new RegExp(`^ *InMessage::${variant}\\b`);
-  const lines = text.split("\n");
-  const start = lines.findIndex((line) => arm.test(line));
-  let armText = "";
-  if (start !== -1) {
-    const indent = /^ */.exec(lines[start])[0].length;
-    const next = new RegExp(`^ {0,${indent}}InMessage::[A-Z]`);
-    // The match closes before another arm appears when this one is last, and the
-    // text after that brace is not part of the arm. Without the stop, the arm ran
-    // to the end of the file and a handler defined below it read as a call.
-    const closes = new RegExp(`^ {0,${indent}}}`);
-    // The `=>` is found before the stop scan: a struct pattern can span lines and
-    // its closing brace sits at the arm's indent, so stopping at the first brace
-    // would cut the arm before the call that proves the handler is still used.
-    let end = start + 1;
-    while (end < lines.length && !lines[end].includes("=>")) {
-      if (next.test(lines[end]) || closes.test(lines[end])) break;
-      end += 1;
-    }
-    end += 1;
-    while (end < lines.length && !next.test(lines[end])) {
-      if (closes.test(lines[end])) break;
-      end += 1;
-    }
-    armText = lines.slice(start, end).join("\n");
-  }
+  const arm = armText(text.split("\n"), variant);
   const fnName = `on_${snake}`;
   const fnAt = text.indexOf(`fn ${fnName}(`);
-  if (fnAt !== -1) {
-    // A named handler only counts while an arm still calls it. A function left
-    // behind by a removed arm reads as a handler while the runtime ignores the
-    // message, so every guard built on it would pass over dead code.
-    // A call in a comment is not a call. An arm that stopped calling its handler
-    // but kept the old call in a `//` comment reads as a handler to `includes()`,
-    // and every guard built on the arm then passes over an arm that does nothing.
-    const executable = armText.replace(/\/\/[^\n]*/g, "");
-    // The arm may handle the message inline while a same-named helper exists for
-    // something else. Then the arm is the handler, and returning an empty string
-    // failed a correct file; the caller reads the arm instead.
-    if (!new RegExp(`(?<!fn )${fnName}\\(`).test(executable)) {
-      return collapse(armText);
-    }
-    const fnStart = text.lastIndexOf("\n", fnAt) + 1;
-    let depth = 0;
-    for (let i = text.indexOf("{", fnAt); i < text.length; i += 1) {
-      const skip = skipRustLiteral(text, i, true);
-      if (skip > i) {
-        i = skip - 1;
-        continue;
-      }
-      if (text[i] === "{") depth += 1;
-      else if (text[i] === "}") {
-        depth -= 1;
-        if (depth === 0) return collapse(text.slice(fnStart, i + 1));
-      }
-    }
-    return "";
-  }
-  return collapse(armText);
+  if (fnAt === -1) return collapse(arm);
+  // A named handler only counts while an arm still calls it. A function left
+  // behind by a removed arm reads as a handler while the runtime ignores the
+  // message, so every guard built on it would pass over dead code.
+  // A call in a comment is not a call. An arm that stopped calling its handler
+  // but kept the old call in a `//` comment reads as a handler to `includes()`,
+  // and every guard built on the arm then passes over an arm that does nothing.
+  const executable = arm.replace(/\/\/[^\n]*/g, "");
+  // The arm may handle the message inline while a same-named helper exists for
+  // something else. Then the arm is the handler, and returning an empty string
+  // failed a correct file; the caller reads the arm instead.
+  if (!new RegExp(`(?<!fn )${fnName}\\(`).test(executable))
+    return collapse(arm);
+  return fnText(text, fnAt);
 };
 
 const PATHS = [

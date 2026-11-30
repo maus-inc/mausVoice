@@ -14,7 +14,6 @@ import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
 import { openAssistantModeSettings } from "../../actions/assistant-mode.actions";
 import { createGlossaryTerms } from "../../actions/dictionary.actions";
 import {
-  pushPillLoadingIndicatorToNative,
   pushPillPlacementToNative,
   restartKeyboardListenerOnResume,
 } from "../../actions/windows-sync.actions";
@@ -51,6 +50,7 @@ import { useAsyncData, useAsyncEffect } from "../../hooks/async.hooks";
 import { useElevationStartupReady } from "../../hooks/elevation.hooks";
 import { useIntervalAsync, useKeyDownHandler } from "../../hooks/helper.hooks";
 import { useHotkeyFire } from "../../hooks/hotkey.hooks";
+import { usePushPillLoadingIndicator } from "../../hooks/pill-loading-indicator.hooks";
 import { useStreamWithSideEffects } from "../../hooks/stream.hooks";
 import { useTauriListen } from "../../hooks/tauri.hooks";
 import { useToastAction } from "../../hooks/toast.hooks";
@@ -234,9 +234,6 @@ export const AppSideEffects = () => {
   const pillPlacement = useAppStore(
     (state) => getMyUserPreferences(state)?.pillPlacement ?? "bottom",
   );
-  const pillLoadingIndicator = useAppStore(
-    (state) => getMyUserPreferences(state)?.pillLoadingIndicator ?? "verbatim",
-  );
   const keyPermAuthorized = useAppStore((state) =>
     isPermissionAuthorized(getRec(state.permissions, "accessibility")?.state),
   );
@@ -372,19 +369,7 @@ export const AppSideEffects = () => {
     });
   }, [isMainWindow, pillPlacement]);
 
-  // The loading indicator applies on every platform, so unlike placement this
-  // push has no Windows gate. Pushed on mount so a saved "circular" choice
-  // survives a restart, and again on change so it applies without a restart.
-  useEffect(() => {
-    if (!isMainWindow) return;
-    pushPillLoadingIndicatorToNative(pillLoadingIndicator).catch(
-      (error: unknown) => {
-        getLogger().warning(
-          `Failed to push pill loading indicator to native pill: ${error}`,
-        );
-      },
-    );
-  }, [isMainWindow, pillLoadingIndicator]);
+  usePushPillLoadingIndicator(isMainWindow);
 
   // Windows "Always run as administrator" pre-flight. Must stay ahead of
   // auth / Mixpanel / dashboard init — the gate in elevation.actions owns
