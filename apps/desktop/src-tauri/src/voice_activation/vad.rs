@@ -147,9 +147,7 @@ mod tests {
     fn silence_emits_nothing() {
         let mut segmenter = Segmenter::new(RATE, Sensitivity::Balanced);
         for index in 0..100 {
-            assert!(segmenter
-                .push(&frame(0.0), index * FRAME as u64)
-                .is_none());
+            assert!(segmenter.push(&frame(0.0), index * FRAME as u64).is_none());
         }
     }
 

@@ -57,10 +57,7 @@ impl Transcriber for HttpTranscriber {
             .send()
             .map_err(|error| format!("activation request failed: {error}"))?;
         if !response.status().is_success() {
-            return Err(format!(
-                "activation request returned {}",
-                response.status()
-            ));
+            return Err(format!("activation request returned {}", response.status()));
         }
         let parsed: TranscribeResponse = response
             .json()

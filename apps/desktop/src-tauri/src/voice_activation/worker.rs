@@ -142,8 +142,7 @@ fn run(
                                 },
                             );
                             publish(&app, &state, &mut machine, VaEvent::Started);
-                        } else if current == VaState::Dictating
-                            && normalized.contains(&stop_phrase)
+                        } else if current == VaState::Dictating && normalized.contains(&stop_phrase)
                         {
                             publish(
                                 &app,
