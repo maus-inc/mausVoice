@@ -13024,7 +13024,7 @@ pub struct VoiceActivationStartArgs {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn voice_activation_start(
+pub fn voice_activation_start(
     app: AppHandle,
     recorder: State<'_, Arc<dyn crate::platform::Recorder>>,
     warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
@@ -13055,7 +13055,7 @@ pub async fn voice_activation_start(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn voice_activation_stop(
+pub fn voice_activation_stop(
     warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
     service: State<'_, crate::voice_activation::service::VoiceActivationState>,
 ) -> Result<(), String> {

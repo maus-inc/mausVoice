@@ -5,6 +5,7 @@ import { getIntl } from "../i18n";
 import { getAppState } from "../store";
 import { getLocalTranscriptionSidecarManager } from "../sidecars";
 import { DEFAULT_LOCAL_WHISPER_MODEL } from "../utils/local-transcription.utils";
+import { getLogger } from "../utils/log.utils";
 import { getMyUserPreferences } from "../utils/user.utils";
 import { validateVoiceActivationPhrases } from "../utils/voice-activation.utils";
 import { updateUserPreferences } from "./user-actions-core";
@@ -100,7 +101,25 @@ const startVoiceActivation = async (): Promise<void> => {
   if (validateVoiceActivationPhrases(startPhrase, stopPhrase)) {
     return;
   }
-  const sidecarUrl = await getLocalTranscriptionSidecarManager().getBaseUrl();
+  const sidecar = getLocalTranscriptionSidecarManager();
+  const sidecarUrl = await sidecar.getBaseUrl();
+  const modelStatus = await sidecar.getModelStatus({
+    model: DEFAULT_LOCAL_WHISPER_MODEL,
+    preferGpu: false,
+  });
+  if (!modelStatus.downloaded || !modelStatus.valid) {
+    try {
+      await sidecar.downloadModel({
+        model: DEFAULT_LOCAL_WHISPER_MODEL,
+        preferGpu: false,
+      });
+    } catch (error) {
+      getLogger().warning(
+        `Voice activation could not prepare the ${DEFAULT_LOCAL_WHISPER_MODEL} model: ${error}`,
+      );
+      return;
+    }
+  }
   // A disable may land while the sidecar URL resolves, so re-check before start
   // to avoid recognition beginning after the user turned it off.
   if (!isVoiceActivationEnabled()) return;
