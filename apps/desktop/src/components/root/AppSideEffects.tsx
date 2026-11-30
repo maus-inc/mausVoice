@@ -50,7 +50,6 @@ import { useAsyncData, useAsyncEffect } from "../../hooks/async.hooks";
 import { useElevationStartupReady } from "../../hooks/elevation.hooks";
 import { useIntervalAsync, useKeyDownHandler } from "../../hooks/helper.hooks";
 import { useHotkeyFire } from "../../hooks/hotkey.hooks";
-import { usePushPillLoadingIndicator } from "../../hooks/pill-loading-indicator.hooks";
 import { useStreamWithSideEffects } from "../../hooks/stream.hooks";
 import { useTauriListen } from "../../hooks/tauri.hooks";
 import { useToastAction } from "../../hooks/toast.hooks";
@@ -368,8 +367,6 @@ export const AppSideEffects = () => {
       );
     });
   }, [isMainWindow, pillPlacement]);
-
-  usePushPillLoadingIndicator(isMainWindow);
 
   // Windows "Always run as administrator" pre-flight. Must stay ahead of
   // auth / Mixpanel / dashboard init — the gate in elevation.actions owns
