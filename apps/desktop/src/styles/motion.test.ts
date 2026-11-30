@@ -14,6 +14,7 @@ import {
   odometerRoll,
   odometerRollEase,
   odometerWheelSeconds,
+  odometerWheelSpring,
   pressScale,
   pressTransition,
   riseVariants,
@@ -90,5 +91,12 @@ describe("motion profiles", () => {
       odometer.rollSeconds + 6 * odometer.stepSeconds,
     );
     expect(odometerWheelSeconds(40)).toBe(odometer.maxRollSeconds);
+  });
+
+  it("settles the wheel on a small spring so the stop is not abrupt", () => {
+    expect(odometerWheelSpring.type).toBe("spring");
+    expect(odometerWheelSpring.visualDuration).toBe(odometer.rollSeconds);
+    expect(odometerWheelSpring.bounce).toBeGreaterThan(0);
+    expect(odometerWheelSpring.bounce).toBeLessThanOrEqual(0.3);
   });
 });

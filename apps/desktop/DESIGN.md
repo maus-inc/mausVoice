@@ -47,7 +47,7 @@ The two schemes have their own temperature rather than being inversions of each 
 
 ## Motion
 
-- Settings/deleted: 120–180ms ease‑out, exponential absorb. No **bounce** (damping < 20); snappy springs (damping ≥ 28) sanctioned for shared-layout indicators only. Reduced-motion honored everywhere (global kill-switch in `theme.ts`); keyboard‑invoked actions never animate.
+- Settings/deleted: 120–180ms ease‑out, exponential absorb. No **bounce** (damping < 20) except the Home odometer wheel, which lands on a short spring with a small bounce so its stop reads as a detent; snappy springs (damping ≥ 28) sanctioned for shared-layout indicators only. Reduced-motion honored everywhere (global kill-switch in `theme.ts`); keyboard‑invoked actions never animate.
 - The pill is height/native channel; movement conveys state (recording, transcribing, done) not choreography.
 
 ## Micro-interactions / states

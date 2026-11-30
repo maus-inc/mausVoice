@@ -1,13 +1,40 @@
 import { Box } from "@mui/material";
 import { motion, useReducedMotion } from "framer-motion";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { visuallyHidden } from "../../styles/a11y";
 import {
   odometer,
   odometerRoll,
-  odometerRollEase,
   odometerWheelSeconds,
+  odometerWheelSpring,
 } from "../../styles/motion";
+
+const digitBox: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "baseline",
+  overflow: "hidden",
+  height: "1em",
+  width: "1ch",
+};
+
+const glyphBox: CSSProperties = {
+  display: "block",
+  height: "1em",
+  lineHeight: 1,
+};
+
+const separatorBox: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "baseline",
+  height: "1em",
+  lineHeight: 1,
+};
 
 export type RollingNumberProps = {
   /** Value currently on screen. Null means there was no prior number. */
@@ -188,9 +215,14 @@ const DigitSlot = ({
   }, [entering, leaving, fromDigit, toDigit, separator]);
 
   const staticDigit = (
-    <span data-odometer-digit="static">
-      {toDigit ?? fromDigit}
-      {separator}
+    <span
+      data-odometer-digit="static"
+      style={{ display: "inline-flex", alignItems: "baseline" }}
+    >
+      <span style={digitBox}>
+        <span style={glyphBox}>{toDigit ?? fromDigit}</span>
+      </span>
+      {separator ? <span style={separatorBox}>{separator}</span> : null}
     </span>
   );
 
@@ -234,34 +266,26 @@ const DigitSlot = ({
           flexShrink: 0,
         }}
       >
-        <span
-          aria-hidden="true"
-          style={{
-            display: "inline-flex",
-            alignItems: "baseline",
-            overflow: "hidden",
-            height: "1em",
-            width: "1ch",
-          }}
-        >
+        <span aria-hidden="true" style={digitBox}>
           <motion.span
             key={`${fromDigit}-${toDigit}`}
             style={{ display: "block" }}
             initial={{ y: travel.startY }}
             animate={{ y: travel.targetY }}
-            transition={{ duration, ease: odometerRollEase, delay }}
+            transition={{
+              ...odometerWheelSpring,
+              visualDuration: duration,
+              delay,
+            }}
           >
             {travel.strip.map((glyph, index) => (
-              <span
-                key={`${glyph}-${index}`}
-                style={{ display: "block", height: "1em", lineHeight: 1 }}
-              >
+              <span key={`${glyph}-${index}`} style={glyphBox}>
                 {glyph}
               </span>
             ))}
           </motion.span>
         </span>
-        {separator ? <span>{separator}</span> : null}
+        {separator ? <span style={separatorBox}>{separator}</span> : null}
       </span>
     </motion.span>
   );

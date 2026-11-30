@@ -1191,7 +1191,7 @@ Docs-only slice. Persist: edit \`MicrophoneSelector.tsx\` → MicCheckForm + Mic
     `# RollingNumber · Home metric odometer (\`rolling-number\`)
 
 - Status: **reused**. The real component and the real motion tokens.
-- Source of truth: \`${D}/components/common/RollingNumber.tsx\`, \`${D}/styles/motion.ts\` (odometer, odometerRoll, odometerRollEase), \`${D}/styles/a11y.ts\` (visuallyHidden).
+- Source of truth: \`${D}/components/common/RollingNumber.tsx\`, \`${D}/styles/motion.ts\` (odometer, odometerRoll, odometerRollEase, odometerWheelSpring), \`${D}/styles/a11y.ts\` (visuallyHidden).
 - Used in: \`${D}/components/home/HomeAnalyticsGrid.tsx\` for Day streak, Words this month, Words total, and Average dictation speed.
 
 ## Purpose
@@ -1206,7 +1206,7 @@ does not flash intermediate numbers.
 - \`stepSeconds\` 0.075s: extra travel for each further step, so the wheel keeps a steady speed.
 - \`maxRollSeconds\` 1.45s: the longest a single wheel may take.
 - \`staggerSeconds\` 0.07s: right-to-left start offset, so the least significant changed digit leads.
-- \`commitBufferMs\` 120ms: slack between the last wheel landing and the snapshot commit.
+- \`commitBufferMs\` 180ms: slack between the last wheel landing and the snapshot commit, so the spring settles first.
 - Digit width \`1ch\`: wheel viewport, matched to the tabular-nums digit advance.
 - Wheel height \`1em\`: one digit row; the strip is a column of these.
 
@@ -1214,9 +1214,10 @@ The component inherits the surrounding type. Home uses Typography h5 with
 \`fontVariantNumeric: tabular-nums\`, so every digit has the same advance.
 
 ## Motion
-The roll is a tween with \`odometerRollEase\` (0.45, 0, 0.1, 1), never a spring,
-because an odometer never bounces and the settle time has to be predictable. The
-wheel accelerates, spins, then settles into its detent with no overshoot. A wheel
+The wheel lands on \`odometerWheelSpring\`, a spring with \`bounce\` 0.22 and
+\`visualDuration\` set to the wheel's time, so it accelerates, spins, and settles
+into its detent with a small bounce instead of an abrupt stop. The outer width
+still uses \`odometerRollEase\` (0.45, 0, 0.1, 1). A wheel
 whose value moves several steps takes longer than a one-step wheel, so a 7-step
 tens digit does not blur past while a 1-step hundreds digit crawls. Only digits
 whose glyph changed animate, and the changed digits cascade right to left: the
@@ -1238,7 +1239,7 @@ never an intermediate one. There is no live region.
 
 ## Live-spec mapping
 Persist motion values in \`${D}/styles/motion.ts\` (odometer, odometerRoll,
-odometerRollEase) and the
+odometerRollEase, odometerWheelSpring) and the
 strip logic in \`RollingNumber.tsx\`. The Home snapshot and settle timing live in
 \`${D}/components/home/useHomeMetricDisplay.ts\` and \`${D}/state/home.state.ts\`.
 `,

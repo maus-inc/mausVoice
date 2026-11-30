@@ -60,9 +60,10 @@ export const pressTransition: Transition = {
 };
 
 /**
- * Home metric odometer. The roll is a tween rather than a spring because an
- * odometer never bounces and the settle time has to be predictable, so the
- * displayed snapshot commits on the frame the digits land.
+ * Home metric odometer. The wheel lands on a short spring with a small bounce so
+ * the stop reads as a physical detent instead of an abrupt cut. The per-wheel
+ * timing stays predictable, so the displayed snapshot commits after the wheel
+ * lands and the static digit uses the same box as the wheel.
  */
 export const odometer = {
   /** Quiet window before a changed metric starts rolling. */
@@ -76,7 +77,7 @@ export const odometer = {
   /** Right-to-left start offset between changed digit positions. */
   staggerSeconds: 0.07,
   /** Slack between the last wheel landing and the snapshot commit. */
-  commitBufferMs: 120,
+  commitBufferMs: 180,
 } as const;
 
 /** The wheel accelerates, spins, then settles into its detent. No overshoot. */
@@ -96,6 +97,18 @@ export const odometerWheelSeconds = (steps: number) =>
     odometer.maxRollSeconds,
     odometer.rollSeconds + Math.max(0, steps - 1) * odometer.stepSeconds,
   );
+
+/**
+ * The wheel's settle. A small bounce makes the stop read as a physical detent;
+ * `visualDuration` keeps the per-wheel timing predictable so the snapshot
+ * commits after the wheel lands.
+ */
+export const odometerWheelSpring = {
+  type: "spring",
+  visualDuration: odometer.rollSeconds,
+  bounce: 0.22,
+  restDelta: 0.001,
+} as const;
 
 /** Shared enter/exit language: fade with a small rise in, lift out. */
 export const riseVariants: Variants = {
