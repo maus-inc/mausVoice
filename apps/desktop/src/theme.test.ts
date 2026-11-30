@@ -9,6 +9,7 @@ import {
   theme,
 } from "./theme";
 import { premiumSurface } from "./styles/shadows";
+import { THEME_CROSSFADE_ATTRIBUTE } from "./utils/theme-transition.utils";
 
 const indexHtml = readFileSync(
   new URL("../index.html", import.meta.url),
@@ -297,6 +298,33 @@ describe("reduced motion", () => {
     expect(snapshotRule?.[0]).toContain("::view-transition-new(root)");
     expect(snapshotRule?.[1]).toMatchObject({
       animationDuration: "0.01ms !important",
+    });
+  });
+
+  it("cancels a CSS crossfade and a running snapshot when the preference turns on", () => {
+    const overrides = theme.components?.MuiCssBaseline?.styleOverrides;
+    if (typeof overrides !== "function") {
+      throw new Error("Expected the baseline overrides to be a function");
+    }
+    const styles = overrides(theme) as Record<string, unknown>;
+    const media = styles["@media (prefers-reduced-motion: reduce)"] as
+      Record<string, Record<string, unknown>> | undefined;
+    const crossfadeRule = Object.entries(media ?? {}).find(([selector]) =>
+      selector.includes(`html[${THEME_CROSSFADE_ATTRIBUTE}] *`),
+    );
+    const snapshotRule = Object.entries(media ?? {}).find(([selector]) =>
+      selector.includes("::view-transition-group(root)"),
+    );
+
+    expect(
+      crossfadeRule,
+      "crossfade window inside the media query",
+    ).toBeDefined();
+    expect(crossfadeRule?.[1]).toMatchObject({
+      transitionProperty: "none !important",
+    });
+    expect(snapshotRule?.[1]).toMatchObject({
+      animationIterationCount: "1 !important",
     });
   });
 });

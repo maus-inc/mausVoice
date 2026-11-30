@@ -159,6 +159,11 @@ export const THEME_PROVIDER_CONFIG = {
   disableTransitionOnChange: false,
 } as const;
 
+// The element tree under an attribute on <html>. The scoped crossfade, snap,
+// and reduced-motion windows all name the same tree through this helper.
+const underHtmlAttribute = (attribute: string): string =>
+  `html[${attribute}] *, html[${attribute}] *::before, html[${attribute}] *::after`;
+
 export const theme = createTheme({
   cssVariables: {
     cssVarPrefix: "app",
@@ -357,13 +362,12 @@ export const theme = createTheme({
         // Explicit Light/Dark/System choices only. The window is set by
         // changeThemeScheme and lists palette paint, never `all`, so layout,
         // transforms, and shadows snap.
-        [`html[${THEME_CROSSFADE_ATTRIBUTE}] *, html[${THEME_CROSSFADE_ATTRIBUTE}] *::before, html[${THEME_CROSSFADE_ATTRIBUTE}] *::after`]:
-          {
-            transitionProperty: THEME_CROSSFADE_PROPERTIES.join(", "),
-            transitionDuration: `${THEME_CROSSFADE_DURATION_MS}ms`,
-            transitionTimingFunction: THEME_CROSSFADE_EASING,
-            transitionDelay: "0ms",
-          },
+        [underHtmlAttribute(THEME_CROSSFADE_ATTRIBUTE)]: {
+          transitionProperty: THEME_CROSSFADE_PROPERTIES.join(", "),
+          transitionDuration: `${THEME_CROSSFADE_DURATION_MS}ms`,
+          transitionTimingFunction: THEME_CROSSFADE_EASING,
+          transitionDelay: "0ms",
+        },
         // The View Transition path (changeThemeScheme) crossfades the root
         // snapshot. Give the group and both snapshot layers the same duration
         // and easing as the CSS path. The layers carry the visible cross-dissolve.
@@ -376,10 +380,9 @@ export const theme = createTheme({
           },
         // Every other scheme change lands without a transition. The guard
         // forces a style flush while this applies, then removes it.
-        [`html[${THEME_SNAP_ATTRIBUTE}] *, html[${THEME_SNAP_ATTRIBUTE}] *::before, html[${THEME_SNAP_ATTRIBUTE}] *::after`]:
-          {
-            transition: "none !important",
-          },
+        [underHtmlAttribute(THEME_SNAP_ATTRIBUTE)]: {
+          transition: "none !important",
+        },
         "::selection": {
           backgroundColor: `rgba(${accent.light.rgb}, 0.25)`,
           color: "inherit",
@@ -431,7 +434,15 @@ export const theme = createTheme({
           "::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root)":
             {
               animationDuration: "0.01ms !important",
+              animationIterationCount: "1 !important",
             },
+          // A CSS crossfade already running keeps its original duration when
+          // transition-duration changes. Emptying transition-property cancels
+          // it, and it is scoped to the crossfade window so other transitions
+          // keep their reduced-motion behavior.
+          [underHtmlAttribute(THEME_CROSSFADE_ATTRIBUTE)]: {
+            transitionProperty: "none !important",
+          },
         },
       }),
     },
