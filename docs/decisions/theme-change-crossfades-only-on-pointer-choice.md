@@ -41,6 +41,8 @@ platform rather than by capability. See the Hindsight report
    - `animate` is false for keyboard activations. In Chromium 153, pressing
      Enter on a MUI `MenuItem` reaches `onClick` as a click with `detail === 0`.
      Pointer clicks report `detail >= 1`. Other engines were not checked.
+     Keyboard snapping is kept by decision of the PR owner, as `DESIGN.md`
+     requires. The pointer choice carries the user-initiated crossfade.
    - Reduced motion always snaps.
    - Where `document.startViewTransition` exists and the platform is not Linux,
      the change runs inside a view transition. The browser snapshots the root
@@ -74,6 +76,13 @@ platform rather than by capability. See the Hindsight report
    move to a control to reach it, so the page takes input at that point. Without
    pointer input the transition runs its full length.
 
+   Decision, by the PR owner: keep the View Transition path and accept the
+   residual. A press that starts inside the 150 ms window, before any pointer
+   movement, lands on the root element and is lost. The window is the only
+   place it happens. The alternative is the CSS path everywhere. That removes
+   the residual, but it cannot crossfade the canvas, and the issue asks for the
+   canvas to crossfade with the rest of the app.
+
 ## Consequences
 
 - Canvas and media are not themed by CSS. The view transition path crossfades
@@ -92,7 +101,8 @@ platform rather than by capability. See the Hindsight report
 - Linux always takes the CSS path. Revisit when the WebKitGTK fix is in the
   minimum supported version.
 - Windows (WebView2) and macOS (WKWebView) take the view transition when the
-  engine supports it. Those platforms were not exercised in a real WebView here.
+  engine supports it. Decision, by the PR owner: neither is run for this PR. The
+  simulated-desktop harness and Chromium are the verification scope.
 
 ## Failed approaches
 
