@@ -259,29 +259,35 @@ const consumeActivationCue = (
   cueRef.current = null;
 };
 
-type ActivationHandle = {
-  start: () => void;
-  stop: () => void;
-};
+type VoiceActivationController = Pick<
+  ActivationController,
+  "isActive" | "toggle"
+>;
 
 const handleVoiceActivationEvent = (
   payload: { kind: string; cue?: string | null; phraseEndSample?: number },
   cueRef: { current: ActivationCue | null },
-  activationRef: { current: ActivationHandle | null },
+  controllerRef: { current: VoiceActivationController | null },
+  voiceOriginRef: { current: boolean },
 ): void => {
   if (payload.kind === "start") {
     cueRef.current = payload.cue === "start" ? "start" : null;
     setPendingKeepFromSample(payload.phraseEndSample ?? null);
-    activationRef.current?.start();
+    // Mark the take as voice-activated so phrase trimming applies only to it.
+    voiceOriginRef.current = true;
+    // Route through the shared controller so a later pill or hotkey gesture
+    // stops this take instead of starting a second one.
+    if (!controllerRef.current?.isActive) controllerRef.current?.toggle();
   } else if (payload.kind === "stop") {
     cueRef.current = payload.cue === "stop" ? "stop" : null;
-    activationRef.current?.stop();
+    if (controllerRef.current?.isActive) controllerRef.current?.toggle();
   }
 };
 
 const subscribeVoiceActivation = (
   cueRef: { current: ActivationCue | null },
-  activationRef: { current: ActivationHandle | null },
+  controllerRef: { current: VoiceActivationController | null },
+  voiceOriginRef: { current: boolean },
 ): (() => void) => {
   let unlisten: (() => void) | undefined;
   let cancelled = false;
@@ -292,7 +298,12 @@ const subscribeVoiceActivation = (
     phraseEndSample: number;
     cue: string | null;
   }>("voice-activation://event", (event) => {
-    handleVoiceActivationEvent(event.payload, cueRef, activationRef);
+    handleVoiceActivationEvent(
+      event.payload,
+      cueRef,
+      controllerRef,
+      voiceOriginRef,
+    );
   }).then((cleanup) => {
     if (cancelled) cleanup();
     else unlisten = cleanup;
@@ -303,28 +314,24 @@ const subscribeVoiceActivation = (
   };
 };
 
-const useVoiceActivationSubscription = (): {
-  cueRef: { current: ActivationCue | null };
-  activationRef: { current: ActivationHandle | null };
-} => {
+const useVoiceActivationSubscription = (
+  controllerRef: { current: VoiceActivationController | null },
+  voiceOriginRef: { current: boolean },
+): { cueRef: { current: ActivationCue | null } } => {
   const cueRef = useRef<ActivationCue | null>(null);
-  const activationRef = useRef<ActivationHandle | null>(null);
   useEffect(() => {
     // Only the main window drives recording, so a composer webview must not
     // react to the same voice event and start a second recording.
     if (getCurrentWindow().label !== "main") return undefined;
-    return subscribeVoiceActivation(cueRef, activationRef);
-  }, []);
-  return { cueRef, activationRef };
+    return subscribeVoiceActivation(cueRef, controllerRef, voiceOriginRef);
+  }, [controllerRef, voiceOriginRef]);
+  return { cueRef };
 };
 
 const finalizeDictationActivation = (
   activation: ReturnType<typeof bindRecordingActivation>,
-  activationRef: { current: ActivationHandle | null },
-): ActivationController => {
-  activationRef.current = activation;
-  return new ActivationController(activation.start, activation.stop, true);
-};
+): ActivationController =>
+  new ActivationController(activation.start, activation.stop, true);
 
 const openPillConversationImpl = async (
   conversationId: string | undefined,
@@ -1388,10 +1395,12 @@ export const DictationSideEffects = () => {
    * Resolves once the visibility change has been applied, so callers can
    * start recording only after the pill is on screen.
    */
-  const {
-    cueRef: voiceActivationCueRef,
-    activationRef: dictationActivationRef,
-  } = useVoiceActivationSubscription();
+  const dictationControllerRef = useRef<ActivationController | null>(null);
+  const voiceActivatedTakeRef = useRef(false);
+  const { cueRef: voiceActivationCueRef } = useVoiceActivationSubscription(
+    dictationControllerRef,
+    voiceActivatedTakeRef,
+  );
 
   const dictationController = useMemo(() => {
     const activation = bindRecordingActivation(
@@ -1402,8 +1411,15 @@ export const DictationSideEffects = () => {
       () => recordingOperationRef.current,
       () => stopDictationRecording(),
     );
-    return finalizeDictationActivation(activation, dictationActivationRef);
+    return finalizeDictationActivation(activation);
   }, []);
+
+  useEffect(() => {
+    dictationControllerRef.current = dictationController;
+    return () => {
+      dictationControllerRef.current = null;
+    };
+  }, [dictationController]);
 
   const agentController = useMemo(() => {
     const activation = bindRecordingActivation(
@@ -2514,9 +2530,12 @@ export const DictationSideEffects = () => {
         getLogger().info(`Transcription prefs: mode=${transcriptPrefs.mode}`);
         let chunkAdmission: AudioChunkAdmission | null = null;
         const getChunkAdmission = () => chunkAdmission;
+        const voiceActivated = voiceActivatedTakeRef.current;
+        voiceActivatedTakeRef.current = false;
         const session = createTranscriptionSession(
           transcriptPrefs,
           getChunkAdmission,
+          voiceActivated,
         );
         activeSession = session;
         getLogger().info(

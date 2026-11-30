@@ -104,6 +104,9 @@ export type TranscribeAudioInput = {
   dictationLanguage?: string;
   /** Preserve the recording's filter snapshot when retrying streamed audio. */
   hallucinationFilterEnabled?: boolean;
+  /** True only for a recording started by voice activation, so phrase trimming
+   *  never touches manual dictation, imported audio or batch sessions. */
+  activationOrigin?: boolean;
   trace?: PipelineTrace | null;
   /** Optional style id for fast transcription-time styling (no LLM). */
   toneId?: string | null;
@@ -338,6 +341,7 @@ export const transcribeAudio = async (
 
   const activationPreferences = getMyUserPreferences(state);
   const activationTrim =
+    input.activationOrigin &&
     activationPreferences?.voiceActivationEnabled &&
     activationPreferences.voiceActivationStartPhrase &&
     activationPreferences.voiceActivationStopPhrase

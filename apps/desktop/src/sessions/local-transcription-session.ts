@@ -46,6 +46,7 @@ const ASSUMED_STARTUP_SAMPLE_RATE = 48_000;
 type LocalSessionContext = {
   prompt: string;
   hallucinationFilterEnabled: boolean;
+  activationOrigin: boolean;
 };
 
 /**
@@ -89,6 +90,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
 
   constructor(
     private readonly getAdmission: () => AudioChunkAdmission | null,
+    private readonly activationOrigin = false,
   ) {}
 
   // Capture emits chunks as soon as the microphone opens and Tauri does not
@@ -138,6 +140,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
         prompt,
         hallucinationFilterEnabled:
           state.userPrefs?.hallucinationFilterEnabled !== false,
+        activationOrigin: this.activationOrigin,
       };
       const { hallucinationFilterEnabled } = this.context;
 
@@ -357,6 +360,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
         samples: payloadSamples,
         sampleRate: rate,
         hallucinationFilterEnabled: this.context?.hallucinationFilterEnabled,
+        activationOrigin: this.context?.activationOrigin ?? false,
         signal: this.abortScope.signal,
       });
       getLogger().info(
