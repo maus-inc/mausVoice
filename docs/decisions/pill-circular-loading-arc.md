@@ -39,6 +39,11 @@ Evidence read before choosing the shape and speed:
   throbbers were judged shorter. Three in-vivo experiments on live sites found slower
   throbbers judged longer. Laboratory speed findings therefore do not transfer to the pill
   without measurement in the app.
+- Nielsen Norman Group, Progress Indicators. As summarised in
+  `engineering/interaction-loading-research.md` (added to the base by #406), NN/g suggests a
+  spinner for waits of about 2 to 10 seconds, and a determinate indicator for longer waits.
+  The pill has no honest progress value, so the arc is an indeterminate indicator for a
+  transcription of unknown length. This supports a spinner-type shape for this wait.
 - Wang, Si, Ali and Feng, Journal of Theoretical and Applied Electronic Commerce Research
   20(4), 2025, doi 10.3390/jtaer20040306. Dynamic loading animations shortened perceived
   waits compared with static spinners across four online experiments. This supports having
