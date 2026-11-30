@@ -226,6 +226,29 @@ const currentAudibleFeedback = (): boolean | undefined =>
 const currentVisualFeedback = (): boolean | undefined =>
   getMyUserPreferences(getAppState())?.voiceActivationVisualFeedback;
 
+const revealPillForActivityIfHidden = async (): Promise<void> => {
+  if (
+    getEffectivePillVisibility(
+      getAppState().userPrefs?.dictationPillVisibility,
+    ) !== "hidden"
+  ) {
+    return;
+  }
+  try {
+    await invoke("set_pill_visibility", { visibility: "while_active" });
+  } catch (error) {
+    getLogger().error(`Failed to reveal pill: ${error}`);
+  }
+};
+
+const revealPillForVisualCue = async (
+  revealPill: () => Promise<void>,
+): Promise<void> => {
+  if (currentVisualFeedback() !== false) {
+    await revealPill();
+  }
+};
+
 const consumeActivationCue = (
   cue: "start" | "stop",
   cueRef: { current: "start" | "stop" | null },
@@ -276,6 +299,24 @@ const subscribeVoiceActivation = (
     cancelled = true;
     unlisten?.();
   };
+};
+
+const useVoiceActivationSubscription = (): {
+  cueRef: { current: "start" | "stop" | null };
+  activationRef: { current: ActivationHandle | null };
+} => {
+  const cueRef = useRef<"start" | "stop" | null>(null);
+  const activationRef = useRef<ActivationHandle | null>(null);
+  useEffect(() => subscribeVoiceActivation(cueRef, activationRef), []);
+  return { cueRef, activationRef };
+};
+
+const finalizeDictationActivation = (
+  activation: ReturnType<typeof bindRecordingActivation>,
+  activationRef: { current: ActivationHandle | null },
+): ActivationController => {
+  activationRef.current = activation;
+  return new ActivationController(activation.start, activation.stop, true);
 };
 
 const openPillConversationImpl = async (
@@ -1340,48 +1381,22 @@ export const DictationSideEffects = () => {
    * Resolves once the visibility change has been applied, so callers can
    * start recording only after the pill is on screen.
    */
-  const revealPillForActivityIfHidden = useCallback(async () => {
-    if (
-      getEffectivePillVisibility(
-        getAppState().userPrefs?.dictationPillVisibility,
-      ) !== "hidden"
-    ) {
-      return;
-    }
-    try {
-      await invoke("set_pill_visibility", { visibility: "while_active" });
-    } catch (error) {
-      getLogger().error(`Failed to reveal pill: ${error}`);
-    }
-  }, []);
-
-  // Each shortcut owns only the operation it actually started. Use the
-  // ref at release time, not the (possibly stale) state from a render.
-  const dictationActivationRef = useRef<ReturnType<
-    typeof bindRecordingActivation
-  > | null>(null);
-  const voiceActivationCueRef = useRef<"start" | "stop" | null>(null);
+  const {
+    cueRef: voiceActivationCueRef,
+    activationRef: dictationActivationRef,
+  } = useVoiceActivationSubscription();
 
   const dictationController = useMemo(() => {
     const activation = bindRecordingActivation(
       async (claim) => {
-        if (currentVisualFeedback() !== false) {
-          await revealPillForActivityIfHidden();
-        }
+        await revealPillForVisualCue(revealPillForActivityIfHidden);
         await startDictationRecording(claim);
       },
       () => recordingOperationRef.current,
       () => stopDictationRecording(),
     );
-    dictationActivationRef.current = activation;
-    return new ActivationController(activation.start, activation.stop, true);
-  }, [revealPillForActivityIfHidden]);
-
-  useEffect(
-    () =>
-      subscribeVoiceActivation(voiceActivationCueRef, dictationActivationRef),
-    [],
-  );
+    return finalizeDictationActivation(activation, dictationActivationRef);
+  }, []);
 
   const agentController = useMemo(() => {
     const activation = bindRecordingActivation(
@@ -1393,7 +1408,7 @@ export const DictationSideEffects = () => {
       () => stopAgentRecording(),
     );
     return new ActivationController(activation.start, activation.stop);
-  }, [revealPillForActivityIfHidden]);
+  }, []);
 
   const additionalLanguageControllers = useMemo(
     () =>
@@ -1417,7 +1432,7 @@ export const DictationSideEffects = () => {
           ),
         };
       }),
-    [additionalLanguageEntries, revealPillForActivityIfHidden],
+    [additionalLanguageEntries],
   );
 
   const systemVolumeDim = useMemo(

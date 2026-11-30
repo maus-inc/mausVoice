@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Eye, Gauge, MessageSquare, Mic, Square, Volume2 } from "lucide-react";
 import { TextField, Typography } from "@mui/material";
 import { useEffect, useState } from "react";
-import { FormattedMessage, useIntl } from "react-intl";
+import { FormattedMessage, type IntlShape, useIntl } from "react-intl";
 
 import {
   setVoiceActivationAudibleFeedback,
@@ -23,6 +23,106 @@ import { SettingSelect } from "./SettingRowControls";
 import { settingGlyphProps } from "./setting-row-chassis";
 
 const SENSITIVITIES = ["low", "balanced", "high"] as const;
+
+const STARTING_STATES: readonly string[] = [
+  "Initialising",
+  "WakeDetected",
+  "Starting",
+];
+const FINALISING_STATES: readonly string[] = ["StopDetected", "Finalising"];
+
+const useVoiceActivationStatus = (enabled: boolean): string => {
+  const [status, setStatus] = useState("Disabled");
+  useEffect(() => {
+    if (!enabled) {
+      setStatus("Disabled");
+      return;
+    }
+    let active = true;
+    const poll = () => {
+      void invoke<string>("voice_activation_status")
+        .then((next) => {
+          if (active) setStatus(next);
+        })
+        .catch(() => {
+          if (active) setStatus("Unavailable");
+        });
+    };
+    poll();
+    const id = setInterval(poll, 1_000);
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
+  }, [enabled]);
+  return status;
+};
+
+const getStatusLabel = (intl: IntlShape, status: string): string => {
+  if (status === "Armed") {
+    return intl.formatMessage({ defaultMessage: "Listening" });
+  }
+  if (STARTING_STATES.includes(status)) {
+    return intl.formatMessage({ defaultMessage: "Starting" });
+  }
+  if (status === "Dictating") {
+    return intl.formatMessage({ defaultMessage: "Dictating" });
+  }
+  if (FINALISING_STATES.includes(status)) {
+    return intl.formatMessage({ defaultMessage: "Finalising" });
+  }
+  if (status === "Recovering") {
+    return intl.formatMessage({ defaultMessage: "Recovering" });
+  }
+  if (status === "Unavailable") {
+    return intl.formatMessage({ defaultMessage: "Unavailable" });
+  }
+  return intl.formatMessage({ defaultMessage: "Off" });
+};
+
+const getPhraseErrorMessage = (
+  intl: IntlShape,
+  value: VoiceActivationPhraseError,
+): string => {
+  switch (value) {
+    case "empty-start":
+      return intl.formatMessage({ defaultMessage: "Enter a start phrase." });
+    case "empty-stop":
+      return intl.formatMessage({ defaultMessage: "Enter a stop phrase." });
+    case "no-letters":
+      return intl.formatMessage({
+        defaultMessage: "Use at least one letter or number in each phrase.",
+      });
+    case "same":
+      return intl.formatMessage({
+        defaultMessage: "The start and stop phrases must differ.",
+      });
+    case "too-short":
+      return intl.formatMessage({
+        defaultMessage: "Use at least two characters.",
+      });
+    case "too-long":
+      return intl.formatMessage({
+        defaultMessage: "Use 64 characters or fewer.",
+      });
+    default:
+      return "";
+  }
+};
+
+const useSyncedDraft = (value: string): [string, (next: string) => void] => {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => {
+    setDraft(value);
+  }, [value]);
+  return [draft, setDraft];
+};
+
+const shouldShowPhraseError = (
+  error: VoiceActivationPhraseError | null,
+  start: string,
+  stop: string,
+): boolean => error !== null && start.length > 0 && stop.length > 0;
 
 export const VoiceActivationSettingsSection = () => {
   const intl = useIntl();
@@ -48,87 +148,16 @@ export const VoiceActivationSettingsSection = () => {
       getMyUserPreferences(state)?.voiceActivationAudibleFeedback ?? true,
   );
 
-  const [status, setStatus] = useState<string>("Disabled");
-  useEffect(() => {
-    if (!enabled) {
-      setStatus("Disabled");
-      return;
-    }
-    let active = true;
-    const poll = () => {
-      void invoke<string>("voice_activation_status")
-        .then((next) => {
-          if (active) setStatus(next);
-        })
-        .catch(() => {
-          if (active) setStatus("Unavailable");
-        });
-    };
-    poll();
-    const id = setInterval(poll, 1_000);
-    return () => {
-      active = false;
-      clearInterval(id);
-    };
-  }, [enabled]);
+  const status = useVoiceActivationStatus(enabled);
 
-  const [startDraft, setStartDraft] = useState(startPhrase);
-  const [stopDraft, setStopDraft] = useState(stopPhrase);
-  useEffect(() => setStartDraft(startPhrase), [startPhrase]);
-  useEffect(() => setStopDraft(stopPhrase), [stopPhrase]);
+  const [startDraft, setStartDraft] = useSyncedDraft(startPhrase);
+  const [stopDraft, setStopDraft] = useSyncedDraft(stopPhrase);
 
   const error = validateVoiceActivationPhrases(startDraft, stopDraft);
   const canEnable = error === null;
-  const showError = Boolean(error) && Boolean(startDraft) && Boolean(stopDraft);
+  const showError = shouldShowPhraseError(error, startDraft, stopDraft);
 
-  const message = (value: VoiceActivationPhraseError): string => {
-    switch (value) {
-      case "empty-start":
-        return intl.formatMessage({ defaultMessage: "Enter a start phrase." });
-      case "empty-stop":
-        return intl.formatMessage({ defaultMessage: "Enter a stop phrase." });
-      case "no-letters":
-        return intl.formatMessage({
-          defaultMessage: "Use at least one letter or number in each phrase.",
-        });
-      case "same":
-        return intl.formatMessage({
-          defaultMessage: "The start and stop phrases must differ.",
-        });
-      case "too-short":
-        return intl.formatMessage({
-          defaultMessage: "Use at least two characters.",
-        });
-      case "too-long":
-        return intl.formatMessage({
-          defaultMessage: "Use 64 characters or fewer.",
-        });
-      default:
-        return "";
-    }
-  };
-
-  const statusLabel = (() => {
-    switch (status) {
-      case "Armed":
-        return intl.formatMessage({ defaultMessage: "Listening" });
-      case "Initialising":
-      case "WakeDetected":
-      case "Starting":
-        return intl.formatMessage({ defaultMessage: "Starting" });
-      case "Dictating":
-        return intl.formatMessage({ defaultMessage: "Dictating" });
-      case "StopDetected":
-      case "Finalising":
-        return intl.formatMessage({ defaultMessage: "Finalising" });
-      case "Recovering":
-        return intl.formatMessage({ defaultMessage: "Recovering" });
-      case "Unavailable":
-        return intl.formatMessage({ defaultMessage: "Unavailable" });
-      default:
-        return intl.formatMessage({ defaultMessage: "Off" });
-    }
-  })();
+  const statusLabel = getStatusLabel(intl, status);
 
   const sensitivityLabels = {
     low: intl.formatMessage({ defaultMessage: "Low" }),
@@ -205,7 +234,7 @@ export const VoiceActivationSettingsSection = () => {
           color="error"
           sx={{ display: "block", px: 2, pb: 1 }}
         >
-          {message(error)}
+          {getPhraseErrorMessage(intl, error)}
         </Typography>
       ) : null}
       <SettingRow
