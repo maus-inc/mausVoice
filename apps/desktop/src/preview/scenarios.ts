@@ -302,6 +302,26 @@ const previewTranscriptions: Transcription[] = [
     transcriptionDurationMs: 720,
   },
   {
+    id: "transcription-incomplete",
+    createdAt: previewDateDaysAgo(3, 17, 5),
+    createdByUserId: LOCAL_USER_ID,
+    transcript:
+      "Book the follow-up call for Tuesday morning and send the agenda to the whole team.",
+    isDeleted: false,
+    audio: { filePath: "preview://audio/incomplete", durationMs: 7_400 },
+    modelSize: "nova-3",
+    inferenceDevice: "API \u2022 Deepgram (Streaming)",
+    transcriptionMode: "api",
+    transcriptionDurationMs: 4_200,
+    transcriptionPrompt: null,
+    // A live provider that never confirmed the end of the recording. The row
+    // keeps its text and says it may be short, which is the state issue #398
+    // added; without a fixture here it can only be read in the tests.
+    warnings: [
+      "Deepgram did not report the end of the recording before this app stopped waiting, so the transcript may be missing the last words.",
+    ],
+  },
+  {
     id: "transcription-email",
     createdAt: previewDateDaysAgo(4, 11, 10),
     createdByUserId: LOCAL_USER_ID,
@@ -366,6 +386,10 @@ const createPreviewDailyActivity = (): DailyWordActivity[] => {
     [0, 612],
     [1, 248],
     [2, 1_026],
+    // Offset 3 carries the incomplete-finalization fixture below. Without an
+    // entry here its word count is computed and then dropped, so History shows
+    // the recording while Home activity does not.
+    [3, 0],
     [4, 384],
     [6, 1_840],
     [8, 118],

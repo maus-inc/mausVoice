@@ -67,6 +67,12 @@ import {
   isStartStillValidAfterStyleLoad,
   resolveDictationLanguage,
 } from "./dictation-start-guards";
+import { FINALIZATION_BOUNDS } from "../../sessions/finalization-bounds";
+import {
+  FINALIZE_TIMEOUT_LABEL,
+  finalizeTimeoutResult,
+  isFinalizeTimeoutError,
+} from "../../sessions/finalize-timeout.utils";
 import { RecordingMode } from "../../state/app.state";
 import { getAppState, produceAppState, useAppStore } from "../../store";
 import { AgentStrategy } from "../../strategies/agent.strategy";
@@ -1113,7 +1119,7 @@ type FinalizedRecording = {
   persistAllowedAtCapture: boolean;
 };
 
-const FINALIZE_TIMEOUT_MS = 90_000;
+const FINALIZE_TIMEOUT_MS = FINALIZATION_BOUNDS.outerMs;
 const HANDLE_TRANSCRIPT_TIMEOUT_MS = 60_000;
 // Review-before-insert can remain open for its 5-minute decision window on
 // either the native pill or the composer fallback. Budget the wrapper above
@@ -1857,8 +1863,20 @@ export const DictationSideEffects = () => {
       const transcription = withTimeout(
         sessionRef.current?.finalize(audio) ?? Promise.resolve(undefined),
         FINALIZE_TIMEOUT_MS,
-        "Transcription finalize",
-      );
+        FINALIZE_TIMEOUT_LABEL,
+      ).catch((error: unknown): TranscriptionSessionResult | undefined => {
+        // The outer bound exists so a hung provider cannot block the stop path
+        // forever. Losing the result with it is not acceptable: the captured
+        // audio is complete, so the stop path keeps it and writes a row whose
+        // warning names the timeout.
+        if (!isFinalizeTimeoutError(error)) {
+          throw error;
+        }
+        getLogger().error(
+          "Finalize exceeded the outer bound; keeping the recording",
+        );
+        return finalizeTimeoutResult(FINALIZE_TIMEOUT_MS);
+      });
       transcription.catch(() => undefined);
 
       const { a11yInfo, appTarget } = await context;

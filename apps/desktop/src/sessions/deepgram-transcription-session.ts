@@ -7,23 +7,20 @@ import {
   DEEPGRAM_KEYTERM_BUDGET,
 } from "../utils/prompt.utils";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
-import {
-  BaseApiTranscriptionSession,
-  withPartialTranscript,
-} from "./base-api-transcription-session";
+import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
 import { createTranscriptAccumulator } from "./transcript-accumulator.utils";
-import { createAudioChunkBuffer } from "./transcription-stream.utils";
+import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
   attachStreamingSocketHandlers,
-  closeStreamingSocket,
   createBufferedChunkWriter,
-  createFinalizeBookkeeper,
   createStartupSettler,
+  createStreamSessionRuntime,
+  type FinalizationOutcome,
 } from "./streaming-session.utils";
 import { getStartupAbortReason } from "./provider-startup.utils";
 
 type DeepgramStreamingSession = {
-  finalize: () => Promise<string>;
+  finalize: () => Promise<FinalizationOutcome>;
   cleanup: () => void;
   writeAudioChunk: (chunk: Float32Array) => void;
 };
@@ -51,80 +48,55 @@ const startDeepgramStreaming = async (
   let sessionError: Error | null = null;
   const transcriptState = createTranscriptAccumulator();
 
-  const buffer = createAudioChunkBuffer(() => ws, {
-    sampleRate,
-    minChunkDurationMs: 20,
-    maxChunkDurationMs: 100,
-    loggerPrefix: LOGGER_PREFIX,
-  });
-
-  const getText = () => transcriptState.text();
-
-  const cleanup = () => {
-    // Detach before closing: a socket that fires `onclose` synchronously
-    // inside close() re-enters cleanup and must observe null here.
-    const socket = ws;
-    ws = null;
-    closeStreamingSocket(socket, () => buffer.reset(), LOGGER_PREFIX);
-  };
-
-  const bookkeeper = createFinalizeBookkeeper({
+  const {
     cleanup,
-    getText,
+    finalize,
+    bookkeeper,
+    buffer: audioBuffer,
+  } = createStreamSessionRuntime({
     loggerPrefix: LOGGER_PREFIX,
+    audio: {
+      sampleRate,
+      minChunkDurationMs: 20,
+      maxChunkDurationMs: 100,
+      log: "verbose",
+    },
+    isFinalized: () => isFinalized,
+    readSessionError: () => sessionError,
+    readSocket: () => ws,
+    clearSocket: () => {
+      ws = null;
+    },
+    readText: () => transcriptState.text(),
+    markFinalized: () => (isFinalized = true),
+    send: (stop, socket) => {
+      // CloseStream is documented to process the remaining audio, send the
+      // final Results and the closing Metadata, then terminate; the client is
+      // what used to fall short, resolving on the socket close instead of
+      // waiting for that Metadata. Finalize is still sent first because it asks
+      // for the buffered audio to be processed while the stream is open, which
+      // is a stronger guarantee than relying on the close path.
+      stop.armTimeout(
+        FINALIZATION_BOUNDS.deepgramMs,
+        "Timed out waiting for the final transcript,",
+      );
+      try {
+        getLogger().verbose(
+          `[${LOGGER_PREFIX}] Sending Finalize message, then CloseStream...`,
+        );
+        socket.send(JSON.stringify({ type: "Finalize" }));
+        socket.send(JSON.stringify({ type: "CloseStream" }));
+      } catch (error) {
+        getLogger().warning(
+          `[${LOGGER_PREFIX}] Failed to send the end-of-stream messages: ${error}`,
+        );
+        bookkeeper.complete("not_open");
+      }
+    },
   });
-
-  const finalize = (): Promise<string> => {
-    return new Promise((resolveFinalize, rejectFinalize) => {
-      const settleFinalize = () => {
-        const text = getText();
-        if (sessionError) {
-          rejectFinalize(withPartialTranscript(sessionError, text));
-          return;
-        }
-        resolveFinalize(text);
-      };
-
-      getLogger().verbose(
-        `[${LOGGER_PREFIX}] Finalize called, isFinalized:`,
-        isFinalized,
-        "ws state:",
-        ws?.readyState,
-      );
-      if (isFinalized) {
-        getLogger().verbose(
-          `[${LOGGER_PREFIX}] Already finalized, returning transcript`,
-        );
-        settleFinalize();
-        return;
-      }
-
-      isFinalized = true;
-      buffer.flush(true);
-      getLogger().verbose(
-        `[${LOGGER_PREFIX}] Total chunks sent:`,
-        buffer.sentChunkCount(),
-      );
-
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        getLogger().verbose(
-          `[${LOGGER_PREFIX}] Sending CloseStream message...`,
-        );
-        ws.send(JSON.stringify({ type: "CloseStream" }));
-        bookkeeper.begin(settleFinalize);
-        bookkeeper.armTimeout(
-          3000,
-          "Timeout reached, finalizing with transcript length:",
-        );
-      } else {
-        cleanup();
-        settleFinalize();
-      }
-    });
-  };
 
   const writeAudioChunk = createBufferedChunkWriter({
-    buffer,
+    buffer: audioBuffer!,
     isFinalized: () => isFinalized,
     loggerPrefix: LOGGER_PREFIX,
   });
@@ -163,7 +135,7 @@ const startDeepgramStreaming = async (
       getLogger().verbose(
         `[${LOGGER_PREFIX}] Connected, flushing buffered audio...`,
       );
-      buffer.flush(false);
+      audioBuffer?.flush(false);
       getLogger().verbose(`[${LOGGER_PREFIX}] Session ready`);
       settler.resolveStartup();
     };
@@ -194,14 +166,28 @@ const startDeepgramStreaming = async (
             if (onInterimResult) {
               onInterimResult(transcriptText);
             }
+            // `speech_final` marks a pause, not the end of the recording: a
+            // delayed one for an earlier utterance can arrive after the stop
+            // while the audio this session just sent is still being
+            // transcribed, and settling on it would close the socket over the
+            // words that have not come back yet. Only the closing `Metadata`
+            // summary proves the server processed everything sent, so an
+            // unfinished utterance here is logged and the wait continues.
             if (speechFinal && isFinalized) {
-              bookkeeper.complete();
+              getLogger().verbose(
+                `[${LOGGER_PREFIX}] Utterance ended after stop, still waiting for the closing Metadata`,
+              );
             }
           } else if (!isFinal && transcriptText) {
             transcriptState.setPartial(transcriptText);
           }
         } else if (messageType === "Metadata") {
+          // CloseStream (and finalization in general) ends with a summary
+          // Metadata object before the server closes the connection.
           getLogger().verbose(`[${LOGGER_PREFIX}] Metadata received:`, data);
+          if (isFinalized) {
+            bookkeeper.complete("confirmed");
+          }
         } else if (messageType === "Error" || data.error) {
           getLogger().error(`[${LOGGER_PREFIX}] Error from server:`, data);
           if (!settler.settled) {
@@ -235,7 +221,9 @@ const startDeepgramStreaming = async (
       loggerPrefix: LOGGER_PREFIX,
       earlyCloseErrorMessage: "WebSocket closed before the connection opened",
       onSettledClose: () => {
-        if (isFinalized) bookkeeper.complete();
+        // The socket closed while a finalize was waiting and no terminal
+        // message arrived first, so the transcript is what did arrive.
+        if (isFinalized) bookkeeper.complete("socket_closed");
       },
     });
   });
