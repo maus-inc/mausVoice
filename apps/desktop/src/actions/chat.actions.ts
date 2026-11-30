@@ -538,6 +538,15 @@ export const loadChatMessages = (conversationId: string): Promise<void> => {
       const messages =
         await getChatMessageRepo().listChatMessages(conversationId);
 
+      // If a deep link started loading messages while initial conversation
+      // hydration was still in flight, wait for it so the thread registers.
+      if (
+        !Object.hasOwn(getAppState().conversationById, conversationId) &&
+        pendingConversationLoad
+      ) {
+        await pendingConversationLoad.catch(() => undefined);
+      }
+
       // Wait for any overlapping delete to settle so a succeeded delete never
       // gets re-seeded while a failed delete still keeps hydrated messages.
       await waitForActiveDelete(conversationId);
@@ -548,6 +557,7 @@ export const loadChatMessages = (conversationId: string): Promise<void> => {
           deletingConversationIds.has(conversationId) ||
           !Object.hasOwn(draft.conversationById, conversationId)
         ) {
+          delete draft.chat.messageLoadStatusByConversationId[conversationId]; // skipcq: JS-0320
           return;
         }
         registerChatMessages(draft, conversationId, messages);

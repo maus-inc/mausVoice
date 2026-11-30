@@ -46,9 +46,9 @@ const stepMotion = (
 ) =>
   reduceMotion
     ? {
-        initial: false as const,
-        animate: variant.animate,
-        transition: { duration: 0 },
+        initial: { opacity: 0 },
+        animate: { opacity: 1 },
+        transition,
       }
     : { ...variant, transition };
 

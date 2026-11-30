@@ -99,17 +99,6 @@ const ModelRow = ({
 
   return (
     <Box
-      role="option"
-      tabIndex={0}
-      aria-selected={selected}
-      onClick={onSelect}
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget) return;
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          onSelect();
-        }
-      }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}
@@ -123,20 +112,37 @@ const ModelRow = ({
         pl: 1.25,
         pr: 1.5,
         py: 1,
-        cursor: "pointer",
         display: "flex",
         alignItems: "center",
         gap: 1,
         borderRadius: 1,
-        "&:focus-visible": {
-          outline: "2px solid",
-          outlineColor: "primary.main",
-          outlineOffset: -2,
-        },
         ...activeRowSx,
       }}
     >
-      <Box sx={{ flex: 1, minWidth: 0 }}>
+      <Box
+        role="button"
+        tabIndex={0}
+        aria-pressed={selected}
+        onClick={onSelect}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onSelect();
+          }
+        }}
+        sx={{
+          flex: 1,
+          minWidth: 0,
+          cursor: "pointer",
+          borderRadius: 0.5,
+          "&:focus-visible": {
+            outline: "2px solid",
+            outlineColor: "primary.main",
+            outlineOffset: 2,
+          },
+        }}
+      >
         <Typography
           variant="body2"
           noWrap
@@ -207,7 +213,9 @@ const ModelSearchHeader = ({
       <TextField
         fullWidth
         size="small"
-        placeholder="Search models..."
+        placeholder={intl.formatMessage({
+          defaultMessage: "Search models...",
+        })}
         value={searchQuery}
         onChange={onSearchChange}
         autoFocus

@@ -86,7 +86,7 @@ const isInitialAppStylingError = (
   tonesStatus: TonesLoadStatus,
   appTargetsStatus: TonesLoadStatus,
 ): boolean =>
-  count === 0 && (tonesStatus === "error" || appTargetsStatus === "error");
+  tonesStatus === "error" || (count === 0 && appTargetsStatus === "error");
 
 const retryAppStylingLoad = async () => {
   try {
@@ -135,11 +135,23 @@ export function AppStylingLayout() {
     <ScrollListPage
       title={<FormattedMessage defaultMessage="Writing Styles" />}
       subtitle={
-        postProcessingOff ? (
-          <LocalStylingNotice />
-        ) : (
-          <FormattedMessage defaultMessage="Choose how you want to sound based on what app you're using." />
-        )
+        <Stack spacing={1.5}>
+          <Box>
+            {postProcessingOff ? (
+              <LocalStylingNotice />
+            ) : (
+              <FormattedMessage defaultMessage="Choose how you want to sound based on what app you're using." />
+            )}
+          </Box>
+          {sortedAppTargetIds.length > 0 && tonesStatus === "error" && (
+            <ListLoadErrorState
+              title={
+                <FormattedMessage defaultMessage="Couldn't load your styles." />
+              }
+              onRetry={() => void retryAppStylingLoad()}
+            />
+          )}
+        </Stack>
       }
       action={
         <ToneSelect

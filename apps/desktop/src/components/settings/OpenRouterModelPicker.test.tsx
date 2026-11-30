@@ -171,10 +171,11 @@ describe("OpenRouterModelPicker loading, error, and keyboard semantics", () => {
       setAppState(successState, true);
     });
 
-    const options = container.querySelectorAll('[role="option"]');
+    const options = container.querySelectorAll('[role="button"][aria-pressed]');
     expect(options.length).toBe(2);
-    expect(options[0]?.getAttribute("aria-selected")).toBe("true");
-    expect(options[1]?.getAttribute("aria-selected")).toBe("false");
+    expect(options[0]?.getAttribute("aria-pressed")).toBe("true");
+    expect(options[1]?.getAttribute("aria-pressed")).toBe("false");
+    expect(options[0]?.querySelector("button")).toBeNull();
 
     await act(async () => {
       options[1]?.dispatchEvent(

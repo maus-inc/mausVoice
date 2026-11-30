@@ -18,8 +18,10 @@
  */
 import { AudioPlaybackButton } from "@desktop/components/transcriptions/AudioPlaybackButton";
 import { AudioWaveformBars } from "@desktop/components/transcriptions/AudioWaveformBars";
+import { getScrubSeekForKey } from "@desktop/components/transcriptions/audio-pill-scrub";
 import { Box, Typography } from "@mui/material";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useIntl } from "react-intl";
 import { useSpecValue } from "../lib/spec-store";
 
 const DEFAULT_COUNT = 58;
@@ -66,11 +68,16 @@ export const AudioPlayerPillPreview = ({
   actions?: React.ReactNode;
   autoplay?: boolean;
 }) => {
+  const intl = useIntl();
   const maxWidth = useSpecValue("audio-player-pill", "max-width", 350);
   const [isPlaying, setIsPlaying] = useState(!!autoplay);
   const [progress, setProgress] = useState(0);
+  const progressRef = useRef(0);
+  const startedRef = useRef(0);
   const [waveformWidth, setWaveformWidth] = useState(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const totalDurationMs = durationMs && durationMs > 0 ? durationMs : 30000;
 
   useEffect(() => {
     const el = containerRef.current;
@@ -84,23 +91,39 @@ export const AudioPlayerPillPreview = ({
 
   useEffect(() => {
     if (!isPlaying) return;
-    const total = durationMs && durationMs > 0 ? durationMs : 30000;
-    const started = performance.now() - progress * total;
+    startedRef.current =
+      performance.now() - progressRef.current * totalDurationMs;
     let raf = 0;
     const tick = (now: number) => {
-      const p = (now - started) / total;
+      const p = (now - startedRef.current) / totalDurationMs;
       if (p >= 1) {
+        progressRef.current = 0;
         setProgress(0);
         setIsPlaying(false);
         return;
       }
+      progressRef.current = p;
       setProgress(p);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlaying]);
+  }, [isPlaying, totalDurationMs]);
+
+  const handleScrubKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (disabled) return;
+    if (event.key === " ") {
+      event.preventDefault();
+      setIsPlaying((playing) => !playing);
+      return;
+    }
+    const seek = getScrubSeekForKey(event.key, progressRef.current);
+    if (seek === null) return;
+    event.preventDefault();
+    progressRef.current = seek;
+    startedRef.current = performance.now() - seek * totalDurationMs;
+    setProgress(seek);
+  };
 
   const count = useMemo(() => {
     if (waveformWidth <= 0) return DEFAULT_COUNT;
@@ -163,7 +186,8 @@ export const AudioPlayerPillPreview = ({
         aria-valuemax={100}
         aria-valuenow={Math.round(progressPercent)}
         aria-disabled={disabled || undefined}
-        aria-label="Playback position"
+        aria-label={intl.formatMessage({ defaultMessage: "Playback position" })}
+        onKeyDown={handleScrubKeyDown}
         sx={{
           display: "flex",
           alignItems: "center",

@@ -189,11 +189,13 @@ const useStyleHotkeyDraft = (open: boolean) => {
       editedToneIds.current.clear();
       return;
     }
-    setSnapshot(snapshotStyleHotkeys());
+    if (editedToneIds.current.size === 0) {
+      setSnapshot(snapshotStyleHotkeys());
+    }
     setRows((current) => buildDraftRows(tones, current, editedToneIds.current));
     // Snapshot persisted shortcuts when the dialog opens, the tone list
-    // changes, or hotkeys finish loading. `editedToneIds` preserves any rows
-    // the user modified while loading was in flight.
+    // changes, or hotkeys finish loading. `editedToneIds` preserves both
+    // edited rows and the starting snapshot for conflict detection.
   }, [open, tones, hotkeysLoaded]);
 
   const updateRow = (toneId: string, keys: string[]) => {

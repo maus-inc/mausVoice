@@ -85,6 +85,7 @@ const renderEmptyConversationList = (
   if (status === "error") {
     return (
       <Stack
+        role="status"
         spacing={1}
         sx={{
           flexGrow: 1,

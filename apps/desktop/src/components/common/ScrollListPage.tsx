@@ -90,7 +90,7 @@ const EmptyScrollListView = ({
               color: "text.secondary",
             }}
           >
-            It's quiet in here
+            <FormattedMessage defaultMessage="It's quiet in here" />
           </Typography>
           <Typography
             variant="body2"
@@ -98,7 +98,7 @@ const EmptyScrollListView = ({
               color: "text.secondary",
             }}
           >
-            There are no items to display.
+            <FormattedMessage defaultMessage="There are no items to display." />
           </Typography>
         </Stack>
       );
