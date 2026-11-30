@@ -667,6 +667,7 @@
   "local_correction_strictness": "Local correction strictness",
   "local_custom": "Local custom",
   "local_data_was_cleared_but_mausvoice_could_not_confirm_that": "Les données locales ont été effacées, mais mausVoice n’a pas pu confirmer l’arrêt de l’enregistrement ou de la surveillance du clavier. Réessayez pour terminer la réinitialisation de cet appareil.",
+  "local_engine": "Local engine",
   "local_format": "Local format",
   "local_models_use_more_system_resources_and_run_slower_than_a": "Les modèles locaux utilisent davantage de ressources système et sont plus lents que les modèles basés sur l'API. Vous pourrez ajouter vos clés plus tard dans Paramètres.",
   "local_paragraphs": "Local paragraphs",

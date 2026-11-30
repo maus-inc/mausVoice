@@ -1230,6 +1230,9 @@ describe("retranscribeTranscription unstyled post-processing", () => {
       text: '```json\n{"result": "Hello there, this is a very long dictation that ke',
       metadata: { postProcessingMode: "api" },
     });
+    produceAppState((draft) => {
+      draft.settings.aiPostProcessing.mode = "api";
+    });
     const { postProcessTranscript: runPostProcessing } = await vi.importActual<
       typeof import("./transcribe.actions")
     >("./transcribe.actions");
@@ -1443,6 +1446,7 @@ describe("retranscribeTranscription unstyled post-processing", () => {
     // short dictations in a prose style are styled locally by default.
     produceAppState((draft) => {
       draft.settings.fastStyleShortDictationsEnabled = false;
+      draft.settings.aiPostProcessing.mode = "api";
     });
     const { postProcessTranscript: runPostProcessing } = await vi.importActual<
       typeof import("./transcribe.actions")

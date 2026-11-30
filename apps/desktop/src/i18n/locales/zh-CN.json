@@ -667,6 +667,7 @@
   "local_correction_strictness": "Local correction strictness",
   "local_custom": "Local custom",
   "local_data_was_cleared_but_mausvoice_could_not_confirm_that": "本地数据已清除，但 mausVoice 无法确认录音或键盘监控已停止。请重试以完成重置此设备。",
+  "local_engine": "Local engine",
   "local_format": "Local format",
   "local_models_use_more_system_resources_and_run_slower_than_a": "本地模型会占用更多系统资源，运行速度也低于 API 模型。你可以稍后在设置中添加密钥。",
   "local_paragraphs": "Local paragraphs",

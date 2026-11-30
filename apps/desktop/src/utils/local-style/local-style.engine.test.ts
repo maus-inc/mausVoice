@@ -284,3 +284,33 @@ describe("local engine guarantees", () => {
     expect(durations[Math.floor(durations.length / 2)]).toBeLessThan(25);
   });
 });
+
+describe("local profile options", () => {
+  it("applies concision for the concise style", () => {
+    expect(run("I think we did it in order to fix the bug", "concise")).toBe(
+      "We did it to fix the bug.",
+    );
+  });
+
+  it("keeps a prose dictation as one block when paragraphs are kept", () => {
+    const input =
+      "One idea is here. Two ideas are here. Three ideas are here. Four ideas are here.";
+    const kept = run(
+      input,
+      "local-custom",
+      custom({ format: "prose", paragraphs: "keep" }),
+    );
+    expect(kept).not.toContain("\n\n");
+  });
+
+  it("splits a long prose dictation when paragraphs are split", () => {
+    const input =
+      "One idea is here. Two ideas are here. Three ideas are here. Four ideas are here.";
+    const split = run(
+      input,
+      "local-custom",
+      custom({ format: "prose", paragraphs: "split" }),
+    );
+    expect(split).toContain("\n\n");
+  });
+});

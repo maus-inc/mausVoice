@@ -667,6 +667,7 @@
   "local_correction_strictness": "Local correction strictness",
   "local_custom": "Local custom",
   "local_data_was_cleared_but_mausvoice_could_not_confirm_that": "Die lokalen Daten wurden gelöscht, aber mausVoice konnte nicht bestätigen, dass Aufnahme oder Tastaturüberwachung beendet wurden. Versuche es erneut, um dieses Gerät vollständig zurückzusetzen.",
+  "local_engine": "Local engine",
   "local_format": "Local format",
   "local_models_use_more_system_resources_and_run_slower_than_a": "Lokale Modelle verwenden mehr Systemressourcen und laufen langsamer als Modelle über die API. Du kannst deine Schlüssel später in den Einstellungen hinzufügen.",
   "local_paragraphs": "Local paragraphs",

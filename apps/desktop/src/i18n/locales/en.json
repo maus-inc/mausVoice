@@ -667,6 +667,7 @@
   "local_correction_strictness": "Local correction strictness",
   "local_custom": "Local custom",
   "local_data_was_cleared_but_mausvoice_could_not_confirm_that": "Local data was cleared, but mausVoice could not confirm that recording or keyboard monitoring stopped. Try again to finish resetting this device.",
+  "local_engine": "Local engine",
   "local_format": "Local format",
   "local_models_use_more_system_resources_and_run_slower_than_a": "Local models use more system resources and run slower than API-based models. You can add your keys later in Settings.",
   "local_paragraphs": "Local paragraphs",

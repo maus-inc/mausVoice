@@ -667,6 +667,7 @@
   "local_correction_strictness": "Local correction strictness",
   "local_custom": "Local custom",
   "local_data_was_cleared_but_mausvoice_could_not_confirm_that": "Los datos locales se borraron, pero mausVoice no pudo confirmar que la grabación o la supervisión del teclado se detuvieran. Inténtalo de nuevo para terminar de restablecer este dispositivo.",
+  "local_engine": "Local engine",
   "local_format": "Local format",
   "local_models_use_more_system_resources_and_run_slower_than_a": "Los modelos locales consumen más recursos del sistema y funcionan más lentamente que los modelos basados en API. Puedes añadir tus claves más tarde en Ajustes.",
   "local_paragraphs": "Local paragraphs",

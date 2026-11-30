@@ -667,6 +667,7 @@
   "local_correction_strictness": "Local correction strictness",
   "local_custom": "Local custom",
   "local_data_was_cleared_but_mausvoice_could_not_confirm_that": "I dati locali sono stati cancellati, ma mausVoice non ha potuto confermare l'arresto della registrazione o del monitoraggio della tastiera. Riprova per completare il ripristino di questo dispositivo.",
+  "local_engine": "Local engine",
   "local_format": "Local format",
   "local_models_use_more_system_resources_and_run_slower_than_a": "I modelli locali utilizano più risorse di sistema e sono più lenti dei modelli basati sulle API. Puoi aggiungere le tue chiavi in seguito in Impostazioni.",
   "local_paragraphs": "Local paragraphs",
