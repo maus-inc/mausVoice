@@ -108,6 +108,18 @@ describe("trimVoiceActivationPhrases", () => {
       { text: "the backstop", stopped: false },
     );
   });
+
+  it("trims an English phrase glued to CJK without eating the CJK speech", () => {
+    expect(
+      trimVoiceActivationPhrases("Hey Maus你好 再说一遍", "Hey Maus", "never"),
+    ).toEqual({ text: "你好 再说一遍", stopped: false });
+  });
+
+  it("detects a stop phrase preceded by CJK characters", () => {
+    expect(
+      trimVoiceActivationPhrases("打开文件你好stop", "never", "stop"),
+    ).toEqual({ text: "打开文件你好", stopped: true });
+  });
 });
 
 describe("sample descriptors", () => {

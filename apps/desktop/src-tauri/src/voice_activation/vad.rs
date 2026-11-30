@@ -28,6 +28,11 @@ pub struct Segmenter {
     silence_run: u32,
     segment: Vec<f32>,
     segment_start: u64,
+    /// Absolute index the next delivered block must start at for the stream to
+    /// stay contiguous. A block that starts anywhere else means audio was
+    /// dropped upstream and the timeline now has a hole.
+    expected_next: u64,
+    started: bool,
 }
 
 impl Segmenter {
@@ -49,6 +54,8 @@ impl Segmenter {
             silence_run: 0,
             segment: Vec::new(),
             segment_start: 0,
+            expected_next: 0,
+            started: false,
         }
     }
 
@@ -56,9 +63,17 @@ impl Segmenter {
     /// consuming it. A block can span more than one speech/silence transition
     /// under load, so every closed segment is returned rather than only the last.
     pub fn push(&mut self, samples: &[f32], absolute_start: u64) -> Vec<SpeechSegment> {
-        if self.pending.is_empty() {
+        if self.started && absolute_start != self.expected_next {
+            // A block was dropped upstream, so the timeline has a hole. Discard
+            // the partial window and any in-flight speech rather than emit a
+            // segment whose absolute offsets claim samples it never received.
+            self.clear_audio_state();
+            self.pending_start = absolute_start;
+        } else if self.pending.is_empty() {
             self.pending_start = absolute_start;
         }
+        self.started = true;
+        self.expected_next = absolute_start.saturating_add(samples.len() as u64);
         self.pending.extend_from_slice(samples);
         let mut emitted = Vec::new();
         while self.pending.len() >= self.frame_len {
@@ -72,13 +87,21 @@ impl Segmenter {
         emitted
     }
 
-    pub fn reset(&mut self) {
+    /// Clears the in-flight audio window without touching the input timeline, so
+    /// a gap in the stream can drop partial speech while still tracking offsets.
+    fn clear_audio_state(&mut self) {
         self.pending.clear();
         self.pre_roll.clear();
         self.segment.clear();
         self.in_speech = false;
         self.speech_run = 0;
         self.silence_run = 0;
+    }
+
+    /// Drops every buffered sample and forgets the timeline, for a fresh start.
+    pub fn reset(&mut self) {
+        self.clear_audio_state();
+        self.started = false;
     }
 
     fn process_frame(&mut self, frame: &[f32], frame_start: u64) -> Option<SpeechSegment> {
@@ -152,6 +175,35 @@ mod tests {
         for index in 0..100 {
             assert!(segmenter.push(&frame(0.0), index * FRAME as u64).is_empty());
         }
+    }
+
+    #[test]
+    fn a_gap_in_the_offset_timeline_discards_partial_speech() {
+        let mut segmenter = Segmenter::new(RATE, Sensitivity::Balanced);
+        // Open a speech segment and leave it in flight, with no trailing silence.
+        for index in 0..12 {
+            assert!(segmenter.push(&frame(0.4), index * FRAME as u64).is_empty());
+        }
+        // The next block starts after a hole of 5000 samples. The in-flight
+        // speech must be dropped rather than emitted with a stale offset.
+        let gap_start = 12 * FRAME as u64 + 5000;
+        assert!(segmenter.push(&frame(0.4), gap_start).is_empty());
+        // A fresh burst from the gap start must segment at or after the gap,
+        // proving the pre-gap window was discarded.
+        let mut segments = Vec::new();
+        for step in 0..60u64 {
+            let amplitude = if step < 8 { 0.4 } else { 0.0 };
+            let abs = gap_start + (step + 1) * FRAME as u64;
+            segments.extend(segmenter.push(&frame(amplitude), abs));
+            if !segments.is_empty() {
+                break;
+            }
+        }
+        let segment = segments
+            .into_iter()
+            .next()
+            .expect("fresh speech after a gap must still segment");
+        assert!(segment.start_sample >= gap_start);
     }
 
     #[test]

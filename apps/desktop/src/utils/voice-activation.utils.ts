@@ -12,6 +12,17 @@ const WORD_CLASS = String.raw`\p{L}\p{M}\p{N}`;
 const NON_WORD = `[^${WORD_CLASS}'-]`;
 /** A run of separators between two phrase words; apostrophe and hyphen count. */
 const WORD_GAP = `[^${WORD_CLASS}]+`;
+/** CJK script characters, which separate words without using spaces. */
+const CJK_CLASS = String.raw`\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}`;
+/**
+ * A single CJK character. Trimming treats a CJK edge as a word boundary even
+ * though CJK is a letter, because CJK does not use spaces, so an English phrase
+ * glued to CJK is a whole-word match there. It is asserted with a lookaround
+ * rather than consumed, so the CJK speech next to the phrase is kept.
+ * `normalizePhrase` keeps CJK as word characters, so CJK phrases remain
+ * configurable; only trimming treats the script edge as a boundary.
+ */
+const CJK_ONE = `[${CJK_CLASS}]`;
 
 export type VoiceActivationPhraseError =
   | "empty-start"
@@ -101,7 +112,7 @@ export const trimVoiceActivationPhrases = (
   const stopPattern = phrasePattern(stopPhrase);
   if (stopPattern) {
     const stopRegex = new RegExp(
-      `(?:^|${NON_WORD}+)${stopPattern}${NON_WORD}*$`,
+      `(?:^|${NON_WORD}+|(?<=${CJK_ONE}))${stopPattern}${NON_WORD}*$`,
       "iu",
     );
     if (stopRegex.test(text)) {
@@ -112,7 +123,7 @@ export const trimVoiceActivationPhrases = (
   const startPattern = phrasePattern(startPhrase);
   if (startPattern) {
     const startRegex = new RegExp(
-      `^${NON_WORD}*${startPattern}(?:${NON_WORD}+|$)`,
+      `^${NON_WORD}*${startPattern}(?:${NON_WORD}+|(?=${CJK_ONE})|$)`,
       "iu",
     );
     text = text.replace(startRegex, "").trim();
