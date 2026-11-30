@@ -13052,6 +13052,7 @@ pub fn voice_activation_start(
         },
         sample_rate,
         transcriber,
+        recorder.inner().clone(),
         app,
     )?;
     warm.set_audio_tap(Some(tap));

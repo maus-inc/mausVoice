@@ -9,7 +9,9 @@ use tauri::{AppHandle, Emitter};
 
 use crate::platform::AudioTap;
 use crate::voice_activation::client::Transcriber;
-use crate::voice_activation::phrase::{normalize_phrase, phrase_detected, Sensitivity};
+use crate::voice_activation::phrase::{
+    normalize_phrase, phrase_detected, phrase_span_fraction, Sensitivity,
+};
 use crate::voice_activation::resample::resample_linear;
 use crate::voice_activation::state::{
     Effect, UnavailableReason, VaEvent, VaState, VoiceActivationMachine,
@@ -64,6 +66,7 @@ pub fn spawn(
     config: WorkerConfig,
     sample_rate: u32,
     transcriber: Arc<dyn Transcriber>,
+    recorder: Arc<dyn crate::platform::Recorder>,
     app: AppHandle,
 ) -> Result<(WorkerHandle, AudioTap), String> {
     let start_phrase = normalize_phrase(&config.start_phrase);
@@ -92,6 +95,7 @@ pub fn spawn(
                 receiver,
                 thread_stop,
                 thread_state,
+                recorder,
             );
         })
         .map_err(|error| format!("failed to start the voice activation worker: {error}"))?;
@@ -116,10 +120,12 @@ fn run(
     receiver: std::sync::mpsc::Receiver<(Vec<f32>, u64)>,
     stop: Arc<AtomicBool>,
     state: Arc<Mutex<VaState>>,
+    recorder: Arc<dyn crate::platform::Recorder>,
 ) {
     let mut machine = VoiceActivationMachine::new(sensitivity);
     let mut segmenter = Segmenter::new(TARGET_RATE, sensitivity);
     let mut consecutive_failures = 0u32;
+    let mut wake_since: Option<Instant> = None;
     publish(&app, &state, &mut machine, VaEvent::Enable);
     publish(&app, &state, &mut machine, VaEvent::Ready);
 
@@ -129,7 +135,8 @@ fn run(
                 let resampled = resample_linear(&samples, sample_rate, TARGET_RATE);
                 let scaled = offset.saturating_mul(TARGET_RATE as u64) / sample_rate as u64;
                 for segment in segmenter.push(&resampled, scaled) {
-                    let phrase_end = segment.start_sample + segment.samples.len() as u64;
+                    let segment_start = segment.start_sample;
+                    let segment_len = segment.samples.len() as u64;
                     match transcriber.transcribe(&segment.samples, TARGET_RATE) {
                         Ok(text) => {
                             // A success after a failure run means the sidecar is
@@ -148,6 +155,14 @@ fn run(
                             if current == VaState::Armed
                                 && phrase_detected(&normalized, &start_phrase)
                             {
+                                // End the wake boundary at the end of the start
+                                // phrase, not the segment, so dictation spoken in
+                                // the same breath as the wake phrase is kept.
+                                let phrase_end = phrase_span_fraction(&normalized, &start_phrase)
+                                    .map(|(_, end)| {
+                                        segment_start + (end * segment_len as f64) as u64
+                                    })
+                                    .unwrap_or(segment_start + segment_len);
                                 publish(
                                     &app,
                                     &state,
@@ -157,22 +172,29 @@ fn run(
                                         confidence: 1.0,
                                     },
                                 );
-                                publish(&app, &state, &mut machine, VaEvent::Started);
+                                // The machine enters Dictating only once the
+                                // recorder reports a real recording (see
+                                // reconcile_recording), not on this emit.
                             } else if current == VaState::Dictating
                                 && phrase_detected(&normalized, &stop_phrase)
                             {
-                                // Record the boundary before the event reaches
-                                // the renderer, so the recording is already told
-                                // where to end by the time it stops.
-                                crate::platform::audio::set_pending_stop_boundary(
-                                    segment.start_sample,
-                                );
+                                // Cut at the start of the stop phrase, not the
+                                // segment, so dictation before it in the same
+                                // breath is kept. Record the boundary before the
+                                // event reaches the renderer, so the recording is
+                                // already told where to end by the time it stops.
+                                let stop_boundary = phrase_span_fraction(&normalized, &stop_phrase)
+                                    .map(|(start, _)| {
+                                        segment_start + (start * segment_len as f64) as u64
+                                    })
+                                    .unwrap_or(segment_start);
+                                crate::platform::audio::set_pending_stop_boundary(stop_boundary);
                                 publish(
                                     &app,
                                     &state,
                                     &mut machine,
                                     VaEvent::StopDetected {
-                                        phrase_start_sample: segment.start_sample,
+                                        phrase_start_sample: stop_boundary,
                                         confidence: 1.0,
                                     },
                                 );
@@ -199,12 +221,68 @@ fn run(
                     }
                 }
             }
-            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
+
+        // Advance the lifecycle from the recorder's real state, not from the
+        // event that asked the renderer to start or stop. A start that never
+        // became a recording fails instead of leaving the machine dictating.
+        reconcile_recording(
+            &app,
+            &state,
+            &mut machine,
+            recorder.as_ref(),
+            &mut wake_since,
+        );
     }
 
     publish(&app, &state, &mut machine, VaEvent::Disable);
+}
+
+/// How long the machine waits for a confirmed recording before giving up.
+const START_CONFIRM_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Reconciles the lifecycle with the recorder's actual state.
+///
+/// The wake and stop events ask the renderer to act; they are not proof that it
+/// did. This polls the recorder so `Dictating` is entered only once a recording
+/// is real, and `Armed` is restored only once the recording has actually
+/// stopped. A start that never lands times out into `Unavailable`, which the UI
+/// already surfaces, instead of silently ignoring every later wake phrase.
+fn reconcile_recording(
+    app: &AppHandle,
+    state: &Arc<Mutex<VaState>>,
+    machine: &mut VoiceActivationMachine,
+    recorder: &dyn crate::platform::Recorder,
+    wake_since: &mut Option<Instant>,
+) {
+    match machine.state() {
+        VaState::WakeDetected => {
+            let since = *wake_since.get_or_insert_with(Instant::now);
+            if recorder.is_recording() {
+                *wake_since = None;
+                publish(app, state, machine, VaEvent::Started);
+            } else if since.elapsed() >= START_CONFIRM_TIMEOUT {
+                *wake_since = None;
+                publish(
+                    app,
+                    state,
+                    machine,
+                    VaEvent::Failed(UnavailableReason::Microphone),
+                );
+            }
+        }
+        VaState::StopDetected => {
+            *wake_since = None;
+            if !recorder.is_recording() {
+                publish(app, state, machine, VaEvent::Finalised);
+            }
+        }
+        _ => {
+            *wake_since = None;
+        }
+    }
 }
 
 fn publish(

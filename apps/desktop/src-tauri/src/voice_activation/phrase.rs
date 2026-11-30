@@ -142,6 +142,61 @@ pub fn phrase_detected(text: &str, phrase: &str) -> bool {
         .any(|window| window == phrase_words.as_slice())
 }
 
+/// Character span of the first whole-word run matching `phrase`, as fractions
+/// of `text`'s character length.
+///
+/// Both inputs are normalised to space-separated lowercase words. When only the
+/// transcript text is available, this is how the worker places a phrase
+/// boundary inside a speech segment instead of using the segment edges: the end
+/// fraction is the end of the start phrase, the start fraction is the start of
+/// the stop phrase. A phrase that fills the whole segment yields `(0.0, 1.0)`,
+/// so the boundary matches the old segment edge in the common "pause around the
+/// phrase" case and only improves the run-together case.
+pub fn phrase_span_fraction(text: &str, phrase: &str) -> Option<(f64, f64)> {
+    let total = text.chars().count();
+    if total == 0 {
+        return None;
+    }
+    let phrase_words: Vec<&str> = phrase.split_whitespace().collect();
+    if phrase_words.is_empty() {
+        return None;
+    }
+    let mut words: Vec<(&str, usize, usize)> = Vec::new();
+    let mut char_pos = 0usize;
+    let mut word_start_byte = None;
+    let mut word_start_char = 0usize;
+    for (byte_i, character) in text.char_indices() {
+        if character.is_whitespace() {
+            if let Some(start_byte) = word_start_byte.take() {
+                words.push((&text[start_byte..byte_i], word_start_char, char_pos));
+            }
+        } else if word_start_byte.is_none() {
+            word_start_byte = Some(byte_i);
+            word_start_char = char_pos;
+        }
+        char_pos += 1;
+    }
+    if let Some(start_byte) = word_start_byte {
+        words.push((&text[start_byte..], word_start_char, char_pos));
+    }
+    if phrase_words.len() > words.len() {
+        return None;
+    }
+    for start in 0..=words.len() - phrase_words.len() {
+        let window = &words[start..start + phrase_words.len()];
+        if window
+            .iter()
+            .map(|word| word.0)
+            .eq(phrase_words.iter().copied())
+        {
+            let begin = window[0].1;
+            let end = window[window.len() - 1].2;
+            return Some((begin as f64 / total as f64, end as f64 / total as f64));
+        }
+    }
+    None
+}
+
 /// Normalises both phrases and rejects configurations that cannot work.
 pub fn validate_phrases(start: &str, stop: &str) -> Result<(String, String), PhraseError> {
     let start = normalize_phrase(start);
@@ -172,7 +227,10 @@ pub fn validate_phrases(start: &str, stop: &str) -> Result<(String, String), Phr
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_phrase, phrase_detected, validate_phrases, PhraseError, Sensitivity};
+    use super::{
+        normalize_phrase, phrase_detected, phrase_span_fraction, validate_phrases, PhraseError,
+        Sensitivity,
+    };
 
     #[test]
     fn normalization_is_case_and_spacing_insensitive() {
@@ -202,6 +260,20 @@ mod tests {
         assert!(!phrase_detected("they said heyday", "hey"));
         assert!(!phrase_detected("hey", "hey maus"));
         assert!(!phrase_detected("anything", ""));
+    }
+
+    #[test]
+    fn phrase_span_fraction_locates_a_phrase_within_text() {
+        assert_eq!(
+            phrase_span_fraction("hey maus", "hey maus"),
+            Some((0.0, 1.0))
+        );
+        let (start, end) = phrase_span_fraction("hey maus write notes", "hey maus").unwrap();
+        assert!(start.abs() < 1e-9);
+        assert!(end > 0.0 && end < 0.5);
+        let (start, _) = phrase_span_fraction("write notes stop", "stop").unwrap();
+        assert!(start > 0.5 && start < 1.0);
+        assert_eq!(phrase_span_fraction("hello world", "stop"), None);
     }
 
     #[test]

@@ -280,15 +280,19 @@ const beginVoiceTake = (
   controllerRef: { current: VoiceActivationController | null },
   voiceRefs: VoiceTakeRefs,
 ): void => {
+  // Route through the shared controller so a later pill or hotkey gesture
+  // stops this take instead of starting a second one. If the controller is not
+  // ready yet (initial mount), drop the event instead of leaving the refs set,
+  // because a later manual start would otherwise inherit this wake boundary.
+  const controller = controllerRef.current;
+  if (!controller) return;
   cueRef.current = payload.cue === "start" ? "start" : null;
   // Bind the wake boundary to this specific attempt instead of a module
   // global, so an unrelated manual start cannot inherit it.
   voiceRefs.keepFromSample.current = payload.phraseEndSample ?? null;
   // Mark the take as voice-activated so phrase trimming applies only to it.
   voiceRefs.origin.current = true;
-  // Route through the shared controller so a later pill or hotkey gesture
-  // stops this take instead of starting a second one.
-  if (!controllerRef.current?.isActive) controllerRef.current?.toggle();
+  if (!controller.isActive) controller.toggle();
 };
 
 const endVoiceTake = (

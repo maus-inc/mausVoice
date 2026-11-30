@@ -2306,10 +2306,17 @@ mod cpal_impl {
                 );
             }
             let mut kept_seed = seed_len;
-            let mut buffer_origin = warm.sink.recording_origin();
+            let seed_origin = warm.sink.recording_origin();
+            let mut buffer_origin = seed_origin;
             if let Some(keep) = keep_from_sample {
                 let rate = u64::from(warm.sample_rate.max(1));
-                let drop = (keep.saturating_mul(rate) / 16_000).min(seed_len as u64) as usize;
+                // Drop only the seed samples that lie before the wake boundary.
+                // The seed does not start at zero on a long-held stream, so the
+                // boundary is made relative to the seed origin, not the stream.
+                let keep_capture = keep.saturating_mul(rate) / 16_000;
+                let drop = keep_capture
+                    .saturating_sub(seed_origin)
+                    .min(seed_len as u64) as usize;
                 if drop != 0 {
                     buffer
                         .lock()
