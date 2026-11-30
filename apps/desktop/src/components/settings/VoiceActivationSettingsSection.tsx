@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { Eye, Gauge, MessageSquare, Mic, Square, Volume2 } from "lucide-react";
 import { TextField, Typography } from "@mui/material";
 import { useEffect, useState } from "react";
@@ -47,6 +48,30 @@ export const VoiceActivationSettingsSection = () => {
       getMyUserPreferences(state)?.voiceActivationAudibleFeedback ?? true,
   );
 
+  const [status, setStatus] = useState<string>("Disabled");
+  useEffect(() => {
+    if (!enabled) {
+      setStatus("Disabled");
+      return;
+    }
+    let active = true;
+    const poll = () => {
+      void invoke<string>("voice_activation_status")
+        .then((next) => {
+          if (active) setStatus(next);
+        })
+        .catch(() => {
+          if (active) setStatus("Unavailable");
+        });
+    };
+    poll();
+    const id = setInterval(poll, 1_000);
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
+  }, [enabled]);
+
   const [startDraft, setStartDraft] = useState(startPhrase);
   const [stopDraft, setStopDraft] = useState(stopPhrase);
   useEffect(() => setStartDraft(startPhrase), [startPhrase]);
@@ -83,6 +108,28 @@ export const VoiceActivationSettingsSection = () => {
     }
   };
 
+  const statusLabel = (() => {
+    switch (status) {
+      case "Armed":
+        return intl.formatMessage({ defaultMessage: "Listening" });
+      case "Initialising":
+      case "WakeDetected":
+      case "Starting":
+        return intl.formatMessage({ defaultMessage: "Starting" });
+      case "Dictating":
+        return intl.formatMessage({ defaultMessage: "Dictating" });
+      case "StopDetected":
+      case "Finalising":
+        return intl.formatMessage({ defaultMessage: "Finalising" });
+      case "Recovering":
+        return intl.formatMessage({ defaultMessage: "Recovering" });
+      case "Unavailable":
+        return intl.formatMessage({ defaultMessage: "Unavailable" });
+      default:
+        return intl.formatMessage({ defaultMessage: "Off" });
+    }
+  })();
+
   const sensitivityLabels = {
     low: intl.formatMessage({ defaultMessage: "Low" }),
     balanced: intl.formatMessage({ defaultMessage: "Balanced" }),
@@ -108,6 +155,14 @@ export const VoiceActivationSettingsSection = () => {
           void setVoiceActivationEnabled(event.target.checked)
         }
       />
+      {enabled ? (
+        <Typography
+          variant="caption"
+          sx={{ display: "block", px: 2, pb: 1, color: "text.secondary" }}
+        >
+          {statusLabel}
+        </Typography>
+      ) : null}
       <SettingRow
         settingKey="voice_activation_start_phrase"
         title={<FormattedMessage defaultMessage="Start phrase" />}
