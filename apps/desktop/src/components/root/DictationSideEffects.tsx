@@ -309,7 +309,12 @@ const useVoiceActivationSubscription = (): {
 } => {
   const cueRef = useRef<ActivationCue | null>(null);
   const activationRef = useRef<ActivationHandle | null>(null);
-  useEffect(() => subscribeVoiceActivation(cueRef, activationRef), []);
+  useEffect(() => {
+    // Only the main window drives recording, so a composer webview must not
+    // react to the same voice event and start a second recording.
+    if (getCurrentWindow().label !== "main") return undefined;
+    return subscribeVoiceActivation(cueRef, activationRef);
+  }, []);
   return { cueRef, activationRef };
 };
 

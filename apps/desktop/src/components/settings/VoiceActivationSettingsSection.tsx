@@ -24,6 +24,8 @@ import { settingGlyphProps } from "./setting-row-chassis";
 
 const SENSITIVITIES = ["low", "balanced", "high"] as const;
 
+const PHRASE_ERROR_ID = "voice-activation-phrase-error";
+
 const STARTING_STATES: ReadonlySet<string> = new Set([
   "Initialising",
   "WakeDetected",
@@ -209,6 +211,9 @@ export const VoiceActivationSettingsSection = () => {
             onChange={(event) => setStartDraft(event.target.value)}
             onBlur={() => void setVoiceActivationStartPhrase(startDraft)}
             placeholder={intl.formatMessage({ defaultMessage: "Hey Maus" })}
+            aria-label={intl.formatMessage({ defaultMessage: "Start phrase" })}
+            aria-invalid={showError && !!error}
+            aria-describedby={showError && error ? PHRASE_ERROR_ID : undefined}
           />
         }
       />
@@ -228,11 +233,16 @@ export const VoiceActivationSettingsSection = () => {
             placeholder={intl.formatMessage({
               defaultMessage: "Stop listening",
             })}
+            aria-label={intl.formatMessage({ defaultMessage: "Stop phrase" })}
+            aria-invalid={showError && !!error}
+            aria-describedby={showError && error ? PHRASE_ERROR_ID : undefined}
           />
         }
       />
       {showError && error ? (
         <Typography
+          id={PHRASE_ERROR_ID}
+          role="alert"
           variant="caption"
           color="error"
           sx={{ display: "block", px: 2, pb: 1 }}

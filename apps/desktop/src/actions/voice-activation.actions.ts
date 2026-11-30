@@ -15,6 +15,27 @@ const saveError = (): string =>
       "Failed to save voice activation settings. Please try again.",
   });
 
+const voiceActivationPreferences = () => getMyUserPreferences(getAppState());
+
+const isVoiceActivationEnabled = (): boolean =>
+  voiceActivationPreferences()?.voiceActivationEnabled === true;
+
+/**
+ * Restart the worker so it picks up a new phrase or sensitivity. The worker
+ * reads these at startup, so persisting alone leaves the running one stale.
+ * Skip when the new phrases are invalid so a bad edit does not stop a working
+ * worker.
+ */
+const restartVoiceActivationIfEnabled = async (): Promise<void> => {
+  if (!isVoiceActivationEnabled()) return;
+  const preferences = voiceActivationPreferences();
+  const startPhrase = preferences?.voiceActivationStartPhrase?.trim() ?? "";
+  const stopPhrase = preferences?.voiceActivationStopPhrase?.trim() ?? "";
+  if (validateVoiceActivationPhrases(startPhrase, stopPhrase)) return;
+  await stopVoiceActivation();
+  await startVoiceActivation();
+};
+
 export const setVoiceActivationEnabled = async (
   enabled: boolean,
 ): Promise<void> => {
@@ -34,6 +55,7 @@ export const setVoiceActivationStartPhrase = async (
   await updateUserPreferences((preferences) => {
     preferences.voiceActivationStartPhrase = phrase.trim() || null;
   }, saveError());
+  await restartVoiceActivationIfEnabled();
 };
 
 export const setVoiceActivationStopPhrase = async (
@@ -42,6 +64,7 @@ export const setVoiceActivationStopPhrase = async (
   await updateUserPreferences((preferences) => {
     preferences.voiceActivationStopPhrase = phrase.trim() || null;
   }, saveError());
+  await restartVoiceActivationIfEnabled();
 };
 
 export const setVoiceActivationSensitivity = async (
@@ -50,6 +73,7 @@ export const setVoiceActivationSensitivity = async (
   await updateUserPreferences((preferences) => {
     preferences.voiceActivationSensitivity = sensitivity;
   }, saveError());
+  await restartVoiceActivationIfEnabled();
 };
 
 export const setVoiceActivationVisualFeedback = async (
@@ -69,13 +93,17 @@ export const setVoiceActivationAudibleFeedback = async (
 };
 
 const startVoiceActivation = async (): Promise<void> => {
-  const preferences = getMyUserPreferences(getAppState());
+  if (!isVoiceActivationEnabled()) return;
+  const preferences = voiceActivationPreferences();
   const startPhrase = preferences?.voiceActivationStartPhrase?.trim() ?? "";
   const stopPhrase = preferences?.voiceActivationStopPhrase?.trim() ?? "";
   if (validateVoiceActivationPhrases(startPhrase, stopPhrase)) {
     return;
   }
   const sidecarUrl = await getLocalTranscriptionSidecarManager().getBaseUrl();
+  // A disable may land while the sidecar URL resolves, so re-check before start
+  // to avoid recognition beginning after the user turned it off.
+  if (!isVoiceActivationEnabled()) return;
   await invoke("voice_activation_start", {
     args: {
       sidecarUrl,
