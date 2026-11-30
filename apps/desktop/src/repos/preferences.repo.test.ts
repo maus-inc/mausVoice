@@ -266,6 +266,18 @@ describe("pillLoadingIndicator preference", () => {
     expect(saved.pillLoadingIndicator).toBe("circular-only");
   });
 
+  it("preserves the text only and line only indicators across a round-trip", () => {
+    const base = toLocalPreferences(createDefaultPreferences());
+    for (const style of ["text-only", "line-only"] as const) {
+      const loaded = fromLocalPreferences({
+        ...base,
+        pillLoadingIndicator: style,
+      });
+      expect(loaded.pillLoadingIndicator).toBe(style);
+      expect(toLocalPreferences(loaded).pillLoadingIndicator).toBe(style);
+    }
+  });
+
   it("normalises an unknown indicator to verbatim", () => {
     const base = toLocalPreferences(createDefaultPreferences());
     const loaded = fromLocalPreferences({

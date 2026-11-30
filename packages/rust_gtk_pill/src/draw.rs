@@ -428,14 +428,16 @@ fn draw_loading(
     expand_t: f64,
     state: &PillState,
 ) {
-    if state.loading_style.get().is_circular() {
+    if state.loading_style.get().presentation().arc {
         draw_loading_circular(cr, rx, ry, pill_w, pill_h, radius, expand_t, state);
     } else {
         draw_loading_bar(cr, rx, ry, pill_w, pill_h, radius, expand_t, state);
     }
 }
 
-/// Draws the verbatim loading bar and the stage text it sits behind.
+/// Draws the sweeping loading line and the stage text, as the style's
+/// presentation selects. `Verbatim` draws both, `LineOnly` the line alone and
+/// `TextOnly` the text alone.
 #[allow(clippy::too_many_arguments)]
 fn draw_loading_bar(
     cr: &cairo::Context,
@@ -447,12 +449,14 @@ fn draw_loading_bar(
     expand_t: f64,
     state: &PillState,
 ) {
+    let presentation = state.loading_style.get().presentation();
     cr.save().ok();
     rounded_rect(cr, rx, ry, pill_w, pill_h, radius);
     cr.clip();
 
     let stage_ref = state.stage_text.borrow();
-    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref());
+    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref())
+        .filter(|_| presentation.stage_text);
     let bar = rust_pill_shared::loading_bar_layout(
         rx,
         ry,
@@ -464,7 +468,7 @@ fn draw_loading_bar(
     );
 
     // Paint the loading bar first so it sits dimly behind any stage text.
-    if bar.track_w > 0.0 {
+    if presentation.bar && bar.track_w > 0.0 {
         cr.set_source_rgba(1.0, 1.0, 1.0, bar.track_alpha);
         cr.rectangle(bar.track_x, bar.bar_y, bar.track_w, bar.bar_h);
         let _ = cr.fill();
@@ -505,7 +509,9 @@ fn draw_loading_bar(
                 ext.width(),
                 ext.height(),
                 expand_t
-            ) {
+            )
+            .filter(|_| presentation.bar)
+            {
                 draw_stage_scrim(cr, &scrim);
             }
             let text_alpha = rust_pill_shared::loading_stage_text_alpha(expand_t);
@@ -520,7 +526,9 @@ fn draw_loading_bar(
 
     cr.restore().ok();
 
-    draw_edge_gradient(cr, rx, ry, pill_w, pill_h, radius, expand_t);
+    if presentation.bar {
+        draw_edge_gradient(cr, rx, ry, pill_w, pill_h, radius, expand_t);
+    }
 }
 
 /// Draws the circular loading indicator beside the stage text, or alone for

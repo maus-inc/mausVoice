@@ -158,21 +158,29 @@ pub struct UserPreferences {
     #[serde(default)]
     pub microphone_linger_ms: i64,
     /// Which loading indicator the native pill draws: `verbatim` (the sweeping
-    /// bar), `circular`, or `circular-only`. A missing or unknown value reads
-    /// as `verbatim`.
+    /// bar and text), `circular`, `circular-only`, `text-only`, or `line-only`.
+    /// A missing or unknown value reads as `verbatim`.
     #[serde(default = "default_pill_loading_indicator")]
     pub pill_loading_indicator: String,
 }
 
 /// The accepted loading indicator values. Anything else is `verbatim`, the
 /// default for every existing user, so a bad value never hides loading.
-pub const PILL_LOADING_INDICATOR_VALUES: &[&str] = &["verbatim", "circular", "circular-only"];
+pub const PILL_LOADING_INDICATOR_VALUES: &[&str] = &[
+    "verbatim",
+    "circular",
+    "circular-only",
+    "text-only",
+    "line-only",
+];
 
 /// Maps a stored or received loading indicator value onto the accept-list.
 pub fn normalize_pill_loading_indicator(value: &str) -> &'static str {
     match value {
         "circular" => "circular",
         "circular-only" => "circular-only",
+        "text-only" => "text-only",
+        "line-only" => "line-only",
         _ => "verbatim",
     }
 }
@@ -282,6 +290,8 @@ mod pill_loading_indicator_tests {
             normalize_pill_loading_indicator("circular-only"),
             "circular-only"
         );
+        assert_eq!(normalize_pill_loading_indicator("text-only"), "text-only");
+        assert_eq!(normalize_pill_loading_indicator("line-only"), "line-only");
         assert_eq!(normalize_pill_loading_indicator("verbatim"), "verbatim");
         assert_eq!(normalize_pill_loading_indicator(""), "verbatim");
         assert_eq!(normalize_pill_loading_indicator("Circular"), "verbatim");

@@ -1994,6 +1994,10 @@ pub struct RingState {
     /// animate, and a locate is the one indication whose whole content is the
     /// outline, so it still shows, just without motion.
     locate_still: Cell<bool>,
+    /// Scratch buffer for the stroked ring and loading-arc path. Owned here so
+    /// a fresh Vec is not allocated on every paint while the pill is held or
+    /// loading, on every platform.
+    path_scratch: RefCell<Vec<(f64, f64, f64)>>,
 }
 
 impl Default for RingState {
@@ -2009,6 +2013,7 @@ impl Default for RingState {
             locate_active: Cell::new(false),
             locate_elapsed: Cell::new(0.0),
             locate_still: Cell::new(false),
+            path_scratch: RefCell::new(Vec::new()),
         }
     }
 }
@@ -2020,6 +2025,11 @@ impl RingState {
 
     pub fn alpha(&self) -> f64 {
         self.alpha.get()
+    }
+
+    /// The reusable path buffer for stroking the ring and the loading arc.
+    pub fn path_scratch(&self) -> &RefCell<Vec<(f64, f64, f64)>> {
+        &self.path_scratch
     }
 
     pub fn release_progress(&self) -> f64 {

@@ -65,6 +65,20 @@ describe("setPillLoadingIndicator", () => {
     expect(pushMock).toHaveBeenCalledWith("circular-only");
   });
 
+  it("writes and pushes the text only and line only styles", async () => {
+    for (const style of ["text-only", "line-only"] as const) {
+      updateUserPreferencesMock.mockClear();
+      pushMock.mockClear();
+      await setPillLoadingIndicator(style);
+
+      const [updateCallback] = updateUserPreferencesMock.mock.calls[0];
+      const preferences: Partial<UserPreferences> = {};
+      updateCallback(preferences);
+      expect(preferences.pillLoadingIndicator).toBe(style);
+      expect(pushMock).toHaveBeenCalledWith(style);
+    }
+  });
+
   it("keeps the saved preference and logs once when the native push fails", async () => {
     pushMock.mockRejectedValueOnce(new Error("native pill unavailable"));
 

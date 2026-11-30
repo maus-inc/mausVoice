@@ -215,10 +215,12 @@ pub enum InMessage {
     PillPlacement {
         placement: String,
     },
-    /// The user's loading indicator choice: `verbatim` (the sweeping bar, the
-    /// default), `circular` (the arc beside the stage text), or `circular-only`
-    /// (the arc alone). Every platform accepts it. An unknown value is read as
-    /// `verbatim`, so a bad preference never hides the loading state.
+    /// The user's loading indicator choice: `verbatim` (the sweeping bar and
+    /// the stage text, the default), `circular` (the arc beside the stage
+    /// text), `circular-only` (the arc alone), `text-only` (the stage text
+    /// alone), or `line-only` (the sweeping bar alone). Every platform accepts
+    /// it. An unknown value is read as `verbatim`, so a bad preference never
+    /// hides the loading state.
     LoadingIndicator {
         style: String,
     },

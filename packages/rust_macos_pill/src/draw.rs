@@ -339,7 +339,7 @@ fn draw_loading(
     expand_t: f64,
     state: &PillState,
 ) {
-    if state.loading_style.get().is_circular() {
+    if state.loading_style.get().presentation().arc {
         draw_loading_circular(ctx, rx, ry, pill_w, pill_h, radius, expand_t, state);
     } else {
         draw_loading_bar(ctx, rx, ry, pill_w, pill_h, radius, expand_t, state);
@@ -358,12 +358,16 @@ fn draw_loading_bar(
     expand_t: f64,
     state: &PillState,
 ) {
+    // `TextOnly` draws the text with no line and `LineOnly` the line with no
+    // text, so the presentation decides which of the two reaches the layout.
+    let presentation = state.loading_style.get().presentation();
     ctx.save();
     gfx::rounded_rect(ctx, rx, ry, pill_w, pill_h, radius);
     ctx.clip();
 
     let stage_ref = state.stage_text.borrow();
-    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref());
+    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref())
+        .filter(|_| presentation.stage_text);
     let bar = rust_pill_shared::loading_bar_layout(
         rx,
         ry,
@@ -375,7 +379,7 @@ fn draw_loading_bar(
     );
 
     // Paint the loading bar first so it sits dimly behind any stage text.
-    if bar.track_w > 0.0 {
+    if presentation.bar && bar.track_w > 0.0 {
         ctx.set_source_rgba(1.0, 1.0, 1.0, bar.track_alpha);
         ctx.rectangle(bar.track_x, bar.bar_y, bar.track_w, bar.bar_h);
         ctx.fill();
@@ -400,7 +404,9 @@ fn draw_loading_bar(
         // Feathered scrim behind the rendered bounds, below the text.
         if let Some(scrim) = rust_pill_shared::loading_scrim_for_centered_text!(
             rx, ry, pill_w, pill_h, ext.width, ext.height, expand_t
-        ) {
+        )
+        .filter(|_| presentation.bar)
+        {
             ctx.draw_loading_scrim(&scrim);
         }
         let text_alpha = rust_pill_shared::loading_stage_text_alpha(expand_t);

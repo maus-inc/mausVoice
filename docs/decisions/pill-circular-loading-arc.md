@@ -109,3 +109,18 @@ Consequences, which the Appearance control describes to the user:
   consequence warned about, now with nothing to disambiguate it. Revisit with user reports.
 - No source read for this decision measured a centred, text-free arc. The amendment makes no
   claim that it shortens perceived waits or reads as faster than `Circular`.
+
+## Amendment (2026-11-30): `Text only` and `Line only`
+
+The Appearance control now offers five presentations of the loading state, each with a looping placeholder beside its option. The two new options are added after `Circular only`:
+
+- `Text only` (wire value `text-only`) draws the stage text alone. The sweeping line and the arc are not drawn.
+- `Line only` (wire value `line-only`) draws the sweeping line alone. The stage text is not drawn.
+
+`LoadingIndicatorStyle::presentation()` in `rust_pill_shared` is the single place that says which parts a style draws. The three renderers gate the bar, the arc, the stage text, and the feathered scrim on it, so they cannot drift apart. `Text only` and `Line only` never reach the arc path.
+
+Consequences:
+
+- `Line only` shows no status text while loading. Like `Circular only`, the line alone does not say what the app is doing, so the control's description says so.
+- `Text only` has no moving element while loading. The text alone shows the state, under reduced motion too.
+- The placeholders are captured from the GTK pill with the background removed, as animated WebP at 30 fps with alpha, and a static poster for reduced motion. macOS and Windows draw the same presentations from the shared table, but their placeholders are the GTK captures, so they are not an on-device capture of those platforms.

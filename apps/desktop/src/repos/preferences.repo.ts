@@ -111,7 +111,12 @@ const normalizePillLocateGestureModifier = (
 const normalizePillLoadingIndicator = (
   value: Nullable<string> | undefined,
 ): PillLoadingIndicator =>
-  value === "circular" || value === "circular-only" ? value : "verbatim";
+  value === "circular" ||
+  value === "circular-only" ||
+  value === "text-only" ||
+  value === "line-only"
+    ? value
+    : "verbatim";
 
 const normalizePillPlacement = (
   value: Nullable<string> | undefined,

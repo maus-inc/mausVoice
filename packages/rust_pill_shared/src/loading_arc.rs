@@ -4,6 +4,9 @@
 //! low-opacity track with one brighter arc whose trailing end fades out, and
 //! it sits in its own slot beside the stage text, never behind it.
 //! `CircularOnly` draws the same arc centred in the pill with no stage text.
+//! `TextOnly` draws the stage text alone, and `LineOnly` draws the sweeping
+//! line alone, with no text. [`LoadingIndicatorStyle::presentation`] says
+//! which parts each style draws.
 //! All the geometry and timing live here so the GTK, macOS and Windows
 //! renderers draw the same shape from one function. Each renderer only
 //! supplies a [`RingPainter`], which keeps the three platforms from drifting
@@ -26,6 +29,21 @@ pub enum LoadingIndicatorStyle {
     Verbatim,
     Circular,
     CircularOnly,
+    TextOnly,
+    LineOnly,
+}
+
+/// Which parts of the loading state a style draws. Renderers read this rather
+/// than matching on the style, so a new style is one row in
+/// [`LoadingIndicatorStyle::presentation`] and the three platforms agree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoadingPresentation {
+    /// The sweeping line.
+    pub bar: bool,
+    /// The circular arc, which replaces the sweeping line.
+    pub arc: bool,
+    /// The stage text.
+    pub stage_text: bool,
 }
 
 impl LoadingIndicatorStyle {
@@ -34,19 +52,37 @@ impl LoadingIndicatorStyle {
         match value {
             "circular" => Self::Circular,
             "circular-only" => Self::CircularOnly,
+            "text-only" => Self::TextOnly,
+            "line-only" => Self::LineOnly,
             _ => Self::Verbatim,
+        }
+    }
+
+    /// The parts of the loading state this style draws.
+    pub fn presentation(self) -> LoadingPresentation {
+        let (bar, arc, stage_text) = match self {
+            Self::Verbatim => (true, false, true),
+            Self::Circular => (false, true, true),
+            Self::CircularOnly => (false, true, false),
+            Self::TextOnly => (false, false, true),
+            Self::LineOnly => (true, false, false),
+        };
+        LoadingPresentation {
+            bar,
+            arc,
+            stage_text,
         }
     }
 
     /// True for both circular presentations, which share the arc and differ
     /// only in whether the stage text is drawn beside it.
     pub fn is_circular(self) -> bool {
-        !matches!(self, Self::Verbatim)
+        self.presentation().arc
     }
 
-    /// Whether the stage text is drawn. `CircularOnly` shows the arc alone.
+    /// Whether the stage text is drawn.
     pub fn shows_stage_text(self) -> bool {
-        !matches!(self, Self::CircularOnly)
+        self.presentation().stage_text
     }
 }
 
@@ -316,6 +352,43 @@ mod tests {
             LoadingIndicatorStyle::from_wire("Circular-Only"),
             LoadingIndicatorStyle::Verbatim
         );
+    }
+
+    #[test]
+    fn text_only_and_line_only_parse_from_their_wire_values() {
+        assert_eq!(
+            LoadingIndicatorStyle::from_wire("text-only"),
+            LoadingIndicatorStyle::TextOnly
+        );
+        assert_eq!(
+            LoadingIndicatorStyle::from_wire("line-only"),
+            LoadingIndicatorStyle::LineOnly
+        );
+        assert_eq!(
+            LoadingIndicatorStyle::from_wire("Line-Only"),
+            LoadingIndicatorStyle::Verbatim
+        );
+    }
+
+    #[test]
+    fn presentation_says_which_parts_each_style_draws() {
+        let p = |style: LoadingIndicatorStyle| {
+            let p = style.presentation();
+            (p.bar, p.arc, p.stage_text)
+        };
+        assert_eq!(p(LoadingIndicatorStyle::Verbatim), (true, false, true));
+        assert_eq!(p(LoadingIndicatorStyle::Circular), (false, true, true));
+        assert_eq!(p(LoadingIndicatorStyle::CircularOnly), (false, true, false));
+        assert_eq!(p(LoadingIndicatorStyle::TextOnly), (false, false, true));
+        assert_eq!(p(LoadingIndicatorStyle::LineOnly), (true, false, false));
+    }
+
+    #[test]
+    fn text_only_and_line_only_are_not_circular() {
+        assert!(!LoadingIndicatorStyle::TextOnly.is_circular());
+        assert!(!LoadingIndicatorStyle::LineOnly.is_circular());
+        assert!(LoadingIndicatorStyle::TextOnly.shows_stage_text());
+        assert!(!LoadingIndicatorStyle::LineOnly.shows_stage_text());
     }
 
     #[test]

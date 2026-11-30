@@ -2520,7 +2520,6 @@ fn initial_state(
         drag_label_velocity: Cell::new(0.0),
         pointer_down: Cell::new(false),
         ring_points: RefCell::new(Vec::new()),
-        ring_path: RefCell::new(Vec::new()),
         dirty: Cell::new(true),
     }
 }

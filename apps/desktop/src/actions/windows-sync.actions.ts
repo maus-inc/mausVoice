@@ -31,10 +31,10 @@ export const restartKeyboardListenerOnResume = async (args: {
 };
 
 /**
- * Push the persisted loading indicator style (`verbatim`, `circular`, or
- * `circular-only`) to
- * the native pill on all three platforms. The pill applies it on its next
- * frame, so a change needs no restart and does not reset transcription.
+ * Push the persisted loading indicator style (`verbatim`, `circular`,
+ * `circular-only`, `text-only`, or `line-only`) to the native pill on all three
+ * platforms. The pill applies it on its next frame, so a change needs no
+ * restart and does not reset transcription.
  */
 export const pushPillLoadingIndicatorToNative = async (
   style: PillLoadingIndicator,

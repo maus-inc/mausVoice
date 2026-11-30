@@ -66,7 +66,26 @@ it("exposes the loading indicator as a heading with a labelled choice group", ()
   const labels = Array.from(
     tablist?.querySelectorAll('[role="tab"]') ?? [],
   ).map((tab) => tab.textContent);
-  expect(labels).toEqual(["Verbatim", "Circular", "Circular only"]);
+  expect(labels).toEqual([
+    "Verbatim",
+    "Circular",
+    "Circular only",
+    "Text only",
+    "Line only",
+  ]);
+});
+
+it("shows a decorative placeholder beside every option", () => {
+  renderSetting();
+
+  const tabs = Array.from(host.querySelectorAll('[role="tab"]'));
+  expect(tabs).toHaveLength(5);
+  for (const tab of tabs) {
+    const preview = tab.querySelector("img");
+    expect(preview).not.toBeNull();
+    expect(preview?.getAttribute("alt")).toBe("");
+    expect(preview?.getAttribute("aria-hidden")).toBe("true");
+  }
 });
 
 it("selects Verbatim by default when no preference is stored", () => {
@@ -98,4 +117,28 @@ it("saves the Circular only choice when the user selects it", () => {
   act(() => circularOnly?.click());
 
   expect(setPillLoadingIndicatorMock).toHaveBeenCalledWith("circular-only");
+});
+
+it("saves the Text only choice when the user selects it", () => {
+  renderSetting();
+
+  const textOnly = Array.from(host.querySelectorAll('[role="tab"]')).find(
+    (tab) => tab.textContent === "Text only",
+  ) as HTMLElement | undefined;
+  expect(textOnly).toBeDefined();
+  act(() => textOnly?.click());
+
+  expect(setPillLoadingIndicatorMock).toHaveBeenCalledWith("text-only");
+});
+
+it("saves the Line only choice when the user selects it", () => {
+  renderSetting();
+
+  const lineOnly = Array.from(host.querySelectorAll('[role="tab"]')).find(
+    (tab) => tab.textContent === "Line only",
+  ) as HTMLElement | undefined;
+  expect(lineOnly).toBeDefined();
+  act(() => lineOnly?.click());
+
+  expect(setPillLoadingIndicatorMock).toHaveBeenCalledWith("line-only");
 });

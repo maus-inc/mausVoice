@@ -325,7 +325,7 @@ fn draw_loading(
     expand_t: f64,
     state: &PillState,
 ) {
-    if state.loading_style.get().is_circular() {
+    if state.loading_style.get().presentation().arc {
         draw_loading_circular(gfx, rx, ry, pill_w, pill_h, expand_t, state);
     } else {
         draw_loading_bar(gfx, rx, ry, pill_w, pill_h, expand_t, state);
@@ -343,6 +343,9 @@ fn draw_loading_bar(
     expand_t: f64,
     state: &PillState,
 ) {
+    // `TextOnly` draws the text with no line and `LineOnly` the line with no
+    // text, so the presentation decides which of the two reaches the layout.
+    let presentation = state.loading_style.get().presentation();
     gfx.save();
     gfx.clip_rounded_rect(
         rx,
@@ -353,7 +356,8 @@ fn draw_loading_bar(
     );
 
     let stage_ref = state.stage_text.borrow();
-    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref());
+    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref())
+        .filter(|_| presentation.stage_text);
     let bar = rust_pill_shared::loading_bar_layout(
         rx,
         ry,
@@ -365,7 +369,7 @@ fn draw_loading_bar(
     );
 
     // Paint the loading bar first so it sits dimly behind any stage text.
-    if bar.track_w > 0.0 {
+    if presentation.bar && bar.track_w > 0.0 {
         gfx.fill_rect(
             bar.track_x,
             bar.bar_y,
@@ -394,7 +398,9 @@ fn draw_loading_bar(
         let (text_w, text_h) = gfx.measure_text(&stage, 12.0, false);
         if let Some(scrim) = rust_pill_shared::loading_scrim_for_centered_text!(
             rx, ry, pill_w, pill_h, text_w, text_h, expand_t
-        ) {
+        )
+        .filter(|_| presentation.bar)
+        {
             gfx.fill_loading_scrim(&scrim);
         }
         // Reuse the scrim measurement to place the label rather than
@@ -452,7 +458,7 @@ fn draw_loading_circular(
         stage.is_some(),
     );
     rust_pill_shared::loading_arc::paint_circular_loading(
-        &mut D2DRing::new(gfx, state.ring_path.borrow_mut()),
+        &mut D2DRing::new(gfx, state.ring.path_scratch().borrow_mut()),
         &layout,
         state.loading_turn.get(),
         expand_t,
@@ -2335,7 +2341,7 @@ impl rust_pill_shared::RingPainter for D2DRing<'_> {
 fn draw_long_press_ring(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
     let (x, y, w, h) = pill_position(state, ww, wh);
     rust_pill_shared::paint_ring_frame(
-        &mut D2DRing::new(gfx, state.ring_path.borrow_mut()),
+        &mut D2DRing::new(gfx, state.ring.path_scratch().borrow_mut()),
         state,
         rust_pill_shared::PillRect::new(x, y, w, h),
         LONG_PRESS_OUTLINE_COLOR,
