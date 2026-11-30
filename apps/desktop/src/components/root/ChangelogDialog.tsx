@@ -3,7 +3,6 @@ import {
   Box,
   Button,
   Chip,
-  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -19,7 +18,8 @@ import { openExternalUrl } from "../../utils/open-url.utils";
 import { formatMediumDate } from "../../utils/format.utils";
 import { GITHUB_RELEASES_PAGE_URL } from "@maus-inc/desktop-utils";
 import { useCallback, useEffect, useState } from "react";
-import { FormattedMessage } from "react-intl";
+import { FormattedMessage, useIntl } from "react-intl";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { ReleaseNotesMarkdown } from "./ReleaseNotesMarkdown";
 import {
   ChangelogEntry,
@@ -118,6 +118,123 @@ const ReleaseRow = ({
   );
 };
 
+const CHANGELOG_SKELETON_RELEASES = [
+  { id: "release-latest", versionWidth: 68, lines: ["88%", "74%", "56%"] },
+  { id: "release-previous", versionWidth: 80, lines: ["82%", "64%"] },
+] as const;
+
+const ChangelogDialogSkeleton = () => {
+  const intl = useIntl();
+  const barSx = useSkeletonBarSx();
+  return (
+    <Stack
+      role="status"
+      aria-busy="true"
+      aria-label={intl.formatMessage({
+        defaultMessage: "Loading release history...",
+      })}
+      data-testid="changelog-dialog-skeleton"
+      spacing={2}
+      divider={<Divider flexItem />}
+      sx={{ pt: 1 }}
+    >
+      {CHANGELOG_SKELETON_RELEASES.map((release) => (
+        <Box key={release.id}>
+          <Stack
+            direction="row"
+            spacing={1}
+            sx={{ alignItems: "center", mb: 1 }}
+          >
+            <Box sx={{ ...barSx, width: release.versionWidth, height: 18 }} />
+            <Box
+              sx={{
+                ...barSx,
+                width: 48,
+                height: 22,
+                borderRadius: 999,
+              }}
+            />
+            <Box sx={{ ...barSx, width: 76, height: 12, ml: "auto" }} />
+          </Stack>
+          <Stack spacing={0.75}>
+            {release.lines.map((lineWidth) => (
+              <Box
+                key={lineWidth}
+                sx={{ ...barSx, width: lineWidth, height: 13 }}
+              />
+            ))}
+          </Stack>
+          <Box sx={{ ...barSx, width: 96, height: 14, mt: 1.25 }} />
+        </Box>
+      ))}
+    </Stack>
+  );
+};
+
+const ChangelogDialogBody = ({
+  status,
+  entries,
+  error,
+  installed,
+  onRetry,
+}: {
+  status: "idle" | "loading" | "done" | "error";
+  entries: ChangelogEntry[];
+  error: unknown;
+  installed: string;
+  onRetry: () => void;
+}) => {
+  if (status === "loading" && entries.length === 0) {
+    return <ChangelogDialogSkeleton />;
+  }
+  if (status === "error") {
+    return (
+      <Stack spacing={2} sx={{ py: 2 }}>
+        <Alert severity="error">
+          <ChangelogErrorMessage error={error} />
+        </Alert>
+        <Stack direction="row" spacing={1}>
+          <Button variant="outlined" size="small" onClick={onRetry}>
+            <FormattedMessage defaultMessage="Retry" />
+          </Button>
+          <Button
+            variant="text"
+            size="small"
+            onClick={() =>
+              openExternalUrl(GITHUB_RELEASES_PAGE_URL, "the releases page")
+            }
+          >
+            <FormattedMessage defaultMessage="Open releases page" />
+          </Button>
+        </Stack>
+      </Stack>
+    );
+  }
+  if (status !== "done" && entries.length === 0) {
+    return null;
+  }
+  if (entries.length === 0) {
+    return (
+      <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>
+        <FormattedMessage defaultMessage="No releases found yet." />
+      </Typography>
+    );
+  }
+  return (
+    <Stack spacing={2} divider={<Divider flexItem />} sx={{ pt: 1 }}>
+      {entries.map((entry) => (
+        <ReleaseRow
+          key={entry.tag}
+          entry={entry}
+          installed={
+            installed.length > 0 && normalizeVersion(entry.tag) === installed
+          }
+        />
+      ))}
+    </Stack>
+  );
+};
+
 export const ChangelogDialog = ({
   open,
   onClose,
@@ -187,54 +304,13 @@ export const ChangelogDialog = ({
         <FormattedMessage defaultMessage="What's new" />
       </DialogTitle>
       <DialogContent dividers sx={{ minHeight: 280 }}>
-        {status === "loading" && (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1, py: 4 }}>
-            <CircularProgress size={18} />
-            <Typography variant="body2" color="text.secondary">
-              <FormattedMessage defaultMessage="Loading release history..." />
-            </Typography>
-          </Box>
-        )}
-        {status === "error" && (
-          <Stack spacing={2} sx={{ py: 2 }}>
-            <Alert severity="error">
-              <ChangelogErrorMessage error={error} />
-            </Alert>
-            <Stack direction="row" spacing={1}>
-              <Button variant="outlined" size="small" onClick={handleRetry}>
-                <FormattedMessage defaultMessage="Retry" />
-              </Button>
-              <Button
-                variant="text"
-                size="small"
-                onClick={() =>
-                  openExternalUrl(GITHUB_RELEASES_PAGE_URL, "the releases page")
-                }
-              >
-                <FormattedMessage defaultMessage="Open releases page" />
-              </Button>
-            </Stack>
-          </Stack>
-        )}
-        {status === "done" &&
-          (entries.length === 0 ? (
-            <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>
-              <FormattedMessage defaultMessage="No releases found yet." />
-            </Typography>
-          ) : (
-            <Stack spacing={2} divider={<Divider flexItem />} sx={{ pt: 1 }}>
-              {entries.map((entry) => (
-                <ReleaseRow
-                  key={entry.tag}
-                  entry={entry}
-                  installed={
-                    installed.length > 0 &&
-                    normalizeVersion(entry.tag) === installed
-                  }
-                />
-              ))}
-            </Stack>
-          ))}
+        <ChangelogDialogBody
+          status={status}
+          entries={entries}
+          error={error}
+          installed={installed}
+          onRetry={handleRetry}
+        />
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
         <Button variant="text" onClick={onClose}>

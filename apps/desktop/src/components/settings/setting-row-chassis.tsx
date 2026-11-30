@@ -1,6 +1,7 @@
 import { Box, Typography, type Theme } from "@mui/material";
 import type { SystemStyleObject } from "@mui/system";
 import type { ReactNode } from "react";
+import { cssTransition } from "../../styles/motion";
 import { premiumSurface } from "../../styles/shadows";
 
 /**
@@ -87,7 +88,10 @@ export const settingsCardSx = (theme: Theme): SystemStyleObject<Theme> => ({
 
 export const interactiveSx: SystemStyleObject<Theme> = {
   cursor: "pointer",
-  transition: "background-color 150ms ease",
+  transition: cssTransition("background-color"),
+  "& .setting-row-action": {
+    transition: cssTransition("background-color"),
+  },
   "&:hover": { backgroundColor: "action.hover" },
   "&:hover .setting-row-action": { backgroundColor: "action.selected" },
   "&:active": { backgroundColor: "action.selected" },

@@ -5,6 +5,7 @@ import "./styles/caption.css";
 import { CssBaseline } from "@mui/material";
 import { ThemeProvider } from "@mui/material/styles";
 import { FirebaseOptions, initializeApp } from "firebase/app";
+import { MotionConfig } from "framer-motion";
 import mixpanel from "mixpanel-browser";
 import { connectAuthEmulator } from "firebase/auth";
 import { connectDatabaseEmulator, getDatabase } from "firebase/database";
@@ -14,9 +15,14 @@ import { IntlProvider } from "react-intl";
 import { AppWithLoading } from "./components/root/AppWithLoading";
 import { SnackbarEmitter } from "./components/root/SnackbarEmitter";
 import { getIntlConfig } from "./i18n";
-import { THEME_PROVIDER_CONFIG, theme } from "./theme";
+import {
+  THEME_COLOR_SCHEME_SELECTOR,
+  THEME_PROVIDER_CONFIG,
+  theme,
+} from "./theme";
 import { createEffectiveAuth } from "./utils/auth.utils";
 import { applyDomMutationGuards } from "./utils/dom-guard.utils";
+import { installThemeSchemeGuard } from "./utils/theme-transition.utils";
 import { flushPendingTranscriptionDeletes } from "./utils/pending-transcription-delete";
 import { getIsEmulators } from "./utils/env.utils";
 import {
@@ -36,6 +42,9 @@ installGlobalErrorOverlay();
 // React owns; guard the DOM mutators before the root renders, or one such
 // mutation kills the whole UI on the next navigation.
 applyDomMutationGuards();
+
+// Snap every scheme change that is not an explicit, animated user choice.
+installThemeSchemeGuard(THEME_COLOR_SCHEME_SELECTOR);
 
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", () => {
@@ -140,7 +149,7 @@ const Main = ({ children }: ChildrenProps) => {
       <IntlProvider {...intlConfig}>
         <ThemeProvider theme={theme} {...THEME_PROVIDER_CONFIG}>
           <CssBaseline />
-          {children}
+          <MotionConfig reducedMotion="user">{children}</MotionConfig>
         </ThemeProvider>
       </IntlProvider>
     </React.StrictMode>

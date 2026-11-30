@@ -1013,7 +1013,7 @@ Frameless custom chrome: drag region + theme toggle + logo + window controls; in
 Bar 40px (DESIGN.md says ~46 — code is 40), level1 @ .88/.92 + blur(18px) saturate(1.2) + titleBarShadow, bottom hairline .06/.05, zIndex 20. Controls 16px glyphs in 28px buttons; theme toggle 28×28 radius 12 secondary, menu items 16px icons + check. Drag region full-bleed + double-click toggles maximize. Dragging it restores a maximized window under the pointer before the move starts.
 
 ## Motion
-Toggle transitions 150ms easeOut (bg/color/transform); maximize glyph morphs Square↔Copy via MorphNavIcon; no bounce.
+Toggle transitions 150ms easeOut (bg/color/transform). Choosing Light, Dark or System with a pointer crossfades the scheme over 150ms easeInOut. Where the View Transition API runs (macOS and Windows) the whole root snapshot crossfades, including shadows and canvas, and the first pointer movement or press during it ends it early so the page takes input. On Linux only palette paint (surfaces, borders, text) crossfades, and canvas content repaints when it redraws. Keyboard choices, system changes and reduced motion snap. Maximize glyph morphs Square↔Copy via MorphNavIcon; no bounce.
 
 ## States
 light/dark/system · roomy (>627px, including 800px minWidth) / compact controls (≤627px, wordmark kept) / ellipsis truncation / wordmark hidden (≤261–267px) · maximized/unmaximized icon · hover/press on controls · drag/double-click (Tauri only) · resize grips (Tauri only).
@@ -1037,10 +1037,10 @@ Docs-only (chrome geometry + Tauri wiring). Persist: edit \`TitleBar.tsx\` (+ ca
 Always-on-top state surface: movement/size conveys state, not choreography.
 
 ## Visual tokens
-Window 200×86 · pill area 48 · min 48×6 → expanded 120×32 · radius = min(w,h)/2 capped 16 (true capsule; cap scales with drag inflate) · bg black lerp(.6→.92, expand_t) · border white .3 inset .5px 1px. Waveform: 3 white waves (freq .8/1/1.25, mult 1.6/1.35/1.05, offsets 0/.85/1.7, opacity 1/.78/.56), stroke 1.6 round, amplitude pill_h×.75×clamp(level×mult,.03,1.3), pad pill_h×.1, alpha ×expand_t. Loading: 2px track white .15, indicator 40% white .7 (MUI-linear-progress port); with stage_text (Satoshi 12 white .9): dimmed behind text to track white .08, indicator white .22. Paused: centered 40% bar white .45 on track white .1. Idle hover: Satoshi 12 white “Click to dictate” (drag label “Drag To Move”). Edge gradients black .9×expand_t (left 18%, right 15%). Tooltip 172×32 r12 gap 6; flash 32 r12 gap 6 dur 2.5s (max w 480, one line +16 per wrapped line up to 20 lines then elided, grows up, shrinks to fit 0.5 min scale, centred on the live pill width); transcript 28 r10 font 12 fade 3s+6/s rise 12; long-press ring (0.92,0.95,1.0) 0.45s hold 0.12s delay; drag inflate ×1.18 (stiffness 280); cancel button 18.
+Window 200×86 · pill area 48 · min 48×6 → expanded 120×32 · radius = min(w,h)/2 capped 16 (true capsule; cap scales with drag inflate) · bg black lerp(.6→.92, expand_t) · border white .3 inset .5px 1px. Waveform: 3 white waves (freq .8/1/1.25, mult 1.6/1.35/1.05, offsets 0/.85/1.7, opacity 1/.78/.56), stroke 1.6 round, amplitude pill_h×.75×clamp(level×mult,.03,1.3), pad pill_h×.1, alpha ×expand_t. Loading: 2px track white .15, indicator 40% white .7 (MUI-linear-progress port); with stage_text (Satoshi 12 white .9): dimmed behind text to track white .08, indicator white .22, plus feathered black .38 elliptical scrim. Paused: centered 40% bar white .45 on track white .1. Idle hover: Satoshi 12 white .55×expand_t “Click to dictate” (drag label “Drag To Move”). Edge gradients black .9×expand_t (left 18%, right 15%). Tooltip 172×32 r12 gap 6; flash 32 r12 gap 6 dur 2.5s (max w 480, one line +16 per wrapped line up to 20 lines then elided, grows up, shrinks to fit 0.5 min scale, centred on the live pill width); transcript 28 r10 font 12 fade 3s+6/s rise 12; long-press ring (0.92,0.95,1.0) 0.45s hold 0.12s delay; drag inflate ×1.18 (stiffness 280); cancel button 18.
 
 ## Motion
-Expand spring stiffness 200. Wave phase 0.11 + 0.32×level/frame; level smoothing 0.18, decay 0.985/frame; loading 0.015/frame. UNKNOWN: expand damping ratio (not in constants) — recreation uses critical damping per “no spring-bounce on tools”; confirm against the native feel before changing.
+Expand spring stiffness 320, critically damped (\`2 * sqrt(stiffness)\` in \`rust_pill_shared::spring\`). Wave phase 0.11 + 0.32×level/frame; level smoothing 0.18, decay 0.985/frame; loading 0.015/frame.
 
 ## States
 idle collapsed / idle hover label / recording wave / loading bar / loading bar + stage text / paused bar / tooltip / flash / transcript / long-press ring / drag inflate.
@@ -1082,24 +1082,24 @@ Radius + bg alpha live (recreated). Editor height and position are geometry cons
     "audio-player-pill",
     `# AudioPlayerPill (\`audio-player-pill\`)
 
-- Status: **recreated** — loads bytes from the transcription repo + WebAudio (repos/actions chain). Recreation copies layout/styles/bar math; playback is a simulated clock.
-- Source of truth: \`${D}/components/transcriptions/AudioPlayerPill.tsx\`, \`${D}/utils/audio-playback.utils.ts\`.
+- Status: **recreated** — loads bytes from the transcription repo + WebAudio (repos/actions chain). Recreation copies layout/styles/bar math and reuses the real \`AudioPlaybackButton\` + \`AudioWaveformBars\`; playback is a simulated clock.
+- Source of truth: \`${D}/components/transcriptions/AudioPlayerPill.tsx\`, \`${D}/components/transcriptions/AudioPlaybackButton.tsx\`, \`${D}/components/transcriptions/AudioWaveformBars.tsx\`, \`${D}/utils/audio-playback.utils.ts\`.
 - Used in: \`${D}/components/transcriptions/TranscriptRow.tsx\`.
 
 ## Purpose
 Inline recording playback with waveform + progress veil.
 
 ## Visual tokens
-Flex row, radius 999, 1px divider border, level1, px 1 py .25, gap 1, maxWidth 350. Play/pause IconButton small p .5, localized labels. Duration body2 secondary tnum minWidth 42. Waveform h 22 flex 1: bars width clamp 2–4 gap 2 count 24–120 (default 58 when unmeasured), radius spacing .25, primary.main, height 35+value×55%; veil level1 @.5 from progress% with left 140ms linear.
+Flex row, radius 999, 1px divider border, level1, px 1 py .25, gap 1, maxWidth 350. Play/pause IconButton small p .5 inside \`MetalChrome variant="circle"\`, localized labels. Duration body2 secondary tnum minWidth 42. Waveform h 22 flex 1: bars width clamp 2–4 gap 2 count 24–120 (default 58 when unmeasured), radius spacing .25, primary.main, height 35+value×55%; veil level1 @.5 from progress% with \`transform: translateX(progress%)\` 150ms linear.
 
 ## Motion
-Veil left 140ms linear; bar opacity 140ms ease. ResizeObserver recomputes count/width.
+Veil \`transform: translateX(progress%)\` \`duration.fast\` (150ms) linear (disabled under \`prefers-reduced-motion\`); play/pause icon morph uses \`springPop\`. ResizeObserver recomputes count/width.
 
 ## States
 idle / playing / paused / ended (reset) / disabled / null duration (“0:00”) / error → error snackbar (store path, not simulated).
 
 ## Accessibility
-Play/pause has localized aria-labels; progress is visual-only (verify live-region needs).
+Play/pause has localized aria-labels; waveform exposes \`role="slider"\` with \`aria-valuemin\`, \`aria-valuemax\`, \`aria-valuenow\`, and localized \`aria-label\`.
 
 ## Live-spec mapping
 Max width live (recreated). Bar math patch-only: edit \`AudioPlayerPill.tsx\` / \`audio-playback.utils.ts\` → TranscriptRow. NOTE: bar outline here is a seeded PRNG keyed by id; production derives it from content (buildWaveformOutline).

@@ -6,18 +6,13 @@ import {
   Divider,
   IconButton,
   Tooltip,
-  useMediaQuery,
 } from "@mui/material";
 import { getRec } from "@maus-inc/utilities";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useMemo } from "react";
 import { useIntl } from "react-intl";
-import {
-  cssEase,
-  duration,
-  easeOutQuint,
-  reducedMotionQuery,
-} from "../../styles/motion";
+import { usePrefersReducedMotion } from "../../hooks/reduced-motion.hooks";
+import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
 import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
 import {
   scheduleTranscriptionDelete,
@@ -49,7 +44,7 @@ export const TranscriptionRow = ({
   compactTranscript = false,
 }: TranscriptionRowProps) => {
   const intl = useIntl();
-  const prefersReducedMotion = useMediaQuery(reducedMotionQuery);
+  const prefersReducedMotion = usePrefersReducedMotion();
   const transcription = useAppStore((state) =>
     getRec(state.transcriptionById, id),
   );
@@ -279,7 +274,11 @@ export const TranscriptionRow = ({
           px: 1,
           py: 0.5,
           borderRadius: 1,
-          transition: `background-color ${duration.fast * 1000}ms ${cssEase(easeOutQuint)}`,
+          transition: cssTransition(
+            "background-color",
+            duration.fast,
+            easeOutQuint,
+          ),
           "&:hover": { bgcolor: "action.hover" },
           "@media (prefers-reduced-motion: reduce)": {
             transition: "none",

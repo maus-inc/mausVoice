@@ -8,6 +8,7 @@ import {
 } from "@mui/material";
 import { motion, useReducedMotion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
+import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
 import {
   type SliderCommitQueue,
   createSliderCommitQueue,
@@ -68,14 +69,14 @@ export const buildElasticSliderSx = (
     borderRadius: 99,
     backgroundColor: rail,
     opacity: 1,
-    transition: "height 160ms var(--ease-out-quint)",
+    transition: cssTransition("height", duration.fast, easeOutQuint),
   },
   "& .MuiSlider-track": {
     height: 4,
     borderRadius: 99,
     border: "none",
     backgroundColor: fill,
-    transition: "height 160ms var(--ease-out-quint)",
+    transition: cssTransition("height", duration.fast, easeOutQuint),
   },
   "& .MuiSlider-thumb": {
     width: 16,
@@ -83,8 +84,10 @@ export const buildElasticSliderSx = (
     backgroundColor: "#FFFFFF",
     border: `2px solid ${fill}`,
     boxShadow: "0 1px 3px rgba(0, 0, 0, 0.25)",
-    transition:
-      "transform 160ms var(--ease-out-quint), box-shadow 160ms var(--ease-out-quint)",
+    transition: [
+      cssTransition("transform", duration.fast, easeOutQuint),
+      cssTransition("box-shadow", duration.fast, easeOutQuint),
+    ].join(", "),
     "&:hover": {
       transform: `${THUMB_CENTER_TRANSFORM} scale(1.15)`,
       boxShadow: `0 1px 4px rgba(0, 0, 0, 0.3), 0 0 0 6px color-mix(in srgb, ${fill} 14%, transparent)`,

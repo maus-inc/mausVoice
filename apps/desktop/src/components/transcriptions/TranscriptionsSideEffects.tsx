@@ -21,7 +21,14 @@ export const TranscriptionsSideEffects = () => {
 
   useOnExit(() => {
     produceAppState((draft) => {
-      Object.assign(draft.transcriptions, INITIAL_TRANSCRIPTIONS_STATE);
+      const settled = draft.transcriptions.status === "success";
+      const transcriptionIds = settled
+        ? draft.transcriptions.transcriptionIds
+        : [];
+      Object.assign(draft.transcriptions, INITIAL_TRANSCRIPTIONS_STATE, {
+        transcriptionIds,
+        status: settled ? "success" : "idle",
+      });
     });
   });
 

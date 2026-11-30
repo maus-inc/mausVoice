@@ -279,10 +279,11 @@ export const MicrophoneSelector = ({
           onClick={handleRefresh}
           size="small"
           disabled={disabled || loading || microphones !== undefined}
+          aria-busy={loading}
         >
           <FormattedMessage defaultMessage="Refresh devices" />
         </Button>
-        {loading && <CircularProgress size={18} />}
+        {loading && <CircularProgress size={18} aria-hidden="true" />}
       </Stack>
 
       {error && (
