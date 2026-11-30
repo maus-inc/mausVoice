@@ -199,6 +199,7 @@ import {
   invokeStopRecording,
   pauseNativeRecording,
   resumeNativeRecording,
+  setPendingKeepFromSample,
 } from "../../utils/native-recording-session";
 
 const reportConversationOpenFailure = (error: unknown): void => {
@@ -1317,6 +1318,7 @@ export const DictationSideEffects = () => {
       if (event.payload.kind === "start") {
         voiceActivationCueRef.current =
           event.payload.cue === "start" ? "start" : null;
+        setPendingKeepFromSample(event.payload.phraseEndSample);
         void dictationActivationRef.current?.start();
       } else if (event.payload.kind === "stop") {
         voiceActivationCueRef.current =

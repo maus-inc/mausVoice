@@ -2014,6 +2014,15 @@ mod cpal_impl {
             level_callback: Option<LevelCallback>,
             chunk_callback: Option<ChunkCallback>,
         ) -> Result<(), RecordingError> {
+            self.start_recording_with_trim(level_callback, chunk_callback, None)
+        }
+
+        fn start_recording_with_trim(
+            &self,
+            level_callback: Option<LevelCallback>,
+            chunk_callback: Option<ChunkCallback>,
+            keep_from_sample: Option<u64>,
+        ) -> Result<(), RecordingError> {
             // A transient release failure must not block the next press
             // forever. Retry the retained handle first; the ALSA latch still
             // fails the check below and requires a restart.
@@ -2074,6 +2083,7 @@ mod cpal_impl {
                 level_emitter.clone(),
                 chunk_emitter.clone(),
                 preferred_normalized.as_deref(),
+                keep_from_sample,
                 &mut trace,
             ) {
                 self.record_startup(trace, active.sink.as_ref());
@@ -2191,6 +2201,7 @@ mod cpal_impl {
             level_emitter: Option<Arc<LevelEmitter>>,
             chunk_emitter: Option<Arc<ChunkEmitter>>,
             preferred_normalized: Option<&str>,
+            keep_from_sample: Option<u64>,
             trace: &mut AudioStartupTrace,
         ) -> Option<ActiveRecording> {
             let mut warm_guard = match self.warm.lock() {
@@ -2241,6 +2252,16 @@ mod cpal_impl {
                     "warm start carried {seed_len} samples ({:.0} ms) captured before the press",
                     seed_len as f64 * 1000.0 / f64::from(warm.sample_rate.max(1))
                 );
+            }
+            if let Some(keep) = keep_from_sample {
+                let rate = u64::from(warm.sample_rate.max(1));
+                let drop = (keep.saturating_mul(rate) / 16_000).min(seed_len as u64) as usize;
+                if drop != 0 {
+                    buffer
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .drain(..drop);
+                }
             }
 
             Some(ActiveRecording {
@@ -3497,6 +3518,32 @@ mod cpal_impl {
                     // hangs while opening, no other thread can prove release.
                     activity.opening();
                     let result = recorder.start_recording(level_callback, chunk_callback);
+                    let rate = recorder.current_sample_rate();
+                    if result.is_ok() || rate.is_some() || recorder.release_pending() {
+                        activity.started(rate);
+                    } else {
+                        activity.released();
+                    }
+                    result
+                })?
+                .map_err(|err| Box::new(err) as _)
+        }
+
+        fn start_with_trim(
+            &self,
+            level_callback: Option<LevelCallback>,
+            chunk_callback: Option<ChunkCallback>,
+            keep_from_sample: Option<u64>,
+        ) -> Result<(), Box<dyn std::error::Error>> {
+            let activity = Arc::clone(&self.activity);
+            self.worker
+                .call(move |recorder| {
+                    activity.opening();
+                    let result = recorder.start_recording_with_trim(
+                        level_callback,
+                        chunk_callback,
+                        keep_from_sample,
+                    );
                     let rate = recorder.current_sample_rate();
                     if result.is_ok() || rate.is_some() || recorder.release_pending() {
                         activity.started(rate);

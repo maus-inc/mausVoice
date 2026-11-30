@@ -344,6 +344,16 @@ pub trait Recorder: Send + Sync {
         level_callback: Option<LevelCallback>,
         chunk_callback: Option<ChunkCallback>,
     ) -> Result<(), Box<dyn std::error::Error>>;
+    /// Start a recording, dropping samples before `keep_from_sample` in the
+    /// 16 kHz recognition timeline from the adopted warm seed.
+    fn start_with_trim(
+        &self,
+        level_callback: Option<LevelCallback>,
+        chunk_callback: Option<ChunkCallback>,
+        _keep_from_sample: Option<u64>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.start(level_callback, chunk_callback)
+    }
     fn stop(&self) -> Result<crate::domain::RecordingResult, Box<dyn std::error::Error>>;
     /// A successful result must contain a sealed buffer. Implementations may
     /// return an explicitly failed capture while physical release is pending.

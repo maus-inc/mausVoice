@@ -1581,7 +1581,7 @@ export type ScreenVisibleArea = { topInset: number; bottomInset: number; leftIns
  */
 export type Sensitivity = "low" | "balanced" | "high"
 export type SimulatedTypingOutcome = "completed" | "cancelled_before_start"
-export type StartRecordingArgs = { preferredMicrophone: string | null; waitForRelease?: boolean }
+export type StartRecordingArgs = { preferredMicrophone: string | null; waitForRelease?: boolean; keepFromSample?: number | null }
 export type StartRecordingResponse = { sampleRate: number }
 export type StartRemoteReceiverArgs = { port?: number | null }
 export type StorageUploadArgs = { path: string; data: number[] }

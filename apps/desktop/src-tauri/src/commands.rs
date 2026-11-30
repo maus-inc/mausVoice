@@ -788,6 +788,8 @@ pub struct StartRecordingArgs {
     pub preferred_microphone: Option<String>,
     #[serde(default)]
     pub wait_for_release: bool,
+    #[serde(default)]
+    pub keep_from_sample: Option<u64>,
 }
 
 #[derive(Debug, serde::Deserialize, specta::Type)]
@@ -4330,7 +4332,11 @@ pub async fn start_recording(
             || {
                 worker_recorder.set_preferred_input_device(options.preferred_microphone);
                 worker_recorder
-                    .start(Some(level_emitter), Some(chunk_emitter))
+                    .start_with_trim(
+                        Some(level_emitter),
+                        Some(chunk_emitter),
+                        options.keep_from_sample,
+                    )
                     .map_err(|err| err.to_string())?;
                 Ok(StartRecordingResponse {
                     sample_rate: worker_recorder.current_sample_rate().unwrap_or(16_000),
