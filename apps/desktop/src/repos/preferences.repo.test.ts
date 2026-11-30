@@ -236,9 +236,12 @@ describe("pillPlacement preference", () => {
 
 describe("pillLoadingIndicator preference", () => {
   it("defaults to verbatim when the local row omits the field", () => {
-    const loaded = fromLocalPreferences({
-      ...toLocalPreferences(createDefaultPreferences()),
-    });
+    const { pillLoadingIndicator: _omitted, ...row } = toLocalPreferences(
+      createDefaultPreferences(),
+    );
+    const loaded = fromLocalPreferences(
+      row as Parameters<typeof fromLocalPreferences>[0],
+    );
     expect(loaded.pillLoadingIndicator).toBe("verbatim");
   });
 

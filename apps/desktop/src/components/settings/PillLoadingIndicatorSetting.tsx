@@ -46,7 +46,7 @@ const PillLoadingPreview = ({ style }: { style: PillLoadingIndicator }) => {
       src={reduceMotion ? preview.still : preview.animated}
       alt=""
       aria-hidden="true"
-      sx={{ display: "block", width: 104, height: "auto" }}
+      sx={{ display: "block", width: "100%", maxWidth: 104, height: "auto" }}
     />
   );
 };

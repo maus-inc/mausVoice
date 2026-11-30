@@ -994,6 +994,7 @@
   "sender": "发件人",
   "sender_address_optional": "发件人地址（可选）",
   "sender_device": "发送设备",
+  "sending": "正在发送",
   "sending_to_name": "发送至 {name}",
   "sending_your_dictionary_as_elevenlabs_keyterms_adds_a_20_sur": "将您的词典作为关键词发送给 ElevenLabs 会为每次 ElevenLabs 转录增加 20% 的附加费。只会发送您非空的词典，您可以随时关闭此功能。",
   "sends_a_password_reset_link_to_email": "将密码重置链接发送到 {email}。",

@@ -994,6 +994,7 @@
   "sender": "Remitente",
   "sender_address_optional": "Dirección del remitente (opcional)",
   "sender_device": "Dispositivo del remitente",
+  "sending": "Enviando",
   "sending_to_name": "Enviando a {name}",
   "sending_your_dictionary_as_elevenlabs_keyterms_adds_a_20_sur": "Enviar tu diccionario a ElevenLabs como términos añade un recargo del 20% a cada transcripción de ElevenLabs. Solo se envía tu diccionario no vacío y puedes desactivar el envío de términos clave en cualquier momento.",
   "sends_a_password_reset_link_to_email": "Envía un enlace para restablecer la contraseña a {email}.",

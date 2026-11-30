@@ -111,7 +111,8 @@ export class AgentStrategy extends BaseStrategy {
       getLogger().info(
         `Sending chat message (${sanitizedTranscript.length} chars)`,
       );
-      sendPillStageText(null);
+      // A label, not null: the text-only loading style draws nothing without one.
+      sendPillStageText(getIntl().formatMessage({ defaultMessage: "Sending" }));
       await sendChatMessage(this.conversationId, sanitizedTranscript);
 
       return {

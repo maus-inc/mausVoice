@@ -994,6 +994,7 @@
   "sender": "Sender",
   "sender_address_optional": "Sender address (optional)",
   "sender_device": "Sender device",
+  "sending": "Sending",
   "sending_to_name": "Sending to {name}",
   "sending_your_dictionary_as_elevenlabs_keyterms_adds_a_20_sur": "Sending your dictionary as ElevenLabs keyterms adds a 20% surcharge to every ElevenLabs transcription. Only your non-empty dictionary is sent, and you can turn this off at any time.",
   "sends_a_password_reset_link_to_email": "Sends a password reset link to {email}.",
