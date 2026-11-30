@@ -529,27 +529,18 @@ const ChatDetailPane = ({
   </Stack>
 );
 
-export default function ChatsPage() {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const selectedId = searchParams.get("id");
-  const conversationIds = useAppStore((s) => s.chat.conversationIds);
-  const title = useAppStore((s) =>
-    selectedId ? s.conversationById[selectedId]?.title : undefined,
-  );
+const useSelectedConversationSync = ({
+  selectedId,
+  conversationIds,
+  setSearchParams,
+}: {
+  selectedId: string | null;
+  conversationIds: string[];
+  setSearchParams: ReturnType<typeof useSearchParams>[1];
+}) => {
   const selectedConversationRegistered = useAppStore((s) =>
     selectedId ? Object.hasOwn(s.conversationById, selectedId) : false,
   );
-  const compact = useMediaQuery("(max-width: 839px)");
-  const [showList, setShowList] = useState(false);
-  const pageRef = useRef<HTMLDivElement>(null);
-  const listVisible = compact && (showList || !selectedId);
-
-  const { listRef, backRef, lastFocused, focusIfUnmoved } = usePaneFocus({
-    compact,
-    selectedId,
-    listVisible,
-    closeList: () => setShowList(false),
-  });
 
   // URL sync only. Writing the param re-renders and hands the new id to the
   // effect below, so loading here as well would read every conversation twice
@@ -584,6 +575,32 @@ export default function ChatsPage() {
       });
     }
   }, [selectedId, selectedConversationRegistered]);
+};
+
+export default function ChatsPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedId = searchParams.get("id");
+  const conversationIds = useAppStore((s) => s.chat.conversationIds);
+  const title = useAppStore((s) =>
+    selectedId ? s.conversationById[selectedId]?.title : undefined,
+  );
+  const compact = useMediaQuery("(max-width: 839px)");
+  const [showList, setShowList] = useState(false);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const listVisible = compact && (showList || !selectedId);
+
+  const { listRef, backRef, lastFocused, focusIfUnmoved } = usePaneFocus({
+    compact,
+    selectedId,
+    listVisible,
+    closeList: () => setShowList(false),
+  });
+
+  useSelectedConversationSync({
+    selectedId,
+    conversationIds,
+    setSearchParams,
+  });
 
   const intl = useIntl();
   const { handleSelect, handleNewChat, handleDelete, bumpNavigationIntent } =

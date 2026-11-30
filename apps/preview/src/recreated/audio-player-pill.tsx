@@ -55,39 +55,20 @@ const seededOutline = (seed: string, count: number): number[] => {
   return Array.from({ length: count }, () => MIN_BAR + rand() * (1 - MIN_BAR));
 };
 
-export const AudioPlayerPillPreview = ({
-  transcriptionId = "demo-transcription",
-  durationMs = 42000,
-  disabled,
-  actions,
+const useSimulatedPlayback = ({
   autoplay,
+  durationMs,
+  disabled,
 }: {
-  transcriptionId?: string;
+  autoplay?: boolean;
   durationMs?: number | null;
   disabled?: boolean;
-  actions?: React.ReactNode;
-  autoplay?: boolean;
 }) => {
-  const intl = useIntl();
-  const maxWidth = useSpecValue("audio-player-pill", "max-width", 350);
   const [isPlaying, setIsPlaying] = useState(!!autoplay);
   const [progress, setProgress] = useState(0);
   const progressRef = useRef(0);
   const startedRef = useRef(0);
-  const [waveformWidth, setWaveformWidth] = useState(0);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-
   const totalDurationMs = durationMs && durationMs > 0 ? durationMs : 30000;
-
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const update = () => setWaveformWidth(el.getBoundingClientRect().width);
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [transcriptionId]);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -132,6 +113,39 @@ export const AudioPlayerPillPreview = ({
     }
     startedRef.current = performance.now() - seek * totalDurationMs;
   };
+
+  return { isPlaying, setIsPlaying, progress, handleScrubKeyDown };
+};
+
+export const AudioPlayerPillPreview = ({
+  transcriptionId = "demo-transcription",
+  durationMs = 42000,
+  disabled,
+  actions,
+  autoplay,
+}: {
+  transcriptionId?: string;
+  durationMs?: number | null;
+  disabled?: boolean;
+  actions?: React.ReactNode;
+  autoplay?: boolean;
+}) => {
+  const intl = useIntl();
+  const maxWidth = useSpecValue("audio-player-pill", "max-width", 350);
+  const { isPlaying, setIsPlaying, progress, handleScrubKeyDown } =
+    useSimulatedPlayback({ autoplay, durationMs, disabled });
+  const [waveformWidth, setWaveformWidth] = useState(0);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const update = () => setWaveformWidth(el.getBoundingClientRect().width);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [transcriptionId]);
 
   const count = useMemo(() => {
     if (waveformWidth <= 0) return DEFAULT_COUNT;

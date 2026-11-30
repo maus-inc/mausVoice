@@ -14,9 +14,10 @@ import type { Tone } from "@maus-inc/types";
 import { getRec } from "@maus-inc/utilities";
 import { Check, FileUp } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { FormattedMessage, useIntl } from "react-intl";
+import { FormattedMessage, type IntlShape, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import { importAudioFile } from "../../actions/transcriptions.actions";
+import type { AppState } from "../../state/app.state";
 import type { TranscriptionsState } from "../../state/transcriptions.state";
 import { useAppStore } from "../../store";
 import {
@@ -183,6 +184,205 @@ const retryHistoryLoad = async (isCurrent: () => boolean) => {
   }
 };
 
+const performAudioFileImport = async ({
+  intl,
+  styleSelectionAvailable,
+  selectedToneId,
+  selectedLanguage,
+  setImportDialogOpen,
+  setIsImporting,
+}: {
+  intl: IntlShape;
+  styleSelectionAvailable: boolean;
+  selectedToneId: string | null;
+  selectedLanguage: string;
+  setImportDialogOpen: (open: boolean) => void;
+  setIsImporting: (importing: boolean) => void;
+}) => {
+  setIsImporting(true);
+  try {
+    const imported = await importAudioFile({
+      toneId: styleSelectionAvailable ? selectedToneId : null,
+      languageCode: selectedLanguage,
+    });
+    // Keep the in-app dialog (and its Style/Language choices) open when the
+    // user cancels the Rust-owned OS picker. Close only after a file was
+    // actually selected and imported.
+    if (imported) setImportDialogOpen(false);
+  } catch (error) {
+    showErrorSnackbar(
+      error instanceof Error
+        ? error.message
+        : intl.formatMessage({
+            defaultMessage: "Unable to import audio file.",
+          }),
+    );
+  } finally {
+    setIsImporting(false);
+  }
+};
+
+const renderHistoryItem = (
+  id: string,
+  dayLabelById: Map<string, ThreadDayGroup | null>,
+  intl: IntlShape,
+) => {
+  const group = dayLabelById.get(id);
+  return (
+    <>
+      {group ? (
+        <Typography
+          variant="caption"
+          sx={{
+            display: "block",
+            pt: 1.5,
+            pb: 0.25,
+            color: "text.secondary",
+            fontWeight: 600,
+            letterSpacing: "0.04em",
+            textTransform: "uppercase",
+          }}
+        >
+          {formatThreadDayGroupLabel(intl, group)}
+        </Typography>
+      ) : null}
+      <TranscriptionRow key={id} id={id} />
+    </>
+  );
+};
+
+const getTranscriptionCreatedAtSignature = (state: AppState): string =>
+  state.transcriptions.transcriptionIds
+    .map((id) => `${id}:${state.transcriptionById[id]?.createdAt ?? ""}`)
+    .join("|");
+
+const closeImportDialog = (
+  isImporting: boolean,
+  setImportDialogOpen: (open: boolean) => void,
+) => {
+  if (!isImporting) setImportDialogOpen(false);
+};
+
+const ImportAudioDialog = ({
+  open,
+  isImporting,
+  styleSelectionAvailable,
+  tones,
+  selectedToneId,
+  setSelectedToneId,
+  selectedLanguage,
+  setSelectedLanguage,
+  onClose,
+  onImport,
+}: {
+  open: boolean;
+  isImporting: boolean;
+  styleSelectionAvailable: boolean;
+  tones: Tone[];
+  selectedToneId: string | null;
+  setSelectedToneId: (toneId: string | null) => void;
+  selectedLanguage: string;
+  setSelectedLanguage: (lang: DictationLanguageCode) => void;
+  onClose: () => void;
+  onImport: () => void;
+}) => {
+  const intl = useIntl();
+  const styleLabelId = useId();
+  const languageLabelId = useId();
+  const importDialogTitleId = useDialogTitleId();
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      maxWidth="xs"
+      fullWidth
+      aria-labelledby={importDialogTitleId}
+      slotProps={{ paper: { sx: chromeDialogPaperSx } }}
+    >
+      <DialogTitleWithClose onClose={onClose} titleId={importDialogTitleId}>
+        <FormattedMessage defaultMessage="Import audio" />
+      </DialogTitleWithClose>
+      <DialogContent>
+        <Stack spacing={2.5} sx={{ mt: 1 }}>
+          {styleSelectionAvailable && (
+            <FormControl fullWidth size="small">
+              <InputLabel id={styleLabelId}>
+                <FormattedMessage defaultMessage="Style" />
+              </InputLabel>
+              <Select
+                labelId={styleLabelId}
+                label={intl.formatMessage({ defaultMessage: "Style" })}
+                value={selectedToneId ?? ""}
+                onChange={(event) =>
+                  setSelectedToneId(event.target.value || null)
+                }
+                MenuProps={chromeStyleSelectMenuProps}
+                renderValue={(value) =>
+                  selectedOptionLabel(
+                    value,
+                    tones,
+                    (tone) => tone.id,
+                    (tone) => tone.name,
+                  )
+                }
+              >
+                {tones.map((tone) => (
+                  <MenuItem
+                    key={tone.id}
+                    value={tone.id}
+                    sx={chromeSelectMenuItemSx}
+                  >
+                    {tone.name}
+                    {tone.id === selectedToneId ? (
+                      <Check size={16} strokeWidth={2} />
+                    ) : null}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          )}
+          <FormControl fullWidth size="small">
+            <InputLabel id={languageLabelId}>
+              <FormattedMessage defaultMessage="Language" />
+            </InputLabel>
+            <Select
+              labelId={languageLabelId}
+              label={intl.formatMessage({ defaultMessage: "Language" })}
+              value={selectedLanguage}
+              onChange={(event) =>
+                setSelectedLanguage(event.target.value as DictationLanguageCode)
+              }
+              MenuProps={chromeSelectMenuProps}
+              renderValue={(value) =>
+                languageOptions.find((option) => option.code === value)
+                  ?.label ?? ""
+              }
+            >
+              {languageOptions.map(({ code, label }) => (
+                <MenuItem key={code} value={code} sx={chromeSelectMenuItemSx}>
+                  {label}
+                  {code === selectedLanguage ? (
+                    <Check size={16} strokeWidth={2} />
+                  ) : null}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        </Stack>
+      </DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2 }}>
+        <Button onClick={onClose} disabled={isImporting}>
+          <FormattedMessage defaultMessage="Cancel" />
+        </Button>
+        <Button variant="contained" onClick={onImport} disabled={isImporting}>
+          <FormattedMessage defaultMessage="Choose file" />
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+};
+
 export default function TranscriptionsPage() {
   const intl = useIntl();
   const mountedRef = useRef(true);
@@ -192,18 +392,14 @@ export default function TranscriptionsPage() {
       mountedRef.current = false;
     };
   }, []);
-  const styleLabelId = useId();
-  const languageLabelId = useId();
   const transcriptionIds = useAppStore(
     (state) => state.transcriptions.transcriptionIds,
   );
   const transcriptionStatus = useAppStore(
     (state) => state.transcriptions.status,
   );
-  const transcriptionCreatedAtSignature = useAppStore((state) =>
-    state.transcriptions.transcriptionIds
-      .map((id) => `${id}:${state.transcriptionById[id]?.createdAt ?? ""}`)
-      .join("|"),
+  const transcriptionCreatedAtSignature = useAppStore(
+    getTranscriptionCreatedAtSignature,
   );
   const defaultLanguage = useAppStore((state) => getMyDictationLanguage(state));
   const styleSelectionAvailable = useAppStore(isStyleSelectionAvailable);
@@ -222,48 +418,28 @@ export default function TranscriptionsPage() {
     isImporting,
     setIsImporting,
   } = useImportDialogState(defaultLanguage);
-  const importDialogTitleId = useDialogTitleId();
 
   const dayLabelById = useTranscriptionDayLabels(
     transcriptionIds,
     transcriptionCreatedAtSignature,
   );
 
-  const groupLabel = (group: ThreadDayGroup) =>
-    formatThreadDayGroupLabel(intl, group);
-
   const isInitialLoading = isInitialHistoryLoading(
     transcriptionIds.length,
     transcriptionStatus,
   );
 
-  const handleImport = async () => {
-    setIsImporting(true);
-    try {
-      const imported = await importAudioFile({
-        toneId: styleSelectionAvailable ? selectedToneId : null,
-        languageCode: selectedLanguage,
-      });
-      // Keep the in-app dialog (and its Style/Language choices) open when the
-      // user cancels the Rust-owned OS picker. Close only after a file was
-      // actually selected and imported.
-      if (imported) setImportDialogOpen(false);
-    } catch (error) {
-      showErrorSnackbar(
-        error instanceof Error
-          ? error.message
-          : intl.formatMessage({
-              defaultMessage: "Unable to import audio file.",
-            }),
-      );
-    } finally {
-      setIsImporting(false);
-    }
-  };
+  const handleImport = () =>
+    performAudioFileImport({
+      intl,
+      styleSelectionAvailable,
+      selectedToneId,
+      selectedLanguage,
+      setImportDialogOpen,
+      setIsImporting,
+    });
 
-  const closeImport = () => {
-    if (!isImporting) setImportDialogOpen(false);
-  };
+  const closeImport = () => closeImportDialog(isImporting, setImportDialogOpen);
 
   return (
     <>
@@ -299,130 +475,22 @@ export default function TranscriptionsPage() {
           }
           items={transcriptionIds}
           computeItemKey={(id) => id}
-          renderItem={(id) => {
-            const group = dayLabelById.get(id);
-            return (
-              <>
-                {group ? (
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      display: "block",
-                      pt: 1.5,
-                      pb: 0.25,
-                      color: "text.secondary",
-                      fontWeight: 600,
-                      letterSpacing: "0.04em",
-                      textTransform: "uppercase",
-                    }}
-                  >
-                    {groupLabel(group)}
-                  </Typography>
-                ) : null}
-                <TranscriptionRow key={id} id={id} />
-              </>
-            );
-          }}
+          renderItem={(id) => renderHistoryItem(id, dayLabelById, intl)}
         />
       </Stack>
 
-      <Dialog
+      <ImportAudioDialog
         open={importDialogOpen}
+        isImporting={isImporting}
+        styleSelectionAvailable={styleSelectionAvailable}
+        tones={tones}
+        selectedToneId={selectedToneId}
+        setSelectedToneId={setSelectedToneId}
+        selectedLanguage={selectedLanguage}
+        setSelectedLanguage={setSelectedLanguage}
         onClose={closeImport}
-        maxWidth="xs"
-        fullWidth
-        aria-labelledby={importDialogTitleId}
-        slotProps={{ paper: { sx: chromeDialogPaperSx } }}
-      >
-        <DialogTitleWithClose
-          onClose={closeImport}
-          titleId={importDialogTitleId}
-        >
-          <FormattedMessage defaultMessage="Import audio" />
-        </DialogTitleWithClose>
-        <DialogContent>
-          <Stack spacing={2.5} sx={{ mt: 1 }}>
-            {styleSelectionAvailable && (
-              <FormControl fullWidth size="small">
-                <InputLabel id={styleLabelId}>
-                  <FormattedMessage defaultMessage="Style" />
-                </InputLabel>
-                <Select
-                  labelId={styleLabelId}
-                  label={intl.formatMessage({ defaultMessage: "Style" })}
-                  value={selectedToneId ?? ""}
-                  onChange={(event) =>
-                    setSelectedToneId(event.target.value || null)
-                  }
-                  MenuProps={chromeStyleSelectMenuProps}
-                  renderValue={(value) =>
-                    selectedOptionLabel(
-                      value,
-                      tones,
-                      (tone) => tone.id,
-                      (tone) => tone.name,
-                    )
-                  }
-                >
-                  {tones.map((tone) => (
-                    <MenuItem
-                      key={tone.id}
-                      value={tone.id}
-                      sx={chromeSelectMenuItemSx}
-                    >
-                      {tone.name}
-                      {tone.id === selectedToneId ? (
-                        <Check size={16} strokeWidth={2} />
-                      ) : null}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            )}
-            <FormControl fullWidth size="small">
-              <InputLabel id={languageLabelId}>
-                <FormattedMessage defaultMessage="Language" />
-              </InputLabel>
-              <Select
-                labelId={languageLabelId}
-                label={intl.formatMessage({ defaultMessage: "Language" })}
-                value={selectedLanguage}
-                onChange={(event) =>
-                  setSelectedLanguage(
-                    event.target.value as DictationLanguageCode,
-                  )
-                }
-                MenuProps={chromeSelectMenuProps}
-                renderValue={(value) =>
-                  languageOptions.find((option) => option.code === value)
-                    ?.label ?? ""
-                }
-              >
-                {languageOptions.map(({ code, label }) => (
-                  <MenuItem key={code} value={code} sx={chromeSelectMenuItemSx}>
-                    {label}
-                    {code === selectedLanguage ? (
-                      <Check size={16} strokeWidth={2} />
-                    ) : null}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-          </Stack>
-        </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2 }}>
-          <Button onClick={closeImport} disabled={isImporting}>
-            <FormattedMessage defaultMessage="Cancel" />
-          </Button>
-          <Button
-            variant="contained"
-            onClick={() => void handleImport()}
-            disabled={isImporting}
-          >
-            <FormattedMessage defaultMessage="Choose file" />
-          </Button>
-        </DialogActions>
-      </Dialog>
+        onImport={() => void handleImport()}
+      />
     </>
   );
 }
