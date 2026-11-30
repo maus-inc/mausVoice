@@ -223,6 +223,9 @@ const playActivationCue = (
 const currentAudibleFeedback = (): boolean | undefined =>
   getMyUserPreferences(getAppState())?.voiceActivationAudibleFeedback;
 
+const currentVisualFeedback = (): boolean | undefined =>
+  getMyUserPreferences(getAppState())?.voiceActivationVisualFeedback;
+
 const consumeActivationCue = (
   cue: "start" | "stop",
   cueRef: { current: "start" | "stop" | null },
@@ -1362,7 +1365,9 @@ export const DictationSideEffects = () => {
   const dictationController = useMemo(() => {
     const activation = bindRecordingActivation(
       async (claim) => {
-        await revealPillForActivityIfHidden();
+        if (currentVisualFeedback() !== false) {
+          await revealPillForActivityIfHidden();
+        }
         await startDictationRecording(claim);
       },
       () => recordingOperationRef.current,
