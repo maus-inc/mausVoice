@@ -131,7 +131,7 @@ describe("local engine language correction", () => {
           concision: "light",
         }),
       ),
-    ).toBe("We shipped it to fix a bug.");
+    ).toBe("I think we shipped it to fix a bug.");
     expect(
       run(
         "we are gonna ship it, we're ready",
@@ -286,6 +286,24 @@ describe("local engine guarantees", () => {
 });
 
 describe("local profile options", () => {
+  it("keeps uncertainty in the standard profile", () => {
+    expect(run("I think the server is down")).toBe(
+      "I think the server is down.",
+    );
+  });
+
+  it("keeps a quantified kind of phrase under strong concision", () => {
+    expect(
+      run(
+        "one kind of tool is enough",
+        "local-custom",
+        custom({
+          concision: "strong",
+        }),
+      ),
+    ).toBe("One kind of tool is enough.");
+  });
+
   it("applies concision for the concise style", () => {
     expect(run("I think we did it in order to fix the bug", "concise")).toBe(
       "We did it to fix the bug.",

@@ -42,9 +42,18 @@ export const AIPostProcessingConfiguration = () => {
         value={effectiveMode}
         onChange={handleModeChange}
         options={[
-          { value: "api", label: "API" },
-          { value: "local", label: "Local" },
-          { value: "none", label: "Off" },
+          {
+            value: "api",
+            label: intl.formatMessage({ defaultMessage: "API" }),
+          },
+          {
+            value: "local",
+            label: intl.formatMessage({ defaultMessage: "Local" }),
+          },
+          {
+            value: "none",
+            label: intl.formatMessage({ defaultMessage: "Off" }),
+          },
         ]}
         ariaLabel={intl.formatMessage({
           defaultMessage: "Post-processing mode",

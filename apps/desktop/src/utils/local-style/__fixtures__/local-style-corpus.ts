@@ -123,7 +123,7 @@ export const LOCAL_STYLE_CORPUS: readonly LocalStyleCorpusCase[] = [
   {
     id: "concision",
     input: "I think we did it in order to fix the bug",
-    profileId: "local-custom",
+    profileId: "concise",
     mustInclude: ["We did it to fix the bug"],
   },
   {
@@ -221,6 +221,18 @@ export const LOCAL_STYLE_CORPUS: readonly LocalStyleCorpusCase[] = [
   {
     id: "clean-contractions",
     input: "We don't have a date yet, but it's still on track.",
+    profileId: "local-standard",
+    clean: true,
+  },
+  {
+    id: "clean-uncertainty",
+    input: "I think the server is down.",
+    profileId: "local-standard",
+    clean: true,
+  },
+  {
+    id: "clean-quantified-kind",
+    input: "One kind of tool is enough.",
     profileId: "local-standard",
     clean: true,
   },

@@ -29,6 +29,7 @@ import {
   isPersistenceAllowed,
 } from "../utils/incognito.utils";
 import {
+  KEYBOARD_LAYOUT_LANGUAGE,
   coerceToDictationLanguage,
   mapDictationLanguageToWhisperLanguage,
 } from "../utils/language.utils";
@@ -440,6 +441,22 @@ const resolveLocalStyleProfileForTone = (
     );
   }
   return localStyleProfileForTone(toneId);
+};
+
+/**
+ * Resolve the sentinel that means "use the OS keyboard language" before the
+ * local eligibility check. Passing the sentinel straight to the check made a
+ * US English keyboard look non-English and skipped local styling entirely.
+ */
+const resolveLocalStyleLanguage = async (
+  state: AppState,
+  override: string | null | undefined,
+): Promise<string> => {
+  const language = override ?? getMyDictationLanguage(state);
+  if (language === KEYBOARD_LAYOUT_LANGUAGE) {
+    return await loadMyEffectiveDictationLanguage(state);
+  }
+  return language;
 };
 
 const getFastStyleDictionaryTerms = (state: AppState): string[] =>
@@ -897,7 +914,7 @@ const applyPostProcessing = async (
     return rawTranscript;
   }
 
-  const language = dictationLanguage ?? getMyDictationLanguage(state);
+  const language = await resolveLocalStyleLanguage(state, dictationLanguage);
   const mode = getEffectivePostProcessingMode(state);
   const profile = resolveLocalStyleProfileForTone(toneId);
   const dictionaryTerms = getFastStyleDictionaryTerms(state);

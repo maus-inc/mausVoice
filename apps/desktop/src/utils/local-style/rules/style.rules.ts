@@ -40,6 +40,24 @@ const SOFTENER_PRECEDING_WORDS: ReadonlySet<string> = new Set([
   "any",
   "what",
   "which",
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+  "ten",
+  "another",
+  "each",
+  "every",
+  "no",
+  "few",
+  "many",
+  "most",
+  "all",
 ]);
 
 const precedingWord = (text: string, offset: number): string => {
@@ -54,17 +72,21 @@ const concision: LocalStyleRule = {
   isEnabled: (profile) => profile.cleanup.style && profile.concision !== "none",
   find: ({ text, profile }) => {
     const edits: LocalStyleEdit[] = [];
-    for (const match of collectMatches(text, HEDGING_RE)) {
-      edits.push(
-        makeEdit({
-          ruleId: "style.hedging",
-          category: "style",
-          start: match.start,
-          end: match.end,
-          replacement: "",
-          confidence: 0.9,
-        }),
-      );
+    // "I think the server is down" is a statement of uncertainty, not filler.
+    // Only the strong concision profile may drop it, and the default keeps it.
+    if (profile.concision === "strong") {
+      for (const match of collectMatches(text, HEDGING_RE)) {
+        edits.push(
+          makeEdit({
+            ruleId: "style.hedging",
+            category: "style",
+            start: match.start,
+            end: match.end,
+            replacement: "",
+            confidence: 0.9,
+          }),
+        );
+      }
     }
     for (const [pattern, replacement] of REDUNDANT_PHRASES) {
       for (const match of collectMatches(text, pattern)) {

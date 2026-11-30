@@ -73,7 +73,10 @@ export const LocalStyleProfileEditor = () => {
       <LocalOptionRow label={intl.formatMessage({ defaultMessage: "Format" })}>
         <SettingSelect
           value={value.format}
-          options={[...LOCAL_STYLE_FORMAT_OPTIONS]}
+          options={LOCAL_STYLE_FORMAT_OPTIONS.map((option) => ({
+            value: option.value,
+            label: intl.formatMessage(option.label),
+          }))}
           onChange={(next) => update("format", next)}
           ariaLabel={intl.formatMessage({ defaultMessage: "Local format" })}
         />
@@ -83,7 +86,10 @@ export const LocalStyleProfileEditor = () => {
       >
         <SettingSelect
           value={value.register}
-          options={[...LOCAL_STYLE_REGISTER_OPTIONS]}
+          options={LOCAL_STYLE_REGISTER_OPTIONS.map((option) => ({
+            value: option.value,
+            label: intl.formatMessage(option.label),
+          }))}
           onChange={(next) => update("register", next)}
           ariaLabel={intl.formatMessage({ defaultMessage: "Local register" })}
         />
@@ -93,7 +99,10 @@ export const LocalStyleProfileEditor = () => {
       >
         <SettingSelect
           value={value.concision}
-          options={[...LOCAL_STYLE_CONCISION_OPTIONS]}
+          options={LOCAL_STYLE_CONCISION_OPTIONS.map((option) => ({
+            value: option.value,
+            label: intl.formatMessage(option.label),
+          }))}
           onChange={(next) => update("concision", next)}
           ariaLabel={intl.formatMessage({ defaultMessage: "Local concision" })}
         />
@@ -103,7 +112,10 @@ export const LocalStyleProfileEditor = () => {
       >
         <SettingSelect
           value={value.strictness}
-          options={[...LOCAL_STYLE_STRICTNESS_OPTIONS]}
+          options={LOCAL_STYLE_STRICTNESS_OPTIONS.map((option) => ({
+            value: option.value,
+            label: intl.formatMessage(option.label),
+          }))}
           onChange={(next) => update("strictness", next)}
           ariaLabel={intl.formatMessage({
             defaultMessage: "Local correction strictness",
@@ -115,7 +127,10 @@ export const LocalStyleProfileEditor = () => {
       >
         <SettingSelect
           value={value.contractions}
-          options={[...LOCAL_STYLE_CONTRACTIONS_OPTIONS]}
+          options={LOCAL_STYLE_CONTRACTIONS_OPTIONS.map((option) => ({
+            value: option.value,
+            label: intl.formatMessage(option.label),
+          }))}
           onChange={(next) => update("contractions", next)}
           ariaLabel={intl.formatMessage({
             defaultMessage: "Local contractions",
@@ -127,7 +142,10 @@ export const LocalStyleProfileEditor = () => {
       >
         <SettingSelect
           value={value.regionalSpelling}
-          options={[...LOCAL_STYLE_REGIONAL_OPTIONS]}
+          options={LOCAL_STYLE_REGIONAL_OPTIONS.map((option) => ({
+            value: option.value,
+            label: intl.formatMessage(option.label),
+          }))}
           onChange={(next) => update("regionalSpelling", next)}
           ariaLabel={intl.formatMessage({
             defaultMessage: "Local regional spelling",
@@ -139,7 +157,10 @@ export const LocalStyleProfileEditor = () => {
       >
         <SettingSelect
           value={value.paragraphs}
-          options={[...LOCAL_STYLE_PARAGRAPH_OPTIONS]}
+          options={LOCAL_STYLE_PARAGRAPH_OPTIONS.map((option) => ({
+            value: option.value,
+            label: intl.formatMessage(option.label),
+          }))}
           onChange={(next) => update("paragraphs", next)}
           ariaLabel={intl.formatMessage({
             defaultMessage: "Local paragraphs",
@@ -173,10 +194,10 @@ export const LocalStyleProfileEditor = () => {
             label={
               <Stack spacing={0}>
                 <Typography variant="body2" sx={{ color: "text.primary" }}>
-                  {option.label}
+                  {intl.formatMessage(option.label)}
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
-                  {option.description}
+                  {intl.formatMessage(option.description)}
                 </Typography>
               </Stack>
             }

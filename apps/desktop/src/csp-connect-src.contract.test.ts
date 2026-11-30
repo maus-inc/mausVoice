@@ -95,6 +95,10 @@ const NON_CONNECT_HOSTS = new Map<string, string>([
   ["api-docs.deepseek.com", "doc comment URL"],
   ["inference-docs.cerebras.ai", "doc comment URL"],
   ["ai.google.dev", "doc comment URL"],
+  [
+    "example.com",
+    "test fixture URL in the local-style corpus — never fetched by the webview",
+  ],
 ]);
 
 /**

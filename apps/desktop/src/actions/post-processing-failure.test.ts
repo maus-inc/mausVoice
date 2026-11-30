@@ -63,16 +63,32 @@ import { postProcessTranscript } from "./transcribe.actions";
  * provider. Turning the routing off is what makes that premise explicit rather
  * than something the test inherits from a default.
  */
+const setApiModeState = () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  // Every case in this file reaches or mocks a provider. API mode is the
+  // premise those cases were written against.
+  state.settings.aiPostProcessing.mode = "api";
+  setAppState(state, true);
+};
+
 const disableShortDictationRouting = () => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.settings.fastStyleShortDictationsEnabled = false;
+  // These cases are about a provider failure, so the provider has to be the
+  // selected route. The mocked repo exists regardless of mode; API mode is what
+  // the product would actually dispatch with.
+  state.settings.aiPostProcessing.mode = "api";
   setAppState(state, true);
 };
 
 describe("postProcessTranscript provider attribution on failure", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    const state = structuredClone(INITIAL_APP_STATE);
+    // These cases mock a provider and describe what happens when it receives
+    // the request, so API mode is the premise rather than an inherited default.
+    state.settings.aiPostProcessing.mode = "api";
+    setAppState(state, true);
   });
 
   it("keeps the raw transcript and records Cerebras attribution after a 402", async () => {
@@ -282,7 +298,7 @@ describe("postProcessTranscript provider attribution on failure", () => {
 describe("postProcessTranscript fast local style", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    setApiModeState();
   });
 
   afterEach(() => {
@@ -343,8 +359,10 @@ describe("postProcessTranscript fast local style", () => {
     genRepo.generateText.mockRejectedValueOnce(new Error("provider rejected"));
     const state = structuredClone(INITIAL_APP_STATE);
     // Routing off, so the provider is what runs and fails, and the fallback is
-    // the subject.
+    // the subject. The mocked repo exists in any mode, so API mode makes the
+    // provider route explicit.
     state.settings.fastStyleShortDictationsEnabled = false;
+    state.settings.aiPostProcessing.mode = "api";
     state.termById = {
       term1: {
         id: "term1",
@@ -360,6 +378,7 @@ describe("postProcessTranscript fast local style", () => {
     const result = await postProcessTranscript({
       rawTranscript: "i use github daily",
       toneId: "default",
+      dictationLanguage: "en",
     });
 
     // The fallback is the same local transform the routing path runs, so it
@@ -499,7 +518,7 @@ describe("postProcessTranscript fast local style", () => {
 describe("postProcessTranscript output budget", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    setApiModeState();
   });
 
   afterEach(() => {
@@ -563,7 +582,7 @@ describe("postProcessTranscript output budget", () => {
 describe("postProcessTranscript short dictation routing", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    setApiModeState();
   });
 
   it("styles a short dictation locally without calling the provider", async () => {
@@ -602,11 +621,13 @@ describe("postProcessTranscript short dictation routing", () => {
     });
     const state = structuredClone(INITIAL_APP_STATE);
     state.dictationLanguageOverride = "de";
+    state.settings.aiPostProcessing.mode = "api";
     setAppState(state, true);
 
     const result = await postProcessTranscript({
       rawTranscript: "wir treffen uns am montag um drei uhr",
       toneId: "default",
+      dictationLanguage: "de",
     });
 
     // The local transforms delete English fillers, and "um" is a preposition in
