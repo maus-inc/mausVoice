@@ -14,6 +14,8 @@ import { getLogger } from "../utils/log.utils";
 import { createAsyncMutationTracker } from "../utils/async-mutation-tracker";
 import { createChatMessage } from "../utils/chat-message.utils";
 import {
+  getLocalDataClearGeneration,
+  isLocalDataClearRequested,
   type LocalDataWriteLease,
   withLocalDataWrite,
 } from "../utils/local-data-write-gate";
@@ -203,7 +205,13 @@ export const editAndResend = async (
   );
 };
 
-const syncConversationsFromRepo = async (): Promise<void> => {
+const isClearGenerationCurrent = (clearGeneration: number): boolean =>
+  clearGeneration === getLocalDataClearGeneration() &&
+  !isLocalDataClearRequested();
+
+const syncConversationsFromRepo = async (
+  clearGeneration: number,
+): Promise<void> => {
   while (true) {
     const beforeWait = conversationCreations.revision();
     await conversationCreations.wait();
@@ -211,6 +219,7 @@ const syncConversationsFromRepo = async (): Promise<void> => {
     if (beforeWait !== revision) continue;
     const conversations = await getConversationRepo().listConversations();
     if (revision !== conversationCreations.revision()) continue;
+    if (!isClearGenerationCurrent(clearGeneration)) return;
     produceAppState((draft) => {
       registerConversations(draft, conversations);
       draft.chat.conversationIds = conversations.map((c) => c.id);
@@ -221,17 +230,26 @@ const syncConversationsFromRepo = async (): Promise<void> => {
 };
 
 export const loadConversations = (): Promise<void> => {
+  const clearGeneration = getLocalDataClearGeneration();
   const work = (async () => {
     produceAppState((draft) => {
-      draft.chat.status = "loading";
+      // Only mark loading before the first successful hydration so background
+      // refreshes or route revisits do not flash the initial list skeleton
+      // over a settled conversation list or settled empty state (#406 §4).
+      if (draft.chat.status !== "success") {
+        draft.chat.status = "loading";
+      }
     });
 
     try {
-      await syncConversationsFromRepo();
+      await syncConversationsFromRepo(clearGeneration);
     } catch (error) {
+      if (!isClearGenerationCurrent(clearGeneration)) return;
       getLogger().error("Failed to load conversations", error);
       produceAppState((draft) => {
-        draft.chat.status = "error";
+        if (draft.chat.status !== "success") {
+          draft.chat.status = "error";
+        }
       });
     }
   })().finally(() => {
@@ -470,6 +488,7 @@ const performConversationDelete = async (id: string): Promise<void> => {
           delete draft.chatMessageById[messageId]; // skipcq: JS-0320
         }
         delete draft.chatMessageIdsByConversationId[id]; // skipcq: JS-0320
+        delete draft.chat.messageLoadStatusByConversationId[id]; // skipcq: JS-0320
       }, lease);
     });
   } finally {
@@ -504,23 +523,61 @@ export const loadChatMessages = (conversationId: string): Promise<void> => {
   const existing = pendingMessageLoads.get(conversationId);
   if (existing) return existing;
 
+  const clearGeneration = getLocalDataClearGeneration();
   const work = (async () => {
-    const messages =
-      await getChatMessageRepo().listChatMessages(conversationId);
-
-    // Wait for any overlapping delete to settle so a succeeded delete never
-    // gets re-seeded while a failed delete still keeps hydrated messages.
-    await waitForActiveDelete(conversationId);
-
     produceAppState((draft) => {
       if (
-        deletingConversationIds.has(conversationId) ||
-        !Object.hasOwn(draft.conversationById, conversationId)
+        !Object.hasOwn(draft.chatMessageIdsByConversationId, conversationId)
       ) {
-        return;
+        draft.chat.messageLoadStatusByConversationId[conversationId] =
+          "loading";
       }
-      registerChatMessages(draft, conversationId, messages);
     });
+
+    try {
+      const messages =
+        await getChatMessageRepo().listChatMessages(conversationId);
+
+      // If a deep link started loading messages while initial conversation
+      // hydration was still in flight, wait for it so the thread registers.
+      if (
+        !Object.hasOwn(getAppState().conversationById, conversationId) &&
+        pendingConversationLoad
+      ) {
+        await pendingConversationLoad.catch(() => undefined);
+      }
+
+      // Wait for any overlapping delete to settle so a succeeded delete never
+      // gets re-seeded while a failed delete still keeps hydrated messages.
+      await waitForActiveDelete(conversationId);
+      if (!isClearGenerationCurrent(clearGeneration)) return;
+
+      produceAppState((draft) => {
+        if (
+          deletingConversationIds.has(conversationId) ||
+          !Object.hasOwn(draft.conversationById, conversationId)
+        ) {
+          delete draft.chat.messageLoadStatusByConversationId[conversationId]; // skipcq: JS-0320
+          return;
+        }
+        registerChatMessages(draft, conversationId, messages);
+        draft.chat.messageLoadStatusByConversationId[conversationId] =
+          "success";
+      });
+    } catch (error) {
+      if (isClearGenerationCurrent(clearGeneration)) {
+        produceAppState((draft) => {
+          if (
+            !deletingConversationIds.has(conversationId) &&
+            !Object.hasOwn(draft.chatMessageIdsByConversationId, conversationId)
+          ) {
+            draft.chat.messageLoadStatusByConversationId[conversationId] =
+              "error";
+          }
+        });
+      }
+      throw error;
+    }
   })().finally(() => {
     if (pendingMessageLoads.get(conversationId) === work) {
       pendingMessageLoads.delete(conversationId);

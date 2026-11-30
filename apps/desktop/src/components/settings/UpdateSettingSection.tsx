@@ -98,8 +98,11 @@ export const UpdateSettingSection = () => {
           variant="outlined"
           onClick={handleCheck}
           disabled={isBusy}
+          aria-busy={isChecking}
           startIcon={
-            isChecking ? <CircularProgress size={14} color="inherit" /> : null
+            isChecking ? (
+              <CircularProgress size={14} color="inherit" aria-hidden="true" />
+            ) : null
           }
         >
           <FormattedMessage defaultMessage="Check now" />

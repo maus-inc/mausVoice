@@ -1,13 +1,4 @@
-import {
-  Alert,
-  AlertTitle,
-  Box,
-  Button,
-  CircularProgress,
-  Stack,
-  TextField,
-  Typography,
-} from "@mui/material";
+import { Box, Button, Stack, TextField, Typography } from "@mui/material";
 import type { RefObject } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import {
@@ -15,6 +6,7 @@ import {
   type TonePreviewFields,
 } from "../../actions/tone-preview.actions";
 import { countLabel } from "./tone-form.utils";
+import { TonePreviewStatus } from "./TonePreviewPanel";
 import type { useTonePreview } from "./useTonePreview";
 
 type Props = {
@@ -72,6 +64,7 @@ export const ToneCreateReview = ({
             size="small"
             onClick={() => preview.run(fields, sampleText)}
             disabled={isSaving || preview.status === "running"}
+            aria-busy={preview.status === "running" || undefined}
           >
             <FormattedMessage defaultMessage="Run preview" />
           </Button>
@@ -88,35 +81,12 @@ export const ToneCreateReview = ({
         </Box>
       </Box>
 
-      {preview.status === "running" && (
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <CircularProgress size={18} />
-          <Typography variant="body2" color="text.secondary">
-            <FormattedMessage defaultMessage="Styling the sample..." />
-          </Typography>
-        </Box>
-      )}
-      {preview.status === "done" && (
-        <Alert severity="success">
-          <Typography variant="body2" sx={{ whiteSpace: "pre-wrap" }}>
-            {preview.output}
-          </Typography>
-        </Alert>
-      )}
-      {preview.status === "error" && (
-        <Alert severity="error">
-          <AlertTitle>
-            <FormattedMessage defaultMessage="Preview failed." />
-          </AlertTitle>
-          {preview.error}
-        </Alert>
-      )}
-      {preview.status === "unavailable" && (
-        <Alert severity="info">
-          <FormattedMessage defaultMessage="No text-generation provider is configured, so the preview cannot run." />{" "}
+      <TonePreviewStatus
+        preview={preview}
+        unavailableExtra={
           <FormattedMessage defaultMessage="You can create this style without a preview. Configure a text-generation provider to try it." />
-        </Alert>
-      )}
+        }
+      />
 
       <Box>
         <Typography variant="subtitle2" gutterBottom>

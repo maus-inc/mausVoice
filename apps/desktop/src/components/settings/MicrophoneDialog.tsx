@@ -28,7 +28,7 @@ import {
 } from "../../utils/microphone-readiness.utils";
 import type { MicrophoneOption } from "../microphone/MicrophoneSelector";
 import { MicrophoneTester } from "../microphone/MicrophoneTester";
-import { duration } from "../../styles/motion";
+import { cssTransition } from "../../styles/motion";
 import { useScrollEdges, type ScrollEdges } from "./use-scroll-edges";
 import { useMicrophoneDialogSave } from "./use-microphone-dialog-save";
 import { PreferredMicrophoneSection } from "./PreferredMicrophoneSection";
@@ -71,7 +71,7 @@ const ScrollEdgeFades = ({ edges }: { edges: ScrollEdges }) => {
           height: 18,
           pointerEvents: "none",
           opacity: edges.top ? 1 : 0,
-          transition: `opacity ${duration.fast * 1000}ms ease`,
+          transition: cssTransition("opacity"),
           background: gradient("to bottom"),
         }}
       />
@@ -85,7 +85,7 @@ const ScrollEdgeFades = ({ edges }: { edges: ScrollEdges }) => {
           height: 18,
           pointerEvents: "none",
           opacity: edges.bottom ? 1 : 0,
-          transition: `opacity ${duration.fast * 1000}ms ease`,
+          transition: cssTransition("opacity"),
           background: gradient("to top"),
         }}
       />

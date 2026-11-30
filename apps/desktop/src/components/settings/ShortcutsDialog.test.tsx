@@ -130,4 +130,33 @@ describe("ShortcutsDialog assistant rows", () => {
     expect(count("Open chat")).toBe(1);
     expect(count("Assistant mode")).toBeGreaterThanOrEqual(1);
   });
+
+  it("renders a content-shaped skeleton while loading and a retryable error state on failure", async () => {
+    act(() => {
+      setAppState((state) => ({
+        ...state,
+        settings: { ...state.settings, hotkeysStatus: "idle" },
+      }));
+    });
+    await render();
+
+    expect(
+      document.querySelector('[data-testid="shortcuts-dialog-skeleton"]'),
+    ).not.toBeNull();
+    expect(dialogText()).not.toContain("Hold to dictate");
+
+    act(() => {
+      setAppState((state) => ({
+        ...state,
+        settings: { ...state.settings, hotkeysStatus: "error" },
+      }));
+    });
+
+    expect(
+      document.querySelector('[data-testid="shortcuts-dialog-skeleton"]'),
+    ).toBeNull();
+    expect(dialogText()).toContain("Could not load shortcuts");
+    expect(dialogText()).toContain("Try again");
+    expect(dialogText()).not.toContain("Hold to dictate");
+  });
 });

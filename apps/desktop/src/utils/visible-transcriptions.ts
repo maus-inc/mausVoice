@@ -37,6 +37,7 @@ const getSessionOnlyInsertIndex = (
 const withSessionOnlyRows = (
   persistedIds: readonly string[],
   byId: Record<string, Transcription>,
+  beforeById: Record<string, Transcription>,
 ): string[] => {
   const merged = [...persistedIds];
   for (const id of getSessionOnlyTranscriptionIds()) {
@@ -59,6 +60,23 @@ const withSessionOnlyRows = (
       id,
     );
   }
+  // A new transcription can be inserted into `transcriptionById` while
+  // `listTranscriptions()` is reading an earlier repository snapshot. Keep any
+  // row that arrived after `beforeById` so the older snapshot does not drop it.
+  for (const [id, record] of Object.entries(byId)) {
+    if (
+      getRec(beforeById, id) !== undefined ||
+      isTranscriptionPendingDelete(id) ||
+      merged.includes(id)
+    ) {
+      continue;
+    }
+    merged.splice(
+      getSessionOnlyInsertIndex(merged, record.createdAt, byId),
+      0,
+      id,
+    );
+  }
   return merged;
 };
 
@@ -67,31 +85,62 @@ export const refreshVisibleTranscriptions = async (
   isCurrent: () => boolean,
 ): Promise<void> => {
   const generation = getLocalDataClearGeneration();
-  while (isCurrent() && !isLocalDataClearRequested()) {
-    const revision = getTranscriptionDeletionRevision();
-    const before = getAppState().transcriptionById;
-    const rows = await getTranscriptionRepo().listTranscriptions();
-    if (
-      !isCurrent() ||
-      isLocalDataClearRequested() ||
-      getLocalDataClearGeneration() !== generation
-    )
-      return;
-    if (revision !== getTranscriptionDeletionRevision()) continue;
-    const visible = rows.filter((row) => !isTranscriptionPendingDelete(row.id));
-    // A retry or edit can finish while the list request is in flight. Do not
-    // replace its newer row with the list request’s earlier snapshot.
-    const current = getAppState().transcriptionById;
-    const unchanged = visible.filter(
-      (row) => getRec(before, row.id) === getRec(current, row.id),
-    );
-    produceAppState((draft) => {
-      registerTranscriptions(draft, unchanged);
-      draft.transcriptions.transcriptionIds = withSessionOnlyRows(
-        visible.map((row) => row.id),
-        draft.transcriptionById,
-      );
-    });
+  if (!isCurrent() || isLocalDataClearRequested()) {
     return;
+  }
+  produceAppState((draft) => {
+    // Only mark loading before the first successful hydration. Once the list
+    // has settled (`status === "success"`), even a zero-row History view must
+    // stay settled across background refreshes so `ScrollListPage` does not
+    // flash the initial loading skeleton over the empty state.
+    if (draft.transcriptions.status !== "success") {
+      draft.transcriptions.status = "loading";
+    }
+  });
+  try {
+    while (isCurrent() && !isLocalDataClearRequested()) {
+      const revision = getTranscriptionDeletionRevision();
+      const before = getAppState().transcriptionById;
+      const rows = await getTranscriptionRepo().listTranscriptions();
+      if (
+        !isCurrent() ||
+        isLocalDataClearRequested() ||
+        getLocalDataClearGeneration() !== generation
+      )
+        return;
+      if (revision !== getTranscriptionDeletionRevision()) continue;
+      const visible = rows.filter(
+        (row) => !isTranscriptionPendingDelete(row.id),
+      );
+      // A retry or edit can finish while the list request is in flight. Do not
+      // replace its newer row with the list request’s earlier snapshot.
+      const current = getAppState().transcriptionById;
+      const unchanged = visible.filter(
+        (row) => getRec(before, row.id) === getRec(current, row.id),
+      );
+      produceAppState((draft) => {
+        registerTranscriptions(draft, unchanged);
+        draft.transcriptions.transcriptionIds = withSessionOnlyRows(
+          visible.map((row) => row.id),
+          draft.transcriptionById,
+          before,
+        );
+        draft.transcriptions.status = "success";
+      });
+      return;
+    }
+  } catch (error) {
+    if (
+      isCurrent() &&
+      !isLocalDataClearRequested() &&
+      getLocalDataClearGeneration() === generation
+    ) {
+      produceAppState((draft) => {
+        if (draft.transcriptions.status !== "success") {
+          draft.transcriptions.status = "error";
+        }
+      });
+    }
+    throw error;
   }
 };

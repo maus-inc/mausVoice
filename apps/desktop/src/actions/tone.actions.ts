@@ -37,14 +37,30 @@ export const loadTones = async (): Promise<void> => {
     return;
   }
 
-  const tones = await getToneRepo().listTones();
-  if (!isClearStillSame()) {
-    return;
+  if (getAppState().tones.status !== "success") {
+    produceAppState((draft) => {
+      draft.tones.status = "loading";
+    });
   }
 
-  produceAppState((draft) => {
-    registerTones(draft, tones);
-  });
+  try {
+    const tones = await getToneRepo().listTones();
+    if (!isClearStillSame()) {
+      return;
+    }
+
+    produceAppState((draft) => {
+      registerTones(draft, tones);
+      draft.tones.status = "success";
+    });
+  } catch (error) {
+    if (isClearStillSame() && getAppState().tones.status !== "success") {
+      produceAppState((draft) => {
+        draft.tones.status = "error";
+      });
+    }
+    throw error;
+  }
 };
 
 export const upsertTone = async (

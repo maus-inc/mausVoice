@@ -2,10 +2,12 @@ import { DeleteForeverOutlined } from "@mui/icons-material";
 import SaveIcon from "@mui/icons-material/Save";
 import { Button, DialogActions } from "@mui/material";
 import { FormattedMessage } from "react-intl";
+import { BusyButtonLabel } from "../common/BusyButtonLabel";
 
 export const ToneEditActions = ({
   isSystem,
   isBusy,
+  isSaving = false,
   canSave,
   onDelete,
   onClose,
@@ -13,6 +15,7 @@ export const ToneEditActions = ({
 }: {
   isSystem: boolean;
   isBusy: boolean;
+  isSaving?: boolean;
   canSave: boolean;
   onDelete: () => void;
   onClose: () => void;
@@ -36,11 +39,18 @@ export const ToneEditActions = ({
     </Button>
     <Button
       variant="contained"
-      startIcon={<SaveIcon />}
+      startIcon={isSaving ? undefined : <SaveIcon />}
       onClick={onSave}
       disabled={isBusy || !canSave}
+      aria-busy={isSaving || undefined}
     >
-      <FormattedMessage defaultMessage="Save changes" />
+      {isSaving ? (
+        <BusyButtonLabel>
+          <FormattedMessage defaultMessage="Save changes" />
+        </BusyButtonLabel>
+      ) : (
+        <FormattedMessage defaultMessage="Save changes" />
+      )}
     </Button>
   </DialogActions>
 );

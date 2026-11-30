@@ -5,6 +5,7 @@ import "./styles/caption.css";
 import { CssBaseline } from "@mui/material";
 import { ThemeProvider } from "@mui/material/styles";
 import { FirebaseOptions, initializeApp } from "firebase/app";
+import { MotionConfig } from "framer-motion";
 import mixpanel from "mixpanel-browser";
 import { connectAuthEmulator } from "firebase/auth";
 import { connectDatabaseEmulator, getDatabase } from "firebase/database";
@@ -148,7 +149,7 @@ const Main = ({ children }: ChildrenProps) => {
       <IntlProvider {...intlConfig}>
         <ThemeProvider theme={theme} {...THEME_PROVIDER_CONFIG}>
           <CssBaseline />
-          {children}
+          <MotionConfig reducedMotion="user">{children}</MotionConfig>
         </ThemeProvider>
       </IntlProvider>
     </React.StrictMode>

@@ -115,6 +115,7 @@ export const ToneSelectPreview = ({
               {!tone.isGlobal && !tone.isSystem ? (
                 <IconButton
                   size="small"
+                  aria-label="Edit style"
                   onClick={(event) => {
                     event.stopPropagation();
                     event.preventDefault();
@@ -249,6 +250,7 @@ export const MicrophoneSelectorPreview = ({
           variant="text"
           size="small"
           disabled={busy}
+          aria-busy={busy}
           onClick={() => {
             setSpinning(true);
             setTimeout(() => setSpinning(false), 1200);
@@ -256,7 +258,7 @@ export const MicrophoneSelectorPreview = ({
         >
           Refresh devices
         </Button>
-        {busy && <CircularProgress size={18} />}
+        {busy && <CircularProgress size={18} aria-hidden="true" />}
       </Stack>
 
       {error && <Alert severity="error">{error}</Alert>}

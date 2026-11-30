@@ -1,11 +1,4 @@
-import { CircleAlert } from "lucide-react";
-import {
-  Autocomplete,
-  Box,
-  CircularProgress,
-  TextField,
-  Typography,
-} from "@mui/material";
+import { Autocomplete, Box, TextField, Typography } from "@mui/material";
 import { useEffect, useMemo, useState } from "react";
 import { FormattedMessage } from "react-intl";
 import { OpenAICompatibleRepo } from "../../repos/ollama.repo";
@@ -14,6 +7,10 @@ import {
   createOpenAICompatibleFetch,
   secureFetch,
 } from "../../utils/secure-fetch.utils";
+import {
+  ModelConnectionChecking,
+  ModelConnectionError,
+} from "./FreeSoloModelAutocomplete";
 
 type OpenAICompatibleModelPickerProps = {
   apiKeyId: string;
@@ -200,32 +197,21 @@ export const OpenAICompatibleModelPicker = ({
 
   if (isLoading && isAvailable === null) {
     return (
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1, py: 1 }}>
-        <CircularProgress size={16} />
-        <Typography
-          variant="body2"
-          sx={{
-            color: "text.secondary",
-          }}
-        >
+      <ModelConnectionChecking
+        label={
           <FormattedMessage defaultMessage="Checking OpenAI-compatible connection..." />
-        </Typography>
-      </Box>
+        }
+      />
     );
   }
 
   if (isAvailable === false && !useManualInput) {
     return (
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1, py: 1 }}>
-        <CircleAlert
-          size={20}
-          strokeWidth={1.9}
-          style={{ flexShrink: 0, color: "var(--app-palette-error-main)" }}
-        />
-        <Typography variant="body2" color="error">
+      <ModelConnectionError
+        message={
           <FormattedMessage defaultMessage="Unable to connect to the OpenAI-compatible server at the specified URL." />
-        </Typography>
-      </Box>
+        }
+      />
     );
   }
 

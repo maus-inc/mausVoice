@@ -1,11 +1,13 @@
-import { CircleAlert } from "lucide-react";
-import { Box, CircularProgress, Typography } from "@mui/material";
 import { useEffect, useState } from "react";
 import { FormattedMessage } from "react-intl";
 import { OllamaRepo } from "../../repos/ollama.repo";
 import { OLLAMA_DEFAULT_URL } from "../../utils/ollama.utils";
 import { withTimeout } from "../../utils/timeout.utils";
-import { FreeSoloModelAutocomplete } from "./FreeSoloModelAutocomplete";
+import {
+  FreeSoloModelAutocomplete,
+  ModelConnectionChecking,
+  ModelConnectionError,
+} from "./FreeSoloModelAutocomplete";
 
 /**
  * A stalled Ollama endpoint must not wedge the probe; see the effect below. `OllamaRepo`
@@ -132,32 +134,21 @@ export const OllamaModelPicker = ({
 
   if (isLoading && isAvailable === null) {
     return (
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1, py: 1 }}>
-        <CircularProgress size={16} />
-        <Typography
-          variant="body2"
-          sx={{
-            color: "text.secondary",
-          }}
-        >
+      <ModelConnectionChecking
+        label={
           <FormattedMessage defaultMessage="Checking Ollama connection..." />
-        </Typography>
-      </Box>
+        }
+      />
     );
   }
 
   if (isAvailable === false) {
     return (
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1, py: 1 }}>
-        <CircleAlert
-          size={20}
-          strokeWidth={1.9}
-          style={{ flexShrink: 0, color: "var(--app-palette-error-main)" }}
-        />
-        <Typography variant="body2" color="error">
+      <ModelConnectionError
+        message={
           <FormattedMessage defaultMessage="Unable to connect to Ollama at the specified URL." />
-        </Typography>
-      </Box>
+        }
+      />
     );
   }
 

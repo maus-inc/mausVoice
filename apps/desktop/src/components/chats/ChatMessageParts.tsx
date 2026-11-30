@@ -11,6 +11,7 @@ import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import type { ChatMessage, ChatPart, ChatToolStatus } from "@maus-inc/types";
 import { retryAssistant } from "../../actions/chat.actions";
 import { showErrorSnackbar } from "../../actions/app.actions";
+import { usePrefersReducedMotion } from "../../hooks/reduced-motion.hooks";
 import type { AgentRunState } from "../../state/agent.state";
 import { useAppStore } from "../../store";
 import {
@@ -173,6 +174,7 @@ export const ReasoningPart = ({
   useEffect(() => {
     setOpen(part.open);
   }, [part.open]);
+  const prefersReducedMotion = usePrefersReducedMotion();
   const panelId = `reasoning-panel-${useId()}`;
   return (
     <Box>
@@ -204,7 +206,11 @@ export const ReasoningPart = ({
           <FormattedMessage defaultMessage="Thought process" />
         )}
       </Button>
-      <Collapse in={open} id={panelId}>
+      <Collapse
+        in={open}
+        id={panelId}
+        timeout={prefersReducedMotion ? 0 : "auto"}
+      >
         <Typography
           variant="caption"
           color="text.secondary"

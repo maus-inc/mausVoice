@@ -5,11 +5,16 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { produceAppState, setAppState } from "../../store";
+import { getSwitchToStyleActionName } from "../../utils/keyboard.utils";
 
 vi.mock("../../repos", () => ({
   getHotkeyRepo: () => ({
     replaceStyleHotkeys: vi.fn().mockResolvedValue([]),
   }),
+}));
+
+vi.mock("../../utils/platform.utils", () => ({
+  getPlatform: () => "macos",
 }));
 
 vi.mock("react-intl", async (importOriginal) => {
@@ -126,5 +131,69 @@ describe("StyleHotkeysDialog post-processing gate", () => {
 
     expect(findEditableHotkey()).toBeDefined();
     expect(findButton("Save")?.disabled).toBe(false);
+  });
+
+  it("renders a skeleton while style hotkeys are loading and an error alert when loading fails", async () => {
+    setPostProcessingEnabled(true);
+    produceAppState((draft) => {
+      draft.toneById = {};
+      draft.tones.status = "loading";
+    });
+    await renderDialog();
+
+    expect(
+      document.body.querySelector(
+        '[data-testid="style-hotkeys-dialog-skeleton"]',
+      ),
+    ).not.toBeNull();
+    expect(findButton("Save")?.disabled).toBe(true);
+
+    act(() => {
+      produceAppState((draft) => {
+        draft.tones.status = "error";
+      });
+    });
+
+    expect(
+      document.body.querySelector('[data-testid="style-hotkeys-dialog-error"]'),
+    ).not.toBeNull();
+    expect(findButton("Save")?.disabled).toBe(true);
+  });
+
+  it("preserves user-edited rows when hotkeysStatus or tones update while the dialog is open", async () => {
+    setPostProcessingEnabled(true);
+    produceAppState((draft) => {
+      draft.settings.hotkeysStatus = "loading";
+      draft.hotkeyById["hk-1"] = {
+        id: "hk-1",
+        actionName: getSwitchToStyleActionName(tone.id),
+        keys: ["Control", "Shift", "1"],
+      };
+    });
+    await renderDialog();
+
+    const clearButton = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Clear style hotkey"]',
+    );
+    expect(clearButton).not.toBeNull();
+
+    act(() => {
+      clearButton?.click();
+    });
+    expect(
+      document.body.querySelector('button[aria-label="Clear style hotkey"]'),
+    ).toBeNull();
+
+    act(() => {
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "success";
+        draft.toneById[tone.id] = { ...tone, name: "Meeting notes updated" };
+      });
+    });
+
+    expect(
+      document.body.querySelector('button[aria-label="Clear style hotkey"]'),
+    ).toBeNull();
+    expect(document.body.textContent).toContain("Meeting notes updated");
   });
 });

@@ -13,6 +13,13 @@ const conversationStorage = new Map<string, Conversation>();
 const messagesByConversation = new Map<string, unknown[]>();
 // Referenced lazily inside the factory (see the repo mock below) so the hoisted
 // module never reads it before initialisation.
+const listConversations = vi.fn(() =>
+  Promise.resolve(
+    [...conversationStorage.values()].sort(
+      (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+    ),
+  ),
+);
 const listChatMessages = vi.fn((conversationId: string) =>
   Promise.resolve([...(messagesByConversation.get(conversationId) ?? [])]),
 );
@@ -26,12 +33,7 @@ const createConversation = vi.fn((conversation: Conversation) => {
 // because the SQL layer guarantees that order.
 vi.mock("../../repos", () => ({
   getConversationRepo: () => ({
-    listConversations: () =>
-      Promise.resolve(
-        [...conversationStorage.values()].sort(
-          (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
-        ),
-      ),
+    listConversations: () => listConversations(),
     createConversation: (conversation: Conversation) =>
       createConversation(conversation),
   }),
@@ -65,7 +67,13 @@ const seed = (id: string, title: string, updatedDaysAgo: number) => {
   });
 };
 
-const mountPage = ({ strict = true }: { strict?: boolean } = {}) => {
+const mountPage = ({
+  strict = true,
+  initialPath = "/dashboard/chats",
+}: {
+  strict?: boolean;
+  initialPath?: string;
+} = {}) => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -76,7 +84,7 @@ const mountPage = ({ strict = true }: { strict?: boolean } = {}) => {
     root.render(
       createElement(
         MemoryRouter,
-        { initialEntries: ["/dashboard/chats"] },
+        { initialEntries: [initialPath] },
         strict ? createElement(StrictMode, null, tree) : tree,
       ),
     );
@@ -464,5 +472,44 @@ describe("ChatsPage New Thread deduplication and reuse", () => {
         2,
     );
     expect(createConversation).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads messages for a deep-linked conversation when initial conversation hydration fails and a retry succeeds", async () => {
+    seedPopulated("deep-1", "Deep linked thread", 0);
+    listConversations.mockRejectedValueOnce(new Error("db locked"));
+
+    const mounted = mountPage({
+      strict: false,
+      initialPath: "/dashboard/chats?id=deep-1",
+    });
+    page = mounted;
+
+    await mounted.waitFor(() =>
+      Boolean(
+        mounted.container.textContent?.includes(
+          "Couldn't load your conversations.",
+        ),
+      ),
+    );
+    expect(
+      getAppState().chat.messageLoadStatusByConversationId["deep-1"],
+    ).toBeUndefined();
+
+    const retryButton = Array.from(
+      mounted.container.querySelectorAll("button"),
+    ).find((btn) => btn.textContent?.trim() === "Try again");
+    if (!retryButton) {
+      throw new Error("Expected retry button");
+    }
+
+    await mounted.click(retryButton);
+    await mounted.waitFor(
+      () =>
+        getAppState().chat.messageLoadStatusByConversationId["deep-1"] ===
+        "success",
+    );
+    expect(getAppState().chatMessageIdsByConversationId["deep-1"]).toEqual([
+      "msg-deep-1",
+    ]);
   });
 });

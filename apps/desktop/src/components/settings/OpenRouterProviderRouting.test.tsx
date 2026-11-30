@@ -13,6 +13,8 @@ vi.mock("react-intl", async (importOriginal) => {
 
 import { IntlProvider } from "react-intl";
 import { ThemeProvider } from "@mui/material";
+import { INITIAL_APP_STATE } from "../../state/app.state";
+import { produceAppState, setAppState } from "../../store";
 import { THEME_PROVIDER_CONFIG, theme } from "../../theme";
 import { OpenRouterProviderRouting } from "./OpenRouterProviderRouting";
 
@@ -40,6 +42,7 @@ describe("routing chevron", () => {
   let root: Root;
 
   beforeEach(() => {
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -48,6 +51,7 @@ describe("routing chevron", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
   });
 
   it("rests muted and lifts to the primary tone on hover", () => {
@@ -113,5 +117,54 @@ describe("routing chevron", () => {
       "var(--app-palette-text-secondary)",
     );
     expect(ruleFor(String(generated)).length).toBeGreaterThan(0);
+  });
+
+  it("exposes a semantic toggle button and renders loading skeleton and error retry for providers", () => {
+    produceAppState((draft) => {
+      draft.settings.openRouterProvidersStatus = "loading";
+    });
+
+    act(() => {
+      root.render(
+        createElement(
+          IntlProvider,
+          { locale: "en", messages: en },
+          createElement(
+            ThemeProvider,
+            { theme, ...THEME_PROVIDER_CONFIG },
+            createElement(OpenRouterProviderRouting, {
+              apiKeyId: "preview-key",
+            }) as never,
+          ),
+        ),
+      );
+    });
+
+    const toggle = container.querySelector<HTMLButtonElement>(
+      "button[aria-expanded]",
+    );
+    expect(toggle).not.toBeNull();
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+
+    act(() => {
+      toggle?.click();
+    });
+
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      container.querySelector('[data-testid="openrouter-providers-skeleton"]'),
+    ).not.toBeNull();
+
+    act(() => {
+      produceAppState((draft) => {
+        draft.settings.openRouterProvidersStatus = "error";
+      });
+    });
+
+    expect(
+      container.querySelector('[data-testid="openrouter-providers-skeleton"]'),
+    ).toBeNull();
+    expect(container.textContent).toContain("Couldn't load providers.");
+    expect(container.textContent).toContain("Try again");
   });
 });

@@ -1,6 +1,6 @@
 import type { Theme } from "@mui/material/styles";
 import type { TypographyProps } from "@mui/material/Typography";
-import { noHoverQuery } from "../../styles/motion";
+import { cssTransition, duration, noHoverQuery } from "../../styles/motion";
 
 const coarseTouchQuery = "(hover: none) and (pointer: coarse)";
 const narrowInlineToggleQuery =
@@ -224,7 +224,12 @@ export const toggleButtonSx =
       textDecoration: "underline",
       textDecorationColor: "transparent",
       textUnderlineOffset: 3,
-      transition: `color 150ms ${theme.transitions.easing.easeOut}, background-color 150ms ${theme.transitions.easing.easeOut}, text-decoration-color 150ms ${theme.transitions.easing.easeOut}, transform 120ms ${theme.transitions.easing.easeOut}`,
+      transition: [
+        cssTransition("color"),
+        cssTransition("background-color"),
+        cssTransition("text-decoration-color"),
+        cssTransition("transform", duration.instant),
+      ].join(", "),
       ...(options.inline
         ? inlineToggleStyles(
             theme,

@@ -16,6 +16,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import { loadHotkeys } from "../../actions/hotkey.actions";
+import { loadTones } from "../../actions/tone.actions";
 import { getHotkeyRepo } from "../../repos";
 import { produceAppState, useAppStore } from "../../store";
 import { applyReplacedStyleHotkeys } from "../../utils/style-hotkey";
@@ -28,6 +29,7 @@ import {
 } from "../../utils/keyboard.utils";
 import { HotKey } from "../common/HotKey";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 
 type StyleHotkeyRow = {
   toneId: string;
@@ -61,6 +63,107 @@ const hasKeyConflict = (rows: StyleHotkeyRow[]): boolean => {
   return false;
 };
 
+const STYLE_HOTKEY_SKELETON_WIDTHS = ["42%", "56%", "36%", "48%"] as const;
+
+const StyleHotkeysDialogSkeleton = () => {
+  const intl = useIntl();
+  const barSx = useSkeletonBarSx();
+  return (
+    <Stack
+      role="status"
+      aria-busy="true"
+      aria-label={intl.formatMessage({
+        defaultMessage: "Loading style hotkeys",
+      })}
+      data-testid="style-hotkeys-dialog-skeleton"
+      spacing={1.25}
+    >
+      {STYLE_HOTKEY_SKELETON_WIDTHS.map((nameWidth) => (
+        <Stack
+          key={nameWidth}
+          direction="row"
+          spacing={1.5}
+          sx={{ alignItems: "center" }}
+        >
+          <Box
+            sx={{
+              ...barSx,
+              width: 200,
+              height: 40,
+              borderRadius: 1,
+              flexShrink: 0,
+            }}
+          />
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Box sx={{ ...barSx, width: nameWidth, height: 14 }} />
+          </Box>
+        </Stack>
+      ))}
+    </Stack>
+  );
+};
+
+const useStyleHotkeysLoadState = (open: boolean, rowCount: number) => {
+  const tonesStatus = useAppStore((state) => state.tones.status);
+  const hotkeysStatus = useAppStore((state) => state.settings.hotkeysStatus);
+  const hotkeysLoaded = hotkeysStatus === "success";
+
+  useEffect(() => {
+    if (open && rowCount === 0 && tonesStatus === "idle") {
+      void loadTones();
+    }
+  }, [open, rowCount, tonesStatus]);
+
+  const hasLoadError =
+    (tonesStatus === "error" && rowCount === 0) || hotkeysStatus === "error";
+  const isInitialLoading =
+    !hasLoadError &&
+    rowCount === 0 &&
+    (tonesStatus === "idle" ||
+      tonesStatus === "loading" ||
+      hotkeysStatus === "loading");
+
+  const retryLoad = () => {
+    if (tonesStatus === "error" || rowCount === 0) {
+      void loadTones();
+    }
+    if (hotkeysStatus === "error") {
+      void loadHotkeys();
+    }
+  };
+
+  return {
+    hasLoadError,
+    isInitialLoading,
+    hotkeysLoaded,
+    retryLoad,
+  };
+};
+
+const buildDraftRows = (
+  tones: Array<{ id: string; name: string }>,
+  currentRows: StyleHotkeyRow[],
+  editedToneIds: ReadonlySet<string>,
+): StyleHotkeyRow[] => {
+  const state = useAppStore.getState();
+  const currentByToneId = new Map(
+    currentRows.map((row) => [row.toneId, row] as const),
+  );
+  return tones.map((tone) => {
+    const existing = currentByToneId.get(tone.id);
+    if (existing && editedToneIds.has(tone.id)) {
+      return { ...existing, toneName: tone.name };
+    }
+    const actionName = getSwitchToStyleActionName(tone.id);
+    return {
+      toneId: tone.id,
+      toneName: tone.name,
+      actionName,
+      keys: getHotkeyCombosForAction(state, actionName)[0] ?? [],
+    };
+  });
+};
+
 const useStyleHotkeyDraft = (open: boolean) => {
   const toneById = useAppStore((state) => state.toneById);
   const tones = useMemo(
@@ -77,40 +180,92 @@ const useStyleHotkeyDraft = (open: boolean) => {
   const [snapshot, setSnapshot] = useState<Hotkey[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const saveInFlight = useRef(false);
+  const editedToneIds = useRef(new Set<string>());
+  const { hasLoadError, isInitialLoading, hotkeysLoaded, retryLoad } =
+    useStyleHotkeysLoadState(open, tones.length);
 
   useEffect(() => {
-    if (!open) return;
-    setSnapshot(snapshotStyleHotkeys());
-    setRows(
-      tones.map((tone) => {
-        const actionName = getSwitchToStyleActionName(tone.id);
-        return {
-          toneId: tone.id,
-          toneName: tone.name,
-          actionName,
-          keys:
-            getHotkeyCombosForAction(useAppStore.getState(), actionName)[0] ??
-            [],
-        };
-      }),
+    if (!open) {
+      editedToneIds.current.clear();
+      return;
+    }
+    if (editedToneIds.current.size === 0) {
+      setSnapshot(snapshotStyleHotkeys());
+    }
+    setRows((current) => buildDraftRows(tones, current, editedToneIds.current));
+    // Snapshot persisted shortcuts when the dialog opens, the tone list
+    // changes, or hotkeys finish loading. `editedToneIds` preserves both
+    // edited rows and the starting snapshot for conflict detection.
+  }, [open, tones, hotkeysLoaded]);
+
+  const updateRow = (toneId: string, keys: string[]) => {
+    editedToneIds.current.add(toneId);
+    setRows((current) =>
+      current.map((candidate) =>
+        candidate.toneId === toneId ? { ...candidate, keys } : candidate,
+      ),
     );
-    // Snapshot persisted shortcuts when the dialog opens or the tone list
-    // changes. Do not depend on `hotkeyById`: unrelated store writes would
-    // wipe in-progress edits.
-  }, [open, tones]);
+  };
 
   const hasConflict = useMemo(() => hasKeyConflict(rows), [rows]);
 
   return {
     rows,
     setRows,
+    updateRow,
+    editedToneIds,
     snapshot,
     setSnapshot,
     isSaving,
     setIsSaving,
     saveInFlight,
     hasConflict,
+    hasLoadError,
+    isInitialLoading,
+    retryLoad,
   };
+};
+
+type StyleHotkeyRowViewProps = {
+  row: StyleHotkeyRow;
+  isSaving: boolean;
+  onUpdateRow: (toneId: string, keys: string[]) => void;
+};
+
+const StyleHotkeyRowView = ({
+  row,
+  isSaving,
+  onUpdateRow,
+}: StyleHotkeyRowViewProps) => {
+  const intl = useIntl();
+  return (
+    <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+      <HotKey
+        ariaLabel={intl.formatMessage(
+          { defaultMessage: "Shortcut for {style}" },
+          { style: row.toneName },
+        )}
+        value={row.keys}
+        disabled={isSaving}
+        onChange={(keys) => onUpdateRow(row.toneId, keys)}
+      />
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography variant="body2">{row.toneName}</Typography>
+      </Box>
+      {row.keys.length > 0 && (
+        <IconButton
+          size="small"
+          disabled={isSaving}
+          aria-label={intl.formatMessage({
+            defaultMessage: "Clear style hotkey",
+          })}
+          onClick={() => onUpdateRow(row.toneId, [])}
+        >
+          <X size={16} strokeWidth={1.9} />
+        </IconButton>
+      )}
+    </Stack>
+  );
 };
 
 export const StyleHotkeysDialog = () => {
@@ -120,12 +275,17 @@ export const StyleHotkeysDialog = () => {
   const {
     rows,
     setRows,
+    updateRow,
+    editedToneIds,
     snapshot,
     setSnapshot,
     isSaving,
     setIsSaving,
     saveInFlight,
     hasConflict,
+    hasLoadError,
+    isInitialLoading,
+    retryLoad,
   } = useStyleHotkeyDraft(open);
   const intl = useIntl();
 
@@ -187,6 +347,7 @@ export const StyleHotkeysDialog = () => {
         // re-snapshot, so the user edits the shortcuts that actually exist
         // instead of silently overwriting them on the next save.
         await loadHotkeys();
+        editedToneIds.current.clear();
         setSnapshot(snapshotStyleHotkeys());
         setRows((current) =>
           current.map((row) => ({
@@ -264,60 +425,36 @@ export const StyleHotkeysDialog = () => {
           >
             <FormattedMessage defaultMessage="Assign a shortcut to select a style directly. Leave a row empty to disable its shortcut." />
           </Typography>
-          {hasConflict && (
+          {hasLoadError && (
+            <Alert
+              severity="error"
+              variant="outlined"
+              data-testid="style-hotkeys-dialog-error"
+              action={
+                <Button color="inherit" size="small" onClick={retryLoad}>
+                  <FormattedMessage defaultMessage="Try again" />
+                </Button>
+              }
+            >
+              <FormattedMessage defaultMessage="Failed to load style hotkeys." />
+            </Alert>
+          )}
+          {isInitialLoading && <StyleHotkeysDialogSkeleton />}
+          {!hasLoadError && !isInitialLoading && hasConflict && (
             <Alert severity="warning" variant="outlined">
               <FormattedMessage defaultMessage="Some style shortcuts overlap and may be difficult to trigger." />
             </Alert>
           )}
-          {rows.map((row) => (
-            <Stack
-              key={row.toneId}
-              direction="row"
-              spacing={1.5}
-              sx={{ alignItems: "center" }}
-            >
-              <HotKey
-                ariaLabel={intl.formatMessage(
-                  { defaultMessage: "Shortcut for {style}" },
-                  { style: row.toneName },
-                )}
-                value={row.keys}
-                disabled={isSaving}
-                onChange={(keys) =>
-                  setRows((current) =>
-                    current.map((candidate) =>
-                      candidate.toneId === row.toneId
-                        ? { ...candidate, keys }
-                        : candidate,
-                    ),
-                  )
-                }
+          {!hasLoadError &&
+            !isInitialLoading &&
+            rows.map((row) => (
+              <StyleHotkeyRowView
+                key={row.toneId}
+                row={row}
+                isSaving={isSaving}
+                onUpdateRow={updateRow}
               />
-              <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Typography variant="body2">{row.toneName}</Typography>
-              </Box>
-              {row.keys.length > 0 && (
-                <IconButton
-                  size="small"
-                  disabled={isSaving}
-                  aria-label={intl.formatMessage({
-                    defaultMessage: "Clear style hotkey",
-                  })}
-                  onClick={() =>
-                    setRows((current) =>
-                      current.map((candidate) =>
-                        candidate.toneId === row.toneId
-                          ? { ...candidate, keys: [] }
-                          : candidate,
-                      ),
-                    )
-                  }
-                >
-                  <X size={16} strokeWidth={1.9} />
-                </IconButton>
-              )}
-            </Stack>
-          ))}
+            ))}
         </Stack>
       </DialogContent>
       <DialogActions>
@@ -327,7 +464,7 @@ export const StyleHotkeysDialog = () => {
         <Button
           variant="contained"
           onClick={() => void save()}
-          disabled={isSaving}
+          disabled={isSaving || isInitialLoading || hasLoadError}
           aria-busy={isSaving || undefined}
         >
           {isSaving ? (
