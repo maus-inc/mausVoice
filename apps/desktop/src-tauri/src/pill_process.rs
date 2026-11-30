@@ -340,7 +340,8 @@ pub fn notify_pill_placement(app: &tauri::AppHandle, placement: &str) {
     }
 }
 
-/// Forwards the user's loading indicator choice (`verbatim` or `circular`) to
+/// Forwards the user's loading indicator choice (`verbatim`, `circular`, or
+/// `circular-only`) to
 /// the native pill. The pill applies it on its next frame, so a change never
 /// needs a restart and does not touch transcription.
 pub fn notify_pill_loading_indicator(app: &tauri::AppHandle, style: &str) {

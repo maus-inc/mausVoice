@@ -184,6 +184,7 @@
   "choose_which_paired_desktop_should_receive_finalized_dictati": "选择在启用发送者模式时，哪个配对的桌面应接收已完成的听写。",
   "choose_your_processor": "选择处理器",
   "circular": "环形",
+  "circular_only": "Circular only",
   "cleanup_and_rewriting_applied_to_dictated_text_before_it_is": "在插入前对听写文本进行清理和改写。",
   "clear_data": "清除数据",
   "clear_local_data": "清除本地数据",

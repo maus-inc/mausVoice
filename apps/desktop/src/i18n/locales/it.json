@@ -184,6 +184,7 @@
   "choose_which_paired_desktop_should_receive_finalized_dictati": "Scegli quale desktop associato dovrebbe ricevere la dettatura finalizzata quando la modalità mittente è abilitata.",
   "choose_your_processor": "Scegli il tuo processore",
   "circular": "Circolare",
+  "circular_only": "Circular only",
   "cleanup_and_rewriting_applied_to_dictated_text_before_it_is": "Pulizia e riscrittura applicate al testo dettato prima dell'inserimento.",
   "clear_data": "Cancella dati",
   "clear_local_data": "Cancella dati locali",

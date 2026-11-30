@@ -1746,7 +1746,8 @@ microphonePrerollSeconds?: number;
 microphoneLingerMs?: number; 
 /**
  * Which loading indicator the native pill draws: `verbatim` (the sweeping
- * bar) or `circular`. A missing or unknown value reads as `verbatim`.
+ * bar), `circular`, or `circular-only`. A missing or unknown value reads
+ * as `verbatim`.
  */
 pillLoadingIndicator?: string }
 export type UserPreferencesCompareSetExpansionFlagsArgs = { expected: string; flags: string }

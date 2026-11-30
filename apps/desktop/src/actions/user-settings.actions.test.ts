@@ -55,6 +55,16 @@ describe("setPillLoadingIndicator", () => {
     expect(pushMock).toHaveBeenCalledWith("circular");
   });
 
+  it("writes and pushes the circular only style", async () => {
+    await setPillLoadingIndicator("circular-only");
+
+    const [updateCallback] = updateUserPreferencesMock.mock.calls[0];
+    const preferences: Partial<UserPreferences> = {};
+    updateCallback(preferences);
+    expect(preferences.pillLoadingIndicator).toBe("circular-only");
+    expect(pushMock).toHaveBeenCalledWith("circular-only");
+  });
+
   it("keeps the saved preference and logs once when the native push fails", async () => {
     pushMock.mockRejectedValueOnce(new Error("native pill unavailable"));
 

@@ -88,3 +88,24 @@ state.
 - Renderer drawing still needs a check on each platform. Linux runs here. macOS and Windows
   code is compiled only through cross targets, so on-device behaviour is unverified until
   the CI jobs and a manual check run.
+
+## Amendment (2026-11-30): a third option, `Circular only`
+
+A reviewer of #412 asked for the arc alone, centred in the pill with no stage text. This
+is added as a third option, `Circular only` (wire value `circular-only`), placed after
+`Circular`. It does not replace `Circular`, so the layout accepted above stays available.
+
+In `Circular only` the arc uses the same geometry, timing, alphas and reduced-motion frame as
+`Circular`. The stage text is not drawn, and the arc is centred by the layout that already
+handles a pill without text. The renderers pick the mode with `LoadingIndicatorStyle::
+is_circular()` and suppress the text with `shows_stage_text()`.
+
+Consequences, which the Appearance control describes to the user:
+
+- While loading in this mode the pill does not show what the app is doing, for example
+  "Finalizing audio". The arc is the only status signal. Users who need the stage text should
+  choose `Circular`.
+- Under reduced motion the frozen arc has no text beside it. It is the state the earlier
+  consequence warned about, now with nothing to disambiguate it. Revisit with user reports.
+- No source read for this decision measured a centred, text-free arc. The amendment makes no
+  claim that it shortens perceived waits or reads as faster than `Circular`.

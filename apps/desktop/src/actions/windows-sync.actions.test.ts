@@ -135,6 +135,13 @@ describe("pushPillLoadingIndicatorToNative", () => {
     });
   });
 
+  it("pushes the circular only style", async () => {
+    await pushPillLoadingIndicatorToNative("circular-only");
+    expect(invokeMock).toHaveBeenCalledWith("set_pill_loading_indicator", {
+      style: "circular-only",
+    });
+  });
+
   it("propagates a native rejection so the caller can log it", async () => {
     invokeMock.mockRejectedValueOnce(new Error("pill not reachable"));
     await expect(pushPillLoadingIndicatorToNative("circular")).rejects.toThrow(

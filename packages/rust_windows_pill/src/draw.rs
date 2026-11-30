@@ -325,7 +325,7 @@ fn draw_loading(
     expand_t: f64,
     state: &PillState,
 ) {
-    if state.loading_style.get() == rust_pill_shared::loading_arc::LoadingIndicatorStyle::Circular {
+    if state.loading_style.get().is_circular() {
         draw_loading_circular(gfx, rx, ry, pill_w, pill_h, expand_t, state);
     } else {
         draw_loading_bar(gfx, rx, ry, pill_w, pill_h, expand_t, state);
@@ -416,7 +416,8 @@ fn draw_loading_bar(
     draw_edge_gradient(gfx, rx, ry, pill_w, pill_h, expand_t, state);
 }
 
-/// Draws the circular loading indicator beside the stage text.
+/// Draws the circular loading indicator beside the stage text, or alone for
+/// `CircularOnly`, where the arc is centred and no text is drawn.
 ///
 /// The arc sits in its own slot at the left end and the text is centred in the
 /// rest, so the text is never drawn behind it. Geometry and painting are shared
@@ -440,7 +441,9 @@ fn draw_loading_circular(
     );
 
     let stage_ref = state.stage_text.borrow();
-    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref());
+    // `CircularOnly` draws the arc alone, so no stage text reaches the layout.
+    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref())
+        .filter(|_| state.loading_style.get().shows_stage_text());
     let layout = rust_pill_shared::loading_arc::circular_loading_layout(
         rx,
         ry,

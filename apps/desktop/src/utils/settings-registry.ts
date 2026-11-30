@@ -274,6 +274,7 @@ export const SETTING_ENTRIES: SettingEntry[] = [
       "loading",
       "spinner",
       "circular",
+      "circular only",
       "verbatim",
       "progress",
       "activity",

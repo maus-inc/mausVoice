@@ -2,10 +2,12 @@
 //!
 //! `Circular` is an alternative to the `Verbatim` sweeping bar. It is a thin
 //! low-opacity track with one brighter arc whose trailing end fades out, and
-//! it sits in its own slot beside the stage text, never behind it. All the
-//! geometry and timing live here so the GTK, macOS and Windows renderers draw
-//! the same shape from one function. Each renderer only supplies a
-//! [`RingPainter`], which keeps the three platforms from drifting apart.
+//! it sits in its own slot beside the stage text, never behind it.
+//! `CircularOnly` draws the same arc centred in the pill with no stage text.
+//! All the geometry and timing live here so the GTK, macOS and Windows
+//! renderers draw the same shape from one function. Each renderer only
+//! supplies a [`RingPainter`], which keeps the three platforms from drifting
+//! apart.
 //!
 //! See `docs/decisions/pill-circular-loading-arc.md` for why the arc, its
 //! speed and its reduced-motion frame were chosen.
@@ -23,6 +25,7 @@ pub enum LoadingIndicatorStyle {
     #[default]
     Verbatim,
     Circular,
+    CircularOnly,
 }
 
 impl LoadingIndicatorStyle {
@@ -30,8 +33,20 @@ impl LoadingIndicatorStyle {
     pub fn from_wire(value: &str) -> Self {
         match value {
             "circular" => Self::Circular,
+            "circular-only" => Self::CircularOnly,
             _ => Self::Verbatim,
         }
+    }
+
+    /// True for both circular presentations, which share the arc and differ
+    /// only in whether the stage text is drawn beside it.
+    pub fn is_circular(self) -> bool {
+        !matches!(self, Self::Verbatim)
+    }
+
+    /// Whether the stage text is drawn. `CircularOnly` shows the arc alone.
+    pub fn shows_stage_text(self) -> bool {
+        !matches!(self, Self::CircularOnly)
     }
 }
 
@@ -283,6 +298,24 @@ mod tests {
         fn shaded_segments<I: Iterator<Item = RingSegment>>(&mut self, segments: I) {
             self.segments.extend(segments);
         }
+    }
+
+    #[test]
+    fn circular_only_is_circular_without_stage_text() {
+        assert_eq!(
+            LoadingIndicatorStyle::from_wire("circular-only"),
+            LoadingIndicatorStyle::CircularOnly
+        );
+        assert!(LoadingIndicatorStyle::CircularOnly.is_circular());
+        assert!(!LoadingIndicatorStyle::CircularOnly.shows_stage_text());
+        assert!(LoadingIndicatorStyle::Circular.is_circular());
+        assert!(LoadingIndicatorStyle::Circular.shows_stage_text());
+        assert!(!LoadingIndicatorStyle::Verbatim.is_circular());
+        assert!(LoadingIndicatorStyle::Verbatim.shows_stage_text());
+        assert_eq!(
+            LoadingIndicatorStyle::from_wire("Circular-Only"),
+            LoadingIndicatorStyle::Verbatim
+        );
     }
 
     #[test]

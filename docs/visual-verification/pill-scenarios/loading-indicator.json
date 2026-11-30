@@ -1,8 +1,15 @@
 {
   "name": "pill-loading-indicator",
-  "description": "Loading pill under both indicator choices for #412: the verbatim sweep, then the circular arc beside short and long stage text, then recording to show the loading state is distinct from it.",
-  "screen": { "width": 640, "height": 400 },
-  "focus": { "width": 320, "height": 200, "scale": 2 },
+  "description": "Loading pill under all three indicator choices for #412: the verbatim sweep, the circular arc beside short and long stage text, the circular arc alone, then recording to show the loading state is distinct from it.",
+  "screen": {
+    "width": 640,
+    "height": 400
+  },
+  "focus": {
+    "width": 320,
+    "height": 200,
+    "scale": 2
+  },
   "fps": 30,
   "tailMs": 700,
   "steps": [
@@ -10,10 +17,22 @@
       "caption": "Loading, verbatim sweep (default)",
       "label": "01-verbatim-short",
       "send": [
-        { "type": "visibility", "visibility": "persistent" },
-        { "type": "loading_indicator", "style": "verbatim" },
-        { "type": "stage_text", "text": "Queued" },
-        { "type": "phase", "phase": "loading" }
+        {
+          "type": "visibility",
+          "visibility": "persistent"
+        },
+        {
+          "type": "loading_indicator",
+          "style": "verbatim"
+        },
+        {
+          "type": "stage_text",
+          "text": "Queued"
+        },
+        {
+          "type": "phase",
+          "phase": "loading"
+        }
       ],
       "holdMs": 2400
     },
@@ -21,8 +40,14 @@
       "caption": "Loading, circular arc beside short stage text",
       "label": "02-circular-short",
       "send": [
-        { "type": "loading_indicator", "style": "circular" },
-        { "type": "stage_text", "text": "Queued" }
+        {
+          "type": "loading_indicator",
+          "style": "circular"
+        },
+        {
+          "type": "stage_text",
+          "text": "Queued"
+        }
       ],
       "holdMs": 2400
     },
@@ -30,24 +55,51 @@
       "caption": "Loading, circular arc with a long stage label",
       "label": "03-circular-long",
       "send": [
-        { "type": "stage_text", "text": "Finalizing audio and preparing your transcript" }
+        {
+          "type": "stage_text",
+          "text": "Finalizing audio and preparing your transcript"
+        }
+      ],
+      "holdMs": 2400
+    },
+    {
+      "caption": "Loading, circular arc alone, centred with no stage text",
+      "label": "04-circular-only",
+      "send": [
+        {
+          "type": "loading_indicator",
+          "style": "circular-only"
+        },
+        {
+          "type": "stage_text",
+          "text": "Finalizing audio and preparing your transcript"
+        }
       ],
       "holdMs": 2400
     },
     {
       "caption": "Recording, distinct from loading",
-      "label": "04-recording",
+      "label": "05-recording",
       "send": [
-        { "type": "stage_text", "text": "" },
-        { "type": "phase", "phase": "recording" }
+        {
+          "type": "stage_text",
+          "text": ""
+        },
+        {
+          "type": "phase",
+          "phase": "recording"
+        }
       ],
       "levelsMs": 2000
     },
     {
       "caption": "Loading finished, idle again",
-      "label": "05-idle",
+      "label": "06-idle",
       "send": [
-        { "type": "phase", "phase": "idle" }
+        {
+          "type": "phase",
+          "phase": "idle"
+        }
       ],
       "holdMs": 1000
     }

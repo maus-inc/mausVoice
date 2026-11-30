@@ -9262,9 +9262,10 @@ mod tests {
     }
 
     #[test]
-    fn pill_loading_indicator_accepts_verbatim_and_circular_only() {
+    fn pill_loading_indicator_accepts_the_three_styles_only() {
         assert!(validate_pill_loading_indicator("verbatim").is_ok());
         assert!(validate_pill_loading_indicator("circular").is_ok());
+        assert!(validate_pill_loading_indicator("circular-only").is_ok());
         assert!(validate_pill_loading_indicator("").is_err());
         assert!(validate_pill_loading_indicator("spinner").is_err());
         assert!(validate_pill_loading_indicator("Circular").is_err());

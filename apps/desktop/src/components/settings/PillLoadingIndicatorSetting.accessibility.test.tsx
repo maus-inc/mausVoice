@@ -66,7 +66,7 @@ it("exposes the loading indicator as a heading with a labelled choice group", ()
   const labels = Array.from(
     tablist?.querySelectorAll('[role="tab"]') ?? [],
   ).map((tab) => tab.textContent);
-  expect(labels).toEqual(["Verbatim", "Circular"]);
+  expect(labels).toEqual(["Verbatim", "Circular", "Circular only"]);
 });
 
 it("selects Verbatim by default when no preference is stored", () => {
@@ -86,4 +86,16 @@ it("saves the Circular choice when the user selects it", () => {
   act(() => circular?.click());
 
   expect(setPillLoadingIndicatorMock).toHaveBeenCalledWith("circular");
+});
+
+it("saves the Circular only choice when the user selects it", () => {
+  renderSetting();
+
+  const circularOnly = Array.from(host.querySelectorAll('[role="tab"]')).find(
+    (tab) => tab.textContent === "Circular only",
+  ) as HTMLElement | undefined;
+  expect(circularOnly).toBeDefined();
+  act(() => circularOnly?.click());
+
+  expect(setPillLoadingIndicatorMock).toHaveBeenCalledWith("circular-only");
 });

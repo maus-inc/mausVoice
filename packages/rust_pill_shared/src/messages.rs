@@ -216,8 +216,9 @@ pub enum InMessage {
         placement: String,
     },
     /// The user's loading indicator choice: `verbatim` (the sweeping bar, the
-    /// default) or `circular`. Every platform accepts it. An unknown value is
-    /// read as `verbatim`, so a bad preference never hides the loading state.
+    /// default), `circular` (the arc beside the stage text), or `circular-only`
+    /// (the arc alone). Every platform accepts it. An unknown value is read as
+    /// `verbatim`, so a bad preference never hides the loading state.
     LoadingIndicator {
         style: String,
     },

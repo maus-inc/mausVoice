@@ -184,6 +184,7 @@
   "choose_which_paired_desktop_should_receive_finalized_dictati": "Choisissez quel ordinateur de bureau appairé doit recevoir la dictée finalisée lorsque le mode d’envoi est activé.",
   "choose_your_processor": "Choisissez votre processeur",
   "circular": "Circulaire",
+  "circular_only": "Circular only",
   "cleanup_and_rewriting_applied_to_dictated_text_before_it_is": "Nettoyage et réécriture appliqués au texte dicté avant son insertion.",
   "clear_data": "Effacer les données",
   "clear_local_data": "Effacer les données locales",

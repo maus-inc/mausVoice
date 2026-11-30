@@ -51,6 +51,10 @@ export const PillLoadingIndicatorSetting = () => {
               value: "circular",
               label: intl.formatMessage({ defaultMessage: "Circular" }),
             },
+            {
+              value: "circular-only",
+              label: intl.formatMessage({ defaultMessage: "Circular only" }),
+            },
           ]}
           ariaLabel={intl.formatMessage({
             defaultMessage: "Loading indicator",
