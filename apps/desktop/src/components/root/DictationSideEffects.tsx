@@ -1289,6 +1289,7 @@ export const DictationSideEffects = () => {
   const dictationActivationRef = useRef<ReturnType<
     typeof bindRecordingActivation
   > | null>(null);
+  const voiceActivationCueRef = useRef<"start" | "stop" | null>(null);
 
   const dictationController = useMemo(() => {
     const activation = bindRecordingActivation(
@@ -1314,8 +1315,12 @@ export const DictationSideEffects = () => {
       cue: string | null;
     }>("voice-activation://event", (event) => {
       if (event.payload.kind === "start") {
+        voiceActivationCueRef.current =
+          event.payload.cue === "start" ? "start" : null;
         void dictationActivationRef.current?.start();
       } else if (event.payload.kind === "stop") {
+        voiceActivationCueRef.current =
+          event.payload.cue === "stop" ? "stop" : null;
         void dictationActivationRef.current?.stop();
       }
     }).then((cleanup) => {
@@ -1635,7 +1640,13 @@ export const DictationSideEffects = () => {
     persistAllowedAtCapture: boolean;
   }> => {
     const persistAllowedAtCapture = isPersistenceAllowed();
-    tryPlayAudioChime("stop_recording_clip");
+    if (
+      voiceActivationCueRef.current !== "stop" ||
+      getMyUserPreferences(getAppState())?.voiceActivationAudibleFeedback
+    ) {
+      tryPlayAudioChime("stop_recording_clip");
+    }
+    voiceActivationCueRef.current = null;
     getLogger().verbose("Invoking stop_recording and fetching a11y info");
     // Focus/app lookups (accessibility tree walk, icon extraction, app
     // target upsert) only feed post-processing and history, so they resolve
@@ -2492,7 +2503,13 @@ export const DictationSideEffects = () => {
         releaseAudioIntake(audioChunkUnlistenRef);
         audioChunkUnlistenRef.current = intake.unlisten;
 
-        tryPlayAudioChime("start_recording_clip");
+        if (
+          voiceActivationCueRef.current !== "start" ||
+          getMyUserPreferences(getAppState())?.voiceActivationAudibleFeedback
+        ) {
+          tryPlayAudioChime("start_recording_clip");
+        }
+        voiceActivationCueRef.current = null;
         if (session.supportsStreaming()) {
           session.setInterimResultCallback(
             createCurrentSegmentGuard(
