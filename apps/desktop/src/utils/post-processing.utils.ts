@@ -21,6 +21,10 @@ export const isPostProcessingEnabled = (state: AppState): boolean =>
 export const isPostProcessingOff = (state: AppState): boolean =>
   getEffectivePostProcessingMode(state) === "none";
 
+/** Whether the user chose the on-device pipeline and no provider may run. */
+export const isLocalOnlyPostProcessing = (state: AppState): boolean =>
+  getEffectivePostProcessingMode(state) === "local";
+
 /**
  * Whether style selection should be shown. Always true: a style is applied by
  * the deterministic local transform when no LLM provider is configured, and by
@@ -38,5 +42,8 @@ export const isStyleSelectionAvailable = (_state: AppState): boolean => true;
  * without a provider.
  */
 export const toneNeedsLlm = (
-  tone: Pick<Tone, "id" | "shouldDisablePostProcessing">,
-): boolean => !tone.shouldDisablePostProcessing && !canApplyFastStyle(tone.id);
+  tone: Pick<Tone, "id" | "shouldDisablePostProcessing" | "isLocalStyle">,
+): boolean =>
+  !tone.shouldDisablePostProcessing &&
+  !tone.isLocalStyle &&
+  !canApplyFastStyle(tone.id);

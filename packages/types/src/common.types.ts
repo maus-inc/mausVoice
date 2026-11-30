@@ -25,7 +25,7 @@ export type JsonResponse = {
 export type TranscriptionMode = "local" | "api";
 
 /** Post-processing configured by the user. Persisted as a preference. */
-export type PostProcessingMode = "none" | "api";
+export type PostProcessingMode = "none" | "api" | "local";
 
 /**
  * Post-processing actually performed on one transcription, which is recorded
@@ -34,7 +34,7 @@ export type PostProcessingMode = "none" | "api";
  */
 export type PostProcessingRunMode = PostProcessingMode | "fast";
 
-export type AgentMode = PostProcessingMode | "openclaw";
+export type AgentMode = "none" | "api" | "openclaw";
 
 export type DictationPillVisibility = "hidden" | "while_active" | "persistent";
 

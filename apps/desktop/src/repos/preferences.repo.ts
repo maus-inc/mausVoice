@@ -169,7 +169,7 @@ const normalizePostProcessingMode = (
   mode: Nullable<string>,
 ): Nullable<PostProcessingMode> => {
   if (!mode) return null;
-  if (mode === "api" || mode === "none") {
+  if (mode === "api" || mode === "none" || mode === "local") {
     return mode;
   }
   return "none";

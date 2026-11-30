@@ -434,7 +434,7 @@ export type NoneGenerativePrefs = BaseGenerativePrefs & {
 export type GenerativePrefs = ApiGenerativePrefs | NoneGenerativePrefs;
 
 type GenerativeConfigInput = {
-  mode: "none" | "api" | null;
+  mode: PostProcessingMode | AgentMode | null;
   selectedApiKeyId: string | null;
 };
 
@@ -447,7 +447,9 @@ const getGenPrefsInternal = ({
   config: GenerativeConfigInput;
   context: GenerativeWarningContext;
 }): GenerativePrefs => {
-  const mode = resolveMode(config.mode, "none");
+  // Local processing is not a provider mode: it runs the on-device pipeline and
+  // no generation repo exists for it.
+  const mode = config.mode === "api" ? "api" : "none";
   const apiKey = getRec(state.apiKeyById, config.selectedApiKeyId)?.keyFull;
   const warnings: string[] = [];
 

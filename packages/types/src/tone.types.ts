@@ -29,6 +29,8 @@ export type DatabaseTone = ToneStructuredFields & {
   shouldDisablePostProcessing?: boolean;
   systemPromptTemplate?: string;
   isTemplateTone?: boolean;
+  /** A built-in style backed by a local profile instead of a prompt. */
+  isLocalStyle?: boolean;
 };
 
 export type Tone = Replace<DatabaseTone, FiremixTimestamp, number>;
@@ -53,6 +55,7 @@ export const ToneZod = z
     shouldDisablePostProcessing: z.boolean().optional(),
     systemPromptTemplate: z.string().optional(),
     isTemplateTone: z.boolean().optional(),
+    isLocalStyle: z.boolean().optional(),
     category: z.string().optional(),
     outputLength: z.string().optional(),
     exampleInputOutput: z.string().optional(),

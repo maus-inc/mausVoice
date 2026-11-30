@@ -61,8 +61,13 @@ const assertWithinChunkSize = (text: string): string => {
  * symbol replacements, self-correction repair and filler removal. The order is
  * the contract, because each step can feed the next.
  */
-const cleanDictation = (raw: string, startsSentence: boolean): string => {
+const cleanDictation = (
+  raw: string,
+  startsSentence: boolean,
+  skipCleanup = false,
+): string => {
   let text = assertWithinChunkSize(raw).trim();
+  if (skipCleanup) return text;
   text = applySymbolReplacements(text);
   text = fixSelfCorrections(text);
   text = removeFillerWords(text, true, startsSentence);
@@ -351,7 +356,7 @@ const REPEATED_WORD_RE = /\b(\w+)\s+\1\b/gi;
 const SELF_CORRECTION_PRECISE_RE =
   /[^.!?]{1,60},\s*(?:actually,|no,|I mean,|or rather,)\s*/gi;
 
-const CONTRACTION_MAP: Record<string, string> = {
+export const CONTRACTION_MAP: Record<string, string> = {
   "don't": "do not",
   "doesn't": "does not",
   "didn't": "did not",
@@ -644,7 +649,7 @@ const removeFillerWords = (
 // so is the corrected value itself: only the single token before the marker is
 // dropped, which is what keeps "send the report by friday no wait thursday" as
 // "send the report by thursday" instead of losing the request with the date.
-const SELF_CORRECTION_MARKER_SOURCE =
+export const SELF_CORRECTION_MARKER_SOURCE =
   "no wait make that|no wait|wait no|make that|or rather|sorry i meant|i meant";
 
 const SELF_CORRECTION_UNPUNCTUATED_RE = new RegExp(
@@ -743,6 +748,15 @@ const isSelfCorrection = (lead: string, after: string): boolean => {
   if (SELF_CORRECTION_MARKER_TAILS.has(cleanedLead)) return false;
   return selfCorrectionWord(after) !== "to";
 };
+
+/**
+ * The same decision for the structured local engine, so the two engines cannot
+ * disagree about which "no wait" is a correction and which is ordinary English.
+ */
+export const isSpokenSelfCorrectionLead = (
+  lead: string,
+  after: string,
+): boolean => isSelfCorrection(lead, after);
 
 const fixSelfCorrections = (text: string): string => {
   if (text.length > SELF_CORRECTION_MAX_CHARS) return text;
@@ -850,8 +864,9 @@ const toPolished = (
   raw: string,
   isFinal = true,
   startsSentence = true,
+  skipCleanup = false,
 ): string => {
-  let text = cleanDictation(raw, startsSentence);
+  let text = cleanDictation(raw, startsSentence, skipCleanup);
   if (!text) return text;
   text = fixCapitalizationAndPunctuation(text, isFinal);
   text = breakIntoParagraphs(text, 3);
@@ -943,17 +958,20 @@ const toEmail = (
     liftClosing,
     isFinal,
     startsSentence,
+    skipCleanup,
   }: {
     liftGreeting: boolean;
     liftClosing: boolean;
     isFinal: boolean;
     startsSentence: boolean;
+    skipCleanup: boolean;
   },
 ): string => {
   const polished = toPolished(
     assertWithinChunkSize(raw),
     isFinal,
     startsSentence,
+    skipCleanup,
   );
   const sentences = splitIntoSentences(polished);
   if (sentences.length === 0) return polished;
@@ -972,8 +990,13 @@ const toEmail = (
 const CHAT_CONNECTIVE_RE =
   /\b(?:furthermore|moreover|additionally|consequently)\b[,\s]+(\S)/gi;
 
-const toChat = (raw: string, isFinal = true, startsSentence = true): string => {
-  let text = cleanDictation(raw, startsSentence);
+const toChat = (
+  raw: string,
+  isFinal = true,
+  startsSentence = true,
+  skipCleanup = false,
+): string => {
+  let text = cleanDictation(raw, startsSentence, skipCleanup);
   const sentences = splitIntoSentences(text);
   const cleaned = sentences
     .map((s) => deleteLeadingPhrase(s, CHAT_CONNECTIVE_RE))
@@ -1003,7 +1026,7 @@ const toChat = (raw: string, isFinal = true, startsSentence = true): string => {
  * comma that moved to the front survives as its own defect, at any sentence start
  * rather than only at index 0.
  */
-const INFORMAL_REWRITES: ReadonlyArray<readonly [RegExp, string]> = [
+export const INFORMAL_REWRITES: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bgonna\b/gi, "going to"],
   [/\bwanna\b/gi, "want to"],
   [/\bgotta\b/gi, "got to"],
@@ -1037,10 +1060,11 @@ const toFormal = (
   raw: string,
   isFinal = true,
   startsSentence = true,
+  skipCleanup = false,
 ): string => {
   const text = rewriteInformalRegister(
     expandContractions(
-      toPolished(assertWithinChunkSize(raw), isFinal, startsSentence),
+      toPolished(assertWithinChunkSize(raw), isFinal, startsSentence, skipCleanup),
     ),
   )
     .replace(/\s{2,}/g, " ")
@@ -1057,8 +1081,9 @@ const toPrompt = (
   raw: string,
   isFinal = true,
   startsSentence = true,
+  skipCleanup = false,
 ): string => {
-  let text = cleanDictation(raw, startsSentence);
+  let text = cleanDictation(raw, startsSentence, skipCleanup);
   // Both are anchored to `^` and both DELETE, and `PROMPT_REQUEST_RE` is the one that
   // takes request words: `Can you send that file over again` at a whitespace seam came
   // back as `Send it again`. Gated for the same reason as `SO_WELL_LEADING_RE` above.
@@ -1100,8 +1125,12 @@ export const stripEdgePunctuation = (text: string): string => {
   return text.slice(start, end);
 };
 
-const toBullets = (raw: string, startsSentence = true): string => {
-  let text = cleanDictation(raw, startsSentence);
+const toBullets = (
+  raw: string,
+  startsSentence = true,
+  skipCleanup = false,
+): string => {
+  let text = cleanDictation(raw, startsSentence, skipCleanup);
 
   const sentences = splitIntoSentences(text);
   if (sentences.length === 0) return text;
@@ -1137,8 +1166,9 @@ const toConcise = (
   raw: string,
   isFinal = true,
   startsSentence = true,
+  skipCleanup = false,
 ): string => {
-  let text = cleanDictation(raw, startsSentence);
+  let text = cleanDictation(raw, startsSentence, skipCleanup);
   text = deleteLeadingPhrase(text, HEDGING_RE);
   for (const [re, repl] of REDUNDANT_PHRASES) {
     text = text.replace(re, repl);
@@ -1161,8 +1191,12 @@ type NoteBuckets = { notes: string[]; actions: string[] };
  * chunk, and the RESULT is accumulated across all of them before anything is written -- see
  * `applyFastStyle`.
  */
-const classifyForNotes = (raw: string, startsSentence = true): NoteBuckets => {
-  let text = cleanDictation(raw, startsSentence);
+const classifyForNotes = (
+  raw: string,
+  startsSentence = true,
+  skipCleanup = false,
+): NoteBuckets => {
+  let text = cleanDictation(raw, startsSentence, skipCleanup);
   const notes: string[] = [];
   const actions: string[] = [];
   for (const sentence of splitIntoSentences(text)) {
@@ -1244,7 +1278,12 @@ const CHUNK_JOIN_BY_TONE: Readonly<Record<string, string | undefined>> = {
 const applyStyleToChunk = (
   chunk: string,
   toneId: string,
-  position: { isFirst: boolean; isLast: boolean; startsSentence: boolean },
+  position: {
+    isFirst: boolean;
+    isLast: boolean;
+    startsSentence: boolean;
+    skipCleanup: boolean;
+  },
 ): string => {
   switch (toneId) {
     // `POLISHED_TONE_ID` IS the string "default" (`tone.utils.ts:8`), so the
@@ -1252,24 +1291,50 @@ const applyStyleToChunk = (
     // same value and could never be reached. Naming the constant only is what keeps
     // the value in one place.
     case POLISHED_TONE_ID:
-      return toPolished(chunk, position.isLast, position.startsSentence);
+      return toPolished(
+        chunk,
+        position.isLast,
+        position.startsSentence,
+        position.skipCleanup,
+      );
     case EMAIL_TONE_ID:
       return toEmail(chunk, {
         liftGreeting: position.isFirst,
         liftClosing: position.isLast,
         isFinal: position.isLast,
         startsSentence: position.startsSentence,
+        skipCleanup: position.skipCleanup,
       });
     case CHAT_TONE_ID:
-      return toChat(chunk, position.isLast, position.startsSentence);
+      return toChat(
+        chunk,
+        position.isLast,
+        position.startsSentence,
+        position.skipCleanup,
+      );
     case FORMAL_TONE_ID:
-      return toFormal(chunk, position.isLast, position.startsSentence);
+      return toFormal(
+        chunk,
+        position.isLast,
+        position.startsSentence,
+        position.skipCleanup,
+      );
     case PROMPT_TONE_ID:
-      return toPrompt(chunk, position.isLast, position.startsSentence);
+      return toPrompt(
+        chunk,
+        position.isLast,
+        position.startsSentence,
+        position.skipCleanup,
+      );
     case BULLETS_TONE_ID:
-      return toBullets(chunk, position.startsSentence);
+      return toBullets(chunk, position.startsSentence, position.skipCleanup);
     case CONCISE_TONE_ID:
-      return toConcise(chunk, position.isLast, position.startsSentence);
+      return toConcise(
+        chunk,
+        position.isLast,
+        position.startsSentence,
+        position.skipCleanup,
+      );
     default:
       // Custom and deprecated tones reach here only when a caller skipped
       // canApplyFastStyle. A free-form prompt cannot be honoured locally, and a
@@ -1365,6 +1430,11 @@ export type FastStyleOptions = {
    * different casing in the output is rewritten to the dictionary's spelling.
    */
   dictionaryTerms?: readonly string[];
+  /**
+   * Skip the legacy cleanup prologue because the caller already ran the
+   * structured editing pipeline. Only the tone's shaping and formatting run.
+   */
+  skipCleanup?: boolean;
 };
 
 const applyDictionaryCasing = (
@@ -1430,6 +1500,7 @@ export const applyFastStyle = (
   }
 
   try {
+    const skipCleanup = options.skipCleanup ?? false;
     const chunks = splitIntoChunks(trimmed);
 
     // The notes tone is the one transform whose OUTPUT is a reordering, so it cannot be
@@ -1454,7 +1525,7 @@ export const applyFastStyle = (
         (into, chunk) =>
           mergeNoteBuckets(
             into,
-            classifyForNotes(chunk.text, chunk.startsSentence),
+            classifyForNotes(chunk.text, chunk.startsSentence, skipCleanup),
           ),
         { notes: [], actions: [] },
       );
@@ -1468,6 +1539,7 @@ export const applyFastStyle = (
           isFirst: index === 0,
           isLast: index === lastIndex,
           startsSentence: chunk.startsSentence,
+          skipCleanup,
         }),
       )
       .join(CHUNK_JOIN_BY_TONE[toneId] ?? " ");

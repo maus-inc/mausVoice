@@ -191,3 +191,13 @@ export const clearAppDataStorage = (): string[] => {
   }
   return failed;
 };
+
+export const getLocalStorageJson = <T>(key: string, fallback: T): T => {
+  const raw = getLocalStorageString(key);
+  if (raw === null) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+};

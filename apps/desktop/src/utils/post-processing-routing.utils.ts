@@ -1,54 +1,45 @@
 /**
- * Decides whether one dictation is styled by the local transforms or sent to
- * the configured provider.
+ * Decides whether one dictation is styled by the local pipeline, sent to the
+ * configured provider, or left alone.
  *
- * The two paths do not produce the same text. The local path is a set of
- * deterministic edits with no model, and the provider path is a model reading
+ * The two styling paths do not produce the same text. The local path is a set
+ * of deterministic edits with no model, and the provider path is a model reading
  * the whole style prompt. For a short dictation the difference is small and the
  * latency difference is not: every provider request carries the full style
  * prompt and a reasoning-token floor, so a three-word dictation pays the same
- * fixed cost as a paragraph. For a long dictation the provider's edits are the
- * ones that make the text read well, so length is the line between the two.
+ * fixed cost as a paragraph.
  *
- * The thresholds are deliberately tight. A dictation that routes locally and
- * should not have loses quality; one that routes to the provider and should not
- * have costs a second. The second error is the cheaper one, so a dictation
- * routes locally only when it is a word, a sentence, or about two sentences:
- * at most two sentences, at most thirty words, and at most two hundred
- * characters, which is also the bound that holds for a run-on dictation that
- * never received a terminator.
+ * Local mode is the user's explicit choice. It always runs the local pipeline
+ * for a supported style and never calls a provider, whatever the dictation
+ * length. When the local pipeline cannot honour the request (a custom prompt
+ * style, or a non-English dictation) the route is `skip`, so the caller returns
+ * the raw transcript instead of silently sending it to a provider.
  */
-import { Nullable } from "@maus-inc/types";
+import { Nullable, PostProcessingMode } from "@maus-inc/types";
 import {
   FAST_STYLE_PROSE_TONE_IDS,
   countFastStyleSentences,
 } from "./fast-style.utils";
+import { canApplyLocalStyle } from "./local-style";
 import { isEnglishSanitizeLanguage } from "./sanitize-language.utils";
 import { countWords } from "./string.utils";
 
-/** At most this many sentences, under the transforms' own sentence definition. */
 const SHORT_DICTATION_MAX_SENTENCES = 2;
-/** At most this many whitespace-separated words. */
 const SHORT_DICTATION_MAX_WORDS = 30;
-/**
- * At most this many characters. This is the bound that holds for scripts
- * without spaces, where the word count is 1 for the whole input, and it also
- * caps a run-on dictation that never received a terminator.
- */
 export const SHORT_DICTATION_MAX_CHARS = 200;
 
-export type PostProcessingRoute = "local" | "api";
+export type PostProcessingRoute = "local" | "api" | "skip";
 
-/**
- * Why the route was chosen. Logged, and asserted from tests, so a report of
- * "my short dictation went to the API" can be answered instead of guessed at.
- */
 export type PostProcessingRouteReason =
+  | "local-mode"
+  | "local-non-english-dictation"
+  | "local-tone-unsupported"
   | "local-short-dictation"
   | "api-routing-disabled"
   | "api-non-english-dictation"
   | "api-tone-has-no-local-prose-transform"
-  | "api-dictation-not-short";
+  | "api-dictation-not-short"
+  | "post-processing-off";
 
 export type PostProcessingRouteDecision = {
   route: PostProcessingRoute;
@@ -57,7 +48,6 @@ export type PostProcessingRouteDecision = {
 
 /**
  * Whether the text is short enough for the deterministic local transforms.
- *
  * An empty text is not short, it is absent: the caller has nothing to style.
  */
 export const isShortDictation = (text: string): boolean => {
@@ -69,30 +59,48 @@ export const isShortDictation = (text: string): boolean => {
 };
 
 /**
- * The route for one dictation, and the reason for it.
+ * Whether the local rules may run for this dictation language.
  *
- * `enabled` is the user preference, and it is read by the caller rather than
- * here so this stays a pure function. A tone without a local prose transform
- * (email, bullets, notes, a custom tone) always takes the provider: those
- * transforms restructure the text, and that is the half an LLM does better.
- *
- * The transforms are English-only, and they delete words: "um" is a filler in
- * English and a preposition in German, so a German dictation styled locally
- * came back as "Wir treffen uns am montag drei uhr". The language is therefore
- * a hard condition, and a dictation the app cannot place as English by its
- * language setting keeps the provider path it had before this feature.
+ * The rules are English-only and some of them delete words: "um" is a filler in
+ * English and a preposition in German, so a German dictation styled locally came
+ * back as "Wir treffen uns am montag drei uhr". Every local path asks this one
+ * question, so the provider-less fallback, the provider-failure fallback, the
+ * short-input route and Local mode cannot disagree.
  */
+export const isLocalStyleLanguage = (language: string): boolean =>
+  isEnglishSanitizeLanguage(language);
+
+const localModeRoute = (
+  toneId: Nullable<string>,
+  language: string,
+): PostProcessingRouteDecision => {
+  if (!isLocalStyleLanguage(language)) {
+    return { route: "skip", reason: "local-non-english-dictation" };
+  }
+  if (!canApplyLocalStyle(toneId)) {
+    return { route: "skip", reason: "local-tone-unsupported" };
+  }
+  return { route: "local", reason: "local-mode" };
+};
+
 export const resolvePostProcessingRoute = (args: {
   transcript: string;
   toneId: Nullable<string>;
   enabled: boolean;
   /** The dictation language as a code or a sentinel, never the transcript. */
   language: string;
+  mode: PostProcessingMode;
 }): PostProcessingRouteDecision => {
+  if (args.mode === "none") {
+    return { route: "skip", reason: "post-processing-off" };
+  }
+  if (args.mode === "local") {
+    return localModeRoute(args.toneId, args.language);
+  }
   if (!args.enabled) {
     return { route: "api", reason: "api-routing-disabled" };
   }
-  if (!isEnglishSanitizeLanguage(args.language)) {
+  if (!isLocalStyleLanguage(args.language)) {
     return { route: "api", reason: "api-non-english-dictation" };
   }
   if (!args.toneId || !FAST_STYLE_PROSE_TONE_IDS.has(args.toneId)) {

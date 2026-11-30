@@ -14,6 +14,11 @@ export const PROMPT_TONE_ID = "prompt";
 export const BULLETS_TONE_ID = "bullets";
 export const CONCISE_TONE_ID = "concise";
 export const NOTES_TONE_ID = "notes";
+export const LOCAL_STANDARD_TONE_ID = "local-standard";
+export const LOCAL_CLEAN_TONE_ID = "local-clean";
+export const LOCAL_CASUAL_TONE_ID = "local-casual";
+export const LOCAL_PROFESSIONAL_TONE_ID = "local-professional";
+export const LOCAL_CUSTOM_TONE_ID = "local-custom";
 
 export const getDefaultSystemTones = (): Tone[] => {
   const intl = getIntl();
@@ -222,6 +227,76 @@ Use short headings or bullets when helpful. Never invent a decision or task that
       isSystem: true,
       createdAt: 0,
       sortOrder: 8,
+    },
+    {
+      id: LOCAL_STANDARD_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local standard" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Clean up the dictation on this device and format it as prose.",
+      }),
+      promptTemplate:
+        "Runs on this device. Cleans up speech, spelling, grammar and punctuation, then formats as prose. No provider request is made.",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 9,
+    },
+    {
+      id: LOCAL_CLEAN_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local cleanup" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Fix speech, spelling and grammar on this device without changing the wording.",
+      }),
+      promptTemplate:
+        "Runs on this device. Fixes speech, spelling and grammar but keeps your wording and does not add style rewrites.",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 10,
+    },
+    {
+      id: LOCAL_CASUAL_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local casual" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Clean up a message on this device and keep it casual and short.",
+      }),
+      promptTemplate:
+        "Runs on this device. Cleans up the dictation and formats it as a casual chat message.",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 11,
+    },
+    {
+      id: LOCAL_PROFESSIONAL_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local professional" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Clean up the dictation on this device in a professional register.",
+      }),
+      promptTemplate:
+        "Runs on this device. Cleans up the dictation, expands contractions and rewrites casual wording in a professional register.",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 12,
+    },
+    {
+      id: LOCAL_CUSTOM_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local custom" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Your own on-device profile. Change its options in AI post processing settings.",
+      }),
+      promptTemplate:
+        "Runs on this device with the cleanup, register and format options you choose in AI post processing settings.",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 13,
     },
     ...getDeprecatedSystemTones(),
   ];
