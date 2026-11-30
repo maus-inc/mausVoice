@@ -48,11 +48,7 @@ export type PillResetMonitorStrategy = "current" | "cursor";
  * beside the stage text, or the circular arc alone.
  */
 export type PillLoadingIndicator =
-  | "verbatim"
-  | "circular"
-  | "circular-only"
-  | "text-only"
-  | "line-only";
+  "verbatim" | "circular" | "circular-only" | "text-only" | "line-only";
 
 export type PillPlacement = "top" | "bottom";
 
