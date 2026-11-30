@@ -157,6 +157,26 @@ pub struct UserPreferences {
     /// How long the device stays open after a dictation stops, in ms.
     #[serde(default)]
     pub microphone_linger_ms: i64,
+    /// Which loading indicator the native pill draws: `verbatim` (the sweeping
+    /// bar) or `circular`. A missing or unknown value reads as `verbatim`.
+    #[serde(default = "default_pill_loading_indicator")]
+    pub pill_loading_indicator: String,
+}
+
+/// The accepted loading indicator values. Anything else is `verbatim`, the
+/// default for every existing user, so a bad value never hides loading.
+pub const PILL_LOADING_INDICATOR_VALUES: &[&str] = &["verbatim", "circular"];
+
+/// Maps a stored or received loading indicator value onto the accept-list.
+pub fn normalize_pill_loading_indicator(value: &str) -> &'static str {
+    match value {
+        "circular" => "circular",
+        _ => "verbatim",
+    }
+}
+
+fn default_pill_loading_indicator() -> String {
+    "verbatim".to_string()
 }
 
 fn default_hallucination_filter_enabled() -> bool {
@@ -246,5 +266,24 @@ mod tests {
         });
         let prefs: UserPreferences = serde_json::from_value(payload).unwrap();
         assert_eq!(prefs.expansion_flags, "{\"meetingNotesEnabled\":true}");
+    }
+}
+
+#[cfg(test)]
+mod pill_loading_indicator_tests {
+    use super::*;
+
+    #[test]
+    fn known_values_pass_through_and_anything_else_is_verbatim() {
+        assert_eq!(normalize_pill_loading_indicator("circular"), "circular");
+        assert_eq!(normalize_pill_loading_indicator("verbatim"), "verbatim");
+        assert_eq!(normalize_pill_loading_indicator(""), "verbatim");
+        assert_eq!(normalize_pill_loading_indicator("Circular"), "verbatim");
+        assert_eq!(normalize_pill_loading_indicator("spinner"), "verbatim");
+    }
+
+    #[test]
+    fn default_value_is_verbatim() {
+        assert_eq!(default_pill_loading_indicator(), "verbatim");
     }
 }

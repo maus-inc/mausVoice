@@ -340,6 +340,18 @@ pub fn notify_pill_placement(app: &tauri::AppHandle, placement: &str) {
     }
 }
 
+/// Forwards the user's loading indicator choice (`verbatim` or `circular`) to
+/// the native pill. The pill applies it on its next frame, so a change never
+/// needs a restart and does not touch transcription.
+pub fn notify_pill_loading_indicator(app: &tauri::AppHandle, style: &str) {
+    if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
+        let msg = serde_json::json!({ "type": "loading_indicator", "style": style }).to_string();
+        if let Err(err) = pill.send(&msg) {
+            log::error!("Failed to notify pill of loading indicator: {err}");
+        }
+    }
+}
+
 /// Forwards the active writing-style name and total count to the native
 /// pill so it can render its style indicator.
 pub fn notify_style_info(app: &tauri::AppHandle, count: u32, name: &str) {
