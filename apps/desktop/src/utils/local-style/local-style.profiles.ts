@@ -12,7 +12,7 @@ import type {
   LocalStyleProfile,
 } from "./local-style.types";
 
-export const DEFAULT_LOCAL_STYLE_PROFILE_ID = "local-standard";
+const DEFAULT_LOCAL_STYLE_PROFILE_ID = "local-standard";
 
 const allCleanup = (): LocalStyleCleanup => ({
   speech: true,
@@ -42,7 +42,7 @@ const baseProfile = (
   ...overrides,
 });
 
-export const LOCAL_STYLE_PROFILES: readonly LocalStyleProfile[] = [
+const LOCAL_STYLE_PROFILES: readonly LocalStyleProfile[] = [
   baseProfile({
     id: DEFAULT_LOCAL_STYLE_PROFILE_ID,
     name: "Local standard",
@@ -132,9 +132,6 @@ export const localStyleProfileForTone = (
   if (toneId === "concise") return { ...profile, concision: "strong" };
   return { ...profile, format };
 };
-
-export const LOCAL_STYLE_PROFILE_IDS: readonly string[] =
-  LOCAL_STYLE_PROFILES.map((profile) => profile.id);
 
 export type LocalStyleMessage = {
   defaultMessage: string;

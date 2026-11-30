@@ -2,7 +2,8 @@ import { Brush, RefreshCw, Zap } from "lucide-react";
 import { ProviderLogo } from "../../common/provider-logos/ProviderLogo";
 import { Alert, Box, Chip, Stack } from "@mui/material";
 import type { ApiKey, StylingMode } from "@maus-inc/types";
-import type { ChangeEvent } from "react";
+import type { ChangeEvent, ReactNode } from "react";
+import type { AppState } from "../../../state/app.state";
 import { useEffect, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { produceAppState, useAppStore } from "../../../store";
@@ -140,6 +141,26 @@ const SelectedKeyAttentionChip = ({
   />
 );
 
+const AttentionChipSlot = ({
+  state,
+  fallback = null,
+}: {
+  state: SelectedKeyAttentionState;
+  fallback?: ReactNode;
+}) => (state ? <SelectedKeyAttentionChip state={state} /> : fallback);
+
+const PostProcessingNoticeRow = ({ off }: { off: boolean }) => (
+  <Box sx={{ display: "flex", gap: 2, px: 2, py: 1.5 }}>
+    {/* The row's leading lane, held open so the notice starts on the same
+        column as the titles it explains. */}
+    <Box
+      aria-hidden
+      sx={{ width: settingsRowLeadingSlotFloor, flexShrink: 0 }}
+    />
+    {off ? <LocalStylingNotice /> : <LocalModeNotice />}
+  </Box>
+);
+
 const renderPersonalKeyChip = (
   apiKey: ApiKey | null,
   apiKeysStatus: ActionStatus,
@@ -177,6 +198,36 @@ const AiModelsAttentionBanner = ({
   );
 };
 
+const selectAiModelsPageState = (state: AppState) =>
+  [
+    state.settings.apiKeysStatus,
+    findPersonalApiKey(state.settings.apiKeys, "deepgram"),
+    findPersonalApiKey(state.settings.apiKeys, "groq"),
+    countApiKeysNeedingAttention(state.settings.apiKeys),
+    getSelectedKeyAttentionState(
+      state.apiKeyById,
+      state.settings.aiTranscription.mode,
+      state.settings.aiTranscription.selectedApiKeyId,
+      state.settings.apiKeysStatus,
+    ),
+    getSelectedKeyAttentionState(
+      state.apiKeyById,
+      state.settings.aiPostProcessing.mode,
+      state.settings.aiPostProcessing.selectedApiKeyId,
+      state.settings.apiKeysStatus,
+    ),
+    getSelectedKeyAttentionState(
+      state.apiKeyById,
+      state.settings.agentMode.mode,
+      state.settings.agentMode.selectedApiKeyId,
+      state.settings.apiKeysStatus,
+    ),
+    state.voquillMigration.report?.removedModesReset.length ?? 0,
+    getEffectiveStylingMode(state),
+    state.local.disableAutoStyleLoading ?? false,
+    getMyUserPreferences(state)?.fastStyleShortDictationsEnabled ?? true,
+  ] as const;
+
 export default function AiModelsSettingsPage() {
   const intl = useIntl();
   const availability = useSettingsAvailability();
@@ -211,37 +262,7 @@ export default function AiModelsSettingsPage() {
     stylingMode,
     disableAutoStyleLoading,
     fastStyleShortDictationsEnabled,
-  ] = useAppStore(
-    (state) =>
-      [
-        state.settings.apiKeysStatus,
-        findPersonalApiKey(state.settings.apiKeys, "deepgram"),
-        findPersonalApiKey(state.settings.apiKeys, "groq"),
-        countApiKeysNeedingAttention(state.settings.apiKeys),
-        getSelectedKeyAttentionState(
-          state.apiKeyById,
-          state.settings.aiTranscription.mode,
-          state.settings.aiTranscription.selectedApiKeyId,
-          state.settings.apiKeysStatus,
-        ),
-        getSelectedKeyAttentionState(
-          state.apiKeyById,
-          state.settings.aiPostProcessing.mode,
-          state.settings.aiPostProcessing.selectedApiKeyId,
-          state.settings.apiKeysStatus,
-        ),
-        getSelectedKeyAttentionState(
-          state.apiKeyById,
-          state.settings.agentMode.mode,
-          state.settings.agentMode.selectedApiKeyId,
-          state.settings.apiKeysStatus,
-        ),
-        state.voquillMigration.report?.removedModesReset.length ?? 0,
-        getEffectiveStylingMode(state),
-        state.local.disableAutoStyleLoading ?? false,
-        getMyUserPreferences(state)?.fastStyleShortDictationsEnabled ?? true,
-      ] as const,
-  );
+  ] = useAppStore(selectAiModelsPageState);
 
   // Sourced from the engine's own predicate rather than from the switch's
   // stored preference: the notice describes what will run, and the preference
@@ -296,11 +317,7 @@ export default function AiModelsSettingsPage() {
             <FormattedMessage defaultMessage="Where speech becomes text: on this computer, or through a provider." />
           }
           icon={<TranscriptionJobGlyph {...settingGlyphProps} />}
-          control={
-            transcriptionAttentionState ? (
-              <SelectedKeyAttentionChip state={transcriptionAttentionState} />
-            ) : undefined
-          }
+          control={<AttentionChipSlot state={transcriptionAttentionState} />}
           onClick={() => openDialog("aiTranscriptionDialogOpen")}
         />
       </SettingGroup>
@@ -325,11 +342,7 @@ export default function AiModelsSettingsPage() {
             <FormattedMessage defaultMessage="Cleanup and rewriting applied to dictated text before it is inserted." />
           }
           icon={<PostProcessingJobGlyph {...settingGlyphProps} />}
-          control={
-            postProcessingAttentionState ? (
-              <SelectedKeyAttentionChip state={postProcessingAttentionState} />
-            ) : undefined
-          }
+          control={<AttentionChipSlot state={postProcessingAttentionState} />}
           onClick={() => openDialog("aiPostProcessingDialogOpen")}
         />
         {availability.fast_styling_for_short_dictations && (
@@ -347,15 +360,7 @@ export default function AiModelsSettingsPage() {
           />
         )}
         {(postProcessingOff || postProcessingLocal) && (
-          <Box sx={{ display: "flex", gap: 2, px: 2, py: 1.5 }}>
-            {/* The row's leading lane, held open so the notice starts on the
-                same column as the titles it explains. */}
-            <Box
-              aria-hidden
-              sx={{ width: settingsRowLeadingSlotFloor, flexShrink: 0 }}
-            />
-            {postProcessingOff ? <LocalStylingNotice /> : <LocalModeNotice />}
-          </Box>
+          <PostProcessingNoticeRow off={postProcessingOff} />
         )}
       </SettingGroup>
 
@@ -368,15 +373,16 @@ export default function AiModelsSettingsPage() {
           }
           icon={<AssistantJobGlyph {...settingGlyphProps} />}
           control={
-            agentAttentionState ? (
-              <SelectedKeyAttentionChip state={agentAttentionState} />
-            ) : (
-              <Chip
-                size="small"
-                color="primary"
-                label={<FormattedMessage defaultMessage="Beta" />}
-              />
-            )
+            <AttentionChipSlot
+              state={agentAttentionState}
+              fallback={
+                <Chip
+                  size="small"
+                  color="primary"
+                  label={<FormattedMessage defaultMessage="Beta" />}
+                />
+              }
+            />
           }
           // Shared with the toast the voice assistant raises when it is
           // disabled, so the two surfaces cannot disagree about where this

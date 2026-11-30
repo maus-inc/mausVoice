@@ -11,6 +11,7 @@ import type { LocalStyleEdit, LocalStyleRule } from "../local-style.types";
 import {
   capitalizeLike,
   collectMatches,
+  editsFor,
   escapeRegExp,
   fillGroups,
   makeEdit,
@@ -322,72 +323,39 @@ const punctuation: LocalStyleRule = {
   id: "language.punctuation",
   category: "language",
   isEnabled: (profile) => profile.cleanup.punctuation,
-  find: ({ text }) => {
-    const edits: LocalStyleEdit[] = [];
-    for (const match of collectMatches(text, SPACE_BEFORE_PUNCTUATION_RE)) {
-      edits.push(
-        makeEdit({
-          ruleId: "language.punctuation.space-before",
-          category: "language",
-          start: match.start,
-          end: match.end,
-          replacement: match.groups[0] ?? "",
-          confidence: 0.99,
-        }),
-      );
-    }
-    for (const match of collectMatches(text, DOUBLED_COMMA_RE)) {
-      edits.push(
-        makeEdit({
-          ruleId: "language.punctuation.doubled-comma",
-          category: "language",
-          start: match.start,
-          end: match.end,
-          replacement: ", ",
-          confidence: 0.95,
-        }),
-      );
-    }
-    for (const match of collectMatches(text, MISSING_SPACE_AFTER_RE)) {
-      edits.push(
-        makeEdit({
-          ruleId: "language.punctuation.space-after",
-          category: "language",
-          start: match.start,
-          end: match.end,
-          replacement: `${match.groups[0] ?? ","} `,
-          confidence: 0.95,
-        }),
-      );
-    }
-    for (const match of collectMatches(text, SENTENCE_START_RE)) {
-      const prefix = match.groups[0] ?? "";
-      const letter = match.groups[1] ?? "";
-      edits.push(
-        makeEdit({
-          ruleId: "language.punctuation.sentence-start",
-          category: "language",
-          start: match.start,
-          end: match.end,
-          replacement: `${prefix}${letter.toUpperCase()}`,
-          confidence: 0.99,
-        }),
-      );
-    }
-    for (const match of collectMatches(text, STANDALONE_I_RE)) {
-      edits.push(
-        makeEdit({
-          ruleId: "language.punctuation.pronoun",
-          category: "language",
-          start: match.start,
-          end: match.end,
-          replacement: "I",
-          confidence: 0.99,
-        }),
-      );
-    }
-    return edits;
-  },
+  find: ({ text }) => [
+    ...editsFor(text, SPACE_BEFORE_PUNCTUATION_RE, {
+      ruleId: "language.punctuation.space-before",
+      category: "language",
+      confidence: 0.99,
+      replacement: (match) => match.groups[0] ?? "",
+    }),
+    ...editsFor(text, DOUBLED_COMMA_RE, {
+      ruleId: "language.punctuation.doubled-comma",
+      category: "language",
+      confidence: 0.95,
+      replacement: () => ", ",
+    }),
+    ...editsFor(text, MISSING_SPACE_AFTER_RE, {
+      ruleId: "language.punctuation.space-after",
+      category: "language",
+      confidence: 0.95,
+      replacement: (match) => `${match.groups[0] ?? ","} `,
+    }),
+    ...editsFor(text, SENTENCE_START_RE, {
+      ruleId: "language.punctuation.sentence-start",
+      category: "language",
+      confidence: 0.99,
+      replacement: (match) =>
+        `${match.groups[0] ?? ""}${(match.groups[1] ?? "").toUpperCase()}`,
+    }),
+    ...editsFor(text, STANDALONE_I_RE, {
+      ruleId: "language.punctuation.pronoun",
+      category: "language",
+      confidence: 0.99,
+      replacement: () => "I",
+    }),
+  ],
 };
 
 const AMERICAN_TO_BRITISH: ReadonlyArray<readonly [RegExp, string]> = [

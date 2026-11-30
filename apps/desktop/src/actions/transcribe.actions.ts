@@ -933,63 +933,67 @@ const applyPostProcessing = async (
     metadata.postProcessMode = "none";
     return rawTranscript;
   };
+  const NO_LOCAL_OUTPUT =
+    "Local styling produced no output for this dictation, so the transcript was left unchanged.";
+  const tryLocalStyle = (options: {
+    reason: "local-mode" | "no-llm" | "short-input";
+    unsupportedProfile?: string;
+    unsupportedLanguage: string;
+  }): string => {
+    onPolishStart?.();
+    if (options.unsupportedProfile && !profile) {
+      return skipWithWarning(options.unsupportedProfile);
+    }
+    if (!isLocalStyleLanguage(language)) {
+      return skipWithWarning(options.unsupportedLanguage);
+    }
+    const fast = runLocal(options.reason);
+    return fast !== null ? fast.styled : skipWithWarning(NO_LOCAL_OUTPUT);
+  };
 
   // A local style is on-device by definition, whichever mode is selected. It
   // never becomes a provider request, so selecting one cannot leak a
   // transcript the user asked to keep local.
   if (isLocalStyleTone(toneId)) {
-    onPolishStart?.();
-    if (!isLocalStyleLanguage(language)) {
-      return skipWithWarning(
+    return tryLocalStyle({
+      reason: "local-mode",
+      unsupportedLanguage:
         "Local styles support English only, so the transcript was left unchanged.",
-      );
-    }
-    const fast = runLocal("local-mode");
-    if (fast !== null) return fast.styled;
-    return skipWithWarning(
-      "Local styling produced no output for this dictation, so the transcript was left unchanged.",
-    );
+    });
   }
 
   if (mode === "local") {
-    onPolishStart?.();
-    if (!profile) {
-      return skipWithWarning(
+    return tryLocalStyle({
+      reason: "local-mode",
+      unsupportedProfile:
         "This style needs AI post-processing. Local mode cannot run a custom prompt, so the transcript was left unchanged.",
-      );
-    }
-    if (!isLocalStyleLanguage(language)) {
-      return skipWithWarning(
+      unsupportedLanguage:
         "Local mode supports English only, so the transcript was left unchanged.",
-      );
-    }
-    const fast = runLocal("local-mode");
-    if (fast !== null) return fast.styled;
-    return skipWithWarning(
-      "Local styling produced no output for this dictation, so the transcript was left unchanged.",
-    );
+    });
   }
 
-  if (!gen.repo) {
-    if (profile && isLocalStyleLanguage(language)) {
+  const runWithoutProvider = (): string => {
+    if (!profile) {
+      warnings.push(
+        "This style needs AI post-processing, so the transcript was left unchanged.",
+      );
+    } else if (!isLocalStyleLanguage(language)) {
+      warnings.push(
+        "Local styling supports English only, so the transcript was left unchanged.",
+      );
+    } else {
       const fast = runLocal("no-llm");
       if (fast !== null) {
         onPolishStart?.();
         return fast.styled;
       }
-    } else if (profile) {
-      warnings.push(
-        "Local styling supports English only, so the transcript was left unchanged.",
-      );
-    } else {
-      warnings.push(
-        "This style needs AI post-processing, so the transcript was left unchanged.",
-      );
     }
     getLogger().info("No post-processing repo configured, skipping");
     metadata.postProcessMode = "none";
     return rawTranscript;
-  }
+  };
+
+  if (!gen.repo) return runWithoutProvider();
   onPolishStart?.();
   // A short English dictation in a prose style is styled by the local
   // transforms instead of the provider. The request carries the whole style

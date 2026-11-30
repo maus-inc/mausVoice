@@ -14,11 +14,11 @@ export const PROMPT_TONE_ID = "prompt";
 export const BULLETS_TONE_ID = "bullets";
 export const CONCISE_TONE_ID = "concise";
 export const NOTES_TONE_ID = "notes";
-export const LOCAL_STANDARD_TONE_ID = "local-standard";
-export const LOCAL_CLEAN_TONE_ID = "local-clean";
-export const LOCAL_CASUAL_TONE_ID = "local-casual";
-export const LOCAL_PROFESSIONAL_TONE_ID = "local-professional";
-export const LOCAL_CUSTOM_TONE_ID = "local-custom";
+const LOCAL_STANDARD_TONE_ID = "local-standard";
+const LOCAL_CLEAN_TONE_ID = "local-clean";
+const LOCAL_CASUAL_TONE_ID = "local-casual";
+const LOCAL_PROFESSIONAL_TONE_ID = "local-professional";
+const LOCAL_CUSTOM_TONE_ID = "local-custom";
 
 export const getDefaultSystemTones = (): Tone[] => {
   const intl = getIntl();

@@ -11,6 +11,7 @@ import type { LocalStyleEdit, LocalStyleRule } from "../local-style.types";
 import {
   capitalizeLike,
   collectMatches,
+  editsFor,
   escapeRegExp,
   makeEdit,
 } from "./rule.utils";
@@ -140,42 +141,32 @@ const register: LocalStyleRule = {
       profile.contractions === "expand" ||
       wantsFormal ||
       (wantsProfessional && profile.concision === "strong");
+    const rewrite = (
+      pattern: RegExp,
+      replacement: string,
+      ruleId: string,
+    ): void => {
+      edits.push(
+        ...editsFor(text, pattern, {
+          ruleId,
+          category: "style",
+          priority: 40,
+          confidence: 0.95,
+          replacement: (match) =>
+            capitalizeLike(text.slice(match.start, match.end), replacement),
+        }),
+      );
+    };
 
     if (expandsContractions) {
       for (const [pattern, expansion] of CONTRACTION_RES) {
-        for (const match of collectMatches(text, pattern)) {
-          const word = text.slice(match.start, match.end);
-          edits.push(
-            makeEdit({
-              ruleId: "style.register.contraction",
-              category: "style",
-              start: match.start,
-              end: match.end,
-              replacement: capitalizeLike(word, expansion),
-              priority: 40,
-              confidence: 0.95,
-            }),
-          );
-        }
+        rewrite(pattern, expansion, "style.register.contraction");
       }
     }
 
     if (wantsFormal || wantsProfessional) {
       for (const [pattern, replacement] of INFORMAL_REWRITES) {
-        for (const match of collectMatches(text, pattern)) {
-          const word = text.slice(match.start, match.end);
-          edits.push(
-            makeEdit({
-              ruleId: "style.register.informal",
-              category: "style",
-              start: match.start,
-              end: match.end,
-              replacement: capitalizeLike(word, replacement),
-              priority: 40,
-              confidence: 0.95,
-            }),
-          );
-        }
+        rewrite(pattern, replacement, "style.register.informal");
       }
     }
     return edits;

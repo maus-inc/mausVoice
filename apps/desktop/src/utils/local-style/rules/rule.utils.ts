@@ -58,6 +58,31 @@ export const collectMatches = (text: string, pattern: RegExp): MatchSpan[] => {
   return matches;
 };
 
+export type EditTemplate = {
+  ruleId: string;
+  category: LocalStyleRuleCategory;
+  replacement: (match: MatchSpan) => string;
+  priority?: number;
+  confidence?: number;
+};
+
+export const editsFor = (
+  text: string,
+  pattern: RegExp,
+  template: EditTemplate,
+): LocalStyleEdit[] =>
+  collectMatches(text, pattern).map((match) =>
+    makeEdit({
+      ruleId: template.ruleId,
+      category: template.category,
+      start: match.start,
+      end: match.end,
+      replacement: template.replacement(match),
+      priority: template.priority,
+      confidence: template.confidence,
+    }),
+  );
+
 export const capitalizeLike = (source: string, value: string): string => {
   const first = source.charAt(0);
   if (first.length === 0 || first !== first.toUpperCase()) return value;
