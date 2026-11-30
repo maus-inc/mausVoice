@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  pushPillLoadingIndicatorToNative,
   pushPillPlacementToNative,
   restartKeyboardListenerOnResume,
 } from "./windows-sync.actions";
@@ -108,6 +109,35 @@ describe("pushPillPlacementToNative", () => {
   it("propagates a native rejection so the caller can log it", async () => {
     invokeMock.mockRejectedValueOnce(new Error("pill not reachable"));
     await expect(pushPillPlacementToNative("top")).rejects.toThrow(
+      "pill not reachable",
+    );
+  });
+});
+
+describe("pushPillLoadingIndicatorToNative", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockImplementation(() => Promise.resolve());
+  });
+
+  it("pushes the verbatim style, including the default", async () => {
+    await pushPillLoadingIndicatorToNative("verbatim");
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith("set_pill_loading_indicator", {
+      style: "verbatim",
+    });
+  });
+
+  it("pushes the circular style", async () => {
+    await pushPillLoadingIndicatorToNative("circular");
+    expect(invokeMock).toHaveBeenCalledWith("set_pill_loading_indicator", {
+      style: "circular",
+    });
+  });
+
+  it("propagates a native rejection so the caller can log it", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("pill not reachable"));
+    await expect(pushPillLoadingIndicatorToNative("circular")).rejects.toThrow(
       "pill not reachable",
     );
   });
