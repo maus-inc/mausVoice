@@ -1,4 +1,5 @@
 import { keyframes } from "@mui/material/styles";
+import { usePrefersReducedMotion } from "../../hooks/reduced-motion.hooks";
 import {
   cssEase,
   reducedMotionQuery,
@@ -17,12 +18,29 @@ const skeletonBreath = keyframes`
  * `prefers-reduced-motion: reduce` so every skeleton surface shares one pulse
  * cadence and honours reduced motion identically.
  */
-export const skeletonBarSx = {
+const skeletonBarSx = {
   borderRadius: 0.75,
   bgcolor: "action.hover",
+  opacity: skeletonPulse.minOpacity,
   animation: `${skeletonBreath} ${skeletonPulse.duration}s ${cssEase(skeletonPulse.ease)} infinite`,
   [`@media ${reducedMotionQuery}`]: {
     animation: "none",
     opacity: skeletonPulse.minOpacity,
   },
 } as const;
+
+export const getSkeletonBarSx = (prefersReducedMotion: boolean) =>
+  prefersReducedMotion
+    ? ({
+        ...skeletonBarSx,
+        animation: "none",
+        opacity: skeletonPulse.minOpacity,
+      } as const)
+    : skeletonBarSx;
+
+/**
+ * Resolves `skeletonBarSx` against both the OS `prefers-reduced-motion` media
+ * query and the application's `<MotionConfig>` reduced-motion context (#406 §5).
+ */
+export const useSkeletonBarSx = () =>
+  getSkeletonBarSx(usePrefersReducedMotion());

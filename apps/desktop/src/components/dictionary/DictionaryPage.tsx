@@ -15,7 +15,7 @@ import { withLocalDataWrite } from "../../utils/local-data-write-gate";
 import { createDictionaryTerm } from "../../utils/term-mutation-queue";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { ScrollListPage } from "../common/ScrollListPage";
-import { skeletonBarSx } from "../common/skeleton-bar.styles";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { AddTermDialog } from "./AddTermDialog";
 import { DictionaryRow } from "./DictionaryRow";
 
@@ -25,26 +25,29 @@ const DICTIONARY_SKELETON_WIDTHS = [
   ["46%", "30%"],
 ] as const;
 
-const DictionaryListSkeleton = ({ label }: { label: string }) => (
-  <Box
-    role="status"
-    aria-busy="true"
-    aria-label={label}
-    data-testid="dictionary-list-skeleton"
-  >
-    {DICTIONARY_SKELETON_WIDTHS.map(([sourceWidth, destWidth]) => (
-      <Stack
-        key={`${sourceWidth}-${destWidth}`}
-        direction="row"
-        spacing={2}
-        sx={{ alignItems: "center", py: 1.5 }}
-      >
-        <Box sx={{ ...skeletonBarSx, width: sourceWidth, height: 18 }} />
-        <Box sx={{ ...skeletonBarSx, width: destWidth, height: 18 }} />
-      </Stack>
-    ))}
-  </Box>
-);
+const DictionaryListSkeleton = ({ label }: { label: string }) => {
+  const barSx = useSkeletonBarSx();
+  return (
+    <Box
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+      data-testid="dictionary-list-skeleton"
+    >
+      {DICTIONARY_SKELETON_WIDTHS.map(([sourceWidth, destWidth]) => (
+        <Stack
+          key={`${sourceWidth}-${destWidth}`}
+          direction="row"
+          spacing={2}
+          sx={{ alignItems: "center", py: 1.5 }}
+        >
+          <Box sx={{ ...barSx, width: sourceWidth, height: 18 }} />
+          <Box sx={{ ...barSx, width: destWidth, height: 18 }} />
+        </Stack>
+      ))}
+    </Box>
+  );
+};
 
 const isInitialDictionaryLoading = (
   count: number,

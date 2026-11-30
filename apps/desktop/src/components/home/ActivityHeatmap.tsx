@@ -4,7 +4,6 @@ import {
   Tooltip,
   type TooltipProps,
   Typography,
-  useMediaQuery,
   useTheme,
 } from "@mui/material";
 import { keyframes } from "@mui/material/styles";
@@ -35,10 +34,10 @@ import {
   cssTransition,
   duration,
   easeOutQuint,
-  reducedMotionQuery,
   skeletonPulse,
 } from "../../styles/motion";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
+import { usePrefersReducedMotion } from "../../hooks/reduced-motion.hooks";
 
 const MS_PER_SECOND = 1000;
 const HEATMAP_TOOLTIP_ENTER_MS = Math.round(duration.instant * MS_PER_SECOND);
@@ -775,7 +774,7 @@ export const ActivityHeatmap = ({
 }: ActivityHeatmapProps) => {
   const intl = useIntl();
   const isDark = useIsDarkMode();
-  const prefersReducedMotion = useMediaQuery(reducedMotionQuery);
+  const prefersReducedMotion = usePrefersReducedMotion();
   const presentation = useHeatmapPresentation(status, activity.length > 0);
   const isSkeleton = presentation === "skeleton";
   const grid = useMemo(

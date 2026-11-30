@@ -81,15 +81,13 @@ const allSources = (): string[] => [
  * requirement is what keeps framer's unitless `duration: 0.2` out of scope.
  */
 const TRANSITION_LITERAL =
-  /transition:\s*(["'`])((?:(?!\1)[\s\S])*?(?:\b\d+(?:\.\d+)?(?:ms|s)\b|\b(?:ease|ease-in|ease-out|ease-in-out|linear|cubic-bezier)\b)(?:(?!\1)[\s\S])*?)\1/g;
+  /(?:["']?transition["']?):\s*(["'`])((?:(?!\1)[\s\S])*?(?:\b\d+(?:\.\d+)?(?:ms|s)\b|\b(?:ease|ease-in|ease-out|ease-in-out|linear|cubic-bezier)\b)(?:(?!\1)[\s\S])*?)\1/g;
 
 const MUI_TRANSITION_BUILDER = /\btransitions\.create\s*\(/g;
 
 type Violation = { file: string; line: number; text: string };
 
-const findViolations = (path: string): Violation[] => {
-  const rel = relative(fileURLToPath(REPO_ROOT), path).replace(/\\/g, "/");
-  const source = readFileSync(path, "utf8");
+const findViolationsInSource = (rel: string, source: string): Violation[] => {
   const violations: Violation[] = [];
   TRANSITION_LITERAL.lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -111,6 +109,12 @@ const findViolations = (path: string): Violation[] => {
     });
   }
   return violations;
+};
+
+const findViolations = (path: string): Violation[] => {
+  const rel = relative(fileURLToPath(REPO_ROOT), path).replace(/\\/g, "/");
+  const source = readFileSync(path, "utf8");
+  return findViolationsInSource(rel, source);
 };
 
 describe("motion token coverage", () => {
@@ -146,5 +150,33 @@ describe("motion token coverage", () => {
         `Exception ${key} no longer matches a violation`,
       ).toBe(true);
     }
+  });
+
+  it("detects multiline, quoted-key, and MUI transitions.create violations", () => {
+    const sample = [
+      'const a = { transition:\n  "opacity 150ms ease" };',
+      'const b = { "transition": "transform 200ms cubic-bezier(0.2, 0, 0, 1)" };',
+      "const c = { transition: theme.transitions.create('background-color') };",
+      'const ok = { transition: cssTransition("opacity") };',
+    ].join("\n");
+
+    const violations = findViolationsInSource("sample.tsx", sample);
+    expect(violations).toEqual([
+      {
+        file: "sample.tsx",
+        line: 1,
+        text: "opacity 150ms ease",
+      },
+      {
+        file: "sample.tsx",
+        line: 3,
+        text: "transform 200ms cubic-bezier(0.2, 0, 0, 1)",
+      },
+      {
+        file: "sample.tsx",
+        line: 4,
+        text: "theme.transitions.create(...)",
+      },
+    ]);
   });
 });

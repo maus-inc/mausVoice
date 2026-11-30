@@ -10,56 +10,63 @@ import { useAppStore } from "../../store";
 import { isPostProcessingOff } from "../../utils/post-processing.utils";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { ScrollListPage } from "../common/ScrollListPage";
-import { skeletonBarSx } from "../common/skeleton-bar.styles";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { ToneSelect } from "../tones/ToneSelect";
 import { AppStylingRow } from "./AppStylingRow";
 import { LocalStylingNotice } from "./LocalStylingNotice";
 
 const APP_TARGET_SKELETON_WIDTHS = ["28%", "34%", "24%"] as const;
 
-const AppStylingListSkeleton = ({ label }: { label: string }) => (
-  <Box
-    role="status"
-    aria-busy="true"
-    aria-label={label}
-    data-testid="app-styling-list-skeleton"
-  >
-    {APP_TARGET_SKELETON_WIDTHS.map((nameWidth) => (
-      <Stack
-        key={nameWidth}
-        direction="row"
-        spacing={1.5}
-        sx={{ alignItems: "center", justifyContent: "space-between", py: 1.25 }}
-      >
+const AppStylingListSkeleton = ({ label }: { label: string }) => {
+  const barSx = useSkeletonBarSx();
+  return (
+    <Box
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+      data-testid="app-styling-list-skeleton"
+    >
+      {APP_TARGET_SKELETON_WIDTHS.map((nameWidth) => (
         <Stack
+          key={nameWidth}
           direction="row"
           spacing={1.5}
-          sx={{ alignItems: "center", flex: 1 }}
+          sx={{
+            alignItems: "center",
+            justifyContent: "space-between",
+            py: 1.25,
+          }}
         >
+          <Stack
+            direction="row"
+            spacing={1.5}
+            sx={{ alignItems: "center", flex: 1 }}
+          >
+            <Box
+              sx={{
+                ...barSx,
+                width: 32,
+                height: 32,
+                borderRadius: 1.5,
+                flexShrink: 0,
+              }}
+            />
+            <Box sx={{ ...barSx, width: nameWidth, height: 16 }} />
+          </Stack>
           <Box
             sx={{
-              ...skeletonBarSx,
-              width: 32,
+              ...barSx,
+              width: 140,
               height: 32,
               borderRadius: 1.5,
               flexShrink: 0,
             }}
           />
-          <Box sx={{ ...skeletonBarSx, width: nameWidth, height: 16 }} />
         </Stack>
-        <Box
-          sx={{
-            ...skeletonBarSx,
-            width: 140,
-            height: 32,
-            borderRadius: 1.5,
-            flexShrink: 0,
-          }}
-        />
-      </Stack>
-    ))}
-  </Box>
-);
+      ))}
+    </Box>
+  );
+};
 
 const isPendingStatus = (status: TonesLoadStatus): boolean =>
   status === "idle" || status === "loading";

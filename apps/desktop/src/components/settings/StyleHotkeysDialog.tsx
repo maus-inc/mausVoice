@@ -29,7 +29,7 @@ import {
 } from "../../utils/keyboard.utils";
 import { HotKey } from "../common/HotKey";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
-import { skeletonBarSx } from "../common/skeleton-bar.styles";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 
 type StyleHotkeyRow = {
   toneId: string;
@@ -67,6 +67,7 @@ const STYLE_HOTKEY_SKELETON_WIDTHS = ["42%", "56%", "36%", "48%"] as const;
 
 const StyleHotkeysDialogSkeleton = () => {
   const intl = useIntl();
+  const barSx = useSkeletonBarSx();
   return (
     <Stack
       role="status"
@@ -86,7 +87,7 @@ const StyleHotkeysDialogSkeleton = () => {
         >
           <Box
             sx={{
-              ...skeletonBarSx,
+              ...barSx,
               width: 200,
               height: 40,
               borderRadius: 1,
@@ -94,7 +95,7 @@ const StyleHotkeysDialogSkeleton = () => {
             }}
           />
           <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Box sx={{ ...skeletonBarSx, width: nameWidth, height: 14 }} />
+            <Box sx={{ ...barSx, width: nameWidth, height: 14 }} />
           </Box>
         </Stack>
       ))}
@@ -105,6 +106,7 @@ const StyleHotkeysDialogSkeleton = () => {
 const useStyleHotkeysLoadState = (open: boolean, rowCount: number) => {
   const tonesStatus = useAppStore((state) => state.tones.status);
   const hotkeysStatus = useAppStore((state) => state.settings.hotkeysStatus);
+  const hotkeysLoaded = hotkeysStatus === "success";
 
   useEffect(() => {
     if (open && rowCount === 0 && tonesStatus === "idle") {
@@ -133,6 +135,7 @@ const useStyleHotkeysLoadState = (open: boolean, rowCount: number) => {
   return {
     hasLoadError,
     isInitialLoading,
+    hotkeysLoaded,
     retryLoad,
   };
 };
@@ -178,7 +181,7 @@ const useStyleHotkeyDraft = (open: boolean) => {
   const [isSaving, setIsSaving] = useState(false);
   const saveInFlight = useRef(false);
   const editedToneIds = useRef(new Set<string>());
-  const { hasLoadError, isInitialLoading, retryLoad } =
+  const { hasLoadError, isInitialLoading, hotkeysLoaded, retryLoad } =
     useStyleHotkeysLoadState(open, tones.length);
 
   useEffect(() => {
@@ -188,10 +191,10 @@ const useStyleHotkeyDraft = (open: boolean) => {
     }
     setSnapshot(snapshotStyleHotkeys());
     setRows((current) => buildDraftRows(tones, current, editedToneIds.current));
-    // Snapshot persisted shortcuts when the dialog opens or the tone list
-    // changes. Do not depend on `hotkeyById`: unrelated store writes would
-    // wipe in-progress edits.
-  }, [open, tones]);
+    // Snapshot persisted shortcuts when the dialog opens, the tone list
+    // changes, or hotkeys finish loading. `editedToneIds` preserves any rows
+    // the user modified while loading was in flight.
+  }, [open, tones, hotkeysLoaded]);
 
   const updateRow = (toneId: string, keys: string[]) => {
     editedToneIds.current.add(toneId);

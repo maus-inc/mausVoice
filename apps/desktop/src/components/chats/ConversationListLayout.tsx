@@ -20,7 +20,7 @@ import {
 } from "../../utils/date.utils";
 import { FadingScrollArea } from "../common/FadingScrollArea";
 import { MetalChrome } from "../common/MetalChrome";
-import { skeletonBarSx } from "../common/skeleton-bar.styles";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { ConversationListItem } from "./ConversationListItem";
 
 type ConversationListLayoutProps = {
@@ -50,27 +50,30 @@ const EmptyListMessage = ({ message }: { message: ReactNode }) => (
   </Box>
 );
 
-const ConversationListSkeleton = ({ label }: { label: string }) => (
-  <Stack
-    role="status"
-    aria-busy="true"
-    aria-label={label}
-    data-testid="conversation-list-skeleton"
-    spacing={0.5}
-    sx={{ px: 0.5, py: 0.5 }}
-  >
-    {SKELETON_TITLE_WIDTHS.map((titleWidth) => (
-      <Stack
-        key={titleWidth}
-        spacing={0.75}
-        sx={{ px: 1.25, py: 1, borderRadius: 1.5 }}
-      >
-        <Box sx={{ ...skeletonBarSx, width: titleWidth, height: 13 }} />
-        <Box sx={{ ...skeletonBarSx, width: 52, height: 10 }} />
-      </Stack>
-    ))}
-  </Stack>
-);
+const ConversationListSkeleton = ({ label }: { label: string }) => {
+  const barSx = useSkeletonBarSx();
+  return (
+    <Stack
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+      data-testid="conversation-list-skeleton"
+      spacing={0.5}
+      sx={{ px: 0.5, py: 0.5 }}
+    >
+      {SKELETON_TITLE_WIDTHS.map((titleWidth) => (
+        <Stack
+          key={titleWidth}
+          spacing={0.75}
+          sx={{ px: 1.25, py: 1, borderRadius: 1.5 }}
+        >
+          <Box sx={{ ...barSx, width: titleWidth, height: 13 }} />
+          <Box sx={{ ...barSx, width: 52, height: 10 }} />
+        </Stack>
+      ))}
+    </Stack>
+  );
+};
 
 const renderEmptyConversationList = (
   status: ChatState["status"],

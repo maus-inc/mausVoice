@@ -175,9 +175,9 @@ const isInitialHistoryLoading = (
   status: TranscriptionsState["status"],
 ): boolean => count === 0 && (status === "idle" || status === "loading");
 
-const retryHistoryLoad = async () => {
+const retryHistoryLoad = async (isCurrent: () => boolean) => {
   try {
-    await refreshVisibleTranscriptions(() => true);
+    await refreshVisibleTranscriptions(isCurrent);
   } catch (error) {
     showErrorSnackbar(error);
   }
@@ -185,6 +185,13 @@ const retryHistoryLoad = async () => {
 
 export default function TranscriptionsPage() {
   const intl = useIntl();
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const styleLabelId = useId();
   const languageLabelId = useId();
   const transcriptionIds = useAppStore(
@@ -287,7 +294,7 @@ export default function TranscriptionsPage() {
           emptyState={
             <HistoryEmptyState
               status={transcriptionStatus}
-              onRetry={() => void retryHistoryLoad()}
+              onRetry={() => void retryHistoryLoad(() => mountedRef.current)}
             />
           }
           items={transcriptionIds}

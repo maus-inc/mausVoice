@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { getSkeletonBarSx } from "../components/common/skeleton-bar.styles";
 import {
   cssEase,
   cssTransition,
@@ -71,5 +72,13 @@ describe("motion profiles", () => {
     expect(skeletonPulse.minOpacity).toBeGreaterThan(0.3);
     expect(skeletonPulse.maxOpacity).toBeLessThanOrEqual(1);
     expect(skeletonPulse.minOpacity).toBeLessThan(skeletonPulse.maxOpacity);
+  });
+
+  it("freezes skeleton bar animations when reduced motion is active via OS or MotionConfig", () => {
+    const active = getSkeletonBarSx(false);
+    const reduced = getSkeletonBarSx(true);
+    expect(active.animation).toContain(`${skeletonPulse.duration}s`);
+    expect(reduced.animation).toBe("none");
+    expect(reduced.opacity).toBe(skeletonPulse.minOpacity);
   });
 });

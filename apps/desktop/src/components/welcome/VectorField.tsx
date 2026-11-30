@@ -1,18 +1,15 @@
-import { useMediaQuery, useTheme } from "@mui/material";
+import { useTheme } from "@mui/material";
 import chroma from "chroma-js";
-import { useReducedMotion } from "framer-motion";
 import { useEffect, useMemo, useRef } from "react";
 import { useWindowSize } from "../../hooks/helper.hooks";
-import { reducedMotionQuery } from "../../styles/motion";
+import { usePrefersReducedMotion } from "../../hooks/reduced-motion.hooks";
 import { Perlin } from "../../utils/math.utils";
 
 export const VectorField = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { width, height } = useWindowSize();
   const theme = useTheme();
-  const mediaReducedMotion = useMediaQuery(reducedMotionQuery);
-  const appReducedMotion = useReducedMotion();
-  const prefersReducedMotion = mediaReducedMotion || Boolean(appReducedMotion);
+  const prefersReducedMotion = usePrefersReducedMotion();
 
   // Initialize Perlin noise generator
   const perlin = useMemo(() => new Perlin(), []);

@@ -15,7 +15,7 @@ import { getActiveManualToneIds } from "../../utils/tone.utils";
 import { HotkeyBadge } from "../common/HotkeyBadge";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { ScrollListPage } from "../common/ScrollListPage";
-import { skeletonBarSx } from "../common/skeleton-bar.styles";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { LocalStylingNotice } from "./LocalStylingNotice";
 import { ManualAddStyle } from "./ManualAddStyle";
 import { ManualStylingRow } from "./ManualStylingRow";
@@ -26,37 +26,40 @@ const STYLE_SKELETON_ROWS = [
   ["22%", "70%"],
 ] as const;
 
-const ManualStylingListSkeleton = ({ label }: { label: string }) => (
-  <Box
-    role="status"
-    aria-busy="true"
-    aria-label={label}
-    data-testid="manual-styling-list-skeleton"
-  >
-    {STYLE_SKELETON_ROWS.map(([titleWidth, promptWidth]) => (
-      <Stack
-        key={`${titleWidth}-${promptWidth}`}
-        direction="row"
-        spacing={1.5}
-        sx={{ alignItems: "center", py: 1.5 }}
-      >
-        <Box
-          sx={{
-            ...skeletonBarSx,
-            width: 18,
-            height: 18,
-            borderRadius: "50%",
-            flexShrink: 0,
-          }}
-        />
-        <Stack spacing={0.75} sx={{ flex: 1 }}>
-          <Box sx={{ ...skeletonBarSx, width: titleWidth, height: 16 }} />
-          <Box sx={{ ...skeletonBarSx, width: promptWidth, height: 14 }} />
+const ManualStylingListSkeleton = ({ label }: { label: string }) => {
+  const barSx = useSkeletonBarSx();
+  return (
+    <Box
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+      data-testid="manual-styling-list-skeleton"
+    >
+      {STYLE_SKELETON_ROWS.map(([titleWidth, promptWidth]) => (
+        <Stack
+          key={`${titleWidth}-${promptWidth}`}
+          direction="row"
+          spacing={1.5}
+          sx={{ alignItems: "center", py: 1.5 }}
+        >
+          <Box
+            sx={{
+              ...barSx,
+              width: 18,
+              height: 18,
+              borderRadius: "50%",
+              flexShrink: 0,
+            }}
+          />
+          <Stack spacing={0.75} sx={{ flex: 1 }}>
+            <Box sx={{ ...barSx, width: titleWidth, height: 16 }} />
+            <Box sx={{ ...barSx, width: promptWidth, height: 14 }} />
+          </Stack>
         </Stack>
-      </Stack>
-    ))}
-  </Box>
-);
+      ))}
+    </Box>
+  );
+};
 
 const isInitialTonesLoading = (
   count: number,

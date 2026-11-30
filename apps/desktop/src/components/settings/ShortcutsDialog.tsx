@@ -15,7 +15,7 @@ import { produceAppState, useAppStore } from "../../store";
 import { getIsAssistantModeEnabled } from "../../utils/assistant-mode.utils";
 import { getEffectiveStylingMode } from "../../utils/feature.utils";
 import { logOnRejection } from "../../utils/promise.utils";
-import { skeletonBarSx } from "../common/skeleton-bar.styles";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { HotkeySetting } from "./HotkeySetting";
 import {
   DIALOG_SHORTCUTS,
@@ -31,38 +31,41 @@ const SHORTCUT_SKELETON_ROWS = [
   ["32%", "68%"],
 ] as const;
 
-const ShortcutsDialogSkeleton = ({ label }: { label: string }) => (
-  <Stack
-    spacing={3}
-    role="status"
-    aria-busy="true"
-    aria-label={label}
-    data-testid="shortcuts-dialog-skeleton"
-  >
-    {SHORTCUT_SKELETON_ROWS.map(([titleWidth, descriptionWidth]) => (
-      <Stack
-        key={`${titleWidth}-${descriptionWidth}`}
-        direction="row"
-        spacing={2}
-        sx={{ alignItems: "flex-start", justifyContent: "space-between" }}
-      >
-        <Stack spacing={0.75} sx={{ flex: 1 }}>
-          <Box sx={{ ...skeletonBarSx, width: titleWidth, height: 16 }} />
-          <Box sx={{ ...skeletonBarSx, width: descriptionWidth, height: 14 }} />
+const ShortcutsDialogSkeleton = ({ label }: { label: string }) => {
+  const barSx = useSkeletonBarSx();
+  return (
+    <Stack
+      spacing={3}
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+      data-testid="shortcuts-dialog-skeleton"
+    >
+      {SHORTCUT_SKELETON_ROWS.map(([titleWidth, descriptionWidth]) => (
+        <Stack
+          key={`${titleWidth}-${descriptionWidth}`}
+          direction="row"
+          spacing={2}
+          sx={{ alignItems: "flex-start", justifyContent: "space-between" }}
+        >
+          <Stack spacing={0.75} sx={{ flex: 1 }}>
+            <Box sx={{ ...barSx, width: titleWidth, height: 16 }} />
+            <Box sx={{ ...barSx, width: descriptionWidth, height: 14 }} />
+          </Stack>
+          <Box
+            sx={{
+              ...barSx,
+              width: 112,
+              height: 36,
+              borderRadius: 1.5,
+              flexShrink: 0,
+            }}
+          />
         </Stack>
-        <Box
-          sx={{
-            ...skeletonBarSx,
-            width: 112,
-            height: 36,
-            borderRadius: 1.5,
-            flexShrink: 0,
-          }}
-        />
-      </Stack>
-    ))}
-  </Stack>
-);
+      ))}
+    </Stack>
+  );
+};
 
 export const ShortcutsDialog = () => {
   const intl = useIntl();

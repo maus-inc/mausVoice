@@ -1,4 +1,4 @@
-import { useCallback, useMemo, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { Box, Button, Chip, Stack, Typography } from "@mui/material";
 import { FormattedMessage } from "react-intl";
 import { useNavigate } from "react-router-dom";
@@ -9,9 +9,9 @@ import { refreshVisibleTranscriptions } from "../../utils/visible-transcriptions
 import { HistoryListSkeleton } from "../transcriptions/HistoryListSkeleton";
 import { TranscriptionRow } from "../transcriptions/TranscriptRow";
 
-const retryRecentTranscriptions = async () => {
+const retryRecentTranscriptions = async (isCurrent: () => boolean) => {
   try {
-    await refreshVisibleTranscriptions(() => true);
+    await refreshVisibleTranscriptions(isCurrent);
   } catch (error) {
     showErrorSnackbar(error);
   }
@@ -19,6 +19,7 @@ const retryRecentTranscriptions = async () => {
 
 const renderZeroRecentState = (
   status: TranscriptionsState["status"],
+  onRetry: () => void,
 ): ReactNode => {
   if (status === "idle" || status === "loading") {
     return <HistoryListSkeleton rows={2} />;
@@ -32,7 +33,7 @@ const renderZeroRecentState = (
         <Button
           size="small"
           variant="outlined"
-          onClick={() => void retryRecentTranscriptions()}
+          onClick={onRetry}
           sx={{ textTransform: "none", borderRadius: 999 }}
         >
           <FormattedMessage defaultMessage="Try again" />
@@ -49,6 +50,13 @@ const renderZeroRecentState = (
 
 export const HomeRecentTranscriptions = () => {
   const navigate = useNavigate();
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const recentIds = useAppStore(
     (state) => state.transcriptions.transcriptionIds,
   );
@@ -57,6 +65,9 @@ export const HomeRecentTranscriptions = () => {
   const handleViewAll = useCallback(() => {
     navigate("/dashboard/transcriptions");
   }, [navigate]);
+  const handleRetry = useCallback(() => {
+    void retryRecentTranscriptions(() => mountedRef.current);
+  }, []);
 
   return (
     <Box
@@ -86,7 +97,7 @@ export const HomeRecentTranscriptions = () => {
           </Box>
         </>
       ) : (
-        renderZeroRecentState(status)
+        renderZeroRecentState(status, handleRetry)
       )}
     </Box>
   );

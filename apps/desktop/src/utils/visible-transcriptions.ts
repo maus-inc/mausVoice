@@ -37,6 +37,7 @@ const getSessionOnlyInsertIndex = (
 const withSessionOnlyRows = (
   persistedIds: readonly string[],
   byId: Record<string, Transcription>,
+  beforeById: Record<string, Transcription>,
 ): string[] => {
   const merged = [...persistedIds];
   for (const id of getSessionOnlyTranscriptionIds()) {
@@ -51,6 +52,23 @@ const withSessionOnlyRows = (
       continue;
     }
     if (merged.includes(id)) {
+      continue;
+    }
+    merged.splice(
+      getSessionOnlyInsertIndex(merged, record.createdAt, byId),
+      0,
+      id,
+    );
+  }
+  // A new transcription can be inserted into `transcriptionById` while
+  // `listTranscriptions()` is reading an earlier repository snapshot. Keep any
+  // row that arrived after `beforeById` so the older snapshot does not drop it.
+  for (const [id, record] of Object.entries(byId)) {
+    if (
+      getRec(beforeById, id) !== undefined ||
+      isTranscriptionPendingDelete(id) ||
+      merged.includes(id)
+    ) {
       continue;
     }
     merged.splice(
@@ -105,6 +123,7 @@ export const refreshVisibleTranscriptions = async (
         draft.transcriptions.transcriptionIds = withSessionOnlyRows(
           visible.map((row) => row.id),
           draft.transcriptionById,
+          before,
         );
         draft.transcriptions.status = "success";
       });

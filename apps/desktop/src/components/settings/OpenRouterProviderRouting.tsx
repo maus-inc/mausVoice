@@ -15,7 +15,6 @@ import {
   Select,
   Stack,
   Typography,
-  useMediaQuery,
 } from "@mui/material";
 import { OpenRouterProviderRouting as ProviderRoutingType } from "@maus-inc/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -25,16 +24,13 @@ import {
   loadOpenRouterProviders,
   updateOpenRouterProviderRouting,
 } from "../../actions/openrouter.actions";
+import { usePrefersReducedMotion } from "../../hooks/reduced-motion.hooks";
 import { useAppStore } from "../../store";
-import {
-  cssTransition,
-  duration,
-  reducedMotionQuery,
-} from "../../styles/motion";
-import { skeletonBarSx } from "../common/skeleton-bar.styles";
+import { cssTransition, duration } from "../../styles/motion";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 
 const useReducedCollapseTimeout = (): number | "auto" =>
-  useMediaQuery(reducedMotionQuery) ? 0 : "auto";
+  usePrefersReducedMotion() ? 0 : "auto";
 
 type OpenRouterProviderRoutingProps = {
   apiKeyId: string;
@@ -115,6 +111,7 @@ const ProviderAddControl = ({
   onAddProvider: (slug: string) => void;
 }) => {
   const intl = useIntl();
+  const barSx = useSkeletonBarSx();
   if (!hasLoadedProviders && providersStatus === "loading") {
     return (
       <Box
@@ -122,7 +119,7 @@ const ProviderAddControl = ({
         aria-busy="true"
         aria-label={intl.formatMessage({ defaultMessage: "Loading providers" })}
         data-testid="openrouter-providers-skeleton"
-        sx={{ ...skeletonBarSx, width: 200, height: 40, borderRadius: 1.5 }}
+        sx={{ ...barSx, width: 200, height: 40, borderRadius: 1.5 }}
       />
     );
   }

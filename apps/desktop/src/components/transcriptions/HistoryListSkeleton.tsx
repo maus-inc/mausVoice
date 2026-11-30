@@ -1,6 +1,6 @@
 import { Box, Divider, Stack } from "@mui/material";
 import { useIntl } from "react-intl";
-import { skeletonBarSx } from "../common/skeleton-bar.styles";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 
 const ROW_TEXT_WIDTHS = [
   ["88%", "62%"],
@@ -23,6 +23,7 @@ export type HistoryListSkeletonProps = {
  */
 export const HistoryListSkeleton = ({ rows = 3 }: HistoryListSkeletonProps) => {
   const intl = useIntl();
+  const barSx = useSkeletonBarSx();
   const visibleRows = ROW_TEXT_WIDTHS.slice(0, rows);
   return (
     <Box
@@ -36,14 +37,14 @@ export const HistoryListSkeleton = ({ rows = 3 }: HistoryListSkeletonProps) => {
       {visibleRows.map(([firstLine, secondLine]) => (
         <Box key={`${firstLine}-${secondLine}`}>
           <Box sx={{ mt: 1.5, py: 0.5 }}>
-            <Box sx={{ ...skeletonBarSx, width: 96, height: 12 }} />
+            <Box sx={{ ...barSx, width: 96, height: 12 }} />
             <Stack spacing={0.75} sx={{ my: 1.25 }}>
-              <Box sx={{ ...skeletonBarSx, width: firstLine, height: 14 }} />
-              <Box sx={{ ...skeletonBarSx, width: secondLine, height: 14 }} />
+              <Box sx={{ ...barSx, width: firstLine, height: 14 }} />
+              <Box sx={{ ...barSx, width: secondLine, height: 14 }} />
             </Stack>
             <Box
               sx={{
-                ...skeletonBarSx,
+                ...barSx,
                 width: "100%",
                 maxWidth: 350,
                 height: 30,

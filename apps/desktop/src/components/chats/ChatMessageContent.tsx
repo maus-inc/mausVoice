@@ -1,18 +1,11 @@
 import type { ChatMessage, ChatPart, ToolPermission } from "@maus-inc/types";
-import {
-  Box,
-  Button,
-  Stack,
-  TextField,
-  Typography,
-  useMediaQuery,
-} from "@mui/material";
+import { Box, Button, Stack, TextField, Typography } from "@mui/material";
 import { keyframes, useTheme } from "@mui/material/styles";
-import { useReducedMotion } from "framer-motion";
 import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { usePrefersReducedMotion } from "../../hooks/reduced-motion.hooks";
 import { reducedMotionQuery, skeletonPulse } from "../../styles/motion";
 import {
   chatBubbleMaxWidth,
@@ -267,9 +260,7 @@ export const MessageEditForm = ({
 
 const ThinkingMessage = () => {
   const theme = useTheme();
-  const mediaReducedMotion = useMediaQuery(reducedMotionQuery);
-  const appReducedMotion = useReducedMotion();
-  const prefersReducedMotion = mediaReducedMotion || Boolean(appReducedMotion);
+  const prefersReducedMotion = usePrefersReducedMotion();
   return (
     <Typography
       role="status"

@@ -24,7 +24,7 @@ import {
 import { useAppStore } from "../../store";
 import { useNoHoverPointer } from "../../styles/motion";
 import { activeRowSx } from "../../styles/selection";
-import { skeletonBarSx } from "../common/skeleton-bar.styles";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 
 type OpenRouterModelPickerProps = {
   apiKeyId: string;
@@ -57,6 +57,7 @@ const MODEL_SKELETON_ROWS = [
 
 const OpenRouterModelListSkeleton = () => {
   const intl = useIntl();
+  const barSx = useSkeletonBarSx();
   return (
     <Stack
       role="status"
@@ -66,15 +67,15 @@ const OpenRouterModelListSkeleton = () => {
       spacing={0.5}
       sx={{ height: 320, px: 1.5, py: 1.5, overflow: "hidden" }}
     >
-      <Box sx={{ ...skeletonBarSx, width: 88, height: 11, mb: 0.75 }} />
+      <Box sx={{ ...barSx, width: 88, height: 11, mb: 0.75 }} />
       {MODEL_SKELETON_ROWS.map((row) => (
         <Stack
           key={`${row.nameWidth}-${row.idWidth}`}
           spacing={0.5}
           sx={{ py: 1 }}
         >
-          <Box sx={{ ...skeletonBarSx, width: row.nameWidth, height: 13 }} />
-          <Box sx={{ ...skeletonBarSx, width: row.idWidth, height: 11 }} />
+          <Box sx={{ ...barSx, width: row.nameWidth, height: 13 }} />
+          <Box sx={{ ...barSx, width: row.idWidth, height: 11 }} />
         </Stack>
       ))}
     </Stack>

@@ -8,7 +8,7 @@ import { useAppStore } from "../../store";
 import { getLogger } from "../../utils/log.utils";
 import { FadingScrollArea } from "../common/FadingScrollArea";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
-import { skeletonBarSx } from "../common/skeleton-bar.styles";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { AgentLiveAnnouncer } from "./AgentLiveAnnouncer";
 import { ChatMessageBubble } from "./ChatMessageBubble";
 import { ChatPromptBox } from "./ChatPromptBox";
@@ -40,39 +40,40 @@ const MESSAGE_SKELETON_ROWS = [
   },
 ] as const;
 
-const ConversationMessagesSkeleton = ({ label }: { label: string }) => (
-  <Stack
-    role="status"
-    aria-busy="true"
-    aria-label={label}
-    data-testid="conversation-messages-skeleton"
-    spacing={1.5}
-    sx={{ py: 2, minWidth: 0 }}
-  >
-    {MESSAGE_SKELETON_ROWS.map((row) => (
-      <Stack
-        key={row.id}
-        spacing={0.75}
-        sx={{
-          alignSelf: row.align,
-          width: row.width,
-          maxWidth: 420,
-          px: 2,
-          py: 1.25,
-          borderRadius: 2,
-          bgcolor: "action.hover",
-        }}
-      >
-        <Box sx={{ ...skeletonBarSx, width: "100%", height: 12 }} />
-        {row.secondLineWidth ? (
-          <Box
-            sx={{ ...skeletonBarSx, width: row.secondLineWidth, height: 12 }}
-          />
-        ) : null}
-      </Stack>
-    ))}
-  </Stack>
-);
+const ConversationMessagesSkeleton = ({ label }: { label: string }) => {
+  const barSx = useSkeletonBarSx();
+  return (
+    <Stack
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+      data-testid="conversation-messages-skeleton"
+      spacing={1.5}
+      sx={{ py: 2, minWidth: 0 }}
+    >
+      {MESSAGE_SKELETON_ROWS.map((row) => (
+        <Stack
+          key={row.id}
+          spacing={0.75}
+          sx={{
+            alignSelf: row.align,
+            width: row.width,
+            maxWidth: 420,
+            px: 2,
+            py: 1.25,
+            borderRadius: 2,
+            bgcolor: "action.hover",
+          }}
+        >
+          <Box sx={{ ...barSx, width: "100%", height: 12 }} />
+          {row.secondLineWidth ? (
+            <Box sx={{ ...barSx, width: row.secondLineWidth, height: 12 }} />
+          ) : null}
+        </Stack>
+      ))}
+    </Stack>
+  );
+};
 
 const AUTO_SCROLL_THRESHOLD_PX = 32;
 

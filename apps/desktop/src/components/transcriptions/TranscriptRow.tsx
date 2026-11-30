@@ -6,18 +6,13 @@ import {
   Divider,
   IconButton,
   Tooltip,
-  useMediaQuery,
 } from "@mui/material";
 import { getRec } from "@maus-inc/utilities";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useMemo } from "react";
 import { useIntl } from "react-intl";
-import {
-  cssTransition,
-  duration,
-  easeOutQuint,
-  reducedMotionQuery,
-} from "../../styles/motion";
+import { usePrefersReducedMotion } from "../../hooks/reduced-motion.hooks";
+import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
 import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
 import {
   scheduleTranscriptionDelete,
@@ -49,7 +44,7 @@ export const TranscriptionRow = ({
   compactTranscript = false,
 }: TranscriptionRowProps) => {
   const intl = useIntl();
-  const prefersReducedMotion = useMediaQuery(reducedMotionQuery);
+  const prefersReducedMotion = usePrefersReducedMotion();
   const transcription = useAppStore((state) =>
     getRec(state.transcriptionById, id),
   );

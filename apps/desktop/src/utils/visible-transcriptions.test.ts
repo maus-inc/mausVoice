@@ -385,4 +385,30 @@ describe("visible transcription loads", () => {
     expect(mocks.state.transcriptions.status).toBe("success");
     expect(mocks.state.transcriptions.transcriptionIds).toEqual(["recovered"]);
   });
+
+  it("preserves a transcription inserted while an older repository snapshot is in flight", async () => {
+    const { refreshVisibleTranscriptions } =
+      await import("./visible-transcriptions");
+    const pending = deferred<Transcription[]>();
+    const older = row("older");
+    const insertedMidFlight: Transcription = {
+      ...row("inserted-mid-flight"),
+      createdAt: "2026-09-25T15:00:00.000Z",
+    };
+    mocks.list.mockReturnValueOnce(pending.promise);
+
+    const refresh = refreshVisibleTranscriptions(() => true);
+    mocks.state.transcriptionById = {
+      "inserted-mid-flight": insertedMidFlight,
+    };
+    mocks.state.transcriptions.transcriptionIds = ["inserted-mid-flight"];
+
+    pending.resolve([older]);
+    await refresh;
+
+    expect(mocks.state.transcriptions.transcriptionIds).toEqual([
+      "inserted-mid-flight",
+      "older",
+    ]);
+  });
 });

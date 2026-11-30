@@ -19,7 +19,7 @@ import { formatMediumDate } from "../../utils/format.utils";
 import { GITHUB_RELEASES_PAGE_URL } from "@maus-inc/desktop-utils";
 import { useCallback, useEffect, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
-import { skeletonBarSx } from "../common/skeleton-bar.styles";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { ReleaseNotesMarkdown } from "./ReleaseNotesMarkdown";
 import {
   ChangelogEntry,
@@ -125,6 +125,7 @@ const CHANGELOG_SKELETON_RELEASES = [
 
 const ChangelogDialogSkeleton = () => {
   const intl = useIntl();
+  const barSx = useSkeletonBarSx();
   return (
     <Stack
       role="status"
@@ -144,28 +145,26 @@ const ChangelogDialogSkeleton = () => {
             spacing={1}
             sx={{ alignItems: "center", mb: 1 }}
           >
-            <Box
-              sx={{ ...skeletonBarSx, width: release.versionWidth, height: 18 }}
-            />
+            <Box sx={{ ...barSx, width: release.versionWidth, height: 18 }} />
             <Box
               sx={{
-                ...skeletonBarSx,
+                ...barSx,
                 width: 48,
                 height: 22,
                 borderRadius: 999,
               }}
             />
-            <Box sx={{ ...skeletonBarSx, width: 76, height: 12, ml: "auto" }} />
+            <Box sx={{ ...barSx, width: 76, height: 12, ml: "auto" }} />
           </Stack>
           <Stack spacing={0.75}>
             {release.lines.map((lineWidth) => (
               <Box
                 key={lineWidth}
-                sx={{ ...skeletonBarSx, width: lineWidth, height: 13 }}
+                sx={{ ...barSx, width: lineWidth, height: 13 }}
               />
             ))}
           </Stack>
-          <Box sx={{ ...skeletonBarSx, width: 96, height: 14, mt: 1.25 }} />
+          <Box sx={{ ...barSx, width: 96, height: 14, mt: 1.25 }} />
         </Box>
       ))}
     </Stack>
