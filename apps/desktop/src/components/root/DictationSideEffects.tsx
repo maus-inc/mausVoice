@@ -268,25 +268,48 @@ type VoiceTakeRefs = {
   keepFromSample: { current: number | null };
 };
 
+type VoiceActivationPayload = {
+  kind: string;
+  cue?: string | null;
+  phraseEndSample?: number;
+};
+
+const beginVoiceTake = (
+  payload: VoiceActivationPayload,
+  cueRef: { current: ActivationCue | null },
+  controllerRef: { current: VoiceActivationController | null },
+  voiceRefs: VoiceTakeRefs,
+): void => {
+  cueRef.current = payload.cue === "start" ? "start" : null;
+  // Bind the wake boundary to this specific attempt instead of a module
+  // global, so an unrelated manual start cannot inherit it.
+  voiceRefs.keepFromSample.current = payload.phraseEndSample ?? null;
+  // Mark the take as voice-activated so phrase trimming applies only to it.
+  voiceRefs.origin.current = true;
+  // Route through the shared controller so a later pill or hotkey gesture
+  // stops this take instead of starting a second one.
+  if (!controllerRef.current?.isActive) controllerRef.current?.toggle();
+};
+
+const endVoiceTake = (
+  payload: VoiceActivationPayload,
+  cueRef: { current: ActivationCue | null },
+  controllerRef: { current: VoiceActivationController | null },
+): void => {
+  cueRef.current = payload.cue === "stop" ? "stop" : null;
+  if (controllerRef.current?.isActive) controllerRef.current?.toggle();
+};
+
 const handleVoiceActivationEvent = (
-  payload: { kind: string; cue?: string | null; phraseEndSample?: number },
+  payload: VoiceActivationPayload,
   cueRef: { current: ActivationCue | null },
   controllerRef: { current: VoiceActivationController | null },
   voiceRefs: VoiceTakeRefs,
 ): void => {
   if (payload.kind === "start") {
-    cueRef.current = payload.cue === "start" ? "start" : null;
-    // Bind the wake boundary to this specific attempt instead of a module
-    // global, so an unrelated manual start cannot inherit it.
-    voiceRefs.keepFromSample.current = payload.phraseEndSample ?? null;
-    // Mark the take as voice-activated so phrase trimming applies only to it.
-    voiceRefs.origin.current = true;
-    // Route through the shared controller so a later pill or hotkey gesture
-    // stops this take instead of starting a second one.
-    if (!controllerRef.current?.isActive) controllerRef.current?.toggle();
+    beginVoiceTake(payload, cueRef, controllerRef, voiceRefs);
   } else if (payload.kind === "stop") {
-    cueRef.current = payload.cue === "stop" ? "stop" : null;
-    if (controllerRef.current?.isActive) controllerRef.current?.toggle();
+    endVoiceTake(payload, cueRef, controllerRef);
   }
 };
 

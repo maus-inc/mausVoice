@@ -21,6 +21,30 @@ const voiceActivationPreferences = () => getMyUserPreferences(getAppState());
 const isVoiceActivationEnabled = (): boolean =>
   voiceActivationPreferences()?.voiceActivationEnabled === true;
 
+type ActivationConfig = {
+  startPhrase: string;
+  stopPhrase: string;
+  sensitivity: VoiceActivationSensitivity;
+};
+
+/**
+ * The config to arm the worker with, or null when activation is off or the
+ * phrases are invalid. Start and restart share this gate so a bad edit never
+ * stops a working worker.
+ */
+const resolveActivationConfig = (): ActivationConfig | null => {
+  if (!isVoiceActivationEnabled()) return null;
+  const preferences = voiceActivationPreferences();
+  const startPhrase = preferences?.voiceActivationStartPhrase?.trim() ?? "";
+  const stopPhrase = preferences?.voiceActivationStopPhrase?.trim() ?? "";
+  if (validateVoiceActivationPhrases(startPhrase, stopPhrase)) return null;
+  return {
+    startPhrase,
+    stopPhrase,
+    sensitivity: preferences?.voiceActivationSensitivity ?? "balanced",
+  };
+};
+
 /**
  * Restart the worker so it picks up a new phrase or sensitivity. The worker
  * reads these at startup, so persisting alone leaves the running one stale.
@@ -28,11 +52,7 @@ const isVoiceActivationEnabled = (): boolean =>
  * worker.
  */
 const restartVoiceActivationIfEnabled = async (): Promise<void> => {
-  if (!isVoiceActivationEnabled()) return;
-  const preferences = voiceActivationPreferences();
-  const startPhrase = preferences?.voiceActivationStartPhrase?.trim() ?? "";
-  const stopPhrase = preferences?.voiceActivationStopPhrase?.trim() ?? "";
-  if (validateVoiceActivationPhrases(startPhrase, stopPhrase)) return;
+  if (!resolveActivationConfig()) return;
   await stopVoiceActivation();
   await startVoiceActivation();
 };
@@ -94,13 +114,8 @@ export const setVoiceActivationAudibleFeedback = async (
 };
 
 const startVoiceActivation = async (): Promise<void> => {
-  if (!isVoiceActivationEnabled()) return;
-  const preferences = voiceActivationPreferences();
-  const startPhrase = preferences?.voiceActivationStartPhrase?.trim() ?? "";
-  const stopPhrase = preferences?.voiceActivationStopPhrase?.trim() ?? "";
-  if (validateVoiceActivationPhrases(startPhrase, stopPhrase)) {
-    return;
-  }
+  const config = resolveActivationConfig();
+  if (!config) return;
   const sidecar = getLocalTranscriptionSidecarManager();
   const sidecarUrl = await sidecar.getBaseUrl();
   const modelStatus = await sidecar.getModelStatus({
@@ -127,9 +142,9 @@ const startVoiceActivation = async (): Promise<void> => {
     args: {
       sidecarUrl,
       model: DEFAULT_LOCAL_WHISPER_MODEL,
-      startPhrase,
-      stopPhrase,
-      sensitivity: preferences?.voiceActivationSensitivity ?? "balanced",
+      startPhrase: config.startPhrase,
+      stopPhrase: config.stopPhrase,
+      sensitivity: config.sensitivity,
     },
   });
 };
