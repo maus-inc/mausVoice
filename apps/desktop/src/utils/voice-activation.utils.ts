@@ -1,10 +1,5 @@
-import type { VoiceActivationSensitivity } from "@maus-inc/types";
-
-export const MIN_VOICE_ACTIVATION_PHRASE_CHARS = 2;
-export const MAX_VOICE_ACTIVATION_PHRASE_CHARS = 64;
-
-export const DEFAULT_VOICE_ACTIVATION_START_PHRASE = "hey maus";
-export const DEFAULT_VOICE_ACTIVATION_STOP_PHRASE = "stop listening";
+const MIN_VOICE_ACTIVATION_PHRASE_CHARS = 2;
+const MAX_VOICE_ACTIVATION_PHRASE_CHARS = 64;
 
 export type VoiceActivationPhraseError =
   "empty-start" | "empty-stop" | "same" | "too-short" | "too-long";
@@ -47,19 +42,6 @@ export const validateVoiceActivationPhrases = (
   }
   if (normalizedStart === normalizedStop) return "same";
   return null;
-};
-
-export const voiceActivationSensitivityLabel = (
-  sensitivity: VoiceActivationSensitivity,
-): string => {
-  switch (sensitivity) {
-    case "low":
-      return "Low";
-    case "high":
-      return "High";
-    default:
-      return "Balanced";
-  }
 };
 
 export type VoiceActivationSampleKind = "start" | "stop";
