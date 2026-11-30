@@ -88,6 +88,11 @@ class LocalTranscriptionSidecarFacade {
     return devices;
   }
 
+  async getBaseUrl(): Promise<string> {
+    const runtime = await this.cpuSidecar.ensureStarted();
+    return runtime.baseUrl;
+  }
+
   async listModelStatuses({
     preferGpu,
     validate = true,

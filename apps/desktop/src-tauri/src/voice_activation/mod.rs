@@ -16,9 +16,14 @@
 //! into them.
 
 pub mod boundary;
+pub mod client;
 pub mod phrase;
+pub mod resample;
 pub mod ring;
+pub mod service;
 pub mod state;
+pub mod vad;
+pub mod worker;
 
 pub use boundary::{keep_after, keep_before};
 pub use phrase::{normalize_phrase, validate_phrases, PhraseError, Sensitivity};

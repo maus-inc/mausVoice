@@ -651,6 +651,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(crate::state::OverlayState::new());
     app.manage(crate::state::RemoteReceiverState::new());
     app.manage(crate::state::FloatingWindowState::new());
+    app.manage(crate::voice_activation::service::VoiceActivationState::default());
 
     #[cfg(desktop)]
     {
@@ -974,6 +975,9 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
             crate::commands::claim_browser_recording,
             crate::commands::release_browser_recording,
             crate::commands::start_recording,
+            crate::commands::voice_activation_start,
+            crate::commands::voice_activation_stop,
+            crate::commands::voice_activation_status,
             crate::commands::stop_recording,
             crate::commands::acknowledge_recording,
             crate::commands::discard_recording,

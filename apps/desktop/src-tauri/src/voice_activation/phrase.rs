@@ -30,6 +30,12 @@ pub struct SensitivityProfile {
     pub stop_cooldown: Duration,
     /// Silence margin dropped on each side of a detected phrase.
     pub guard: Duration,
+    /// RMS floor for a 20ms frame to count as speech.
+    pub vad_threshold: f32,
+    pub vad_min_speech_frames: u32,
+    pub vad_end_silence_frames: u32,
+    pub vad_max_frames: u32,
+    pub vad_preroll_frames: u32,
 }
 
 impl Sensitivity {
@@ -42,6 +48,11 @@ impl Sensitivity {
                 wake_cooldown: Duration::from_millis(2_500),
                 stop_cooldown: Duration::from_millis(2_000),
                 guard: Duration::from_millis(120),
+                vad_threshold: 0.020,
+                vad_min_speech_frames: 4,
+                vad_end_silence_frames: 20,
+                vad_max_frames: 150,
+                vad_preroll_frames: 10,
             },
             Self::Balanced => SensitivityProfile {
                 boost: 1.5,
@@ -50,6 +61,11 @@ impl Sensitivity {
                 wake_cooldown: Duration::from_millis(1_500),
                 stop_cooldown: Duration::from_millis(1_200),
                 guard: Duration::from_millis(100),
+                vad_threshold: 0.015,
+                vad_min_speech_frames: 3,
+                vad_end_silence_frames: 15,
+                vad_max_frames: 150,
+                vad_preroll_frames: 10,
             },
             Self::High => SensitivityProfile {
                 boost: 2.2,
@@ -58,6 +74,11 @@ impl Sensitivity {
                 wake_cooldown: Duration::from_millis(1_000),
                 stop_cooldown: Duration::from_millis(800),
                 guard: Duration::from_millis(80),
+                vad_threshold: 0.010,
+                vad_min_speech_frames: 2,
+                vad_end_silence_frames: 12,
+                vad_max_frames: 150,
+                vad_preroll_frames: 10,
             },
         }
     }
@@ -70,6 +91,7 @@ pub const MAX_PHRASE_CHARS: usize = 64;
 pub enum PhraseError {
     EmptyStart,
     EmptyStop,
+    NoLetters,
     SamePhrase,
     TooLong,
     TooShort,
@@ -121,6 +143,9 @@ pub fn validate_phrases(start: &str, stop: &str) -> Result<(String, String), Phr
     if start.chars().count() > MAX_PHRASE_CHARS || stop.chars().count() > MAX_PHRASE_CHARS {
         return Err(PhraseError::TooLong);
     }
+    if !start.chars().any(|c| c.is_alphanumeric()) || !stop.chars().any(|c| c.is_alphanumeric()) {
+        return Err(PhraseError::NoLetters);
+    }
     if start == stop {
         return Err(PhraseError::SamePhrase);
     }
@@ -150,6 +175,11 @@ mod tests {
         assert_eq!(validate_phrases("  ", "stop"), Err(PhraseError::EmptyStart));
         assert_eq!(validate_phrases("go", "  "), Err(PhraseError::EmptyStop));
         assert_eq!(validate_phrases("a", "stop"), Err(PhraseError::TooShort));
+        assert_eq!(validate_phrases("---", "stop"), Err(PhraseError::NoLetters));
+        assert_eq!(
+            validate_phrases("hey maus", "---"),
+            Err(PhraseError::NoLetters)
+        );
         assert_eq!(
             validate_phrases("hey maus", "Hey, Maus!"),
             Err(PhraseError::SamePhrase)

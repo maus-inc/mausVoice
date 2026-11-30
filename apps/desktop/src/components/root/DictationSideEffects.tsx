@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { type UnlistenFn } from "@tauri-apps/api/event";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AppTarget } from "@maus-inc/types";
 import { delayed } from "@maus-inc/utilities";
@@ -1286,6 +1286,10 @@ export const DictationSideEffects = () => {
 
   // Each shortcut owns only the operation it actually started. Use the
   // ref at release time, not the (possibly stale) state from a render.
+  const dictationActivationRef = useRef<ReturnType<
+    typeof bindRecordingActivation
+  > | null>(null);
+
   const dictationController = useMemo(() => {
     const activation = bindRecordingActivation(
       async (claim) => {
@@ -1295,8 +1299,37 @@ export const DictationSideEffects = () => {
       () => recordingOperationRef.current,
       () => stopDictationRecording(),
     );
+    dictationActivationRef.current = activation;
     return new ActivationController(activation.start, activation.stop, true);
   }, [revealPillForActivityIfHidden]);
+
+  useEffect(() => {
+    let unlisten: UnlistenFn | undefined;
+    let cancelled = false;
+    void listen<{
+      kind: string;
+      state: string;
+      phraseStartSample: number;
+      phraseEndSample: number;
+      cue: string | null;
+    }>("voice-activation://event", (event) => {
+      if (event.payload.kind === "start") {
+        void dictationActivationRef.current?.start();
+      } else if (event.payload.kind === "stop") {
+        void dictationActivationRef.current?.stop();
+      }
+    }).then((cleanup) => {
+      if (cancelled) {
+        cleanup();
+      } else {
+        unlisten = cleanup;
+      }
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
 
   const agentController = useMemo(() => {
     const activation = bindRecordingActivation(

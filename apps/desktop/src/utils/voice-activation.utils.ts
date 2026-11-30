@@ -2,7 +2,12 @@ const MIN_VOICE_ACTIVATION_PHRASE_CHARS = 2;
 const MAX_VOICE_ACTIVATION_PHRASE_CHARS = 64;
 
 export type VoiceActivationPhraseError =
-  "empty-start" | "empty-stop" | "same" | "too-short" | "too-long";
+  | "empty-start"
+  | "empty-stop"
+  | "no-letters"
+  | "same"
+  | "too-short"
+  | "too-long";
 
 /**
  * Composes to NFC, lowercases, and replaces every punctuation run with one
@@ -43,8 +48,58 @@ export const validateVoiceActivationPhrases = (
   ) {
     return "too-long";
   }
+  if (
+    !/[\p{L}\p{N}]/u.test(normalizedStart) ||
+    !/[\p{L}\p{N}]/u.test(normalizedStop)
+  ) {
+    return "no-letters";
+  }
   if (normalizedStart === normalizedStop) return "same";
   return null;
+};
+
+const escapeRegExp = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const phrasePattern = (phrase: string): string | null => {
+  const normalized = normalizePhrase(phrase);
+  if (!normalized) return null;
+  return normalized.split(" ").map(escapeRegExp).join("\\W+");
+};
+
+export type VoiceActivationTrim = {
+  text: string;
+  stopped: boolean;
+};
+
+/**
+ * Removes a leading start phrase and a trailing stop phrase from a transcript.
+ *
+ * The phrases match on their normalised form but are removed from the original
+ * text, so the remaining words keep their punctuation and casing. `stopped`
+ * reports whether the stop phrase closed the utterance.
+ */
+export const trimVoiceActivationPhrases = (
+  transcript: string,
+  startPhrase: string,
+  stopPhrase: string,
+): VoiceActivationTrim => {
+  let text = transcript.normalize("NFC");
+  let stopped = false;
+  const stopPattern = phrasePattern(stopPhrase);
+  if (stopPattern) {
+    const stopRegex = new RegExp(`\\W*${stopPattern}\\W*$`, "iu");
+    if (stopRegex.test(text)) {
+      text = text.replace(stopRegex, "").trim();
+      stopped = true;
+    }
+  }
+  const startPattern = phrasePattern(startPhrase);
+  if (startPattern) {
+    const startRegex = new RegExp(`^\\W*${startPattern}\\W*`, "iu");
+    text = text.replace(startRegex, "").trim();
+  }
+  return { text, stopped };
 };
 
 export type VoiceActivationSampleKind = "start" | "stop";

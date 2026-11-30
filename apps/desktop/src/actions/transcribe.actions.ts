@@ -28,6 +28,8 @@ import {
   isEphemeralSessionActive,
   isPersistenceAllowed,
 } from "../utils/incognito.utils";
+import { getMyUserPreferences } from "../utils/user.utils";
+import { trimVoiceActivationPhrases } from "../utils/voice-activation.utils";
 import {
   coerceToDictationLanguage,
   mapDictationLanguageToWhisperLanguage,
@@ -334,6 +336,19 @@ export const transcribeAudio = async (
     `Transcription complete in ${Math.round(transcribeDuration)}ms (${rawTranscript.length} raw chars, ${sanitizedTranscript.length} sanitized chars, mode=${transcribeOutput.metadata?.transcriptionMode ?? "unknown"})`,
   );
 
+  const activationPreferences = getMyUserPreferences(state);
+  const activationTrim =
+    activationPreferences?.voiceActivationEnabled &&
+    activationPreferences.voiceActivationStartPhrase &&
+    activationPreferences.voiceActivationStopPhrase
+      ? trimVoiceActivationPhrases(
+          sanitizedTranscript,
+          activationPreferences.voiceActivationStartPhrase,
+          activationPreferences.voiceActivationStopPhrase,
+        )
+      : null;
+  const deliveredTranscript = activationTrim?.text ?? sanitizedTranscript;
+
   const metadata = buildTranscriptionMetadata({
     transcribeOutput,
     state,
@@ -346,7 +361,7 @@ export const transcribeAudio = async (
 
   return {
     rawTranscript,
-    sanitizedTranscript,
+    sanitizedTranscript: deliveredTranscript,
     warnings: dedup(warnings),
     metadata,
     segments: transcribeOutput.segments ?? null,

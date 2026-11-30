@@ -13005,3 +13005,61 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
             .expect("reopen clear gate after test");
     }
 }
+
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceActivationStartArgs {
+    pub sidecar_url: String,
+    pub model: String,
+    pub start_phrase: String,
+    pub stop_phrase: String,
+    pub sensitivity: crate::voice_activation::phrase::Sensitivity,
+}
+
+#[tauri::command]
+pub async fn voice_activation_start(
+    app: AppHandle,
+    recorder: State<'_, Arc<dyn crate::platform::Recorder>>,
+    warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
+    service: State<'_, crate::voice_activation::service::VoiceActivationState>,
+    args: VoiceActivationStartArgs,
+) -> Result<(), String> {
+    crate::voice_activation::phrase::validate_phrases(&args.start_phrase, &args.stop_phrase)
+        .map_err(|error| format!("invalid voice activation phrases: {error:?}"))?;
+    let transcriber = Arc::new(crate::voice_activation::client::HttpTranscriber::new(
+        &args.sidecar_url,
+        &args.model,
+    )?);
+    let sample_rate = recorder.current_sample_rate().unwrap_or(48_000);
+    let (handle, tap) = crate::voice_activation::worker::spawn(
+        crate::voice_activation::worker::WorkerConfig {
+            start_phrase: args.start_phrase,
+            stop_phrase: args.stop_phrase,
+            sensitivity: args.sensitivity,
+        },
+        sample_rate,
+        transcriber,
+        app,
+    )?;
+    warm.set_audio_tap(Some(tap));
+    service.replace(handle);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn voice_activation_stop(
+    warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
+    service: State<'_, crate::voice_activation::service::VoiceActivationState>,
+) -> Result<(), String> {
+    warm.set_audio_tap(None);
+    service.stop();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn voice_activation_status(
+    service: State<'_, crate::voice_activation::service::VoiceActivationState>,
+) -> String {
+    service.status()
+}

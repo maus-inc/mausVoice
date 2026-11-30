@@ -6,6 +6,7 @@ import {
   normalizePhrase,
   parseVoiceActivationSamples,
   serializeVoiceActivationSamples,
+  trimVoiceActivationPhrases,
   validateVoiceActivationPhrases,
   type VoiceActivationSample,
 } from "./voice-activation.utils";
@@ -43,12 +44,54 @@ describe("validateVoiceActivationPhrases", () => {
     expect(validateVoiceActivationPhrases("  ", "stop")).toBe("empty-start");
     expect(validateVoiceActivationPhrases("go", "  ")).toBe("empty-stop");
     expect(validateVoiceActivationPhrases("a", "stop")).toBe("too-short");
+    expect(validateVoiceActivationPhrases("---", "stop")).toBe("no-letters");
+    expect(validateVoiceActivationPhrases("hey maus", "---")).toBe(
+      "no-letters",
+    );
     expect(validateVoiceActivationPhrases("hey maus", "Hey, Maus!")).toBe(
       "same",
     );
     expect(validateVoiceActivationPhrases("a".repeat(65), "stop")).toBe(
       "too-long",
     );
+  });
+});
+
+describe("trimVoiceActivationPhrases", () => {
+  it("removes the start and stop phrases and keeps the dictation", () => {
+    expect(
+      trimVoiceActivationPhrases(
+        "Hey, Maus! open the pod bay doors, stop listening.",
+        "Hey Maus",
+        "stop listening",
+      ),
+    ).toEqual({ text: "open the pod bay doors", stopped: true });
+  });
+
+  it("leaves a transcript without the phrases untouched", () => {
+    expect(
+      trimVoiceActivationPhrases(
+        "open the pod bay doors",
+        "Hey Maus",
+        "stop listening",
+      ),
+    ).toEqual({ text: "open the pod bay doors", stopped: false });
+  });
+
+  it("matches phrases across different punctuation and spacing", () => {
+    expect(
+      trimVoiceActivationPhrases("hey   MAUS  ship it", "Hey, Maus!", "never"),
+    ).toEqual({ text: "ship it", stopped: false });
+  });
+
+  it("does not remove a phrase in the middle of the text", () => {
+    expect(
+      trimVoiceActivationPhrases(
+        "please stop listening now",
+        "hey",
+        "stop listening",
+      ),
+    ).toEqual({ text: "please stop listening now", stopped: false });
   });
 });
 

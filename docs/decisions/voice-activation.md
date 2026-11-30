@@ -126,3 +126,53 @@ boundary is arithmetic rather than an estimate.
 | Visual and audible feedback | Preferences done, UI pending |
 | Off by default with disclosure | Done |
 | Disabled means no recognition | Done by construction, adapter pending |
+
+## 2026-11-29: local VAD-gated ASR matcher
+
+The engine decision is settled. The high-level `sherpa-onnx 1.13.5` crate
+exposes `KeywordSpotter` but no tokeniser binding, and the prebuilt static
+library lacks the `SherpaOnnxText2Token` symbol, so typed-phrase keyword
+spotting is not reachable through the crate. The shipped SenseVoice model is
+already reachable through the sidecar's `/v1/transcriptions` endpoint, so the
+matcher reuses it.
+
+The pipeline is:
+
+1. `platform::WarmCapture` taps the warm input stream without opening a second
+   device.
+2. The worker resamples to 16 kHz and a VAD segmenter (`voice_activation::vad`)
+   closes a segment on sustained silence or at the 3 s cap.
+3. The segment is transcribed by the local sidecar (`client::HttpTranscriber`).
+4. `normalize_phrase` and the phrase match run locally.
+5. A start match emits `voice-activation://event` with `kind: "start"`; the
+   renderer starts the normal dictation path. A stop match emits `kind: "stop"`;
+   the renderer stops and finalises.
+6. `trimVoiceActivationPhrases` removes a leading start phrase and a trailing
+   stop phrase from the final transcript.
+
+This keeps the entire wake and stop pipeline on the device. No cloud call is
+added.
+
+Remaining work after this change:
+
+- Regenerate `bindings.ts` when a build with the sidecar toolchain is available.
+- Validate on real hardware: false accept and false reject rates, latency, CPU
+  while armed, and the Windows and macOS paths.
+- Wire the visual and audible feedback preferences to the activation cue. The
+  normal recording chimes still play.
+- Add the sample recording flow with at least three samples per phrase.
+
+Updated acceptance mapping:
+
+| Criterion | State |
+| --- | --- |
+| Custom start and stop phrases | Validation, persistence, settings UI, and matching done |
+| Local-only recognition | Done. Warm tap, VAD, sidecar ASR, local match |
+| No phrase in the transcript | Done in `transcribe.actions.ts` |
+| Preserve speech after the start phrase | Done. The warm stream is live and the VAD pre-roll keeps the first syllable |
+| Stop ends and finalises | Done. Worker emits `stop`; the renderer stops the normal path |
+| Three sensitivity levels | Done. Profile maps energy, pre-roll, and silence windows |
+| Retained samples and deletion | Persistence done, recording flow pending |
+| Visual and audible feedback | Preferences and UI done, cue wiring pending |
+| Off by default with disclosure | Done |
+| Disabled means no recognition | Done. The tap is removed on stop |
