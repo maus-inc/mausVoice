@@ -194,7 +194,29 @@ pub fn phrase_span_fraction(text: &str, phrase: &str) -> Option<(f64, f64)> {
             return Some((begin as f64 / total as f64, end as f64 / total as f64));
         }
     }
+    // CJK text has no spaces, so a CJK phrase is one "word" and the run match
+    // above never fires. A substring match is safe there because CJK characters
+    // are not part of a Latin word.
+    if phrase.chars().any(is_cjk) {
+        if let Some(byte_index) = text.find(phrase) {
+            let begin = text[..byte_index].chars().count();
+            let end = begin + phrase.chars().count();
+            return Some((begin as f64 / total as f64, end as f64 / total as f64));
+        }
+    }
     None
+}
+
+fn is_cjk(character: char) -> bool {
+    matches!(
+        character as u32,
+        0x3040..=0x30ff // Hiragana and Katakana
+            | 0x3400..=0x4dbf // CJK Extension A
+            | 0x4e00..=0x9fff // CJK Unified Ideographs
+            | 0xac00..=0xd7af // Hangul Syllables
+            | 0xf900..=0xfaff // CJK Compatibility Ideographs
+            | 0x20000..=0x2fa1f // CJK Extension B and later
+    )
 }
 
 /// Normalises both phrases and rejects configurations that cannot work.
@@ -274,6 +296,14 @@ mod tests {
         let (start, _) = phrase_span_fraction("write notes stop", "stop").unwrap();
         assert!(start > 0.5 && start < 1.0);
         assert_eq!(phrase_span_fraction("hello world", "stop"), None);
+    }
+
+    #[test]
+    fn phrase_span_fraction_matches_cjk_without_spaces() {
+        let (start, end) = phrase_span_fraction("你好世界", "你好").unwrap();
+        assert_eq!(start, 0.0);
+        assert!((end - 0.5).abs() < 1e-9);
+        assert_eq!(phrase_span_fraction("你好世界", "世界"), Some((0.5, 1.0)));
     }
 
     #[test]

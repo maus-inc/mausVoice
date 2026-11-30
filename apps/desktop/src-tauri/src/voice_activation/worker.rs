@@ -198,7 +198,9 @@ fn run(
                                         confidence: 1.0,
                                     },
                                 );
-                                publish(&app, &state, &mut machine, VaEvent::Finalised);
+                                // Finalised is published by reconcile_recording
+                                // once the recorder has actually stopped, so the
+                                // lifecycle and status do not advance on the emit.
                             }
                         }
                         Err(error) => {
@@ -277,6 +279,20 @@ fn reconcile_recording(
             *wake_since = None;
             if !recorder.is_recording() {
                 publish(app, state, machine, VaEvent::Finalised);
+            }
+        }
+        VaState::Dictating => {
+            *wake_since = None;
+            // The recorder stopped without a stop phrase (device fault or a
+            // manual stop). Surface it instead of staying dictating with no
+            // active recording and ignoring every later wake phrase.
+            if !recorder.is_recording() {
+                publish(
+                    app,
+                    state,
+                    machine,
+                    VaEvent::Failed(UnavailableReason::Worker),
+                );
             }
         }
         _ => {
