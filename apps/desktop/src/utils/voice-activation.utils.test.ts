@@ -27,6 +27,11 @@ describe("normalizePhrase", () => {
     expect(normalizePhrase("don't stop.")).toBe("don't stop");
     expect(normalizePhrase("start-stop")).toBe("start-stop");
   });
+
+  it("treats decomposed accents as precomposed", () => {
+    expect(normalizePhrase("cafe\u0301")).toBe("café");
+    expect(normalizePhrase("café")).toBe("café");
+  });
 });
 
 describe("validateVoiceActivationPhrases", () => {

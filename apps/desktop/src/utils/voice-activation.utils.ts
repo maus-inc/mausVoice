@@ -5,15 +5,18 @@ export type VoiceActivationPhraseError =
   "empty-start" | "empty-stop" | "same" | "too-short" | "too-long";
 
 /**
- * Lowercases and replaces every punctuation run with one space.
+ * Composes to NFC, lowercases, and replaces every punctuation run with one
+ * space.
  *
  * The detector compares text, so "Hey, Maus!" and "hey maus" have to be the
- * same phrase. Apostrophes and hyphens stay because they are part of words such
- * as "don't" and "start-stop".
+ * same phrase, and a decomposed accent has to match its precomposed spelling.
+ * Apostrophes and hyphens stay because they are part of words such as "don't"
+ * and "start-stop".
  */
 export const normalizePhrase = (input: string): string =>
   input
-    .replace(/[^\p{L}\p{N}'-]+/gu, " ")
+    .normalize("NFC")
+    .replace(/[^\p{L}\p{M}\p{N}'-]+/gu, " ")
     .trim()
     .toLowerCase();
 

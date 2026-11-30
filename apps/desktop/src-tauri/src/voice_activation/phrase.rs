@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
 /// The three user-facing sensitivity levels.
 ///
@@ -74,23 +75,28 @@ pub enum PhraseError {
     TooShort,
 }
 
-/// Lowercases and replaces every punctuation run with one space.
+/// Composes to NFC, lowercases, and replaces every punctuation run with one
+/// space.
 ///
 /// The detector compares text, so "Hey, Maus!" and "hey maus" must be the same
-/// phrase. Apostrophes and hyphens are kept because they are part of words such
-/// as "don't" and "start-stop".
+/// phrase, and a decomposed accent must match its precomposed spelling.
+/// Apostrophes and hyphens are kept because they are part of words such as
+/// "don't" and "start-stop".
 pub fn normalize_phrase(input: &str) -> String {
-    let mut normalized = String::with_capacity(input.len());
+    let composed: String = input.nfc().collect();
+    let mut normalized = String::with_capacity(composed.len());
     let mut pending_space = false;
-    for character in input.chars() {
-        if character.is_alphanumeric() || character == '\'' || character == '-' {
+    for character in composed.chars() {
+        let is_separator = character.is_whitespace()
+            || (character.is_ascii_punctuation() && character != '\'' && character != '-');
+        if is_separator {
+            pending_space = true;
+        } else {
             if pending_space && !normalized.is_empty() {
                 normalized.push(' ');
             }
             pending_space = false;
             normalized.extend(character.to_lowercase());
-        } else {
-            pending_space = true;
         }
     }
     normalized
@@ -131,6 +137,12 @@ mod tests {
         assert_eq!(normalize_phrase("Start, stop."), "start stop");
         assert_eq!(normalize_phrase("don't stop"), "don't stop");
         assert_eq!(normalize_phrase("start-stop"), "start-stop");
+    }
+
+    #[test]
+    fn normalization_treats_decomposed_accents_as_precomposed() {
+        assert_eq!(normalize_phrase("cafe\u{301}"), "café");
+        assert_eq!(normalize_phrase("café"), "café");
     }
 
     #[test]
