@@ -43,6 +43,9 @@ export type PillLocateGestureModifier = "none" | "alt" | "shift" | "control";
 
 export type PillResetMonitorStrategy = "current" | "cursor";
 
+/** Loading indicator the native pill draws: the sweeping bar or the circular arc. */
+export type PillLoadingIndicator = "verbatim" | "circular";
+
 export type PillPlacement = "top" | "bottom";
 
 export type UpdateChannel = "stable" | "beta";
