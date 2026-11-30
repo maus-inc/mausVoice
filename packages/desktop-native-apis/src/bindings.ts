@@ -1573,7 +1573,7 @@ export type ScreenContextInfo = { screenContext: string | null }
 export type ScreenVisibleArea = { topInset: number; bottomInset: number; leftInset: number; rightInset: number }
 /**
  * The three user-facing sensitivity levels.
- *
+ * 
  * The UI never exposes engine parameters. Each level maps to a coherent set of
  * engine thresholds and timing guards here, so a user choosing "high" gets
  * more triggers and shorter cooldowns rather than a bare score they cannot
@@ -1758,12 +1758,12 @@ microphonePrerollSeconds?: number;
 /**
  * How long the device stays open after a dictation stops, in ms.
  */
-microphoneLingerMs?: number;
+microphoneLingerMs?: number; 
 /**
  * Opt-in: detect a start phrase while idle and a stop phrase while
  * dictating. Disabled by default because the microphone stays active.
  */
-voiceActivationEnabled?: boolean; voiceActivationStartPhrase?: string | null; voiceActivationStopPhrase?: string | null; voiceActivationSensitivity?: string; voiceActivationVisualFeedback?: boolean; voiceActivationAudibleFeedback?: boolean; voiceActivationRetainSamples?: boolean;
+voiceActivationEnabled?: boolean; voiceActivationStartPhrase?: string | null; voiceActivationStopPhrase?: string | null; voiceActivationSensitivity?: string; voiceActivationVisualFeedback?: boolean; voiceActivationAudibleFeedback?: boolean; voiceActivationRetainSamples?: boolean; 
 /**
  * JSON array of retained sample descriptors. Audio files live beside the
  * database; this column only describes them.
