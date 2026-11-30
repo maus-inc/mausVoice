@@ -1,7 +1,9 @@
 import { Box, Divider, Stack, Typography } from "@mui/material";
+import { useMemo } from "react";
 import { FormattedMessage } from "react-intl";
 import { useAppStore } from "../../store";
 import { useLocalToday } from "../../hooks/use-local-today";
+import type { HomeMetricValues } from "../../state/home.state";
 import {
   getDictationSpeed,
   getEffectiveStreak,
@@ -16,6 +18,7 @@ import { GettingStartedList } from "./GettingStartedList";
 import { HomeAnalyticsGrid } from "./HomeAnalyticsGrid";
 import { HomeRecentTranscriptions } from "./HomeRecentTranscriptions";
 import { HomeSideEffects } from "./HomeSideEffects";
+import { useHomeMetricDisplay } from "./useHomeMetricDisplay";
 
 export default function HomePage() {
   const user = useAppStore(getMyUser);
@@ -30,6 +33,18 @@ export default function HomePage() {
   const wordsThisMonth =
     user?.wordsThisMonthMonth === month ? (user.wordsThisMonth ?? 0) : 0;
   const wordsTotal = user?.wordsTotal ?? 0;
+
+  const currentMetrics = useMemo<HomeMetricValues>(
+    () => ({
+      streak,
+      wordsThisMonth,
+      wordsTotal,
+      dictationSpeedWpm: dictationSpeed?.wpm ?? null,
+      dictationSpeedSampleCount: dictationSpeed?.sampleCount ?? null,
+    }),
+    [streak, wordsThisMonth, wordsTotal, dictationSpeed],
+  );
+  const { from, to } = useHomeMetricDisplay(currentMetrics, user !== null);
 
   return (
     <DashboardEntryLayout maxWidth="xl">
@@ -80,6 +95,8 @@ export default function HomePage() {
             activity={activity}
             activityStatus={activityStatus}
             today={today}
+            fromMetrics={from}
+            toMetrics={to}
           />
 
           <Box sx={{ mt: 4 }}>

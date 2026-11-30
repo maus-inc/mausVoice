@@ -1,12 +1,14 @@
 import { countWords } from "@maus-inc/utilities";
 import { beforeEach, describe, expect, it } from "vitest";
-import { getAppState } from "../store";
+import { getAppState, produceAppState } from "../store";
 import { toLocalDateKey, toLocalMonthKey } from "../utils/date.utils";
+import { getMyUser } from "../utils/user.utils";
 import {
   applyPreviewScenario,
   getActivePreviewScenario,
   invokePreviewCommand,
   PreviewOperationError,
+  simulateDictation,
 } from "./runtime";
 import { createPreviewScenario } from "./scenarios";
 
@@ -34,6 +36,37 @@ describe("browser preview transport", () => {
     applyPreviewScenario("empty");
 
     expect(getActivePreviewScenario()).toBe("empty");
+  });
+
+  it("adds a dictation in place without clearing the metric snapshot", () => {
+    applyPreviewScenario("populated");
+    produceAppState((draft) => {
+      draft.home.metricSnapshot = {
+        streak: 12,
+        wordsThisMonth: 12_840,
+        wordsTotal: 84_120,
+        dictationSpeedWpm: null,
+        dictationSpeedSampleCount: null,
+      };
+    });
+    const before = getMyUser(getAppState());
+    const beforeIds = getAppState().transcriptions.transcriptionIds.length;
+    const today = toLocalDateKey(new Date());
+
+    simulateDictation();
+
+    const after = getMyUser(getAppState());
+    expect(after?.wordsTotal).toBeGreaterThan(before?.wordsTotal ?? 0);
+    expect(after?.wordsThisMonth).toBeGreaterThan(before?.wordsThisMonth ?? 0);
+    expect(getAppState().home.metricSnapshot?.wordsTotal).toBe(84_120);
+    expect(getAppState().transcriptions.transcriptionIds.length).toBe(
+      beforeIds + 1,
+    );
+    expect(
+      getAppState().home.dailyActivity.find(
+        (entry) => entry.localDate === today,
+      )?.wordCount ?? 0,
+    ).toBeGreaterThan(0);
   });
 
   it("preserves usage totals when a stale preview profile is saved", async () => {

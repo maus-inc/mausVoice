@@ -565,7 +565,7 @@ Stageshow is part of that set and it is not optional. Any change that touches an
 
 ## UI capture and visual verification
 
-`apps/preview` is the verification surface. It is a Vite and React app on port 5193 that renders the real components from `apps/desktop/src` rather than copies, with a demo page per component group, a spec viewer, and light and dark simulated surfaces.
+`apps/preview` on port 5193 is the static inspection surface. It is a Vite and React app that renders the real components from `apps/desktop/src` rather than copies, with a demo page per component group, a spec viewer, and light and dark simulated surfaces. A recording never uses it: GIFs record the simulated desktop on port 1420, which has the real router and state.
 
 ```bash
 pnpm --filter @maus-inc/preview dev      # port 5193, honours PREVIEW_ALLOWED_HOSTS

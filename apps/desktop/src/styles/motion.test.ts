@@ -10,6 +10,11 @@ import {
   exitTransition,
   fadeVariants,
   layoutTransition,
+  odometer,
+  odometerRoll,
+  odometerRollEase,
+  odometerWheelSeconds,
+  odometerWheelSpring,
   pressScale,
   pressTransition,
   riseVariants,
@@ -61,5 +66,37 @@ describe("motion profiles", () => {
     expect(skeletonPulse.minOpacity).toBeGreaterThan(0.3);
     expect(skeletonPulse.maxOpacity).toBeLessThanOrEqual(1);
     expect(skeletonPulse.minOpacity).toBeLessThan(skeletonPulse.maxOpacity);
+  });
+
+  it("keeps the refined odometer timing and a wheel that settles without a bounce", () => {
+    expect(odometer.settleMs).toBeGreaterThanOrEqual(1200);
+    expect(odometer.settleMs).toBeLessThanOrEqual(1600);
+    expect(odometer.staggerSeconds).toBeGreaterThanOrEqual(0.06);
+    expect(odometer.staggerSeconds).toBeLessThanOrEqual(0.09);
+    expect(odometer.rollSeconds).toBeGreaterThanOrEqual(0.5);
+    expect(odometer.rollSeconds).toBeLessThanOrEqual(0.75);
+    expect(odometer.stepSeconds).toBeGreaterThanOrEqual(0.05);
+    expect(odometer.stepSeconds).toBeLessThanOrEqual(0.1);
+    expect(odometer.maxRollSeconds).toBeGreaterThanOrEqual(1.2);
+    expect(odometer.maxRollSeconds).toBeLessThanOrEqual(1.6);
+    expect(odometerRoll.duration).toBe(odometer.rollSeconds);
+    expect(odometerRoll).not.toHaveProperty("type", "spring");
+    expect(odometerRollEase[1]).toBeLessThanOrEqual(1);
+    expect(odometerRollEase[3]).toBeLessThanOrEqual(1);
+  });
+
+  it("scales a wheel's time with its step distance", () => {
+    expect(odometerWheelSeconds(1)).toBe(odometer.rollSeconds);
+    expect(odometerWheelSeconds(7)).toBe(
+      odometer.rollSeconds + 6 * odometer.stepSeconds,
+    );
+    expect(odometerWheelSeconds(40)).toBe(odometer.maxRollSeconds);
+  });
+
+  it("settles the wheel on a small spring so the stop is not abrupt", () => {
+    expect(odometerWheelSpring.type).toBe("spring");
+    expect(odometerWheelSpring.visualDuration).toBe(odometer.rollSeconds);
+    expect(odometerWheelSpring.bounce).toBeGreaterThan(0);
+    expect(odometerWheelSpring.bounce).toBeLessThanOrEqual(0.3);
   });
 });
