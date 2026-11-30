@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { getSkeletonBarSx } from "../components/common/skeleton-bar.styles";
 import {
   cssEase,
+  cssTransition,
   duration,
   easeInOutCubic,
   easeOutCubic,
@@ -35,6 +37,15 @@ describe("motion profiles", () => {
     expect(cssEase(easeOutCubic)).toBe("cubic-bezier(0.33, 1, 0.68, 1)");
   });
 
+  it("builds css transitions from the shared duration and easing tokens", () => {
+    expect(cssTransition("opacity")).toBe(
+      "opacity 150ms cubic-bezier(0.33, 1, 0.68, 1)",
+    );
+    expect(cssTransition("transform", duration.instant, easeOutQuint)).toBe(
+      "transform 100ms cubic-bezier(0.23, 1, 0.32, 1)",
+    );
+  });
+
   it("keeps press feedback short and subtle", () => {
     expect(pressScale).toBeGreaterThanOrEqual(0.95);
     expect(pressScale).toBeLessThan(1);
@@ -66,6 +77,14 @@ describe("motion profiles", () => {
     expect(skeletonPulse.minOpacity).toBeGreaterThan(0.3);
     expect(skeletonPulse.maxOpacity).toBeLessThanOrEqual(1);
     expect(skeletonPulse.minOpacity).toBeLessThan(skeletonPulse.maxOpacity);
+  });
+
+  it("freezes skeleton bar animations when reduced motion is active via OS or MotionConfig", () => {
+    const active = getSkeletonBarSx(false);
+    const reduced = getSkeletonBarSx(true);
+    expect(active.animation).toContain(`${skeletonPulse.duration}s`);
+    expect(reduced.animation).toBe("none");
+    expect(reduced.opacity).toBe(skeletonPulse.minOpacity);
   });
 
   it("keeps the refined odometer timing and a wheel that settles without a bounce", () => {

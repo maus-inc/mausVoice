@@ -39,7 +39,10 @@ vi.mock("../utils/id.utils", () => ({
 
 import { createGlossaryTerms, loadDictionary } from "./dictionary.actions";
 import { trackDictionaryMutation } from "../utils/dictionary-mutations";
-import { beginLocalDataClear } from "../utils/local-data-write-gate";
+import {
+  beginLocalDataClear,
+  LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY,
+} from "../utils/local-data-write-gate";
 
 const persistAs = (term: Term): Promise<Term> => Promise.resolve(term);
 
@@ -222,6 +225,7 @@ describe("dictionary list reads during writes", () => {
       expect(termMocks.listTerms).toHaveBeenCalledTimes(1),
     );
     const releaseClear = await beginLocalDataClear();
+    localStorage.removeItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY);
     releaseClear();
 
     resolveList([
@@ -237,5 +241,45 @@ describe("dictionary list reads during writes", () => {
 
     expect(getAppState().dictionary.termIds).toEqual([]);
     expect(getAppState().termById["stale-term"]).toBeUndefined();
+  });
+
+  it("tracks loading -> success on initial read, preserves success on refresh, and records error on failure", async () => {
+    let resolveFirst!: (terms: Term[]) => void;
+    termMocks.listTerms.mockImplementationOnce(
+      () =>
+        new Promise<Term[]>((resolve) => {
+          resolveFirst = resolve;
+        }),
+    );
+
+    const first = loadDictionary();
+    expect(getAppState().dictionary.status).toBe("loading");
+    await vi.waitFor(() =>
+      expect(termMocks.listTerms).toHaveBeenCalledTimes(1),
+    );
+    resolveFirst([]);
+    await first;
+    expect(getAppState().dictionary.status).toBe("success");
+
+    let resolveSecond!: (terms: Term[]) => void;
+    termMocks.listTerms.mockImplementationOnce(
+      () =>
+        new Promise<Term[]>((resolve) => {
+          resolveSecond = resolve;
+        }),
+    );
+    const second = loadDictionary();
+    expect(getAppState().dictionary.status).toBe("success");
+    await vi.waitFor(() =>
+      expect(termMocks.listTerms).toHaveBeenCalledTimes(2),
+    );
+    resolveSecond([]);
+    await second;
+    expect(getAppState().dictionary.status).toBe("success");
+
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    termMocks.listTerms.mockRejectedValueOnce(new Error("read failed"));
+    await expect(loadDictionary()).rejects.toThrow("read failed");
+    expect(getAppState().dictionary.status).toBe("error");
   });
 });

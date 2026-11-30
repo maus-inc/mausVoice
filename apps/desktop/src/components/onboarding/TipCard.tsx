@@ -21,7 +21,7 @@ import { FormattedMessage, useIntl } from "react-intl";
 import { dismissTip } from "../../actions/onboarding.actions";
 import { useAppStore } from "../../store";
 import {
-  cssEase,
+  cssTransition,
   duration,
   easeOutQuint,
   pressScale,
@@ -287,7 +287,7 @@ export const TipCardFrame = ({
             // Same wash-and-press recipe `TranscriptRow`'s clickable row
             // already uses, so an activatable tip row reads as one more
             // instance of a pattern the app already has, not a new one.
-            transition: `background-color ${duration.fast * 1000}ms ${cssEase(easeOutQuint)}, transform 120ms ${cssEase(easeOutQuint)}`,
+            transition: `${cssTransition("background-color", duration.fast, easeOutQuint)}, ${cssTransition("transform", duration.instant, easeOutQuint)}`,
             "&:hover": { bgcolor: "action.hover" },
             "&:active": { transform: `scale(${pressScale})` },
           }),

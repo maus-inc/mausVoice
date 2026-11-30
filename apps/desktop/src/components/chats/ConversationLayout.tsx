@@ -3,10 +3,12 @@ import { Box, Button, Chip, Stack, Typography } from "@mui/material";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
-import { sendChatMessage } from "../../actions/chat.actions";
+import { loadChatMessages, sendChatMessage } from "../../actions/chat.actions";
 import { useAppStore } from "../../store";
 import { getLogger } from "../../utils/log.utils";
 import { FadingScrollArea } from "../common/FadingScrollArea";
+import { ListLoadErrorState } from "../common/ListLoadErrorState";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { AgentLiveAnnouncer } from "./AgentLiveAnnouncer";
 import { ChatMessageBubble } from "./ChatMessageBubble";
 import { ChatPromptBox } from "./ChatPromptBox";
@@ -15,6 +17,62 @@ import { ToolPermissionCard } from "./ToolPermissionCard";
 type ConversationLayoutProps = {
   conversationId: string;
   compact?: boolean;
+};
+
+const MESSAGE_SKELETON_ROWS = [
+  {
+    id: "user-prompt",
+    align: "flex-end",
+    width: "42%",
+    secondLineWidth: null,
+  },
+  {
+    id: "assistant-reply",
+    align: "flex-start",
+    width: "68%",
+    secondLineWidth: "48%",
+  },
+  {
+    id: "user-followup",
+    align: "flex-end",
+    width: "36%",
+    secondLineWidth: null,
+  },
+] as const;
+
+const ConversationMessagesSkeleton = ({ label }: { label: string }) => {
+  const barSx = useSkeletonBarSx();
+  return (
+    <Stack
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+      data-testid="conversation-messages-skeleton"
+      spacing={1.5}
+      sx={{ py: 2, minWidth: 0 }}
+    >
+      {MESSAGE_SKELETON_ROWS.map((row) => (
+        <Stack
+          key={row.id}
+          spacing={0.75}
+          sx={{
+            alignSelf: row.align,
+            width: row.width,
+            maxWidth: 420,
+            px: 2,
+            py: 1.25,
+            borderRadius: 2,
+            bgcolor: "action.hover",
+          }}
+        >
+          <Box sx={{ ...barSx, width: "100%", height: 12 }} />
+          {row.secondLineWidth ? (
+            <Box sx={{ ...barSx, width: row.secondLineWidth, height: 12 }} />
+          ) : null}
+        </Stack>
+      ))}
+    </Stack>
+  );
 };
 
 const AUTO_SCROLL_THRESHOLD_PX = 32;
@@ -91,6 +149,107 @@ const useStickToBottom = ({
   };
 };
 
+const ConversationZeroMessagesView = ({
+  conversationId,
+  messageLoadStatus,
+  intl,
+  onPrompt,
+}: {
+  conversationId: string;
+  messageLoadStatus: "idle" | "loading" | "success" | "error" | undefined;
+  intl: ReturnType<typeof useIntl>;
+  onPrompt: (text: string) => Promise<void>;
+}) => {
+  if (messageLoadStatus === "loading") {
+    return (
+      <ConversationMessagesSkeleton
+        label={intl.formatMessage({ defaultMessage: "Loading messages" })}
+      />
+    );
+  }
+
+  if (messageLoadStatus === "error") {
+    return (
+      <Box
+        sx={{
+          flex: 1,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <ListLoadErrorState
+          title={<FormattedMessage defaultMessage="Couldn't load messages." />}
+          onRetry={() =>
+            void loadChatMessages(conversationId).catch(showErrorSnackbar)
+          }
+        />
+      </Box>
+    );
+  }
+
+  return (
+    <Box
+      sx={{
+        flex: 1,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Stack sx={{ alignItems: "center", gap: 1.5, maxWidth: 420 }}>
+        <Typography variant="body2" sx={{ color: "text.secondary" }}>
+          <FormattedMessage defaultMessage="No messages yet" />
+        </Typography>
+        <Stack
+          direction="row"
+          spacing={1}
+          sx={{ flexWrap: "wrap", justifyContent: "center" }}
+        >
+          <Chip
+            label={
+              <FormattedMessage defaultMessage="Polish my last dictation" />
+            }
+            variant="outlined"
+            clickable
+            onClick={() =>
+              void onPrompt(
+                intl.formatMessage({
+                  defaultMessage: "Polish my last dictation",
+                }),
+              )
+            }
+          />
+          <Chip
+            label={<FormattedMessage defaultMessage="Fix the grammar" />}
+            variant="outlined"
+            clickable
+            onClick={() =>
+              void onPrompt(
+                intl.formatMessage({
+                  defaultMessage: "Fix the grammar in my last dictation.",
+                }),
+              )
+            }
+          />
+          <Chip
+            label={<FormattedMessage defaultMessage="Summarize it briefly" />}
+            variant="outlined"
+            clickable
+            onClick={() =>
+              void onPrompt(
+                intl.formatMessage({
+                  defaultMessage: "Summarize my last dictation briefly.",
+                }),
+              )
+            }
+          />
+        </Stack>
+      </Stack>
+    </Box>
+  );
+};
+
 export const ConversationLayout = ({
   conversationId,
   compact = false,
@@ -98,6 +257,9 @@ export const ConversationLayout = ({
   const intl = useIntl();
   const messageIds = useAppStore(
     (s) => s.chatMessageIdsByConversationId[conversationId] ?? [],
+  );
+  const messageLoadStatus = useAppStore(
+    (s) => s.chat.messageLoadStatusByConversationId?.[conversationId],
   );
   const latestMessage = useAppStore((s) => {
     const ids = s.chatMessageIdsByConversationId[conversationId];
@@ -173,70 +335,12 @@ export const ConversationLayout = ({
           sx={{ minHeight: "100%", justifyContent: "flex-end" }}
         >
           {messageIds.length === 0 ? (
-            <Box
-              sx={{
-                flex: 1,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Stack sx={{ alignItems: "center", gap: 1.5, maxWidth: 420 }}>
-                <Typography variant="body2" sx={{ color: "text.secondary" }}>
-                  <FormattedMessage defaultMessage="No messages yet" />
-                </Typography>
-                <Stack
-                  direction="row"
-                  spacing={1}
-                  sx={{ flexWrap: "wrap", justifyContent: "center" }}
-                >
-                  <Chip
-                    label={
-                      <FormattedMessage defaultMessage="Polish my last dictation" />
-                    }
-                    variant="outlined"
-                    clickable
-                    onClick={() =>
-                      void handlePrompt(
-                        intl.formatMessage({
-                          defaultMessage: "Polish my last dictation",
-                        }),
-                      )
-                    }
-                  />
-                  <Chip
-                    label={
-                      <FormattedMessage defaultMessage="Fix the grammar" />
-                    }
-                    variant="outlined"
-                    clickable
-                    onClick={() =>
-                      void handlePrompt(
-                        intl.formatMessage({
-                          defaultMessage:
-                            "Fix the grammar in my last dictation.",
-                        }),
-                      )
-                    }
-                  />
-                  <Chip
-                    label={
-                      <FormattedMessage defaultMessage="Summarize it briefly" />
-                    }
-                    variant="outlined"
-                    clickable
-                    onClick={() =>
-                      void handlePrompt(
-                        intl.formatMessage({
-                          defaultMessage:
-                            "Summarize my last dictation briefly.",
-                        }),
-                      )
-                    }
-                  />
-                </Stack>
-              </Stack>
-            </Box>
+            <ConversationZeroMessagesView
+              conversationId={conversationId}
+              messageLoadStatus={messageLoadStatus}
+              intl={intl}
+              onPrompt={handlePrompt}
+            />
           ) : (
             <Stack spacing={1.5} sx={{ minWidth: 0 }}>
               {messageIds.map((id) => (

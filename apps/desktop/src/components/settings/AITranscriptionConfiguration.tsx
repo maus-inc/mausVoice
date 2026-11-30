@@ -54,13 +54,17 @@ import {
   normalizeLocalWhisperModel,
 } from "../../utils/local-transcription.utils";
 import { activeRowSx, selectedOutlineSx } from "../../styles/selection";
-import { cssEase, duration, easeOutCubic } from "../../styles/motion";
+import { cssTransition, duration } from "../../styles/motion";
 import { AnimateSwitch } from "../common/AnimateIn";
 import { SegmentedControl } from "../common/SegmentedControl";
 import { ApiKeyList } from "./ApiKeyList";
 
-const ease = cssEase(easeOutCubic);
-const buttonTransition = `background-color ${duration.fast}s ${ease}, border-color ${duration.fast}s ${ease}, transform ${duration.instant}s ${ease}`;
+const buttonTransition = [
+  cssTransition("color"),
+  cssTransition("background-color"),
+  cssTransition("border-color"),
+  cssTransition("transform", duration.instant),
+].join(", ");
 
 const buttonSx = {
   transition: buttonTransition,
@@ -964,11 +968,13 @@ export const AITranscriptionConfiguration = ({
               <Stack
                 direction="row"
                 spacing={1}
+                role="status"
+                aria-live="polite"
                 sx={{
                   alignItems: "center",
                 }}
               >
-                <CircularProgress size={14} />
+                <CircularProgress size={14} aria-hidden="true" />
                 <Typography
                   variant="caption"
                   sx={{

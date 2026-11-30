@@ -33,26 +33,40 @@ const targetsNeedingReconciliation = new Set<string>();
 
 export const loadAppTargets = (): Promise<void> => {
   const generation = getLocalDataClearGeneration();
+  const isClearStillSame = () =>
+    !isLocalDataClearRequested() &&
+    generation === getLocalDataClearGeneration();
+
   return appTargetWrites.enqueue(async () => {
-    if (
-      isLocalDataClearRequested() ||
-      generation !== getLocalDataClearGeneration()
-    )
-      return;
-    const targets = await getAppTargetRepo().listAppTargets();
-    if (
-      isLocalDataClearRequested() ||
-      generation !== getLocalDataClearGeneration()
-    )
-      return;
-    produceAppState((draft) => {
-      registerAppTargets(draft, targets);
-      for (const id of targetsNeedingReconciliation) {
-        if (!targets.some((target) => target.id === id))
-          delete draft.appTargetById[id];
+    if (!isClearStillSame()) return;
+    if (getAppState().tones.appTargetsStatus !== "success") {
+      produceAppState((draft) => {
+        draft.tones.appTargetsStatus = "loading";
+      });
+    }
+    try {
+      const targets = await getAppTargetRepo().listAppTargets();
+      if (!isClearStillSame()) return;
+      produceAppState((draft) => {
+        registerAppTargets(draft, targets);
+        for (const id of targetsNeedingReconciliation) {
+          if (!targets.some((target) => target.id === id))
+            delete draft.appTargetById[id];
+        }
+        draft.tones.appTargetsStatus = "success";
+      });
+      targetsNeedingReconciliation.clear();
+    } catch (error) {
+      if (
+        isClearStillSame() &&
+        getAppState().tones.appTargetsStatus !== "success"
+      ) {
+        produceAppState((draft) => {
+          draft.tones.appTargetsStatus = "error";
+        });
       }
-    });
-    targetsNeedingReconciliation.clear();
+      throw error;
+    }
   });
 };
 

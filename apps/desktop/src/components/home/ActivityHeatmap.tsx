@@ -4,7 +4,6 @@ import {
   Tooltip,
   type TooltipProps,
   Typography,
-  useMediaQuery,
   useTheme,
 } from "@mui/material";
 import { keyframes } from "@mui/material/styles";
@@ -32,12 +31,13 @@ import { activityHeatmap, activityHeatmapSkeleton } from "../../styles/palette";
 import { activityHeatmapGeometry } from "../../styles/activity-heatmap";
 import {
   cssEase,
+  cssTransition,
   duration,
   easeOutQuint,
-  reducedMotionQuery,
   skeletonPulse,
 } from "../../styles/motion";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
+import { usePrefersReducedMotion } from "../../hooks/reduced-motion.hooks";
 
 const MS_PER_SECOND = 1000;
 const HEATMAP_TOOLTIP_ENTER_MS = Math.round(duration.instant * MS_PER_SECOND);
@@ -465,7 +465,11 @@ const ActivityHeatmapGrid = ({
                   outlineOffset: 1,
                   pointerEvents: cell.isFuture ? "none" : "auto",
                   transformOrigin: "center",
-                  transition: `transform ${duration.fast}s ${cssEase(easeOutQuint)}`,
+                  transition: cssTransition(
+                    "transform",
+                    duration.fast,
+                    easeOutQuint,
+                  ),
                   "@media (hover: hover) and (pointer: fine)": cell.isFuture
                     ? {}
                     : {
@@ -770,7 +774,7 @@ export const ActivityHeatmap = ({
 }: ActivityHeatmapProps) => {
   const intl = useIntl();
   const isDark = useIsDarkMode();
-  const prefersReducedMotion = useMediaQuery(reducedMotionQuery);
+  const prefersReducedMotion = usePrefersReducedMotion();
   const presentation = useHeatmapPresentation(status, activity.length > 0);
   const isSkeleton = presentation === "skeleton";
   const grid = useMemo(

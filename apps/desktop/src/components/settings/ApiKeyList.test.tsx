@@ -224,6 +224,7 @@ describe("ApiKeyList", () => {
   });
 
   it.each([
+    ["idle", "Loading API keys…"],
     ["loading", "Loading API keys…"],
     ["error", "Failed to load API keys"],
     ["success", "No API keys yet"],
