@@ -14,6 +14,7 @@ import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
 import { openAssistantModeSettings } from "../../actions/assistant-mode.actions";
 import { createGlossaryTerms } from "../../actions/dictionary.actions";
 import {
+  pushPillLoadingIndicatorToNative,
   pushPillPlacementToNative,
   restartKeyboardListenerOnResume,
 } from "../../actions/windows-sync.actions";
@@ -233,6 +234,9 @@ export const AppSideEffects = () => {
   const pillPlacement = useAppStore(
     (state) => getMyUserPreferences(state)?.pillPlacement ?? "bottom",
   );
+  const pillLoadingIndicator = useAppStore(
+    (state) => getMyUserPreferences(state)?.pillLoadingIndicator ?? "verbatim",
+  );
   const keyPermAuthorized = useAppStore((state) =>
     isPermissionAuthorized(getRec(state.permissions, "accessibility")?.state),
   );
@@ -367,6 +371,20 @@ export const AppSideEffects = () => {
       );
     });
   }, [isMainWindow, pillPlacement]);
+
+  // The loading indicator applies on every platform, so unlike placement this
+  // push has no Windows gate. Pushed on mount so a saved "circular" choice
+  // survives a restart, and again on change so it applies without a restart.
+  useEffect(() => {
+    if (!isMainWindow) return;
+    pushPillLoadingIndicatorToNative(pillLoadingIndicator).catch(
+      (error: unknown) => {
+        getLogger().warning(
+          `Failed to push pill loading indicator to native pill: ${error}`,
+        );
+      },
+    );
+  }, [isMainWindow, pillLoadingIndicator]);
 
   // Windows "Always run as administrator" pre-flight. Must stay ahead of
   // auth / Mixpanel / dashboard init — the gate in elevation.actions owns

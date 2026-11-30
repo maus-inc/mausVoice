@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { PillPlacement } from "@maus-inc/types";
+import type { PillLoadingIndicator, PillPlacement } from "@maus-inc/types";
 
 /**
  * Re-registers the global keyboard hook after a Windows sleep/wake or
@@ -39,6 +39,17 @@ export const restartKeyboardListenerOnResume = async (args: {
  * setting again. Windows-only: the macOS overlay ignores placement and the
  * GTK pill protocol has no placement message.
  */
+/**
+ * Push the persisted loading indicator style (`verbatim` or `circular`) to
+ * the native pill on all three platforms. The pill applies it on its next
+ * frame, so a change needs no restart and does not reset transcription.
+ */
+export const pushPillLoadingIndicatorToNative = async (
+  style: PillLoadingIndicator,
+): Promise<void> => {
+  await invoke("set_pill_loading_indicator", { style });
+};
+
 export const pushPillPlacementToNative = async (
   placement: PillPlacement,
 ): Promise<void> => {

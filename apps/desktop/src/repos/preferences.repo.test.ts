@@ -234,6 +234,36 @@ describe("pillPlacement preference", () => {
   });
 });
 
+describe("pillLoadingIndicator preference", () => {
+  it("defaults to verbatim when the local row omits the field", () => {
+    const loaded = fromLocalPreferences({
+      ...toLocalPreferences(createDefaultPreferences()),
+    });
+    expect(loaded.pillLoadingIndicator).toBe("verbatim");
+  });
+
+  it("preserves a circular indicator across a round-trip", () => {
+    const base = toLocalPreferences(createDefaultPreferences());
+    const loaded = fromLocalPreferences({
+      ...base,
+      pillLoadingIndicator: "circular",
+    });
+    expect(loaded.pillLoadingIndicator).toBe("circular");
+
+    const saved = toLocalPreferences(loaded);
+    expect(saved.pillLoadingIndicator).toBe("circular");
+  });
+
+  it("normalises an unknown indicator to verbatim", () => {
+    const base = toLocalPreferences(createDefaultPreferences());
+    const loaded = fromLocalPreferences({
+      ...base,
+      pillLoadingIndicator: "spinner" as unknown as Nullable<string>,
+    });
+    expect(loaded.pillLoadingIndicator).toBe("verbatim");
+  });
+});
+
 describe("updateChannel preference", () => {
   it("defaults to stable when the local row omits the field", () => {
     const loaded = fromLocalPreferences({

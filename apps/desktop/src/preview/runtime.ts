@@ -106,6 +106,7 @@ const SYSTEM_NO_OP_COMMANDS = new Set([
   "set_interaction_feedback_volume",
   "set_menu_icon",
   "set_phase",
+  "set_pill_loading_indicator",
   "set_pill_placement",
   "set_pill_visibility",
   "set_pill_visibility_menu_state",
