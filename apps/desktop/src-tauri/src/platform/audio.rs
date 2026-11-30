@@ -2253,6 +2253,7 @@ mod cpal_impl {
                     seed_len as f64 * 1000.0 / f64::from(warm.sample_rate.max(1))
                 );
             }
+            let mut kept_seed = seed_len;
             if let Some(keep) = keep_from_sample {
                 let rate = u64::from(warm.sample_rate.max(1));
                 let drop = (keep.saturating_mul(rate) / 16_000).min(seed_len as u64) as usize;
@@ -2261,6 +2262,7 @@ mod cpal_impl {
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .drain(..drop);
+                    kept_seed = seed_len - drop;
                 }
             }
 
@@ -2268,7 +2270,7 @@ mod cpal_impl {
                 stream: Some(warm.stream),
                 sink: Some(warm.sink),
                 preroll_after_stop: warm_ring(&self.preroll, self.hold_after_stop()),
-                seed_samples: seed_len,
+                seed_samples: kept_seed,
                 start: Instant::now(),
                 buffer: Some(buffer),
                 sample_rate: warm.sample_rate,
