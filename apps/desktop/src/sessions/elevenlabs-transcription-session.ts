@@ -12,22 +12,20 @@ import {
 } from "../utils/prompt.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
 import { drainSamples } from "./audio-buffer.utils";
-import {
-  BaseApiTranscriptionSession,
-  withPartialTranscript,
-} from "./base-api-transcription-session";
+import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
 import { createTranscriptAccumulator } from "./transcript-accumulator.utils";
+import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
   attachStreamingSocketHandlers,
-  closeStreamingSocket,
-  createFinalizeBookkeeper,
   createStartupSettler,
+  createStreamSessionRuntime,
   describeProviderError,
+  type FinalizationOutcome,
 } from "./streaming-session.utils";
 import { getStartupAbortReason } from "./provider-startup.utils";
 
 type ElevenLabsStreamingSession = {
-  finalize: () => Promise<string>;
+  finalize: () => Promise<FinalizationOutcome>;
   cleanup: () => void;
   writeAudioChunk: (chunk: Float32Array) => void;
 };
@@ -37,6 +35,16 @@ const ELEVENLABS_TOKEN_URL =
   "https://api.elevenlabs.io/v1/single-use-token/realtime_scribe";
 
 const SUPPORTED_SAMPLE_RATES = [8000, 16000, 22050, 24000, 44100, 48000];
+
+/**
+ * How the server decides when an utterance is ready to commit.
+ *
+ * `vad` commits on silence while the user speaks, which keeps the committed
+ * words arriving between pauses instead of one growing partial. Manual commits
+ * would also serve the stop path, but they replace the realtime output with a
+ * single response at stop, so this is a product decision, not a stop-path one.
+ */
+const COMMIT_STRATEGY = "vad";
 
 const getClosestSupportedSampleRate = (sampleRate: number): number => {
   let closest = SUPPORTED_SAMPLE_RATES[0];
@@ -153,11 +161,24 @@ const startElevenLabsStreaming = async (
     // the socket can close and make a failed stream look like an empty success.
     let sessionError: Error | null = null;
     let sentChunkCount = 0;
+    // Audio handed to the socket that no committed transcript has answered
+    // yet. A closer look than `sentChunkCount`: an ordinary write drains the
+    // local queue, and `flushPendingSamples(true)` then sends only the closing
+    // commit, so "the queue is empty" says nothing about whether the provider
+    // has answered the audio it already has.
+    let audioAwaitingCommit = 0;
+    // A close before the answer loses words only when something was still
+    // waiting to be committed, or when the provider was holding a partial.
+    const stopIsUnconfirmed = () =>
+      audioAwaitingCommit > 0 || transcriptState.partialLength() > 0;
+    // Committed transcripts already received. Only a segment beyond this count
+    // can be the answer to the audio this stop just sent: with `vad`, the
+    // server can still deliver a commit for an utterance that ended earlier.
+    let committedSegmentsAtStop = 0;
+    let committedSegments = 0;
     let pendingChunks: Float32Array[] = [];
     const pendingSampleCountRef = { value: 0 };
     const transcriptState = createTranscriptAccumulator();
-
-    const getText = () => transcriptState.text();
 
     const resetBuffers = () => {
       pendingChunks = [];
@@ -182,6 +203,10 @@ const startElevenLabsStreaming = async (
         });
         ws.send(message);
         sentChunkCount++;
+        // Every chunk the server has to answer adds to the outstanding audio.
+        // A commit flags the end of a segment; it does not mean the answer for
+        // this audio has arrived.
+        audioAwaitingCommit += chunk.length;
         if (sentChunkCount <= 3 || sentChunkCount % 10 === 0) {
           const durationMs = (chunk.length / sampleRate) * 1000;
           getLogger().verbose(
@@ -193,9 +218,24 @@ const startElevenLabsStreaming = async (
       }
     };
 
+    /**
+     * Asks the server to finalize everything it has buffered.
+     *
+     * The documented commit is an `input_audio_chunk` carrying `commit: true`.
+     * An empty `audio_base_64` with `commit: true` commits whatever audio the
+     * server already holds, which is exactly what a stop needs: the tail is
+     * committed even when the last chunk carrying the flag could not be sent.
+     */
     const sendTerminalCommit = () => {
       try {
-        ws?.send(JSON.stringify({ message_type: "commit" }));
+        ws?.send(
+          JSON.stringify({
+            message_type: "input_audio_chunk",
+            audio_base_64: "",
+            commit: true,
+            sample_rate: sampleRate,
+          }),
+        );
       } catch (error) {
         getLogger().error(
           "[ElevenLabs WebSocket] Error sending terminal commit:",
@@ -216,10 +256,9 @@ const startElevenLabsStreaming = async (
       }
 
       if (force && pendingSampleCountRef.value === 0) {
-        // Guard the terminal commit send the same way sendAudioChunk guards a
-        // normal send. A socket that closes between the readyState check and
-        // this send would otherwise reject finalize() instead of degrading to
-        // a transcript.
+        // A forced flush with nothing queued still sends the closing commit. It
+        // carries no audio and no padding, and it is what asks the server to
+        // commit whatever it is still holding as a partial.
         sendTerminalCommit();
         return;
       }
@@ -234,19 +273,25 @@ const startElevenLabsStreaming = async (
           break;
         }
 
-        let chunk = drain(chunkSize);
-        if (force && chunk.length > 0 && chunk.length < minSamplesPerChunk) {
-          const padded = new Float32Array(minSamplesPerChunk);
-          padded.set(chunk);
-          chunk = padded;
-        }
-
+        // A forced flush sends the tail as it is. Padding it up to the 20 ms
+        // minimum would add audio the user never spoke, and the commit rides
+        // this frame, so the padding would be part of the recording.
+        const chunk = drain(chunkSize);
         if (chunk.length === 0) {
           break;
         }
 
+        // Only the last drained frame carries the commit. Earlier frames are
+        // ordinary audio and must not close the utterance early.
         const isLastChunk = force && pendingSampleCountRef.value === 0;
         sendAudioChunk(chunk, isLastChunk);
+
+        if (isLastChunk) {
+          // A closing commit behind the flagged frame, so the server commits
+          // even if the flag on that frame is not honoured. Empty audio, the
+          // same frame the no-audio branch above sends.
+          sendTerminalCommit();
+        }
       }
     };
 
@@ -295,65 +340,46 @@ const startElevenLabsStreaming = async (
       }
     };
 
-    const cleanup = () => {
-      // Detach before closing: a socket that fires `onclose` synchronously
-      // inside close() re-enters cleanup and must observe null here.
-      const socket = ws;
-      ws = null;
-      closeStreamingSocket(socket, resetBuffers, "ElevenLabs WebSocket");
-    };
-
-    const bookkeeper = createFinalizeBookkeeper({
-      cleanup,
-      getText,
+    const { cleanup, finalize, bookkeeper } = createStreamSessionRuntime({
       loggerPrefix: "ElevenLabs WebSocket",
-    });
-
-    const finalize = (): Promise<string> => {
-      return new Promise((resolveFinalize, rejectFinalize) => {
-        const settleFinalize = (text: string) => {
-          if (sessionError) {
-            rejectFinalize(withPartialTranscript(sessionError, text));
-          } else {
-            resolveFinalize(text);
-          }
-        };
-
-        getLogger().verbose(
-          "[ElevenLabs WebSocket] Finalize called, isFinalized:",
-          isFinalized,
-          "ws state:",
-          ws?.readyState,
-        );
-        if (isFinalized) {
-          getLogger().verbose(
-            "[ElevenLabs WebSocket] Already finalized, returning transcript",
-          );
-          settleFinalize(getText());
-          return;
-        }
-
+      resetOwnBuffers: resetBuffers,
+      isFinalized: () => isFinalized,
+      readSessionError: () => sessionError,
+      readSocket: () => ws,
+      clearSocket: () => {
+        ws = null;
+      },
+      readText: () => transcriptState.text(),
+      // ElevenLabs keeps its own queue rather than the shared buffer, since a
+      // chunk has to carry the commit flag, so its flush is its own.
+      markFinalized: () => {
         isFinalized = true;
-
         flushPendingSamples(true);
         getLogger().verbose(
           "[ElevenLabs WebSocket] Total chunks sent:",
           sentChunkCount,
           "- waiting for final transcript...",
         );
-
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          bookkeeper.begin(settleFinalize);
-          bookkeeper.armTimeout(
-            6000,
-            "Timeout waiting for final transcript, length:",
-          );
-        } else {
-          cleanup();
-          settleFinalize(getText());
+      },
+      send: (stop) => {
+        // The runtime verifies the socket is open and cleans it up when it is
+        // not, so the stop only has to decide whether anything is still
+        // uncommitted.
+        committedSegmentsAtStop = committedSegments;
+        // The provider can only answer audio it has not answered yet. With
+        // no outstanding audio and no partial in flight, everything spoken
+        // is already in a committed transcript, and waiting out the bound
+        // would report every ordinary stop as unconfirmed.
+        if (!stopIsUnconfirmed()) {
+          stop.answer("confirmed");
+          return;
         }
-      });
-    };
+        stop.armTimeout(
+          FINALIZATION_BOUNDS.elevenLabsMs,
+          "Timed out waiting for the final transcript,",
+        );
+      },
+    });
 
     const settler = createStartupSettler<ElevenLabsStreamingSession>({
       signal,
@@ -368,11 +394,16 @@ const startElevenLabsStreaming = async (
     // Keyterm prompting: repeated `keyterms` query parameters bias the
     // realtime model toward the user's dictionary vocabulary. Built with
     // URLSearchParams so encoding matches Deepgram's path.
+    // `vad` keeps committing as the user speaks, which is what feeds the
+    // realtime output. The stop path does not depend on it: the final audio
+    // chunk and a closing empty commit both carry `commit: true`, so the
+    // server commits the tail whether or not VAD already closed the last
+    // utterance.
     const params = new URLSearchParams({
       token,
       model_id: "scribe_v2_realtime",
       audio_format: audioFormat,
-      commit_strategy: "vad",
+      commit_strategy: COMMIT_STRATEGY,
     });
     appendQueryParamValues(params, "keyterms", keyterms);
     const wsUrl = `${ELEVENLABS_WS_URL}?${params.toString()}`;
@@ -406,8 +437,18 @@ const startElevenLabsStreaming = async (
 
     const handleCommittedTranscript = (data: ElevenLabsMessage) => {
       const committedText = data.text || "";
+      committedSegments++;
+      // `appendFinal` drops the partial this segment replaced and keeps a
+      // partial that belongs to a later utterance, so the partial is not
+      // cleared here: clearing it would drop words the server has not
+      // transcribed yet, and would hide that they are still outstanding.
       transcriptState.appendFinal(committedText);
-      transcriptState.setPartial("");
+      // Outstanding audio is answered only once nothing is left over. With
+      // `vad` the server can commit an earlier utterance while a later one is
+      // still partial, and that segment is not the end of the recording.
+      if (transcriptState.partialLength() === 0) {
+        audioAwaitingCommit = 0;
+      }
       getLogger().verbose(
         "[ElevenLabs WebSocket] Committed chunk appended, length:",
         committedText.length,
@@ -415,8 +456,18 @@ const startElevenLabsStreaming = async (
       if (onInterimResult && committedText) {
         onInterimResult(committedText);
       }
-      if (isFinalized) {
-        bookkeeper.complete();
+      // A committed segment answers a segment. With `vad` the server can still
+      // deliver a commit for an utterance that ended before the stop, while the
+      // audio this stop sent is unanswered, so the first segment after the stop
+      // is not proof that the recording finished. A commit this session waited
+      // for arrives after `committedSegmentsAtStop` is set, so one new segment
+      // is enough when nothing is outstanding.
+      if (
+        isFinalized &&
+        committedSegments > committedSegmentsAtStop &&
+        !stopIsUnconfirmed()
+      ) {
+        bookkeeper.complete("confirmed");
       }
     };
 
@@ -431,7 +482,7 @@ const startElevenLabsStreaming = async (
       }
       sessionError = error;
       if (isFinalized) {
-        bookkeeper.complete();
+        bookkeeper.complete("socket_closed");
       } else {
         cleanup();
       }
@@ -491,6 +542,17 @@ const startElevenLabsStreaming = async (
       cleanup,
       loggerPrefix: "ElevenLabs WebSocket",
       earlyCloseErrorMessage: "WebSocket closed before the session started",
+      onSettledClose: () => {
+        // A close before the answer loses words when audio was still waiting
+        // to be committed, or when the provider was holding a partial that no
+        // committed transcript replaced. With neither, the words were already
+        // in a committed transcript and the close costs the row nothing.
+        if (isFinalized) {
+          bookkeeper.complete(
+            stopIsUnconfirmed() ? "socket_closed" : "confirmed",
+          );
+        }
+      },
     });
   });
 };
