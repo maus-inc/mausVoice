@@ -76,13 +76,15 @@ platform rather than by capability. See the Hindsight report
    move to a control to reach it, so the page takes input at that point. Without
    pointer input the transition runs its full length.
 
-   Open decision, not yet made by the user: keep the View Transition path and
-   accept the residual, or take the CSS path everywhere. A press that starts
-   inside the 150 ms window, before any pointer movement, lands on the root
-   element and is lost. The window is the only place it happens. The CSS path
-   removes the residual, but it cannot crossfade the canvas, and the issue asks
-   for the canvas to crossfade with the rest of the app. Until the user decides,
-   this residual is open.
+   Decision, accepted by the user: keep the View Transition path and accept the
+   residual. A press that starts inside the 150 ms window, before any pointer
+   movement, lands on the root element and is lost. That press also ends the
+   fade early, as any pointer input does. The alternative is the CSS path
+   everywhere. It removes the residual, but it cannot crossfade the canvas, and
+   the issue asks for the canvas to crossfade with the rest of the app. The
+   user's words: "as far as it doesn't break or affect the transition it is not
+   a problem." Realistic exposure is low, because reaching the trigger requires
+   moving the pointer, and that movement ends the fade first.
 
 ## Consequences
 
