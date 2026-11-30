@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AZURE_FINALIZE_TIMEOUT_MS } from "./azure.utils";
 import {
   azureTestIntegration,
   azureTranscribeAudio,
@@ -35,7 +36,26 @@ const speech = vi.hoisted(() => ({
     recognizerCloses: 0,
     cleanupOrder: [] as string[],
     writes: [] as ArrayBuffer[],
+    hangStop: false,
+    stopError: null as string | null,
+    // Runs inside the stop call, before the callback answers, so a test can
+    // deliver the recognizer's final segment in the window the real SDK uses.
+    beforeStop: null as (() => void) | null,
+    // The stop callback the session is waiting on while `hangStop` holds it.
+    // Kept rather than dropped so a test can deliver it late, as the SDK does.
+    parkedStop: null as (() => void) | null,
   },
+}));
+/**
+ * The `recognized` handler the session assigned to the recognizer, so a test
+ * can deliver a turn exactly as the SDK would.
+ */
+const cancellation = vi.hoisted(() => ({
+  handler: null as
+    ((sender: unknown, event: { errorDetails: string }) => void) | null,
+}));
+const recognized = vi.hoisted(() => ({
+  handler: null as ((sender: unknown, event: unknown) => void) | null,
 }));
 const connectionState = vi.hoisted(() => ({
   openCalls: 0,
@@ -80,6 +100,9 @@ vi.mock("microsoft-cognitiveservices-speech-sdk", () => ({
   },
   SpeechRecognizer: class {
     private sessionStartedHandler: (() => void) | null = null;
+    private canceledHandler:
+      ((sender: unknown, event: { errorDetails: string }) => void) | null =
+      null;
     private connectionFactory: {
       create: () => Promise<{
         open: () => Promise<never>;
@@ -116,6 +139,14 @@ vi.mock("microsoft-cognitiveservices-speech-sdk", () => ({
       return {};
     }
 
+    set canceled(
+      handler:
+        ((sender: unknown, event: { errorDetails: string }) => void) | null,
+    ) {
+      this.canceledHandler = handler;
+      cancellation.handler = handler;
+    }
+
     get sessionStarted() {
       return this.sessionStartedHandler;
     }
@@ -140,8 +171,27 @@ vi.mock("microsoft-cognitiveservices-speech-sdk", () => ({
       }
     }
 
-    stopContinuousRecognitionAsync(onStopped: () => void) {
+    stopContinuousRecognitionAsync(
+      onStopped: () => void,
+      onError?: (message: string) => void,
+    ) {
+      speech.streaming.beforeStop?.();
+      speech.streaming.beforeStop = null;
+      if (speech.streaming.hangStop) {
+        speech.streaming.parkedStop = onStopped;
+        return;
+      }
+      if (speech.streaming.stopError !== null) {
+        onError?.(speech.streaming.stopError);
+        return;
+      }
       onStopped();
+    }
+
+    set recognized(
+      handler: ((sender: unknown, event: unknown) => void) | null,
+    ) {
+      recognized.handler = handler;
     }
 
     recognizeOnceAsync(
@@ -220,6 +270,11 @@ beforeEach(() => {
   speech.streaming.recognizerCloses = 0;
   speech.streaming.cleanupOrder = [];
   speech.streaming.writes = [];
+  speech.streaming.hangStop = false;
+  speech.streaming.parkedStop = null;
+  speech.streaming.beforeStop = null;
+  speech.streaming.stopError = null;
+  recognized.handler = null;
   // The probe logs every failure it raises, which keeps the run readable and
   // lets the message-bound test read what was logged.
   vi.spyOn(console, "error").mockImplementation(consoleError);
@@ -387,6 +442,237 @@ describe("createAzureStreamingSession startup", () => {
 
     expect(speech.streaming.pushStreamCloses).toBe(1);
     expect(speech.streaming.recognizerCloses).toBe(1);
+  });
+});
+
+describe("createAzureStreamingSession finalize", () => {
+  const input = {
+    subscriptionKey: "key",
+    region: "eastus",
+    sampleRate: 16_000,
+    language: "en-US",
+    phrases: [],
+  };
+
+  /** Starts a session and delivers one recognized turn, as a live one would. */
+  const startWithTranscript = async (text: string) => {
+    const session = await createAzureStreamingSession(input);
+    const onRecognized = recognized.handler;
+    expect(onRecognized).toBeTypeOf("function");
+    onRecognized?.(null, { result: { reason: "recognized", text } });
+    return session;
+  };
+
+  it("closes the audio stream before the recognizer, and only once", async () => {
+    const session = await startWithTranscript("hello there");
+    await session.finalize();
+
+    // The push stream closing is what tells the recognizer the audio ended, so
+    // it has to precede the recognizer shutdown. Reversing them stops a
+    // recognizer that still believes audio is coming.
+    expect(speech.streaming.cleanupOrder).toEqual([
+      "push-stream",
+      "recognizer",
+    ]);
+    session.cleanup();
+  });
+
+  it("reports the settlement of the recognizer's stop callback", async () => {
+    const session = await startWithTranscript("last words");
+
+    await expect(session.finalize()).resolves.toEqual({
+      transcript: "last words",
+      settlement: "confirmed",
+    });
+  });
+
+  it("reports an unconfirmed stop when recognition was canceled after startup", async () => {
+    const session = await startWithTranscript("words before the drop");
+    // What a dropped connection looks like after startup: the SDK cancels the
+    // recognizer, clears its own recognizing flag, and then answers the stop
+    // as a success. Nothing in the success path says the final result is
+    // missing, so the session has to remember the cancellation itself.
+    cancellation.handler?.(null, { errorDetails: "connection dropped" });
+
+    await expect(session.finalize()).resolves.toEqual({
+      transcript: "words before the drop",
+      settlement: "socket_closed",
+    });
+  });
+
+  it("keeps the transcript and reports the failure when the stop callback errors", async () => {
+    const session = await startWithTranscript("kept words");
+    speech.streaming.stopError = "connection reset";
+
+    await expect(session.finalize()).resolves.toEqual({
+      transcript: "kept words",
+      settlement: "socket_closed",
+    });
+  });
+
+  it("keeps the last recognized segment that lands before the stop answers", async () => {
+    const session = await startWithTranscript("earlier words");
+    // The recognizer emits the tail of the recording after the push stream
+    // closes and just before its stop callback. A transcript read before that
+    // event, or a stop that copied the value when it started waiting, would
+    // return "earlier words" and lose the tail.
+    speech.streaming.beforeStop = () => {
+      recognized.handler?.(null, {
+        result: { reason: "recognized", text: "and the last words" },
+      });
+    };
+
+    await expect(session.finalize()).resolves.toEqual({
+      transcript: "earlier words and the last words",
+      settlement: "confirmed",
+    });
+  });
+
+  it("reports a cancellation that lands while the stop is still waiting", async () => {
+    const session = await startWithTranscript("words before the drop");
+    // The connection drops after the stop is already waiting for its
+    // callback. The cancellation arrives while the wait is in flight, which is
+    // the window a value captured when the stop started would miss.
+    speech.streaming.beforeStop = () => {
+      cancellation.handler?.(null, { errorDetails: "connection dropped" });
+    };
+
+    await expect(session.finalize()).resolves.toEqual({
+      transcript: "words before the drop",
+      settlement: "socket_closed",
+    });
+  });
+
+  it("does not claim confirmation from a second stop that overtakes the first", async () => {
+    const session = await startWithTranscript("still waiting");
+    // Hold the stop callback so the second stop arrives while the first is
+    // still waiting for the recognizer: nothing is confirmed at that point.
+    speech.streaming.hangStop = true;
+
+    const first = session.finalize();
+    const firstOutcome = first.then((outcome) => outcome);
+
+    let secondSettled = false;
+    const second = session.finalize().then((outcome) => {
+      secondSettled = true;
+      return outcome;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(secondSettled).toBe(false);
+
+    // The recognizer answers once, and both callers read that answer.
+    speech.streaming.parkedStop?.();
+
+    await expect(firstOutcome).resolves.toEqual({
+      transcript: "still waiting",
+      settlement: "confirmed",
+    });
+    await expect(second).resolves.toEqual({
+      transcript: "still waiting",
+      settlement: "confirmed",
+    });
+    expect(speech.streaming.recognizerCloses).toBe(1);
+  });
+
+  it("keeps a cancellation that lands while a second stop is waiting", async () => {
+    const session = await startWithTranscript("words before the drop");
+    speech.streaming.hangStop = true;
+
+    const first = session.finalize();
+    const second = session.finalize();
+    // The connection drops after both stops are waiting. Neither may report a
+    // clean transcript, and the cancellation must reach both.
+    speech.streaming.beforeStop = null;
+    cancellation.handler?.(null, { errorDetails: "connection dropped" });
+    speech.streaming.parkedStop?.();
+
+    await expect(first).resolves.toEqual({
+      transcript: "words before the drop",
+      settlement: "socket_closed",
+    });
+    await expect(second).resolves.toEqual({
+      transcript: "words before the drop",
+      settlement: "socket_closed",
+    });
+  });
+
+  it("keeps the first stop's answer when a second stop arrives", async () => {
+    const session = await startWithTranscript("settled once");
+
+    const first = await session.finalize();
+    // A second stop must report what the first one proved and must not close
+    // the recognizer again.
+    const second = await session.finalize();
+
+    expect(first).toEqual({
+      transcript: "settled once",
+      settlement: "confirmed",
+    });
+    expect(second).toEqual(first);
+    expect(speech.streaming.recognizerCloses).toBe(1);
+  });
+
+  it("waits longer than the old 2 s for the final result", async () => {
+    vi.useFakeTimers();
+    try {
+      const session = await startWithTranscript("slow but fine");
+      // A stop callback that never arrives: the recognizer is still finishing.
+      speech.streaming.hangStop = true;
+      const pending = session.finalize();
+
+      await vi.advanceTimersByTimeAsync(2000);
+      let settled = false;
+      void pending.then(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      // The 2 s timer used to give up here and return a transcript that was
+      // missing the last result.
+      expect(settled).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(AZURE_FINALIZE_TIMEOUT_MS - 2000);
+      await expect(pending).resolves.toEqual({
+        transcript: "slow but fine",
+        settlement: "timeout",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("finishes once, even when the timeout and the stop callback both fire", async () => {
+    vi.useFakeTimers();
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      const session = await startWithTranscript("once");
+      speech.streaming.hangStop = true;
+      const pending = session.finalize();
+      await vi.advanceTimersByTimeAsync(AZURE_FINALIZE_TIMEOUT_MS);
+      const outcome = await pending;
+
+      // Deliver the stop callback the recognizer was holding. The recognizer's
+      // own close guard would hide a second settlement, so the check is on the
+      // settle itself: the stop line must never be written.
+      const parked = speech.streaming.parkedStop;
+      expect(parked).toBeTypeOf("function");
+      speech.streaming.hangStop = false;
+      speech.streaming.parkedStop = null;
+      speech.streaming.beforeStop = null;
+      parked?.();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(outcome.settlement).toBe("timeout");
+      // One settlement, whichever line it took: the timeout line or the stop
+      // line. A second one would mean the late callback resolved a second time.
+      const settlements = log.mock.calls.filter((call) =>
+        String(call[0]).includes("transcript length:"),
+      );
+      expect(settlements).toHaveLength(1);
+      expect(speech.streaming.recognizerCloses).toBe(1);
+    } finally {
+      log.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });
 
