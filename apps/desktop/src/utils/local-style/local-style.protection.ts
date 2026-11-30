@@ -32,7 +32,7 @@ const SPAN_PATTERNS: readonly SpanPattern[] = [
   {
     kind: "url",
     pattern: new RegExp(
-      String.raw`\b[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.(?:${DOMAIN_TLDS})(?:\/[^\s<>"'\`]*)?`,
+      String.raw`\b[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.(?:${DOMAIN_TLDS})(?:\/[^\s<>"']*)?`,
       "giu",
     ),
   },

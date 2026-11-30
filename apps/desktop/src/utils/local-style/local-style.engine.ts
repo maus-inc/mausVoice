@@ -238,6 +238,37 @@ const containsAllProtectedSpans = (
   });
 };
 
+const runEditPass = (
+  text: string,
+  profile: LocalStyleProfile,
+  dictionaryTerms: readonly string[] | undefined,
+): {
+  text: string;
+  accepted: LocalStyleEdit[];
+  rejected: RejectedLocalStyleEdit[];
+} => {
+  const protectedSpans = findProtectedSpans(text, dictionaryTerms);
+  const sentences = splitSentenceSpans(text);
+  const floor = CONFIDENCE_FLOOR[profile.strictness];
+  const context = { text, profile, sentences, protectedSpans };
+  const candidates: LocalStyleEdit[] = [];
+  const rejected: RejectedLocalStyleEdit[] = [];
+  for (const rule of RULES) {
+    if (!rule.isEnabled(profile)) continue;
+    for (const edit of rule.find(context)) {
+      const reason = validateEdit(text, edit, protectedSpans, floor);
+      if (reason) rejected.push(reject(edit, reason));
+      else candidates.push(edit);
+    }
+  }
+  const resolved = resolveEdits(candidates);
+  return {
+    text: applyEdits(text, resolved.accepted),
+    accepted: resolved.accepted,
+    rejected: [...rejected, ...resolved.rejected],
+  };
+};
+
 const hasContent = (text: string): boolean => /[\p{L}\p{N}]/u.test(text);
 
 export const applyLocalStyle = ({
@@ -262,33 +293,28 @@ export const applyLocalStyle = ({
   if (!normalized.trim()) return { text: normalized, report: emptyReport };
 
   const protectedSpans = findProtectedSpans(normalized, dictionaryTerms);
-  const sentences = splitSentenceSpans(normalized);
-  const floor = CONFIDENCE_FLOOR[profile.strictness];
-  const context = { text: normalized, profile, sentences, protectedSpans };
-
-  const candidates: LocalStyleEdit[] = [];
-  const rejected: RejectedLocalStyleEdit[] = [];
-  for (const rule of RULES) {
-    if (!rule.isEnabled(profile)) continue;
-    for (const edit of rule.find(context)) {
-      const reason = validateEdit(normalized, edit, protectedSpans, floor);
-      if (reason) rejected.push(reject(edit, reason));
-      else candidates.push(edit);
-    }
-  }
-
-  const resolved = resolveEdits(candidates);
-  const corrected = applyEdits(normalized, resolved.accepted);
+  const firstPass = runEditPass(normalized, profile, dictionaryTerms);
+  // A correction can create the shape another rule matches: "teh the" becomes
+  // "the the" after the typo pass. One bounded second pass settles those without
+  // risking a rewrite loop.
+  const secondPass = runEditPass(firstPass.text, profile, dictionaryTerms);
+  const corrected = secondPass.text;
   const withWrittenForms = applyWrittenForms(corrected, dictionaryTerms);
   const withLayout = applySpokenLayout(withWrittenForms);
-  const passes = ["segmentation", "written-forms", "spoken-layout"];
+  const passes = [
+    "segmentation",
+    "edit-pass",
+    "edit-pass",
+    "written-forms",
+    "spoken-layout",
+  ];
 
   if (hasContent(normalized) && !hasContent(withLayout)) {
     return {
       text: normalized,
       report: {
         ...emptyReport,
-        rejected: [...rejected, ...resolved.rejected],
+        rejected: [...firstPass.rejected, ...secondPass.rejected],
         passes,
         protectedSpanCount: protectedSpans.length,
       },
@@ -305,8 +331,8 @@ export const applyLocalStyle = ({
     text: formattingSkipped ? withLayout : formatted,
     report: {
       profileId: profile.id,
-      applied: resolved.accepted,
-      rejected: [...rejected, ...resolved.rejected],
+      applied: [...firstPass.accepted, ...secondPass.accepted],
+      rejected: [...firstPass.rejected, ...secondPass.rejected],
       passes: formattingSkipped
         ? [...passes, "format-skipped"]
         : [...passes, "format"],

@@ -12,7 +12,7 @@ import { sentenceContaining } from "../local-style.segmentation";
 import { capitalizeLike, collectMatches, makeEdit } from "./rule.utils";
 
 const FILLER_RE = /\b(?:u[hm]+|er+|ah+|h?mm+)\b[,\s]*/gi;
-const REPEATED_WORD_RE = /\b([\p{L}']{2,})(?:\s+\1\b)+/giu;
+const REPEATED_WORD_RE = /\b([\p{L}']{1,})(?:\s+\1\b)+/giu;
 
 const LEGITIMATE_REPEATS: ReadonlySet<string> = new Set([
   "had",

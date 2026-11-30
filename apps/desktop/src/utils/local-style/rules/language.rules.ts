@@ -246,7 +246,7 @@ const AGREEMENT_REWRITES: ReadonlyArray<{
   pattern: RegExp;
   replacement: string;
 }> = [
-  { pattern: /\b(he|she|it)\s+don't\b/gi, replacement: "$1 doesn't" },
+  { pattern: /\b(he|she|it)\s+don'?t\b/gi, replacement: "$1 doesn't" },
   { pattern: /\b(they|we|you)\s+was\b/gi, replacement: "$1 were" },
   { pattern: /\b(these|those)\s+is\b/gi, replacement: "$1 are" },
   { pattern: /\b(he|she|it)\s+have\b/gi, replacement: "$1 has" },
@@ -316,6 +316,7 @@ const SPACE_BEFORE_PUNCTUATION_RE = /[ \t]+([,.;:!?])/g;
 const DOUBLED_COMMA_RE = /[ \t]*,[ \t]*,/g;
 const MISSING_SPACE_AFTER_RE = /([,;])(?=[\p{L}])/gu;
 const STANDALONE_I_RE = /\bi\b/g;
+const SENTENCE_START_RE = /([.!?\u2026\u3002\uff01\uff1f]\s+)([\p{Ll}])/gu;
 
 const punctuation: LocalStyleRule = {
   id: "language.punctuation",
@@ -356,6 +357,20 @@ const punctuation: LocalStyleRule = {
           end: match.end,
           replacement: `${match.groups[0] ?? ","} `,
           confidence: 0.95,
+        }),
+      );
+    }
+    for (const match of collectMatches(text, SENTENCE_START_RE)) {
+      const prefix = match.groups[0] ?? "";
+      const letter = match.groups[1] ?? "";
+      edits.push(
+        makeEdit({
+          ruleId: "language.punctuation.sentence-start",
+          category: "language",
+          start: match.start,
+          end: match.end,
+          replacement: `${prefix}${letter.toUpperCase()}`,
+          confidence: 0.99,
         }),
       );
     }
