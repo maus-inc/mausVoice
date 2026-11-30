@@ -127,8 +127,6 @@ impl<P: RecordingPhase> DictationIndicator<P> {
             // stays there, because `advance_circular_turn` returns the same
             // turn (0.0) whatever the frame time.
             self.loading_turn.set(0.0);
-        }
-        if phase == P::LOADING && prev != P::LOADING {
             self.loading_offset
                 .set(if reduced_motion() { 0.5 } else { 0.0 });
         }
