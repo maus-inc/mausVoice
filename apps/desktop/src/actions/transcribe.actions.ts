@@ -70,7 +70,10 @@ import {
   applyFastStyle,
   canApplyFastStyle,
 } from "../utils/fast-style.utils";
+import { applyLocalStyleToTone } from "../utils/local-style/engine.utils";
+import { parseLocalProfileToneId } from "../utils/local-style/profiles.utils";
 import { resolvePostProcessingRoute } from "../utils/post-processing-routing.utils";
+import { isEnglishSanitizeLanguage } from "../utils/sanitize-language.utils";
 import { getIntl } from "../i18n/intl";
 import { nextPostProcessEditFailureCount } from "../utils/post-process-retry.utils";
 import { showErrorSnackbar } from "./app.actions";
@@ -658,24 +661,77 @@ export const applyFastLocalStyle = ({
   warnings,
   reason,
   dictionaryTerms,
+  language,
 }: {
   rawTranscript: string;
   toneId: Nullable<string>;
   metadata: PostProcessMetadata;
   warnings: string[];
-  reason: "no-llm" | "llm-failed" | "short-input";
+  reason: "no-llm" | "llm-failed" | "short-input" | "local-mode";
   dictionaryTerms?: readonly string[];
+  /** The dictation language. The local rules are English-only. */
+  language: string;
 }): { styled: string; fastDurationMs: number } | null => {
-  if (!canApplyFastStyle(toneId)) return null;
+  const state = getAppState();
+  const tone = getToneById(state, toneId);
+  const customProfileId =
+    tone?.localProfileId ?? parseLocalProfileToneId(toneId);
+
+  // The rules delete words that are fillers in English and content elsewhere,
+  // so a non-English dictation must never reach them. The short-input router
+  // already checked this; the provider-less and provider-failure paths did not,
+  // which is the same bug in a different caller.
+  if (!isEnglishSanitizeLanguage(language)) {
+    if (reason === "local-mode") {
+      metadata.postProcessUnsupportedLocal = true;
+      metadata.postProcessUnsupportedLocalReason = "language";
+    }
+    return null;
+  }
 
   const startedAt = performance.now();
-  let styled: string;
+  let styled: string | null = null;
+  let failed = false;
   try {
-    styled = applyFastStyle(rawTranscript, toneId ?? null, { dictionaryTerms });
+    styled =
+      applyLocalStyleToTone(
+        rawTranscript,
+        toneId,
+        state.settings.localStyleProfiles,
+        { dictionaryTerms },
+        customProfileId,
+      )?.text ?? null;
   } catch (error) {
+    failed = true;
     getLogger().warning(
-      `Fast local style failed for tone=${toneId}, reason=${reason}: ${error}`,
+      `Local style engine failed for tone=${toneId}, reason=${reason}: ${error}`,
     );
+  }
+
+  // A prompt-only tone has no deterministic implementation. Local mode reports
+  // that honestly; the older fast paths keep the transform they had.
+  if (styled === null && reason !== "local-mode" && canApplyFastStyle(toneId)) {
+    try {
+      styled = applyFastStyle(rawTranscript, toneId ?? null, {
+        dictionaryTerms,
+      });
+    } catch (error) {
+      getLogger().warning(
+        `Fast local style failed for tone=${toneId}, reason=${reason}: ${error}`,
+      );
+    }
+  }
+
+  if (styled === null) {
+    if (reason === "local-mode") {
+      metadata.postProcessUnsupportedLocal = true;
+      metadata.postProcessUnsupportedLocalReason = failed ? "error" : "style";
+      getLogger().warning(
+        failed
+          ? `Local mode failed to style tone=${toneId}`
+          : `Local mode has no local profile for tone=${toneId}`,
+      );
+    }
     return null;
   }
 
@@ -689,6 +745,10 @@ export const applyFastLocalStyle = ({
   // raw transcript when no provider is configured, the provider request when
   // one is.
   if (styled.trim().length === 0) {
+    if (reason === "local-mode") {
+      metadata.postProcessUnsupportedLocal = true;
+      metadata.postProcessUnsupportedLocalReason = "empty";
+    }
     getLogger().warning(
       `Fast local style produced no output for tone=${toneId}, reason=${reason}`,
     );
@@ -696,7 +756,7 @@ export const applyFastLocalStyle = ({
   }
 
   const fastDurationMs = Math.round(performance.now() - startedAt);
-  metadata.postProcessMode = "fast";
+  metadata.postProcessMode = reason === "local-mode" ? "local" : "fast";
   metadata.postProcessModel = null;
   metadata.postprocessDurationMs = fastDurationMs;
   recordFastStyleTruncation(
@@ -800,6 +860,7 @@ const runPostProcessingRequest = async ({
       warnings,
       reason: "llm-failed",
       dictionaryTerms: getFastStyleDictionaryTerms(state),
+      language: dictationLanguage,
     });
     if (fast !== null) {
       recordPostProcessFailure(
@@ -850,7 +911,6 @@ const applyPostProcessing = async (
     onPolishStart,
   }: PostProcessInput,
   state: AppState,
-  gen: ReturnType<typeof getGenerateTextRepo>,
   metadata: PostProcessMetadata,
   warnings: string[],
 ): Promise<string> => {
@@ -860,6 +920,68 @@ const applyPostProcessing = async (
     metadata.postProcessMode = "none";
     return rawTranscript;
   }
+  // A local profile is an explicit on-device style, so it runs locally even
+  // while API mode is selected. It has no prompt, so sending it to a provider
+  // would ask the provider to apply nothing.
+  if (
+    state.settings.aiPostProcessing.mode === "local" ||
+    tone?.localProfileId
+  ) {
+    onPolishStart?.();
+    const language = dictationLanguage ?? getMyDictationLanguage(state);
+    const local = applyFastLocalStyle({
+      rawTranscript,
+      toneId,
+      metadata,
+      warnings,
+      reason: "local-mode",
+      dictionaryTerms: getFastStyleDictionaryTerms(state),
+      language,
+    });
+    if (local !== null) return local.styled;
+
+    const unsupportedReason = metadata.postProcessUnsupportedLocalReason;
+    // Each branch is a separate call with a literal descriptor because the
+    // message extractor cannot follow a ternary and would ship these warnings
+    // untranslated.
+    if (unsupportedReason === "language") {
+      warnings.push(
+        getIntl().formatMessage({
+          defaultMessage:
+            "Local styling supports English only, so this dictation was left unchanged.",
+        }),
+      );
+    } else if (unsupportedReason === "style") {
+      warnings.push(
+        getIntl().formatMessage({
+          defaultMessage:
+            "This style needs a provider, so the transcript was left unchanged.",
+        }),
+      );
+    } else if (unsupportedReason === "error") {
+      warnings.push(
+        getIntl().formatMessage({
+          defaultMessage:
+            "Local styling failed, so the transcript was left unchanged.",
+        }),
+      );
+    } else {
+      warnings.push(
+        getIntl().formatMessage({
+          defaultMessage:
+            "Local styling removed the whole transcript, so the original text was kept.",
+        }),
+      );
+    }
+    metadata.postProcessMode = "none";
+    return rawTranscript;
+  }
+
+  // Built only now, because its construction warns about a missing provider
+  // key. A Local run never calls a provider, so that warning would be false.
+  const gen = getGenerateTextRepo();
+  warnings.push(...gen.warnings);
+
   if (!gen.repo) {
     const fast = applyFastLocalStyle({
       rawTranscript,
@@ -868,6 +990,7 @@ const applyPostProcessing = async (
       warnings,
       reason: "no-llm",
       dictionaryTerms: getFastStyleDictionaryTerms(state),
+      language: dictationLanguage ?? getMyDictationLanguage(state),
     });
     if (fast !== null) {
       onPolishStart?.();
@@ -904,6 +1027,7 @@ const applyPostProcessing = async (
       warnings,
       reason: "short-input",
       dictionaryTerms: getFastStyleDictionaryTerms(state),
+      language,
     });
     // The local transform produced nothing usable (filler-only input, or a
     // throw). The provider is still configured and the user asked it to style
@@ -937,13 +1061,9 @@ export const postProcessTranscript = async (
   const metadata: PostProcessMetadata = {};
   const warnings: string[] = [];
 
-  const gen = getGenerateTextRepo();
-  warnings.push(...gen.warnings);
-
   const transcript = await applyPostProcessing(
     input,
     state,
-    gen,
     metadata,
     warnings,
   );

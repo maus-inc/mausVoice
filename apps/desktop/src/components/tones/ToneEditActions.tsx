@@ -5,7 +5,7 @@ import { FormattedMessage } from "react-intl";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
 
 export const ToneEditActions = ({
-  isSystem,
+  readOnly,
   isBusy,
   isSaving = false,
   canSave,
@@ -13,7 +13,7 @@ export const ToneEditActions = ({
   onClose,
   onSave,
 }: {
-  isSystem: boolean;
+  readOnly: boolean;
   isBusy: boolean;
   isSaving?: boolean;
   canSave: boolean;
@@ -22,7 +22,7 @@ export const ToneEditActions = ({
   onSave: () => void;
 }) => (
   <DialogActions sx={{ px: 3, pb: 2 }}>
-    {!isSystem && (
+    {!readOnly && (
       <Button
         variant="text"
         onClick={onDelete}

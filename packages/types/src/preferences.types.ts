@@ -65,6 +65,11 @@ export type UserPreferences = {
    * "api", because "none" already styles every dictation locally.
    */
   fastStyleShortDictationsEnabled: boolean;
+  /**
+   * JSON object of tone id -> local style profile overrides. Null keeps every
+   * built-in style on its built-in profile.
+   */
+  localStyleProfiles: Nullable<string>;
   /** Review transcript text in the composer before inserting it. */
   reviewBeforeInsert: Nullable<boolean>;
   /** Tools enabled for agent mode; null means use the built-in registry defaults. */

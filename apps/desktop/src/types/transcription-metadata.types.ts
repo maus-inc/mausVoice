@@ -44,6 +44,11 @@ export type PostProcessMetadata = {
   postProcessFallback?: boolean | null;
   /** Sanitized, non-secret error message from a failed post-processing request. */
   postProcessError?: string | null;
+  /** True when local mode could not style the dictation and returned it raw. */
+  postProcessUnsupportedLocal?: boolean | null;
+  /** Why local mode could not style the dictation, when it could not. */
+  postProcessUnsupportedLocalReason?:
+    "language" | "style" | "empty" | "error" | null;
   /**
    * Characters the fast local style path dropped from the end of an
    * over-length dictation, or null when nothing was dropped. The durable

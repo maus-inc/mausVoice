@@ -31,7 +31,13 @@ export type DatabaseTone = ToneStructuredFields & {
   isTemplateTone?: boolean;
 };
 
-export type Tone = Replace<DatabaseTone, FiremixTimestamp, number>;
+export type Tone = Replace<DatabaseTone, FiremixTimestamp, number> & {
+  /**
+   * Set only on a tone synthesized from a local style profile. Such a tone has
+   * no prompt and is never persisted; the engine reads the profile by this id.
+   */
+  localProfileId?: string;
+};
 
 export type ToneDoc = {
   id: string;

@@ -1,0 +1,384 @@
+import { describe, expect, it } from "vitest";
+import {
+  BULLETS_TONE_ID,
+  CHAT_TONE_ID,
+  CONCISE_TONE_ID,
+  EMAIL_TONE_ID,
+  FORMAL_TONE_ID,
+  NOTES_TONE_ID,
+  POLISHED_TONE_ID,
+} from "../tone.utils";
+import { applyLocalStyle, applyLocalStyleToTone } from "./engine.utils";
+import {
+  LOCAL_PROFILE_LIMIT,
+  type LocalStyleProfileOverrides,
+  type LocalStyleProfilesConfig,
+} from "./local-style.types";
+import {
+  localProfileToneId,
+  normalizeLocalStyleProfilesConfig,
+  resolveLocalStyleProfile,
+} from "./profiles.utils";
+
+const runTone = (
+  input: string,
+  toneId: string,
+  overrides: LocalStyleProfileOverrides = {},
+): string => {
+  const profile = resolveLocalStyleProfile(toneId, { [toneId]: overrides });
+  if (!profile) throw new Error(`${toneId} profile missing`);
+  return applyLocalStyle(input, profile).text;
+};
+
+const run = (
+  input: string,
+  overrides: LocalStyleProfileOverrides = {},
+): string => {
+  const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {
+    [POLISHED_TONE_ID]: overrides,
+  });
+  if (!profile) throw new Error("polished profile missing");
+  return applyLocalStyle(input, profile).text;
+};
+
+describe("local style profile resolution", () => {
+  it("does not resolve a prototype key as a built-in profile", () => {
+    expect(resolveLocalStyleProfile("__proto__")).toBeNull();
+    expect(resolveLocalStyleProfile("constructor")).toBeNull();
+  });
+});
+
+describe("local style engine", () => {
+  it("removes hesitation fillers and capitalizes", () => {
+    expect(run("um so we shipped the release")).toBe("We shipped the release.");
+  });
+
+  it("removes a spoken self-correction", () => {
+    expect(run("send it Monday no wait Tuesday")).toBe("Send it Tuesday.");
+  });
+
+  it("collapses a repeated word", () => {
+    expect(run("we we need to ship")).toBe("We need to ship.");
+  });
+
+  it("converts unambiguous spoken punctuation", () => {
+    expect(run("hello comma how are you question mark")).toBe(
+      "Hello, how are you?",
+    );
+  });
+
+  it("does not convert an ambiguous punctuation word used as a noun", () => {
+    expect(run("the period of time is long")).toBe(
+      "The period of time is long.",
+    );
+  });
+
+  it("fixes common spelling errors", () => {
+    expect(run("teh adress is wrong")).toBe("The address is wrong.");
+  });
+
+  it("keeps word boundaries across chunk seams", () => {
+    const input =
+      "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu ".repeat(
+        60,
+      );
+    const output = run(input);
+    expect(output).not.toMatch(/[a-z][A-Z]/);
+    expect(output).toContain("alpha bravo charlie");
+  });
+
+  it("keeps a space after a sentence at a chunk seam", () => {
+    const input = "This is a test sentence. ".repeat(200);
+    const output = run(input);
+    expect(output).not.toMatch(/[.!?][A-Z]/);
+  });
+
+  it("fixes word confusion and article agreement", () => {
+    expect(run("more then five people want a apple")).toBe(
+      "More than five people want an apple.",
+    );
+  });
+
+  it("applies light concision", () => {
+    expect(
+      run("we need to ship in order to hit the date", {
+        concision: "light",
+      }),
+    ).toBe("We need to ship to hit the date.");
+  });
+
+  it("expands contractions for the formal register", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {
+      [POLISHED_TONE_ID]: { register: "formal" },
+    });
+    if (!profile) throw new Error("profile missing");
+    expect(applyLocalStyle("we don't wanna go", profile).text).toBe(
+      "We do not want to go.",
+    );
+  });
+
+  it("contracts for a casual profile that asks for it", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {
+      [POLISHED_TONE_ID]: {
+        register: "casual",
+        contractions: "contract",
+      },
+    });
+    if (!profile) throw new Error("profile missing");
+    expect(applyLocalStyle("we do not want to go", profile).text).toBe(
+      "We don't want to go.",
+    );
+  });
+
+  it("contracts for the casual register without a second setting", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {
+      [POLISHED_TONE_ID]: { register: "casual" },
+    });
+    if (!profile) throw new Error("profile missing");
+    expect(applyLocalStyle("we do not want to go", profile).text).toBe(
+      "We don't want to go.",
+    );
+  });
+
+  it("lets an explicit contraction choice win over the register", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {
+      [POLISHED_TONE_ID]: { register: "formal", contractions: "contract" },
+    });
+    if (!profile) throw new Error("profile missing");
+    expect(applyLocalStyle("we do not want to go", profile).text).toBe(
+      "We don't want to go.",
+    );
+  });
+
+  it("converts regional spelling", () => {
+    expect(run("the colour is grey", { spellingVariant: "american" })).toBe(
+      "The color is gray.",
+    );
+  });
+
+  it("preserves protected addresses and paths", () => {
+    expect(run("email john@example.com about the file src/utils/test.ts")).toBe(
+      "Email john@example.com about the file src/utils/test.ts.",
+    );
+  });
+
+  it("leaves a dictionary term that looks like a spoken time alone", () => {
+    expect(run("the two pm meeting moved")).toContain("2 PM");
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {});
+    if (!profile) throw new Error("polished profile missing");
+    expect(
+      applyLocalStyle("the two pm meeting moved", profile, {
+        dictionaryTerms: ["Two PM"],
+      }).text,
+    ).toContain("Two PM");
+  });
+
+  it("keeps a disabled cleanup category disabled", () => {
+    expect(run("um we shipped", { cleanup: { fillers: false } })).toBe(
+      "Um we shipped.",
+    );
+  });
+
+  it("is idempotent", () => {
+    const first = run("um teh colour is wrong in order to test");
+    expect(run(first)).toBe(first);
+  });
+
+  it("numbers note items when the profile asks for it", () => {
+    const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
+      [NOTES_TONE_ID]: { listMarker: "numbered" },
+    });
+    if (!profile) throw new Error("notes profile missing");
+    expect(applyLocalStyle("buy milk. call mom.", profile).text).toBe(
+      "Notes\n1. Buy milk\n2. Call mom",
+    );
+  });
+
+  it("formats bullets", () => {
+    const result = applyLocalStyleToTone(
+      "buy milk. call mom. send the invoice.",
+      BULLETS_TONE_ID,
+      undefined,
+    );
+    expect(result?.text).toBe("- Buy milk\n- Call mom\n- Send the invoice");
+  });
+
+  it("formats a chat message", () => {
+    const result = applyLocalStyleToTone(
+      "hey can you send the file over",
+      CHAT_TONE_ID,
+      undefined,
+    );
+    expect(result?.text).toBe("Hey can you send the file over?");
+  });
+
+  it("formats an email with a greeting and a closing", () => {
+    const result = applyLocalStyleToTone(
+      "hi team. the release is ready. thanks.",
+      EMAIL_TONE_ID,
+      undefined,
+    );
+    expect(result?.text).toContain("Hi team.");
+    expect(result?.text).toContain("Thanks.");
+  });
+
+  it("formats notes with an action", () => {
+    const result = applyLocalStyleToTone(
+      "the weather is wet. we need to ship today.",
+      NOTES_TONE_ID,
+      undefined,
+    );
+    expect(result?.text).toContain("- The weather is wet");
+    expect(result?.text).toContain("- [ ] We need to ship today");
+  });
+
+  it("returns null for a tone with no local profile", () => {
+    expect(applyLocalStyleToTone("hello", "custom-prompt", undefined)).toBe(
+      null,
+    );
+  });
+});
+
+describe("local style profiles", () => {
+  const config: LocalStyleProfilesConfig = {
+    builtIn: { [POLISHED_TONE_ID]: { contractions: "expand" } },
+    custom: [
+      {
+        id: "p1",
+        name: "Formal notes",
+        baseToneId: NOTES_TONE_ID,
+        overrides: { register: "formal", contractions: "expand" },
+      },
+    ],
+  };
+
+  it("applies a built-in override", () => {
+    const result = applyLocalStyleToTone(
+      "we're shipping the release today",
+      POLISHED_TONE_ID,
+      config,
+    );
+    expect(result?.text).toBe("We are shipping the release today.");
+  });
+
+  it("resolves a custom profile over its base style", () => {
+    const result = applyLocalStyleToTone(
+      "we're shipping the release",
+      localProfileToneId("p1"),
+      config,
+      {},
+      "p1",
+    );
+    expect(result?.text).toContain("- We are shipping the release");
+  });
+
+  it("returns null for a prompt-only tone", () => {
+    expect(
+      applyLocalStyleToTone("hello there", "custom-prompt", config),
+    ).toBeNull();
+  });
+
+  it("returns null for a custom profile that no longer exists", () => {
+    expect(
+      applyLocalStyleToTone(
+        "hello there",
+        localProfileToneId("missing"),
+        config,
+        {},
+        "missing",
+      ),
+    ).toBeNull();
+  });
+
+  it("drops unknown built-in overrides and invalid custom bases", () => {
+    const normalized = normalizeLocalStyleProfilesConfig({
+      builtIn: { unknown: { concision: "strong" }, [POLISHED_TONE_ID]: {} },
+      custom: [
+        { id: "ok", name: "Ok", baseToneId: POLISHED_TONE_ID, overrides: {} },
+        { id: "bad", name: "Bad", baseToneId: "unknown", overrides: {} },
+        { id: "broken", name: "", baseToneId: POLISHED_TONE_ID },
+        { id: "ok", name: "Duplicate", baseToneId: POLISHED_TONE_ID },
+      ],
+    });
+    expect(Object.keys(normalized.builtIn)).toEqual([POLISHED_TONE_ID]);
+    expect(normalized.custom.map((profile) => profile.id)).toEqual(["ok"]);
+    expect(normalized.custom[0].name).toBe("Ok");
+  });
+
+  it("drops profile ids that are unsafe as tone ids", () => {
+    const normalized = normalizeLocalStyleProfilesConfig({
+      custom: [
+        {
+          id: "local:break",
+          name: "Break",
+          baseToneId: POLISHED_TONE_ID,
+          overrides: {},
+        },
+        {
+          id: "has space",
+          name: "Space",
+          baseToneId: POLISHED_TONE_ID,
+          overrides: {},
+        },
+        {
+          id: "x".repeat(65),
+          name: "Long",
+          baseToneId: POLISHED_TONE_ID,
+          overrides: {},
+        },
+        {
+          id: "safe",
+          name: "Safe",
+          baseToneId: POLISHED_TONE_ID,
+          overrides: {},
+        },
+      ],
+    });
+    expect(normalized.custom.map((profile) => profile.id)).toEqual(["safe"]);
+  });
+
+  it("caps the number of stored profiles", () => {
+    const normalized = normalizeLocalStyleProfilesConfig({
+      custom: Array.from({ length: LOCAL_PROFILE_LIMIT + 5 }, (_, index) => ({
+        id: `p${index}`,
+        name: `Profile ${index}`,
+        baseToneId: POLISHED_TONE_ID,
+        overrides: {},
+      })),
+    });
+    expect(normalized.custom).toHaveLength(LOCAL_PROFILE_LIMIT);
+  });
+});
+
+describe("profile controls", () => {
+  it("keeps contractions and casual words when a formal profile asks", () => {
+    expect(
+      runTone("we're gonna ship it", FORMAL_TONE_ID, {
+        contractions: "keep",
+        register: "neutral",
+      }),
+    ).toBe("We're gonna ship it.");
+  });
+
+  it("keeps hedges and redundant phrases when concision is off", () => {
+    expect(
+      runTone("I think in order to ship we need tests", CONCISE_TONE_ID, {
+        concision: "off",
+      }),
+    ).toBe("I think in order to ship we need tests.");
+  });
+
+  it("keeps a formal connective when a chat profile has concision off", () => {
+    expect(
+      runTone("Furthermore, we need tests", CHAT_TONE_ID, {
+        concision: "off",
+      }),
+    ).toBe("Furthermore, we need tests.");
+  });
+
+  it("leaves punctuation and casing alone when punctuation is off", () => {
+    expect(run("we need tests", { grammar: { punctuation: false } })).toBe(
+      "we need tests",
+    );
+  });
+});

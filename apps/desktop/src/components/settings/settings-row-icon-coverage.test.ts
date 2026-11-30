@@ -317,6 +317,7 @@ describe("settings row icon coverage", () => {
     // the audit is known to cover, and a surface that renders rows without
     // appearing here means the walk broke, not that the surface is fine.
     expect(sources.map(({ path }) => path).sort()).toEqual([
+      "apps/desktop/src/components/settings/LocalStyleProfilesSettings.tsx",
       "apps/desktop/src/components/settings/PillPlacementSetting.tsx",
       "apps/desktop/src/components/settings/UpdateChannelSetting.tsx",
       "apps/desktop/src/components/settings/UpdateSettingSection.tsx",

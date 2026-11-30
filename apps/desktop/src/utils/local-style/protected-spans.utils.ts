@@ -1,0 +1,159 @@
+/**
+ * Spans a correction rule must not rewrite.
+ *
+ * A deterministic engine earns trust by leaving the things a speaker cannot
+ * afford to lose alone: addresses, paths, code, quoted text, numbers, and the
+ * names in the user's dictionary. Every rule asks this module before it edits.
+ * A specific, unambiguous rule such as self-correction is allowed to overlap a
+ * span, because dropping the abandoned half of a correction is the whole point
+ * of that rule.
+ */
+export type ProtectedSpanKind =
+  | "url"
+  | "email"
+  | "code"
+  | "file-path"
+  | "quoted"
+  | "number"
+  | "identifier"
+  | "handle"
+  | "dictionary";
+
+export type ProtectedSpan = {
+  start: number;
+  end: number;
+  kind: ProtectedSpanKind;
+};
+
+type ProtectedPattern = {
+  kind: ProtectedSpanKind;
+  pattern: RegExp;
+};
+
+const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
+  { kind: "url", pattern: /\bhttps?:\/\/[^\s<>"'`]+/giu },
+  { kind: "url", pattern: /\bwww\.[^\s<>"'`]+/giu },
+  {
+    kind: "email",
+    pattern: /\b[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+\b/gu,
+  },
+  { kind: "code", pattern: /`[^`\n]{1,500}`/gu },
+  { kind: "quoted", pattern: /"[^"\n]{1,500}"/gu },
+  { kind: "quoted", pattern: /“[^”\n]{1,500}”/gu },
+  {
+    kind: "file-path",
+    pattern: /(?:[A-Za-z]:\\[^\s"'`]+|\/(?:[\w.-]+\/)+[\w.-]+)/gu,
+  },
+  {
+    kind: "file-path",
+    pattern:
+      /\b[\w.-]+\.(?:ts|tsx|js|jsx|json|py|rs|go|java|c|cc|cpp|h|hpp|cs|rb|php|sh|md|txt|yml|yaml|toml|sql|html|css|scss)\b/gu,
+  },
+  {
+    kind: "number",
+    pattern: /\b\d{1,2}:\d{2}(?::\d{2})?(?:\s?[ap]\.?m\.?)?\b/giu,
+  },
+  { kind: "number", pattern: /\b\d{4}-\d{2}-\d{2}\b/gu },
+  { kind: "number", pattern: /\$\d[\d,]*(?:\.\d+)?/gu },
+  {
+    kind: "number",
+    pattern: /\b\d[\d,]*(?:\.\d+)?(?:%|st|nd|rd|th)?\b/gu,
+  },
+  { kind: "identifier", pattern: /\b[A-Z]{2,}s?\b/gu },
+  {
+    kind: "identifier",
+    pattern: /\b[\p{L}\p{N}_]*[\p{Ll}][\p{Lu}][\p{L}\p{N}_]*\b/gu,
+  },
+  {
+    kind: "identifier",
+    pattern: /\b[\p{L}\p{N}]+(?:_[\p{L}\p{N}]+)+\b/gu,
+  },
+  { kind: "identifier", pattern: /\bv?\d+\.\d+(?:\.\d+)*\b/gu },
+  { kind: "handle", pattern: /[@#][\p{L}\p{N}_-]{2,}/gu },
+];
+
+const escapeRegExp = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+
+const dictionaryTermSpans = (
+  text: string,
+  terms: readonly string[],
+): ProtectedSpan[] => {
+  const spans: ProtectedSpan[] = [];
+  for (const term of terms) {
+    if (term.length < 2) continue;
+    const pattern = new RegExp(
+      String.raw`(?<![\p{L}\p{N}])${escapeRegExp(term)}(?![\p{L}\p{N}])`,
+      "giu",
+    );
+    for (const match of text.matchAll(pattern)) {
+      if (match.index === undefined) continue;
+      spans.push({
+        start: match.index,
+        end: match.index + match[0].length,
+        kind: "dictionary",
+      });
+    }
+  }
+  return spans;
+};
+
+const mergeSpans = (spans: ProtectedSpan[]): ProtectedSpan[] => {
+  if (spans.length <= 1) return spans;
+  const sorted = [...spans].sort(
+    (left, right) => left.start - right.start || left.end - right.end,
+  );
+  const merged: ProtectedSpan[] = [sorted[0]];
+  for (const span of sorted.slice(1)) {
+    const last = merged[merged.length - 1];
+    if (span.start <= last.end) {
+      last.end = Math.max(last.end, span.end);
+      continue;
+    }
+    merged.push({ ...span });
+  }
+  return merged;
+};
+
+/**
+ * Every span in `text` that a generic correction must leave alone.
+ *
+ * Dictionary terms are included so a user's canonical spelling is never
+ * rewritten by a spelling or grammar rule. The dictionary casing pass runs
+ * after every correction and is the one thing allowed to touch them.
+ */
+export const findProtectedSpans = (
+  text: string,
+  dictionaryTerms: readonly string[] = [],
+): ProtectedSpan[] => {
+  if (!text) return [];
+  const spans: ProtectedSpan[] = [];
+  for (const { kind, pattern } of PROTECTED_PATTERNS) {
+    for (const match of text.matchAll(pattern)) {
+      if (match.index === undefined) continue;
+      spans.push({
+        start: match.index,
+        end: match.index + match[0].length,
+        kind,
+      });
+    }
+  }
+  spans.push(...dictionaryTermSpans(text, dictionaryTerms));
+  return mergeSpans(spans);
+};
+
+/**
+ * Whether `[start, end)` touches a protected span. Half-open, so a rule that
+ * ends exactly where a span starts is allowed.
+ */
+export const overlapsProtectedSpan = (
+  start: number,
+  end: number,
+  spans: readonly ProtectedSpan[],
+): boolean => {
+  for (const span of spans) {
+    if (span.start >= end) return false;
+    if (span.end > start) return true;
+  }
+  return false;
+};

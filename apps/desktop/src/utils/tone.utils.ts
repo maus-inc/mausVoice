@@ -5,15 +5,29 @@ import { AppState } from "../state/app.state";
 import { getEffectiveStylingMode } from "./feature.utils";
 import { getMyUser, getMyUserPreferences } from "./user.utils";
 
-export const POLISHED_TONE_ID = "default";
-export const VERBATIM_TONE_ID = "verbatim";
-export const EMAIL_TONE_ID = "email";
-export const CHAT_TONE_ID = "chat";
-export const FORMAL_TONE_ID = "formal";
-export const PROMPT_TONE_ID = "prompt";
-export const BULLETS_TONE_ID = "bullets";
-export const CONCISE_TONE_ID = "concise";
-export const NOTES_TONE_ID = "notes";
+import {
+  BULLETS_TONE_ID,
+  CHAT_TONE_ID,
+  CONCISE_TONE_ID,
+  EMAIL_TONE_ID,
+  FORMAL_TONE_ID,
+  NOTES_TONE_ID,
+  POLISHED_TONE_ID,
+  PROMPT_TONE_ID,
+  VERBATIM_TONE_ID,
+} from "./tone-ids";
+
+export {
+  BULLETS_TONE_ID,
+  CHAT_TONE_ID,
+  CONCISE_TONE_ID,
+  EMAIL_TONE_ID,
+  FORMAL_TONE_ID,
+  NOTES_TONE_ID,
+  POLISHED_TONE_ID,
+  PROMPT_TONE_ID,
+  VERBATIM_TONE_ID,
+};
 
 export const getDefaultSystemTones = (): Tone[] => {
   const intl = getIntl();
@@ -324,6 +338,16 @@ export const getToneById = (
 ): Nullable<Tone> => {
   return getRec(state.toneById, id) ?? null;
 };
+
+/**
+ * Whether a tone can be opened in the prompt editor. A local profile is
+ * synthesized from preferences and has no prompt or database row, so editing
+ * it through the tone editor would write to nothing. It is edited in the local
+ * profiles panel instead.
+ */
+export const isToneReadOnly = (
+  tone: Pick<Tone, "isSystem" | "isGlobal" | "localProfileId">,
+): boolean => Boolean(tone.isSystem || tone.isGlobal || tone.localProfileId);
 
 export type TemplateToneConfig = {
   kind: "template";

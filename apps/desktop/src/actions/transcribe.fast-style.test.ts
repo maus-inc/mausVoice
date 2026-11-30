@@ -27,6 +27,7 @@ const run = (rawTranscript: string, toneId: string) => {
     metadata,
     warnings,
     reason: "no-llm",
+    language: "en",
   });
   return { result, metadata, warnings };
 };

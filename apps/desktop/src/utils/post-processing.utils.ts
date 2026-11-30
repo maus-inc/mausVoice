@@ -38,5 +38,8 @@ export const isStyleSelectionAvailable = (_state: AppState): boolean => true;
  * without a provider.
  */
 export const toneNeedsLlm = (
-  tone: Pick<Tone, "id" | "shouldDisablePostProcessing">,
-): boolean => !tone.shouldDisablePostProcessing && !canApplyFastStyle(tone.id);
+  tone: Pick<Tone, "id" | "shouldDisablePostProcessing" | "localProfileId">,
+): boolean =>
+  !tone.shouldDisablePostProcessing &&
+  !tone.localProfileId &&
+  !canApplyFastStyle(tone.id);

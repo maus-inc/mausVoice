@@ -69,6 +69,11 @@ export const upsertTone = async (
 ): Promise<Tone> =>
   withLocalDataWrite(async (lease) => {
     try {
+      if (tone.localProfileId) {
+        throw new Error(
+          "Local profile styles are edited in the local profiles panel.",
+        );
+      }
       const saved = await getToneRepo().upsertTone(tone, lease);
 
       produceAppState((draft) => {

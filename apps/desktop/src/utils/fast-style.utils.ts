@@ -207,7 +207,7 @@ type Chunk = { text: string; startsSentence: boolean };
  * under four tones, because the whitespace fallback returns the index OF a space and the
  * trim removed the one character that had marked the chunk as mid-sentence.
  */
-const splitIntoChunks = (text: string): Chunk[] => {
+export const splitIntoChunks = (text: string): Chunk[] => {
   if (text.length <= MAX_INPUT_CHARS) return [{ text, startsSentence: true }];
 
   const chunks: Chunk[] = [];
@@ -281,7 +281,7 @@ export const measureFastStyleTruncation = (
   _raw: string,
 ): { keptChars: number; droppedChars: number } | null => null;
 
-const FILLER_RE = /\b(?:u[hm]+|er+|ah+|h?mm+)\b[,\s]*/gi;
+export const FILLER_RE = /\b(?:u[hm]+|er+|ah+|h?mm+)\b[,\s]*/gi;
 
 // Conservative: only clear multi-word fillers that cannot be content. "like",
 // "basically", "literally", "so", "well" and "actually" must not be deleted
@@ -324,31 +324,31 @@ const FILLER_RE = /\b(?:u[hm]+|er+|ah+|h?mm+)\b[,\s]*/gi;
 // measured over 180 probes that placed ONE marker at a time, which passed in either order
 // and was not enough: two markers in one string is the axis that decides it, and it is
 // pinned by a test.
-const EXTRA_FILLER_LEADING_RE = /^you know\b\s*(?:,\s*|$)/gi;
-const EXTRA_FILLER_MID_RE = /,\s*you know\b\s*(?:,\s*|[.!?]+|$)/gi;
+export const EXTRA_FILLER_LEADING_RE = /^you know\b\s*(?:,\s*|$)/gi;
+export const EXTRA_FILLER_MID_RE = /,\s*you know\b\s*(?:,\s*|[.!?]+|$)/gi;
 // One list, two patterns. `EXTRA_FILLER_COMMA_LEADING_RE` matches a comma-filled
 // connective that OPENED the text, and `EXTRA_FILLER_COMMA_MID_RE` one that sat inside a
 // clause; together they are the whole of what the single pattern used to do, and they are
 // kept apart because only the first is wrong on a chunk that merely continues a sentence.
 // The marker list is written once so the two cannot drift apart.
 const EXTRA_FILLER_COMMA_MARKERS = "I mean|so|well";
-const EXTRA_FILLER_COMMA_LEADING_RE = new RegExp(
+export const EXTRA_FILLER_COMMA_LEADING_RE = new RegExp(
   String.raw`^(?:${EXTRA_FILLER_COMMA_MARKERS})\s*,\s*`,
   "gi",
 );
-const EXTRA_FILLER_COMMA_MID_RE = new RegExp(
+export const EXTRA_FILLER_COMMA_MID_RE = new RegExp(
   String.raw`\s(?:${EXTRA_FILLER_COMMA_MARKERS})\s*,\s*`,
   "gi",
 );
-const SO_WELL_LEADING_RE = /^(?:so|well|yeah|okay|ok)\b[,\s]*/i;
+export const SO_WELL_LEADING_RE = /^(?:so|well|yeah|okay|ok)\b[,\s]*/i;
 
-const REPEATED_WORD_RE = /\b(\w+)\s+\1\b/gi;
+export const REPEATED_WORD_RE = /\b(\w+)\s+\1\b/gi;
 
 // Self-correction: "X, actually, Y" -> keep Y. Limit to 60 chars of lead-in to
 // avoid backtracking. Every marker must be comma-delimited on both sides, so
 // ordinary "no" ("I told him no, then we left") and ordinary "I mean" ("the
 // mean of the data, I mean it statistically") are left alone.
-const SELF_CORRECTION_PRECISE_RE =
+export const SELF_CORRECTION_PRECISE_RE =
   /[^.!?]{1,60},\s*(?:actually,|no,|I mean,|or rather,)\s*/gi;
 
 const CONTRACTION_MAP: Record<string, string> = {
@@ -418,7 +418,7 @@ const BARE_STEMS_THAT_ARE_WORDS = new Set([
   "won't", // "he was wont to nod" became "he was will not to nod"
 ]);
 
-const CONTRACTION_RES: Array<[RegExp, string]> = Object.entries(
+export const CONTRACTION_RES: Array<[RegExp, string]> = Object.entries(
   CONTRACTION_MAP,
 ).map(([contraction, expansion]) => {
   const pattern = BARE_STEMS_THAT_ARE_WORDS.has(contraction)
@@ -429,10 +429,10 @@ const CONTRACTION_RES: Array<[RegExp, string]> = Object.entries(
 
 // Conservative hedging: only clear meta-commentary, not words that change
 // meaning like "rather" in "I would rather not go" or "maybe" as content.
-const HEDGING_RE =
+export const HEDGING_RE =
   /\b(?:I think|I guess|in my opinion|sort of|kind of)\b\s+(\S)/gi;
 
-const REDUNDANT_PHRASES: Array<[RegExp, string]> = [
+export const REDUNDANT_PHRASES: Array<[RegExp, string]> = [
   [/\bin order to\b/gi, "to"],
   [/\bdue to the fact that\b/gi, "because"],
   [/\bat this point in time\b/gi, "now"],
@@ -523,7 +523,7 @@ const SPOKEN_EMAIL_RE = new RegExp(
   "giu",
 );
 
-const capitalizeFirst = (s: string): string =>
+export const capitalizeFirst = (s: string): string =>
   s.length === 0 ? s : s[0].toUpperCase() + s.slice(1);
 
 /**
@@ -554,7 +554,7 @@ const deleteLeadingPhrase = (text: string, phrase: RegExp): string =>
  * terminator came back with a full stop at the seam, and the following chunk was
  * capitalized as though a new sentence began there.
  */
-const ensureSentencePunctuation = (
+export const ensureSentencePunctuation = (
   sentence: string,
   isFinal = true,
 ): string => {
@@ -564,7 +564,7 @@ const ensureSentencePunctuation = (
   return isFinal ? `${trimmed}.` : trimmed;
 };
 
-const splitIntoSentences = (text: string): string[] => {
+export const splitIntoSentences = (text: string): string[] => {
   const normalized = text.replace(/\s+/g, " ").trim();
   if (!normalized) return [];
   if (CONTAINS_TERMINATOR_RE.test(normalized)) {
@@ -647,7 +647,7 @@ const removeFillerWords = (
 const SELF_CORRECTION_MARKER_SOURCE =
   "no wait make that|no wait|wait no|make that|or rather|sorry i meant|i meant";
 
-const SELF_CORRECTION_UNPUNCTUATED_RE = new RegExp(
+export const SELF_CORRECTION_UNPUNCTUATED_RE = new RegExp(
   String.raw`(\S+)(\s+(?:${SELF_CORRECTION_MARKER_SOURCE})\s*,?\s+)(\S+)`,
   "gi",
 );
@@ -735,7 +735,7 @@ const selfCorrectionWord = (text: string): string =>
  * wait make that thursday" handed in "wait"), or when an infinitive follows the
  * marker ("sorry i meant to call you" is an apology, not a correction).
  */
-const isSelfCorrection = (lead: string, after: string): boolean => {
+export const isSelfCorrection = (lead: string, after: string): boolean => {
   const cleanedLead = selfCorrectionWord(lead);
   if (!cleanedLead || SELF_CORRECTION_LEAD_STOPLIST.has(cleanedLead)) {
     return false;
@@ -850,10 +850,13 @@ const toPolished = (
   raw: string,
   isFinal = true,
   startsSentence = true,
+  prepared = false,
 ): string => {
-  let text = cleanDictation(raw, startsSentence);
+  let text = prepared
+    ? assertWithinChunkSize(raw).trim()
+    : cleanDictation(raw, startsSentence);
   if (!text) return text;
-  text = fixCapitalizationAndPunctuation(text, isFinal);
+  if (!prepared) text = fixCapitalizationAndPunctuation(text, isFinal);
   text = breakIntoParagraphs(text, 3);
   text = text.replaceAll("—", "-");
   return text;
@@ -891,7 +894,7 @@ const isShortEnoughToLift = (
  * chunk's end. Both silently re-order sentences the speaker said in a
  * different order, which is the same class of defect as dropping them.
  */
-const splitEmailSections = (
+export const splitEmailSections = (
   sentences: string[],
   {
     liftGreeting,
@@ -929,7 +932,7 @@ const splitEmailSections = (
   return { greeting, body, closing };
 };
 
-const joinEmailBlocks = (blocks: string[]): string =>
+export const joinEmailBlocks = (blocks: string[]): string =>
   blocks
     .filter(Boolean)
     .join("\n\n")
@@ -943,17 +946,20 @@ const toEmail = (
     liftClosing,
     isFinal,
     startsSentence,
+    prepared = false,
   }: {
     liftGreeting: boolean;
     liftClosing: boolean;
     isFinal: boolean;
     startsSentence: boolean;
+    prepared?: boolean;
   },
 ): string => {
   const polished = toPolished(
     assertWithinChunkSize(raw),
     isFinal,
     startsSentence,
+    prepared,
   );
   const sentences = splitIntoSentences(polished);
   if (sentences.length === 0) return polished;
@@ -972,11 +978,18 @@ const toEmail = (
 const CHAT_CONNECTIVE_RE =
   /\b(?:furthermore|moreover|additionally|consequently)\b[,\s]+(\S)/gi;
 
-const toChat = (raw: string, isFinal = true, startsSentence = true): string => {
-  let text = cleanDictation(raw, startsSentence);
+const toChat = (
+  raw: string,
+  isFinal = true,
+  startsSentence = true,
+  prepared = false,
+): string => {
+  const text = prepared
+    ? assertWithinChunkSize(raw).trim()
+    : cleanDictation(raw, startsSentence);
   const sentences = splitIntoSentences(text);
   const cleaned = sentences
-    .map((s) => deleteLeadingPhrase(s, CHAT_CONNECTIVE_RE))
+    .map((s) => (prepared ? s : deleteLeadingPhrase(s, CHAT_CONNECTIVE_RE)))
     .map((s) => s.replace(/^[,.\s]+/, "").trim())
     .filter(Boolean);
   let joined = cleaned
@@ -987,7 +1000,9 @@ const toChat = (raw: string, isFinal = true, startsSentence = true): string => {
   // directly rather than going through the shared helper. The terminator test is
   // `ENDS_SENTENCE_RE` rather than a bare `[.!?]`, so a dictation already ending in
   // `…`, `。`, `！` or `？` does not pick up a second, ASCII, stop on a CJK sentence.
-  if (isFinal && joined && !ENDS_SENTENCE_RE.test(joined)) joined += ".";
+  if (!prepared && isFinal && joined && !ENDS_SENTENCE_RE.test(joined)) {
+    joined += ".";
+  }
   return joined;
 };
 
@@ -1003,7 +1018,7 @@ const toChat = (raw: string, isFinal = true, startsSentence = true): string => {
  * comma that moved to the front survives as its own defect, at any sentence start
  * rather than only at index 0.
  */
-const INFORMAL_REWRITES: ReadonlyArray<readonly [RegExp, string]> = [
+export const INFORMAL_REWRITES: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bgonna\b/gi, "going to"],
   [/\bwanna\b/gi, "want to"],
   [/\bgotta\b/gi, "got to"],
@@ -1014,7 +1029,7 @@ const INFORMAL_REWRITES: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bnope\b/gi, "no"],
 ];
 
-const rewriteInformalRegister = (text: string): string => {
+export const rewriteInformalRegister = (text: string): string => {
   let out = text;
   for (const [pattern, replacement] of INFORMAL_REWRITES) {
     out = out.replace(pattern, replacement);
@@ -1022,7 +1037,7 @@ const rewriteInformalRegister = (text: string): string => {
   return out;
 };
 
-const expandContractions = (text: string): string => {
+export const expandContractions = (text: string): string => {
   let out = text;
   for (const [re, expansion] of CONTRACTION_RES) {
     out = out.replace(re, (match: string) => {
@@ -1037,12 +1052,16 @@ const toFormal = (
   raw: string,
   isFinal = true,
   startsSentence = true,
+  prepared = false,
 ): string => {
-  const text = rewriteInformalRegister(
-    expandContractions(
-      toPolished(assertWithinChunkSize(raw), isFinal, startsSentence),
-    ),
-  )
+  const polished = toPolished(
+    assertWithinChunkSize(raw),
+    isFinal,
+    startsSentence,
+    prepared,
+  );
+  if (prepared) return polished;
+  const text = rewriteInformalRegister(expandContractions(polished))
     .replace(/\s{2,}/g, " ")
     .trim();
   return fixCapitalizationAndPunctuation(text, isFinal);
@@ -1057,8 +1076,11 @@ const toPrompt = (
   raw: string,
   isFinal = true,
   startsSentence = true,
+  prepared = false,
 ): string => {
-  let text = cleanDictation(raw, startsSentence);
+  let text = prepared
+    ? assertWithinChunkSize(raw).trim()
+    : cleanDictation(raw, startsSentence);
   // Both are anchored to `^` and both DELETE, and `PROMPT_REQUEST_RE` is the one that
   // takes request words: `Can you send that file over again` at a whitespace seam came
   // back as `Send it again`. Gated for the same reason as `SO_WELL_LEADING_RE` above.
@@ -1072,6 +1094,7 @@ const toPrompt = (
   const out = text.trim() || raw.trim();
   if (!out) return out;
   const cased = capitalizeFirst(out);
+  if (prepared) return cased;
   // This appends directly rather than going through `ensureSentencePunctuation`, so
   // it needs `isFinal` as well, and it needs the same CJK-aware terminator test: a
   // bare `[.!?]` left "第一句。" coming back as "第一句。.".
@@ -1100,8 +1123,14 @@ export const stripEdgePunctuation = (text: string): string => {
   return text.slice(start, end);
 };
 
-const toBullets = (raw: string, startsSentence = true): string => {
-  let text = cleanDictation(raw, startsSentence);
+const toBullets = (
+  raw: string,
+  startsSentence = true,
+  prepared = false,
+): string => {
+  const text = prepared
+    ? assertWithinChunkSize(raw).trim()
+    : cleanDictation(raw, startsSentence);
 
   const sentences = splitIntoSentences(text);
   if (sentences.length === 0) return text;
@@ -1137,8 +1166,12 @@ const toConcise = (
   raw: string,
   isFinal = true,
   startsSentence = true,
+  prepared = false,
 ): string => {
-  let text = cleanDictation(raw, startsSentence);
+  let text = prepared
+    ? assertWithinChunkSize(raw).trim()
+    : cleanDictation(raw, startsSentence);
+  if (prepared) return text.replace(/\s{2,}/g, " ").trim();
   text = deleteLeadingPhrase(text, HEDGING_RE);
   for (const [re, repl] of REDUNDANT_PHRASES) {
     text = text.replace(re, repl);
@@ -1151,7 +1184,7 @@ const ACTION_SENTENCE_RE =
   /\b(?:need to|should|must|will|todo|action|next step|follow up|decide|decision)\b/i;
 
 /** What one chunk's sentences are: the ordinary ones, and the ones that name an action. */
-type NoteBuckets = { notes: string[]; actions: string[] };
+export type NoteBuckets = { notes: string[]; actions: string[] };
 
 /**
  * Split ONE chunk's sentences into the two buckets, without emitting either.
@@ -1161,8 +1194,14 @@ type NoteBuckets = { notes: string[]; actions: string[] };
  * chunk, and the RESULT is accumulated across all of them before anything is written -- see
  * `applyFastStyle`.
  */
-const classifyForNotes = (raw: string, startsSentence = true): NoteBuckets => {
-  let text = cleanDictation(raw, startsSentence);
+export const classifyForNotes = (
+  raw: string,
+  startsSentence = true,
+  prepared = false,
+): NoteBuckets => {
+  const text = prepared
+    ? assertWithinChunkSize(raw).trim()
+    : cleanDictation(raw, startsSentence);
   const notes: string[] = [];
   const actions: string[] = [];
   for (const sentence of splitIntoSentences(text)) {
@@ -1187,7 +1226,7 @@ const mergeNoteBuckets = (
  * One call for the WHOLE dictation rather than one per chunk, which is the whole point --
  * see `applyFastStyle`.
  */
-const renderNotes = (buckets: NoteBuckets): string => {
+export const renderNotes = (buckets: NoteBuckets): string => {
   const { notes, actions } = buckets;
   const parts: string[] = [];
   if (notes.length > 0) {
@@ -1245,6 +1284,7 @@ const applyStyleToChunk = (
   chunk: string,
   toneId: string,
   position: { isFirst: boolean; isLast: boolean; startsSentence: boolean },
+  prepared = false,
 ): string => {
   switch (toneId) {
     // `POLISHED_TONE_ID` IS the string "default" (`tone.utils.ts:8`), so the
@@ -1252,24 +1292,45 @@ const applyStyleToChunk = (
     // same value and could never be reached. Naming the constant only is what keeps
     // the value in one place.
     case POLISHED_TONE_ID:
-      return toPolished(chunk, position.isLast, position.startsSentence);
+      return toPolished(
+        chunk,
+        position.isLast,
+        position.startsSentence,
+        prepared,
+      );
     case EMAIL_TONE_ID:
       return toEmail(chunk, {
         liftGreeting: position.isFirst,
         liftClosing: position.isLast,
         isFinal: position.isLast,
         startsSentence: position.startsSentence,
+        prepared,
       });
     case CHAT_TONE_ID:
-      return toChat(chunk, position.isLast, position.startsSentence);
+      return toChat(chunk, position.isLast, position.startsSentence, prepared);
     case FORMAL_TONE_ID:
-      return toFormal(chunk, position.isLast, position.startsSentence);
+      return toFormal(
+        chunk,
+        position.isLast,
+        position.startsSentence,
+        prepared,
+      );
     case PROMPT_TONE_ID:
-      return toPrompt(chunk, position.isLast, position.startsSentence);
+      return toPrompt(
+        chunk,
+        position.isLast,
+        position.startsSentence,
+        prepared,
+      );
     case BULLETS_TONE_ID:
-      return toBullets(chunk, position.startsSentence);
+      return toBullets(chunk, position.startsSentence, prepared);
     case CONCISE_TONE_ID:
-      return toConcise(chunk, position.isLast, position.startsSentence);
+      return toConcise(
+        chunk,
+        position.isLast,
+        position.startsSentence,
+        prepared,
+      );
     default:
       // Custom and deprecated tones reach here only when a caller skipped
       // canApplyFastStyle. A free-form prompt cannot be honoured locally, and a
@@ -1277,6 +1338,48 @@ const applyStyleToChunk = (
       // the input unchanged rather than silently picking a different style.
       return chunk;
   }
+};
+
+/**
+ * Applies one tone to every chunk of a dictation. Shared by the cleaning path
+ * (`applyFastStyle`) and the formatting-only path (`applyFastStyleFormatting`)
+ * so the chunk boundaries, the notes reordering and the join rule cannot drift
+ * between them.
+ */
+const applyToneAcrossChunks = (
+  raw: string,
+  toneId: string,
+  prepared: boolean,
+): string => {
+  const chunks = splitIntoChunks(raw);
+
+  if (toneId === NOTES_TONE_ID) {
+    const buckets = chunks.reduce<NoteBuckets>(
+      (into, chunk) =>
+        mergeNoteBuckets(
+          into,
+          classifyForNotes(chunk.text, chunk.startsSentence, prepared),
+        ),
+      { notes: [], actions: [] },
+    );
+    return renderNotes(buckets);
+  }
+
+  const lastIndex = chunks.length - 1;
+  return chunks
+    .map((chunk, index) =>
+      applyStyleToChunk(
+        chunk.text,
+        toneId,
+        {
+          isFirst: index === 0,
+          isLast: index === lastIndex,
+          startsSentence: chunk.startsSentence,
+        },
+        prepared,
+      ),
+    )
+    .join(CHUNK_JOIN_BY_TONE[toneId] ?? " ");
 };
 
 /**
@@ -1314,7 +1417,7 @@ const applyStyleToChunk = (
 const CALENDAR_WORD_RE =
   /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|april|june|july|september|october|november|december)\b/gi;
 
-const capitalizeCalendarWords = (text: string): string =>
+export const capitalizeCalendarWords = (text: string): string =>
   text.replace(CALENDAR_WORD_RE, (match) => capitalizeFirst(match));
 
 // Words whose lowercase spelling is common enough that a dictionary term
@@ -1367,7 +1470,7 @@ export type FastStyleOptions = {
   dictionaryTerms?: readonly string[];
 };
 
-const applyDictionaryCasing = (
+export const applyDictionaryCasing = (
   text: string,
   terms: readonly string[] | undefined,
 ): string => {
@@ -1430,52 +1533,39 @@ export const applyFastStyle = (
   }
 
   try {
-    const chunks = splitIntoChunks(trimmed);
-
-    // The notes tone is the one transform whose OUTPUT is a reordering, so it cannot be
-    // applied per chunk and concatenated. `toNotes` used to split a chunk into ordinary
-    // notes and actions and emit notes-then-actions for THAT chunk; applied per chunk, a
-    // long dictation came out as
-    //
-    //     [chunk1 notes][chunk1 actions][chunk2 notes][chunk2 actions]
-    //
-    // so an action from an early chunk sat ABOVE ordinary notes from a later one, and the
-    // same content reordered purely by crossing the cap. Measured before this change: an
-    // action at 14961 characters and a note after it styled to
-    // "- [ ] We need to ship the release today" followed by
-    // "- The weather in Lagos has been unusually wet this week", where under the cap the
-    // same two sentences give the notes first and the action last.
-    //
-    // So classify every chunk and emit once. The chunk cap still applies -- each chunk goes
-    // through `classifyForNotes`, which asserts it -- and the `try` still catches a throw
-    // from any chunk, so the raw transcript remains the answer when one fails.
-    if (toneId === NOTES_TONE_ID) {
-      const buckets = chunks.reduce<NoteBuckets>(
-        (into, chunk) =>
-          mergeNoteBuckets(
-            into,
-            classifyForNotes(chunk.text, chunk.startsSentence),
-          ),
-        { notes: [], actions: [] },
-      );
-      return finalizeFastStyle(renderNotes(buckets), options);
-    }
-
-    const lastIndex = chunks.length - 1;
-    const styled = chunks
-      .map((chunk, index) =>
-        applyStyleToChunk(chunk.text, toneId, {
-          isFirst: index === 0,
-          isLast: index === lastIndex,
-          startsSentence: chunk.startsSentence,
-        }),
-      )
-      .join(CHUNK_JOIN_BY_TONE[toneId] ?? " ");
-    return finalizeFastStyle(styled, options);
+    return finalizeFastStyle(
+      applyToneAcrossChunks(trimmed, toneId, false),
+      options,
+    );
   } catch {
     // A transform threw. The raw transcript is the only answer that cannot lose
     // what was said, so it is what the caller gets.
     return rawTranscript;
+  }
+};
+
+/**
+ * Applies only the shape of a tone to text the local style engine has already
+ * cleaned.
+ *
+ * `applyFastStyle` cleans internally because the fallback paths hand it raw
+ * transcript. A profile can switch a cleanup category off, so the engine runs
+ * the corrections itself and then asks for the tone's formatting alone. Cleaning
+ * a second time here would silently restore a category the profile disabled.
+ */
+export const applyFastStyleFormatting = (
+  raw: string,
+  toneId: string | null,
+): string => {
+  const trimmed = raw.trim();
+  if (!trimmed) return trimmed;
+  if (!toneId || toneId === VERBATIM_TONE_ID || toneId === "disabled") {
+    return raw;
+  }
+  try {
+    return applyToneAcrossChunks(trimmed, toneId, true);
+  } catch {
+    return raw;
   }
 };
 

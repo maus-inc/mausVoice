@@ -4,7 +4,14 @@ import {
   type UserPreferences,
 } from "@maus-inc/types";
 import type { AppState } from "../state/app.state";
-import { produceAppState } from "../store";
+import { getAppState, produceAppState } from "../store";
+import type {
+  LocalStyleProfileOverrides,
+  LocalStyleProfilesConfig,
+} from "../utils/local-style/local-style.types";
+import { applyLocalProfileTones } from "../utils/local-style/local-profile-tones.utils";
+import { localProfileToneId } from "../utils/local-style/local-style.ids";
+import { normalizeLocalStyleProfilesConfig } from "../utils/local-style/profiles.utils";
 import {
   type PostProcessingMode,
   type TranscriptionMode,
@@ -98,6 +105,66 @@ export const setPreferredPostProcessingMode = (
       preferences.postProcessingMode = mode;
     },
   );
+
+/**
+ * Persist the whole local profile config and resynthesize the tones the style
+ * picker reads. A local profile has no prompt, so it is never sent to a
+ * provider; it only exists in this preference.
+ */
+export const setLocalStyleProfiles = (
+  config: LocalStyleProfilesConfig,
+): Promise<void> => {
+  const normalized = normalizeLocalStyleProfilesConfig(config);
+  const removedToneIds = new Set(
+    getAppState()
+      .settings.localStyleProfiles.custom.filter(
+        (profile) => !normalized.custom.some((next) => next.id === profile.id),
+      )
+      .map((profile) => localProfileToneId(profile.id)),
+  );
+
+  return persistAiPreference(
+    (draft) => {
+      draft.settings.localStyleProfiles = normalized;
+      applyLocalProfileTones(draft);
+      if (
+        draft.userPrefs?.activeToneId &&
+        removedToneIds.has(draft.userPrefs.activeToneId)
+      ) {
+        draft.userPrefs.activeToneId = null;
+      }
+      if (
+        draft.tones.selectedToneId &&
+        removedToneIds.has(draft.tones.selectedToneId)
+      ) {
+        draft.tones.selectedToneId = null;
+      }
+    },
+    (preferences) => {
+      preferences.localStyleProfiles = JSON.stringify(normalized);
+      if (
+        preferences.activeToneId &&
+        removedToneIds.has(preferences.activeToneId)
+      ) {
+        preferences.activeToneId = null;
+      }
+    },
+  );
+};
+
+export const setLocalStyleProfileOverrides = (
+  toneId: string,
+  overrides: LocalStyleProfileOverrides,
+): Promise<void> => {
+  const current = getAppState().settings.localStyleProfiles;
+  const builtIn = { ...current.builtIn };
+  if (Object.keys(overrides).length === 0) {
+    delete builtIn[toneId];
+  } else {
+    builtIn[toneId] = overrides;
+  }
+  return setLocalStyleProfiles({ ...current, builtIn });
+};
 
 export const setPreferredPostProcessingApiKeyId = (
   id: Nullable<string>,

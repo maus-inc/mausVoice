@@ -1,0 +1,166 @@
+import {
+  applyDictionaryCasing,
+  applyFastStyleFormatting,
+  capitalizeCalendarWords,
+  splitIntoSentences,
+} from "../fast-style.utils";
+import {
+  BULLETS_TONE_ID,
+  CHAT_TONE_ID,
+  EMAIL_TONE_ID,
+  NOTES_TONE_ID,
+  POLISHED_TONE_ID,
+  PROMPT_TONE_ID,
+} from "../tone.utils";
+import { runLocalCorrections } from "./corrections.utils";
+import type {
+  LocalStyleFormat,
+  LocalStyleProfile,
+  LocalStyleProfilesConfig,
+} from "./local-style.types";
+import {
+  emptyLocalStyleProfilesConfig,
+  resolveLocalStyleProfileForTone,
+} from "./profiles.utils";
+
+const FORMAT_TO_TONE: Readonly<Record<LocalStyleFormat, string>> = {
+  prose: POLISHED_TONE_ID,
+  email: EMAIL_TONE_ID,
+  chat: CHAT_TONE_ID,
+  prompt: PROMPT_TONE_ID,
+  bullets: BULLETS_TONE_ID,
+  notes: NOTES_TONE_ID,
+};
+
+export type LocalStyleOptions = {
+  dictionaryTerms?: readonly string[];
+};
+
+export type LocalStyleResult = {
+  text: string;
+  /** Rule ids that changed the text, in the order they first fired. */
+  ruleIds: readonly string[];
+};
+
+const LIST_LINE_RE = /^(?:[-*•]|\d+\.)\s+/u;
+
+/**
+ * Whether the text is already a list. A second run must not re-bullet a list,
+ * because the sentence splitter reads "1. Buy milk" as prose and would fold
+ * every item into one. Preserving a list is also the correct behaviour for a
+ * speaker who dictated one.
+ */
+const isAlreadyStructuredList = (text: string): boolean => {
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return lines.length > 0 && lines.every((line) => LIST_LINE_RE.test(line));
+};
+
+const applyParagraphMode = (
+  text: string,
+  mode: LocalStyleProfile["paragraphs"],
+): string => {
+  if (mode === "single") {
+    return text
+      .replace(/\n{2,}/g, " ")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+  }
+  if (mode === "sentence") {
+    return splitIntoSentences(text).join("\n");
+  }
+  return text;
+};
+
+const applyListMarker = (
+  text: string,
+  marker: LocalStyleProfile["listMarker"],
+): string => {
+  if (marker !== "numbered") return text;
+  let index = 0;
+  return text
+    .split("\n")
+    .map((line) => {
+      if (!line.startsWith("- ")) return line;
+      index += 1;
+      return `${index}. ${line.slice(2)}`;
+    })
+    .join("\n");
+};
+
+const applyNoteHeadings = (text: string): string => {
+  const lines = text.split("\n").filter(Boolean);
+  const firstAction = lines.findIndex((line) => line.startsWith("- [ ]"));
+  const notes = firstAction < 0 ? lines : lines.slice(0, firstAction);
+  const actions = firstAction < 0 ? [] : lines.slice(firstAction);
+  const parts: string[] = [];
+  if (notes.length > 0) parts.push(`Notes\n${notes.join("\n")}`);
+  if (actions.length > 0) parts.push(`Actions\n${actions.join("\n")}`);
+  return parts.join("\n\n");
+};
+
+/**
+ * Apply a profile to one dictation.
+ *
+ * The correction layer runs first, honouring every category switch, and the
+ * tone's formatting runs second on the cleaned text. Formatting never cleans
+ * again, so a profile that switched a category off does not get it back.
+ */
+export const applyLocalStyle = (
+  raw: string,
+  profile: LocalStyleProfile,
+  options: LocalStyleOptions = {},
+): LocalStyleResult => {
+  const trimmed = raw.trim();
+  if (!trimmed) return { text: trimmed, ruleIds: [] };
+
+  const dictionaryTerms = options.dictionaryTerms ?? [];
+  const { text: corrected, ruleIds } = runLocalCorrections(
+    trimmed,
+    profile,
+    dictionaryTerms,
+  );
+  if (!corrected.trim()) return { text: corrected, ruleIds };
+
+  const structured = profile.format === "bullets" || profile.format === "notes";
+  let formatted =
+    structured && isAlreadyStructuredList(corrected)
+      ? corrected
+      : applyFastStyleFormatting(corrected, FORMAT_TO_TONE[profile.format]);
+
+  if (profile.format === "bullets") {
+    formatted = applyListMarker(formatted, profile.listMarker);
+  } else if (profile.format === "notes") {
+    if (profile.headings) formatted = applyNoteHeadings(formatted);
+    formatted = applyListMarker(formatted, profile.listMarker);
+  } else if (profile.format === "prose") {
+    formatted = applyParagraphMode(formatted, profile.paragraphs);
+  }
+
+  const withCalendar = capitalizeCalendarWords(formatted);
+  const withDictionary = applyDictionaryCasing(withCalendar, dictionaryTerms);
+  return { text: withDictionary, ruleIds };
+};
+
+/**
+ * The local result for a tone, or null when the tone has no deterministic
+ * local implementation. Null is the honest answer for a custom prompt, and the
+ * caller must report it rather than substituting another profile.
+ */
+export const applyLocalStyleToTone = (
+  raw: string,
+  toneId: string | null,
+  config: LocalStyleProfilesConfig | undefined,
+  options: LocalStyleOptions = {},
+  customProfileId?: string | null,
+): LocalStyleResult | null => {
+  const profile = resolveLocalStyleProfileForTone(
+    toneId,
+    config ?? emptyLocalStyleProfilesConfig(),
+    customProfileId,
+  );
+  if (!profile) return null;
+  return applyLocalStyle(raw, profile, options);
+};

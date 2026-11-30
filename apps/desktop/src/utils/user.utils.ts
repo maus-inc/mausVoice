@@ -431,10 +431,16 @@ export type NoneGenerativePrefs = BaseGenerativePrefs & {
   mode: "none";
 };
 
-export type GenerativePrefs = ApiGenerativePrefs | NoneGenerativePrefs;
+/** Every dictation is styled on this device; no provider is called. */
+export type LocalGenerativePrefs = BaseGenerativePrefs & {
+  mode: "local";
+};
+
+export type GenerativePrefs =
+  ApiGenerativePrefs | NoneGenerativePrefs | LocalGenerativePrefs;
 
 type GenerativeConfigInput = {
-  mode: "none" | "api" | null;
+  mode: "none" | "api" | "local" | null;
   selectedApiKeyId: string | null;
 };
 
@@ -450,6 +456,10 @@ const getGenPrefsInternal = ({
   const mode = resolveMode(config.mode, "none");
   const apiKey = getRec(state.apiKeyById, config.selectedApiKeyId)?.keyFull;
   const warnings: string[] = [];
+
+  if (mode === "local") {
+    return { mode: "local", warnings };
+  }
 
   if (mode === "api") {
     const selectedApiKey = getRec(state.apiKeyById, config.selectedApiKeyId);
@@ -494,16 +504,22 @@ export type OpenClawGenerativePrefs = {
   warnings: string[];
 };
 
-export type AgentModePrefs = GenerativePrefs | OpenClawGenerativePrefs;
+export type AgentModePrefs =
+  ApiGenerativePrefs | NoneGenerativePrefs | OpenClawGenerativePrefs;
 
 export const getAgentModePrefs = (state: AppState): AgentModePrefs => {
   const agentMode = state.settings.agentMode;
 
-  return getGenPrefsInternal({
+  const prefs = getGenPrefsInternal({
     state,
     config: agentMode as GenerativeConfigInput,
     context: "agent mode",
   });
+  // Agent mode's own union has no "local" member, so this branch cannot be
+  // reached from a stored preference. It exists so the return type is honest.
+  return prefs.mode === "local"
+    ? { mode: "none", warnings: prefs.warnings }
+    : prefs;
 };
 
 export const getEffectiveStreak = (state: AppState): number => {

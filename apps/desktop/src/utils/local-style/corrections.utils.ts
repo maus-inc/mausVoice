@@ -1,0 +1,1331 @@
+import {
+  isSpokenNumberWord,
+  normalizeSpokenForms,
+} from "../inverse-text-normalization.utils";
+import {
+  CONTRACTION_RES,
+  EXTRA_FILLER_COMMA_LEADING_RE,
+  EXTRA_FILLER_COMMA_MID_RE,
+  EXTRA_FILLER_LEADING_RE,
+  EXTRA_FILLER_MID_RE,
+  FILLER_RE,
+  HEDGING_RE,
+  INFORMAL_REWRITES,
+  REDUNDANT_PHRASES,
+  REPEATED_WORD_RE,
+  SELF_CORRECTION_PRECISE_RE,
+  SELF_CORRECTION_UNPUNCTUATED_RE,
+  SO_WELL_LEADING_RE,
+  capitalizeFirst,
+  ensureSentencePunctuation,
+  isSelfCorrection,
+  splitIntoChunks,
+} from "../fast-style.utils";
+import type { LocalEdit, LocalEditCategory } from "./edits.utils";
+import { applyLocalEdits } from "./edits.utils";
+import type { LocalStyleProfile } from "./local-style.types";
+import type { ProtectedSpan } from "./protected-spans.utils";
+import {
+  findProtectedSpans,
+  overlapsProtectedSpan,
+} from "./protected-spans.utils";
+
+type PatternRule = {
+  ruleId: string;
+  category: LocalEditCategory;
+  pattern: RegExp;
+  priority: number;
+  confidence: number;
+  allowProtected?: boolean;
+  replacement: (match: RegExpExecArray) => string | null;
+};
+
+const escapeRegExp = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+
+const matchCase = (source: string, replacement: string): string => {
+  if (!source) return replacement;
+  if (source === source.toUpperCase()) return replacement.toUpperCase();
+  const first = source[0];
+  if (first === first.toUpperCase() && first !== first.toLowerCase()) {
+    return capitalizeFirst(replacement);
+  }
+  return replacement;
+};
+
+const overlapsKind = (
+  start: number,
+  end: number,
+  spans: readonly ProtectedSpan[],
+  kinds: ReadonlySet<ProtectedSpan["kind"]>,
+): boolean =>
+  spans.some(
+    (span) => span.start < end && span.end > start && kinds.has(span.kind),
+  );
+
+const collectPatternEdits = (
+  text: string,
+  spans: readonly ProtectedSpan[],
+  rule: PatternRule,
+): LocalEdit[] => {
+  const edits: LocalEdit[] = [];
+  const pattern = rule.pattern.global
+    ? rule.pattern
+    : new RegExp(rule.pattern.source, `${rule.pattern.flags}g`);
+  for (const match of text.matchAll(pattern)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (!rule.allowProtected && overlapsProtectedSpan(start, end, spans)) {
+      continue;
+    }
+    const replacement = rule.replacement(match);
+    if (replacement === null) continue;
+    edits.push({
+      start,
+      end,
+      replacement,
+      ruleId: rule.ruleId,
+      category: rule.category,
+      priority: rule.priority,
+      confidence: rule.confidence,
+    });
+  }
+  return edits;
+};
+
+/**
+ * Apply one rule against the text as it is now. Protected spans are recomputed
+ * for every rule because an earlier rule has already moved the offsets.
+ */
+const applyRule = (
+  text: string,
+  rule: PatternRule,
+  dictionaryTerms: readonly string[],
+  trace?: string[],
+): string => {
+  const result = applyLocalEdits(
+    text,
+    collectPatternEdits(text, findProtectedSpans(text, dictionaryTerms), rule),
+  );
+  if (trace && result.applied.length > 0) trace.push(rule.ruleId);
+  return result.text;
+};
+
+// ---------------------------------------------------------------------------
+// Speech cleanup
+// ---------------------------------------------------------------------------
+
+const FILLER_RULES: ReadonlyArray<{
+  ruleId: string;
+  pattern: RegExp;
+  leadingOnly: boolean;
+}> = [
+  { ruleId: "filler.hesitation", pattern: FILLER_RE, leadingOnly: false },
+  {
+    ruleId: "filler.you-know-leading",
+    pattern: EXTRA_FILLER_LEADING_RE,
+    leadingOnly: true,
+  },
+  {
+    ruleId: "filler.you-know-mid",
+    pattern: EXTRA_FILLER_MID_RE,
+    leadingOnly: false,
+  },
+  {
+    ruleId: "filler.comma-marker-mid",
+    pattern: EXTRA_FILLER_COMMA_MID_RE,
+    leadingOnly: false,
+  },
+  {
+    ruleId: "filler.comma-marker-leading",
+    pattern: EXTRA_FILLER_COMMA_LEADING_RE,
+    leadingOnly: true,
+  },
+  {
+    ruleId: "filler.so-well-leading",
+    pattern: SO_WELL_LEADING_RE,
+    leadingOnly: true,
+  },
+];
+
+const runFillerRules = (
+  text: string,
+  dictionaryTerms: readonly string[],
+  startsSentence: boolean,
+  trace: string[],
+): string => {
+  let out = text;
+  for (const { ruleId, pattern, leadingOnly } of FILLER_RULES) {
+    if (leadingOnly && !startsSentence) continue;
+    out = applyRule(
+      out,
+      {
+        ruleId,
+        category: "filler",
+        pattern,
+        priority: 60,
+        confidence: 0.9,
+        replacement: () => "",
+      },
+      dictionaryTerms,
+      trace,
+    );
+  }
+  return out;
+};
+
+const STUTTER_RULE: PatternRule = {
+  ruleId: "stutter.repeated-word",
+  category: "stutter",
+  pattern: REPEATED_WORD_RE,
+  priority: 65,
+  confidence: 0.9,
+  replacement: (match) =>
+    isSpokenNumberWord(match[1] ?? "") ? null : (match[1] ?? null),
+};
+
+const SELF_CORRECTION_RULES: ReadonlyArray<PatternRule> = [
+  {
+    ruleId: "self-correction.unpunctuated",
+    category: "self-correction",
+    pattern: SELF_CORRECTION_UNPUNCTUATED_RE,
+    priority: 100,
+    confidence: 0.85,
+    allowProtected: true,
+    replacement: (match) =>
+      isSelfCorrection(match[1] ?? "", match[3] ?? "")
+        ? (match[3] ?? null)
+        : null,
+  },
+  {
+    ruleId: "self-correction.precise",
+    category: "self-correction",
+    pattern: SELF_CORRECTION_PRECISE_RE,
+    priority: 100,
+    confidence: 0.85,
+    allowProtected: true,
+    replacement: () => "",
+  },
+];
+
+const SELF_CORRECTION_PROTECTED_KINDS: ReadonlySet<ProtectedSpan["kind"]> =
+  new Set(["quoted", "code", "dictionary"]);
+
+const runSelfCorrectionRules = (
+  text: string,
+  dictionaryTerms: readonly string[],
+  trace: string[],
+): string => {
+  let out = text;
+  for (const rule of SELF_CORRECTION_RULES) {
+    const spans = findProtectedSpans(out, dictionaryTerms);
+    const edits = collectPatternEdits(out, spans, rule).filter(
+      (edit) =>
+        !overlapsKind(
+          edit.start,
+          edit.end,
+          spans,
+          SELF_CORRECTION_PROTECTED_KINDS,
+        ),
+    );
+    out = applyLocalEdits(out, edits).text;
+    if (edits.length > 0) trace.push(rule.ruleId);
+  }
+  return out;
+};
+
+type SpokenPunctuationEntry = {
+  phrase: string;
+  replacement: string;
+  ambiguous?: boolean;
+};
+
+const SPOKEN_PUNCTUATION_ENTRIES: ReadonlyArray<SpokenPunctuationEntry> = [
+  { phrase: "new paragraph", replacement: "\n\n" },
+  { phrase: "new line", replacement: "\n" },
+  { phrase: "question mark", replacement: "?" },
+  { phrase: "exclamation mark", replacement: "!" },
+  { phrase: "exclamation point", replacement: "!" },
+  { phrase: "full stop", replacement: "." },
+  { phrase: "open parenthesis", replacement: "(" },
+  { phrase: "close parenthesis", replacement: ")" },
+  { phrase: "open paren", replacement: "(" },
+  { phrase: "close paren", replacement: ")" },
+  { phrase: "open bracket", replacement: "[" },
+  { phrase: "close bracket", replacement: "]" },
+  { phrase: "open brace", replacement: "{" },
+  { phrase: "close brace", replacement: "}" },
+  { phrase: "forward slash", replacement: "/" },
+  { phrase: "back slash", replacement: "\\" },
+  { phrase: "backslash", replacement: "\\" },
+  { phrase: "underscore", replacement: "_" },
+  { phrase: "asterisk", replacement: "*" },
+  { phrase: "ampersand", replacement: "&" },
+  { phrase: "plus sign", replacement: "+" },
+  { phrase: "equals sign", replacement: "=" },
+  { phrase: "at sign", replacement: "@" },
+  { phrase: "hash tag", replacement: "#" },
+  { phrase: "hashtag", replacement: "#" },
+  { phrase: "dollar sign", replacement: "$" },
+  { phrase: "euro sign", replacement: "€" },
+  { phrase: "pound sign", replacement: "£" },
+  { phrase: "percent sign", replacement: "%" },
+  { phrase: "semi colon", replacement: ";" },
+  { phrase: "semicolon", replacement: ";" },
+  { phrase: "comma", replacement: ",", ambiguous: true },
+  { phrase: "period", replacement: ".", ambiguous: true },
+  { phrase: "colon", replacement: ":", ambiguous: true },
+  { phrase: "smiley face emoji", replacement: "🙂" },
+  { phrase: "smiling face emoji", replacement: "🙂" },
+  { phrase: "thumbs up emoji", replacement: "👍" },
+  { phrase: "thumbs down emoji", replacement: "👎" },
+  { phrase: "heart emoji", replacement: "❤️" },
+  { phrase: "check mark emoji", replacement: "✅" },
+  { phrase: "wink emoji", replacement: "😉" },
+  { phrase: "laughing emoji", replacement: "😂" },
+  { phrase: "sad emoji", replacement: "🙁" },
+  { phrase: "fire emoji", replacement: "🔥" },
+  { phrase: "rocket emoji", replacement: "🚀" },
+  { phrase: "party emoji", replacement: "🎉" },
+  { phrase: "star emoji", replacement: "⭐" },
+];
+
+const SPOKEN_PUNCTUATION_BY_PHRASE: ReadonlyMap<
+  string,
+  SpokenPunctuationEntry
+> = new Map(SPOKEN_PUNCTUATION_ENTRIES.map((entry) => [entry.phrase, entry]));
+
+const spokenPhraseSource = (phrase: string): string =>
+  phrase
+    .split(" ")
+    .map(escapeRegExp)
+    .join(String.raw`\s+`);
+
+const SPOKEN_PUNCTUATION_RE = new RegExp(
+  String.raw`\b(?:${[...SPOKEN_PUNCTUATION_ENTRIES]
+    .map((entry) => entry.phrase)
+    .sort((left, right) => right.length - left.length)
+    .map(spokenPhraseSource)
+    .join("|")})\b`,
+  "giu",
+);
+
+const AMBIGUOUS_PUNCTUATION_NEIGHBOURS: ReadonlySet<string> = new Set([
+  "a",
+  "an",
+  "the",
+  "this",
+  "that",
+  "these",
+  "those",
+  "my",
+  "your",
+  "our",
+  "their",
+  "its",
+  "his",
+  "her",
+  "of",
+  "in",
+  "on",
+  "at",
+  "for",
+  "and",
+  "or",
+  "but",
+  "is",
+  "was",
+  "are",
+  "were",
+  "be",
+  "been",
+  "being",
+  "has",
+  "have",
+  "had",
+  "do",
+  "does",
+  "did",
+  "will",
+  "would",
+  "can",
+  "could",
+  "should",
+  "must",
+  "may",
+  "might",
+  "to",
+  "from",
+  "with",
+  "without",
+  "by",
+  "as",
+  "if",
+  "when",
+  "while",
+  "after",
+  "before",
+  "so",
+  "then",
+  "than",
+  "there",
+  "here",
+  "it",
+  "he",
+  "she",
+  "they",
+  "we",
+  "you",
+  "i",
+  "me",
+  "him",
+  "them",
+  "us",
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+  "ten",
+  "long",
+  "short",
+  "new",
+  "next",
+  "last",
+  "first",
+  "second",
+  "third",
+  "final",
+  "whole",
+  "entire",
+  "brief",
+  "grace",
+  "trial",
+  "probation",
+  "notice",
+  "time",
+  "waiting",
+  "separated",
+  "splice",
+  "delimited",
+  "delineated",
+  "section",
+]);
+
+const wordBefore = (text: string, index: number): string => {
+  let end = index;
+  while (end > 0 && /\s/u.test(text[end - 1] ?? "")) end -= 1;
+  let start = end;
+  while (start > 0 && /[\p{L}\p{N}'’]/u.test(text[start - 1] ?? "")) {
+    start -= 1;
+  }
+  return text.slice(start, end).toLowerCase();
+};
+
+const wordAfter = (text: string, end: number): string => {
+  let start = end;
+  while (start < text.length && /\s/u.test(text[start] ?? "")) start += 1;
+  let stop = start;
+  while (stop < text.length && /[\p{L}\p{N}'’]/u.test(text[stop] ?? "")) {
+    stop += 1;
+  }
+  return text.slice(start, stop).toLowerCase();
+};
+
+const SPOKEN_PUNCTUATION_RULE: PatternRule = {
+  ruleId: "spoken-punctuation",
+  category: "spoken-punctuation",
+  pattern: SPOKEN_PUNCTUATION_RE,
+  priority: 70,
+  confidence: 0.85,
+  replacement: (match) => {
+    const key = match[0].toLowerCase().replace(/\s+/g, " ");
+    const entry = SPOKEN_PUNCTUATION_BY_PHRASE.get(key);
+    if (!entry) return null;
+    if (!entry.ambiguous) return entry.replacement;
+    const before = wordBefore(match.input, match.index);
+    const after = wordAfter(match.input, match.index + match[0].length);
+    if (AMBIGUOUS_PUNCTUATION_NEIGHBOURS.has(before)) return null;
+    if (AMBIGUOUS_PUNCTUATION_NEIGHBOURS.has(after)) return null;
+    return entry.replacement;
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Spelling and grammar
+// ---------------------------------------------------------------------------
+
+const SPELLING_FIXES: Readonly<Record<string, string>> = {
+  accomodate: "accommodate",
+  acheive: "achieve",
+  adress: "address",
+  adn: "and",
+  alot: "a lot",
+  amoung: "among",
+  apparantly: "apparently",
+  arguement: "argument",
+  basicly: "basically",
+  becuase: "because",
+  begining: "beginning",
+  beleive: "believe",
+  buisness: "business",
+  calender: "calendar",
+  cemetary: "cemetery",
+  commitee: "committee",
+  definately: "definitely",
+  diffrent: "different",
+  enviroment: "environment",
+  excercise: "exercise",
+  existance: "existence",
+  experiance: "experience",
+  familar: "familiar",
+  finaly: "finally",
+  foriegn: "foreign",
+  freind: "friend",
+  gaurd: "guard",
+  goverment: "government",
+  grammer: "grammar",
+  happend: "happened",
+  harrass: "harass",
+  immediatly: "immediately",
+  independant: "independent",
+  intrest: "interest",
+  knowlege: "knowledge",
+  langauge: "language",
+  lenght: "length",
+  libary: "library",
+  lisence: "license",
+  maintainance: "maintenance",
+  mananger: "manager",
+  millenium: "millennium",
+  mispell: "misspell",
+  neccessary: "necessary",
+  noticable: "noticeable",
+  occassion: "occasion",
+  occured: "occurred",
+  occurence: "occurrence",
+  oppurtunity: "opportunity",
+  orginal: "original",
+  particulary: "particularly",
+  payed: "paid",
+  posession: "possession",
+  prefered: "preferred",
+  probaly: "probably",
+  publically: "publicly",
+  realy: "really",
+  recieve: "receive",
+  recomend: "recommend",
+  refered: "referred",
+  responsibilty: "responsibility",
+  resturant: "restaurant",
+  seperate: "separate",
+  strenght: "strength",
+  succesful: "successful",
+  supercede: "supersede",
+  suprise: "surprise",
+  teh: "the",
+  tendancy: "tendency",
+  thier: "their",
+  tommorow: "tomorrow",
+  truely: "truly",
+  unecessary: "unnecessary",
+  untill: "until",
+  usefull: "useful",
+  usualy: "usually",
+  vaccum: "vacuum",
+  wheather: "weather",
+  whereever: "wherever",
+  wich: "which",
+  wierd: "weird",
+  writting: "writing",
+};
+
+const SPELLING_RE = new RegExp(
+  String.raw`\b(?:${Object.keys(SPELLING_FIXES)
+    .sort((left, right) => right.length - left.length)
+    .map(escapeRegExp)
+    .join("|")})\b`,
+  "giu",
+);
+
+const SPELLING_RULE: PatternRule = {
+  ruleId: "grammar.spelling",
+  category: "spelling",
+  pattern: SPELLING_RE,
+  priority: 50,
+  confidence: 0.9,
+  replacement: (match) => {
+    const fix = SPELLING_FIXES[match[0].toLowerCase()];
+    return fix ? matchCase(match[0], fix) : null;
+  },
+};
+
+const AGREEMENT_RULES: ReadonlyArray<PatternRule> = [
+  {
+    ruleId: "grammar.could-of",
+    category: "grammar",
+    pattern: /\b(could|would|should|must|might)\s+of\b/giu,
+    priority: 45,
+    confidence: 0.95,
+    replacement: (match) => `${match[1] ?? ""} have`,
+  },
+  {
+    ruleId: "grammar.third-person-dont",
+    category: "grammar",
+    pattern: /\b(he|she|it)\s+don't\b/giu,
+    priority: 45,
+    confidence: 0.9,
+    replacement: (match) => `${match[1] ?? ""} doesn't`,
+  },
+  {
+    ruleId: "grammar.past-was",
+    category: "grammar",
+    pattern: /\b(they|we|you)\s+was\b/giu,
+    priority: 45,
+    confidence: 0.9,
+    replacement: (match) => `${match[1] ?? ""} were`,
+  },
+  {
+    ruleId: "grammar.there-is-plural",
+    category: "grammar",
+    pattern:
+      /\bthere\s+is\s+(many|several|multiple|two|three|four|five|six|seven|eight|nine|ten)\b/giu,
+    priority: 45,
+    confidence: 0.85,
+    replacement: (match) => `there are ${match[1] ?? ""}`,
+  },
+  {
+    ruleId: "grammar.demonstrative-plural",
+    category: "grammar",
+    pattern: /\b(these|those)\s+(is|was)\b/giu,
+    priority: 45,
+    confidence: 0.9,
+    replacement: (match) =>
+      `${match[1] ?? ""} ${match[2]?.toLowerCase() === "is" ? "are" : "were"}`,
+  },
+  {
+    ruleId: "grammar.demonstrative-singular",
+    category: "grammar",
+    pattern: /\b(this|that)\s+(are|were)\b/giu,
+    priority: 45,
+    confidence: 0.85,
+    replacement: (match) =>
+      `${match[1] ?? ""} ${match[2]?.toLowerCase() === "are" ? "is" : "was"}`,
+  },
+];
+
+const WORD_CONFUSION_RULES: ReadonlyArray<PatternRule> = [
+  {
+    ruleId: "grammar.comparative-then",
+    category: "grammar",
+    pattern:
+      /\b(more|less|greater|better|worse|rather|other|fewer|larger|smaller|older|younger|higher|lower|faster|slower|easier|harder|sooner|later)\s+then\b/giu,
+    priority: 44,
+    confidence: 0.9,
+    replacement: (match) => `${match[1] ?? ""} than`,
+  },
+  {
+    ruleId: "grammar.too-much",
+    category: "grammar",
+    pattern:
+      /\bto\s+(much|many|late|early|big|small|fast|slow|long|short|expensive|cheap|often|far)\b/giu,
+    priority: 44,
+    confidence: 0.85,
+    replacement: (match) => `too ${match[1] ?? ""}`,
+  },
+  {
+    ruleId: "grammar.there-their",
+    category: "grammar",
+    pattern: /\btheir\s+(is|are|was|were)\b/giu,
+    priority: 44,
+    confidence: 0.9,
+    replacement: (match) => `there ${match[1] ?? ""}`,
+  },
+  {
+    ruleId: "grammar.theyre-there",
+    category: "grammar",
+    pattern:
+      /\bthere\s+(going|coming|doing|making|taking|trying|working|looking|planning|using)\b/giu,
+    priority: 44,
+    confidence: 0.8,
+    replacement: (match) => `they're ${match[1] ?? ""}`,
+  },
+  {
+    ruleId: "grammar.youre-your",
+    category: "grammar",
+    pattern:
+      /\byour\s+(welcome|going|the|a|an|not|kidding|absolutely|probably|definitely|really|very)\b/giu,
+    priority: 44,
+    confidence: 0.8,
+    replacement: (match) => `you're ${match[1] ?? ""}`,
+  },
+  {
+    ruleId: "grammar.its-it-is",
+    category: "grammar",
+    pattern:
+      /\bits\s+(a|an|the|not|going|been|really|very|just|about|time|okay|fine|possible|important|clear|worth)\b/giu,
+    priority: 44,
+    confidence: 0.75,
+    replacement: (match) => `it's ${match[1] ?? ""}`,
+  },
+];
+
+const AN_EXCEPTIONS: ReadonlySet<string> = new Set([
+  "unicorn",
+  "union",
+  "unique",
+  "unit",
+  "united",
+  "universal",
+  "universe",
+  "university",
+  "uranium",
+  "url",
+  "usb",
+  "use",
+  "used",
+  "user",
+  "users",
+  "using",
+  "usual",
+  "usually",
+  "utensil",
+  "utility",
+  "ubiquitous",
+  "ufo",
+  "uk",
+  "ukulele",
+  "euro",
+  "european",
+  "ewe",
+  "one",
+  "once",
+]);
+
+const AN_REQUIRED: ReadonlySet<string> = new Set([
+  "heir",
+  "heirs",
+  "honest",
+  "honestly",
+  "honor",
+  "honour",
+  "hour",
+  "hourly",
+  "hours",
+]);
+
+const startsWithVowelSound = (word: string): boolean => {
+  const lower = word.toLowerCase();
+  if (AN_EXCEPTIONS.has(lower)) return false;
+  if (AN_REQUIRED.has(lower)) return true;
+  return /^[aeiou]/u.test(lower);
+};
+
+const isAcronym = (word: string): boolean =>
+  word.length >= 2 && word === word.toUpperCase() && /^[A-Z]+$/u.test(word);
+
+const ARTICLE_RULE: PatternRule = {
+  ruleId: "grammar.article",
+  category: "grammar",
+  pattern: /\b(a|an)\s+([A-Za-z][\w'-]*)/giu,
+  priority: 40,
+  confidence: 0.8,
+  replacement: (match) => {
+    const article = match[1] ?? "";
+    const word = match[2] ?? "";
+    if (!word || isAcronym(word) || /\d/u.test(word)) return null;
+    const needsAn = startsWithVowelSound(word);
+    const hasAn = article.toLowerCase() === "an";
+    if (needsAn === hasAn) return null;
+    return `${matchCase(article, needsAn ? "an" : "a")} ${word}`;
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Punctuation, concision, register and regional spelling
+// ---------------------------------------------------------------------------
+
+const PUNCTUATION_RULES: ReadonlyArray<PatternRule> = [
+  {
+    ruleId: "punctuation.pronoun-i",
+    category: "punctuation",
+    pattern: /(?<![\p{L}\p{N}'’-])i(?![\p{L}\p{N}.-])/gu,
+    priority: 30,
+    confidence: 0.95,
+    replacement: () => "I",
+  },
+  {
+    ruleId: "punctuation.space-before",
+    category: "punctuation",
+    pattern: /(?<=[^\s\d])\s+([,.!?;:])/gu,
+    priority: 30,
+    confidence: 0.9,
+    replacement: (match) => match[1] ?? "",
+  },
+  {
+    ruleId: "punctuation.space-after-open",
+    category: "punctuation",
+    pattern: /(\(|\[)\s+/gu,
+    priority: 30,
+    confidence: 0.85,
+    replacement: (match) => match[1] ?? "",
+  },
+  {
+    ruleId: "punctuation.space-before-close",
+    category: "punctuation",
+    pattern: /\s+([)\]])/gu,
+    priority: 30,
+    confidence: 0.85,
+    replacement: (match) => match[1] ?? "",
+  },
+  {
+    ruleId: "punctuation.collapse-spaces",
+    category: "punctuation",
+    pattern: /[ \t]{2,}/gu,
+    priority: 20,
+    confidence: 0.95,
+    replacement: () => " ",
+  },
+  {
+    ruleId: "punctuation.space-around-newline",
+    category: "punctuation",
+    pattern: /[ \t]*\n[ \t]*/gu,
+    priority: 20,
+    confidence: 0.95,
+    replacement: () => "\n",
+  },
+  {
+    ruleId: "punctuation.collapse-newlines",
+    category: "punctuation",
+    pattern: /\n{3,}/gu,
+    priority: 20,
+    confidence: 0.95,
+    replacement: () => "\n\n",
+  },
+];
+
+const SENTENCE_ABBREVIATIONS: ReadonlySet<string> = new Set([
+  "a.m.",
+  "approx.",
+  "dept.",
+  "dr.",
+  "e.g.",
+  "est.",
+  "etc.",
+  "fig.",
+  "i.e.",
+  "inc.",
+  "jr.",
+  "ltd.",
+  "max.",
+  "min.",
+  "mr.",
+  "mrs.",
+  "ms.",
+  "no.",
+  "p.m.",
+  "p.",
+  "pp.",
+  "prof.",
+  "sr.",
+  "st.",
+  "u.k.",
+  "u.s.",
+  "vol.",
+  "vs.",
+]);
+
+const tokenBeforeTerminator = (
+  text: string,
+  terminatorIndex: number,
+): string => {
+  let start = terminatorIndex + 1;
+  while (start > 0 && !/\s/u.test(text[start - 1] ?? "")) start -= 1;
+  return text.slice(start, terminatorIndex + 1).toLowerCase();
+};
+
+/**
+ * Capitalize a sentence start even when the speaker's next word arrived
+ * lowercase. The shared splitter requires a capital to see a boundary, so
+ * without this a dictation of "buy milk. call mom." stayed one sentence and
+ * every multi-sentence format folded it into one. Abbreviations are left alone
+ * because "e.g. this" is not a new sentence.
+ */
+const sentenceCapitalizationEdits = (text: string): LocalEdit[] => {
+  const edits: LocalEdit[] = [];
+  const first = /^(\s*)([a-z])/u.exec(text);
+  if (first) {
+    const start = first[1].length;
+    edits.push({
+      start,
+      end: start + 1,
+      replacement: first[2].toUpperCase(),
+      ruleId: "punctuation.sentence-capital",
+      category: "punctuation",
+      priority: 32,
+      confidence: 0.9,
+    });
+  }
+  for (const match of text.matchAll(/([.!?…。！？])(\s+)([a-z])/gu)) {
+    const terminatorIndex = match.index;
+    const token = tokenBeforeTerminator(text, terminatorIndex);
+    if (SENTENCE_ABBREVIATIONS.has(token)) continue;
+    const start = terminatorIndex + 1 + match[2].length;
+    edits.push({
+      start,
+      end: start + 1,
+      replacement: match[3].toUpperCase(),
+      ruleId: "punctuation.sentence-capital",
+      category: "punctuation",
+      priority: 32,
+      confidence: 0.9,
+    });
+  }
+  return edits;
+};
+
+const LEADING_GREETING_RE = /^(?:hey|hi|hello|okay|ok|so|well)[,\s]+/iu;
+
+const QUESTION_OPENER_RE =
+  /^(?:(?:can|could|would|will|should|shall|do|does|did|is|are|was|were|have|has|had|am|may|might|must)\s+(?:you|i|we|they|he|she|it|the|this|that|these|those|there|anyone|someone|everyone)\b|(?:what|where|when|why|how|who|which|whose)\s+(?:is|are|was|were|do|does|did|can|could|would|will|should|has|have|had)\b)/iu;
+
+type SentenceSpan = { start: number; end: number };
+
+const sentenceSpans = (text: string): SentenceSpan[] => {
+  const spans: SentenceSpan[] = [];
+  let start = 0;
+  for (const match of text.matchAll(/[.!?…。！？]/gu)) {
+    const end = match.index + 1;
+    spans.push({ start, end });
+    start = end;
+    while (start < text.length && /\s/u.test(text[start] ?? "")) start += 1;
+  }
+  if (start < text.length) spans.push({ start, end: text.length });
+  return spans;
+};
+
+/**
+ * Turn a spoken question into a question mark. Only a sentence that opens with
+ * an auxiliary and a subject, or a wh-word and an auxiliary, is converted, so
+ * "What I need is a break." keeps its full stop. A greeting before the question
+ * is ignored because chat and dictation commonly open with "hey".
+ */
+const questionMarkEdits = (text: string): LocalEdit[] => {
+  const edits: LocalEdit[] = [];
+  for (const span of sentenceSpans(text)) {
+    const raw = text.slice(span.start, span.end).trim();
+    if (!raw || raw.endsWith("?")) continue;
+    const withoutGreeting = raw.replace(LEADING_GREETING_RE, "");
+    if (!QUESTION_OPENER_RE.test(withoutGreeting)) continue;
+    const terminator = /[.!?…。！？]$/u.exec(raw)?.[0];
+    if (terminator === ".") {
+      const index =
+        span.start + text.slice(span.start, span.end).lastIndexOf(".");
+      edits.push({
+        start: index,
+        end: index + 1,
+        replacement: "?",
+        ruleId: "punctuation.question-mark",
+        category: "punctuation",
+        priority: 33,
+        confidence: 0.8,
+      });
+    } else if (!terminator && span.end > span.start) {
+      const lastIndex = span.end - 1;
+      edits.push({
+        start: lastIndex,
+        end: span.end,
+        replacement: `${text[lastIndex] ?? ""}?`,
+        ruleId: "punctuation.question-mark",
+        category: "punctuation",
+        priority: 33,
+        confidence: 0.8,
+      });
+    }
+  }
+  return edits;
+};
+
+const CONCISION_RULES: ReadonlyArray<PatternRule> = [
+  {
+    ruleId: "concision.hedge",
+    category: "concision",
+    pattern: HEDGING_RE,
+    priority: 35,
+    confidence: 0.75,
+    replacement: (match) => match[1] ?? null,
+  },
+  ...REDUNDANT_PHRASES.map<PatternRule>(([pattern, replacement]) => ({
+    ruleId: "concision.redundant",
+    category: "concision",
+    pattern,
+    priority: 35,
+    confidence: 0.9,
+    replacement: () => replacement,
+  })),
+];
+
+const STRONG_CONCISION_RULES: ReadonlyArray<PatternRule> = [
+  {
+    ruleId: "concision.discourse-marker",
+    category: "concision",
+    pattern: /\b(?:basically|actually|honestly|literally)\s*,\s*/giu,
+    priority: 36,
+    confidence: 0.8,
+    replacement: () => "",
+  },
+];
+
+const CONTRACTION_EXPANSION_RULES: ReadonlyArray<PatternRule> =
+  CONTRACTION_RES.map<PatternRule>(([pattern, expansion]) => ({
+    ruleId: "register.expand-contraction",
+    category: "register",
+    pattern,
+    priority: 38,
+    confidence: 0.9,
+    replacement: (match) => matchCase(match[0], expansion),
+  }));
+
+const INFORMAL_REGISTER_RULES: ReadonlyArray<PatternRule> =
+  INFORMAL_REWRITES.map<PatternRule>(([pattern, replacement]) => ({
+    ruleId: "register.informal",
+    category: "register",
+    pattern,
+    priority: 38,
+    confidence: 0.9,
+    replacement: (match) => matchCase(match[0], replacement),
+  }));
+
+const CASUAL_CONTRACTIONS: Readonly<Record<string, string>> = {
+  "do not": "don't",
+  "does not": "doesn't",
+  "did not": "didn't",
+  cannot: "can't",
+  "can not": "can't",
+  "will not": "won't",
+  "would not": "wouldn't",
+  "should not": "shouldn't",
+  "could not": "couldn't",
+  "is not": "isn't",
+  "are not": "aren't",
+  "was not": "wasn't",
+  "were not": "weren't",
+  "have not": "haven't",
+  "has not": "hasn't",
+  "had not": "hadn't",
+  "i am": "I'm",
+  "you are": "you're",
+  "we are": "we're",
+  "they are": "they're",
+  "i have": "I've",
+  "you have": "you've",
+  "we have": "we've",
+  "they have": "they've",
+  "i will": "I'll",
+  "you will": "you'll",
+  "we will": "we'll",
+  "they will": "they'll",
+  "let us": "let's",
+};
+
+const CASUAL_CONTRACTION_RULE: PatternRule = {
+  ruleId: "register.contract",
+  category: "register",
+  pattern: new RegExp(
+    String.raw`\b(?:${Object.keys(CASUAL_CONTRACTIONS)
+      .sort((left, right) => right.length - left.length)
+      .map(escapeRegExp)
+      .join("|")})\b`,
+    "giu",
+  ),
+  priority: 38,
+  confidence: 0.8,
+  replacement: (match) => {
+    const contraction = CASUAL_CONTRACTIONS[match[0].toLowerCase()];
+    return contraction ? matchCase(match[0], contraction) : null;
+  },
+};
+
+const AMERICAN_SPELLING: Readonly<Record<string, string>> = {
+  aluminium: "aluminum",
+  analyse: "analyze",
+  analysed: "analyzed",
+  apologise: "apologize",
+  apologised: "apologized",
+  armour: "armor",
+  behaviour: "behavior",
+  behaviours: "behaviors",
+  cancelled: "canceled",
+  cancelling: "canceling",
+  catalogue: "catalog",
+  centre: "center",
+  centres: "centers",
+  colour: "color",
+  colours: "colors",
+  criticise: "criticize",
+  defence: "defense",
+  dialogue: "dialog",
+  emphasise: "emphasize",
+  enrolment: "enrollment",
+  favour: "favor",
+  favourite: "favorite",
+  favourites: "favorites",
+  favours: "favors",
+  flavour: "flavor",
+  flavours: "flavors",
+  fulfil: "fulfill",
+  grey: "gray",
+  harbour: "harbor",
+  honour: "honor",
+  honours: "honors",
+  humour: "humor",
+  instalment: "installment",
+  jewellery: "jewelry",
+  judgement: "judgment",
+  labelled: "labeled",
+  labelling: "labeling",
+  labour: "labor",
+  litre: "liter",
+  litres: "liters",
+  modelling: "modeling",
+  neighbour: "neighbor",
+  neighbours: "neighbors",
+  offence: "offense",
+  organise: "organize",
+  organised: "organized",
+  prioritise: "prioritize",
+  prioritised: "prioritized",
+  realise: "realize",
+  realised: "realized",
+  recognise: "recognize",
+  recognised: "recognized",
+  rumour: "rumor",
+  skilful: "skillful",
+  summarise: "summarize",
+  summarised: "summarized",
+  theatre: "theater",
+  travelling: "traveling",
+  travelled: "traveled",
+  tyre: "tire",
+  utilise: "utilize",
+  utilised: "utilized",
+  wilful: "willful",
+};
+
+const BRITISH_EXCLUDED: ReadonlySet<string> = new Set([
+  "tire",
+  "gray",
+  "judgment",
+  "dialog",
+  "catalog",
+]);
+
+const BRITISH_SPELLING: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(AMERICAN_SPELLING)
+    .filter(([, american]) => !BRITISH_EXCLUDED.has(american))
+    .map(([british, american]) => [american, british]),
+);
+
+const regionalRule = (
+  map: Readonly<Record<string, string>>,
+  ruleId: string,
+): PatternRule => ({
+  ruleId,
+  category: "regional-spelling",
+  pattern: new RegExp(
+    String.raw`\b(?:${Object.keys(map)
+      .sort((left, right) => right.length - left.length)
+      .map(escapeRegExp)
+      .join("|")})\b`,
+    "giu",
+  ),
+  priority: 25,
+  confidence: 0.85,
+  replacement: (match) => {
+    const replacement = map[match[0].toLowerCase()];
+    return replacement ? matchCase(match[0], replacement) : null;
+  },
+});
+
+const AMERICAN_SPELLING_RULE = regionalRule(
+  AMERICAN_SPELLING,
+  "regional.american",
+);
+const BRITISH_SPELLING_RULE = regionalRule(
+  BRITISH_SPELLING,
+  "regional.british",
+);
+
+// ---------------------------------------------------------------------------
+// Orchestration
+// ---------------------------------------------------------------------------
+
+const runRules = (
+  text: string,
+  rules: ReadonlyArray<PatternRule>,
+  dictionaryTerms: readonly string[],
+  trace: string[],
+): string => {
+  let out = text;
+  for (const rule of rules) {
+    out = applyRule(out, rule, dictionaryTerms, trace);
+  }
+  return out;
+};
+
+/**
+ * Spoken forms are rewritten across the whole string rather than through an
+ * edit, so they need their own protected-span pass. A dictionary term such as
+ * "Two PM" must keep the words the speaker chose.
+ */
+const applySpokenFormsOutsideProtected = (
+  text: string,
+  dictionaryTerms: readonly string[],
+): string => {
+  const spans = findProtectedSpans(text, dictionaryTerms);
+  if (spans.length === 0) return normalizeSpokenForms(text);
+  let out = "";
+  let cursor = 0;
+  for (const span of spans) {
+    out += normalizeSpokenForms(text.slice(cursor, span.start));
+    out += text.slice(span.start, span.end);
+    cursor = span.end;
+  }
+  return out + normalizeSpokenForms(text.slice(cursor));
+};
+
+const correctChunk = (
+  text: string,
+  startsSentence: boolean,
+  profile: LocalStyleProfile,
+  dictionaryTerms: readonly string[],
+  trace: string[],
+): string => {
+  let out = text;
+
+  if (profile.cleanup.selfCorrections) {
+    out = runSelfCorrectionRules(out, dictionaryTerms, trace);
+  }
+  if (profile.cleanup.stutters) {
+    out = applyRule(out, STUTTER_RULE, dictionaryTerms, trace);
+  }
+  if (profile.cleanup.fillers) {
+    out = runFillerRules(out, dictionaryTerms, startsSentence, trace);
+  }
+  if (profile.cleanup.spokenPunctuation) {
+    out = applyRule(out, SPOKEN_PUNCTUATION_RULE, dictionaryTerms, trace);
+  }
+  if (profile.cleanup.spokenForms) {
+    out = applySpokenFormsOutsideProtected(out, dictionaryTerms);
+  }
+
+  if (profile.grammar.spelling) {
+    out = applyRule(out, SPELLING_RULE, dictionaryTerms, trace);
+  }
+  if (profile.grammar.wordConfusion) {
+    out = runRules(out, WORD_CONFUSION_RULES, dictionaryTerms, trace);
+  }
+  if (profile.grammar.agreement) {
+    out = runRules(out, AGREEMENT_RULES, dictionaryTerms, trace);
+  }
+  if (profile.grammar.articles) {
+    out = applyRule(out, ARTICLE_RULE, dictionaryTerms, trace);
+  }
+  if (profile.grammar.punctuation) {
+    out = runRules(out, PUNCTUATION_RULES, dictionaryTerms, trace);
+    const capitalization = applyLocalEdits(
+      out,
+      sentenceCapitalizationEdits(out),
+    );
+    if (capitalization.applied.length > 0) {
+      trace.push("punctuation.sentence-capital");
+    }
+    out = capitalization.text;
+    const questions = applyLocalEdits(out, questionMarkEdits(out));
+    if (questions.applied.length > 0) {
+      trace.push("punctuation.question-mark");
+    }
+    out = questions.text;
+  }
+
+  if (profile.concision !== "off") {
+    out = runRules(out, CONCISION_RULES, dictionaryTerms, trace);
+    if (profile.concision === "strong") {
+      out = runRules(out, STRONG_CONCISION_RULES, dictionaryTerms, trace);
+    }
+  }
+
+  // An explicit Expand or Contract wins. Keep defers to the register, so a
+  // formal profile expands and a casual one contracts without a second setting.
+  const contractions =
+    profile.contractions === "keep"
+      ? profile.register === "formal"
+        ? "expand"
+        : profile.register === "casual"
+          ? "contract"
+          : "keep"
+      : profile.contractions;
+  if (contractions === "expand") {
+    out = runRules(out, CONTRACTION_EXPANSION_RULES, dictionaryTerms, trace);
+  } else if (contractions === "contract") {
+    out = applyRule(out, CASUAL_CONTRACTION_RULE, dictionaryTerms, trace);
+  }
+  if (profile.register === "formal") {
+    out = runRules(out, INFORMAL_REGISTER_RULES, dictionaryTerms, trace);
+  }
+
+  if (profile.spellingVariant === "american") {
+    out = applyRule(out, AMERICAN_SPELLING_RULE, dictionaryTerms, trace);
+  } else if (profile.spellingVariant === "british") {
+    out = applyRule(out, BRITISH_SPELLING_RULE, dictionaryTerms, trace);
+  }
+
+  // A rule that removed a sentence opener, such as a leading hedge, leaves the
+  // next word lowercase. Re-run the sentence-start pass last so the output is
+  // cased correctly without a second punctuation transform in the formatter.
+  if (profile.grammar.punctuation) {
+    out = applyLocalEdits(out, sentenceCapitalizationEdits(out)).text;
+  }
+
+  return out;
+};
+
+/**
+ * Run every enabled correction over the whole dictation.
+ *
+ * Corrections run per chunk so a long dictation stays bounded, and the chunks
+ * concatenate back to the input. A chunk that continues a sentence does not get
+ * the `^`-anchored rules, because "so" at the seam is a connective the speaker
+ * used mid-sentence, not a discourse marker.
+ */
+export const runLocalCorrections = (
+  raw: string,
+  profile: LocalStyleProfile,
+  dictionaryTerms: readonly string[] = [],
+): { text: string; ruleIds: string[] } => {
+  const ruleIds: string[] = [];
+  const joined = splitIntoChunks(raw)
+    .map((chunk) => {
+      const trace: string[] = [];
+      const corrected = correctChunk(
+        chunk.text,
+        chunk.startsSentence,
+        profile,
+        dictionaryTerms,
+        trace,
+      );
+      ruleIds.push(...trace);
+      return corrected;
+    })
+    .join("");
+  if (!profile.grammar.punctuation) {
+    return { text: joined, ruleIds: [...new Set(ruleIds)] };
+  }
+  const text = ensureSentencePunctuation(joined, true);
+  if (text !== joined) ruleIds.push("punctuation.final-stop");
+  return { text, ruleIds: [...new Set(ruleIds)] };
+};

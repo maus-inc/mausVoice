@@ -1,0 +1,215 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { INITIAL_APP_STATE } from "../state/app.state";
+import { setAppState } from "../store";
+import { getDefaultSystemTones, VERBATIM_TONE_ID } from "../utils/tone.utils";
+import type { Tone } from "@maus-inc/types";
+
+const { generateTextMock, getGenerateTextRepoMock } = vi.hoisted(() => ({
+  generateTextMock: vi.fn(),
+  getGenerateTextRepoMock: vi.fn(),
+}));
+
+vi.mock("../repos", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../repos")>();
+  return {
+    ...actual,
+    getGenerateTextRepo: getGenerateTextRepoMock,
+  };
+});
+
+vi.mock("../utils/log.utils", () => ({
+  getLogger: () => ({
+    info: vi.fn(),
+    warning: vi.fn(),
+    error: vi.fn(),
+    verbose: vi.fn(),
+  }),
+}));
+
+const { postProcessTranscript } = await import("./transcribe.actions");
+
+const LONG_DICTATION =
+  "um so basically we shipped the release today and the team is happy with it. " +
+  "we we need to send the notes to everyone tomorrow morning before the standup. " +
+  "please make sure the document includes the rollout plan, the risks we found, and the next steps.";
+
+const tone = (overrides: Partial<Tone>): Tone => ({
+  id: "custom",
+  name: "Custom",
+  promptTemplate: "Rewrite this in a friendly voice.",
+  isSystem: false,
+  createdAt: 0,
+  sortOrder: 100,
+  ...overrides,
+});
+
+const seed = (mutate: (draft: typeof INITIAL_APP_STATE) => void): void => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.settings.aiPostProcessing.mode = "local";
+  state.toneById = {};
+  for (const systemTone of getDefaultSystemTones()) {
+    state.toneById[systemTone.id] = systemTone;
+  }
+  mutate(state);
+  setAppState(state, true);
+};
+
+describe("local-only post-processing", () => {
+  beforeEach(() => {
+    generateTextMock.mockReset();
+    getGenerateTextRepoMock.mockReset().mockReturnValue({
+      repo: { generateText: generateTextMock },
+      apiKeyId: "key-1",
+      provider: "openai",
+      warnings: [],
+    });
+  });
+
+  it("styles a long dictation without calling the provider", async () => {
+    seed(() => undefined);
+
+    const result = await postProcessTranscript({
+      rawTranscript: LONG_DICTATION,
+      toneId: "default",
+      dictationLanguage: "en",
+    });
+
+    expect(result.transcript).not.toBe(LONG_DICTATION);
+    expect(result.transcript.length).toBeGreaterThan(0);
+    expect(result.metadata.postProcessMode).toBe("local");
+    expect(generateTextMock).not.toHaveBeenCalled();
+    expect(getGenerateTextRepoMock).not.toHaveBeenCalled();
+  });
+
+  it("runs a local profile on device while API mode is selected", async () => {
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "api";
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          {
+            id: "p1",
+            name: "My style",
+            baseToneId: "default",
+            overrides: { contractions: "expand" },
+          },
+        ],
+      };
+      draft.toneById["local:p1"] = tone({
+        id: "local:p1",
+        name: "My style",
+        promptTemplate: "",
+        localProfileId: "p1",
+      });
+    });
+
+    const result = await postProcessTranscript({
+      rawTranscript: "I can't go today.",
+      toneId: "local:p1",
+      dictationLanguage: "en",
+    });
+
+    expect(result.transcript).toBe("I cannot go today.");
+    expect(result.metadata.postProcessMode).toBe("local");
+    expect(generateTextMock).not.toHaveBeenCalled();
+  });
+
+  it("leaves a prompt-only style unchanged and says why", async () => {
+    seed((draft) => {
+      draft.toneById["custom"] = tone({ id: "custom" });
+    });
+
+    const result = await postProcessTranscript({
+      rawTranscript: LONG_DICTATION,
+      toneId: "custom",
+      dictationLanguage: "en",
+    });
+
+    expect(result.transcript).toBe(LONG_DICTATION);
+    expect(result.metadata.postProcessMode).toBe("none");
+    expect(result.metadata.postProcessUnsupportedLocal).toBe(true);
+    expect(result.metadata.postProcessUnsupportedLocalReason).toBe("style");
+    expect(result.warnings.join(" ")).toMatch(/needs a provider/i);
+    expect(generateTextMock).not.toHaveBeenCalled();
+  });
+
+  it("returns verbatim text untouched in local mode", async () => {
+    seed(() => undefined);
+
+    const result = await postProcessTranscript({
+      rawTranscript: "um we we need this",
+      toneId: VERBATIM_TONE_ID,
+      dictationLanguage: "en",
+    });
+
+    expect(result.transcript).toBe("um we we need this");
+    expect(result.metadata.postProcessMode).toBe("none");
+    expect(result.metadata.postProcessUnsupportedLocal).toBeFalsy();
+    expect(generateTextMock).not.toHaveBeenCalled();
+    expect(getGenerateTextRepoMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the original text when cleanup would leave nothing", async () => {
+    seed(() => undefined);
+
+    const result = await postProcessTranscript({
+      rawTranscript: "um uh er",
+      toneId: "default",
+      dictationLanguage: "en",
+    });
+
+    expect(result.transcript).toBe("um uh er");
+    expect(result.metadata.postProcessMode).toBe("none");
+    expect(result.metadata.postProcessUnsupportedLocalReason).toBe("empty");
+    expect(result.warnings.join(" ")).toMatch(/removed the whole transcript/i);
+    expect(generateTextMock).not.toHaveBeenCalled();
+  });
+
+  it("does not apply the English rules to another language", async () => {
+    seed(() => undefined);
+
+    const result = await postProcessTranscript({
+      rawTranscript: LONG_DICTATION,
+      toneId: "default",
+      dictationLanguage: "de",
+    });
+
+    expect(result.transcript).toBe(LONG_DICTATION);
+    expect(result.metadata.postProcessMode).toBe("none");
+    expect(result.metadata.postProcessUnsupportedLocalReason).toBe("language");
+    expect(result.warnings.join(" ")).toMatch(/English only/i);
+    expect(generateTextMock).not.toHaveBeenCalled();
+  });
+
+  it("runs a custom local profile", async () => {
+    seed((draft) => {
+      draft.toneById["local:p1"] = tone({
+        id: "local:p1",
+        name: "Formal notes",
+        promptTemplate: "",
+        localProfileId: "p1",
+      });
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          {
+            id: "p1",
+            name: "Formal notes",
+            baseToneId: "notes",
+            overrides: { register: "formal", contractions: "expand" },
+          },
+        ],
+      };
+    });
+
+    const result = await postProcessTranscript({
+      rawTranscript: "we're shipping the release tomorrow",
+      toneId: "local:p1",
+      dictationLanguage: "en",
+    });
+
+    expect(result.transcript).toContain("We are shipping the release tomorrow");
+    expect(result.metadata.postProcessMode).toBe("local");
+    expect(generateTextMock).not.toHaveBeenCalled();
+  });
+});

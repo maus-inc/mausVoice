@@ -218,6 +218,10 @@ pub const PILL_LOCATE_GESTURE_MIGRATION_SQL: &str =
 pub const PILL_POSITION_MIGRATION_SQL: &str = include_str!("migrations/097_pill_position.sql");
 pub const MICROPHONE_READINESS_MIGRATION_SQL: &str =
     include_str!("migrations/098_microphone_readiness.sql");
+/// Per-style overrides for the on-device writing engine, as a JSON object keyed
+/// by tone id. NULL keeps every built-in style on its built-in profile.
+pub const LOCAL_STYLE_PROFILES_MIGRATION_SQL: &str =
+    include_str!("migrations/101_local_style_profiles.sql");
 /// Schema pieces folded into [`CONSOLIDATED_V0_1_6_MIGRATION_SQL`] /
 /// [`migrations`]: `preserve_audio_on_failure`, `transcription_path`,
 /// `pill_placement`, `hands_free_delay_ms`, `auto_learn_dictionary_enabled`,
@@ -714,6 +718,12 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             version: 100,
             description: "backfill_recording_duration",
             sql: BACKFILL_RECORDING_DURATION_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            version: 101,
+            description: "local_style_profiles",
+            sql: LOCAL_STYLE_PROFILES_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
     ]

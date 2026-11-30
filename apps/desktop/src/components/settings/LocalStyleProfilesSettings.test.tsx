@@ -1,0 +1,308 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { IntlProvider } from "react-intl";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { LocalStyleProfilesConfig } from "../../utils/local-style/local-style.types";
+
+const { setLocalStyleProfileOverridesMock, setLocalStyleProfilesMock } =
+  vi.hoisted(() => ({
+    setLocalStyleProfileOverridesMock: vi.fn(
+      (_toneId: string, _overrides: unknown): Promise<void> =>
+        Promise.resolve(),
+    ),
+    setLocalStyleProfilesMock: vi.fn(
+      (_config: LocalStyleProfilesConfig): Promise<void> => Promise.resolve(),
+    ),
+  }));
+
+vi.mock("react-intl", async (importOriginal) => {
+  const { reactIntlMockModule } =
+    await import("../../../test/helpers/react-intl-mock");
+  return reactIntlMockModule(importOriginal);
+});
+
+vi.mock("../../actions/user.actions", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../actions/user.actions")>();
+  return {
+    ...actual,
+    setLocalStyleProfileOverrides: setLocalStyleProfileOverridesMock,
+    setLocalStyleProfiles: setLocalStyleProfilesMock,
+  };
+});
+
+import { INITIAL_APP_STATE } from "../../state/app.state";
+import { setAppState } from "../../store";
+import { LocalStyleProfilesSettings } from "./LocalStyleProfilesSettings";
+import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
+
+ensureUiHarness();
+
+let container: HTMLDivElement;
+let root: Root;
+
+const seed = (mutate?: (draft: typeof INITIAL_APP_STATE) => void) => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.toneById = {};
+  state.settings.localStyleProfiles = { builtIn: {}, custom: [] };
+  mutate?.(state);
+  setAppState(state, true);
+};
+
+const render = () =>
+  act(() => {
+    root.render(
+      createElement(
+        IntlProvider,
+        { locale: "en", messages: {} },
+        createElement(LocalStyleProfilesSettings),
+      ),
+    );
+  });
+
+const must = <T extends Element>(element: T | null, what: string): T => {
+  if (!element) throw new Error(`missing ${what}`);
+  return element;
+};
+
+const selectProfile = (name: string) => {
+  const combobox = must(
+    container.querySelector<HTMLElement>('[role="combobox"]'),
+    "profile select",
+  );
+  act(() => {
+    combobox.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+    );
+  });
+  const option = must(
+    Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
+      (candidate) => candidate.textContent?.includes(name),
+    ) ?? null,
+    `${name} option`,
+  );
+  act(() => option.click());
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  setLocalStyleProfileOverridesMock.mockResolvedValue(undefined);
+  setLocalStyleProfilesMock.mockImplementation((config) => {
+    setAppState((draft) => {
+      draft.settings.localStyleProfiles = config;
+      return draft;
+    });
+    return Promise.resolve();
+  });
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+describe("LocalStyleProfilesSettings", () => {
+  it("turns off a cleanup category for the selected built-in style", () => {
+    seed();
+    render();
+
+    const input = must(
+      container.querySelector<HTMLInputElement>(
+        "#setting-local-style-fillers input",
+      ),
+      "filler words switch",
+    );
+    act(() => input.click());
+
+    expect(setLocalStyleProfileOverridesMock).toHaveBeenCalledWith(
+      "default",
+      expect.objectContaining({
+        cleanup: expect.objectContaining({ fillers: false }),
+      }),
+    );
+  });
+
+  it("creates a local profile and selects it", () => {
+    seed();
+    render();
+
+    const button = must(
+      Array.from(container.querySelectorAll("button")).find((candidate) =>
+        candidate.textContent?.includes("New profile"),
+      ) ?? null,
+      "new profile button",
+    );
+    act(() => button.click());
+
+    expect(setLocalStyleProfilesMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        custom: [
+          expect.objectContaining({
+            baseToneId: "default",
+            name: "My style",
+          }),
+        ],
+      }),
+    );
+  });
+
+  it("stores only the changed field so the base style still applies", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          {
+            id: "p1",
+            name: "My profile",
+            baseToneId: "formal",
+            overrides: {},
+          },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "My profile",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+    });
+    render();
+
+    selectProfile("My profile");
+
+    const input = must(
+      container.querySelector<HTMLInputElement>(
+        "#setting-local-style-fillers input",
+      ),
+      "filler words switch",
+    );
+    act(() => input.click());
+
+    expect(setLocalStyleProfilesMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        custom: [
+          expect.objectContaining({
+            id: "p1",
+            baseToneId: "formal",
+            overrides: { cleanup: { fillers: false } },
+          }),
+        ],
+      }),
+    );
+  });
+
+  it("resets a built-in profile to its defaults", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: { default: { cleanup: { fillers: false } } },
+        custom: [],
+      };
+    });
+    render();
+
+    const button = must(
+      Array.from(container.querySelectorAll("button")).find((candidate) =>
+        candidate.textContent?.includes("Reset"),
+      ) ?? null,
+      "reset button",
+    );
+    act(() => button.click());
+
+    expect(setLocalStyleProfileOverridesMock).toHaveBeenCalledWith(
+      "default",
+      {},
+    );
+  });
+
+  it("edits a custom profile instead of a built-in one", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          {
+            id: "p1",
+            name: "My profile",
+            baseToneId: "default",
+            overrides: {},
+          },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "My profile",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+    });
+    render();
+
+    selectProfile("My profile");
+
+    expect(
+      must(
+        container.querySelector<HTMLElement>('[role="combobox"]'),
+        "profile select",
+      ).textContent,
+    ).toContain("My profile");
+  });
+
+  it("confirms before deleting a custom profile", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          {
+            id: "p1",
+            name: "My profile",
+            baseToneId: "default",
+            overrides: {},
+          },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "My profile",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+    });
+    render();
+    selectProfile("My profile");
+
+    const findButton = (label: string) =>
+      must(
+        Array.from(document.querySelectorAll("button")).find(
+          (candidate) => candidate.textContent?.trim() === label,
+        ) ?? null,
+        `${label} button`,
+      );
+
+    act(() => findButton("Delete profile").click());
+    expect(setLocalStyleProfilesMock).not.toHaveBeenCalled();
+
+    act(() => findButton("Cancel").click());
+    expect(setLocalStyleProfilesMock).not.toHaveBeenCalled();
+
+    act(() => findButton("Delete profile").click());
+    act(() => findButton("Delete").click());
+
+    expect(setLocalStyleProfilesMock).toHaveBeenCalledWith({
+      builtIn: {},
+      custom: [],
+    });
+  });
+});
