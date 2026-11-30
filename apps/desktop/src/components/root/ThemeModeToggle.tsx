@@ -17,6 +17,7 @@ import {
 import { MorphIcon } from "morphicons/react";
 import { useCallback, useMemo, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
+import { changeThemeScheme } from "../../utils/theme-transition.utils";
 import { cssTransition } from "../../styles/motion";
 
 type ThemeChoice = "light" | "dark" | "system";
@@ -54,8 +55,12 @@ export const ThemeModeToggle = () => {
   }, []);
 
   const handleSelect = useCallback(
-    (choice: ThemeChoice) => {
-      setMode(choice);
+    (choice: ThemeChoice, event: React.MouseEvent<HTMLElement>) => {
+      // A keyboard activation reports detail 0. DESIGN.md says keyboard-invoked
+      // actions never animate, so only pointer choices crossfade.
+      changeThemeScheme(() => setMode(choice), {
+        animate: event.detail !== 0,
+      });
       handleClose();
     },
     [setMode, handleClose],
@@ -129,7 +134,7 @@ export const ThemeModeToggle = () => {
         }}
       >
         <MenuItem
-          onClick={() => handleSelect("light")}
+          onClick={(event) => handleSelect("light", event)}
           selected={activeChoice === "light"}
           sx={menuItemSx}
         >
@@ -154,7 +159,7 @@ export const ThemeModeToggle = () => {
           {activeChoice === "light" && <Check size={16} strokeWidth={1.9} />}
         </MenuItem>
         <MenuItem
-          onClick={() => handleSelect("dark")}
+          onClick={(event) => handleSelect("dark", event)}
           selected={activeChoice === "dark"}
           sx={menuItemSx}
         >
@@ -179,7 +184,7 @@ export const ThemeModeToggle = () => {
           {activeChoice === "dark" && <Check size={16} strokeWidth={1.9} />}
         </MenuItem>
         <MenuItem
-          onClick={() => handleSelect("system")}
+          onClick={(event) => handleSelect("system", event)}
           selected={activeChoice === "system"}
           sx={menuItemSx}
         >
