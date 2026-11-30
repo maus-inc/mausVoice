@@ -123,13 +123,14 @@ impl<P: RecordingPhase> DictationIndicator<P> {
             self.stage_text.take();
         }
         if phase == P::LOADING && prev != P::LOADING {
-            let reduced = reduced_motion();
-            self.loading_offset.set(if reduced { 0.5 } else { 0.0 });
-            self.loading_turn.set(if reduced {
-                crate::loading_arc::CIRCULAR_REDUCED_MOTION_TURN
-            } else {
-                0.0
-            });
+            // The arc starts at the top of its track. Under reduced motion it
+            // stays there, because `advance_circular_turn` returns the same
+            // turn (0.0) whatever the frame time.
+            self.loading_turn.set(0.0);
+        }
+        if phase == P::LOADING && prev != P::LOADING {
+            self.loading_offset
+                .set(if reduced_motion() { 0.5 } else { 0.0 });
         }
         if phase == P::IDLE && prev != P::IDLE {
             self.pending_levels.borrow_mut().clear();
