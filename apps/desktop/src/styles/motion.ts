@@ -59,6 +59,57 @@ export const pressTransition: Transition = {
   ease: easeOutCubic,
 };
 
+/**
+ * Home metric odometer. The wheel lands on a short spring with a small bounce so
+ * the stop reads as a physical detent instead of an abrupt cut. The per-wheel
+ * timing stays predictable, so the displayed snapshot commits after the wheel
+ * lands and the static digit uses the same box as the wheel.
+ */
+export const odometer = {
+  /** Quiet window before a changed metric starts rolling. */
+  settleMs: 1400,
+  /** A one-step wheel's travel. */
+  rollSeconds: 0.62,
+  /** Extra travel time for each further step, so a wheel keeps a steady speed. */
+  stepSeconds: 0.075,
+  /** Longest one wheel may take, so a large jump still lands promptly. */
+  maxRollSeconds: 1.45,
+  /** Right-to-left start offset between changed digit positions. */
+  staggerSeconds: 0.07,
+  /** Slack between the last wheel landing and the snapshot commit. */
+  commitBufferMs: 180,
+} as const;
+
+/** The wheel accelerates, spins, then settles into its detent. No overshoot. */
+export const odometerRollEase = [0.45, 0, 0.1, 1] as const;
+
+export const odometerRoll: Transition = {
+  duration: odometer.rollSeconds,
+  ease: odometerRollEase,
+};
+
+/**
+ * A wheel's travel time: one step is `rollSeconds`, each further step adds
+ * `stepSeconds`, and a long jump is capped so it still lands promptly.
+ */
+export const odometerWheelSeconds = (steps: number) =>
+  Math.min(
+    odometer.maxRollSeconds,
+    odometer.rollSeconds + Math.max(0, steps - 1) * odometer.stepSeconds,
+  );
+
+/**
+ * The wheel's settle. A small bounce makes the stop read as a physical detent;
+ * `visualDuration` keeps the per-wheel timing predictable so the snapshot
+ * commits after the wheel lands.
+ */
+export const odometerWheelSpring = {
+  type: "spring",
+  visualDuration: odometer.rollSeconds,
+  bounce: 0.22,
+  restDelta: 0.001,
+} as const;
+
 /** Shared enter/exit language: fade with a small rise in, lift out. */
 export const riseVariants: Variants = {
   hidden: { opacity: 0, y: 6, scale: 0.99 },

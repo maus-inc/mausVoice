@@ -36,7 +36,7 @@ import {
   TextFieldDemo,
 } from "./forms";
 import { ButtonDemo, FabDemo, IconButtonDemo } from "./buttons";
-import { HomeHeatmapDemo } from "./guides";
+import { HomeHeatmapDemo, RollingNumberDemo } from "./guides";
 import { Keycap3dDemo } from "./keycap";
 import { LayoutDemo, TitlebarDemo } from "./layout";
 import { SettingsRowDemo } from "./settings";
@@ -52,6 +52,7 @@ import {
 
 export const DEMOS: Record<string, ComponentType> = {
   "home-heatmap": HomeHeatmapDemo,
+  "rolling-number": RollingNumberDemo,
   color: ColorDemo,
   typography: TypographyDemo,
   elevation: ElevationDemo,

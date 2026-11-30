@@ -15,6 +15,7 @@ vi.mock("react-intl", async (importOriginal) => {
 vi.mock("./runtime", () => ({
   applyPreviewScenario: vi.fn(),
   getActivePreviewScenario: () => "populated",
+  simulateDictation: vi.fn(),
 }));
 vi.mock("../components/root/RootDialogs", () => ({ RootDialogs: () => null }));
 vi.mock("../components/root/RootConfetti", () => ({

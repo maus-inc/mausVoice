@@ -1,11 +1,12 @@
 import type { VoquillMigrationReport } from "@maus-inc/desktop-native-apis";
+import type { Transcription } from "@maus-inc/types";
 import { countWords } from "@maus-inc/utilities";
 import type { DailyWordActivity } from "../types/home.types";
 import { dateFromLocalDateKey, toLocalDateKey } from "../utils/date.utils";
 import { toLocalUser } from "../repos/user.repo";
 import { toLocalTranscription } from "../repos/transcription.repo";
 import { toLocalPreferences } from "../repos/preferences.repo";
-import { getAppState, setAppState } from "../store";
+import { getAppState, produceAppState, setAppState } from "../store";
 import { LOCAL_USER_ID } from "../utils/user.utils";
 import { PreviewOperationError } from "./PreviewOperationError";
 import {
@@ -17,6 +18,13 @@ import {
   type PreviewScenarioId,
 } from "./scenarios";
 import { ADDITIONAL_LANGUAGE_HOTKEY_PREFIX } from "../utils/keyboard.utils";
+
+/**
+ * A finished dictation the preview can insert in place. It is long enough to
+ * move every Home total and give the speed card a new sample.
+ */
+const dictatedTranscript =
+  "The onboarding review landed well. The microphone check now feels optional, and the practice prompt gives people a reason to try dictation before they commit. We should keep the hotkey step early, because the floating pill makes more sense once someone knows how to summon it. The empty state reads cleanly, the heading is tighter, and the primary action is obvious. Next we need to check the history page after a few real dictations, especially the long transcript that overflows the card. The show more control should stay reachable by keyboard, and the audio player should not steal focus when the page loads. On the settings side, the new tone picker is easier to scan, but the helper text under the model selector still repeats the label. Let's cut that line and let the selector stand on its own. The migration banner should only appear when a report exists, and the dismissal should persist for the session. Finally, the release dialog needs a smaller illustration on narrow windows so the buttons stay above the fold.";
 
 /**
  * Error returned when a page asks the browser preview to perform a privileged
@@ -1104,6 +1112,62 @@ class PreviewRuntime {
     return clone(transcription);
   }
 
+  /**
+   * Mirrors a finished dictation: the mock database meters the transcript, and
+   * the store receives the row and the new totals in place. The Home snapshot is
+   * untouched, so the metric odometer rolls instead of snapping.
+   */
+  simulateDictation(): void {
+    const createdAt = new Date();
+    const timestamp = createdAt.valueOf();
+    const id = `preview-dictation-${timestamp}`;
+    const added = countWords(dictatedTranscript);
+    const localDate = toLocalDateKey(createdAt);
+    const storeTranscription: Transcription = {
+      id,
+      createdAt: createdAt.toISOString(),
+      createdByUserId: LOCAL_USER_ID,
+      transcript: dictatedTranscript,
+      isDeleted: false,
+      audio: { filePath: `preview://audio/${id}`, durationMs: 88_000 },
+      recordingDurationMs: 88_000,
+      modelSize: "small",
+      inferenceDevice: "CPU",
+      rawTranscript: dictatedTranscript,
+      sanitizedTranscript: dictatedTranscript,
+      transcriptionMode: "local",
+      transcriptionDurationMs: 960,
+    };
+    this.insertTranscription(toLocalTranscription(storeTranscription));
+    produceAppState((draft) => {
+      draft.transcriptionById[id] = storeTranscription;
+      draft.transcriptions.transcriptionIds = [
+        id,
+        ...draft.transcriptions.transcriptionIds.filter((each) => each !== id),
+      ];
+      const user = draft.userById[LOCAL_USER_ID];
+      if (user) {
+        const month = localDate.slice(0, 7);
+        const sameMonth = user.wordsThisMonthMonth === month;
+        user.wordsTotal = (user.wordsTotal ?? 0) + added;
+        user.wordsThisMonth =
+          (sameMonth ? (user.wordsThisMonth ?? 0) : 0) + added;
+        user.wordsThisMonthMonth = month;
+      }
+      const existing = draft.home.dailyActivity.find(
+        (entry) => entry.localDate === localDate,
+      );
+      if (existing) {
+        existing.wordCount += added;
+      } else {
+        draft.home.dailyActivity = [
+          ...draft.home.dailyActivity,
+          { localDate, wordCount: added },
+        ];
+      }
+    });
+  }
+
   private recordUsageWords(args: WireRecord): WireRecord {
     const event = parseUsageEventInput(args);
     const user = this.database.user;
@@ -1500,6 +1564,10 @@ export const applyPreviewScenario = (scenario: PreviewScenarioId): void => {
 
 export const getActivePreviewScenario = (): PreviewScenarioId =>
   runtime.getScenario();
+
+export const simulateDictation = (): void => {
+  runtime.simulateDictation();
+};
 
 export const invokePreviewCommand = <T>(
   command: string,
