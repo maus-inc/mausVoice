@@ -176,6 +176,9 @@ const main = async () => {
     // asked for.
     reducedMotion,
     colorScheme,
+    // Optional. The desktop bundle picks its platform from the user agent, and a
+    // flow that depends on the platform (a macOS View Transition) must say so.
+    ...(typeof board.userAgent === "string" ? { userAgent: board.userAgent } : {}),
   });
   // The initial URL is checked above, but the page can leave it after it loads:
   // a redirect, a `target="_blank"` link that opens a page of its own, or a script
