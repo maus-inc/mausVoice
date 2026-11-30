@@ -96,6 +96,17 @@ describe("createTranscriptAccumulator", () => {
     expect(accumulator.partialLength()).toBe(0);
   });
 
+  it("keeps a partial that the commit neither repeats nor repairs", () => {
+    const accumulator = createTranscriptAccumulator();
+    accumulator.setPartial("start over");
+    // Unrelated to the commit, so it is a second segment still being spoken.
+    // Clearing the partial would drop words the user said.
+    accumulator.appendFinal("let us begin again");
+
+    expect(accumulator.text()).toBe("let us begin again start over");
+    expect(accumulator.partialLength()).toBe("start over".length);
+  });
+
   it("keeps a partial that belongs to a later utterance", () => {
     const accumulator = createTranscriptAccumulator();
     accumulator.setPartial("first part");

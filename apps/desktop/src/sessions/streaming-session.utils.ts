@@ -392,8 +392,11 @@ export const createStreamSessionRuntime = (
   };
   // Every session marks itself finalized and flushes its tail in the same
   // order, so the runtime does it and the provider passes only the flush.
-  // Marking the stop finalized sends the tail first: the flush is part of the
-  // stop, because audio still held when the stream ends is audio nobody hears.
+  // The flush runs before the caller checks the socket because a flush is a
+  // no-op unless the socket is open: it only has anything to send when the last
+  // write could not, and it reads `readyState` itself. Doing it first therefore
+  // costs nothing when the socket has gone, and sends the tail here rather than
+  // leaving the provider to remember it once the check has passed.
   const markStop = () => {
     markFinalized();
     if (!buffer) return;

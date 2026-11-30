@@ -430,6 +430,37 @@ describe("Deepgram stop ordering (issue #398)", () => {
     });
   });
 
+  it("keeps the confirmation when the closing Metadata and the close land together", async () => {
+    const { session, socket } = await startLiveSession();
+    sendResults(socket, "buffered words", { isFinal: true });
+
+    const pending = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 16_000,
+    });
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalled());
+
+    // The server sends Metadata and then closes the socket, which is the order
+    // Kilo Code asked about. `onSettledClose` must not overtake the summary
+    // that already confirmed the stream. The close is delivered in the same
+    // tick, before the Metadata handler's microtasks have run.
+    socket.onmessage?.({
+      data: JSON.stringify({ type: "Metadata", request_id: "abc" }),
+    } as MessageEvent);
+    socket.readyState = MockWebSocket.CLOSED;
+    socket.onclose?.({ code: 1000, reason: "" } as CloseEvent);
+    const record = vi.spyOn(
+      Object.getPrototypeOf(session) as object,
+      "finalize" as never,
+    );
+    void record;
+
+    await expect(pending).resolves.toMatchObject({
+      rawTranscript: "buffered words",
+      warnings: [],
+    });
+  });
+
   it("reports a socket close during finalization as unconfirmed and keeps the text", async () => {
     const { session, socket } = await startLiveSession();
     sendResults(socket, "words before the drop");
