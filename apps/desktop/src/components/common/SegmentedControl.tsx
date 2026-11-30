@@ -1,17 +1,12 @@
 import { Box, Tab, Tabs } from "@mui/material";
 import { motion, useReducedMotion } from "framer-motion";
-import { ReactNode, SyntheticEvent, useId } from "react";
+import { SyntheticEvent, useId } from "react";
 import { springSnappy } from "../../styles/motion";
 
 export type SegmentedControlOption<Value extends string> = {
   value: Value;
   label: string;
   disabled?: boolean;
-  /**
-   * Optional visual shown above the label, such as a small preview of what
-   * the option looks like. Decorative content should set its own `alt=""`.
-   */
-  preview?: ReactNode;
 };
 
 export type SegmentedControlAlign = "start" | "center";
@@ -165,18 +160,6 @@ export const SegmentedControl = <Value extends string>({
             key={option.value}
             label={
               <>
-                {option.preview ? (
-                  <Box
-                    sx={{
-                      position: "relative",
-                      zIndex: 1,
-                      display: "flex",
-                      justifyContent: "center",
-                    }}
-                  >
-                    {option.preview}
-                  </Box>
-                ) : null}
                 <Box sx={{ position: "relative", zIndex: 1 }}>
                   {option.label}
                 </Box>

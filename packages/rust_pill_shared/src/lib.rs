@@ -1994,9 +1994,9 @@ pub struct RingState {
     /// animate, and a locate is the one indication whose whole content is the
     /// outline, so it still shows, just without motion.
     locate_still: Cell<bool>,
-    /// Scratch buffer for the stroked ring and loading-arc path. Owned here so
-    /// a fresh Vec is not allocated on every paint while the pill is held or
-    /// loading, on every platform.
+    /// Scratch buffer for the Windows Direct2D ring painter's stroked path. The
+    /// painter borrows it, so a fresh Vec is not allocated on every paint while
+    /// the pill is held or loading. The GTK and macOS painters do not use it.
     path_scratch: RefCell<Vec<(f64, f64, f64)>>,
 }
 
