@@ -8,19 +8,10 @@
  */
 
 export type LocalStyleFormat =
-  | "prose"
-  | "email"
-  | "chat"
-  | "bullets"
-  | "numbered"
-  | "notes"
-  | "prompt";
+  "prose" | "email" | "chat" | "bullets" | "numbered" | "notes" | "prompt";
 
 export type LocalStyleRegister =
-  | "casual"
-  | "neutral"
-  | "professional"
-  | "formal";
+  "casual" | "neutral" | "professional" | "formal";
 
 export type LocalStyleConcision = "none" | "light" | "strong";
 
@@ -67,10 +58,7 @@ export type LocalStyleProfile = {
 };
 
 export type LocalStyleRuleCategory =
-  | "speech"
-  | "language"
-  | "style"
-  | "normalization";
+  "speech" | "language" | "style" | "normalization";
 
 export type LocalStyleEdit = {
   ruleId: string;
@@ -86,11 +74,7 @@ export type LocalStyleEdit = {
 };
 
 export type LocalStyleEditRejection =
-  | "protected-span"
-  | "overlap"
-  | "no-op"
-  | "out-of-range"
-  | "low-confidence";
+  "protected-span" | "overlap" | "no-op" | "out-of-range" | "low-confidence";
 
 export type RejectedLocalStyleEdit = {
   edit: LocalStyleEdit;
@@ -143,6 +127,8 @@ export type LocalStyleReport = {
   protectedSpanCount: number;
   /** True when formatting was dropped because it altered a protected span. */
   formattingSkipped: boolean;
+  /** True when the edits removed every letter and digit, so raw text was kept. */
+  didRemoveAllContent: boolean;
 };
 
 export type LocalStyleResult = {

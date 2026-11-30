@@ -14,7 +14,10 @@ import {
 } from "../../../actions/user.actions";
 import { logOnRejection } from "../../../utils/promise.utils";
 import { getEffectiveStylingMode } from "../../../utils/feature.utils";
-import { isPostProcessingOff } from "../../../utils/post-processing.utils";
+import {
+  isLocalOnlyPostProcessing,
+  isPostProcessingOff,
+} from "../../../utils/post-processing.utils";
 import {
   apiKeyNeedsAttention,
   apiKeyNeedsReentry,
@@ -34,6 +37,7 @@ import { setTipAction } from "../../onboarding/tip-actions";
 import { useSettingsFocus } from "../settings-highlight";
 import { useSettingsAvailability } from "../settings-availability";
 import { LocalStylingNotice } from "../../styling/LocalStylingNotice";
+import { LocalModeNotice } from "../../styling/LocalModeNotice";
 import {
   settingGlyphProps,
   settingsRowLeadingSlotFloor,
@@ -243,6 +247,7 @@ export default function AiModelsSettingsPage() {
   // stored preference: the notice describes what will run, and the preference
   // only says what the user would like to run.
   const postProcessingOff = useAppStore(isPostProcessingOff);
+  const postProcessingLocal = useAppStore(isLocalOnlyPostProcessing);
 
   const handleStylingModeChange = (value: StylingMode) => {
     logOnRejection(setStylingMode(value), "settings page: setStylingMode");
@@ -341,7 +346,7 @@ export default function AiModelsSettingsPage() {
             onChange={handleToggleFastStyleShortDictations}
           />
         )}
-        {postProcessingOff && (
+        {(postProcessingOff || postProcessingLocal) && (
           <Box sx={{ display: "flex", gap: 2, px: 2, py: 1.5 }}>
             {/* The row's leading lane, held open so the notice starts on the
                 same column as the titles it explains. */}
@@ -349,7 +354,7 @@ export default function AiModelsSettingsPage() {
               aria-hidden
               sx={{ width: settingsRowLeadingSlotFloor, flexShrink: 0 }}
             />
-            <LocalStylingNotice />
+            {postProcessingOff ? <LocalStylingNotice /> : <LocalModeNotice />}
           </Box>
         )}
       </SettingGroup>

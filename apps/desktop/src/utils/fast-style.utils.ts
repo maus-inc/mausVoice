@@ -1064,7 +1064,12 @@ const toFormal = (
 ): string => {
   const text = rewriteInformalRegister(
     expandContractions(
-      toPolished(assertWithinChunkSize(raw), isFinal, startsSentence, skipCleanup),
+      toPolished(
+        assertWithinChunkSize(raw),
+        isFinal,
+        startsSentence,
+        skipCleanup,
+      ),
     ),
   )
     .replace(/\s{2,}/g, " ")

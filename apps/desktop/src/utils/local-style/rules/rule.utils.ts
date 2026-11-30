@@ -42,7 +42,9 @@ export type MatchSpan = {
 };
 
 export const collectMatches = (text: string, pattern: RegExp): MatchSpan[] => {
-  const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
+  const flags = pattern.flags.includes("g")
+    ? pattern.flags
+    : `${pattern.flags}g`;
   const expression = new RegExp(pattern.source, flags);
   const matches: MatchSpan[] = [];
   for (const match of text.matchAll(expression)) {

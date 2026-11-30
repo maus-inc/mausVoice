@@ -26,7 +26,8 @@ const allCleanup = (): LocalStyleCleanup => ({
 });
 
 const baseProfile = (
-  overrides: Partial<LocalStyleProfile> & Pick<LocalStyleProfile, "id" | "name">,
+  overrides: Partial<LocalStyleProfile> &
+    Pick<LocalStyleProfile, "id" | "name">,
 ): LocalStyleProfile => ({
   description: "",
   isBuiltin: true,
@@ -222,7 +223,8 @@ export const LOCAL_STYLE_CLEANUP_OPTIONS: ReadonlyArray<{
   {
     key: "discourse",
     label: "Remove discourse markers",
-    description: "Drops phrases like you know and I mean when they add nothing.",
+    description:
+      "Drops phrases like you know and I mean when they add nothing.",
   },
   {
     key: "grammar",

@@ -1,5 +1,6 @@
 import { Stack } from "@mui/material";
 import { useCallback } from "react";
+import { useIntl } from "react-intl";
 import {
   setPreferredPostProcessingApiKeyId,
   setPreferredPostProcessingMode,
@@ -10,9 +11,12 @@ import { type PostProcessingMode } from "../../types/ai.types";
 import { AnimateSwitch } from "../common/AnimateIn";
 import { SegmentedControl } from "../common/SegmentedControl";
 import { LocalStylingNotice } from "../styling/LocalStylingNotice";
+import { LocalModeNotice } from "../styling/LocalModeNotice";
 import { ApiKeyList } from "./ApiKeyList";
+import { LocalStyleProfileEditor } from "./LocalStyleProfileEditor";
 
 export const AIPostProcessingConfiguration = () => {
+  const intl = useIntl();
   const postProcessing = useAppStore(
     (state) => state.settings.aiPostProcessing,
   );
@@ -39,14 +43,24 @@ export const AIPostProcessingConfiguration = () => {
         onChange={handleModeChange}
         options={[
           { value: "api", label: "API" },
+          { value: "local", label: "Local" },
           { value: "none", label: "Off" },
         ]}
-        ariaLabel="Post-processing mode"
+        ariaLabel={intl.formatMessage({
+          defaultMessage: "Post-processing mode",
+        })}
         align="center"
       />
 
       <AnimateSwitch activeKey={effectiveMode}>
         {effectiveMode === "none" && <LocalStylingNotice />}
+
+        {effectiveMode === "local" && (
+          <Stack spacing={2} sx={{ width: "100%" }}>
+            <LocalModeNotice />
+            <LocalStyleProfileEditor />
+          </Stack>
+        )}
 
         {effectiveMode === "api" && (
           <ApiKeyList

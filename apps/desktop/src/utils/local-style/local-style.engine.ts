@@ -195,7 +195,8 @@ const applySpokenLayout = (text: string): string => {
     );
   output = output.replace(
     /[ \t]+\b(question mark|exclamation mark|exclamation point|period|full stop|ellipsis)\b[ \t]*[.!?]?[ \t]*(?=\n|$)/giu,
-    (_match, command: string) => TERMINAL_PUNCTUATION[command.toLowerCase()] ?? "",
+    (_match, command: string) =>
+      TERMINAL_PUNCTUATION[command.toLowerCase()] ?? "",
   );
   return output
     .replace(/[ \t]*\n[ \t]*/g, "\n")
@@ -289,6 +290,7 @@ export const applyLocalStyle = ({
     passes: [],
     protectedSpanCount: 0,
     formattingSkipped: false,
+    didRemoveAllContent: false,
   };
   if (!normalized.trim()) return { text: normalized, report: emptyReport };
 
@@ -317,6 +319,7 @@ export const applyLocalStyle = ({
         rejected: [...firstPass.rejected, ...secondPass.rejected],
         passes,
         protectedSpanCount: protectedSpans.length,
+        didRemoveAllContent: true,
       },
     };
   }
@@ -338,6 +341,7 @@ export const applyLocalStyle = ({
         : [...passes, "format"],
       protectedSpanCount: protectedSpans.length,
       formattingSkipped,
+      didRemoveAllContent: false,
     },
   };
 };

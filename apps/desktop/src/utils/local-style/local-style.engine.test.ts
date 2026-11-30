@@ -8,11 +8,12 @@ import {
 const run = (
   text: string,
   toneId = "local-standard",
-  profile = localStyleProfileForTone(toneId),
+  profile = localStyleProfileForTone(toneId) ?? undefined,
 ) => applyLocalStyle({ text, toneId, profile }).text;
 
-const custom = (overrides: Parameters<typeof localStyleProfileFromOptions>[0]) =>
-  localStyleProfileFromOptions(overrides);
+const custom = (
+  overrides: Parameters<typeof localStyleProfileFromOptions>[0],
+) => localStyleProfileFromOptions(overrides);
 
 describe("local engine speech cleanup", () => {
   it("removes filler sounds and discourse markers", () => {
@@ -57,7 +58,9 @@ describe("local engine speech cleanup", () => {
     expect(run("hashtag launch and at sign team fire emoji")).toContain(
       "#launch",
     );
-    expect(run("hashtag launch and at sign team fire emoji")).toContain("@team");
+    expect(run("hashtag launch and at sign team fire emoji")).toContain(
+      "@team",
+    );
     expect(run("hashtag launch and at sign team fire emoji")).toContain("🔥");
     expect(run("is that working question mark")).toBe("Is that working?");
   });
@@ -99,30 +102,51 @@ describe("local engine language correction", () => {
 
   it("applies regional spelling only when asked", () => {
     expect(run("the color of the center")).toBe("The color of the center.");
-    expect(run("the color of the center", "local-custom", custom({
-      regionalSpelling: "british",
-    }))).toBe("The colour of the centre.");
-    expect(run("the colour of the centre", "local-custom", custom({
-      regionalSpelling: "american",
-    }))).toBe("The color of the center.");
+    expect(
+      run(
+        "the color of the center",
+        "local-custom",
+        custom({
+          regionalSpelling: "british",
+        }),
+      ),
+    ).toBe("The colour of the centre.");
+    expect(
+      run(
+        "the colour of the centre",
+        "local-custom",
+        custom({
+          regionalSpelling: "american",
+        }),
+      ),
+    ).toBe("The color of the center.");
   });
 
   it("applies concision and register from the profile", () => {
     expect(
-      run("I think we shipped it in order to fix a bug", "local-custom", custom({
-        concision: "light",
-      })),
+      run(
+        "I think we shipped it in order to fix a bug",
+        "local-custom",
+        custom({
+          concision: "light",
+        }),
+      ),
     ).toBe("We shipped it to fix a bug.");
     expect(
-      run("we are gonna ship it, we're ready", "local-custom", custom({
-        register: "formal",
-        contractions: "expand",
-      })),
+      run(
+        "we are gonna ship it, we're ready",
+        "local-custom",
+        custom({
+          register: "formal",
+          contractions: "expand",
+        }),
+      ),
     ).toBe("We are going to ship it, we are ready.");
   });
 
   it("leaves a quote and a code identifier alone", () => {
-    const input = 'Call the function `get_user_id` and say "teh color" exactly.';
+    const input =
+      'Call the function `get_user_id` and say "teh color" exactly.';
     expect(run(input)).toBe(
       'Call the function `get_user_id` and say "teh color" exactly.',
     );
@@ -165,17 +189,25 @@ describe("local engine protected spans", () => {
 
 describe("local engine formats", () => {
   it("formats bullets", () => {
-    const output = run("first idea. second idea. third idea.", "local-custom", custom({
-      format: "bullets",
-    }));
+    const output = run(
+      "first idea. second idea. third idea.",
+      "local-custom",
+      custom({
+        format: "bullets",
+      }),
+    );
     expect(output.split("\n")).toHaveLength(3);
     expect(output.startsWith("- ")).toBe(true);
   });
 
   it("formats a numbered list", () => {
-    const output = run("first idea. second idea.", "local-custom", custom({
-      format: "numbered",
-    }));
+    const output = run(
+      "first idea. second idea.",
+      "local-custom",
+      custom({
+        format: "numbered",
+      }),
+    );
     expect(output).toBe("1. First idea\n2. Second idea");
   });
 

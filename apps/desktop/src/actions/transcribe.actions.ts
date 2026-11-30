@@ -693,13 +693,16 @@ export const applyFastLocalStyle = ({
 
   const startedAt = performance.now();
   let styled: string;
+  let didRemoveAllContent = false;
   try {
-    styled = applyLocalStyle({
+    const result = applyLocalStyle({
       text: rawTranscript,
       toneId: toneId ?? null,
       profile,
       dictionaryTerms,
-    }).text;
+    });
+    styled = result.text;
+    didRemoveAllContent = result.report.didRemoveAllContent;
   } catch (error) {
     getLogger().warning(
       `Fast local style failed for tone=${toneId}, reason=${reason}: ${error}`,
@@ -716,7 +719,7 @@ export const applyFastLocalStyle = ({
   // local style available" and let the caller pick the alternative it has: the
   // raw transcript when no provider is configured, the provider request when
   // one is.
-  if (styled.trim().length === 0) {
+  if (didRemoveAllContent || styled.trim().length === 0) {
     getLogger().warning(
       `Fast local style produced no output for tone=${toneId}, reason=${reason}`,
     );
