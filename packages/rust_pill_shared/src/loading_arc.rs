@@ -230,7 +230,8 @@ pub fn paint_circular_loading<P: RingPainter>(
 
     painter.begin_stroke([rgb.0, rgb.1, rgb.2, track_alpha], CIRCULAR_STROKE);
     for i in 0..=CIRCULAR_TRACK_POINTS {
-        let a = head_angle(0.0) + TAU * i as f64 / CIRCULAR_TRACK_POINTS as f64;
+        // The track starts at the top, the same origin the arc head uses.
+        let a = -FRAC_PI_2 + TAU * i as f64 / CIRCULAR_TRACK_POINTS as f64;
         let x = layout.cx + layout.radius * a.cos();
         let y = layout.cy + layout.radius * a.sin();
         if i == 0 {
