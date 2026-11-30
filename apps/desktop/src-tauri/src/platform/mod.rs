@@ -208,6 +208,15 @@ pub(crate) const MAX_CHUNK_EVENT_SAMPLES: usize = 256 * 1024;
 /// timeline instead of assuming every batch is contiguous.
 pub type ChunkCallback = Arc<dyn Fn(Vec<f32>, u64) + Send + Sync>;
 
+/// A native consumer of captured audio, called on the capture thread with the
+/// block and the absolute index of its first sample.
+///
+/// Voice activation uses this to feed a recognition worker without routing idle
+/// microphone audio through React or Tauri events. It runs on the audio thread,
+/// so an implementation must only hand the block to a bounded queue and must not
+/// block, allocate heavily, or run inference.
+pub type AudioTap = Arc<dyn Fn(&[f32], u64) + Send + Sync>;
+
 /// The pre-warm surface: holding a capture device open between dictations.
 ///
 /// Separate from [`Recorder`] rather than folded into it, because recording and
@@ -312,6 +321,13 @@ pub trait WarmCapture: Send + Sync {
     fn linger_policy_generation(&self) -> u64 {
         0
     }
+
+    /// Installs or clears the native voice-activation tap.
+    ///
+    /// The tap is applied to the live stream, and to every stream this manager
+    /// builds afterwards, so a rebuilt device does not silently stop feeding
+    /// recognition. `None` removes it and releases the worker.
+    fn set_audio_tap(&self, _tap: Option<AudioTap>) {}
 
     /// One readable line of policy and last-start state.
     fn status_line(&self) -> String;

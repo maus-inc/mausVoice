@@ -19,6 +19,8 @@ pub const RECORDING_DURATION_MIGRATION_SQL: &str =
     include_str!("migrations/099_recording_duration.sql");
 pub const BACKFILL_RECORDING_DURATION_MIGRATION_SQL: &str =
     include_str!("migrations/100_backfill_recording_duration.sql");
+pub const VOICE_ACTIVATION_MIGRATION_SQL: &str =
+    include_str!("migrations/101_voice_activation.sql");
 
 pub const DB_FILENAME: &str = "mausvoice.db";
 pub const DB_CONNECTION: &str = "sqlite:mausvoice.db";
@@ -714,6 +716,12 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             version: 100,
             description: "backfill_recording_duration",
             sql: BACKFILL_RECORDING_DURATION_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            version: 101,
+            description: "voice_activation",
+            sql: VOICE_ACTIVATION_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
     ]

@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  MIN_VOICE_ACTIVATION_SAMPLES,
+  hasEnoughVoiceActivationSamples,
+  normalizePhrase,
+  parseVoiceActivationSamples,
+  serializeVoiceActivationSamples,
+  validateVoiceActivationPhrases,
+  type VoiceActivationSample,
+} from "./voice-activation.utils";
+
+const sample = (id: string, kind: "start" | "stop"): VoiceActivationSample => ({
+  id,
+  kind,
+  durationMs: 900,
+  createdAt: 1,
+});
+
+describe("normalizePhrase", () => {
+  it("lowercases and collapses whitespace", () => {
+    expect(normalizePhrase("  Hey   MAUS  ")).toBe("hey maus");
+  });
+
+  it("replaces punctuation with spaces but keeps apostrophes and hyphens", () => {
+    expect(normalizePhrase("Hey, Maus!")).toBe("hey maus");
+    expect(normalizePhrase("don't stop.")).toBe("don't stop");
+    expect(normalizePhrase("start-stop")).toBe("start-stop");
+  });
+});
+
+describe("validateVoiceActivationPhrases", () => {
+  it("accepts distinct usable phrases", () => {
+    expect(validateVoiceActivationPhrases("hey maus", "stop now")).toBeNull();
+  });
+
+  it("rejects empty, short, same and long phrases", () => {
+    expect(validateVoiceActivationPhrases("  ", "stop")).toBe("empty-start");
+    expect(validateVoiceActivationPhrases("go", "  ")).toBe("empty-stop");
+    expect(validateVoiceActivationPhrases("a", "stop")).toBe("too-short");
+    expect(validateVoiceActivationPhrases("hey maus", "Hey, Maus!")).toBe(
+      "same",
+    );
+    expect(validateVoiceActivationPhrases("a".repeat(65), "stop")).toBe(
+      "too-long",
+    );
+  });
+});
+
+describe("sample descriptors", () => {
+  it("round-trips valid samples", () => {
+    const samples = [sample("a", "start"), sample("b", "stop")];
+    expect(
+      parseVoiceActivationSamples(serializeVoiceActivationSamples(samples)),
+    ).toEqual(samples);
+  });
+
+  it("treats malformed input as empty", () => {
+    expect(parseVoiceActivationSamples("not json")).toEqual([]);
+    expect(parseVoiceActivationSamples('{"id":"a"}')).toEqual([]);
+    expect(parseVoiceActivationSamples(null)).toEqual([]);
+  });
+
+  it("requires the minimum number of samples per phrase", () => {
+    const startSamples = Array.from(
+      { length: MIN_VOICE_ACTIVATION_SAMPLES - 1 },
+      (_, index) => sample(`s${index}`, "start"),
+    );
+    expect(hasEnoughVoiceActivationSamples(startSamples, "start")).toBe(false);
+    expect(
+      hasEnoughVoiceActivationSamples(
+        [...startSamples, sample("last", "start")],
+        "start",
+      ),
+    ).toBe(true);
+    expect(hasEnoughVoiceActivationSamples(startSamples, "stop")).toBe(false);
+  });
+});

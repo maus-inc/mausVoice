@@ -197,6 +197,16 @@ export const createDefaultPreferences = (): UserPreferences => ({
   // No linger: a second press inside a few seconds is not worth lighting the
   // microphone indicator after every recording for.
   microphoneLingerMs: 0,
+  // Voice activation is opt-in and off until the user configures phrases and
+  // turns it on in its own settings section.
+  voiceActivationEnabled: false,
+  voiceActivationStartPhrase: null,
+  voiceActivationStopPhrase: null,
+  voiceActivationSensitivity: "balanced",
+  voiceActivationVisualFeedback: true,
+  voiceActivationAudibleFeedback: true,
+  voiceActivationRetainSamples: true,
+  voiceActivationSamples: "[]",
 });
 
 // Serializes preference mutations so overlapping tool toggles or numeric edits

@@ -1,0 +1,167 @@
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+/// The three user-facing sensitivity levels.
+///
+/// The UI never exposes engine parameters. Each level maps to a coherent set of
+/// engine thresholds and timing guards here, so a user choosing "high" gets
+/// more triggers and shorter cooldowns rather than a bare score they cannot
+/// interpret.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum Sensitivity {
+    Low,
+    #[default]
+    Balanced,
+    High,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SensitivityProfile {
+    /// Contextual boost applied to the phrase during decoding.
+    pub boost: f32,
+    /// Minimum acoustic score for a trigger.
+    pub threshold: f32,
+    /// Minimum confidence the adapter must report before the state machine acts.
+    pub min_confidence: f32,
+    pub wake_cooldown: Duration,
+    pub stop_cooldown: Duration,
+    /// Silence margin dropped on each side of a detected phrase.
+    pub guard: Duration,
+}
+
+impl Sensitivity {
+    pub fn profile(self) -> SensitivityProfile {
+        match self {
+            Self::Low => SensitivityProfile {
+                boost: 1.0,
+                threshold: 0.55,
+                min_confidence: 0.60,
+                wake_cooldown: Duration::from_millis(2_500),
+                stop_cooldown: Duration::from_millis(2_000),
+                guard: Duration::from_millis(120),
+            },
+            Self::Balanced => SensitivityProfile {
+                boost: 1.5,
+                threshold: 0.45,
+                min_confidence: 0.50,
+                wake_cooldown: Duration::from_millis(1_500),
+                stop_cooldown: Duration::from_millis(1_200),
+                guard: Duration::from_millis(100),
+            },
+            Self::High => SensitivityProfile {
+                boost: 2.2,
+                threshold: 0.35,
+                min_confidence: 0.40,
+                wake_cooldown: Duration::from_millis(1_000),
+                stop_cooldown: Duration::from_millis(800),
+                guard: Duration::from_millis(80),
+            },
+        }
+    }
+}
+
+pub const MIN_PHRASE_CHARS: usize = 2;
+pub const MAX_PHRASE_CHARS: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhraseError {
+    EmptyStart,
+    EmptyStop,
+    SamePhrase,
+    TooLong,
+    TooShort,
+}
+
+/// Lowercases and replaces every punctuation run with one space.
+///
+/// The detector compares text, so "Hey, Maus!" and "hey maus" must be the same
+/// phrase. Apostrophes and hyphens are kept because they are part of words such
+/// as "don't" and "start-stop".
+pub fn normalize_phrase(input: &str) -> String {
+    let mut normalized = String::with_capacity(input.len());
+    let mut pending_space = false;
+    for character in input.chars() {
+        if character.is_alphanumeric() || character == '\'' || character == '-' {
+            if pending_space && !normalized.is_empty() {
+                normalized.push(' ');
+            }
+            pending_space = false;
+            normalized.extend(character.to_lowercase());
+        } else {
+            pending_space = true;
+        }
+    }
+    normalized
+}
+
+/// Normalises both phrases and rejects configurations that cannot work.
+pub fn validate_phrases(start: &str, stop: &str) -> Result<(String, String), PhraseError> {
+    let start = normalize_phrase(start);
+    let stop = normalize_phrase(stop);
+    if start.is_empty() {
+        return Err(PhraseError::EmptyStart);
+    }
+    if stop.is_empty() {
+        return Err(PhraseError::EmptyStop);
+    }
+    if start.chars().count() < MIN_PHRASE_CHARS {
+        return Err(PhraseError::TooShort);
+    }
+    if stop.chars().count() < MIN_PHRASE_CHARS {
+        return Err(PhraseError::TooShort);
+    }
+    if start.chars().count() > MAX_PHRASE_CHARS || stop.chars().count() > MAX_PHRASE_CHARS {
+        return Err(PhraseError::TooLong);
+    }
+    if start == stop {
+        return Err(PhraseError::SamePhrase);
+    }
+    Ok((start, stop))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{normalize_phrase, validate_phrases, PhraseError, Sensitivity};
+
+    #[test]
+    fn normalization_is_case_and_spacing_insensitive() {
+        assert_eq!(normalize_phrase("  Hey   MAUS! "), "hey maus");
+        assert_eq!(normalize_phrase("Start, stop."), "start stop");
+        assert_eq!(normalize_phrase("don't stop"), "don't stop");
+        assert_eq!(normalize_phrase("start-stop"), "start-stop");
+    }
+
+    #[test]
+    fn validation_rejects_empty_short_same_and_long_phrases() {
+        assert_eq!(validate_phrases("  ", "stop"), Err(PhraseError::EmptyStart));
+        assert_eq!(validate_phrases("go", "  "), Err(PhraseError::EmptyStop));
+        assert_eq!(validate_phrases("a", "stop"), Err(PhraseError::TooShort));
+        assert_eq!(
+            validate_phrases("hey maus", "Hey, Maus!"),
+            Err(PhraseError::SamePhrase)
+        );
+        let long = "a".repeat(super::MAX_PHRASE_CHARS + 1);
+        assert_eq!(validate_phrases(&long, "stop"), Err(PhraseError::TooLong));
+    }
+
+    #[test]
+    fn validation_returns_normalized_phrases() {
+        assert_eq!(
+            validate_phrases("  Hey Maus ", " Stop Now! "),
+            Ok(("hey maus".to_string(), "stop now".to_string()))
+        );
+    }
+
+    #[test]
+    fn higher_sensitivity_lowers_thresholds_and_cooldowns() {
+        let low = Sensitivity::Low.profile();
+        let balanced = Sensitivity::Balanced.profile();
+        let high = Sensitivity::High.profile();
+        assert!(high.threshold < balanced.threshold);
+        assert!(balanced.threshold < low.threshold);
+        assert!(high.min_confidence < balanced.min_confidence);
+        assert!(high.wake_cooldown < low.wake_cooldown);
+    }
+}

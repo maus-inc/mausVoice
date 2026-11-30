@@ -1,0 +1,128 @@
+# Voice activation: architecture and engine decision
+
+Date: 2026-11-29
+Status: foundation implemented, engine adapter pending
+Issue: #415
+
+## Intent
+
+A user configures a start phrase and a separate stop phrase. While idle, the app
+recognises the start phrase locally, begins dictation, drops the phrase itself
+from the recording, recognises the stop phrase during dictation, ends the
+session, and finalises the transcription. Nothing in the wake or stop path may
+send audio to a cloud service.
+
+## Engine analysis
+
+The three candidates in the issue were checked against primary sources.
+
+| Candidate | Supports arbitrary runtime phrases | Runs offline | Native desktop fit | Verdict |
+| --- | --- | --- | --- | --- |
+| sherpa-onnx keyword spotting | Yes, open vocabulary | Yes | Rust crate already in the tree | Preferred, blocked on tokenisation |
+| Picovoice Porcupine | Custom phrases are trained per platform in the cloud | No, needs an AccessKey validated online | Native SDK, but a cloud account is required | Rejected |
+| openWakeWord | No, custom words need model training | Yes | Python runtime, no runtime phrase input | Rejected |
+
+Sources:
+
+- sherpa-onnx open-vocabulary KWS, including the keywords file format and the
+  per-keyword boost and threshold:
+  https://k2-fsa.github.io/sherpa/onnx/kws/index.html
+- Porcupine AccessKey requirement and cloud training of `.ppn` models:
+  https://picovoice.ai/docs/porcupine/
+- openWakeWord README, which documents training custom models and a Python
+  runtime: https://github.com/dscripka/openWakeWord
+
+## The blocker
+
+sherpa-onnx keyword spotting does not accept raw phrases. Each keyword line is a
+sequence of BPE tokens produced by `sherpa-onnx-cli text2token` against the
+model's `bpe.model`. The patched `sherpa-onnx-sys` crate in this repository
+exposes the spotter, stream, decode, and result calls, but it exposes no
+`text2token` call. Verified in
+`patches/sherpa-onnx-sys-1.13.5/src/kws.rs`.
+
+The app therefore has to tokenise a user-typed phrase at configuration time. The
+vendored cargo tree in this repository contains only the crates already in the
+lockfiles, so a new tokeniser crate cannot be added and compiled in the offline
+sandbox. Two options remain:
+
+1. Implement the model's BPE tokeniser in the sidecar, including the
+   sentencepiece model parse, and keep it versioned with the KWS model.
+2. Use sherpa-onnx's streaming recogniser (already exposed by the existing
+   `sherpa-onnx` dependency) and match the normalised phrase text, which needs no
+   tokeniser but costs more CPU than a dedicated spotter.
+
+This is an engine-selection decision with a real CPU and maintenance trade-off,
+so it belongs to the maintainer rather than being guessed here.
+
+## Architecture implemented in this change
+
+The parts that do not depend on the engine choice are complete and unit-tested.
+
+- `apps/desktop/src-tauri/src/voice_activation/state.rs` is the lifecycle
+  machine: disabled, initialising, armed, wake detected, starting, dictating,
+  stop detected, finalising, unavailable, recovering. It owns cooldowns,
+  duplicate suppression, low-confidence rejection, and the rule that a stop can
+  only fire while dictating.
+- `ring.rs` is a bounded rolling window on an absolute sample timeline. It
+  recovers the speech spoken while the detector was still processing the phrase.
+- `boundary.rs` converts a detected phrase span into the exact audio range that
+  may reach transcription, with a silence guard and clamping to the recording.
+- `phrase.rs` normalises and validates phrases and maps the three user-facing
+  sensitivity levels onto coherent engine thresholds.
+- `platform/audio.rs` gains a native tap. The capture callback hands each block
+  to a bounded queue on the audio thread. No idle audio passes through React or
+  Tauri events, which is the privacy and overhead requirement in the issue.
+- Migration 101 and the preference row add the opt-in configuration, with voice
+  activation off by default.
+
+## Data flow once the adapter lands
+
+```
+capture callback (audio thread)
+  -> bounded channel (drop and count on overflow)
+  -> recognition worker (owns the model, never the UI thread)
+  -> detector result with absolute phrase start and end
+  -> VoiceActivationMachine
+  -> start or stop dictation with keep_from_sample or keep_to_sample
+  -> recording buffer trimmed by boundary.rs before transcription
+```
+
+The recording buffer and the detector share one absolute sample timeline, so the
+boundary is arithmetic rather than an estimate.
+
+## Privacy
+
+- The engine runs in this process or in the local transcription sidecar. No
+  audio leaves the machine for wake or stop detection.
+- Voice activation is off by default. The settings copy states that the
+  microphone stays active while it is armed.
+- Retained samples are optional and deletable.
+
+## Remaining work
+
+1. Choose the tokeniser path or the streaming-recogniser path.
+2. Implement the sidecar adapter and its model packaging and download.
+3. Add the Tauri commands, regenerate `bindings.ts`, and wire the worker to the
+   existing dictation start and stop paths.
+4. Build the settings section, the pill and tray feedback, and the sample
+   recording flow with the minimum of three samples per phrase.
+5. Validate on real hardware: false accept and false reject rates per
+   sensitivity, background noise, accents, latency, and CPU while armed.
+6. Add the cross-platform packaging checks. Linux local checks do not prove the
+   Windows or macOS paths.
+
+## Acceptance criteria mapping
+
+| Criterion | State |
+| --- | --- |
+| Custom start and stop phrases | Validation and persistence done, detection blocked on the engine decision |
+| Local-only recognition | Architecture is local by construction, engine adapter pending |
+| No phrase in the transcript | Boundary math and tests done, wiring pending |
+| Preserve speech after the start phrase | Ring and boundary done, wiring pending |
+| Stop ends and finalises | State machine done, wiring pending |
+| Three sensitivity levels | Mapping done, UI pending |
+| Retained samples and deletion | Preference and descriptor parsing done, recording pending |
+| Visual and audible feedback | Preferences done, UI pending |
+| Off by default with disclosure | Done |
+| Disabled means no recognition | Done by construction, adapter pending |

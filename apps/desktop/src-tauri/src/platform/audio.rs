@@ -552,6 +552,12 @@ mod cpal_impl {
         /// When the current pause began, in microseconds since `born`; zero when
         /// the stream is not paused.
         paused_at_us: AtomicU64,
+        /// Optional native consumer of every delivered block. Called on the
+        /// audio thread, so it must only enqueue.
+        tap: Mutex<Option<crate::platform::AudioTap>>,
+        /// Absolute index the next delivered sample will receive on this
+        /// stream's timeline.
+        delivered_samples: AtomicU64,
     }
 
     impl StreamSink {
@@ -573,6 +579,8 @@ mod cpal_impl {
                 born: Instant::now(),
                 paused_total_us: AtomicU64::new(0),
                 paused_at_us: AtomicU64::new(0),
+                tap: Mutex::new(None),
+                delivered_samples: AtomicU64::new(0),
             })
         }
 
@@ -590,6 +598,12 @@ mod cpal_impl {
 
         fn lock(&self) -> MutexGuard<'_, SinkMode> {
             self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        fn set_audio_tap(&self, tap: Option<crate::platform::AudioTap>) {
+            if let Ok(mut guard) = self.tap.lock() {
+                *guard = tap;
+            }
         }
 
         /// Takes one block from the capture callback.
@@ -613,6 +627,10 @@ mod cpal_impl {
             if samples.is_empty() {
                 return;
             }
+            let offset = self
+                .delivered_samples
+                .fetch_add(samples.len() as u64, Ordering::AcqRel);
+            let tap = self.tap.lock().ok().and_then(|guard| guard.clone());
             let elapsed = match self.origin.lock() {
                 Ok(origin) => origin.elapsed(),
                 Err(poisoned) => poisoned.into_inner().elapsed(),
@@ -671,6 +689,10 @@ mod cpal_impl {
                         chunk.emit(samples);
                     }
                 }
+            }
+            drop(state);
+            if let Some(tap) = tap {
+                tap(samples, offset);
             }
         }
 
@@ -1177,6 +1199,9 @@ mod cpal_impl {
         preroll: Arc<Mutex<Preroll>>,
         /// The most recent capture start, for `capture_startup_timing`.
         last_startup: Mutex<Option<LatestStartup>>,
+        /// The native voice-activation tap, applied to every sink this manager
+        /// builds so a rebuilt device keeps feeding recognition.
+        audio_tap: Arc<Mutex<Option<crate::platform::AudioTap>>>,
     }
 
     struct ActiveRecording {
@@ -1535,7 +1560,12 @@ mod cpal_impl {
                 warm_open_attempts: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                 preroll: Arc::new(Mutex::new(Preroll::new(0))),
                 last_startup: Mutex::new(None),
+                audio_tap: Arc::new(Mutex::new(None)),
             }
+        }
+
+        fn audio_tap(&self) -> Option<crate::platform::AudioTap> {
+            self.audio_tap.lock().ok().and_then(|guard| guard.clone())
         }
 
         /// Remembers the host and disambiguated label of a device that just
@@ -2608,6 +2638,24 @@ mod cpal_impl {
             }
         }
 
+        fn set_audio_tap(&self, tap: Option<crate::platform::AudioTap>) {
+            if let Ok(mut guard) = self.audio_tap.lock() {
+                *guard = tap.clone();
+            }
+            if let Ok(warm) = self.warm.lock() {
+                if let Some(warm) = warm.as_ref() {
+                    warm.sink.set_audio_tap(tap.clone());
+                }
+            }
+            if let Ok(inner) = self.inner.lock() {
+                if let Some(recording) = inner.as_ref() {
+                    if let Some(sink) = recording.sink.as_ref() {
+                        sink.set_audio_tap(tap);
+                    }
+                }
+            }
+        }
+
         /// One readable line describing the capture path.
         fn status_line(&self) -> String {
             let hold = self.linger_ms.load(Ordering::SeqCst);
@@ -3658,6 +3706,15 @@ mod cpal_impl {
             self.linger_policy_generation.load(Ordering::SeqCst)
         }
 
+        fn set_audio_tap(&self, tap: Option<crate::platform::AudioTap>) {
+            if let Err(error) = self
+                .worker
+                .call(move |recorder| recorder.set_audio_tap(tap))
+            {
+                log::error!("Failed to set the voice activation audio tap: {error}");
+            }
+        }
+
         fn status_line(&self) -> String {
             self.worker
                 .call(LocalRecordingManager::status_line)
@@ -4025,6 +4082,7 @@ mod cpal_impl {
         let sink = StreamSink::new(SinkMode::Warm {
             preroll: Arc::clone(&ring),
         });
+        sink.set_audio_tap(manager.audio_tap());
         let stream =
             build_and_play_sink(device, &stream_config, sample_format, &sink, trace, manager)?;
 
@@ -4108,6 +4166,7 @@ mod cpal_impl {
         }
 
         let sink = StreamSink::new(SinkMode::Discard);
+        sink.set_audio_tap(hold.manager.audio_tap());
         let stream = build_and_play_sink(
             device,
             &stream_config,
