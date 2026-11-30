@@ -68,7 +68,7 @@ export const setVoiceActivationAudibleFeedback = async (
   }, saveError());
 };
 
-export const startVoiceActivation = async (): Promise<void> => {
+const startVoiceActivation = async (): Promise<void> => {
   const preferences = getMyUserPreferences(getAppState());
   const startPhrase = preferences?.voiceActivationStartPhrase?.trim() ?? "";
   const stopPhrase = preferences?.voiceActivationStopPhrase?.trim() ?? "";
@@ -87,6 +87,6 @@ export const startVoiceActivation = async (): Promise<void> => {
   });
 };
 
-export const stopVoiceActivation = async (): Promise<void> => {
+const stopVoiceActivation = async (): Promise<void> => {
   await invoke("voice_activation_stop");
 };

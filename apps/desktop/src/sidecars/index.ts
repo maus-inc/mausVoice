@@ -23,9 +23,6 @@ export type {
   LocalSidecarDevice,
   LocalSidecarDownloadSnapshot,
   LocalSidecarModelStatus,
-  LocalSidecarStreamingSessionInput,
-  LocalSidecarTranscribeInput,
-  LocalSidecarTranscribeOutput,
 } from "./local-transcription.sidecar";
 
 class LocalTranscriptionSidecarFacade {
