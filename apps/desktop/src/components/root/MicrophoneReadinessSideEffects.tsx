@@ -158,6 +158,22 @@ function useMicrophoneReadinessSubscription(publishHeld: () => void) {
   }, [publishHeld]);
 }
 
+/**
+ * Whether a preference asks the microphone to be held open.
+ *
+ * Keep-ready is the original reason. Voice activation is a second: it must
+ * capture while armed to hear the wake phrase, and the readiness owner is the
+ * single place that opens and holds the device. Treating either reason as
+ * "hold" keeps one owner instead of a competing capture path.
+ */
+const preferenceWantsHold = (
+  prefs:
+    | { keepMicrophoneReady?: boolean; voiceActivationEnabled?: boolean }
+    | null
+    | undefined,
+): boolean =>
+  prefs?.keepMicrophoneReady === true || prefs?.voiceActivationEnabled === true;
+
 function useMicrophoneFocusRetry(
   hold: (seconds: number, device: string | null) => void,
   readHeld: () => Promise<boolean | null>,
@@ -175,7 +191,7 @@ function useMicrophoneFocusRetry(
     return (
       !held &&
       shouldHoldMicrophoneReady({
-        enabled: state.userPrefs?.keepMicrophoneReady === true,
+        enabled: preferenceWantsHold(state.userPrefs),
         isRecording: state.activeRecordingMode !== null,
         isLocalDataClearing: isLocalDataClearRequested(),
         permissionGranted: isPermissionAuthorized(
@@ -719,7 +735,11 @@ function useMicrophoneInputs() {
     (state) => state.userPrefs?.keepMicrophoneReady ?? null,
   );
   const prefsLoaded = keepReadySetting !== null;
-  const enabled = keepReadySetting === true;
+  const voiceActivationEnabled = useAppStore(
+    (state) => state.userPrefs?.voiceActivationEnabled ?? false,
+  );
+  const enabled =
+    keepReadySetting === true || voiceActivationEnabled === true;
   const prerollSeconds = useAppStore(
     (state) => state.userPrefs?.microphonePrerollSeconds ?? 0.5,
   );

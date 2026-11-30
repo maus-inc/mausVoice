@@ -193,6 +193,26 @@ describe("MicrophoneReadinessSideEffects", () => {
     expect(linger).toBe(Number.MAX_SAFE_INTEGER);
   });
 
+  it("holds the device when voice activation is on even with keep-ready off", async () => {
+    // Voice activation must capture while armed to hear the wake phrase, so it
+    // holds the device through the same readiness owner. Without this the tap
+    // is installed but no stream is open, and wake detection never fires.
+    setState({
+      userPrefs: {
+        keepMicrophoneReady: false,
+        voiceActivationEnabled: true,
+        microphonePrerollSeconds: 0.5,
+        microphoneLingerMs: 0,
+        preferredMicrophone: null,
+      },
+    });
+    await render();
+
+    expect(mocks.warmMicrophone).toHaveBeenCalledTimes(1);
+    const [, linger] = mocks.warmMicrophone.mock.calls[0];
+    expect(linger).toBe(Number.MAX_SAFE_INTEGER);
+  });
+
   it("opens the saved microphone rather than the automatic device", async () => {
     // The first press must adopt the held stream. It only does that when the
     // stream was opened on the device the press asks for, so a hold that opened
