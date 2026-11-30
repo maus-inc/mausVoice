@@ -4754,7 +4754,15 @@ describe("native pill loading animation behind stage text", () => {
         resolve(repoRoot, `packages/rust_${platform}_pill/src/draw.rs`),
         "utf8",
       );
-      const rawFn = rawDraw.split("fn draw_loading(")[1].split("\n}\n")[0];
+      // The verbatim bar lives in draw_loading_bar. draw_loading only picks a
+      // style, and the dispatch assertion below pins that routing.
+      const rawFn = rawDraw.split("fn draw_loading_bar(")[1].split("\n}\n")[0];
+      const dispatch = rawDraw.split("fn draw_loading(")[1].split("\n}\n")[0];
+      assert.match(
+        dispatch,
+        /\bdraw_loading_bar\(/,
+        `${platform}: draw_loading must route the verbatim style to draw_loading_bar`,
+      );
       const body = rawFn
         .split("\n")
         .map((line) => line.replace(/\/\/.*$/, ""))
@@ -4906,7 +4914,7 @@ describe("native pill loading animation behind stage text", () => {
     );
     assert.match(
       source.sharedIndicator,
-      /if phase == P::LOADING && prev != P::LOADING \{\s*self\.loading_offset\.set\(if reduced_motion\(\) \{ 0\.5 \} else \{ 0\.0 \}\);\s*\}/,
+      /if phase == P::LOADING && prev != P::LOADING \{\s*self\.loading_offset\s*\.set\(if reduced_motion\(\) \{ 0\.5 \} else \{ 0\.0 \}\);\s*\}/,
       "sharedIndicator: apply_phase must initialize loading_offset (respecting reduced_motion)",
     );
     assert.match(
