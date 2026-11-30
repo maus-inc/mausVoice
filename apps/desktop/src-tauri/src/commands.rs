@@ -13033,6 +13033,9 @@ pub fn voice_activation_start(
 ) -> Result<(), String> {
     crate::voice_activation::phrase::validate_phrases(&args.start_phrase, &args.stop_phrase)
         .map_err(|error| format!("invalid voice activation phrases: {error:?}"))?;
+    // Read the generation before the blocking transcriber build so a stop that
+    // lands during it can invalidate this start.
+    let generation = service.generation();
     let transcriber = Arc::new(crate::voice_activation::client::HttpTranscriber::new(
         &args.sidecar_url,
         &args.model,
@@ -13049,7 +13052,9 @@ pub fn voice_activation_start(
         app,
     )?;
     warm.set_audio_tap(Some(tap));
-    service.replace(handle);
+    if !service.replace_if_current(handle, generation) {
+        warm.set_audio_tap(None);
+    }
     Ok(())
 }
 
@@ -13059,6 +13064,8 @@ pub fn voice_activation_stop(
     warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
     service: State<'_, crate::voice_activation::service::VoiceActivationState>,
 ) -> Result<(), String> {
+    // Bump first so an in-flight start fails its replace_if_current check.
+    service.bump_generation();
     warm.set_audio_tap(None);
     service.stop();
     Ok(())

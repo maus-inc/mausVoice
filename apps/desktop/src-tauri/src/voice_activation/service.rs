@@ -1,19 +1,40 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use crate::voice_activation::worker::WorkerHandle;
 
 /// Holds the running worker so a start replaces the previous one and a stop
-/// releases the audio tap.
+/// releases the audio tap. The generation counter lets a stop invalidate a
+/// start whose blocking transcriber build was still in flight.
 #[derive(Default)]
 pub struct VoiceActivationState {
     worker: Mutex<Option<WorkerHandle>>,
+    generation: AtomicU64,
 }
 
 impl VoiceActivationState {
-    pub fn replace(&self, worker: WorkerHandle) {
-        if let Some(previous) = self.worker.lock().unwrap().replace(worker) {
+    /// Install `worker` only if no stop bumped the generation since `generation`
+    /// was read. Otherwise stop the new worker and report false so the caller
+    /// drops its audio tap instead of re-enabling after a stop won.
+    pub fn replace_if_current(&self, worker: WorkerHandle, generation: u64) -> bool {
+        let mut guard = self.worker.lock().unwrap();
+        if self.generation.load(Ordering::SeqCst) != generation {
+            drop(guard);
+            worker.stop();
+            return false;
+        }
+        if let Some(previous) = guard.replace(worker) {
             previous.stop();
         }
+        true
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    pub fn bump_generation(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
     }
 
     pub fn stop(&self) -> bool {
