@@ -1027,6 +1027,25 @@ async startRecording(ownerId: string, generation: number, args: StartRecordingAr
     else return { status: "error", error: e  as any };
 }
 },
+async voiceActivationStart(args: VoiceActivationStartArgs) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_activation_start", { args }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceActivationStop() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_activation_stop") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceActivationStatus() : Promise<string> {
+    return await TAURI_INVOKE("voice_activation_status");
+},
 async stopKeyListener() : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("stop_key_listener") };
@@ -1552,6 +1571,15 @@ export type RemoteSenderPairArgs = { receiverDeviceId: string; receiverName: str
 export type RunTerminalCommandResponse = { stdout: string; stderr: string; exitCode: number }
 export type ScreenContextInfo = { screenContext: string | null }
 export type ScreenVisibleArea = { topInset: number; bottomInset: number; leftInset: number; rightInset: number }
+/**
+ * The three user-facing sensitivity levels.
+ *
+ * The UI never exposes engine parameters. Each level maps to a coherent set of
+ * engine thresholds and timing guards here, so a user choosing "high" gets
+ * more triggers and shorter cooldowns rather than a bare score they cannot
+ * interpret.
+ */
+export type Sensitivity = "low" | "balanced" | "high"
 export type SimulatedTypingOutcome = "completed" | "cancelled_before_start"
 export type StartRecordingArgs = { preferredMicrophone: string | null; waitForRelease?: boolean }
 export type StartRecordingResponse = { sampleRate: number }
@@ -1730,10 +1758,21 @@ microphonePrerollSeconds?: number;
 /**
  * How long the device stays open after a dictation stops, in ms.
  */
-microphoneLingerMs?: number }
+microphoneLingerMs?: number;
+/**
+ * Opt-in: detect a start phrase while idle and a stop phrase while
+ * dictating. Disabled by default because the microphone stays active.
+ */
+voiceActivationEnabled?: boolean; voiceActivationStartPhrase?: string | null; voiceActivationStopPhrase?: string | null; voiceActivationSensitivity?: string; voiceActivationVisualFeedback?: boolean; voiceActivationAudibleFeedback?: boolean; voiceActivationRetainSamples?: boolean;
+/**
+ * JSON array of retained sample descriptors. Audio files live beside the
+ * database; this column only describes them.
+ */
+voiceActivationSamples?: string }
 export type UserPreferencesCompareSetExpansionFlagsArgs = { expected: string; flags: string }
 export type UserPreferencesGetArgs = { userId: string }
 export type UserPreferencesSetExpansionFlagsArgs = { flags: string }
+export type VoiceActivationStartArgs = { sidecarUrl: string; model: string; startPhrase: string; stopPhrase: string; sensitivity: Sensitivity }
 export type VoquillMigrationActionItem = { kind: string; targetSection: string; count: number; providers: string[] }
 export type VoquillMigrationCounts = { hasProfile: boolean; hasPreferences: boolean; transcriptions: number; dictionaryTerms: number; hotkeys: number; tones: number; appTargets: number; providerEntries: number; providersNeedingAttention: number; localModelsMigrated: number; audioFilesMigrated: number; storageFilesMigrated: number }
 export type VoquillMigrationIssue = { category: string; code: string; detail: string }
