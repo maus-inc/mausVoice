@@ -18,6 +18,11 @@ mausVoice ships these built-in writing styles. Select one in the style picker be
 - **Bullets** turns separate ideas into a scannable bulleted list.
 - **Concise** removes unnecessary words while preserving all important meaning.
 - **Notes** organizes dictated content into compact notes, decisions, and next steps.
+- **Local standard** runs the on-device engine as prose. It cleans speech, spelling, grammar and punctuation, then formats paragraphs.
+- **Local cleanup** runs the on-device engine but keeps your wording. It does not apply concision or register rewrites.
+- **Local casual** runs the on-device engine and formats a casual chat message.
+- **Local professional** runs the on-device engine, expands contractions and rewrites casual wording in a professional register.
+- **Local custom** runs the on-device engine with the options set in AI post processing settings.
 
 ## Deprecated styles
 
@@ -27,9 +32,13 @@ Older installations may still show a deprecated built-in such as Light, Casual, 
 
 Verbatim and globally turning **AI post processing** Off both avoid the generative rewrite, but their scope differs: Verbatim is a selectable style, so another app or the next manual selection can still use post-processing. The global Off setting disables rewriting for every style.
 
-## Local styling for short dictations
+## On-device styling
 
-Polished, Chat, Concise, Formal, and Prompt have deterministic local transforms. When post-processing is on and an English dictation is at most two sentences, about thirty words, and under two hundred characters, those transforms style it directly instead of calling the provider, so the result is instant and the post-processing step runs on the computer. The transform handles filler, false starts, repetitions, self-corrections, spoken symbols and domains, spoken dates, times, numbers, currency and percentages, and capitalizes day and month names. Longer dictations, and dictations in another language or in Auto-detect, still use the provider, which is where grammar rewriting and restructuring happen. Turn this off under **Settings → AI and processing → Fast styling for short dictations**.
+Every built-in style and every Local style runs on the computer with the local engine. In **Local** post-processing mode the engine handles any dictation length and no transcript leaves the machine. In **API** mode, Polished, Chat, Concise, Formal and Prompt still run locally for a short English dictation of at most two sentences, about thirty words and under two hundred characters, so the result is instant. Turn that shortcut off under **Settings → AI and processing → Fast styling for short dictations**.
+
+The engine protects URLs, email addresses, file paths, code, identifiers, numbers, currencies, dates, acronyms, quoted text and your dictionary terms. It removes fillers, stutters and spoken corrections, fixes common spelling, grammar, article and punctuation mistakes, writes spoken numbers, dates, times, currency, percentages, symbols and emoji, and formats bullet, numbered, notes, email and chat output. It is conservative by design: an unsure correction is left out rather than guessed.
+
+The local rules support English. A dictation in another language, or in Auto-detect, keeps the raw transcript instead of receiving English edits. The engine never invents content and never shortens a dictation by chunking it.
 
 ## Output accuracy
 
