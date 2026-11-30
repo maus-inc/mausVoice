@@ -57,3 +57,32 @@ impl VoiceActivationState {
             .unwrap_or_else(|| "Disabled".to_owned())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::VoiceActivationState;
+
+    #[test]
+    fn generation_starts_at_zero() {
+        assert_eq!(VoiceActivationState::default().generation(), 0);
+    }
+
+    #[test]
+    fn bump_generation_advances_by_one() {
+        let state = VoiceActivationState::default();
+        state.bump_generation();
+        assert_eq!(state.generation(), 1);
+        state.bump_generation();
+        assert_eq!(state.generation(), 2);
+    }
+
+    #[test]
+    fn stop_without_a_worker_reports_false() {
+        assert!(!VoiceActivationState::default().stop());
+    }
+
+    #[test]
+    fn status_without_a_worker_is_disabled() {
+        assert_eq!(VoiceActivationState::default().status(), "Disabled");
+    }
+}
