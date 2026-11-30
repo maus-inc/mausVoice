@@ -325,6 +325,24 @@ fn draw_loading(
     expand_t: f64,
     state: &PillState,
 ) {
+    if state.loading_style.get() == rust_pill_shared::loading_arc::LoadingIndicatorStyle::Circular {
+        draw_loading_circular(gfx, rx, ry, pill_w, pill_h, expand_t, state);
+    } else {
+        draw_loading_bar(gfx, rx, ry, pill_w, pill_h, expand_t, state);
+    }
+}
+
+/// Draws the verbatim loading bar and the stage text it sits behind.
+#[allow(clippy::too_many_arguments)]
+fn draw_loading_bar(
+    gfx: &mut Gfx,
+    rx: f64,
+    ry: f64,
+    pill_w: f64,
+    pill_h: f64,
+    expand_t: f64,
+    state: &PillState,
+) {
     gfx.save();
     gfx.clip_rounded_rect(
         rx,
@@ -385,6 +403,69 @@ fn draw_loading(
         gfx.draw_text_top_left(
             &stage,
             rx + (pill_w - text_w) / 2.0,
+            ry + (pill_h - text_h) / 2.0,
+            12.0,
+            false,
+            false,
+            [1.0, 1.0, 1.0, text_alpha],
+        );
+    }
+
+    gfx.restore();
+
+    draw_edge_gradient(gfx, rx, ry, pill_w, pill_h, expand_t, state);
+}
+
+/// Draws the circular loading indicator beside the stage text.
+///
+/// The arc sits in its own slot at the left end and the text is centred in the
+/// rest, so the text is never drawn behind it. Geometry and painting are shared
+/// with the other renderers through `rust_pill_shared::loading_arc`.
+fn draw_loading_circular(
+    gfx: &mut Gfx,
+    rx: f64,
+    ry: f64,
+    pill_w: f64,
+    pill_h: f64,
+    expand_t: f64,
+    state: &PillState,
+) {
+    gfx.save();
+    gfx.clip_rounded_rect(
+        rx,
+        ry,
+        pill_w,
+        pill_h,
+        pill_radius(pill_w, pill_h, state.inflate_t.get()),
+    );
+
+    let stage_ref = state.stage_text.borrow();
+    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref());
+    let layout = rust_pill_shared::loading_arc::circular_loading_layout(
+        rx,
+        ry,
+        pill_w,
+        pill_h,
+        stage.is_some(),
+    );
+    rust_pill_shared::loading_arc::paint_circular_loading(
+        &mut D2DRing::new(gfx, state.ring_path.borrow_mut()),
+        &layout,
+        state.loading_turn.get(),
+        expand_t,
+        (1.0, 1.0, 1.0),
+    );
+
+    if let Some(stage) = stage {
+        let budget = layout.text_budget();
+        let stage = rust_pill_shared::text_fit::elide_to_width(stage, budget, "…", |s| {
+            gfx.measure_text(s, 12.0, false).0
+        });
+        let (text_w, text_h) = gfx.measure_text(&stage, 12.0, false);
+        let text_alpha = rust_pill_shared::loading_stage_text_alpha(expand_t);
+        gfx.draw_text_top_left(
+            &stage,
+            layout.text_left + (budget - text_w) / 2.0,
             ry + (pill_h - text_h) / 2.0,
             12.0,
             false,
@@ -2203,16 +2284,17 @@ struct D2DRing<'a> {
     gfx: &'a Gfx,
     rgba: [f64; 4],
     width: f64,
-    path: Vec<(f64, f64, f64)>,
+    /// Borrowed from the pill state so the path reuses one allocation.
+    path: std::cell::RefMut<'a, Vec<(f64, f64, f64)>>,
 }
 
 impl<'a> D2DRing<'a> {
-    fn new(gfx: &'a Gfx) -> Self {
+    fn new(gfx: &'a Gfx, path: std::cell::RefMut<'a, Vec<(f64, f64, f64)>>) -> Self {
         Self {
             gfx,
             rgba: [0.0; 4],
             width: 0.0,
-            path: Vec::new(),
+            path,
         }
     }
 }
@@ -2250,7 +2332,7 @@ impl rust_pill_shared::RingPainter for D2DRing<'_> {
 fn draw_long_press_ring(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
     let (x, y, w, h) = pill_position(state, ww, wh);
     rust_pill_shared::paint_ring_frame(
-        &mut D2DRing::new(gfx),
+        &mut D2DRing::new(gfx, state.ring_path.borrow_mut()),
         state,
         rust_pill_shared::PillRect::new(x, y, w, h),
         LONG_PRESS_OUTLINE_COLOR,

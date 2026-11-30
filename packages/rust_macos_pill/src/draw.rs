@@ -339,6 +339,25 @@ fn draw_loading(
     expand_t: f64,
     state: &PillState,
 ) {
+    if state.loading_style.get() == rust_pill_shared::loading_arc::LoadingIndicatorStyle::Circular {
+        draw_loading_circular(ctx, rx, ry, pill_w, pill_h, radius, expand_t, state);
+    } else {
+        draw_loading_bar(ctx, rx, ry, pill_w, pill_h, radius, expand_t, state);
+    }
+}
+
+/// Draws the verbatim loading bar and the stage text it sits behind.
+#[allow(clippy::too_many_arguments)]
+fn draw_loading_bar(
+    ctx: &Ctx,
+    rx: f64,
+    ry: f64,
+    pill_w: f64,
+    pill_h: f64,
+    radius: f64,
+    expand_t: f64,
+    state: &PillState,
+) {
     ctx.save();
     gfx::rounded_rect(ctx, rx, ry, pill_w, pill_h, radius);
     ctx.clip();
@@ -386,6 +405,68 @@ fn draw_loading(
         }
         let text_alpha = rust_pill_shared::loading_stage_text_alpha(expand_t);
         ctx.set_source_rgba(1.0, 1.0, 1.0, text_alpha);
+        ctx.move_to(tx, ty);
+        ctx.show_text(&stage);
+    }
+
+    ctx.restore();
+
+    draw_edge_gradient(ctx, rx, ry, pill_w, pill_h, radius, expand_t);
+}
+
+/// Draws the circular loading indicator beside the stage text.
+///
+/// The arc sits in its own slot at the left end and the text is centred in the
+/// rest, so the text is never drawn behind it. Geometry and painting are shared
+/// with the other renderers through `rust_pill_shared::loading_arc`.
+#[allow(clippy::too_many_arguments)]
+fn draw_loading_circular(
+    ctx: &Ctx,
+    rx: f64,
+    ry: f64,
+    pill_w: f64,
+    pill_h: f64,
+    radius: f64,
+    expand_t: f64,
+    state: &PillState,
+) {
+    ctx.save();
+    gfx::rounded_rect(ctx, rx, ry, pill_w, pill_h, radius);
+    ctx.clip();
+
+    let stage_ref = state.stage_text.borrow();
+    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref());
+    let layout = rust_pill_shared::loading_arc::circular_loading_layout(
+        rx,
+        ry,
+        pill_w,
+        pill_h,
+        stage.is_some(),
+    );
+    rust_pill_shared::loading_arc::paint_circular_loading(
+        &mut CgRing(ctx),
+        &layout,
+        state.loading_turn.get(),
+        expand_t,
+        (1.0, 1.0, 1.0),
+    );
+
+    if let Some(stage) = stage {
+        ctx.select_font_face("Satoshi", false, false);
+        ctx.set_font_size(12.0);
+        let budget = layout.text_budget();
+        let stage = rust_pill_shared::text_fit::elide_to_width(stage, budget, "…", |s| {
+            ctx.text_extents(s).width
+        });
+        let ext = ctx.text_extents(&stage);
+        let tx = layout.text_left + (budget - ext.width) / 2.0 - ext.x_bearing;
+        let ty = ry + (pill_h - ext.height) / 2.0 - ext.y_bearing;
+        ctx.set_source_rgba(
+            1.0,
+            1.0,
+            1.0,
+            rust_pill_shared::loading_stage_text_alpha(expand_t),
+        );
         ctx.move_to(tx, ty);
         ctx.show_text(&stage);
     }

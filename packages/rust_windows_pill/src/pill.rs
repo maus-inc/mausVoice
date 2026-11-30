@@ -974,6 +974,9 @@ fn process_message(msg: InMessage, state: &PillState, _hwnd: HWND) {
             state.style_count.set(count);
             *state.style_name.borrow_mut() = name;
         }
+        InMessage::LoadingIndicator { style } => {
+            state.indicator.apply_loading_style(&style);
+        }
         InMessage::Toast {
             message,
             toast_type,
@@ -1299,6 +1302,13 @@ fn tick(state: &PillState, dt: f64) {
             reduced_motion(),
         );
         state.loading_offset.set(next_offset);
+        state
+            .loading_turn
+            .set(rust_pill_shared::loading_arc::advance_circular_turn(
+                state.loading_turn.get(),
+                dt,
+                reduced_motion(),
+            ));
     }
 
     let tooltip_target = rust_pill_shared::style_tooltip_target(
@@ -2510,6 +2520,7 @@ fn initial_state(
         drag_label_velocity: Cell::new(0.0),
         pointer_down: Cell::new(false),
         ring_points: RefCell::new(Vec::new()),
+        ring_path: RefCell::new(Vec::new()),
         dirty: Cell::new(true),
     }
 }

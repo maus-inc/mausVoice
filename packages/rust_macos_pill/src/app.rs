@@ -955,6 +955,9 @@ fn apply_message(ctx: &AppContext, msg: InMessage, dt: f64, now: f64) {
         // Only the Win32 pill anchors to a screen edge; the desktop broadcasts
         // the preference, so accept it and ignore it here.
         InMessage::PillPlacement { .. } => {}
+        InMessage::LoadingIndicator { style } => {
+            ctx.state.indicator.apply_loading_style(&style);
+        }
         InMessage::Quit => {
             ctx.quit.set(true);
         }
@@ -1695,6 +1698,13 @@ fn tick(state: &PillState, window: id, dt: f64) {
             reduced_motion(),
         );
         state.loading_offset.set(next_offset);
+        state
+            .loading_turn
+            .set(rust_pill_shared::loading_arc::advance_circular_turn(
+                state.loading_turn.get(),
+                dt,
+                reduced_motion(),
+            ));
     }
 
     // Tooltip animation (spring)

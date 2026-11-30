@@ -428,6 +428,25 @@ fn draw_loading(
     expand_t: f64,
     state: &PillState,
 ) {
+    if state.loading_style.get() == rust_pill_shared::loading_arc::LoadingIndicatorStyle::Circular {
+        draw_loading_circular(cr, rx, ry, pill_w, pill_h, radius, expand_t, state);
+    } else {
+        draw_loading_bar(cr, rx, ry, pill_w, pill_h, radius, expand_t, state);
+    }
+}
+
+/// Draws the verbatim loading bar and the stage text it sits behind.
+#[allow(clippy::too_many_arguments)]
+fn draw_loading_bar(
+    cr: &cairo::Context,
+    rx: f64,
+    ry: f64,
+    pill_w: f64,
+    pill_h: f64,
+    radius: f64,
+    expand_t: f64,
+    state: &PillState,
+) {
     cr.save().ok();
     rounded_rect(cr, rx, ry, pill_w, pill_h, radius);
     cr.clip();
@@ -493,6 +512,77 @@ fn draw_loading(
             cr.set_source_rgba(1.0, 1.0, 1.0, text_alpha);
             cr.move_to(
                 rx + (pill_w - ext.width()) / 2.0 - ext.x_bearing(),
+                ry + (pill_h - ext.height()) / 2.0 - ext.y_bearing(),
+            );
+            let _ = cr.show_text(&stage);
+        }
+    }
+
+    cr.restore().ok();
+
+    draw_edge_gradient(cr, rx, ry, pill_w, pill_h, radius, expand_t);
+}
+
+/// Draws the circular loading indicator beside the stage text.
+///
+/// The arc sits in its own slot at the left end and the text is centred in the
+/// rest, so the text is never drawn behind it. The geometry and the painting
+/// are shared with the other renderers, so this only sets up the clip, the
+/// text and the edge gradient the verbatim path also uses.
+#[allow(clippy::too_many_arguments)]
+fn draw_loading_circular(
+    cr: &cairo::Context,
+    rx: f64,
+    ry: f64,
+    pill_w: f64,
+    pill_h: f64,
+    radius: f64,
+    expand_t: f64,
+    state: &PillState,
+) {
+    cr.save().ok();
+    rounded_rect(cr, rx, ry, pill_w, pill_h, radius);
+    cr.clip();
+
+    let stage_ref = state.stage_text.borrow();
+    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref());
+    let layout = rust_pill_shared::loading_arc::circular_loading_layout(
+        rx,
+        ry,
+        pill_w,
+        pill_h,
+        stage.is_some(),
+    );
+    rust_pill_shared::loading_arc::paint_circular_loading(
+        &mut CairoRing(cr),
+        &layout,
+        state.loading_turn.get(),
+        expand_t,
+        (1.0, 1.0, 1.0),
+    );
+
+    if let Some(stage) = stage {
+        cr.select_font_face(
+            "Satoshi",
+            cairo::FontSlant::Normal,
+            cairo::FontWeight::Normal,
+        );
+        cr.set_font_size(12.0);
+        let budget = layout.text_budget();
+        let stage = rust_pill_shared::text_fit::elide_to_width(stage, budget, "…", |s| {
+            cr.text_extents(s).map(|ext| ext.width()).unwrap_or(0.0)
+        });
+        // Same measurement rule as the verbatim label: skip the frame rather
+        // than guess an origin when the font backend cannot measure.
+        if let Ok(ext) = cr.text_extents(&stage) {
+            cr.set_source_rgba(
+                1.0,
+                1.0,
+                1.0,
+                rust_pill_shared::loading_stage_text_alpha(expand_t),
+            );
+            cr.move_to(
+                layout.text_left + (budget - ext.width()) / 2.0 - ext.x_bearing(),
                 ry + (pill_h - ext.height()) / 2.0 - ext.y_bearing(),
             );
             let _ = cr.show_text(&stage);

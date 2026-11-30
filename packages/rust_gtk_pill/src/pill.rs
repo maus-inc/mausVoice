@@ -88,6 +88,9 @@ fn drain_messages(
             // Only the Win32 pill anchors to a screen edge; the desktop
             // broadcasts the preference, so accept it and ignore it here.
             InMessage::PillPlacement { .. } => {}
+            InMessage::LoadingIndicator { style } => {
+                state_tick.indicator.apply_loading_style(&style);
+            }
             InMessage::Quit => on_quit(quit),
         }
     }
@@ -2235,6 +2238,13 @@ fn tick(state: &PillState, dt: f64) {
             reduced_motion(),
         );
         state.loading_offset.set(next_offset);
+        state
+            .loading_turn
+            .set(rust_pill_shared::loading_arc::advance_circular_turn(
+                state.loading_turn.get(),
+                dt,
+                reduced_motion(),
+            ));
     }
 
     // Tooltip animation (spring)

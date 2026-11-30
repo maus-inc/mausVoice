@@ -288,6 +288,11 @@ pub(crate) struct PillState {
     // state so the render path reuses one allocation across frames.
     pub(crate) ring_points: RefCell<Vec<(f64, f64, f64)>>,
 
+    // Scratch buffer for the stroked ring and loading-arc path. Owned by the
+    // state for the same reason as `ring_points`: a fresh Vec per frame would
+    // allocate on every paint while the pill is held or loading.
+    pub(crate) ring_path: RefCell<Vec<(f64, f64, f64)>>,
+
     pub(crate) indicator: DictationIndicator<Phase>,
     // Dirty flag — when false, the rendered output is identical to the previous
     // frame so we can skip draw + UpdateLayeredWindow entirely.
