@@ -17,8 +17,8 @@ import { setPillLoadingIndicator } from "../../actions/user.actions";
 import { useAppStore } from "../../store";
 import { logOnRejection } from "../../utils/promise.utils";
 import { getMyUserPreferences } from "../../utils/user.utils";
-import { SegmentedControl } from "../common/SegmentedControl";
 import { SettingRow } from "./SettingRow";
+import { SettingSelect, type SettingSelectOption } from "./SettingRowControls";
 import { settingGlyphProps } from "./setting-row-chassis";
 
 /** Looping placeholder and its static poster, per loading indicator style. */
@@ -71,31 +71,30 @@ export const PillLoadingIndicatorSetting = () => {
     );
   };
 
-  const options: {
-    value: PillLoadingIndicator;
-    label: string;
-  }[] = [
-    {
-      value: "verbatim",
-      label: intl.formatMessage({ defaultMessage: "Verbatim" }),
-    },
-    {
-      value: "circular",
-      label: intl.formatMessage({ defaultMessage: "Circular" }),
-    },
-    {
-      value: "circular-only",
-      label: intl.formatMessage({ defaultMessage: "Circular only" }),
-    },
-    {
-      value: "text-only",
-      label: intl.formatMessage({ defaultMessage: "Text only" }),
-    },
-    {
-      value: "line-only",
-      label: intl.formatMessage({ defaultMessage: "Line only" }),
-    },
-  ];
+  const labels: Record<PillLoadingIndicator, string> = {
+    verbatim: intl.formatMessage({ defaultMessage: "Verbatim" }),
+    circular: intl.formatMessage({ defaultMessage: "Circular" }),
+    "circular-only": intl.formatMessage({ defaultMessage: "Circular only" }),
+    "text-only": intl.formatMessage({ defaultMessage: "Text only" }),
+    "line-only": intl.formatMessage({ defaultMessage: "Moving line" }),
+  };
+
+  const options: SettingSelectOption<PillLoadingIndicator>[] = (
+    Object.keys(labels) as PillLoadingIndicator[]
+  ).map((value) => ({
+    value,
+    label: labels[value],
+    ariaLabel: labels[value],
+    node: (
+      <Box
+        component="span"
+        sx={{ display: "inline-flex", alignItems: "center", gap: 1.5 }}
+      >
+        <PillLoadingPreview style={value} />
+        <Box component="span">{labels[value]}</Box>
+      </Box>
+    ),
+  }));
 
   return (
     <SettingRow
@@ -104,19 +103,21 @@ export const PillLoadingIndicatorSetting = () => {
       titleHeadingLevel={3}
       icon={<LoaderCircle {...settingGlyphProps} />}
       description={
-        <FormattedMessage defaultMessage="How the pill shows that a transcription is in progress. Verbatim sweeps a line across the pill beside the status text. Circular turns a short arc beside the status text. Circular only shows the arc alone. Text only shows the status text alone. Line only sweeps the line alone." />
+        <FormattedMessage defaultMessage="How the pill shows that a transcription is in progress. Verbatim sweeps a line across the pill beside the status text. Circular turns a short arc beside the status text. Circular only shows the arc alone. Text only shows the status text alone. Moving line sweeps the line alone." />
       }
       control={
-        <SegmentedControl<PillLoadingIndicator>
+        <SettingSelect<PillLoadingIndicator>
           value={style}
+          options={options}
           onChange={handleChange}
-          options={options.map((option) => ({
-            ...option,
-            preview: <PillLoadingPreview style={option.value} />,
-          }))}
           ariaLabel={intl.formatMessage({
             defaultMessage: "Loading indicator",
           })}
+          displayEmpty
+          minWidth={{ xs: 168, sm: 192 }}
+          renderValue={(selected) => (
+            <Box component="span">{labels[selected]}</Box>
+          )}
         />
       }
     />

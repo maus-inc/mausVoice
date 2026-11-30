@@ -1,6 +1,6 @@
 {
   "name": "pill-loading-placeholder-line-only",
-  "description": "Placeholder capture for the Appearance pill loading indicator choice. Line only: the sweeping line alone, with no text, looping. Recorded from the real GTK pill; the placeholder is cut from the raw frames with the background removed.",
+  "description": "Placeholder capture for the Appearance pill loading indicator choice. Moving line: the sweeping line alone, with no text, looping. Recorded from the real GTK pill; the placeholder is cut from the raw frames with the background removed.",
   "screen": {
     "width": 640,
     "height": 400

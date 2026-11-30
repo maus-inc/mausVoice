@@ -55,90 +55,96 @@ const renderSetting = () =>
     ),
   );
 
-it("exposes the loading indicator as a heading with a labelled choice group", () => {
+const trigger = () =>
+  host.querySelector<HTMLElement>('[role="combobox"]') as HTMLElement;
+
+const openMenu = () =>
+  act(() => {
+    trigger().dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  });
+
+const menuOptions = () =>
+  Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'));
+
+const chooseOption = (label: string) => {
+  openMenu();
+  const option = menuOptions().find(
+    (item) => item.getAttribute("aria-label") === label,
+  );
+  expect(option).toBeDefined();
+  act(() => {
+    option?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+};
+
+it("labels the loading indicator as a heading with a named dropdown", () => {
   renderSetting();
 
   expect(host.querySelector("h3")?.textContent).toBe("Pill loading indicator");
-  const tablist = host.querySelector(
-    '[role="tablist"][aria-label="Loading indicator"]',
+  expect(trigger()).not.toBeNull();
+  expect(trigger().getAttribute("aria-label") ?? "").toContain(
+    "Loading indicator",
   );
-  expect(tablist).not.toBeNull();
-  const labels = Array.from(
-    tablist?.querySelectorAll('[role="tab"]') ?? [],
-  ).map((tab) => tab.textContent);
-  expect(labels).toEqual([
+  expect(host.querySelector('[role="tablist"]')).toBeNull();
+});
+
+it("offers the five styles in the menu with their new names", () => {
+  renderSetting();
+  openMenu();
+
+  expect(menuOptions().map((item) => item.getAttribute("aria-label"))).toEqual([
     "Verbatim",
     "Circular",
     "Circular only",
     "Text only",
-    "Line only",
+    "Moving line",
   ]);
 });
 
-it("shows a decorative placeholder beside every option", () => {
+it("shows a decorative placeholder beside every option in the menu", () => {
   renderSetting();
+  openMenu();
 
-  const tabs = Array.from(host.querySelectorAll('[role="tab"]'));
-  expect(tabs).toHaveLength(5);
-  for (const tab of tabs) {
-    const preview = tab.querySelector("img");
+  const options = menuOptions();
+  expect(options).toHaveLength(5);
+  for (const option of options) {
+    const preview = option.querySelector("img");
     expect(preview).not.toBeNull();
     expect(preview?.getAttribute("alt")).toBe("");
     expect(preview?.getAttribute("aria-hidden")).toBe("true");
   }
 });
 
-it("selects Verbatim by default when no preference is stored", () => {
+it("shows Verbatim in the trigger by default when no preference is stored", () => {
   renderSetting();
 
-  const selected = host.querySelector('[role="tab"][aria-selected="true"]');
-  expect(selected?.textContent).toBe("Verbatim");
+  expect(trigger().textContent).toBe("Verbatim");
 });
 
 it("saves the Circular choice when the user selects it", () => {
   renderSetting();
-
-  const circular = Array.from(host.querySelectorAll('[role="tab"]')).find(
-    (tab) => tab.textContent === "Circular",
-  ) as HTMLElement | undefined;
-  expect(circular).toBeDefined();
-  act(() => circular?.click());
+  chooseOption("Circular");
 
   expect(setPillLoadingIndicatorMock).toHaveBeenCalledWith("circular");
 });
 
 it("saves the Circular only choice when the user selects it", () => {
   renderSetting();
-
-  const circularOnly = Array.from(host.querySelectorAll('[role="tab"]')).find(
-    (tab) => tab.textContent === "Circular only",
-  ) as HTMLElement | undefined;
-  expect(circularOnly).toBeDefined();
-  act(() => circularOnly?.click());
+  chooseOption("Circular only");
 
   expect(setPillLoadingIndicatorMock).toHaveBeenCalledWith("circular-only");
 });
 
 it("saves the Text only choice when the user selects it", () => {
   renderSetting();
-
-  const textOnly = Array.from(host.querySelectorAll('[role="tab"]')).find(
-    (tab) => tab.textContent === "Text only",
-  ) as HTMLElement | undefined;
-  expect(textOnly).toBeDefined();
-  act(() => textOnly?.click());
+  chooseOption("Text only");
 
   expect(setPillLoadingIndicatorMock).toHaveBeenCalledWith("text-only");
 });
 
-it("saves the Line only choice when the user selects it", () => {
+it("saves the Moving line choice, stored as line-only, when the user selects it", () => {
   renderSetting();
-
-  const lineOnly = Array.from(host.querySelectorAll('[role="tab"]')).find(
-    (tab) => tab.textContent === "Line only",
-  ) as HTMLElement | undefined;
-  expect(lineOnly).toBeDefined();
-  act(() => lineOnly?.click());
+  chooseOption("Moving line");
 
   expect(setPillLoadingIndicatorMock).toHaveBeenCalledWith("line-only");
 });

@@ -1,6 +1,6 @@
 {
   "name": "pill-loading-placeholder-text-only",
-  "description": "Placeholder capture for the Appearance pill loading indicator choice. Text only: the transcribing text alone, with no moving element. Recorded from the real GTK pill; the placeholder is cut from the raw frames with the background removed.",
+  "description": "Placeholder capture for the Appearance pill loading indicator choice. Text only: the stage text switches between the transcription stages (Transcribing, Polishing, Inserting) with no moving element. Recorded from the real GTK pill; the placeholder is cut from the raw frames with the background removed.",
   "screen": {
     "width": 640,
     "height": 400
@@ -14,8 +14,8 @@
   "tailMs": 0,
   "steps": [
     {
-      "caption": "Placeholder, text-only",
-      "label": "placeholder-text-only",
+      "caption": "Placeholder, text-only, stage: Transcribing",
+      "label": "placeholder-text-only-1",
       "send": [
         {
           "type": "visibility",
@@ -26,15 +26,37 @@
           "style": "text-only"
         },
         {
-          "type": "stage_text",
-          "text": "Transcribing"
-        },
-        {
           "type": "phase",
           "phase": "loading"
+        },
+        {
+          "type": "stage_text",
+          "text": "Transcribing"
         }
       ],
-      "holdMs": 4000
+      "holdMs": 1333
+    },
+    {
+      "caption": "Placeholder, text-only, stage: Polishing",
+      "label": "placeholder-text-only-2",
+      "send": [
+        {
+          "type": "stage_text",
+          "text": "Polishing"
+        }
+      ],
+      "holdMs": 1333
+    },
+    {
+      "caption": "Placeholder, text-only, stage: Inserting",
+      "label": "placeholder-text-only-3",
+      "send": [
+        {
+          "type": "stage_text",
+          "text": "Inserting"
+        }
+      ],
+      "holdMs": 1334
     }
   ]
 }
