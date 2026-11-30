@@ -1,6 +1,18 @@
 const MIN_VOICE_ACTIVATION_PHRASE_CHARS = 2;
 const MAX_VOICE_ACTIVATION_PHRASE_CHARS = 64;
 
+/** Unicode letters, marks and digits, the characters a phrase keeps. */
+const WORD_CLASS = String.raw`\p{L}\p{M}\p{N}`;
+/**
+ * A word boundary: anything that is not a letter, mark, digit, apostrophe or
+ * hyphen. Matching on this instead of `\W` keeps an accented letter adjacent to
+ * a phrase from being read as a boundary, so a phrase is only stripped when it
+ * is a whole word.
+ */
+const NON_WORD = `[^${WORD_CLASS}'-]`;
+/** A run of separators between two phrase words; apostrophe and hyphen count. */
+const WORD_GAP = `[^${WORD_CLASS}]+`;
+
 export type VoiceActivationPhraseError =
   | "empty-start"
   | "empty-stop"
@@ -59,12 +71,12 @@ export const validateVoiceActivationPhrases = (
 };
 
 const escapeRegExp = (value: string): string =>
-  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  value.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 
 const phrasePattern = (phrase: string): string | null => {
   const normalized = normalizePhrase(phrase);
   if (!normalized) return null;
-  return normalized.split(" ").map(escapeRegExp).join("\\W+");
+  return normalized.split(" ").map(escapeRegExp).join(WORD_GAP);
 };
 
 export type VoiceActivationTrim = {
@@ -88,7 +100,10 @@ export const trimVoiceActivationPhrases = (
   let stopped = false;
   const stopPattern = phrasePattern(stopPhrase);
   if (stopPattern) {
-    const stopRegex = new RegExp(`\\W*${stopPattern}\\W*$`, "iu");
+    const stopRegex = new RegExp(
+      `(?:^|${NON_WORD}+)${stopPattern}${NON_WORD}*$`,
+      "iu",
+    );
     if (stopRegex.test(text)) {
       text = text.replace(stopRegex, "").trim();
       stopped = true;
@@ -96,7 +111,10 @@ export const trimVoiceActivationPhrases = (
   }
   const startPattern = phrasePattern(startPhrase);
   if (startPattern) {
-    const startRegex = new RegExp(`^\\W*${startPattern}\\W*`, "iu");
+    const startRegex = new RegExp(
+      `^${NON_WORD}*${startPattern}(?:${NON_WORD}+|$)`,
+      "iu",
+    );
     text = text.replace(startRegex, "").trim();
   }
   return { text, stopped };

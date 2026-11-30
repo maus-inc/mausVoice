@@ -97,20 +97,21 @@ pub enum PhraseError {
     TooShort,
 }
 
-/// Composes to NFC, lowercases, and replaces every punctuation run with one
-/// space.
+/// Composes to NFC, lowercases, and replaces every run of non-word characters
+/// with one space.
 ///
 /// The detector compares text, so "Hey, Maus!" and "hey maus" must be the same
-/// phrase, and a decomposed accent must match its precomposed spelling.
-/// Apostrophes and hyphens are kept because they are part of words such as
-/// "don't" and "start-stop".
+/// phrase, and a decomposed accent must match its precomposed spelling. Letters,
+/// digits, apostrophes and hyphens are kept because they are part of words such
+/// as "don't" and "start-stop"; every other character, including Unicode
+/// punctuation, is a separator. This mirrors `normalizePhrase` in the renderer so
+/// the two cannot disagree on smart quotes or en dashes.
 pub fn normalize_phrase(input: &str) -> String {
     let composed: String = input.nfc().collect();
     let mut normalized = String::with_capacity(composed.len());
     let mut pending_space = false;
     for character in composed.chars() {
-        let is_separator = character.is_whitespace()
-            || (character.is_ascii_punctuation() && character != '\'' && character != '-');
+        let is_separator = !(character.is_alphanumeric() || character == '\'' || character == '-');
         if is_separator {
             pending_space = true;
         } else {
@@ -122,6 +123,23 @@ pub fn normalize_phrase(input: &str) -> String {
         }
     }
     normalized
+}
+
+/// Returns true when `phrase` appears in `text` as a whole run of words.
+///
+/// Both inputs are already normalized to space-separated lowercase words, so
+/// matching token runs stops a single-word phrase such as "hey" from firing
+/// inside "they" or "heyday". This mirrors the word-boundary rule the renderer
+/// uses when it trims the phrases from a transcript.
+pub fn phrase_detected(text: &str, phrase: &str) -> bool {
+    let phrase_words: Vec<&str> = phrase.split_whitespace().collect();
+    if phrase_words.is_empty() {
+        return false;
+    }
+    let text_words: Vec<&str> = text.split_whitespace().collect();
+    text_words
+        .windows(phrase_words.len())
+        .any(|window| window == phrase_words.as_slice())
 }
 
 /// Normalises both phrases and rejects configurations that cannot work.
@@ -143,7 +161,7 @@ pub fn validate_phrases(start: &str, stop: &str) -> Result<(String, String), Phr
     if start.chars().count() > MAX_PHRASE_CHARS || stop.chars().count() > MAX_PHRASE_CHARS {
         return Err(PhraseError::TooLong);
     }
-    if !start.chars().any(|c| c.is_alphanumeric()) || !stop.chars().any(|c| c.is_alphanumeric()) {
+    if !start.chars().any(char::is_alphanumeric) || !stop.chars().any(char::is_alphanumeric) {
         return Err(PhraseError::NoLetters);
     }
     if start == stop {
@@ -154,7 +172,7 @@ pub fn validate_phrases(start: &str, stop: &str) -> Result<(String, String), Phr
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_phrase, validate_phrases, PhraseError, Sensitivity};
+    use super::{normalize_phrase, phrase_detected, validate_phrases, PhraseError, Sensitivity};
 
     #[test]
     fn normalization_is_case_and_spacing_insensitive() {
@@ -168,6 +186,22 @@ mod tests {
     fn normalization_treats_decomposed_accents_as_precomposed() {
         assert_eq!(normalize_phrase("cafe\u{301}"), "café");
         assert_eq!(normalize_phrase("café"), "café");
+    }
+
+    #[test]
+    fn normalization_treats_unicode_punctuation_as_separators() {
+        assert_eq!(normalize_phrase("don\u{2019}t stop"), "don t stop");
+        assert_eq!(normalize_phrase("start\u{2013}stop"), "start stop");
+    }
+
+    #[test]
+    fn phrase_detection_matches_whole_words_only() {
+        assert!(phrase_detected("hey maus open", "hey maus"));
+        assert!(phrase_detected("ok hey maus", "hey maus"));
+        assert!(phrase_detected("hey there", "hey"));
+        assert!(!phrase_detected("they said heyday", "hey"));
+        assert!(!phrase_detected("hey", "hey maus"));
+        assert!(!phrase_detected("anything", ""));
     }
 
     #[test]

@@ -9,13 +9,20 @@ use tauri::{AppHandle, Emitter};
 
 use crate::platform::AudioTap;
 use crate::voice_activation::client::Transcriber;
-use crate::voice_activation::phrase::{normalize_phrase, Sensitivity};
+use crate::voice_activation::phrase::{normalize_phrase, phrase_detected, Sensitivity};
 use crate::voice_activation::resample::resample_linear;
-use crate::voice_activation::state::{Effect, VaEvent, VaState, VoiceActivationMachine};
+use crate::voice_activation::state::{
+    Effect, UnavailableReason, VaEvent, VaState, VoiceActivationMachine,
+};
 use crate::voice_activation::vad::Segmenter;
 
 pub const ACTIVATION_EVENT: &str = "voice-activation://event";
 pub const TARGET_RATE: u32 = 16_000;
+
+/// Consecutive transcription failures before the worker reports itself
+/// unavailable. A crashed or disconnected sidecar then surfaces to the UI
+/// instead of leaving the state machine armed with no working audio path.
+const MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES: u32 = 3;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -112,6 +119,7 @@ fn run(
 ) {
     let mut machine = VoiceActivationMachine::new(sensitivity);
     let mut segmenter = Segmenter::new(TARGET_RATE, sensitivity);
+    let mut consecutive_failures = 0u32;
     publish(&app, &state, &mut machine, VaEvent::Enable);
     publish(&app, &state, &mut machine, VaEvent::Ready);
 
@@ -120,43 +128,69 @@ fn run(
             Ok((samples, offset)) => {
                 let resampled = resample_linear(&samples, sample_rate, TARGET_RATE);
                 let scaled = offset.saturating_mul(TARGET_RATE as u64) / sample_rate as u64;
-                let Some(segment) = segmenter.push(&resampled, scaled) else {
-                    continue;
-                };
-                let phrase_end = segment.start_sample + segment.samples.len() as u64;
-                match transcriber.transcribe(&segment.samples, TARGET_RATE) {
-                    Ok(text) => {
-                        let normalized = normalize_phrase(&text);
-                        if normalized.is_empty() {
-                            continue;
+                for segment in segmenter.push(&resampled, scaled) {
+                    let phrase_end = segment.start_sample + segment.samples.len() as u64;
+                    match transcriber.transcribe(&segment.samples, TARGET_RATE) {
+                        Ok(text) => {
+                            // A success after a failure run means the sidecar is
+                            // back, so leave Unavailable instead of staying stuck
+                            // until the user toggles the feature.
+                            if machine.state() == VaState::Unavailable {
+                                publish(&app, &state, &mut machine, VaEvent::Recover);
+                                publish(&app, &state, &mut machine, VaEvent::Ready);
+                            }
+                            consecutive_failures = 0;
+                            let normalized = normalize_phrase(&text);
+                            if normalized.is_empty() {
+                                continue;
+                            }
+                            let current = machine.state();
+                            if current == VaState::Armed
+                                && phrase_detected(&normalized, &start_phrase)
+                            {
+                                publish(
+                                    &app,
+                                    &state,
+                                    &mut machine,
+                                    VaEvent::WakeDetected {
+                                        phrase_end_sample: phrase_end,
+                                        confidence: 1.0,
+                                    },
+                                );
+                                publish(&app, &state, &mut machine, VaEvent::Started);
+                            } else if current == VaState::Dictating
+                                && phrase_detected(&normalized, &stop_phrase)
+                            {
+                                publish(
+                                    &app,
+                                    &state,
+                                    &mut machine,
+                                    VaEvent::StopDetected {
+                                        phrase_start_sample: segment.start_sample,
+                                        confidence: 1.0,
+                                    },
+                                );
+                                publish(&app, &state, &mut machine, VaEvent::Finalised);
+                            }
                         }
-                        let current = machine.state();
-                        if current == VaState::Armed && normalized.contains(&start_phrase) {
-                            publish(
-                                &app,
-                                &state,
-                                &mut machine,
-                                VaEvent::WakeDetected {
-                                    phrase_end_sample: phrase_end,
-                                    confidence: 1.0,
-                                },
+                        Err(error) => {
+                            consecutive_failures += 1;
+                            log::warn!(
+                                "voice activation transcription failed ({consecutive_failures}/{MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES}): {error}"
                             );
-                            publish(&app, &state, &mut machine, VaEvent::Started);
-                        } else if current == VaState::Dictating && normalized.contains(&stop_phrase)
-                        {
-                            publish(
-                                &app,
-                                &state,
-                                &mut machine,
-                                VaEvent::StopDetected {
-                                    phrase_start_sample: segment.start_sample,
-                                    confidence: 1.0,
-                                },
-                            );
-                            publish(&app, &state, &mut machine, VaEvent::Finalised);
+                            if consecutive_failures >= MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES
+                                && machine.state() != VaState::Unavailable
+                            {
+                                consecutive_failures = 0;
+                                publish(
+                                    &app,
+                                    &state,
+                                    &mut machine,
+                                    VaEvent::Failed(UnavailableReason::Worker),
+                                );
+                            }
                         }
                     }
-                    Err(error) => log::warn!("voice activation transcription failed: {error}"),
                 }
             }
             Err(RecvTimeoutError::Timeout) => continue,
@@ -191,7 +225,6 @@ fn publish(
                 phrase_end_sample: keep_to_sample,
                 cue: Some("stop".to_owned()),
             },
-            Effect::PlayStartCue | Effect::PlayStopCue => continue,
             Effect::StatusChanged => ActivationEvent {
                 kind: "status".to_owned(),
                 state: format!("{:?}", machine.state()),

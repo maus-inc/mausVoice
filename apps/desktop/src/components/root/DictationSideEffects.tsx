@@ -208,9 +208,11 @@ const reportConversationOpenFailure = (error: unknown): void => {
   );
 };
 
+type ActivationCue = "start" | "stop";
+
 const playActivationCue = (
-  cue: "start" | "stop",
-  currentCue: "start" | "stop" | null,
+  cue: ActivationCue,
+  currentCue: ActivationCue | null,
   audible: boolean | undefined,
 ): void => {
   if (currentCue !== cue || audible !== false) {
@@ -250,8 +252,8 @@ const revealPillForVisualCue = async (
 };
 
 const consumeActivationCue = (
-  cue: "start" | "stop",
-  cueRef: { current: "start" | "stop" | null },
+  cue: ActivationCue,
+  cueRef: { current: ActivationCue | null },
 ): void => {
   playActivationCue(cue, cueRef.current, currentAudibleFeedback());
   cueRef.current = null;
@@ -264,21 +266,21 @@ type ActivationHandle = {
 
 const handleVoiceActivationEvent = (
   payload: { kind: string; cue?: string | null; phraseEndSample?: number },
-  cueRef: { current: "start" | "stop" | null },
+  cueRef: { current: ActivationCue | null },
   activationRef: { current: ActivationHandle | null },
 ): void => {
   if (payload.kind === "start") {
     cueRef.current = payload.cue === "start" ? "start" : null;
     setPendingKeepFromSample(payload.phraseEndSample ?? null);
-    void activationRef.current?.start();
+    activationRef.current?.start();
   } else if (payload.kind === "stop") {
     cueRef.current = payload.cue === "stop" ? "stop" : null;
-    void activationRef.current?.stop();
+    activationRef.current?.stop();
   }
 };
 
 const subscribeVoiceActivation = (
-  cueRef: { current: "start" | "stop" | null },
+  cueRef: { current: ActivationCue | null },
   activationRef: { current: ActivationHandle | null },
 ): (() => void) => {
   let unlisten: (() => void) | undefined;
@@ -302,10 +304,10 @@ const subscribeVoiceActivation = (
 };
 
 const useVoiceActivationSubscription = (): {
-  cueRef: { current: "start" | "stop" | null };
+  cueRef: { current: ActivationCue | null };
   activationRef: { current: ActivationHandle | null };
 } => {
-  const cueRef = useRef<"start" | "stop" | null>(null);
+  const cueRef = useRef<ActivationCue | null>(null);
   const activationRef = useRef<ActivationHandle | null>(null);
   useEffect(() => subscribeVoiceActivation(cueRef, activationRef), []);
   return { cueRef, activationRef };

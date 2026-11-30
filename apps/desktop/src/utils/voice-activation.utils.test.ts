@@ -29,6 +29,11 @@ describe("normalizePhrase", () => {
     expect(normalizePhrase("start-stop")).toBe("start-stop");
   });
 
+  it("treats Unicode punctuation as a separator like ASCII punctuation", () => {
+    expect(normalizePhrase("don\u2019t stop")).toBe("don t stop");
+    expect(normalizePhrase("start\u2013stop")).toBe("start stop");
+  });
+
   it("treats decomposed accents as precomposed", () => {
     expect(normalizePhrase("cafe\u0301")).toBe("café");
     expect(normalizePhrase("café")).toBe("café");
@@ -92,6 +97,16 @@ describe("trimVoiceActivationPhrases", () => {
         "stop listening",
       ),
     ).toEqual({ text: "please stop listening now", stopped: false });
+  });
+
+  it("does not strip a phrase that is only part of a word", () => {
+    expect(trimVoiceActivationPhrases("heyday plans", "hey", "never")).toEqual({
+      text: "heyday plans",
+      stopped: false,
+    });
+    expect(trimVoiceActivationPhrases("the backstop", "never", "stop")).toEqual(
+      { text: "the backstop", stopped: false },
+    );
   });
 });
 

@@ -28,7 +28,6 @@ import {
   isEphemeralSessionActive,
   isPersistenceAllowed,
 } from "../utils/incognito.utils";
-import { getMyUserPreferences } from "../utils/user.utils";
 import { trimVoiceActivationPhrases } from "../utils/voice-activation.utils";
 import {
   coerceToDictationLanguage,
@@ -64,6 +63,7 @@ import { getToneById, getToneConfig } from "../utils/tone.utils";
 import {
   getMyDictationLanguage,
   getMyEffectiveUserId,
+  getMyUserPreferences,
   getMyUserName,
   loadMyEffectiveDictationLanguage,
 } from "../utils/user.utils";

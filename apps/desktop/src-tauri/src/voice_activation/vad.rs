@@ -52,18 +52,21 @@ impl Segmenter {
         }
     }
 
-    pub fn push(&mut self, samples: &[f32], absolute_start: u64) -> Option<SpeechSegment> {
+    /// Feeds a block of samples and returns every segment that closed while
+    /// consuming it. A block can span more than one speech/silence transition
+    /// under load, so every closed segment is returned rather than only the last.
+    pub fn push(&mut self, samples: &[f32], absolute_start: u64) -> Vec<SpeechSegment> {
         if self.pending.is_empty() {
             self.pending_start = absolute_start;
         }
         self.pending.extend_from_slice(samples);
-        let mut emitted = None;
+        let mut emitted = Vec::new();
         while self.pending.len() >= self.frame_len {
             let frame: Vec<f32> = self.pending.drain(..self.frame_len).collect();
             let frame_start = self.pending_start;
             self.pending_start += self.frame_len as u64;
             if let Some(segment) = self.process_frame(&frame, frame_start) {
-                emitted = Some(segment);
+                emitted.push(segment);
             }
         }
         emitted
@@ -147,37 +150,63 @@ mod tests {
     fn silence_emits_nothing() {
         let mut segmenter = Segmenter::new(RATE, Sensitivity::Balanced);
         for index in 0..100 {
-            assert!(segmenter.push(&frame(0.0), index * FRAME as u64).is_none());
+            assert!(segmenter.push(&frame(0.0), index * FRAME as u64).is_empty());
         }
     }
 
     #[test]
     fn a_speech_burst_emits_one_segment_with_the_preroll() {
         let mut segmenter = Segmenter::new(RATE, Sensitivity::Balanced);
-        let mut emitted = None;
+        let mut segments = Vec::new();
         for index in 0..60 {
             let amplitude = if (10..18).contains(&index) { 0.4 } else { 0.0 };
-            emitted = segmenter.push(&frame(amplitude), index * FRAME as u64);
-            if emitted.is_some() {
+            segments.extend(segmenter.push(&frame(amplitude), index * FRAME as u64));
+            if !segments.is_empty() {
                 break;
             }
         }
-        let segment = emitted.expect("speech must produce a segment");
+        let segment = segments
+            .into_iter()
+            .next()
+            .expect("speech must produce a segment");
         assert!(segment.samples.len() > 8 * FRAME);
         assert!(segment.start_sample < 10 * FRAME as u64);
     }
 
     #[test]
+    fn a_block_spanning_two_segments_returns_both() {
+        let mut segmenter = Segmenter::new(RATE, Sensitivity::Balanced);
+        let mut block = Vec::new();
+        for _ in 0..3 {
+            block.extend(frame(0.4));
+        }
+        for _ in 0..15 {
+            block.extend(frame(0.0));
+        }
+        for _ in 0..3 {
+            block.extend(frame(0.4));
+        }
+        for _ in 0..15 {
+            block.extend(frame(0.0));
+        }
+        let segments = segmenter.push(&block, 0);
+        assert_eq!(segments.len(), 2);
+    }
+
+    #[test]
     fn a_long_burst_is_capped() {
         let mut segmenter = Segmenter::new(RATE, Sensitivity::Balanced);
-        let mut emitted = None;
+        let mut segments = Vec::new();
         for index in 0..400 {
-            emitted = segmenter.push(&frame(0.5), index * FRAME as u64);
-            if emitted.is_some() {
+            segments.extend(segmenter.push(&frame(0.5), index * FRAME as u64));
+            if !segments.is_empty() {
                 break;
             }
         }
-        let segment = emitted.expect("a long burst must close at the cap");
+        let segment = segments
+            .into_iter()
+            .next()
+            .expect("a long burst must close at the cap");
         assert!(segment.samples.len() <= 150 * FRAME);
     }
 }

@@ -24,12 +24,15 @@ import { settingGlyphProps } from "./setting-row-chassis";
 
 const SENSITIVITIES = ["low", "balanced", "high"] as const;
 
-const STARTING_STATES: readonly string[] = [
+const STARTING_STATES: ReadonlySet<string> = new Set([
   "Initialising",
   "WakeDetected",
   "Starting",
-];
-const FINALISING_STATES: readonly string[] = ["StopDetected", "Finalising"];
+]);
+const FINALISING_STATES: ReadonlySet<string> = new Set([
+  "StopDetected",
+  "Finalising",
+]);
 
 const useVoiceActivationStatus = (enabled: boolean): string => {
   const [status, setStatus] = useState("Disabled");
@@ -62,13 +65,13 @@ const getStatusLabel = (intl: IntlShape, status: string): string => {
   if (status === "Armed") {
     return intl.formatMessage({ defaultMessage: "Listening" });
   }
-  if (STARTING_STATES.includes(status)) {
+  if (STARTING_STATES.has(status)) {
     return intl.formatMessage({ defaultMessage: "Starting" });
   }
   if (status === "Dictating") {
     return intl.formatMessage({ defaultMessage: "Dictating" });
   }
-  if (FINALISING_STATES.includes(status)) {
+  if (FINALISING_STATES.has(status)) {
     return intl.formatMessage({ defaultMessage: "Finalising" });
   }
   if (status === "Recovering") {

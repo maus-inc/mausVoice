@@ -77,8 +77,6 @@ pub enum Effect {
         keep_to_sample: u64,
     },
     StatusChanged,
-    PlayStartCue,
-    PlayStopCue,
     Recover,
 }
 
@@ -159,7 +157,6 @@ impl VoiceActivationMachine {
                     effects.push(Effect::StartDictation {
                         keep_from_sample: phrase_end_sample,
                     });
-                    effects.push(Effect::PlayStartCue);
                 }
             }
             VaEvent::StartConfirmed => {
@@ -185,7 +182,6 @@ impl VoiceActivationMachine {
                     effects.push(Effect::StopDictation {
                         keep_to_sample: phrase_start_sample,
                     });
-                    effects.push(Effect::PlayStopCue);
                 }
             }
             VaEvent::StopConfirmed => {
@@ -262,7 +258,6 @@ mod tests {
         assert!(effects.contains(&Effect::StartDictation {
             keep_from_sample: 1_600
         }));
-        assert!(effects.contains(&Effect::PlayStartCue));
         assert_eq!(machine.state(), VaState::WakeDetected);
     }
 
