@@ -247,7 +247,14 @@ const formatOutput = (
     dictionaryTerms,
     skipCleanup: true,
   });
-  return profile.format === "numbered" ? numberBullets(formatted) : formatted;
+  const shaped =
+    profile.paragraphs === "keep" &&
+    (profile.format === "prose" ||
+      profile.format === "chat" ||
+      profile.format === "prompt")
+      ? formatted.replace(/\n{2,}/g, " ")
+      : formatted;
+  return profile.format === "numbered" ? numberBullets(shaped) : shaped;
 };
 
 const containsAllProtectedSpans = (

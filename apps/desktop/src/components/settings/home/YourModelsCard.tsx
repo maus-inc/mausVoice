@@ -216,14 +216,21 @@ export const YourModelsCard = () => {
         }
       : apiRowOf(transcriptionKey, "transcription", transcriptionDispatches);
 
-  const postProcessingSummary: ModelSummary =
-    postProcessingMode === "none"
-      ? { model: off, location: null }
-      : apiRowOf(
-          postProcessingKey,
-          "post-processing",
-          postProcessingDispatches,
-        );
+  let postProcessingSummary: ModelSummary;
+  if (postProcessingMode === "none") {
+    postProcessingSummary = { model: off, location: null };
+  } else if (postProcessingMode === "local") {
+    postProcessingSummary = {
+      model: intl.formatMessage({ defaultMessage: "Local engine" }),
+      location: onThisComputer,
+    };
+  } else {
+    postProcessingSummary = apiRowOf(
+      postProcessingKey,
+      "post-processing",
+      postProcessingDispatches,
+    );
+  }
 
   const agentSummary: ModelSummary =
     agentMode === "none"
