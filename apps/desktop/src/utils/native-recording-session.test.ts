@@ -13,7 +13,6 @@ import {
   pauseNativeRecording,
   resetNativeRecordingSession,
   resumeNativeRecording,
-  setPendingKeepFromSample,
   stopNativeRecording,
   type NativeRecordingHandle,
 } from "./native-recording-session";
@@ -141,15 +140,6 @@ describe("beginNativeRecording", () => {
     await beginNativeRecording(null, { keepFromSample: 12_345 }, invoke);
     expect(calls[1]?.[1]).toMatchObject({
       args: { preferredMicrophone: null, keepFromSample: 12_345 },
-    });
-  });
-
-  it("uses the pending activation boundary when the caller passes none", async () => {
-    const { invoke, calls } = recorderTransport();
-    setPendingKeepFromSample(6_789);
-    await beginNativeRecording(null, {}, invoke);
-    expect(calls[1]?.[1]).toMatchObject({
-      args: { preferredMicrophone: null, keepFromSample: 6_789 },
     });
   });
 

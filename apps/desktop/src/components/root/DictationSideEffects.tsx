@@ -199,7 +199,6 @@ import {
   invokeStopRecording,
   pauseNativeRecording,
   resumeNativeRecording,
-  setPendingKeepFromSample,
 } from "../../utils/native-recording-session";
 
 const reportConversationOpenFailure = (error: unknown): void => {
@@ -264,17 +263,24 @@ type VoiceActivationController = Pick<
   "isActive" | "toggle"
 >;
 
+type VoiceTakeRefs = {
+  origin: { current: boolean };
+  keepFromSample: { current: number | null };
+};
+
 const handleVoiceActivationEvent = (
   payload: { kind: string; cue?: string | null; phraseEndSample?: number },
   cueRef: { current: ActivationCue | null },
   controllerRef: { current: VoiceActivationController | null },
-  voiceOriginRef: { current: boolean },
+  voiceRefs: VoiceTakeRefs,
 ): void => {
   if (payload.kind === "start") {
     cueRef.current = payload.cue === "start" ? "start" : null;
-    setPendingKeepFromSample(payload.phraseEndSample ?? null);
+    // Bind the wake boundary to this specific attempt instead of a module
+    // global, so an unrelated manual start cannot inherit it.
+    voiceRefs.keepFromSample.current = payload.phraseEndSample ?? null;
     // Mark the take as voice-activated so phrase trimming applies only to it.
-    voiceOriginRef.current = true;
+    voiceRefs.origin.current = true;
     // Route through the shared controller so a later pill or hotkey gesture
     // stops this take instead of starting a second one.
     if (!controllerRef.current?.isActive) controllerRef.current?.toggle();
@@ -287,7 +293,7 @@ const handleVoiceActivationEvent = (
 const subscribeVoiceActivation = (
   cueRef: { current: ActivationCue | null },
   controllerRef: { current: VoiceActivationController | null },
-  voiceOriginRef: { current: boolean },
+  voiceRefs: VoiceTakeRefs,
 ): (() => void) => {
   let unlisten: (() => void) | undefined;
   let cancelled = false;
@@ -298,12 +304,7 @@ const subscribeVoiceActivation = (
     phraseEndSample: number;
     cue: string | null;
   }>("voice-activation://event", (event) => {
-    handleVoiceActivationEvent(
-      event.payload,
-      cueRef,
-      controllerRef,
-      voiceOriginRef,
-    );
+    handleVoiceActivationEvent(event.payload, cueRef, controllerRef, voiceRefs);
   }).then((cleanup) => {
     if (cancelled) cleanup();
     else unlisten = cleanup;
@@ -316,15 +317,15 @@ const subscribeVoiceActivation = (
 
 const useVoiceActivationSubscription = (
   controllerRef: { current: VoiceActivationController | null },
-  voiceOriginRef: { current: boolean },
+  voiceRefs: VoiceTakeRefs,
 ): { cueRef: { current: ActivationCue | null } } => {
   const cueRef = useRef<ActivationCue | null>(null);
   useEffect(() => {
     // Only the main window drives recording, so a composer webview must not
     // react to the same voice event and start a second recording.
     if (getCurrentWindow().label !== "main") return undefined;
-    return subscribeVoiceActivation(cueRef, controllerRef, voiceOriginRef);
-  }, [controllerRef, voiceOriginRef]);
+    return subscribeVoiceActivation(cueRef, controllerRef, voiceRefs);
+  }, [controllerRef, voiceRefs]);
   return { cueRef };
 };
 
@@ -1396,10 +1397,15 @@ export const DictationSideEffects = () => {
    * start recording only after the pill is on screen.
    */
   const dictationControllerRef = useRef<ActivationController | null>(null);
-  const voiceActivatedTakeRef = useRef(false);
+  const voiceOriginRef = useRef(false);
+  const voiceKeepFromSampleRef = useRef<number | null>(null);
+  const voiceTakeRefs = useMemo(
+    () => ({ origin: voiceOriginRef, keepFromSample: voiceKeepFromSampleRef }),
+    [],
+  );
   const { cueRef: voiceActivationCueRef } = useVoiceActivationSubscription(
     dictationControllerRef,
-    voiceActivatedTakeRef,
+    voiceTakeRefs,
   );
 
   const dictationController = useMemo(() => {
@@ -2458,6 +2464,10 @@ export const DictationSideEffects = () => {
       }: { mode: RecordingMode; language?: string | null },
       claim: (operation: number) => void,
     ) => {
+      // Consume the wake boundary once, before any early return, so a rejected
+      // voice start cannot leave it for a later manual start.
+      const keepFromSample = voiceKeepFromSampleRef.current;
+      voiceKeepFromSampleRef.current = null;
       const state = getAppState();
       assertDictationStartAvailable(
         hasActiveTakeRef.current,
@@ -2530,8 +2540,8 @@ export const DictationSideEffects = () => {
         getLogger().info(`Transcription prefs: mode=${transcriptPrefs.mode}`);
         let chunkAdmission: AudioChunkAdmission | null = null;
         const getChunkAdmission = () => chunkAdmission;
-        const voiceActivated = voiceActivatedTakeRef.current;
-        voiceActivatedTakeRef.current = false;
+        const voiceActivated = voiceOriginRef.current;
+        voiceOriginRef.current = false;
         const session = createTranscriptionSession(
           transcriptPrefs,
           getChunkAdmission,
@@ -2643,6 +2653,7 @@ export const DictationSideEffects = () => {
               onAdmission: (handle) => {
                 chunkAdmission = handle;
               },
+              ...(keepFromSample != null ? { keepFromSample } : {}),
             }).then((result) => {
               // Track the admission before anything can abort this start, so a
               // stop that lands now addresses the stream this start opened.

@@ -288,13 +288,6 @@ export const finishAbandonedNativeDiscard = (): Promise<void> | undefined =>
  * one owner at a time, and inheriting the old stream is the bug the admission
  * exists to prevent.
  */
-let pendingKeepFromSample: number | null = null;
-
-/** Hand the activation boundary to the next native start, then clear it. */
-export const setPendingKeepFromSample = (sample: number | null) => {
-  pendingKeepFromSample = sample;
-};
-
 export const beginNativeRecording = async (
   preferredMicrophone: string | null,
   options: NativeRecordingStartOptions = {},
@@ -358,8 +351,7 @@ const beginNativeRecordingOwned = async (
   session = handle;
   try {
     options.onAdmission?.(handle);
-    const keepFromSample = options.keepFromSample ?? pendingKeepFromSample;
-    pendingKeepFromSample = null;
+    const keepFromSample = options.keepFromSample;
     const response = await invokeFn("start_recording", {
       ownerId,
       generation,
