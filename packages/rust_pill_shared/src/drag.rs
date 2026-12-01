@@ -484,8 +484,10 @@ impl DragController {
         self.edge_vx = 0.0;
         self.edge_vy = 0.0;
         self.last_move = if now.is_finite() { now } else { 0.0 };
-        self.still_x = pointer_x;
-        self.still_y = pointer_y;
+        // The stillness disc starts where the press landed, which is the
+        // window origin plus the latched grab offset.
+        self.still_x = window_x + grab_dx;
+        self.still_y = window_y + grab_dy;
         self.launch_vx = 0.0;
         self.launch_vy = 0.0;
     }
@@ -593,12 +595,9 @@ impl DragController {
         // The hand is still while it stays inside the disc around the point it
         // came to rest at. Anything further re-centres the disc and restarts
         // the dwell, so the return is only ever timed from the last real move.
-        if frame.held
-            && frame.pointer_x.is_finite()
-            && frame.pointer_y.is_finite()
-            && (frame.pointer_x - self.still_x).hypot(frame.pointer_y - self.still_y)
-                > EDGE_STILL_RADIUS
-        {
+        let finite = frame.pointer_x.is_finite() && frame.pointer_y.is_finite();
+        let drift = (frame.pointer_x - self.still_x).hypot(frame.pointer_y - self.still_y);
+        if frame.held && finite && drift > EDGE_STILL_RADIUS {
             self.still_x = frame.pointer_x;
             self.still_y = frame.pointer_y;
             self.last_move = frame.now;
@@ -1489,9 +1488,12 @@ mod tests {
             frame.pointer_x = if step % 2 == 0 { 0.4 } else { 0.0 };
             xs.push(drag.advance(&frame).x);
         }
-        let settled = &xs[60..];
-        let low = settled.iter().cloned().fold(f64::INFINITY, f64::min);
-        let high = settled.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let mut low = f64::INFINITY;
+        let mut high = f64::NEG_INFINITY;
+        for x in &xs[60..] {
+            low = low.min(*x);
+            high = high.max(*x);
+        }
         assert!(
             (high - crate::edge::EDGE_REST_GAP).abs() < 0.6,
             "the rattle stopped the return: the window sat at {high}"
@@ -1522,31 +1524,23 @@ mod tests {
             drag.advance(&frame);
         }
         let mut pointer = 0.0;
-        let mut out = drag.advance(&frame);
+        let mut xs = Vec::new();
         for _ in 0..30 {
             now += FRAME_DT;
             frame.now = now;
             pointer += 20.0 * FRAME_DT;
             frame.pointer_x = pointer;
-            out = drag.advance(&frame);
+            xs.push(drag.advance(&frame).x);
         }
-        let bounds = (
-            frame.bounds.min_x,
-            frame.bounds.min_y,
-            frame.bounds.max_x,
-            frame.bounds.max_y,
-        );
-        let mapped = crate::edge::drag_point(
-            pointer,
-            frame.pointer_y,
-            bounds,
-            Some(EdgeWork::all(1920.0, 1080.0)),
-        )
-        .0;
+        let b = frame.bounds;
+        let bounds = (b.min_x, b.min_y, b.max_x, b.max_y);
+        let edges = Some(EdgeWork::all(1920.0, 1080.0));
+        let mapped = crate::edge::drag_point(pointer, frame.pointer_y, bounds, edges).0;
+        let out = *xs.last().expect("half a second of movement");
         assert!(
-            (out.x - mapped).abs() < 1.0,
+            (out - mapped).abs() < 1.0,
             "the window trailed the hand by {}px after half a second of movement",
-            (out.x - mapped).abs()
+            (out - mapped).abs()
         );
     }
 
@@ -1567,13 +1561,12 @@ mod tests {
         }
         let arrival = drag.advance(&frame).x;
         let mut before = arrival;
-        for _ in 0..120 {
+        let mut frames = 0;
+        while before - arrival <= 1.5 && frames < 120 {
             now += FRAME_DT;
             frame.now = now;
             before = drag.advance(&frame).x;
-            if before - arrival > 1.5 {
-                break;
-            }
+            frames += 1;
         }
         assert!(
             before - arrival > 1.5,
