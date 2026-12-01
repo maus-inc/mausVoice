@@ -29,7 +29,7 @@ import {
   Typography,
   type Theme,
 } from "@mui/material";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { FormattedMessage, type IntlShape, useIntl } from "react-intl";
 
 import {
@@ -72,6 +72,7 @@ import {
   settingsCardContentInset,
   settingsRowLeadingSlotFloor,
   settingGlyphProps,
+  SettingRowText,
 } from "./setting-row-chassis";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { SettingGroup, SettingRow, SettingToggleRow } from "./SettingRow";
@@ -275,8 +276,6 @@ type PhrasePracticeProps = {
   samples: VoiceActivationSample[];
   /** Saves the phrase the recording flow derived. */
   onPhrase: (phrase: string) => void;
-  /** Hides the label when the enclosing row already names the phrase. */
-  hideTitle?: boolean;
 };
 
 const MIN_PHRASE_SAMPLES = 3;
@@ -470,7 +469,6 @@ const PhrasePractice = ({
   enabled,
   samples,
   onPhrase,
-  hideTitle = false,
 }: PhrasePracticeProps) => {
   const intl = useIntl();
   const [running, setRunning] = useState(false);
@@ -509,10 +507,6 @@ const PhrasePractice = ({
     }
   };
 
-  const title =
-    kind === "start"
-      ? intl.formatMessage({ defaultMessage: "Start phrase" })
-      : intl.formatMessage({ defaultMessage: "Stop phrase" });
   const testDisabled = isPracticeDisabled(enabled, running, phrase);
   // The record flow starts from an empty phrase on purpose: it derives the
   // phrase from the samples. It only needs the microphone, so it is blocked
@@ -521,17 +515,12 @@ const PhrasePractice = ({
   const confirmed = detectedCount >= MIN_PHRASE_SAMPLES;
 
   return (
-    <Stack spacing={0.5}>
+    <Stack spacing={0.5} sx={{ mt: 1 }}>
       <Stack
         direction="row"
         spacing={1.5}
-        sx={{ alignItems: "center", minHeight: 40, flexWrap: "wrap" }}
+        sx={{ alignItems: "center", flexWrap: "wrap" }}
       >
-        {hideTitle ? null : (
-          <Typography variant="body2" sx={{ minWidth: 88 }}>
-            {title}
-          </Typography>
-        )}
         <Button
           size="small"
           variant="outlined"
@@ -559,7 +548,6 @@ const PhrasePractice = ({
       <Typography
         variant="caption"
         color={confirmed ? "success.main" : "text.secondary"}
-        sx={{ pl: hideTitle ? 0 : 11 }}
       >
         {confirmed ? (
           <FormattedMessage
@@ -851,6 +839,11 @@ type PhraseRowProps = {
   onPhrase: (phrase: string) => void;
 };
 
+type PhraseInputProps = Pick<
+  PhraseRowProps,
+  "value" | "onChange" | "onBlur" | "placeholder" | "ariaLabel" | "invalid"
+>;
+
 const PhraseInput = ({
   value,
   onChange,
@@ -858,9 +851,11 @@ const PhraseInput = ({
   placeholder,
   ariaLabel,
   invalid,
-}: PhraseRowProps) => (
+}: PhraseInputProps) => (
   <TextField
+    fullWidth
     size="small"
+    sx={{ mt: 1 }}
     value={value}
     onChange={(event) => onChange(event.target.value)}
     onBlur={onBlur}
@@ -876,77 +871,50 @@ const PhraseInput = ({
   />
 );
 
-const PhraseActions = ({
-  kind,
-  phrase,
-  enabled,
-  samples,
-  onPhrase,
-}: {
+type PhraseEditorProps = PhraseRowProps & {
   kind: VoiceActivationSampleKind;
-  phrase: string;
-  enabled: boolean;
-  samples: VoiceActivationSample[];
-  onPhrase: (phrase: string) => void;
-}) => (
+  icon: ReactNode;
+  title: ReactNode;
+  description: ReactNode;
+};
+
+const PhraseEditor = ({
+  kind,
+  icon,
+  title,
+  description,
+  ...props
+}: PhraseEditorProps) => (
   <Box
-    sx={(theme) => ({
+    sx={{
       display: "flex",
-      justifyContent: "flex-end",
-      pr: rowTextInset(theme),
-      pb: 1,
-    })}
+      alignItems: "flex-start",
+      gap: 2,
+      px: 2,
+      py: 1.5,
+    }}
   >
-    <PhrasePractice
-      kind={kind}
-      phrase={phrase}
-      enabled={enabled}
-      samples={samples}
-      onPhrase={onPhrase}
-      hideTitle
-    />
-  </Box>
-);
-
-const StartPhraseRow = (props: PhraseRowProps) => (
-  <Box>
-    <SettingRow
-      settingKey="voice_activation_start_phrase"
-      title={<FormattedMessage defaultMessage="Start phrase" />}
-      description={
-        <FormattedMessage defaultMessage="Say this to begin dictating." />
-      }
-      icon={<MessageSquare {...settingGlyphProps} />}
-      control={<PhraseInput {...props} />}
-    />
-    <PhraseActions
-      kind="start"
-      phrase={props.value}
-      enabled={props.enabled}
-      samples={props.samples}
-      onPhrase={props.onPhrase}
-    />
-  </Box>
-);
-
-const StopPhraseRow = (props: PhraseRowProps) => (
-  <Box>
-    <SettingRow
-      settingKey="voice_activation_stop_phrase"
-      title={<FormattedMessage defaultMessage="Stop phrase" />}
-      description={
-        <FormattedMessage defaultMessage="Say this to finish dictating." />
-      }
-      icon={<Square {...settingGlyphProps} />}
-      control={<PhraseInput {...props} />}
-    />
-    <PhraseActions
-      kind="stop"
-      phrase={props.value}
-      enabled={props.enabled}
-      samples={props.samples}
-      onPhrase={props.onPhrase}
-    />
+    <Box
+      aria-hidden
+      sx={{
+        minWidth: settingsRowLeadingSlotFloor,
+        color: "text.secondary",
+        pt: 0.25,
+      }}
+    >
+      {icon}
+    </Box>
+    <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+      <SettingRowText title={title} description={description} />
+      <PhraseInput {...props} />
+      <PhrasePractice
+        kind={kind}
+        phrase={props.value}
+        enabled={props.enabled}
+        samples={props.samples}
+        onPhrase={props.onPhrase}
+      />
+    </Box>
   </Box>
 );
 
@@ -989,7 +957,12 @@ const PhraseErrorCaption = ({
       role="alert"
       variant="caption"
       color="error"
-      sx={{ display: "block", px: 2, pb: 1 }}
+      sx={(theme) => ({
+        display: "block",
+        pl: rowTextInset(theme),
+        pr: 2,
+        pb: 1,
+      })}
     >
       {getPhraseErrorMessage(intl, error)}
     </Typography>
@@ -1000,18 +973,24 @@ const sectionSx = (theme: Theme) => ({
   pl: rowTextInset(theme),
   pr: rowTextInset(theme),
   pb: 1,
-  pt: 0.5,
+  pt: 1.5,
 });
+
+const sectionHeadingSx = {
+  display: "block",
+  color: "text.secondary",
+  letterSpacing: "0.06em",
+} as const;
 
 const PhraseSectionHeader = () => (
   <Box sx={sectionSx}>
-    <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+    <Typography variant="overline" component="h3" sx={sectionHeadingSx}>
       <FormattedMessage defaultMessage="Phrases" />
     </Typography>
     <Typography
       variant="caption"
       color="text.secondary"
-      sx={{ display: "block", mb: 0.5 }}
+      sx={{ display: "block", maxWidth: "72ch", mt: 0.25 }}
     >
       <FormattedMessage defaultMessage="Edit a phrase, then test it. Record three samples to confirm the detector hears you. Phrases use 2 to 64 characters." />
     </Typography>
@@ -1020,7 +999,7 @@ const PhraseSectionHeader = () => (
 
 const BehaviorHeader = () => (
   <Box sx={sectionSx}>
-    <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+    <Typography variant="overline" component="h3" sx={sectionHeadingSx}>
       <FormattedMessage defaultMessage="Behavior" />
     </Typography>
   </Box>
@@ -1096,7 +1075,12 @@ const SavedRecordingsSection = ({
           <Typography
             variant="caption"
             color="text.secondary"
-            sx={{ display: "block", px: 2, pb: 1 }}
+            sx={(theme) => ({
+              display: "block",
+              pl: rowTextInset(theme),
+              pr: 2,
+              pb: 1,
+            })}
           >
             {retain ? (
               <FormattedMessage
@@ -1163,7 +1147,12 @@ const PhraseFooter = ({
       <Typography
         variant="caption"
         color="text.secondary"
-        sx={{ display: "block", px: 2, pb: 1 }}
+        sx={(theme) => ({
+          display: "block",
+          pl: rowTextInset(theme),
+          pr: 2,
+          pb: 1,
+        })}
       >
         <FormattedMessage defaultMessage="Set both phrases to turn voice activation on." />
       </Typography>
@@ -1174,7 +1163,7 @@ const PhraseFooter = ({
       </Alert>
     ) : null}
     {!usingDefaults ? (
-      <Box sx={{ px: 2, pb: 1 }}>
+      <Box sx={(theme) => ({ pl: rowTextInset(theme), pr: 2, pb: 1 })}>
         <Button size="small" color="inherit" onClick={onReset}>
           <FormattedMessage defaultMessage="Use default phrases" />
         </Button>
@@ -1255,7 +1244,13 @@ export const VoiceActivationSettingsSection = () => {
         status={status}
       />
       <PhraseSectionHeader />
-      <StartPhraseRow
+      <PhraseEditor
+        kind="start"
+        title={<FormattedMessage defaultMessage="Start phrase" />}
+        description={
+          <FormattedMessage defaultMessage="Say this to begin dictating." />
+        }
+        icon={<MessageSquare {...settingGlyphProps} />}
         value={startDraft}
         onChange={setStartDraft}
         onBlur={() => {
@@ -1273,7 +1268,13 @@ export const VoiceActivationSettingsSection = () => {
           savePhrase(() => setVoiceActivationStartPhrase(phrase));
         }}
       />
-      <StopPhraseRow
+      <PhraseEditor
+        kind="stop"
+        title={<FormattedMessage defaultMessage="Stop phrase" />}
+        description={
+          <FormattedMessage defaultMessage="Say this to finish dictating." />
+        }
+        icon={<Square {...settingGlyphProps} />}
         value={stopDraft}
         onChange={setStopDraft}
         onBlur={() => {
@@ -1361,7 +1362,13 @@ export const VoiceActivationSettingsSection = () => {
         <Typography
           variant="caption"
           color="text.secondary"
-          sx={{ display: "block", px: 2, pt: 1, pb: 1.5 }}
+          sx={(theme) => ({
+            display: "block",
+            pl: rowTextInset(theme),
+            pr: 2,
+            pt: 1,
+            pb: 1.5,
+          })}
         >
           <FormattedMessage defaultMessage="The microphone stays active while this is on. On a Bluetooth headset, holding it switches to the call profile, so playback sounds like a phone call and the battery drains faster." />
         </Typography>
