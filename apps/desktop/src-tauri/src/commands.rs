@@ -13113,6 +13113,14 @@ fn capture_clip(
     if !was_ready {
         warm.warm_open(Duration::from_millis(200))?;
     }
+    // Resolve the rate before capturing. Guessing a default would resample a
+    // clip recorded at another rate and misrecognise the phrase.
+    let Some(rate) = warm.warm_sample_rate() else {
+        if !was_ready {
+            warm.warm_close();
+        }
+        return Err("the microphone capture rate is unknown".to_owned());
+    };
     let collected = Arc::new(std::sync::Mutex::new(Vec::<f32>::new()));
     let sink = Arc::clone(&collected);
     warm.set_audio_tap(Some(Arc::new(move |samples: &[f32], _offset: u64| {
@@ -13122,7 +13130,6 @@ fn capture_clip(
     })));
     std::thread::sleep(duration);
     warm.set_audio_tap(None);
-    let rate = warm.warm_sample_rate().unwrap_or(48_000);
     if !was_ready {
         warm.warm_close();
     }

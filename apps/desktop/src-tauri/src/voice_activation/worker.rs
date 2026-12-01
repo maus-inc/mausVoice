@@ -146,11 +146,22 @@ fn run(
     while !stop.load(Ordering::SeqCst) {
         match receiver.recv_timeout(Duration::from_millis(200)) {
             Ok((samples, offset)) => {
-                let segments = segmenter.push(&samples, offset);
                 // A manual recording already owns the microphone; detecting a
                 // wake or stop on its audio would toggle the user's own take.
-                if machine.state() != VaState::Armed || !recorder.is_recording() {
+                // Reset the segmenter while it runs so a segment cannot span the
+                // manual take and fire once it stops.
+                let manual_recording = machine.state() == VaState::Armed && recorder.is_recording();
+                let segments = if manual_recording {
+                    segmenter.reset();
+                    Vec::new()
+                } else {
+                    segmenter.push(&samples, offset)
+                };
+                if !manual_recording {
                     for segment in segments {
+                        if stop.load(Ordering::SeqCst) {
+                            break;
+                        }
                         let segment_start = segment.start_sample;
                         let voiced_start = segment.voiced_start;
                         let voiced_len = (segment.samples.len() as u64)
@@ -159,6 +170,12 @@ fn run(
                         let audio = resample_linear(&segment.samples, sample_rate, TARGET_RATE);
                         match transcriber.transcribe(&audio, TARGET_RATE) {
                             Ok(text) => {
+                                // A stop landed while this transcription was in
+                                // flight; discard the result so a disable cannot
+                                // act on stale audio.
+                                if stop.load(Ordering::SeqCst) {
+                                    break;
+                                }
                                 // A success after a failure run means the sidecar is
                                 // back, so leave Unavailable instead of staying stuck
                                 // until the user toggles the feature.

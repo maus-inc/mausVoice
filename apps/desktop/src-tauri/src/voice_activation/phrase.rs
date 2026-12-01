@@ -137,9 +137,16 @@ pub fn phrase_detected(text: &str, phrase: &str) -> bool {
         return false;
     }
     let text_words: Vec<&str> = text.split_whitespace().collect();
-    text_words
+    if text_words
         .windows(phrase_words.len())
         .any(|window| window == phrase_words.as_slice())
+    {
+        return true;
+    }
+    // CJK text has no spaces, so a CJK phrase is a single "word" and the run
+    // match above never fires. Mirror the substring policy phrase_span_fraction
+    // uses so detection and boundary placement agree.
+    phrase.chars().any(is_cjk) && text.contains(phrase)
 }
 
 /// Character span of the first whole-word run matching `phrase`, as fractions
@@ -282,6 +289,13 @@ mod tests {
         assert!(!phrase_detected("they said heyday", "hey"));
         assert!(!phrase_detected("hey", "hey maus"));
         assert!(!phrase_detected("anything", ""));
+    }
+
+    #[test]
+    fn phrase_detection_matches_cjk_substrings() {
+        assert!(phrase_detected("你好世界", "你好"));
+        assert!(phrase_detected("请说停止吧", "停止"));
+        assert!(!phrase_detected("hello world", "你好"));
     }
 
     #[test]

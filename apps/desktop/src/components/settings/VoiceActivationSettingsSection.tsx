@@ -558,6 +558,8 @@ export const VoiceActivationSettingsSection = () => {
       {enabled ? (
         <Typography
           variant="caption"
+          role="status"
+          aria-live="polite"
           sx={{ display: "block", px: 2, pb: 1, color: "text.secondary" }}
         >
           {statusLabel}

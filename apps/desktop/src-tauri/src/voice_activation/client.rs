@@ -17,6 +17,18 @@ pub struct HttpTranscriber {
 
 impl HttpTranscriber {
     pub fn new(base_url: &str, model: &str) -> Result<Self, String> {
+        // The transcriber carries microphone audio, so it only talks to the
+        // local sidecar. A caller-supplied URL that is not loopback would send
+        // recordings off the device.
+        let parsed = url::Url::parse(base_url)
+            .map_err(|error| format!("invalid voice activation sidecar url: {error}"))?;
+        let loopback_host = matches!(
+            parsed.host_str(),
+            Some("127.0.0.1") | Some("localhost") | Some("::1") | Some("[::1]")
+        );
+        if !matches!(parsed.scheme(), "http" | "https") || !loopback_host {
+            return Err("the voice activation sidecar must be a loopback http URL".to_owned());
+        }
         let client = reqwest::blocking::Client::builder()
             // Generous enough for a slow sidecar on a long segment. This does not
             // bound the disable path: the worker join is detached, so a stop

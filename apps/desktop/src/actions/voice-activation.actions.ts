@@ -69,10 +69,18 @@ export const setVoiceActivationEnabled = async (
   await updateUserPreferences((preferences) => {
     preferences.voiceActivationEnabled = enabled;
   }, saveError());
-  if (enabled) {
-    await startVoiceActivation();
-  } else {
+  if (!enabled) {
     await stopVoiceActivation();
+    return;
+  }
+  const started = await startVoiceActivation();
+  if (!started) {
+    // Roll back so the toggle never reports "on" while recognition is not
+    // running, and release the microphone if a partial start held it.
+    await updateUserPreferences((preferences) => {
+      preferences.voiceActivationEnabled = false;
+    }, saveError());
+    await stopVoiceActivation().catch(() => undefined);
   }
 };
 
@@ -148,23 +156,29 @@ const prepareLocalModel = async (): Promise<PreparedModel | null> => {
   return { sidecarUrl, model: DEFAULT_LOCAL_WHISPER_MODEL };
 };
 
-const startVoiceActivation = async (): Promise<void> => {
+const startVoiceActivation = async (): Promise<boolean> => {
   const config = resolveActivationConfig();
-  if (!config) return;
+  if (!config) return false;
   const prepared = await prepareLocalModel();
-  if (!prepared) return;
+  if (!prepared) return false;
   // A disable may land while the sidecar URL resolves, so re-check before start
   // to avoid recognition beginning after the user turned it off.
-  if (!isVoiceActivationEnabled()) return;
-  await invoke("voice_activation_start", {
-    args: {
-      sidecarUrl: prepared.sidecarUrl,
-      model: prepared.model,
-      startPhrase: config.startPhrase,
-      stopPhrase: config.stopPhrase,
-      sensitivity: config.sensitivity,
-    },
-  });
+  if (!isVoiceActivationEnabled()) return false;
+  try {
+    await invoke("voice_activation_start", {
+      args: {
+        sidecarUrl: prepared.sidecarUrl,
+        model: prepared.model,
+        startPhrase: config.startPhrase,
+        stopPhrase: config.stopPhrase,
+        sensitivity: config.sensitivity,
+      },
+    });
+    return true;
+  } catch (error) {
+    getLogger().error(`Voice activation could not start: ${error}`);
+    return false;
+  }
 };
 
 export type VoiceActivationTestResult = {

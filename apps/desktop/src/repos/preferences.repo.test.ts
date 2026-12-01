@@ -360,7 +360,8 @@ describe("voice activation preferences", () => {
   });
 
   it("carries the voice activation fields through a save and load", () => {
-    const loaded = roundTrip({
+    const saved = toLocalPreferences({
+      ...createDefaultPreferences(),
       voiceActivationEnabled: true,
       voiceActivationStartPhrase: "hey maus",
       voiceActivationStopPhrase: "stop listening",
@@ -371,6 +372,7 @@ describe("voice activation preferences", () => {
       voiceActivationSamples:
         '[{"id":"a","kind":"start","durationMs":900,"createdAt":1}]',
     });
+    const loaded = fromLocalPreferences(saved);
 
     expect(loaded.voiceActivationEnabled).toBe(true);
     expect(loaded.voiceActivationStartPhrase).toBe("hey maus");
