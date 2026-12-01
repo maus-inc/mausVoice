@@ -184,11 +184,12 @@ Examples:
 A selector that matches nothing fails the step and stops the capture with a
 non-zero exit, so a broken storyboard never produces a GIF.
 
-A selector that matches more than one element does not fail. It silently takes
-the first match, which is often the wrong one. `text=Editor` in the settings nav
-matches the inert group header before the button, so the click lands on nothing
-and the capture still exits 0 with a still screen. Prefer an unambiguous form
-such as `button:has-text("Editor")` or `role=button[name="Editor"]`, and scope it
-with a parent (`#bettershape-settings nav >> ...`). When a step's effect does not
-appear, check `review/inspect-sheet.png` and count the matches with
-`page.locator(sel).count()` before you blame the app.
+A selector that matches more than one element does not fail. It takes the first
+match, which is often the wrong one. `text=Editor` in the settings nav matches the
+inert group header before the button, so the click lands on nothing and the
+capture still exits 0 with a still screen. The capture logs a warning and records
+the selector in `timeline.json` under `ambiguous`, which `validate.mjs` repeats as
+a report warning. Prefer an unambiguous form such as `button:has-text("Editor")`
+or `role=button[name="Editor"]`, and scope it with a parent
+(`#bettershape-settings nav >> ...`). When a step's effect does not appear, check
+`ambiguous` and `review/inspect-sheet.png` before you blame the app.

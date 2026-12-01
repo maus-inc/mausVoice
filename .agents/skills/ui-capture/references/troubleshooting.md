@@ -37,6 +37,19 @@ before the cursor reaches the element, the storyboard used a bare `page.mouse`
 move outside this skill, or the app animates the element with a delay. Check the
 app's own transition first.
 
+## The click ring or ripple appears in the top-left corner
+
+Fixed, and guarded against returning. A CSS animation replaces the whole
+transform of the node it runs on, so a `scale(...)` keyframe on the node carrying
+the positioning `translate(x, y)` dropped the translate and drew the indicator at
+`top:0; left:0`. The ripple was never positioned at all.
+
+Position now lives on a 0x0 `.marker` wrapper and scale on its child. Keep them
+on separate nodes when you edit `overlay.js`. Two guards hold that:
+`scripts/ci/ui-capture-overlay.test.mjs` asserts the indicator stays on the click
+point while it animates, and the `click-position` check fails a clip whose
+recorded `clickChecks` drew off target.
+
 ## Fonts look wrong or text is clipped
 
 The capture uses whatever fonts the container has. A missing system font falls
