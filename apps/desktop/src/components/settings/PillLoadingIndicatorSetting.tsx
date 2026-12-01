@@ -59,6 +59,9 @@ const PillLoadingPreview = ({ style }: { style: PillLoadingIndicator }) => {
   );
 };
 
+/** Fits the 104px preview, its gap, and the longest label with its padding. */
+const MENU_MIN_WIDTH = 264;
+
 /**
  * Chooses how the native pill draws its loading state. Every style runs on
  * macOS, Windows, and Linux, so the row is shown on every platform. A
@@ -93,6 +96,7 @@ export const PillLoadingIndicatorSetting = () => {
     value,
     label: labels[value],
     ariaLabel: labels[value],
+    testId: value,
     node: (
       <Box
         component="span"
@@ -123,6 +127,9 @@ export const PillLoadingIndicatorSetting = () => {
           })}
           displayEmpty
           minWidth={{ xs: 168, sm: 192 }}
+          // The widest preview row is the preview, a gap and "Moving line".
+          menuMinWidth={MENU_MIN_WIDTH}
+          testId="pill_loading_indicator"
           renderValue={(selected) => (
             <Box component="span">{labels[selected]}</Box>
           )}
