@@ -38,6 +38,8 @@ export const LOCAL_PRETRANSCRIPTION: PauseChunkingConfig = {
 type PretranscriptionOptions = {
   config: PauseChunkingConfig;
   hallucinationFilterEnabled?: boolean;
+  /** Marks the take as voice-activated so each span has the phrases trimmed. */
+  activationOrigin?: boolean;
   /** Which transcript field represents a span; mirrors the session's whole-recording path. */
   selectText: (result: TranscribeAudioResult) => string;
 };
@@ -49,7 +51,7 @@ type PretranscriptionOptions = {
  */
 export const createActionPretranscriber = (
   sampleRate: number,
-  { config, hallucinationFilterEnabled, selectText }: PretranscriptionOptions,
+  { config, hallucinationFilterEnabled, activationOrigin, selectText }: PretranscriptionOptions,
 ): PauseChunkedPretranscriber =>
   new PauseChunkedPretranscriber(
     sampleRate,
@@ -58,6 +60,7 @@ export const createActionPretranscriber = (
         samples,
         sampleRate: rate,
         hallucinationFilterEnabled,
+        activationOrigin,
         signal,
       });
       return {

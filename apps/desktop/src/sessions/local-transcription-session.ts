@@ -155,6 +155,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       const pretranscriber = createActionPretranscriber(sampleRate, {
         config: LOCAL_PRETRANSCRIPTION,
         hallucinationFilterEnabled,
+        activationOrigin: this.context?.activationOrigin ?? false,
         selectText: (result) => result.sanitizedTranscript,
       });
       this.pretranscriber = pretranscriber;
