@@ -1,6 +1,7 @@
 import type { LocalDataWriteLease } from "../utils/local-data-write-gate";
 import {
   Nullable,
+  PillLoadingIndicator,
   PillLocateGestureModifier,
   UpdateChannel,
 } from "@maus-inc/types";
@@ -323,6 +324,22 @@ export const setPillLocateGestureModifier = async (
     getIntl().formatMessage({
       defaultMessage:
         "Failed to save pill position gesture preference. Please try again.",
+    }),
+  );
+};
+
+// Saving the preference is the whole job here. The native push follows the
+// stored value in `usePushPillLoadingIndicator`, so each change is pushed once.
+export const setPillLoadingIndicator = async (
+  style: PillLoadingIndicator,
+): Promise<void> => {
+  await updateUserPreferences(
+    (preferences) => {
+      preferences.pillLoadingIndicator = style;
+    },
+    getIntl().formatMessage({
+      defaultMessage:
+        "Failed to save pill loading indicator preference. Please try again.",
     }),
   );
 };

@@ -33,7 +33,9 @@ pub use monitor::{MonitorAtCursor, OverlayAnchor, ScreenVisibleArea};
 pub use overlay::{OverlayPhase, OverlayPhasePayload, PillWindowSize, EVT_OVERLAY_PHASE};
 pub use paired_remote_device::PairedRemoteDevice;
 pub use permissions::{PermissionKind, PermissionState, PermissionStatus};
-pub use preferences::UserPreferences;
+pub use preferences::{
+    normalize_pill_loading_indicator, UserPreferences, PILL_LOADING_INDICATOR_VALUES,
+};
 pub use recording::{
     AudioChunkPayload, RecordedAudio, RecordingLevelPayload, RecordingMetrics, RecordingResult,
     EVT_AUDIO_CHUNK, EVT_REC_LEVEL,

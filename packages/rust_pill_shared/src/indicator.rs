@@ -38,6 +38,11 @@ pub struct DictationIndicator<P: RecordingPhase> {
     pub current_level: Cell<f64>,
     pub target_level: Cell<f64>,
     pub loading_offset: Cell<f64>,
+    /// Angle of the circular loading arc, in turns. Reset with `loading_offset`.
+    pub loading_turn: Cell<f64>,
+    /// Which loading indicator the user chose. Set by the desktop side, and
+    /// read by every loading draw, so a change applies on the next frame.
+    pub loading_style: Cell<crate::loading_arc::LoadingIndicatorStyle>,
     pub pending_levels: RefCell<Vec<f32>>,
     pub stage_text: RefCell<Option<String>>,
     pub style_count: Cell<u32>,
@@ -74,6 +79,8 @@ impl<P: RecordingPhase> Default for DictationIndicator<P> {
             current_level: Cell::default(),
             target_level: Cell::default(),
             loading_offset: Cell::default(),
+            loading_turn: Cell::default(),
+            loading_style: Cell::default(),
             pending_levels: RefCell::default(),
             stage_text: RefCell::default(),
             style_count: Cell::default(),
@@ -118,6 +125,10 @@ impl<P: RecordingPhase> DictationIndicator<P> {
         if phase == P::LOADING && prev != P::LOADING {
             self.loading_offset
                 .set(if reduced_motion() { 0.5 } else { 0.0 });
+            // The arc starts at the top of its track. Under reduced motion it
+            // stays there, because `advance_circular_turn` returns the same
+            // turn (0.0) whatever the frame time.
+            self.loading_turn.set(0.0);
         }
         if phase == P::IDLE && prev != P::IDLE {
             self.pending_levels.borrow_mut().clear();
@@ -125,7 +136,37 @@ impl<P: RecordingPhase> DictationIndicator<P> {
             self.current_level.set(0.0);
             self.wave_phase.set(0.0);
             self.loading_offset.set(0.0);
+            self.loading_turn.set(0.0);
         }
+    }
+
+    /// Applies the user's loading indicator choice from the desktop side.
+    ///
+    /// Takes the wire string so each renderer's message handler stays a single
+    /// line, and unknown values fall back to `Verbatim`.
+    pub fn apply_loading_style(&self, wire: &str) {
+        self.loading_style
+            .set(crate::loading_arc::LoadingIndicatorStyle::from_wire(wire));
+    }
+
+    /// Advances the loading bar sweep and the circular arc by one frame.
+    ///
+    /// Each renderer calls this only while its own loading gate holds, so the
+    /// gate stays with the caller. Both offsets step from their current value,
+    /// in the order the renderers always used.
+    pub fn advance_loading_frame(&self, speed: f64, dt: f64, reduced_motion: bool) {
+        self.loading_offset.set(crate::advance_loading_offset(
+            self.loading_offset.get(),
+            speed,
+            dt,
+            reduced_motion,
+        ));
+        self.loading_turn
+            .set(crate::loading_arc::advance_circular_turn(
+                self.loading_turn.get(),
+                dt,
+                reduced_motion,
+            ));
     }
 }
 #[cfg(test)]
@@ -143,6 +184,29 @@ mod tests {
         const IDLE: Self = Self::Idle;
         const RECORDING: Self = Self::Recording;
         const LOADING: Self = Self::Loading;
+    }
+
+    #[test]
+    fn advance_loading_frame_steps_offset_and_turn_like_the_renderers() {
+        let indicator: DictationIndicator<Wire> = DictationIndicator::default();
+        let (speed, dt) = (0.015, 1.0 / 60.0);
+        let (mut offset, mut turn) = (0.2, 0.7);
+        indicator.loading_offset.set(offset);
+        indicator.loading_turn.set(turn);
+        for _ in 0..90 {
+            indicator.advance_loading_frame(speed, dt, false);
+            offset = crate::advance_loading_offset(offset, speed, dt, false);
+            turn = crate::loading_arc::advance_circular_turn(turn, dt, false);
+            assert_eq!(indicator.loading_offset.get(), offset);
+            assert_eq!(indicator.loading_turn.get(), turn);
+        }
+
+        indicator.advance_loading_frame(speed, dt, true);
+        assert_eq!(indicator.loading_offset.get(), 0.5);
+        assert_eq!(
+            indicator.loading_turn.get(),
+            crate::loading_arc::CIRCULAR_REDUCED_MOTION_TURN
+        );
     }
 
     #[test]
@@ -189,6 +253,37 @@ mod tests {
                 (0.0, 0.0, 0.0, 0.0)
             );
         }
+    }
+
+    #[test]
+    fn loading_turn_restarts_on_entry_holds_within_loading_and_clears_on_idle() {
+        let pill = DictationIndicator::<Wire>::default();
+        pill.loading_turn.set(0.6);
+        pill.apply_phase(Wire::Loading, 1, || false, || ());
+        assert_eq!(
+            pill.loading_turn.get(),
+            0.0,
+            "entering loading starts the arc at the top"
+        );
+
+        pill.loading_turn.set(0.4);
+        pill.apply_phase(Wire::Loading, 2, || false, || ());
+        assert_eq!(
+            pill.loading_turn.get(),
+            0.4,
+            "a repeated loading phase must not restart the arc"
+        );
+
+        pill.apply_phase(Wire::Idle, 3, || false, || ());
+        assert_eq!(pill.loading_turn.get(), 0.0, "idle clears the arc");
+
+        pill.loading_turn.set(0.3);
+        pill.apply_phase(Wire::Recording, 4, || false, || ());
+        assert_eq!(
+            pill.loading_turn.get(),
+            0.3,
+            "leaving loading for a new take does not touch the arc"
+        );
     }
 
     #[test]

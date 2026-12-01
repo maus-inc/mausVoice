@@ -335,6 +335,7 @@ describe("settings row icon coverage", () => {
     // appearing here means the walk broke, not that the surface is fine.
     expect(sources.map(({ path }) => path).sort()).toEqual([
       "apps/desktop/src/components/settings/LocalStyleProfilesSettings.tsx",
+      "apps/desktop/src/components/settings/PillLoadingIndicatorSetting.tsx",
       "apps/desktop/src/components/settings/PillPlacementSetting.tsx",
       "apps/desktop/src/components/settings/UpdateChannelSetting.tsx",
       "apps/desktop/src/components/settings/UpdateSettingSection.tsx",

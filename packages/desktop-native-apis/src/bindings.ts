@@ -898,6 +898,19 @@ async setPillPlacement(placement: string) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Forwards the user's loading indicator choice to the native pill. The value
+ * is checked against the accept-list first, so an IPC caller cannot push an
+ * unknown style to the renderer.
+ */
+async setPillLoadingIndicator(style: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_pill_loading_indicator", { style }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async setPillVisibility(visibility: string) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_pill_visibility", { visibility }) };
@@ -1735,7 +1748,13 @@ microphonePrerollSeconds?: number;
 /**
  * How long the device stays open after a dictation stops, in ms.
  */
-microphoneLingerMs?: number }
+microphoneLingerMs?: number; 
+/**
+ * Which loading indicator the native pill draws: `verbatim` (the sweeping
+ * bar and text), `circular`, `circular-only`, `text-only`, or `line-only`.
+ * A missing or unknown value reads as `verbatim`.
+ */
+pillLoadingIndicator?: string }
 export type UserPreferencesCompareSetExpansionFlagsArgs = { expected: string; flags: string }
 export type UserPreferencesGetArgs = { userId: string }
 export type UserPreferencesSetExpansionFlagsArgs = { flags: string }

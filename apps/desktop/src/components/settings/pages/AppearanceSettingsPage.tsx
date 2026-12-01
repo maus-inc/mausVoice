@@ -26,6 +26,7 @@ import {
 } from "../../../utils/user.utils";
 import { SegmentedControl } from "../../common/SegmentedControl";
 import { PillLocateModifierSetting } from "../PillLocateModifierSetting";
+import { PillLoadingIndicatorSetting } from "../PillLoadingIndicatorSetting";
 import { PillPlacementSetting } from "../PillPlacementSetting";
 import { SettingGroup, SettingRow, SettingToggleRow } from "../SettingRow";
 import { useSettingsAvailability } from "../settings-availability";
@@ -147,6 +148,7 @@ export default function AppearanceSettingsPage() {
             }
           />
         )}
+        <PillLoadingIndicatorSetting />
         <SettingRow
           settingKey="reset_pill_position"
           title={<FormattedMessage defaultMessage="Reset pill position" />}
