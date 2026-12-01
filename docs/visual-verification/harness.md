@@ -149,6 +149,8 @@ a text selector stops matching the moment the app runs in Spanish.
 | A blank frame after a navigation | the wait was shorter than the route transition | raise that page's `wait` to 900ms or more |
 | The GIF is choppy | the capture rate fell below the encode rate on a loaded host | lower the viewport, or accept it: `timeline.json` records the measured rate |
 | A clip passes `validate.mjs` and shows the wrong screen | the mechanical checks cannot read pixels | open the inspect sheet and the named screenshots and read them |
+| The click ring/ripple drew in the top-left corner | a scale keyframe dropped the positioning translate on the same node | fixed: `.marker` wrapper holds position, child holds scale; the `click-position` check guards it |
+| A selector matched several elements | the capture clicked the first match, which may be inert | read `ambiguous` in `timeline.json` and tighten the selector |
 
 Two environment notes worth knowing before they look like defects:
 
@@ -166,7 +168,9 @@ Mechanical checks first, then the vision read, which nothing automates:
 
 1. Open `review/inspect-sheet.png`. Twelve frames including the last one, so the
    final state is in the image. Check that the caption names the screen under it,
-   and that the cursor is on the control it claims.
+   and that the cursor is on the control it claims. The `click-position` check
+   already confirms the indicator centered on each click point; the vision read
+   confirms the click did what the flow claims.
 2. Open `screenshots/*.png`, one per named state, at full size. The sheet is a
    sample; the stills are the states you claimed.
 3. Open `out.gif` and watch it once at speed. A clip that passes every check can

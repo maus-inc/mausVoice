@@ -241,11 +241,22 @@ if (captionFraction >= 0.3) {
  *    text with a fuzzy ratio. This is the deterministic stand-in for watching the
  *    clip: a wrong screen, a stale caption or a garbled overlay shows up here.
  *    Skipped, with a note, when tesseract or the storyboard is unavailable. */
-const timelinePath2 = join(baseDir, "timeline.json");
+// The capture manifest feeds both the caption-text check below and the
+// click-integrity checks after it, so read it once. A manifest that exists but
+// will not parse is a real defect, so it is reported rather than passed over.
+const manifestPath = join(baseDir, "timeline.json");
+let manifest = null;
+if (existsSync(manifestPath)) {
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  } catch {
+    warnings.push("timeline.json is not valid JSON; caption-text and click checks were skipped");
+  }
+}
 const haveTesseract = have("tesseract");
 let captionCheck = null;
-if (haveTesseract && existsSync(timelinePath2)) {
-  const tl = JSON.parse(readFileSync(timelinePath2, "utf8"));
+if (haveTesseract && manifest) {
+  const tl = manifest;
   // A capture can keep the frames of the delivered GIF itself (the pill harness
   // does), because it re-times the clip with `fps=` during encode: an index into
   // the raw capture then points at a different moment than the one a reviewer
@@ -304,6 +315,37 @@ if (haveTesseract && existsSync(timelinePath2)) {
   warnings.push("tesseract not installed; caption text was not read back");
 }
 
+/* 7b. Click indicator position and selector ambiguity. The capture driver reads
+ *    back the overlay's rendered ring/ripple centers after each click and
+ *    records them, plus any selector that matched more than one element, in
+ *    timeline.json. A click whose indicator drew away from the target (the
+ *    historical top-left bug) fails here, so a misleading clip is refused before
+ *    it is attached. Both are skipped when the capture recorded no such data,
+ *    which is the case for the pill harness and for older captures. */
+let clickPosition = null;
+const ambiguousSelectors = Array.isArray(manifest?.ambiguous) ? manifest.ambiguous : [];
+for (const a of ambiguousSelectors) {
+  warnings.push(`selector ${a.selector} matched ${a.matches} elements; the capture clicked the first`);
+}
+const clickChecks = Array.isArray(manifest?.clickChecks) ? manifest.clickChecks : [];
+if (manifest?.clickGeometryUnavailable) {
+  warnings.push("the overlay exposed no rects(); click position was not verified");
+}
+if (clickChecks.length) {
+  const off = clickChecks.filter((c) => !c.ok);
+  clickPosition = { total: clickChecks.length, offTarget: off.length, checks: clickChecks };
+  checks.push({
+    id: "click-position",
+    ok: off.length === 0,
+    detail: off.length === 0
+      ? `${clickChecks.length} click indicator(s) centered on the target`
+      : `${off.length} of ${clickChecks.length} click indicator(s) drew off target`,
+  });
+  for (const c of off) {
+    log(`  ! ${c.action} at (${c.x}, ${c.y}): ring ${c.ringOffset}px, ripple ${c.rippleOffset}px off target`);
+  }
+}
+
 /* 8. Endpoints for a before/after glance. */
 run(["-y", "-i", gifFile, "-vf", "select=eq(n\\,0)", "-frames:v", "1", join(reviewDir, "first.png")]);
 run(["-y", "-i", gifFile, "-vf", `select=eq(n\\,${Math.max(0, stats.frames - 1)})`, "-frames:v", "1", join(reviewDir, "last.png")]);
@@ -319,6 +361,8 @@ const report = {
   captionFrames,
   captionFraction: Number(captionFraction.toFixed(3)),
   captionText: captionCheck,
+  clickPosition,
+  ambiguousSelectors,
   checks,
   warnings,
   verdict: failed.length ? "FAIL" : warnings.length ? "PASS_WITH_WARNINGS" : "PASS",

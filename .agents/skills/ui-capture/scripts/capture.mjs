@@ -255,15 +255,69 @@ const main = async () => {
     }
   })();
 
+  // A selector that matches more than one element silently takes the first, so
+  // the click can land on an inert group header instead of the button. Record
+  // every ambiguous match so the report names it instead of leaving the reader
+  // to discover a missed click in the frames.
+  const ambiguous = [];
+  // Per-click geometry read back from the overlay, so a reviewer (and
+  // validate.mjs) can confirm the ring and ripple landed on the intended point
+  // rather than trusting the frames alone.
+  const clickChecks = [];
+  // An overlay that exposes no rects() cannot be checked at all. Say so once
+  // rather than skipping in silence: a check that quietly stops running is the
+  // kind of failure this capture exists to catch.
+  let clickGeometryUnavailable = false;
+
   const stepToPoint = async (step) => {
     if (step.selector) {
       const el = page.locator(step.selector).first();
       await el.waitFor({ state: "visible", timeout: 15_000 });
+      const matches = await page.locator(step.selector).count();
+      // A move and the click that follows it name the same selector, so record
+      // each selector once rather than once per step that mentions it.
+      if (matches > 1 && !ambiguous.some((a) => a.selector === step.selector)) {
+        ambiguous.push({ selector: step.selector, matches });
+        log(`[capture] warning: ${step.selector} matches ${matches} elements; clicking the first`);
+      }
       const box = await el.boundingBox();
       if (!box) throw new Error(`selector not visible: ${step.selector}`);
       return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
     }
     return { x: Math.round(step.x ?? 0), y: Math.round(step.y ?? 0) };
+  };
+
+  // Read the overlay's rendered indicator centers right after a click and
+  // compare them to the intended point. The scale animation is centered, so the
+  // center stays on the point at any phase; a large offset means the indicator
+  // is drawing somewhere else (the historical top-left bug). Tolerance covers
+  // sub-pixel rounding only.
+  const checkClickPosition = async (point, action) => {
+    const rects = await page.evaluate(() => window.__uicap?.rects?.() ?? null);
+    if (!rects) {
+      if (!clickGeometryUnavailable) {
+        clickGeometryUnavailable = true;
+        log("[capture] warning: the overlay exposes no rects(); click position cannot be verified");
+      }
+      return;
+    }
+    const offset = (c) => Math.hypot(c.x - point.x, c.y - point.y);
+    const ringOffset = offset(rects.ring);
+    const rippleOffset = offset(rects.ripple);
+    const tolerance = 2;
+    const ok = ringOffset <= tolerance && rippleOffset <= tolerance;
+    clickChecks.push({
+      action,
+      x: point.x,
+      y: point.y,
+      ringOffset: Number(ringOffset.toFixed(2)),
+      rippleOffset: Number(rippleOffset.toFixed(2)),
+      ok,
+    });
+    if (!ok) {
+      log(`[capture] warning: click indicator off target at (${point.x}, ${point.y}): ` +
+          `ring ${ringOffset.toFixed(1)}px, ripple ${rippleOffset.toFixed(1)}px`);
+    }
   };
 
   // Move the real pointer and the overlay cursor together, one interpolation
@@ -315,6 +369,7 @@ const main = async () => {
         await page.mouse.down();
         await page.mouse.up();
         await page.evaluate(() => window.__uicap?.up());
+        await checkClickPosition(p, "click");
         if (step.button === "right") await page.mouse.click(p.x, p.y, { button: "right" });
         break;
       }
@@ -324,6 +379,7 @@ const main = async () => {
         await page.evaluate(() => window.__uicap?.down());
         await page.mouse.dblclick(p.x, p.y);
         await page.evaluate(() => window.__uicap?.up());
+        await checkClickPosition(p, "dblclick");
         break;
       }
       case "hover": {
@@ -340,6 +396,7 @@ const main = async () => {
         await glide(to, step.ms ?? 400, step.steps ?? 30);
         await page.mouse.up();
         await page.evaluate(() => window.__uicap?.up());
+        await checkClickPosition(to, "drag");
         break;
       }
       case "type": {
@@ -427,6 +484,9 @@ const main = async () => {
     gifFrames,
     timeline,
     dismissed,
+    ambiguous,
+    clickChecks,
+    clickGeometryUnavailable,
     errors,
   };
   writeFileSync(join(outDir, "timeline.json"), JSON.stringify(manifest, null, 2));
@@ -436,6 +496,14 @@ const main = async () => {
 
   for (const d of dismissed) {
     log(`[capture] dismiss ${d.selector}: ${d.remaining} left`);
+  }
+  for (const a of ambiguous) {
+    log(`[capture] ambiguous selector ${a.selector}: ${a.matches} matches, used the first`);
+  }
+  const offTarget = clickChecks.filter((c) => !c.ok);
+  if (clickChecks.length) {
+    log(`[capture] ${clickChecks.length} click indicator position check(s): ` +
+        `${clickChecks.length - offTarget.length} on target, ${offTarget.length} off`);
   }
   log(`[capture] ${frameIndex} frames in ${(durationMs / 1000).toFixed(2)}s ` +
       `(${manifest.captureFps} fps effective), target ${targetFps} fps -> ${gifFrames} gif frames`);
