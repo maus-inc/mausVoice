@@ -3259,6 +3259,12 @@ fn end_drag(hwnd: HWND, state: &PillState, persist_position: bool) -> bool {
     unsafe {
         let mut point = POINT::default();
         let _ = GetCursorPos(&mut point);
+        // `GetCursorPos` answers in screen space and `pointer_to_canvas` only
+        // undoes the content scale, so the window origin has to come off first.
+        // Without it the hit test is offset by wherever the pill happens to sit,
+        // and a pill away from the screen origin leaves the arrow up over its own
+        // body until the next move corrects it.
+        let _ = ScreenToClient(hwnd, &mut point);
         let (cx, cy) = state.pointer_to_canvas(point.x as f64, point.y as f64);
         if !input::is_on_pill_at(state, cx, cy) {
             SetCursor(LoadCursorW(None, IDC_ARROW).ok());
