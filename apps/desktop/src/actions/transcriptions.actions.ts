@@ -1154,7 +1154,7 @@ const handleRetranscribeError = ({
  * want the one automatic recovery pass an unstyled outcome is owed use
  * retranscribeTranscriptionWithRecovery.
  */
-export const retranscribeTranscription = async (
+const retranscribeTranscription = async (
   params: RetranscribeTranscriptionParams,
 ): Promise<RetranscribeRunResult> => {
   const { transcriptionId } = params;
@@ -1312,7 +1312,7 @@ const resumeAutomaticRetry = async (
  */
 const resumingRetryIds = new Set<string>();
 
-export const resumeInterruptedPostProcessEditRetries = (
+const resumeInterruptedPostProcessEditRetries = (
   transcriptions: Transcription[],
 ): void => {
   if (!isPersistenceAllowed()) {
