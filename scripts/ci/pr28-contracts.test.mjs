@@ -3029,8 +3029,9 @@ describe("native gesture adapter contracts", () => {
   });
 
   it("recovers invalid spring state without propagating it through integration", () => {
-    // The guard lives in the pure step every transition calls.
-    const pure = scope("sharedSpring", "pub fn spring_integrate(");
+    // The guard lives in the damped step, which the critically damped entry
+    // point delegates to, so both ratios recover the same way.
+    const pure = scope("sharedSpring", "pub fn spring_integrate_damped(");
     assert.match(
       pure,
       /if !value\.is_finite\(\) \{\s*return \(target, 0\.0\);/,
