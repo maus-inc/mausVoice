@@ -1180,8 +1180,58 @@ const toConcise = (
   return fixCapitalizationAndPunctuation(text, isFinal);
 };
 
-const ACTION_SENTENCE_RE =
-  /^(?:(?:also|and|but|finally|next|okay|ok|plus|so|then)[,]?\s+)?(?:remember to|don't forget to|make sure to|follow up|send|call|email|ping|ask|book|schedule|prepare|draft|share|review|update|fix|check|reply|confirm|remind|tell|write|pay|order|file|submit|deploy|ship|merge|test|plan|set up|clean)\b|\b(?:need to|should|must|todo|action item|next step|decide|decision)\b/i;
+const ACTION_OPENERS: ReadonlyArray<string> = [
+  "remember to",
+  "don't forget to",
+  "make sure to",
+  "follow up",
+  "send",
+  "call",
+  "email",
+  "ping",
+  "ask",
+  "book",
+  "schedule",
+  "prepare",
+  "draft",
+  "share",
+  "review",
+  "update",
+  "fix",
+  "check",
+  "reply",
+  "confirm",
+  "remind",
+  "tell",
+  "write",
+  "pay",
+  "order",
+  "file",
+  "submit",
+  "deploy",
+  "ship",
+  "merge",
+  "test",
+  "plan",
+  "set up",
+  "clean",
+];
+
+const ACTION_VERBS: ReadonlyArray<string> = [
+  "need to",
+  "should",
+  "must",
+  "todo",
+  "action item",
+  "next step",
+  "decide",
+  "decision",
+];
+
+const ACTION_SENTENCE_RE = new RegExp(
+  `^(?:(?:also|and|but|finally|next|okay|ok|plus|so|then),?\\s+)?(?:${ACTION_OPENERS.join("|")})\\b|\\b(?:${ACTION_VERBS.join("|")})\\b`,
+  "i",
+);
 
 /** What one chunk's sentences are: the ordinary ones, and the ones that name an action. */
 type NoteBuckets = { notes: string[]; actions: string[] };

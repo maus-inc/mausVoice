@@ -181,18 +181,6 @@ export const setActiveTone = async (toneId: string | null): Promise<void> =>
     }
   });
 
-export const getActiveTone = (): Tone | null => {
-  const state = getAppState();
-  const prefs = state.userPrefs;
-  const activeToneId = prefs?.activeToneId;
-
-  if (!activeToneId) {
-    return null;
-  }
-
-  return state.toneById[activeToneId] ?? null;
-};
-
 export const openToneEditorDialog = (options: {
   mode: ToneEditorMode;
   toneId?: string | null;

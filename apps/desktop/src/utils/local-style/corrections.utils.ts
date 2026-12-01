@@ -195,18 +195,25 @@ const STUTTER_RULE: PatternRule = {
  * twice: "send it to john no wait send it to jane" keeps the second half only
  * after the first is cut, and the seam reads "send it to send it to jane". A
  * verbatim repeat of two to four words is that seam and nothing else, so it
- * collapses to one copy.
+ * collapses to one copy. A token walk keeps the work linear, which a back
+ * reference cannot promise.
  */
-const REPEATED_PHRASE_RE =
-  /\b((?:[\p{L}\p{N}']+\s+){1,3}[\p{L}\p{N}']+)\s+\1\b/giu;
-
-const REPEATED_PHRASE_RULE: PatternRule = {
-  ruleId: "stutter.repeated-phrase",
-  category: "stutter",
-  pattern: REPEATED_PHRASE_RE,
-  priority: 66,
-  confidence: 0.85,
-  replacement: (match) => match[1] ?? null,
+const collapseRepeatedPhrase = (text: string): string => {
+  const parts = text.split(/(\s+)/u);
+  const words = parts.filter((_, index) => index % 2 === 0);
+  const normalize = (word: string): string =>
+    word.toLowerCase().replaceAll(/[^\p{L}\p{N}']/gu, "");
+  for (let size = 4; size >= 2; size -= 1) {
+    for (let index = 0; index + size * 2 <= words.length; index += 1) {
+      const first = words.slice(index, index + size).map(normalize);
+      const second = words.slice(index + size, index + size * 2).map(normalize);
+      if (first.some((word) => word.length === 0)) continue;
+      if (first.join(" ") !== second.join(" ")) continue;
+      parts.splice(index * 2 + size * 2 - 1, size * 2);
+      return collapseRepeatedPhrase(parts.join(""));
+    }
+  }
+  return text;
 };
 
 const SELF_CORRECTION_RULES: ReadonlyArray<PatternRule> = [
@@ -1233,7 +1240,11 @@ const applyCleanupRules = (
   }
   if (profile.cleanup.stutters) {
     text = applyRule(text, STUTTER_RULE, dictionaryTerms, trace);
-    text = applyRule(text, REPEATED_PHRASE_RULE, dictionaryTerms, trace);
+    const collapsed = collapseRepeatedPhrase(text);
+    if (collapsed !== text) {
+      trace.push("stutter.repeated-phrase");
+      text = collapsed;
+    }
   }
   if (profile.cleanup.fillers) {
     text = runFillerRules(text, dictionaryTerms, startsSentence, trace);

@@ -12,7 +12,7 @@ const tokenize = (text: string): Token[] =>
   [...text.matchAll(TOKEN_RE)].map((match) => ({
     start: match.index,
     end: match.index + match[0].length,
-    lower: match[0].toLowerCase().replace(/’/gu, "'"),
+    lower: match[0].toLowerCase().replaceAll("’", "'"),
   }));
 
 /** Words a clause can open with, so a cue is never split from its object. */
@@ -500,6 +500,132 @@ const opensQuestion = (
   return DEGREE_WORDS.has(second) && AUXILIARIES.has(third);
 };
 
+const absorbConjunction = (
+  tokens: readonly Token[],
+  index: number,
+  lastBoundary: number,
+): number =>
+  index - 1 > lastBoundary &&
+  ABSORBED_CONJUNCTIONS.has(tokens[index - 1]?.lower ?? "")
+    ? index - 1
+    : index;
+
+type CueMatch = { length: number; split: boolean };
+
+const matchCue = (tokens: readonly Token[], index: number): CueMatch | null => {
+  const splitLength = cueAt(tokens, index, SPLIT_CUES);
+  if (splitLength > 0) return { length: splitLength, split: true };
+  const commaLength = cueAt(tokens, index, COMMA_CUES);
+  return commaLength > 0 ? { length: commaLength, split: false } : null;
+};
+
+const cueAllowed = (
+  tokens: readonly Token[],
+  index: number,
+  cue: CueMatch,
+  sinceBoundary: number,
+  listMode: boolean,
+): boolean => {
+  if (!canOpenClause(tokens[index + cue.length])) return false;
+  if (
+    cue.split &&
+    tokens[index].lower === "so" &&
+    SO_OBJECTS.has(tokens[index + cue.length]?.lower ?? "")
+  ) {
+    return false;
+  }
+  const proseMinimum = cue.split
+    ? MIN_WORDS_BEFORE_SPLIT
+    : MIN_WORDS_BEFORE_COMMA;
+  return sinceBoundary >= (listMode ? 2 : proseMinimum);
+};
+
+/** The boundary a cue phrase marks, or null when it cannot split here. */
+const cueBoundary = (
+  text: string,
+  tokens: readonly Token[],
+  spans: readonly ProtectedSpan[],
+  index: number,
+  sinceBoundary: number,
+  lastBoundary: number,
+  listMode: boolean,
+): Boundary | null => {
+  const cue = matchCue(tokens, index);
+  if (!cue || !cueAllowed(tokens, index, cue, sinceBoundary, listMode)) {
+    return null;
+  }
+  const start = tokens[index].start;
+  if (overlapsProtectedSpan(start, start + cue.length, spans)) return null;
+  const cut = absorbConjunction(tokens, index, lastBoundary);
+  const sentenceStart = sentenceStartOf(text, tokens, lastBoundary, cut);
+  const mark: Boundary["mark"] = cue.split
+    ? opensQuestion(tokens, sentenceStart, cut)
+      ? "?"
+      : "."
+    : ",";
+  const phrase = tokens
+    .slice(index, index + cue.length)
+    .map((token) => token.lower)
+    .join(" ");
+  const afterCue = tokens[index + cue.length]?.start ?? start;
+  // Only a cue the list never needs is dropped. An absorbed conjunction before
+  // the cue is skipped, but the cue itself stays.
+  const textStart = listMode && DROPPED_IN_LIST.has(phrase) ? afterCue : start;
+  return { index: cut, mark, textStart };
+};
+
+/** A pronoun that opens a long clause starts a sentence of its own. */
+const pronounBoundary = (
+  tokens: readonly Token[],
+  index: number,
+  sinceBoundary: number,
+): Boundary | null => {
+  const opensClause =
+    SENTENCE_SUBJECTS.has(tokens[index].lower) &&
+    SUBJECT_VERBS.has(tokens[index + 1]?.lower ?? "") &&
+    !SUBORDINATORS.has(tokens[index - 1]?.lower ?? "");
+  if (sinceBoundary < 7 || !opensClause) return null;
+  return { index, mark: ".", textStart: tokens[index].start };
+};
+
+const boundaryAt = (
+  text: string,
+  tokens: readonly Token[],
+  spans: readonly ProtectedSpan[],
+  index: number,
+  sinceBoundary: number,
+  lastBoundary: number,
+  listMode: boolean,
+): Boundary | null => {
+  const cue = cueBoundary(
+    text,
+    tokens,
+    spans,
+    index,
+    sinceBoundary,
+    lastBoundary,
+    listMode,
+  );
+  if (cue || matchCue(tokens, index)) return cue;
+  const start = tokens[index].start;
+  if (
+    listMode &&
+    tokens[index].lower === "and" &&
+    IMPERATIVE_OPENERS.has(tokens[index + 1]?.lower ?? "") &&
+    sinceBoundary >= MIN_WORDS_BEFORE_COMMA
+  ) {
+    return { index, mark: ".", textStart: tokens[index + 1]?.start ?? start };
+  }
+  if (
+    sinceBoundary >= 5 &&
+    SIGN_OFFS.has(tokens[index].lower) &&
+    index >= tokens.length - 3
+  ) {
+    return { index, mark: ".", textStart: start };
+  }
+  return pronounBoundary(tokens, index, sinceBoundary);
+};
+
 const findBoundaries = (
   text: string,
   tokens: readonly Token[],
@@ -510,13 +636,9 @@ const findBoundaries = (
   const limit = Math.floor(tokens.length / 4);
   let sinceBoundary = 0;
   let lastBoundary = 0;
-  const push = (
-    cut: number,
-    mark: Boundary["mark"],
-    textStart: number,
-  ): void => {
-    boundaries.push({ index: cut, mark, textStart });
-    lastBoundary = cut;
+  const push = (boundary: Boundary): void => {
+    boundaries.push(boundary);
+    lastBoundary = boundary.index;
     sinceBoundary = 0;
   };
   for (
@@ -535,87 +657,19 @@ const findBoundaries = (
       continue;
     }
     sinceBoundary += 1;
-    const splitLength = cueAt(tokens, index, SPLIT_CUES);
-    const commaLength =
-      splitLength === 0 ? cueAt(tokens, index, COMMA_CUES) : 0;
-    const length = splitLength || commaLength;
-    const start = tokens[index].start;
-    if (length > 0 && canOpenClause(tokens[index + length])) {
-      const blockedByObject =
-        splitLength > 0 &&
-        tokens[index].lower === "so" &&
-        SO_OBJECTS.has(tokens[index + length]?.lower ?? "");
-      const minimum = listMode
-        ? 2
-        : splitLength > 0
-          ? MIN_WORDS_BEFORE_SPLIT
-          : MIN_WORDS_BEFORE_COMMA;
-      if (
-        !blockedByObject &&
-        sinceBoundary >= minimum &&
-        !overlapsProtectedSpan(start, start + length, spans)
-      ) {
-        const cut = absorbConjunction(tokens, index, lastBoundary);
-        const sentenceStart = sentenceStartOf(text, tokens, lastBoundary, cut);
-        const mark: Boundary["mark"] =
-          splitLength > 0
-            ? opensQuestion(tokens, sentenceStart, cut)
-              ? "?"
-              : "."
-            : ",";
-        const cuePhrase = tokens
-          .slice(index, index + length)
-          .map((token) => token.lower)
-          .join(" ");
-        const afterCue = tokens[index + length]?.start ?? start;
-        // Only a cue the list never needs is dropped. An absorbed conjunction
-        // before the cue is skipped, but the cue itself stays.
-        const textStart =
-          listMode && DROPPED_IN_LIST.has(cuePhrase) ? afterCue : start;
-        push(cut, mark, textStart);
-        continue;
-      }
-    }
-    if (splitLength > 0 || commaLength > 0) continue;
-    if (
-      listMode &&
-      tokens[index].lower === "and" &&
-      IMPERATIVE_OPENERS.has(tokens[index + 1]?.lower ?? "") &&
-      sinceBoundary >= MIN_WORDS_BEFORE_COMMA
-    ) {
-      push(index, ".", tokens[index + 1]?.start ?? start);
-      continue;
-    }
-    if (
-      sinceBoundary >= 5 &&
-      SIGN_OFFS.has(tokens[index].lower) &&
-      index >= tokens.length - 3
-    ) {
-      push(index, ".", start);
-      continue;
-    }
-    if (
-      sinceBoundary >= 7 &&
-      SENTENCE_SUBJECTS.has(tokens[index].lower) &&
-      SUBJECT_VERBS.has(tokens[index + 1]?.lower ?? "") &&
-      !SUBORDINATORS.has(tokens[index - 1]?.lower ?? "")
-    ) {
-      push(index, ".", start);
-    }
+    const boundary = boundaryAt(
+      text,
+      tokens,
+      spans,
+      index,
+      sinceBoundary,
+      lastBoundary,
+      listMode,
+    );
+    if (boundary) push(boundary);
   }
   return boundaries;
 };
-
-/** A cue that follows "and", "so" or "but" takes the conjunction with it. */
-const absorbConjunction = (
-  tokens: readonly Token[],
-  index: number,
-  lastBoundary: number,
-): number =>
-  index - 1 > lastBoundary &&
-  ABSORBED_CONJUNCTIONS.has(tokens[index - 1]?.lower ?? "")
-    ? index - 1
-    : index;
 
 const capitalizeAt = (text: string, index: number): string => {
   const head = text.charAt(index);
@@ -682,13 +736,17 @@ const addLeadingAdverbialComma = (sentence: string): string => {
 const sentenceSpans = (text: string): Array<{ start: number; end: number }> => {
   const spans: Array<{ start: number; end: number }> = [];
   let start = 0;
-  for (let index = 0; index < text.length; index += 1) {
-    if (!/[.!?]/u.test(text.charAt(index))) continue;
-    let end = index + 1;
+  let cursor = 0;
+  while (cursor < text.length) {
+    if (!/[.!?]/u.test(text.charAt(cursor))) {
+      cursor += 1;
+      continue;
+    }
+    let end = cursor + 1;
     while (end < text.length && /\s/u.test(text.charAt(end))) end += 1;
     spans.push({ start, end });
     start = end;
-    index = end - 1;
+    cursor = end;
   }
   if (start < text.length) spans.push({ start, end: text.length });
   return spans;
@@ -738,7 +796,7 @@ export const restorePunctuation = (
   const assembled = capitalizeAt(assemble(trimmed, tokens, boundaries), 0);
   const sentences = withSentenceCommas(assembled);
   const spansAfter = sentenceSpans(sentences.text);
-  const lastSpan = spansAfter[spansAfter.length - 1];
+  const lastSpan = spansAfter.at(-1);
   const tail = lastSpan
     ? sentences.text.slice(lastSpan.start, lastSpan.end)
     : "";

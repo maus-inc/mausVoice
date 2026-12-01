@@ -14,8 +14,8 @@ import type {
   TranscriptionMode,
 } from "../types/ai.types";
 import dayjs from "dayjs";
-import { detectLocale, matchSupportedLocale } from "../i18n";
-import { DEFAULT_LOCALE, type Locale } from "../i18n/config";
+import { detectLocale } from "../i18n";
+import { DEFAULT_LOCALE } from "../i18n/config";
 import type { TranscriptionPrefs } from "../types/transcription-prefs.types";
 import type { AppState } from "../state/app.state";
 import { applyAiPreferences } from "./ai.utils";
@@ -87,15 +87,6 @@ export const getMyUser = (state: AppState): Nullable<User> => {
 export const getMyProfileImage = (state: AppState): Nullable<string> => {
   return (
     state.local.profileImageByUserId?.[getMyEffectiveUserId(state)] ?? null
-  );
-};
-
-export const getMyPreferredLocale = (state: AppState): Locale => {
-  const user = getMyUser(state);
-  return (
-    matchSupportedLocale(user?.preferredLanguage) ??
-    detectLocale() ??
-    DEFAULT_LOCALE
   );
 };
 
@@ -177,14 +168,6 @@ export const loadMyEffectiveDictationLanguage = async (
   return coerceToDictationLanguage(lang);
 };
 
-export const formatDictationLanguageCode = (language: string): string => {
-  if (language === AUTO_LANGUAGE) {
-    return "AUTO";
-  }
-  const baseCode = language.split("-")[0];
-  return baseCode.toUpperCase().slice(0, 2);
-};
-
 export const getMyUserPreferences = (
   state: AppState,
 ): Nullable<UserPreferences> => {
@@ -222,10 +205,6 @@ export const getMyUserFirstName = (state: AppState): string => {
   const fullName = user?.name || "";
   const { firstName } = getFirstAndLastName(fullName);
   return firstName || fullName || "Guest";
-};
-
-export const getIsSignedIn = (state: AppState): boolean => {
-  return !!state.auth;
 };
 
 export const setCurrentUser = (draft: AppState, user: User): void => {
