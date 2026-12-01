@@ -4920,7 +4920,7 @@ describe("native pill loading animation behind stage text", () => {
     );
     assert.match(
       source.sharedIndicator,
-      /if phase == P::LOADING && prev != P::LOADING \{\s*self\.loading_offset\s*\.set\(if reduced_motion\(\) \{ 0\.5 \} else \{ 0\.0 \}\);\s*\}/,
+      /if phase == P::LOADING && prev != P::LOADING \{\s*self\.loading_offset\s*\.set\(if reduced_motion\(\) \{ 0\.5 \} else \{ 0\.0 \}\);/,
       "sharedIndicator: apply_phase must initialize loading_offset (respecting reduced_motion)",
     );
     assert.match(

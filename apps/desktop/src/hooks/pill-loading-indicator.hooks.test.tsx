@@ -135,6 +135,36 @@ describe("usePushPillLoadingIndicator", () => {
     expect(sent()).toEqual(["text-only", "line-only"]);
   });
 
+  it("keeps the queue moving when a native push never settles", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      // The first push never settles, as a hung native call would not.
+      mocks.push.mockImplementationOnce(() => new Promise<void>(() => {}));
+
+      await act(async () => {
+        root.render(<Probe isMainWindow />);
+      });
+      expect(mocks.push).toHaveBeenCalledTimes(1);
+
+      mocks.prefs = { pillLoadingIndicator: "circular" };
+      await act(async () => {
+        root.render(<Probe isMainWindow />);
+      });
+      // Still waiting on the hung push: the newer choice is queued, not lost.
+      expect(mocks.push).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(mocks.push).toHaveBeenCalledTimes(2);
+      expect(mocks.push).toHaveBeenLastCalledWith("circular");
+      expect(mocks.warning).toHaveBeenCalledTimes(1);
+      expect(mocks.warning.mock.calls[0][0]).toContain("timed out");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("logs once and keeps going when a native push fails", async () => {
     mocks.push
       .mockRejectedValueOnce(new Error("native pill unavailable"))

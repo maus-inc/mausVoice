@@ -15,15 +15,42 @@ import { getMyUserPreferences } from "../utils/user.utils";
 // newest one is sent when the in-flight push settles. Out-of-order arrival
 // therefore cannot leave the native pill on a stale style, and a burst of
 // changes costs at most one extra push.
+//
+// A push that never settles would otherwise hold the queue forever, so each
+// push is bounded. The late result of a timed-out push is ignored; the queue
+// moves on to the newest choice.
+const PUSH_TIMEOUT_MS = 5000;
+
 let latestStyle: string | null = null;
 let draining: Promise<void> | null = null;
+
+const withTimeout = <T>(work: Promise<T>, ms: number): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`native push timed out after ${ms} ms`)),
+      ms,
+    );
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 
 const drain = async (): Promise<void> => {
   while (latestStyle !== null) {
     const style = latestStyle;
     latestStyle = null;
     try {
-      await pushPillLoadingIndicatorToNative(style);
+      await withTimeout(
+        pushPillLoadingIndicatorToNative(style),
+        PUSH_TIMEOUT_MS,
+      );
     } catch (error) {
       getLogger().warning(
         `Failed to push pill loading indicator to native pill: ${error}`,
