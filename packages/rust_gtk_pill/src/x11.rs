@@ -914,30 +914,34 @@ fn placement_on_monitor(
     let wa = crate::pill::logical_rect_to_physical(&monitor.workarea(), scale);
     let monitor_geometry = monitor.geometry();
     let full = crate::pill::logical_rect_to_physical(&monitor_geometry, scale);
-    let neighbors: Vec<_> = if seams_open {
-        (0..display.n_monitors())
-            .filter_map(|index| display.monitor(index))
-            .filter(|candidate| {
-                let geometry = candidate.geometry();
-                geometry.x() != monitor_geometry.x()
-                    || geometry.y() != monitor_geometry.y()
-                    || geometry.width() != monitor_geometry.width()
-                    || geometry.height() != monitor_geometry.height()
-            })
-            .map(|candidate| {
-                let rect = crate::pill::logical_rect_to_physical(&candidate.geometry(), scale);
-                rust_pill_shared::edge::MonitorRect {
-                    x: rect.x,
-                    y: rect.y,
-                    width: rect.width,
-                    height: rect.height,
-                    id: None,
-                }
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    // GDK hands over one display at a time, so the list is refilled in place
+    // instead of collected: this runs on every frame of a held drag, where a
+    // fresh `Vec` per frame is a heap allocation per frame.
+    let mut neighbors = state.drag_neighbors.borrow_mut();
+    neighbors.clear();
+    if seams_open {
+        for index in 0..display.n_monitors() {
+            let Some(candidate) = display.monitor(index) else {
+                continue;
+            };
+            let geometry = candidate.geometry();
+            if geometry.x() == monitor_geometry.x()
+                && geometry.y() == monitor_geometry.y()
+                && geometry.width() == monitor_geometry.width()
+                && geometry.height() == monitor_geometry.height()
+            {
+                continue;
+            }
+            let rect = crate::pill::logical_rect_to_physical(&geometry, scale);
+            neighbors.push(rust_pill_shared::edge::MonitorRect {
+                x: rect.x,
+                y: rect.y,
+                width: rect.width,
+                height: rect.height,
+                id: None,
+            });
+        }
+    }
     let monitor_rect = rust_pill_shared::edge::MonitorRect {
         x: full.x,
         y: full.y,
@@ -956,11 +960,16 @@ fn placement_on_monitor(
         state.drag_motion.borrow_mut().resolve_drag_region(
             monitor_rect,
             work_area,
-            &neighbors,
+            neighbors.as_slice(),
             seam_point,
         )
     } else {
-        rust_pill_shared::edge::drag_region(monitor_rect, work_area, &neighbors, seam_point)
+        rust_pill_shared::edge::drag_region(
+            monitor_rect,
+            work_area,
+            neighbors.as_slice(),
+            seam_point,
+        )
     };
     let area = region.bounds;
     let (alloc_w, alloc_h) = window.size();

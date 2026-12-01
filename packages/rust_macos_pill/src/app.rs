@@ -2067,7 +2067,7 @@ fn resolve_placement(
     state: &PillState,
     screen: id,
     frame: NSRect,
-    monitor_frames: &[rust_pill_shared::edge::MonitorRect],
+    displays: &[rust_pill_shared::edge::MonitorRect],
     seam_point: (f64, f64),
     dragging: bool,
 ) -> (
@@ -2080,14 +2080,12 @@ fn resolve_placement(
         let full = ns_rect_to_monitor_rect(frame);
         let work_area = ns_rect_to_monitor_rect(visible);
         let region = if dragging {
-            state.drag_motion.borrow_mut().resolve_drag_region(
-                full,
-                work_area,
-                monitor_frames,
-                seam_point,
-            )
+            state
+                .drag_motion
+                .borrow_mut()
+                .resolve_drag_region(full, work_area, displays, seam_point)
         } else {
-            rust_pill_shared::edge::drag_region(full, work_area, monitor_frames, seam_point)
+            rust_pill_shared::edge::drag_region(full, work_area, displays, seam_point)
         };
         (visible, region.bounds, region.edge_mask)
     }
@@ -2263,13 +2261,19 @@ fn reposition_window(window: id, state: &PillState, dt: f64, now: f64) {
         // Resolve monitor bounds in Cocoa's global point space. A connected
         // neighbor opens only its shared edge; the visible frame remains the
         // clamp on exposed edges to keep the Dock and menu bar clear.
-        let monitor_frames: Vec<rust_pill_shared::edge::MonitorRect> = (0..count)
-            .map(|i| {
-                let screen: id = msg_send![screens, objectAtIndex:i];
-                let frame: NSRect = msg_send![screen, frame];
-                ns_rect_to_monitor_rect(frame)
-            })
-            .collect();
+        //
+        // The display list is refilled in place rather than rebuilt: this runs on
+        // every frame of a held drag, where a fresh `Vec` per frame is a heap
+        // allocation per frame. A display is never its own seam neighbour, so
+        // pushing all of them, the pill's own screen included, resolves the same
+        // seams as filtering it out first.
+        let mut neighbors = state.drag_neighbors.borrow_mut();
+        neighbors.clear();
+        for i in 0..count {
+            let screen: id = msg_send![screens, objectAtIndex:i];
+            let frame: NSRect = msg_send![screen, frame];
+            neighbors.push(ns_rect_to_monitor_rect(frame));
+        }
         let seam_point = footprint_center(win_frame.origin.x, win_frame.origin.y);
         let mut chosen = None;
         for i in 0..count {
@@ -2319,8 +2323,11 @@ fn reposition_window(window: id, state: &PillState, dt: f64, now: f64) {
                 .anchor
                 .set(rust_pill_shared::layout::Anchor::ResetAtCurrent);
         }
+        // One line on purpose: `scripts/ci/pr28-contracts.test.mjs` reads this
+        // call to prove the cursor reset is spent before the placement lands.
+        let displays = neighbors.as_slice();
         let (visible, drag_region, edge_mask) =
-            resolve_placement(state, screen, frame, &monitor_frames, seam_point, dragging);
+            resolve_placement(state, screen, frame, displays, seam_point, dragging);
 
         // Keep the work-area clamp on exposed sides, but use the full display
         // edge on shared seams so the grab point can cross without resistance.
@@ -3205,6 +3212,7 @@ unsafe fn setup(
         dragging: Cell::new(false),
         drag_cancelled: Cell::new(false),
         drag_motion: RefCell::new(DragController::new()),
+        drag_neighbors: RefCell::new(rust_pill_shared::edge::NeighborBuffer::default()),
         hover_intent: RefCell::new(HoverIntent::new()),
         crossing: RefCell::new(rust_pill_shared::deform::CrossingDeform::new()),
         selector_placement: RefCell::new(rust_pill_shared::placement::SelectorPlacement::new()),

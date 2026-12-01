@@ -3852,14 +3852,18 @@ describe("native gesture adapter contracts", () => {
     // The pill lives inside the work area. Asking for `rcMonitor` put the taskbar
     // and the dock back into the space the pill may occupy, so restore could park
     // it behind them and a saved work-area record stopped matching its display.
+    // The call gained an output buffer, because the per-frame drag path fills a
+    // reused `Vec` instead of collecting a new one every frame. The flag still
+    // decides work area versus full monitor rect, so the assertion reads the flag
+    // and stops at the argument separator.
     const marker = "fn enumerate_work_areas_with_identity";
     const fn = scope("windowsPill", marker);
     assert.match(
       fn,
-      /enumerate_displays\(true\)/,
+      /enumerate_displays\(true\b/,
       "windowsPill: the work-area enumeration asks for full monitor rects",
     );
-    assert.doesNotMatch(fn, /enumerate_displays\(false\)/);
+    assert.doesNotMatch(fn, /enumerate_displays\(false\b/);
   });
 
   it("fails a reset whose stored record survived the clear", () => {

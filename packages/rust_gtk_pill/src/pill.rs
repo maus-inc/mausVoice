@@ -1058,6 +1058,7 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         drag_cursor_y: Cell::new(0.0),
         drag_press_offset: Cell::new((0.0, 0.0)),
         drag_motion: RefCell::new(rust_pill_shared::drag::DragController::new()),
+        drag_neighbors: RefCell::new(rust_pill_shared::edge::NeighborBuffer::default()),
         drag_last_x: Cell::new(0.0),
         drag_last_y: Cell::new(0.0),
         hover_intent: RefCell::new(rust_pill_shared::hover::HoverIntent::new()),

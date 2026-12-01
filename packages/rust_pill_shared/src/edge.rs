@@ -162,6 +162,65 @@ pub struct DragRegion {
     pub edge_mask: EdgeMask,
 }
 
+/// Reusable list of the other displays around the one the pill is on.
+///
+/// The seam resolver runs once per frame while a drag is held, and the three
+/// renderers each used to rebuild this list with a fresh `Vec` on every frame.
+/// The list belongs to the renderer's state instead, and [`NeighborBuffer::refill`]
+/// replaces its contents in place, so a drag allocates nothing per frame once
+/// the buffer has grown to the widest arrangement it has seen. A renderer that
+/// does not own one of these cannot keep that promise.
+#[derive(Debug, Default, Clone)]
+pub struct NeighborBuffer {
+    rects: Vec<MonitorRect>,
+}
+
+impl NeighborBuffer {
+    /// Empty the list for a frame, keeping its allocation.
+    ///
+    /// This is the form for a platform that reads one display at a time and
+    /// cannot describe the arrangement as one slice, which is what GDK and
+    /// Cocoa both hand a renderer.
+    pub fn clear(&mut self) {
+        self.rects.clear();
+    }
+
+    /// Append one display. [`NeighborBuffer::refill`] is the bulk form.
+    pub fn push(&mut self, monitor: MonitorRect) {
+        self.rects.push(monitor);
+    }
+
+    /// Replace the contents with every topology entry except `current` and
+    /// return the list to hand to [`drag_region`] or [`SeamTracker::resolve`].
+    ///
+    /// Excluding `current` is what the seam code wants, and it is done here so
+    /// the renderers do not each carry their own copy of the rule. A rectangle
+    /// whose geometry is missing or dead is dropped by the seam code itself, so
+    /// it is not filtered here.
+    pub fn refill(&mut self, current: MonitorRect, topology: &[MonitorRect]) -> &[MonitorRect] {
+        self.rects.clear();
+        self.rects.extend(
+            topology
+                .iter()
+                .copied()
+                .filter(|monitor| *monitor != current),
+        );
+        &self.rects
+    }
+
+    pub fn as_slice(&self) -> &[MonitorRect] {
+        &self.rects
+    }
+
+    pub fn len(&self) -> usize {
+        self.rects.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rects.is_empty()
+    }
+}
+
 /// Resolve which sides of a monitor connect to another monitor at the current
 /// pill-center coordinate. This stateless form is useful for parked placement;
 /// held drags should use [`SeamTracker`] to keep partial-overlap seams stable.
@@ -600,6 +659,64 @@ mod tests {
         assert_eq!(x, 1.0);
         let right = ease_axis_between_edges(MAX - 1.0, 0.0, MAX, DIM, false, true);
         assert!(right <= MAX - EDGE_REST_GAP && right > MAX - BAND);
+    }
+
+    #[test]
+    fn neighbor_buffer_excludes_the_current_display_and_reuses_its_allocation() {
+        let current = MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
+        let right = MonitorRect::without_id(1920.0, 0.0, 1920.0, 1080.0);
+        let above = MonitorRect::without_id(200.0, -1080.0, 1280.0, 1080.0);
+        let topology = [current, right, above];
+        let mut buffer = NeighborBuffer::default();
+        assert_eq!(
+            buffer.refill(current, &topology),
+            [right, above],
+            "the display the pill is on is not its own neighbour"
+        );
+        let capacity = buffer.as_slice().as_ptr();
+        for _ in 0..1_000 {
+            buffer.refill(current, &topology);
+        }
+        assert_eq!(
+            buffer.as_slice().as_ptr(),
+            capacity,
+            "refilling reallocated; the per-frame path would allocate"
+        );
+        assert_eq!(buffer.len(), 2);
+        assert!(!buffer.is_empty());
+        assert_eq!(buffer.refill(current, &[current]), &[] as &[MonitorRect]);
+        assert!(buffer.is_empty());
+
+        // The streaming form a platform uses when it reads one display at a
+        // time must reuse the same allocation as the bulk one.
+        let capacity = buffer.as_slice().as_ptr();
+        for _ in 0..1_000 {
+            buffer.clear();
+            buffer.push(right);
+            buffer.push(above);
+        }
+        assert_eq!(buffer.as_slice().as_ptr(), capacity);
+        assert_eq!(buffer.as_slice(), [right, above]);
+    }
+
+    /// The SeamTracker and `drag_region` treat a rectangle that touches the
+    /// monitored edge as a neighbour. A display touches none of its own edges,
+    /// so passing the whole topology, itself included, resolves the same seams
+    /// as passing the filtered list. That is what makes the buffer's filter an
+    /// optimisation rather than a semantic, and it is why a caller that hands
+    /// over every display still gets the right mask.
+    #[test]
+    fn a_display_is_never_its_own_seam_neighbor() {
+        let current = MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
+        let right = MonitorRect::without_id(1920.0, 0.0, 1280.0, 1080.0);
+        let work = MonitorRect::without_id(0.0, 0.0, 1920.0, 1040.0);
+        let with_self = drag_region(current, work, &[current, right], (1919.0, 800.0));
+        let filtered = drag_region(current, work, &[right], (1919.0, 800.0));
+        assert_eq!(with_self.edge_mask, filtered.edge_mask);
+        assert_eq!(with_self.bounds, filtered.bounds);
+        assert!(with_self.edge_mask.top);
+        assert!(with_self.edge_mask.bottom);
+        assert!(!with_self.edge_mask.right);
     }
 
     #[test]

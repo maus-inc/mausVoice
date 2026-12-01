@@ -1934,7 +1934,8 @@ fn enumerate_work_areas_with_identity() -> Option<Vec<MonitorRect>> {
     // the pill may be, so asking for the full monitor rect puts the taskbar and
     // the dock back inside the space this function promises to exclude, and a
     // saved work-area record stops matching the same display on the next launch.
-    enumerate_displays(true).map(|snapshot| snapshot.monitors)
+    let mut areas = Vec::new();
+    enumerate_displays(true, &mut areas).then_some(areas)
 }
 
 /// Whether a gesture still owns the window, so its frame is not a saved position.
@@ -2482,6 +2483,8 @@ fn initial_state(
         drag_cursor_y: Cell::new(0.0),
         drag_motion: RefCell::new(DragController::new()),
         last_monitor_topology: RefCell::new(None),
+        monitor_scratch: RefCell::new(Vec::new()),
+        drag_neighbors: RefCell::new(rust_pill_shared::edge::NeighborBuffer::default()),
         hover_intent: RefCell::new(HoverIntent::new()),
         selector_placement: RefCell::new(rust_pill_shared::placement::SelectorPlacement::new()),
         crossing: RefCell::new(rust_pill_shared::deform::CrossingDeform::new()),
@@ -2592,8 +2595,8 @@ fn monitor_rect(rect: RECT) -> rust_pill_shared::edge::MonitorRect {
 /// hysteresis, the work area for placement. Two callbacks meant the identity token
 /// was attached in one and forgotten in the other, which is exactly how restore
 /// ended up matching geometry only.
-struct MonitorEnumeration {
-    monitors: Vec<MonitorRect>,
+struct MonitorEnumeration<'a> {
+    monitors: &'a mut Vec<MonitorRect>,
     failed: bool,
     /// Use the work area rather than the whole monitor.
     work_area: bool,
@@ -2631,10 +2634,14 @@ unsafe extern "system" fn collect_monitor_rect(
     BOOL(1)
 }
 
-/// Run one enumeration. `work_area` selects the rectangle, `identities` the token.
-fn enumerate_displays(work_area: bool) -> Option<MonitorEnumeration> {
+/// Run one enumeration into `out`, which keeps its allocation for the next one.
+/// `work_area` selects the rectangle. Returns false when the enumeration failed
+/// or found nothing, and leaves `out` empty in that case so a caller cannot read
+/// a partial list as an arrangement.
+fn enumerate_displays(work_area: bool, out: &mut Vec<MonitorRect>) -> bool {
+    out.clear();
     let mut snapshot = MonitorEnumeration {
-        monitors: Vec::new(),
+        monitors: out,
         failed: false,
         work_area,
         identities: true,
@@ -2643,7 +2650,11 @@ fn enumerate_displays(work_area: bool) -> Option<MonitorEnumeration> {
     // SAFETY: EnumDisplayMonitors completes callbacks synchronously, so `data`
     // remains a valid pointer to `snapshot` for the entire enumeration.
     let succeeded = unsafe { EnumDisplayMonitors(None, None, Some(collect_monitor_rect), data) };
-    (succeeded.as_bool() && !snapshot.failed && !snapshot.monitors.is_empty()).then_some(snapshot)
+    let complete = succeeded.as_bool() && !snapshot.failed && !snapshot.monitors.is_empty();
+    if !complete {
+        snapshot.monitors.clear();
+    }
+    complete
 }
 
 /// Enumerate a complete monitor snapshot in virtual-screen pixel coordinates.
@@ -2655,48 +2666,36 @@ fn enumerate_displays(work_area: bool) -> Option<MonitorEnumeration> {
 /// work areas can be separated by a taskbar and never touch, which would erase
 /// the seam. Restore and reconcile are the callers that need `rcWork`, and
 /// `enumerate_work_areas_with_identity` is theirs.
-fn enumerate_monitor_topology(current: MonitorRect) -> Option<Vec<MonitorRect>> {
-    enumerate_displays(false)
-        .filter(|snapshot| snapshot.monitors.contains(&current))
-        .map(|snapshot| snapshot.monitors)
+fn enumerate_monitor_topology(current: MonitorRect, scratch: &mut Vec<MonitorRect>) -> bool {
+    enumerate_displays(false, scratch) && scratch.contains(&current)
 }
 
-fn retain_monitor_topology(
-    last_known: &mut Option<Vec<MonitorRect>>,
+/// Refresh the cached arrangement from `scratch`, which the enumeration wrote
+/// into. A snapshot that is missing the pill's own monitor is not an
+/// arrangement this pill can reason about, so the last complete one stands in
+/// for it; `known` is only written when the arrangement actually differs, which
+/// is what keeps the per-frame path free of copies.
+fn refresh_monitor_topology(
+    known: &mut Option<Vec<MonitorRect>>,
     current: MonitorRect,
-    enumerated: Option<Vec<MonitorRect>>,
-) -> Vec<MonitorRect> {
-    if let Some(snapshot) = enumerated.filter(|snapshot| snapshot.contains(&current)) {
-        *last_known = Some(snapshot.clone());
-        return snapshot;
+    scratch: &[MonitorRect],
+    enumerated: bool,
+) {
+    if !enumerated {
+        return;
     }
-
-    last_known
+    match known {
+        Some(cached) => {
+            if cached.as_slice() != scratch {
+                cached.clear();
+                cached.extend_from_slice(scratch);
+            }
+        }
+        None => *known = Some(scratch.to_vec()),
+    }
+    debug_assert!(known
         .as_ref()
-        .filter(|snapshot| snapshot.contains(&current))
-        .cloned()
-        .unwrap_or_else(|| vec![current])
-}
-
-/// Return every monitor except the current one. This intentionally includes
-/// non-adjacent monitors so partial-overlap hysteresis can survive the pill
-/// center briefly leaving a neighbor's shared span.
-fn other_monitor_rects(current: MonitorRect, topology: &[MonitorRect]) -> Vec<MonitorRect> {
-    topology
-        .iter()
-        .copied()
-        .filter(|monitor| *monitor != current)
-        .collect()
-}
-
-fn drag_monitor_neighbors(state: &PillState, current: MonitorRect) -> Vec<MonitorRect> {
-    let enumerated = enumerate_monitor_topology(current);
-    let topology = retain_monitor_topology(
-        &mut state.last_monitor_topology.borrow_mut(),
-        current,
-        enumerated,
-    );
-    other_monitor_rects(current, &topology)
+        .is_some_and(|snapshot| snapshot.contains(&current)));
 }
 
 fn drag_placement(
@@ -2724,11 +2723,19 @@ fn drag_placement(
             visible_pill_centre((current.left as f64, current.top as f64), (offset, size));
         let area = if state.dragging.get() {
             let current_monitor = monitor_rect(info.rcMonitor);
-            let neighbors = drag_monitor_neighbors(state, current_monitor);
+            {
+                let mut scratch = state.monitor_scratch.borrow_mut();
+                let enumerated = enumerate_monitor_topology(current_monitor, &mut scratch);
+                let mut known = state.last_monitor_topology.borrow_mut();
+                refresh_monitor_topology(&mut known, current_monitor, &scratch, enumerated);
+            }
+            let known = state.last_monitor_topology.borrow();
+            let mut buffer = state.drag_neighbors.borrow_mut();
+            let neighbors = buffer.refill(current_monitor, known.as_deref().unwrap_or(&[]));
             state.drag_motion.borrow_mut().resolve_drag_region(
                 current_monitor,
                 work_rect,
-                &neighbors,
+                neighbors,
                 (center_x, center_y),
             )
         } else {
@@ -4030,13 +4037,20 @@ mod tests {
             id: None,
         };
         let mut last_known = Some(vec![current, neighbor, non_adjacent]);
+        let scratch = Vec::new();
 
-        let topology = retain_monitor_topology(&mut last_known, current, None);
+        refresh_monitor_topology(&mut last_known, current, &scratch, false);
 
-        assert_eq!(topology, vec![current, neighbor, non_adjacent]);
         assert_eq!(
-            other_monitor_rects(current, &topology),
-            vec![neighbor, non_adjacent]
+            last_known,
+            Some(vec![current, neighbor, non_adjacent]),
+            "a failed enumeration must not erase the arrangement"
+        );
+        let mut buffer = rust_pill_shared::edge::NeighborBuffer::default();
+        assert_eq!(
+            buffer.refill(current, last_known.as_deref().unwrap_or(&[])),
+            [neighbor, non_adjacent],
+            "the reused buffer keeps the non-adjacent displays"
         );
     }
 
@@ -4064,11 +4078,44 @@ mod tests {
             id: None,
         };
         let mut last_known = Some(vec![current, removed]);
+        let scratch = vec![current, connected];
 
-        let topology =
-            retain_monitor_topology(&mut last_known, current, Some(vec![current, connected]));
+        refresh_monitor_topology(&mut last_known, current, &scratch, true);
 
-        assert_eq!(other_monitor_rects(current, &topology), vec![connected]);
+        assert_eq!(last_known, Some(vec![current, connected]));
+        let mut buffer = rust_pill_shared::edge::NeighborBuffer::default();
+        assert_eq!(
+            buffer.refill(current, last_known.as_deref().unwrap_or(&[])),
+            [connected],
+            "a complete enumeration replaces a removed display"
+        );
+    }
+
+    #[test]
+    fn an_unchanged_arrangement_keeps_the_cached_allocation() {
+        // The per-frame drag path calls this on every frame. Reallocating only
+        // when the arrangement actually changes is what keeps it free.
+        let current = MonitorRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+            id: None,
+        };
+        let right = MonitorRect {
+            x: 1920.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 900.0,
+            id: None,
+        };
+        let mut last_known = Some(vec![current, right]);
+        let pointer = last_known.as_ref().map(|known| known.as_ptr());
+        let scratch = vec![current, right];
+
+        refresh_monitor_topology(&mut last_known, current, &scratch, true);
+
+        assert_eq!(last_known.as_ref().map(|known| known.as_ptr()), pointer);
     }
 
     #[test]
@@ -4081,11 +4128,17 @@ mod tests {
             id: None,
         };
         let mut last_known = None;
+        let scratch = Vec::new();
 
-        let topology = retain_monitor_topology(&mut last_known, current, None);
+        refresh_monitor_topology(&mut last_known, current, &scratch, false);
 
-        assert_eq!(topology, vec![current]);
         assert_eq!(last_known, None);
+        let mut buffer = rust_pill_shared::edge::NeighborBuffer::default();
+        assert_eq!(
+            buffer.refill(current, last_known.as_deref().unwrap_or(&[])),
+            [] as [MonitorRect; 0],
+            "with no arrangement there is no seam to open"
+        );
     }
 
     #[test]

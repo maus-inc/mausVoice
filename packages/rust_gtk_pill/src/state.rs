@@ -225,6 +225,10 @@ pub(crate) struct PillState {
     /// and the release settle spring. The frame tick advances it while a drag
     /// is held or settling; see rust_pill_shared::drag.
     pub(crate) drag_motion: RefCell<rust_pill_shared::drag::DragController>,
+    /// The other displays around the pill, refilled in place once per frame for
+    /// the shared seam resolver so a held drag allocates nothing. See
+    /// `rust_pill_shared::edge::NeighborBuffer`.
+    pub(crate) drag_neighbors: RefCell<rust_pill_shared::edge::NeighborBuffer>,
     // Newest motion-event position while dragging on Wayland (window-relative).
     // Motion events only record; the frame tick applies them through the
     // shared controller so bursts coalesce into one move per frame.
