@@ -245,11 +245,9 @@ sheet and the report. `docs/visual-verification/harness.md` is the reference pag
 what the simulated desktop is, the bundled storyboards, the selectors that survive
 a copy change, and every failure mode with its fix.
 
-`docs/visual-verification/storyboards/` ships ten flows: Home and its history, the
-Home odometer, the settings tour in two clips split by the fifteen-second rule, the
-theme crossfades in both directions, the keyboard theme snap, the reduced-motion
-theme change, and the Appearance pill loading-indicator picker in dark and light.
-Copy one rather than starting from an empty file.
+`docs/visual-verification/storyboards/` ships four flows: Home and its history,
+the Home odometer, and the settings sections split across two clips by the
+fifteen-second rule. Copy one rather than starting from an empty file.
 
 ### The native pill records through its own harness
 
@@ -268,7 +266,7 @@ node scripts/verify/pill-harness.mjs record \
 
 `docs/visual-verification/pill-harness.md` is the reference page: the scenario
 fields, the message vocabulary, what the environment cannot show, and every failure
-mode with its fix. `docs/visual-verification/pill-scenarios/` ships thirteen flows, including the loading-indicator scenarios and one placeholder capture per style.
+mode with its fix. `docs/visual-verification/pill-scenarios/` ships the pill flows, including the loading-indicator scenarios.
 
 The env, if you run a stage by hand. The vendored payload at
 `vendor/sandbox-toolchain` carries `ffmpeg`, `ffprobe`, `gifsicle`, `tesseract`
