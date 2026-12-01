@@ -155,6 +155,46 @@ host actually sends: `visibility`, `style_info`, `phase`, `levels`, `window_size
 that script for a working example of every message, including the assistant
 payloads with messages, streaming, and permissions.
 
+## Recording a pointer gesture
+
+`record` drives the pill with stdin messages. A gesture the pointer has to make,
+such as dragging the pill into a screen edge, is not a message, and the harness
+has no pointer step yet, so it is driven by hand with the same binary and the
+same display:
+
+```sh
+# 1. hold stdin open, or the pill reads EOF and quits before it maps anything
+mkfifo /tmp/pill.fifo && sleep 3600 > /tmp/pill.fifo &
+DISPLAY=:97 GDK_BACKEND=x11 /tmp/pill-target/debug/mausvoice-gtk-pill </tmp/pill.fifo &
+
+# 2. a `hidden` pill maps no window: the host says when it should be up
+printf '%s\n' '{"type":"visibility","visibility":"persistent"}' >/tmp/pill.fifo
+
+# 3. capture the root while the gesture runs, about 40fps with `import`
+mkdir -p /tmp/frames
+i=0; while :; do import -window root "/tmp/frames/$(printf %04d $i).png"; i=$((i+1)); done &
+
+# 4. the gesture: press the body, hold past the 0.45s long press, drag, release
+xdotool mousemove 640 775 mousedown 1; sleep 1
+for x in 600 480 360 240 120 0; do xdotool mousemove $x 775; sleep 0.06; done
+sleep 2; xdotool mouseup 1
+```
+
+Stop the capture loop and assemble with the ImageMagick already on the host,
+cropping to the band the pill moves through:
+
+```sh
+for f in /tmp/frames/*.png; do
+  convert "$f" -crop 680x100+0+700 +repage -scale 200% /tmp/gif/$(basename "$f")
+done
+convert -delay 2 -loop 0 /tmp/gif/*.png -layers Optimize out.gif
+```
+
+`import` grabs the root window, so the frames are wall-clock, not frame-locked:
+the delay above is an average, and a step that lasts 0.16s can land on three
+frames or on five. Say so when the clip is the evidence for a timing claim; the
+numbers themselves come from the controller's tests, not from the clip.
+
 ## What is exact, and what differs from a desktop
 
 The pill's pixels are exact. The pill receives its real messages and paints with
