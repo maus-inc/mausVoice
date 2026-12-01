@@ -432,7 +432,11 @@ fn loading_presentation(state: &PillState) -> rust_pill_shared::loading_arc::Loa
 /// boxes. Pango walks the system's fallback fonts for the scripts Satoshi lacks.
 fn stage_label_layout(cr: &cairo::Context, text: &str) -> pango::Layout {
     let layout = pangocairo::functions::create_layout(cr);
-    layout.set_font_description(Some(&pango::FontDescription::from_string("Satoshi 12")));
+    // An absolute size is 12 device pixels, the size the cairo text used. A
+    // point size would scale with the resolution and draw about a third larger.
+    let mut font = pango::FontDescription::from_string("Satoshi");
+    font.set_absolute_size(12.0 * f64::from(pango::SCALE));
+    layout.set_font_description(Some(&font));
     layout.set_text(text);
     layout
 }
