@@ -60,7 +60,7 @@ const PillLoadingPreview = ({ style }: { style: PillLoadingIndicator }) => {
 };
 
 /** Fits the 104px preview, its gap, and the longest label with its padding. */
-const MENU_MIN_WIDTH = 264;
+const MENU_MIN_WIDTH = 296;
 
 /**
  * Chooses how the native pill draws its loading state. Every style runs on
