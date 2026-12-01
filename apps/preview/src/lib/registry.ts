@@ -1062,6 +1062,7 @@ export const REGISTRY: RegistryEntry[] = [
       `${D}components/styling/ManualAddStyle.tsx`,
       `${D}components/styling/ManualStylingRow.tsx`,
       `${D}components/transcriptions/TranscriptionToneMenu.tsx`,
+      `${D}components/transcriptions/TranscriptionOptionsMenu.tsx`,
     ],
     demo: "popover-menu",
     spec: [radiusField("radius", "Popover radius", "MuiPopover", 14, "paper")],

@@ -7,6 +7,7 @@ import {
   resolveHiddenTypographySx,
   resolveTypographySx,
   toggleButtonSx,
+  type OverlaySurface,
   type ToggleStyleOptions,
 } from "./typography-with-more.styles";
 
@@ -19,6 +20,8 @@ type TypographyWithMoreProps = TypographyProps & {
   lineHeight?: number | string;
   clampPaddingRight?: number | string;
   inlineToggleRight?: number | string;
+  /** Surface the clamp sits on; the inline toggle's mask paints it. */
+  overlaySurface?: OverlaySurface;
 };
 
 type MoreToggleProps = ToggleStyleOptions & {
@@ -192,6 +195,7 @@ export function TypographyWithMore({
   lineHeight,
   clampPaddingRight,
   inlineToggleRight,
+  overlaySurface,
   ...typographyProps
 }: TypographyWithMoreProps) {
   const state = useTypographyWithMore({
@@ -208,6 +212,7 @@ export function TypographyWithMore({
     lineHeight,
     inlineToggleRight,
     variant: typographyProps.variant,
+    overlaySurface,
   };
 
   return (

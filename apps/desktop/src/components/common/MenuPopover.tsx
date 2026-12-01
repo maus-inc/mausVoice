@@ -33,6 +33,8 @@ export type MenuPopoverListItem = {
     | React.ReactNode
     | ((args: { closeThen: (action: () => void) => void }) => React.ReactNode);
   checked?: boolean;
+  /** Dims the item and removes it from pointer and keyboard activation. */
+  disabled?: boolean;
   onClick?: (args: MenuPopoverCallbackArgs) => void;
 };
 
@@ -204,6 +206,7 @@ function MenuPopoverItemRend({
         leading={item.leading}
         title={item.title}
         trailing={item.trailing}
+        disabled={item.disabled}
         onClick={(e) => item.onClick?.({ close, closeThen, event: e })}
         sx={
           item.endAction ? { flex: 1, minWidth: 0, width: "auto" } : undefined

@@ -90,12 +90,16 @@ export const resolveHiddenTypographySx = (
   return [baseDisplay, ...styles];
 };
 
+export type OverlaySurface = "level0" | "level1" | "level2" | "level3";
+
 export type ToggleStyleOptions = {
   inline: boolean;
   fontSize: number | string | undefined;
   lineHeight: number | string | undefined;
   inlineToggleRight: number | string | undefined;
   variant: TypographyProps["variant"];
+  /** Surface token the inline toggle's mask paints. Defaults to level0. */
+  overlaySurface?: OverlaySurface;
 };
 
 type ToggleMetrics = {
@@ -127,10 +131,39 @@ const resolveToggleMetrics = (
  * Declared once each and reused by hover, keyboard focus and touch states so
  * their interaction affordances cannot drift apart.
  */
-const inlineRevealStyles = (theme: Theme, textPrimary: string) => ({
+const overlaySurfaceColor = (
+  theme: Theme,
+  surface: OverlaySurface | undefined,
+): string => {
+  const key = surface ?? "level0";
+  const fromVars = theme.vars?.palette as unknown as
+    Record<string, unknown> | undefined;
+  const candidate =
+    fromVars?.[key] ??
+    (theme.palette as unknown as Record<string, unknown>)[key];
+  if (typeof candidate === "string") {
+    return candidate;
+  }
+  switch (key) {
+    case "level0":
+      return theme.palette.background.default;
+    case "level1":
+      return theme.palette.background.paper;
+    case "level2":
+      return theme.palette.action.hover;
+    default:
+      return theme.palette.action.selected;
+  }
+};
+
+const inlineRevealStyles = (
+  theme: Theme,
+  textPrimary: string,
+  surface: OverlaySurface | undefined,
+) => ({
   color: textPrimary,
   textDecorationColor: "currentColor",
-  backgroundColor: theme.vars?.palette.level0 ?? theme.palette.background.paper,
+  backgroundColor: overlaySurfaceColor(theme, surface),
 });
 
 const chipRevealStyles = (theme: Theme, textPrimary: string) => ({
@@ -142,8 +175,10 @@ const inlineToggleStyles = (
   theme: Theme,
   textPrimary: string,
   inlineToggleRight: number | string | undefined,
+  overlaySurface: OverlaySurface | undefined,
 ) => {
-  const inlineReveal = inlineRevealStyles(theme, textPrimary);
+  const surface = overlaySurfaceColor(theme, overlaySurface);
+  const inlineReveal = inlineRevealStyles(theme, textPrimary, overlaySurface);
   return {
     position: "absolute" as const,
     right: inlineToggleRight ?? 0,
@@ -154,11 +189,8 @@ const inlineToggleStyles = (
     // This background doubles as the truncation fade. Keep it painted on
     // reveal (a repaint would double-tone the mask) and signal interactivity
     // with color + underline instead, the link affordance for in-flow text.
-    backgroundColor:
-      theme.vars?.palette.level0 ?? theme.palette.background.paper,
-    boxShadow: `-12px 0 12px ${
-      theme.vars?.palette.level0 ?? theme.palette.background.paper
-    }`,
+    backgroundColor: surface,
+    boxShadow: `-12px 0 12px ${surface}`,
     "&:hover": inlineReveal,
     "&:focus-visible": inlineReveal,
     // Touch devices have no hover state; the resting underline keeps the
@@ -235,6 +267,7 @@ export const toggleButtonSx =
             theme,
             metrics.textPrimary,
             options.inlineToggleRight,
+            options.overlaySurface,
           )
         : chipToggleStyles(theme, metrics.textPrimary)),
     };

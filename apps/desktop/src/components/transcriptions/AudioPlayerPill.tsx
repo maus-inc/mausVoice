@@ -22,14 +22,12 @@ export type AudioPlayerPillProps = {
   transcriptionId: string;
   durationMs?: number | null;
   disabled?: boolean;
-  actions?: React.ReactNode;
 };
 
 export const AudioPlayerPill = ({
   transcriptionId,
   durationMs,
   disabled,
-  actions,
 }: AudioPlayerPillProps) => {
   const intl = useIntl();
   const waveformContainerRef = useRef<HTMLDivElement | null>(null);
@@ -86,9 +84,9 @@ export const AudioPlayerPill = ({
         px: 1,
         py: 0.25,
         gap: 1,
-        width: "100%",
+        flex: "1 1 0",
+        minWidth: 0,
         maxWidth: 350,
-        alignSelf: "flex-start",
       }}
     >
       <AudioPlaybackButton
@@ -123,6 +121,7 @@ export const AudioPlayerPill = ({
           alignItems: "center",
           gap: `${WAVEFORM_BAR_GAP}px`,
           flex: 1,
+          minWidth: 0,
           height: 22,
           mx: 0.5,
           position: "relative",
@@ -144,7 +143,6 @@ export const AudioPlayerPill = ({
           progressPercent={progressPercent}
         />
       </Box>
-      {actions}
     </Box>
   );
 };

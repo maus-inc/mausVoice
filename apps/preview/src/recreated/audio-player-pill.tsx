@@ -7,7 +7,8 @@
  * components/transcriptions/AudioPlayerPill.tsx + utils/audio-playback.utils,
  * while reusing the real AudioPlaybackButton (MetalChrome circle + springPop)
  * and AudioWaveformBars (GPU-composited translateX progress veil + reduced-motion):
- *  radius 999 · 1px divider border · level1 · px1 py0.25 gap1 · maxWidth 350 ·
+ *  radius 999 · 1px divider border · level1 · px1 py0.25 gap1 · flex 1 1 0 ·
+ *  minWidth 0 · maxWidth 350 (fills the card top row next to time + Options) ·
  *  IconButton p0.5 · body2 secondary tnum duration minWidth 42 ·
  *  bars: width clamp 2–4, gap 2, count 24–120 (default 58),
  *  height 35+value*55%, radius spacing 0.25, primary.main fill,
@@ -121,13 +122,11 @@ export const AudioPlayerPillPreview = ({
   transcriptionId = "demo-transcription",
   durationMs = 42000,
   disabled,
-  actions,
   autoplay,
 }: {
   transcriptionId?: string;
   durationMs?: number | null;
   disabled?: boolean;
-  actions?: React.ReactNode;
   autoplay?: boolean;
 }) => {
   const intl = useIntl();
@@ -180,9 +179,9 @@ export const AudioPlayerPillPreview = ({
         px: 1,
         py: 0.25,
         gap: 1,
-        width: "100%",
+        flex: "1 1 0",
+        minWidth: 0,
         maxWidth,
-        alignSelf: "flex-start",
       }}
     >
       <AudioPlaybackButton
@@ -215,6 +214,7 @@ export const AudioPlayerPillPreview = ({
           alignItems: "center",
           gap: `${BAR_GAP}px`,
           flex: 1,
+          minWidth: 0,
           height: 22,
           mx: 0.5,
           position: "relative",
@@ -233,7 +233,6 @@ export const AudioPlayerPillPreview = ({
           progressPercent={progressPercent}
         />
       </Box>
-      {actions}
     </Box>
   );
 };

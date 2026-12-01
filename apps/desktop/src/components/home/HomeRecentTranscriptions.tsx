@@ -84,9 +84,9 @@ export const HomeRecentTranscriptions = () => {
       {topIds.length > 0 ? (
         <>
           {topIds.map((id) => (
-            <TranscriptionRow key={id} id={id} compactTranscript />
+            <TranscriptionRow key={id} id={id} />
           ))}
-          <Box sx={{ display: "flex", justifyContent: "center", mt: 1.5 }}>
+          <Box sx={{ display: "flex", justifyContent: "center", mt: 0.5 }}>
             <Chip
               label={<FormattedMessage defaultMessage="View all" />}
               variant="outlined"
