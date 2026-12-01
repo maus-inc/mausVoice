@@ -339,6 +339,9 @@ pub trait WarmCapture: Send + Sync {
     /// recognition. `None` removes it and releases the worker.
     fn set_audio_tap(&self, _tap: Option<AudioTap>) {}
 
+    /// Drop a wake seed that will never be used.
+    fn clear_wake_seed(&self) {}
+
     /// One readable line of policy and last-start state.
     fn status_line(&self) -> String;
 
@@ -391,4 +394,9 @@ pub trait Recorder: Send + Sync {
         None
     }
     fn is_recording(&self) -> bool;
+    /// Provide audio captured after the wake phrase but before the recorder
+    /// starts, on the capture timeline. The next `start_with_trim` drains it.
+    fn set_wake_seed(&self, _origin: u64, _samples: Vec<f32>) {}
+    /// Drop a wake seed that will never be used.
+    fn clear_wake_seed(&self) {}
 }

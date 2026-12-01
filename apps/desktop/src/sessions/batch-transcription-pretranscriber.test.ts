@@ -176,4 +176,37 @@ describe("BatchTranscriptionSession pause pretranscription", () => {
       session.writeAudioChunk(new Float32Array([0.1]), 0),
     ).not.toThrow();
   });
+
+  it("forwards the voice activation origin to the whole-recording request", async () => {
+    const session = new BatchTranscriptionSession(true);
+    await session.onRecordingStart(RATE);
+
+    await session.finalize({ samples: CUTTABLE, sampleRate: RATE });
+
+    expect(mocks.transcribeAudio).toHaveBeenCalledOnce();
+    expect(mocks.transcribeAudio.mock.calls[0][0].activationOrigin).toBe(true);
+  });
+
+  it("forwards the voice activation origin to every pretranscribed span", async () => {
+    const session = new BatchTranscriptionSession(true);
+    await session.onRecordingStart(RATE);
+    feed(session, CUTTABLE);
+
+    await session.finalize({ samples: CUTTABLE, sampleRate: RATE });
+
+    expect(mocks.transcribeAudio.mock.calls.length).toBeGreaterThan(1);
+    for (const call of mocks.transcribeAudio.mock.calls) {
+      expect(call[0].activationOrigin).toBe(true);
+    }
+  });
+
+  it("leaves the origin false for a manual batch take", async () => {
+    const session = new BatchTranscriptionSession();
+    await session.onRecordingStart(RATE);
+
+    await session.finalize({ samples: CUTTABLE, sampleRate: RATE });
+
+    expect(mocks.transcribeAudio).toHaveBeenCalledOnce();
+    expect(mocks.transcribeAudio.mock.calls[0][0].activationOrigin).toBe(false);
+  });
 });

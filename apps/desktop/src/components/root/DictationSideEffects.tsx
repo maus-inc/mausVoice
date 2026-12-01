@@ -183,6 +183,7 @@ import {
   getToneIdToUse,
 } from "../../utils/tone.utils";
 import { withTimeout } from "../../utils/timeout.utils";
+import { trimVoiceActivationTranscript } from "../../utils/voice-activation.utils";
 import {
   getEffectivePillVisibility,
   getIsDictationUnlocked,
@@ -1429,6 +1430,7 @@ export const DictationSideEffects = () => {
    */
   const dictationControllerRef = useRef<ActivationController | null>(null);
   const voiceOriginRef = useRef(false);
+  const takeVoiceActivatedRef = useRef(false);
   const voiceKeepFromSampleRef = useRef<number | null>(null);
   const voiceTakeRefs = useMemo(
     () => ({ origin: voiceOriginRef, keepFromSample: voiceKeepFromSampleRef }),
@@ -2067,12 +2069,25 @@ export const DictationSideEffects = () => {
         liveSelectedToneId: getManuallySelectedToneId(getAppState()),
         appTargetToneId: appTarget?.toneId ?? null,
       });
-      const transcribeResult = await transcription;
+      const finalizedResult = await transcription;
       markPipeline(pipelineTraceRef.current, "audioFinalized");
       if (!pipelineTraceRef.current?.marks.transcribed) {
         markPipeline(pipelineTraceRef.current, "transcribed");
       }
-      const rawTranscript = transcribeResult?.rawTranscript;
+      const finalizedTranscript = finalizedResult?.rawTranscript;
+      const rawTranscript =
+        finalizedTranscript && takeVoiceActivatedRef.current
+          ? trimVoiceActivationTranscript(
+              finalizedTranscript,
+              getMyUserPreferences(getAppState()),
+            )
+          : finalizedTranscript;
+      const transcribeResult =
+        finalizedResult &&
+        rawTranscript != null &&
+        rawTranscript !== finalizedTranscript
+          ? { ...finalizedResult, rawTranscript }
+          : finalizedResult;
       logFinalizedTranscript(rawTranscript, toneId, appTarget?.name);
 
       if (!rawTranscript || !transcribeResult) {
@@ -2501,6 +2516,7 @@ export const DictationSideEffects = () => {
     ) => {
       const keepFromSample = voiceTake.keepFromSample;
       const voiceActivated = voiceTake.activated;
+      takeVoiceActivatedRef.current = voiceActivated;
       const state = getAppState();
       assertDictationStartAvailable(
         hasActiveTakeRef.current,

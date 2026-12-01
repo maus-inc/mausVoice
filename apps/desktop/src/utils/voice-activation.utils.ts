@@ -2,6 +2,25 @@ const MIN_VOICE_ACTIVATION_PHRASE_CHARS = 2;
 const MAX_VOICE_ACTIVATION_PHRASE_CHARS = 64;
 
 /**
+ * Retained sample cap. Each clip is a short WAV on disk, so this bounds both
+ * the descriptor list and the total audio the feature keeps. The newest clips
+ * win when the cap is reached.
+ */
+export const MAX_VOICE_ACTIVATION_SAMPLES = 10;
+
+/**
+ * Splits a sample list into what to keep and what the cap pushes out. The
+ * newest clips win, and the caller deletes the overflow files after the
+ * preference write succeeds.
+ */
+export const capVoiceActivationSamples = (
+  samples: VoiceActivationSample[],
+): { keep: VoiceActivationSample[]; overflow: VoiceActivationSample[] } => {
+  const keep = samples.slice(-MAX_VOICE_ACTIVATION_SAMPLES);
+  return { keep, overflow: samples.slice(0, samples.length - keep.length) };
+};
+
+/**
  * Phrases used when none is stored, so the feature works on first run instead
  * of showing an enable switch that is disabled with no explanation. "Hey Maus"
  * is the product name, which a person is unlikely to say by accident.
@@ -145,6 +164,35 @@ export const trimVoiceActivationPhrases = (
     text = text.replace(startRegex, "").trim();
   }
   return { text, stopped };
+};
+
+export type VoiceActivationTranscriptPreferences = {
+  voiceActivationEnabled?: boolean | null;
+  voiceActivationStartPhrase?: string | null;
+  voiceActivationStopPhrase?: string | null;
+};
+
+/**
+ * Trims both phrases from a final transcript when the feature is enabled and
+ * both phrases are set. Returns the text unchanged otherwise, so a manual take
+ * or a take with a missing phrase never loses words.
+ */
+export const trimVoiceActivationTranscript = (
+  transcript: string,
+  preferences: VoiceActivationTranscriptPreferences | null | undefined,
+): string => {
+  if (
+    !preferences?.voiceActivationEnabled ||
+    !preferences.voiceActivationStartPhrase ||
+    !preferences.voiceActivationStopPhrase
+  ) {
+    return transcript;
+  }
+  return trimVoiceActivationPhrases(
+    transcript,
+    preferences.voiceActivationStartPhrase,
+    preferences.voiceActivationStopPhrase,
+  ).text;
 };
 
 export type VoiceActivationSampleKind = "start" | "stop";

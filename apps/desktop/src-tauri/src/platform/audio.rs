@@ -735,7 +735,7 @@ mod cpal_impl {
             chunk: Option<Arc<ChunkEmitter>>,
             preroll: Option<Arc<Mutex<Preroll>>>,
         ) -> (Arc<Mutex<Vec<f32>>>, usize) {
-            self.start_recording_trimmed(level, chunk, preroll, None)
+            self.start_recording_trimmed(level, chunk, preroll, None, None)
         }
 
         /// Starts a recording and applies a wake boundary to the warm seed
@@ -748,21 +748,28 @@ mod cpal_impl {
             chunk: Option<Arc<ChunkEmitter>>,
             preroll: Option<Arc<Mutex<Preroll>>>,
             keep_from_sample: Option<u64>,
+            seed_override: Option<(u64, Vec<f32>)>,
         ) -> (Arc<Mutex<Vec<f32>>>, usize) {
             let mut state = self.lock();
-            let mut seed = match &*state {
-                SinkMode::Warm {
-                    preroll: warm_preroll,
-                } => warm_preroll
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .drain(),
-                _ => Vec::new(),
+            let (mut seed, seed_origin) = match seed_override {
+                Some((origin, samples)) => (samples, origin),
+                None => {
+                    let seed = match &*state {
+                        SinkMode::Warm {
+                            preroll: warm_preroll,
+                        } => warm_preroll
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .drain(),
+                        _ => Vec::new(),
+                    };
+                    let origin = self
+                        .delivered_samples
+                        .load(Ordering::Acquire)
+                        .saturating_sub(seed.len() as u64);
+                    (seed, origin)
+                }
             };
-            let seed_origin = self
-                .delivered_samples
-                .load(Ordering::Acquire)
-                .saturating_sub(seed.len() as u64);
             let mut buffer_origin = seed_origin;
             if let Some(keep_from) = keep_from_sample {
                 let drop = crate::voice_activation::boundary::leading_drop(seed_origin, keep_from)
@@ -1269,6 +1276,9 @@ mod cpal_impl {
         /// The native voice-activation tap, applied to every sink this manager
         /// builds so a rebuilt device keeps feeding recognition.
         audio_tap: Arc<Mutex<Option<crate::platform::AudioTap>>>,
+        /// Audio captured after the wake phrase, waiting for the take it
+        /// belongs to. Drained once, by the next voice-activated start.
+        wake_seed: Mutex<Option<(u64, Vec<f32>)>>,
     }
 
     struct ActiveRecording {
@@ -1632,11 +1642,28 @@ mod cpal_impl {
                 preroll: Arc::new(Mutex::new(Preroll::new(0))),
                 last_startup: Mutex::new(None),
                 audio_tap: Arc::new(Mutex::new(None)),
+                wake_seed: Mutex::new(None),
             }
         }
 
         fn audio_tap(&self) -> Option<crate::platform::AudioTap> {
             self.audio_tap.lock().ok().and_then(|guard| guard.clone())
+        }
+
+        fn set_wake_seed(&self, origin: u64, samples: Vec<f32>) {
+            if let Ok(mut slot) = self.wake_seed.lock() {
+                *slot = Some((origin, samples));
+            }
+        }
+
+        fn clear_wake_seed(&self) {
+            if let Ok(mut slot) = self.wake_seed.lock() {
+                *slot = None;
+            }
+        }
+
+        fn take_wake_seed(&self) -> Option<(u64, Vec<f32>)> {
+            self.wake_seed.lock().ok().and_then(|mut slot| slot.take())
         }
 
         /// Remembers the host and disambiguated label of a device that just
@@ -2279,6 +2306,12 @@ mod cpal_impl {
             keep_from_sample: Option<u64>,
             trace: &mut AudioStartupTrace,
         ) -> Option<ActiveRecording> {
+            let wake_seed = if keep_from_sample.is_some() {
+                self.take_wake_seed()
+            } else {
+                self.clear_wake_seed();
+                None
+            };
             let mut warm_guard = match self.warm.lock() {
                 Ok(guard) => guard,
                 Err(poisoned) => poisoned.into_inner(),
@@ -2322,6 +2355,7 @@ mod cpal_impl {
                 chunk_emitter,
                 Some(Arc::clone(&self.preroll)),
                 keep_from_sample,
+                wake_seed,
             );
             if seed_len != 0 {
                 log::info!(
@@ -3659,6 +3693,16 @@ mod cpal_impl {
                 .map_err(|err| Box::new(err) as _)
         }
 
+        fn set_wake_seed(&self, origin: u64, samples: Vec<f32>) {
+            let _ = self
+                .worker
+                .call(move |recorder| recorder.set_wake_seed(origin, samples));
+        }
+
+        fn clear_wake_seed(&self) {
+            let _ = self.worker.call(|recorder| recorder.clear_wake_seed());
+        }
+
         fn stop(&self) -> Result<RecordingResult, Box<dyn std::error::Error>> {
             let activity = Arc::clone(&self.activity);
             let (result, released) = self.worker.call(move |recorder| {
@@ -3870,6 +3914,12 @@ mod cpal_impl {
                 .call(move |recorder| recorder.set_audio_tap(tap))
             {
                 log::error!("Failed to set the voice activation audio tap: {error}");
+            }
+        }
+
+        fn clear_wake_seed(&self) {
+            if let Err(error) = self.worker.call(|recorder| recorder.clear_wake_seed()) {
+                log::error!("Failed to clear the voice activation wake seed: {error}");
             }
         }
 
@@ -5382,7 +5432,7 @@ mod cpal_impl {
             }));
 
             let (buffer, count) =
-                sink.start_recording_trimmed(None, Some(Arc::clone(&emitter)), None, Some(2));
+                sink.start_recording_trimmed(None, Some(Arc::clone(&emitter)), None, Some(2), None);
             emitter.flush();
 
             assert_eq!(count, 1, "the trimmed prefix is not part of the take");

@@ -17,7 +17,7 @@ use crate::voice_activation::resample::resample_linear;
 use crate::voice_activation::state::{
     Effect, UnavailableReason, VaEvent, VaState, VoiceActivationMachine,
 };
-use crate::voice_activation::vad::Segmenter;
+use crate::voice_activation::vad::{Segmenter, SpeechSegment};
 
 pub const ACTIVATION_EVENT: &str = "voice-activation://event";
 pub const TARGET_RATE: u32 = 16_000;
@@ -203,6 +203,10 @@ fn run(
                                                     + (end * voiced_len as f64) as u64
                                             })
                                             .unwrap_or(segment_start + voiced_start + voiced_len);
+                                    let seed = wake_seed_samples(&segment, phrase_end);
+                                    if !seed.is_empty() {
+                                        recorder.set_wake_seed(phrase_end, seed);
+                                    }
                                     publish(
                                         &app,
                                         &state,
@@ -410,5 +414,46 @@ fn publish(
         if let Err(error) = app.emit(ACTIVATION_EVENT, payload) {
             log::error!("failed to emit voice activation event: {error}");
         }
+    }
+}
+
+/// The part of a detected segment after the wake phrase, in capture-rate
+/// samples. The recorder seeds from this instead of the shorter warm pre-roll,
+/// so a phrase spoken in one breath keeps the words that follow it.
+fn wake_seed_samples(segment: &SpeechSegment, phrase_end: u64) -> Vec<f32> {
+    let start = phrase_end.saturating_sub(segment.start_sample) as usize;
+    segment
+        .samples
+        .get(start..)
+        .map(<[f32]>::to_vec)
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn segment() -> SpeechSegment {
+        SpeechSegment {
+            start_sample: 100,
+            samples: vec![0.0, 1.0, 2.0, 3.0],
+            voiced_start: 0,
+            trailing_silence: 0,
+        }
+    }
+
+    #[test]
+    fn the_wake_seed_starts_at_the_phrase_boundary() {
+        assert_eq!(wake_seed_samples(&segment(), 102), vec![2.0, 3.0]);
+    }
+
+    #[test]
+    fn the_wake_seed_keeps_the_whole_segment_before_the_boundary() {
+        assert_eq!(wake_seed_samples(&segment(), 99), vec![0.0, 1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn the_wake_seed_is_empty_past_the_segment() {
+        assert!(wake_seed_samples(&segment(), 104).is_empty());
     }
 }

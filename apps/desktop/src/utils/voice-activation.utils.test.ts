@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  capVoiceActivationSamples,
   DEFAULT_VOICE_ACTIVATION_START_PHRASE,
   DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
   effectiveVoiceActivationStartPhrase,
   effectiveVoiceActivationStopPhrase,
+  MAX_VOICE_ACTIVATION_SAMPLES,
   normalizePhrase,
   parseVoiceActivationSamples,
   serializeVoiceActivationSamples,
   trimVoiceActivationPhrases,
+  trimVoiceActivationTranscript,
   validateVoiceActivationPhrases,
   type VoiceActivationSample,
 } from "./voice-activation.utils";
@@ -164,5 +167,67 @@ describe("default phrases", () => {
         DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
       ),
     ).toBeNull();
+  });
+});
+
+describe("trimVoiceActivationTranscript", () => {
+  const preferences = {
+    voiceActivationEnabled: true,
+    voiceActivationStartPhrase: "Hey Maus",
+    voiceActivationStopPhrase: "stop listening",
+  };
+
+  it("trims both phrases when the feature is enabled", () => {
+    expect(
+      trimVoiceActivationTranscript(
+        "Hey Maus, open the pod bay doors, stop listening.",
+        preferences,
+      ),
+    ).toBe("open the pod bay doors");
+  });
+
+  it("returns the transcript unchanged when the feature is disabled", () => {
+    expect(
+      trimVoiceActivationTranscript("Hey Maus, keep this, stop listening.", {
+        ...preferences,
+        voiceActivationEnabled: false,
+      }),
+    ).toBe("Hey Maus, keep this, stop listening.");
+  });
+
+  it("returns the transcript unchanged when a phrase is missing", () => {
+    expect(
+      trimVoiceActivationTranscript("Hey Maus, keep this.", {
+        ...preferences,
+        voiceActivationStopPhrase: null,
+      }),
+    ).toBe("Hey Maus, keep this.");
+  });
+
+  it("returns the transcript unchanged without preferences", () => {
+    expect(trimVoiceActivationTranscript("plain text", null)).toBe(
+      "plain text",
+    );
+  });
+});
+
+describe("capVoiceActivationSamples", () => {
+  it("keeps every sample below the cap", () => {
+    const samples = [sample("a", "start"), sample("b", "stop")];
+    expect(capVoiceActivationSamples(samples)).toEqual({
+      keep: samples,
+      overflow: [],
+    });
+  });
+
+  it("keeps the newest samples and reports the oldest as overflow", () => {
+    const samples = Array.from(
+      { length: MAX_VOICE_ACTIVATION_SAMPLES + 2 },
+      (_, index) => sample(String(index), "start"),
+    );
+    const { keep, overflow } = capVoiceActivationSamples(samples);
+    expect(keep).toHaveLength(MAX_VOICE_ACTIVATION_SAMPLES);
+    expect(keep[0]?.id).toBe("2");
+    expect(overflow.map((entry) => entry.id)).toEqual(["0", "1"]);
   });
 });

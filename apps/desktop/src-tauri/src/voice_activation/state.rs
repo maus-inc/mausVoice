@@ -222,13 +222,22 @@ impl VoiceActivationMachine {
     }
 }
 
+/// The states in which the worker still owns a dictation take. Disabling from
+/// one of these must close the take, because no stop-phrase detector survives
+/// the worker.
+pub fn status_owns_take(status: &str) -> bool {
+    matches!(status, "Dictating" | "Starting" | "WakeDetected")
+}
+
 fn cooldown_elapsed(last: Option<Instant>, now: Instant, cooldown: Duration) -> bool {
     last.is_none_or(|last| now.saturating_duration_since(last) >= cooldown)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Effect, UnavailableReason, VaEvent, VaState, VoiceActivationMachine};
+    use super::{
+        status_owns_take, Effect, UnavailableReason, VaEvent, VaState, VoiceActivationMachine,
+    };
     use crate::voice_activation::phrase::Sensitivity;
     use std::time::{Duration, Instant};
 
@@ -521,5 +530,23 @@ mod tests {
                 now,
             )
             .is_empty());
+    }
+
+    #[test]
+    fn a_take_owner_status_needs_a_stop() {
+        for status in ["Dictating", "Starting", "WakeDetected"] {
+            assert!(status_owns_take(status), "{status} owns a take");
+        }
+        for status in [
+            "Disabled",
+            "Initialising",
+            "Armed",
+            "StopDetected",
+            "Finalising",
+            "Unavailable",
+            "Recovering",
+        ] {
+            assert!(!status_owns_take(status), "{status} does not own a take");
+        }
     }
 }

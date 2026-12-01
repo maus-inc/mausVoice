@@ -109,10 +109,13 @@ export class BatchTranscriptionSession implements TranscriptionSession {
   /** Per recording, not per session instance: `onRecordingStart` re-arms it. */
   private abortScope = new SessionAbortScope();
 
+  constructor(private readonly activationOrigin = false) {}
+
   onRecordingStart(sampleRate: number): Promise<void> {
     this.resetForRecording();
     this.pretranscriber = createActionPretranscriber(sampleRate, {
       config: CLOUD_PRETRANSCRIPTION,
+      activationOrigin: this.activationOrigin,
       selectText: (result) => result.rawTranscript,
     });
     return Promise.resolve();
@@ -210,6 +213,7 @@ export class BatchTranscriptionSession implements TranscriptionSession {
         samples: payloadSamples,
         sampleRate: rate,
         toneId: options?.toneId ?? null,
+        activationOrigin: this.activationOrigin,
         signal: this.abortScope.signal,
       });
 

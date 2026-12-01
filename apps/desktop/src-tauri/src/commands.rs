@@ -13074,12 +13074,10 @@ pub fn voice_activation_stop(
     // Bump first so an in-flight start fails its replace_if_current check.
     service.bump_generation();
     warm.set_audio_tap(None);
+    warm.clear_wake_seed();
     // A take the worker started has no stop phrase detector once the worker is
     // gone, so close it before detaching the tap.
-    let active = matches!(
-        service.status().as_str(),
-        "Dictating" | "Starting" | "WakeDetected"
-    );
+    let active = crate::voice_activation::state::status_owns_take(&service.status());
     service.stop();
     if active {
         crate::voice_activation::worker::emit_stop(&app);

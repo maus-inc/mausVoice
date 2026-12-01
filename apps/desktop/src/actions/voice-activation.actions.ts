@@ -8,6 +8,7 @@ import { DEFAULT_LOCAL_WHISPER_MODEL } from "../utils/local-transcription.utils"
 import { getLogger } from "../utils/log.utils";
 import { getMyUserPreferences } from "../utils/user.utils";
 import {
+  capVoiceActivationSamples,
   DEFAULT_VOICE_ACTIVATION_START_PHRASE,
   DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
   effectiveVoiceActivationStartPhrase,
@@ -188,7 +189,7 @@ const prepareLocalModel = async (): Promise<PreparedModel | null> => {
   return { sidecarUrl, model: DEFAULT_LOCAL_WHISPER_MODEL };
 };
 
-const startVoiceActivation = async (): Promise<boolean> => {
+async function startVoiceActivation(): Promise<boolean> {
   const config = resolveActivationConfig();
   if (!config) return false;
   try {
@@ -220,7 +221,7 @@ const startVoiceActivation = async (): Promise<boolean> => {
     getLogger().error(`Voice activation could not start: ${error}`);
     return false;
   }
-};
+}
 
 export type VoiceActivationTestResult = {
   heard: string;
@@ -319,15 +320,22 @@ export const recordVoiceActivationSample = async (
       durationMs: recorded.durationMs,
       createdAt: Date.now(),
     };
+    let overflow: VoiceActivationSample[] = [];
     await updateUserPreferences((preferences) => {
       const samples = parseVoiceActivationSamples(
         preferences.voiceActivationSamples,
       );
-      preferences.voiceActivationSamples = serializeVoiceActivationSamples([
-        ...samples,
-        descriptor,
-      ]);
+      const capped = capVoiceActivationSamples([...samples, descriptor]);
+      overflow = capped.overflow;
+      preferences.voiceActivationSamples = serializeVoiceActivationSamples(
+        capped.keep,
+      );
     }, saveError());
+    for (const stale of overflow) {
+      await invoke("voice_activation_delete_sample", { id: stale.id }).catch(
+        () => undefined,
+      );
+    }
   }
   return recorded;
 };
@@ -374,7 +382,7 @@ export const loadVoiceActivationSampleAudio = async (
   return new Blob([new Uint8Array(bytes)], { type: "audio/wav" });
 };
 
-const stopVoiceActivation = async (): Promise<void> => {
+async function stopVoiceActivation(): Promise<void> {
   releaseActivationLease();
   await invoke("voice_activation_stop");
-};
+}

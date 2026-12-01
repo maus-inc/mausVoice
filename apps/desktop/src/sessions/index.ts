@@ -110,7 +110,7 @@ export const createTranscriptionSession = (
     return new LocalTranscriptionSession(getAdmission, activationOrigin);
   }
 
-  return new BatchTranscriptionSession();
+  return new BatchTranscriptionSession(activationOrigin);
 };
 
 /**

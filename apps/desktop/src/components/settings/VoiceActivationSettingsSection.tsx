@@ -44,6 +44,7 @@ import type { AppState } from "../../state/app.state";
 import {
   effectiveVoiceActivationStartPhrase,
   effectiveVoiceActivationStopPhrase,
+  MAX_VOICE_ACTIVATION_SAMPLES,
   parseVoiceActivationSamples,
   validateVoiceActivationPhrases,
   type VoiceActivationPhraseError,
@@ -657,7 +658,10 @@ const SavedRecordingsSection = ({
       sx={{ display: "block", mb: 1 }}
     >
       {retain ? (
-        <FormattedMessage defaultMessage="Clips you save while testing appear here." />
+        <FormattedMessage
+          defaultMessage="Up to {max} clips are kept. Recording another removes the oldest."
+          values={{ max: MAX_VOICE_ACTIVATION_SAMPLES }}
+        />
       ) : (
         <FormattedMessage defaultMessage="New test clips are not saved while keeping recordings is off. Existing recordings stay until you delete them." />
       )}

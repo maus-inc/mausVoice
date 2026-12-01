@@ -228,3 +228,73 @@ to a streaming consumer before the seal applies the boundary. The final
 transcript is trimmed in TypeScript, so the text is correct, but the audio
 consumer can see the phrase. Buffering chunks until the stop boundary
 would add latency to every streaming take and needs a separate design.
+
+## 2026-12-01: same-breath handoff, cloud trimming, and the open tradeoffs
+
+The open items from the previous entry are resolved or recorded.
+
+### Same-breath audio (#430)
+
+The worker now hands the audio it captured after the wake phrase to the
+recorder, so a phrase spoken in one breath with the dictation keeps the words
+that follow it.
+
+- `Recorder::set_wake_seed` stores the samples and their capture-timeline
+  origin. `Recorder::clear_wake_seed` drops them when a take ends without a
+  voice start.
+- `wake_seed_samples` in `worker.rs` slices the detected segment from
+  `phrase_end` and stores it before `WakeDetected` is published, so the seed is
+  in place before the renderer calls `start_with_trim`.
+- `StreamSink::start_recording_trimmed` takes a seed override.
+  `adopt_warm_stream` drains the seed at the top of the function, so a cold
+  start or a rejected warm stream discards it instead of leaking it into the
+  next take.
+- The recorder's existing wake boundary still trims the start phrase from the
+  seed, so the trim is applied once, to the larger seed.
+
+A cold path with no warm stream cannot use the seed because it starts a new
+device stream. The seed is dropped, which is the current best effort.
+
+### Cloud and batch activation origin (#431)
+
+`activationOrigin` now reaches every transcription path.
+
+- `BatchTranscriptionSession` takes the flag and passes it to the pause
+  pretranscriber and to the whole-recording request.
+- The final transcript is trimmed once at delivery in `DictationSideEffects`,
+  using `trimVoiceActivationTranscript`. That covers cloud live-streaming
+  sessions, which never call `transcribeAudio`. The trim is idempotent, so the
+  local and batch paths that already trimmed keep the same text.
+
+### Stop phrase in live chunks (#432)
+
+Kept as is. Withholding chunks until the stop boundary is known would add the
+stop-detection latency to every streaming take. The final transcript is
+trimmed, and only interim text can show the phrase. Tracked in #432.
+
+### Audio-thread tap (#433)
+
+Kept as is. The tap mutex is uncontended in normal operation, the `Arc` clone is
+an atomic increment, and the per-block `Vec` is what moves ownership to the
+worker. A lock-free slot needs a dependency or unsafe code, and a preallocated
+ring is a larger change. Tracked in #433.
+
+### Retained sample storage
+
+An earlier review said the recordings are base64 in the preferences store. That
+is not the current shape. `voice_activation_record_sample` writes a WAV file to
+the app data directory and the preferences store holds only a descriptor with
+`id`, `kind`, `durationMs`, and `createdAt`.
+
+- Cap. `MAX_VOICE_ACTIVATION_SAMPLES` is 10. `capVoiceActivationSamples` keeps
+  the newest clips and reports the overflow, and `recordVoiceActivationSample`
+  deletes the overflow files after the preference write succeeds.
+- Encryption. Sample WAVs are not encrypted at rest. They live in the per-user
+  app data directory next to the existing transcription audio, which is also
+  unencrypted, and playback reads the file back through a command. Encrypting
+  only this audio would need a key store and a decrypt path without changing
+  the threat model of the other recordings. The decision is to keep the files
+  unencrypted and bound their number and size.
+- Debounce. Each sample is a user action that writes one descriptor, so a
+  debounce would delay a one-off save with no benefit. The preference write is
+  not on a hot path.
