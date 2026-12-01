@@ -426,10 +426,6 @@ fn register_pill_view_class() -> &'static Class {
             mouse_entered as extern "C" fn(&Object, Sel, id),
         );
         decl.add_method(
-            sel!(cursorUpdate:),
-            cursor_update as extern "C" fn(&Object, Sel, id),
-        );
-        decl.add_method(
             sel!(mouseExited:),
             mouse_exited as extern "C" fn(&Object, Sel, id),
         );
@@ -604,8 +600,6 @@ extern "C" fn mouse_down(_this: &Object, _sel: Sel, event: id) {
                 ctx.state.long_press_elapsed.set(0.0);
                 ctx.state.long_press_start_x.set(view_loc.x);
                 ctx.state.long_press_start_y.set(view_loc.y);
-                let cursor: id = msg_send![class!(NSCursor), closedHandCursor];
-                let _: () = msg_send![cursor, set];
                 // The guard is armed where the drag actually arms, in
                 // `tick_long_press`. Arming it here would clear a previous drop's
                 // hold on every click, including a click that never becomes a drag,
@@ -626,25 +620,6 @@ extern "C" fn draw_rect(this: &Object, _sel: Sel, _dirty: NSRect) {
 }
 
 extern "C" fn mouse_entered(_this: &Object, _sel: Sel, _event: id) {}
-
-/// The pill body is a drag handle, so the pointer says so before the first
-/// press: an open hand over the body, a closed one while it is held, and the
-/// arrow anywhere else in the (rectangular, partly transparent) window.
-extern "C" fn cursor_update(this: &Object, _sel: Sel, event: id) {
-    with_ctx(|ctx| unsafe {
-        let loc: NSPoint = msg_send![event, locationInWindow];
-        let view_loc = convert_point_to_view(this as *const _ as *mut _, loc);
-        let on_pill = input::is_on_pill_at(&ctx.state, view_loc.x, view_loc.y);
-        let cursor: id = if ctx.state.pointer_down.get() && on_pill {
-            msg_send![class!(NSCursor), closedHandCursor]
-        } else if on_pill {
-            msg_send![class!(NSCursor), openHandCursor]
-        } else {
-            msg_send![class!(NSCursor), arrowCursor]
-        };
-        let _: () = msg_send![cursor, set];
-    });
-}
 
 extern "C" fn mouse_exited(_this: &Object, _sel: Sel, _event: id) {
     with_ctx(|ctx| {
@@ -683,20 +658,6 @@ extern "C" fn mouse_up(_this: &Object, _sel: Sel, event: id) {
             }
         }
 
-        // The hand is open again unless the drag carried the pointer off the
-        // body; the tracking area will not fire again while it stays inside.
-        unsafe {
-            let loc: NSPoint = msg_send![event, locationInWindow];
-            let view_loc = convert_point_to_view(_this as *const _ as *mut _, loc);
-            let on_pill = input::is_on_pill_at(&ctx.state, view_loc.x, view_loc.y);
-            let cursor: id = if on_pill {
-                msg_send![class!(NSCursor), openHandCursor]
-            } else {
-                msg_send![class!(NSCursor), arrowCursor]
-            };
-            let _: () = msg_send![cursor, set];
-        }
-
         // Hover was pinned for the duration of the gesture; now that the
         // pointer is free, settle it against the cursor's real position so a
         // drag ending away from the pill collapses instead of staying open.
@@ -729,9 +690,8 @@ extern "C" fn update_tracking_areas(this: &Object, _sel: Sel) {
 
         // Add new tracking area for the full bounds
         let bounds: NSRect = msg_send![this, bounds];
-        let options: usize = 0x01 | 0x02 | 0x04 | 0x10 | 0x20;
-        // NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
-        // NSTrackingCursorUpdate | NSTrackingActiveAlways | NSTrackingInVisibleRect
+        let options: usize = 0x01 | 0x02 | 0x10 | 0x20;
+        // NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways | NSTrackingInVisibleRect
         let area: id = msg_send![class!(NSTrackingArea), alloc];
         let area: id = msg_send![area, initWithRect:bounds options:options owner:this userInfo:nil];
         let _: () = msg_send![this, addTrackingArea:area];

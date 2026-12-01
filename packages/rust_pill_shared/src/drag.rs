@@ -1535,7 +1535,7 @@ mod tests {
         let b = frame.bounds;
         let bounds = (b.min_x, b.min_y, b.max_x, b.max_y);
         let edges = Some(EdgeWork::all(1920.0, 1080.0));
-        let mapped = crate::edge::drag_point(pointer, frame.pointer_y, bounds, edges).0;
+        let (mapped, _) = crate::edge::drag_point(pointer, frame.pointer_y, bounds, edges);
         let out = *xs.last().expect("half a second of movement");
         assert!(
             (out - mapped).abs() < 1.0,
