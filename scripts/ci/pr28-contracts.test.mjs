@@ -3860,10 +3860,19 @@ describe("native gesture adapter contracts", () => {
     const fn = scope("windowsPill", marker);
     assert.match(
       fn,
-      /enumerate_displays\(true\s*,/,
-      "windowsPill: the work-area enumeration asks for full monitor rects",
+      /enumerate_displays\(true\s*,\s*true\s*,/,
+      "windowsPill: the work-area enumeration asks for full monitor rects and keeps the display identity restore reads",
     );
     assert.doesNotMatch(fn, /enumerate_displays\(false\s*,/);
+    // The drag path is the other caller, and it must not pay for the identity:
+    // a device-name string per monitor on every frame of a held drag. The two
+    // flags are asserted together because the first one alone leaves the drag
+    // free to start asking for tokens again.
+    assert.match(
+      scope("windowsPill", "fn enumerate_monitor_topology"),
+      /enumerate_displays\(false\s*,\s*false\s*,/,
+      "windowsPill: the drag enumeration reads rectangles without display identities",
+    );
   });
 
   it("fails a reset whose stored record survived the clear", () => {
