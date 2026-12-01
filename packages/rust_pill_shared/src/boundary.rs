@@ -2602,3 +2602,49 @@ mod tests {
         assert_eq!(rig.influence(), BoundaryInfluence::at_rest());
     }
 }
+
+#[cfg(test)]
+mod trailing_overlap_tests {
+    use super::*;
+
+    fn rect(x: f64, y: f64, w: f64, h: f64) -> MonitorRect {
+        MonitorRect::without_id(x, y, w, h)
+    }
+
+    /// Why the right-hand arm measures the trailing overlap rather than
+    /// `pill.right() - window.right()`.
+    ///
+    /// A review suggested replacing it with that symmetric overhang. Measured, the
+    /// two forms are not interchangeable: the symmetric one is already at 1.0 on
+    /// the first pixel of contact and stays there, which is the "jumps to full
+    /// deformation on first contact" the same review was arguing against. The
+    /// overlap form ramps with the penetration and only reaches full contact when
+    /// the band is used up.
+    ///
+    /// Leaving through the same edge is the other half: while the pill still
+    /// overlaps the window it holds full contact, and the symmetric form is what
+    /// would sag there.
+    #[test]
+    fn the_trailing_overlap_ramps_instead_of_saturating_on_first_contact() {
+        let window = rect(0.0, 0.0, 400.0, 600.0);
+        let band = 50.0;
+        let width = 120.0;
+        let symmetric =
+            |pill: MonitorRect| ((pill.right() - window.right()).max(0.0) / band).min(1.0);
+        // (penetration, what the overlap arm reads, what the symmetric arm reads)
+        let table = [(5.0, 0.10, 1.00), (20.0, 0.40, 1.00), (100.0, 1.00, 0.40)];
+        for (penetration, expect_current, expect_symmetric) in table {
+            let pill = rect(window.right() - penetration, 100.0, width, 32.0);
+            let current = horizontal_depth(pill, window, band).0;
+            assert!(
+                (current - expect_current).abs() < 1e-12,
+                "overlap arm at {penetration}: {current}"
+            );
+            assert!(
+                (symmetric(pill) - expect_symmetric).abs() < 1e-12,
+                "symmetric arm at {penetration}: {}",
+                symmetric(pill)
+            );
+        }
+    }
+}
