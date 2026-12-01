@@ -96,6 +96,16 @@ const LocalProfileNameField = ({
   );
 };
 
+/**
+ * The label the select shows for a style, so the sentence above it names the
+ * same string. A style missing from the options falls back to its own id, which
+ * is what the options themselves fall back to.
+ */
+export const profileOptionLabel = (
+  options: { value: string; label: string }[],
+  toneId: string,
+): string => options.find((option) => option.value === toneId)?.label ?? toneId;
+
 const LocalProfileIdentityGroup = ({
   intl,
   profileOptions,
@@ -913,7 +923,7 @@ export const LocalStyleProfilesSettings = () => {
 
   if (!profile) return null;
 
-  const selectedName = toneById[selectedToneId]?.name ?? "";
+  const selectedName = profileOptionLabel(profileOptions, selectedToneId);
   const { atProfileLimit, hasOverrides, showsListMarker } = profileFlags(
     config,
     selectedToneId,

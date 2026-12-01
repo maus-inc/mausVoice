@@ -35,7 +35,10 @@ vi.mock("../../actions/user.actions", async (importOriginal) => {
 
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { setAppState } from "../../store";
-import { LocalStyleProfilesSettings } from "./LocalStyleProfilesSettings";
+import {
+  LocalStyleProfilesSettings,
+  profileOptionLabel,
+} from "./LocalStyleProfilesSettings";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 
 ensureUiHarness();
@@ -104,6 +107,19 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+});
+
+describe("profileOptionLabel", () => {
+  it("names the style the way the select does, and falls back to its id", () => {
+    const options = [
+      { value: "default", label: "Polished" },
+      { value: "local-custom-p1", label: "My style" },
+    ];
+
+    expect(profileOptionLabel(options, "local-custom-p1")).toBe("My style");
+    expect(profileOptionLabel(options, "default")).toBe("Polished");
+    expect(profileOptionLabel(options, "deleted-style")).toBe("deleted-style");
+  });
 });
 
 describe("LocalStyleProfilesSettings", () => {
