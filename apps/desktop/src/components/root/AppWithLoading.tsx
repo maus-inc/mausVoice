@@ -11,6 +11,7 @@ import { EditWatchSideEffects } from "./EditWatchSideEffects";
 import { KeyPressSideEffects } from "./KeyPressSideEffects";
 import { LocateGestureSideEffects } from "./LocateGestureSideEffects";
 import { MigratorSideEffects } from "./MigratorSideEffects";
+import { PillLoadingIndicatorSideEffects } from "./PillLoadingIndicatorSideEffects";
 import { SessionSideEffects } from "./SessionSideEffects";
 import { LoadingApp } from "./LoadingApp";
 import { UpdateDialog } from "./UpdateDialog";
@@ -30,6 +31,7 @@ export const AppWithLoading = () => {
     <>
       {/* Elevation gate runs inside AppSideEffects; always mount it. */}
       <AppSideEffects />
+      <PillLoadingIndicatorSideEffects />
       <ElevationDeclinedDialog />
       {elevationReady && (
         <>

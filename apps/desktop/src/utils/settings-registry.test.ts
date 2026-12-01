@@ -60,6 +60,12 @@ const SETTINGS_SOURCES = [
     source: readSource("../components/settings/PillPlacementSetting.tsx"),
   },
   {
+    page: "appearance" as SettingsPageId,
+    source: readSource(
+      "../components/settings/PillLoadingIndicatorSetting.tsx",
+    ),
+  },
+  {
     page: "system" as SettingsPageId,
     source: readSource("../components/settings/UpdateSettingSection.tsx"),
   },

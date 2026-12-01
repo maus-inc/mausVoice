@@ -974,6 +974,9 @@ fn process_message(msg: InMessage, state: &PillState, _hwnd: HWND) {
             state.style_count.set(count);
             *state.style_name.borrow_mut() = name;
         }
+        InMessage::LoadingIndicator { style } => {
+            state.indicator.apply_loading_style(&style);
+        }
         InMessage::Toast {
             message,
             toast_type,
@@ -1292,13 +1295,7 @@ fn tick(state: &PillState, dt: f64) {
     );
 
     if phase == Phase::Loading {
-        let next_offset = rust_pill_shared::advance_loading_offset(
-            state.loading_offset.get(),
-            LOADING_SPEED,
-            dt,
-            reduced_motion(),
-        );
-        state.loading_offset.set(next_offset);
+        state.advance_loading_frame(LOADING_SPEED, dt, reduced_motion());
     }
 
     let tooltip_target = rust_pill_shared::style_tooltip_target(
@@ -2416,6 +2413,7 @@ fn initial_state(
     PillState {
         indicator: crate::state::DictationIndicator::default(),
         ring: rust_pill_shared::RingState::new(),
+        path_scratch: std::cell::RefCell::new(Vec::new()),
         visibility: Cell::new(Visibility::WhileActive),
         window_mode: Cell::new(WindowMode::Dictation),
         draw_width: Cell::new(DICTATION_WINDOW_WIDTH as f64),

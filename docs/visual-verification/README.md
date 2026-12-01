@@ -266,7 +266,7 @@ node scripts/verify/pill-harness.mjs record \
 
 `docs/visual-verification/pill-harness.md` is the reference page: the scenario
 fields, the message vocabulary, what the environment cannot show, and every failure
-mode with its fix. `docs/visual-verification/pill-scenarios/` ships six flows.
+mode with its fix. `docs/visual-verification/pill-scenarios/` ships the pill flows, including the loading-indicator scenarios.
 
 The env, if you run a stage by hand. The vendored payload at
 `vendor/sandbox-toolchain` carries `ffmpeg`, `ffprobe`, `gifsicle`, `tesseract`

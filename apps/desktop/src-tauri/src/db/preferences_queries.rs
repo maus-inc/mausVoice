@@ -72,6 +72,7 @@ const USER_PREFERENCES_COLUMNS: &[&str] = &[
     "keep_microphone_ready",
     "microphone_preroll_seconds",
     "microphone_linger_ms",
+    "pill_loading_indicator",
 ];
 
 /// The conflict key, and therefore the one column the `ON CONFLICT` clause
@@ -217,6 +218,7 @@ pub async fn upsert_user_preferences(
     .bind(preferences.keep_microphone_ready)
     .bind(preferences.microphone_preroll_seconds)
     .bind(preferences.microphone_linger_ms)
+    .bind(&preferences.pill_loading_indicator)
     .fetch_all(&pool)
     .await?;
 
@@ -447,6 +449,10 @@ fn user_preferences_from_row(row: SqliteRow) -> UserPreferences {
             .try_get::<f64, _>("microphone_preroll_seconds")
             .unwrap_or(0.5),
         microphone_linger_ms: row.try_get::<i64, _>("microphone_linger_ms").unwrap_or(0),
+        pill_loading_indicator: row
+            .try_get::<String, _>("pill_loading_indicator")
+            .map(|v| crate::domain::normalize_pill_loading_indicator(&v).to_string())
+            .unwrap_or_else(|_| "verbatim".to_string()),
     }
 }
 
@@ -756,7 +762,8 @@ mod tests {
                 "updateChannel": "v54",
                 "keepMicrophoneReady": true,
                 "microphonePrerollSeconds": 37.25,
-                "microphoneLingerMs": 5000
+                "microphoneLingerMs": 5000,
+                "pillLoadingIndicator": "circular"
             }"#,
         )
         .expect("deserialize a fully populated preferences value");
