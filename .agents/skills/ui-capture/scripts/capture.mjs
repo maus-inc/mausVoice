@@ -19,6 +19,7 @@
  *
  * Exit code is non-zero on any failed step, so a wrapper can stop before encoding.
  */
+import { localeOption } from "./context-options.mjs";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -176,6 +177,8 @@ const main = async () => {
     // asked for.
     reducedMotion,
     colorScheme,
+    // Optional. The app picks its UI language from navigator.languages.
+    ...localeOption(board),
     // Optional. The desktop bundle picks its platform from the user agent, and a
     // flow that depends on the platform (a macOS View Transition) must say so.
     ...(typeof board.userAgent === "string" ? { userAgent: board.userAgent } : {}),
