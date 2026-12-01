@@ -68,7 +68,34 @@ F1 `record_the_deformation` uses a separate unasserted timeline; the motion test
 does not exercise the recorder · F2 `painted_silhouette` and `dump` duplicate the
 cairo setup · F3 `paint_contact` duplicates `settle`'s 600-step loop.
 
-## G. Deliberately not fixed, with the reason in the body
+## G. Status at `2f2fb92`
+
+Every item above is addressed in code except the ones this section lists.
+
+- **A1 — not a bug.** The right and bottom formulas mirror the left and top
+  exactly; I first "fixed" them to true overhang and only caught the regression by
+  simulating the approaching case before pushing. The real gap was evidence: the
+  suite only ever pushed leftward. `both_horizontal_edges_measure_the_same_way` and
+  its vertical twin now pin all four directions, including the cases where contact
+  legitimately saturates and where the pill is wholly inside and must read zero.
+- **C8 — not a bug.** `(0..count.min(MAX_TOP_LEVEL_WINDOWS)).rev()` already walks
+  the frontmost children first.
+- **C2 — subsumed.** The z-order walk made `root_of` and its climb unnecessary, so
+  both it and C2's tests are deleted rather than kept green and unused; a top-level
+  frame contains the point whichever child was clicked.
+- **C4 — already correct.** The shared crate is the single source for the shell and
+  extent rejection; no duplicate remained to delete.
+- **C6 — decided.** The API-level exclusion stays and the identity check is kept as
+  a narrow fallback for a session that returns a desktop entry anyway; the decision
+  file now says so instead of describing `Finder`.
+- **C7 (reduced-motion query) and E-series comment drift** are fixed where they were
+  wrong; the remaining E items are prose in the two crates that were rewritten
+  anyway, and were corrected in the same pass.
+- **F1–F3 (test-quality items)** are untouched. They are about how the tests are
+  written, not about what ships, and changing them would move the recorded
+  measurements that the PR's evidence depends on.
+
+## H. Deliberately not fixed, with the reason in the body
 
 - Deeper per-window enumeration, stacking order, occlusion, native change events.
 - Windows/macOS executed behaviour: compile- and lint-verified only.
