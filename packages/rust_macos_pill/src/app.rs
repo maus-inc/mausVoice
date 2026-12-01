@@ -638,6 +638,13 @@ extern "C" fn mouse_entered(_this: &Object, _sel: Sel, _event: id) {}
 /// held gesture (the pointer routinely leaves the body once the window is
 /// moving under it), and the arrow elsewhere in the (rectangular, partly
 /// transparent) window.
+///
+/// There is deliberately no `[NSApp isActive]` guard here, though it looks like
+/// the tidy thing to add: the panel is
+/// `NSWindowStyleMaskNonactivatingPanel`, whose whole point is to take input
+/// without activating the app, so the app is normally *inactive* for the entire
+/// gesture. A guard on it would suppress every cursor this function exists to
+/// set.
 unsafe fn set_drag_cursor(state: &PillState, x: f64, y: f64) {
     let cursor: id = if state.pointer_down.get() {
         msg_send![class!(NSCursor), closedHandCursor]
