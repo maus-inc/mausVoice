@@ -143,15 +143,29 @@ pub(crate) fn pill_radius(pill_w: f64, pill_h: f64, inflate: f64) -> f64 {
 /// Share the exact paint-only transform between the body and attached outlines.
 /// Register click regions in unscaled coordinates and preserve overlay order.
 fn paint_pill_attached(ctx: &Ctx, state: &PillState, ww: f64, wh: f64, paint: impl FnOnce(&Ctx)) {
-    let _ = (state, ww, wh);
-    // No composed scale here. The window's influence is already in the body rect
-    // (`PillTransform::body_rect`), anchored per side so only the edge that met the
-    // window moves. Scaling the whole surface on top of that applied the same
-    // squeeze twice and, being centre-anchored, cancelled the asymmetry.
+    // The *window* half of the influence is deliberately not scaled here: it is
+    // already in the body rect, anchored per side so only the edge that met the
+    // window moves. Applying it again would multiply the same squeeze in twice and,
+    // being centre-anchored, cancel the asymmetry.
     //
-    // The monitor-crossing deformation still scales, and still wants to: it is a
-    // whole-pill squish centred on the pill, which is exactly what a display seam is.
+    // The monitor-crossing half must still be applied: a seam is a whole-pill squish
+    // about the centre, so an outline that hangs off the pill has to carry it or it
+    // detaches from the body as the pill crosses a display boundary. Suppressing the
+    // whole transform here to stop the double squeeze also suppressed the seam.
+    let transform = pill_paint_transform(state);
+    let scaled = (transform.crossing_x - 1.0).abs() > f64::EPSILON
+        || (transform.crossing_y - 1.0).abs() > f64::EPSILON;
+    if !scaled {
+        paint(ctx);
+        return;
+    }
+    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
+    ctx.save();
+    ctx.translate(rx + pill_w / 2.0, ry + pill_h / 2.0);
+    ctx.scale(transform.crossing_x, transform.crossing_y);
+    ctx.translate(-(rx + pill_w / 2.0), -(ry + pill_h / 2.0));
     paint(ctx);
+    ctx.restore();
 }
 
 /// The one paint-only transform for this frame.
@@ -201,19 +215,22 @@ fn draw_pill(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
             // Crossfade the live waveform into the paused bar. `pause_t` is
             // spring-driven so a pause/resume settles instead of hard-cutting.
             let pause_t = state.pause_t.get();
+            // The content lives in the dented body, not the laid-out rect: drawing
+            // it into `rx..rx+pill_w` while the body has moved spills the waveform
+            // outside its own outline.
             if pause_t < 0.999 {
-                draw_waveform(ctx, rx, ry, pill_w, pill_h, expand_t, 1.0 - pause_t, state);
+                draw_waveform(ctx, bx, by, bw, bh, expand_t, 1.0 - pause_t, state);
             }
             if pause_t > 0.001 {
-                draw_paused(ctx, rx, ry, pill_w, pill_h, expand_t, pause_t, state);
+                draw_paused(ctx, bx, by, bw, bh, expand_t, pause_t, state);
             }
-            draw_edge_gradient(ctx, rx, ry, pill_w, pill_h, radius, expand_t);
+            draw_edge_gradient(ctx, bx, by, bw, bh, body_radius, expand_t);
         }
         Phase::Loading if expand_t > 0.1 => {
-            draw_loading(ctx, rx, ry, pill_w, pill_h, radius, expand_t, state);
+            draw_loading(ctx, bx, by, bw, bh, body_radius, expand_t, state);
         }
         Phase::Idle if expand_t > 0.5 && (state.hovered.get() || state.assistant_active.get()) => {
-            draw_idle_label(ctx, rx, ry, pill_w, pill_h, expand_t, state);
+            draw_idle_label(ctx, bx, by, bw, bh, expand_t, state);
         }
         _ => {}
     }
@@ -254,11 +271,13 @@ fn draw_pill(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         ctx.stroke();
     }
 
+    // What was painted is what can be clicked; the laid-out rect would keep a
+    // strip that is no longer drawn looking clickable.
     state.click_regions.borrow_mut().push(ClickRegion {
-        x: rx,
-        y: ry,
-        w: pill_w,
-        h: pill_h,
+        x: bx,
+        y: by,
+        w: bw,
+        h: bh,
         action: ClickAction::Pill,
     });
 }

@@ -26,10 +26,10 @@ pub(crate) const IDLE_BG_ALPHA: f64 = 0.6;
 pub(crate) const ACTIVE_BG_ALPHA: f64 = 0.92;
 pub(crate) const BORDER_ALPHA: f64 = 0.3;
 
-/// Alpha of the inner ring drawn while the pill is meeting an application window,
-/// multiplied by the shared contact depth. Kept below `BORDER_ALPHA` so the ring
-/// reads as a second, softer highlight rather than as a doubled outline.
-pub(crate) const CONTACT_RING_ALPHA: f64 = 0.22;
+/// The contact ring's alpha, shared with the two other renderers so that the
+/// three cannot drift. See `rust_pill_shared::boundary::CONTACT_RING_ALPHA` for
+/// why the value is what it is.
+pub(crate) const CONTACT_RING_ALPHA: f64 = rust_pill_shared::boundary::CONTACT_RING_ALPHA;
 
 pub(crate) const SPRING_STIFFNESS: f64 = 200.0;
 

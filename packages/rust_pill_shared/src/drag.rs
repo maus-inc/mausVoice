@@ -182,6 +182,16 @@ pub struct DragOutput {
     /// True on the frame a settle completes. Platforms persist the drop point
     /// when they see the Held -> Settling -> settled transition finish.
     pub settled: bool,
+    /// Where the pointer asked the pill to go, before the clamp and the edge
+    /// ease had their say, in the same space as `x`/`y`. Non-finite when the
+    /// platform had no pointer this frame.
+    ///
+    /// This exists for edge *pressure*. The gap between this and the emitted
+    /// origin is exactly the travel the boundary refused, and it is the only
+    /// honest measure of a press: reading the emitted origin instead measures the
+    /// eased position, which the ease has already pulled onto the resting line, so
+    /// the press reads as zero at the moment it is strongest.
+    pub requested: (f64, f64),
 }
 
 /// How many pointer samples the controller keeps for velocity estimation.
@@ -525,6 +535,7 @@ impl DragController {
             velocity_y: 0.0,
             phase: self.phase,
             settled: false,
+            requested: (f64::NAN, f64::NAN),
         }
     }
 
@@ -540,11 +551,13 @@ impl DragController {
         } else {
             (vx, vy)
         };
+        let mut requested = (f64::NAN, f64::NAN);
         let (x, y) = if frame.pointer_x.is_finite() && frame.pointer_y.is_finite() {
             let (cx, cy) = frame.bounds.clamp_point(
                 frame.pointer_x - self.grab_dx,
                 frame.pointer_y - self.grab_dy,
             );
+            requested = (cx, cy);
             // Edge repulsion eases the clamped origin toward the resting gap
             // inside the activation band; outside it this is identity.
             let bounds = frame.bounds;
@@ -568,6 +581,7 @@ impl DragController {
             velocity_y: vy,
             phase: DragPhase::Held,
             settled: false,
+            requested,
         }
     }
 
@@ -636,6 +650,7 @@ impl DragController {
                 velocity_y: 0.0,
                 phase: DragPhase::Idle,
                 settled: true,
+                requested: (f64::NAN, f64::NAN),
             };
         }
 
@@ -679,6 +694,7 @@ impl DragController {
                 velocity_y: 0.0,
                 phase: DragPhase::Idle,
                 settled: true,
+                requested: (f64::NAN, f64::NAN),
             };
         }
 
@@ -695,6 +711,7 @@ impl DragController {
             velocity_y: vy,
             phase: DragPhase::Settling,
             settled: false,
+            requested: (f64::NAN, f64::NAN),
         }
     }
 

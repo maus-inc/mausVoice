@@ -26,17 +26,10 @@ pub(crate) const IDLE_BG_ALPHA: f64 = 0.6;
 pub(crate) const ACTIVE_BG_ALPHA: f64 = 0.92;
 pub(crate) const BORDER_ALPHA: f64 = 0.3;
 
-/// Alpha of the inner ring drawn while the pill is meeting an application window,
-/// multiplied by the shared contact depth.
-///
-/// This has to out-shine `BORDER_ALPHA * border_lift()` -- about 0.48 at full
-/// contact -- or the ring is painted *dimmer* than the border it sits inside and
-/// reads as a dark line rather than as a highlight. It was 0.22, and measured on
-/// the pixels a full press came out with less total ink than rest (3353 against
-/// 3406): the brighter border did not pay for the body it lost to the squeeze.
-/// The value is therefore coupled to `WINDOW_BORDER_LIFT`, and the test
-/// `a_press_paints_more_ink_than_rest` is what keeps the pair honest.
-pub(crate) const CONTACT_RING_ALPHA: f64 = 0.62;
+/// The contact ring's alpha, shared with the two other renderers so that the
+/// three cannot drift. See `rust_pill_shared::boundary::CONTACT_RING_ALPHA` for
+/// why the value is what it is.
+pub(crate) const CONTACT_RING_ALPHA: f64 = rust_pill_shared::boundary::CONTACT_RING_ALPHA;
 
 pub(crate) const SPRING_STIFFNESS: f64 = 200.0;
 pub(crate) const SPRING_DT: f64 = 0.016;

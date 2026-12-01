@@ -305,6 +305,14 @@ pub(crate) struct PillState {
     // Last window origin the frame tick applied during an X11 drag, so steady
     // frames skip the X round trip. Seeded out of range to force the first move.
     pub(crate) x11_drag_applied: Cell<(i32, i32)>,
+    /// Where the pointer asked the pill to be put, before the clamp and the edge
+    /// ease, in the same root-pixel space as `x11_drag_applied`.
+    ///
+    /// Edge pressure needs the *refused* travel, and the applied origin cannot
+    /// supply it: the ease has already pulled the pill onto the resting line by
+    /// the time a position is applied, so measuring there reads zero exactly when
+    /// a press is strongest. `(NaN, NaN)` when no pointer has been seen.
+    pub(crate) x11_drag_requested: Cell<(f64, f64)>,
     /// Why this pill has no stored position and where a due placement goes.
     pub(crate) anchor: Cell<rust_pill_shared::layout::Anchor>,
     // PlainWayland draws the pill on a maximized overlay window, so dragging

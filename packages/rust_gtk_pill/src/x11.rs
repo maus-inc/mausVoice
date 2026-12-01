@@ -748,6 +748,10 @@ pub(crate) fn tick_drag_frame(window: &gtk::Window, state: &PillState, now: f64,
         reduced_motion: crate::pill::reduced_motion(),
     });
     drop(motion);
+    // The pointer's own request, kept before the clamp and the ease are the only
+    // things that saw it. Edge pressure is the gap between this and where the
+    // window could go, so it must not be read back from the applied origin.
+    state.x11_drag_requested.set(output.requested);
     let x = output.x.round() as c_int;
     let y = output.y.round() as c_int;
     if state.x11_drag_applied.get() != (x, y) {

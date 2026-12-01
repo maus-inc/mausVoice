@@ -616,6 +616,10 @@ extern "C" fn draw_rect(this: &Object, _sel: Sel, _dirty: NSRect) {
         let bounds: NSRect = msg_send![this, bounds];
         let gfx_ctx = Ctx::new(cg_ctx);
         draw::draw_all(&gfx_ctx, &ctx.state, bounds.size.width, bounds.size.height);
+        // Record what reached the screen, so the boundary rig's gate can ask
+        // "is this different from what was drawn?" rather than watching a spring
+        // that legitimately stops moving on the frame the landed shape appears.
+        ctx.state.boundary.borrow().mark_painted();
     });
 }
 
@@ -1818,14 +1822,24 @@ fn is_boundary_window(layer: i32, owner: i32, own_pid: i32) -> bool {
 ///
 /// Every platform reports the desktop as an ordinary layer-0 window, and it fills
 /// the monitor exactly as a fullscreen application does, so extent cannot separate
-/// them. `kCGWindowOwnerName` can: the desktop is owned by `WindowServer` (or, in
-/// some sessions, attributed to Finder), while a fullscreen video belongs to the
-/// media player that is playing it.
+/// them. `kCGWindowOwnerName` can: the desktop is owned by the window server,
+/// while a fullscreen video belongs to the media player that is playing it.
 ///
-/// A name that matches nothing here is an application, which is the safe direction:
-/// deforming once against the desktop is a smaller error than refusing to deform
+/// `Finder` must **not** be in this list, and once was. Finder is an ordinary
+/// application: it owns every Finder window, and `kCGWindowOwnerName` is the same
+/// string for a desktop icon window and for a browser-sized folder window. Listing
+/// it made every Finder window read as the shell, so the pill never deformed
+/// against the one application a person is most likely to have open -- a silent
+/// false negative, and exactly the failure the extent rule was replaced to avoid.
+///
+/// The desktop is already gone before this runs: the walk passes
+/// [`WINDOW_LIST_EXCLUDE_DESKTOP`] to `CGWindowListCopyWindowInfo`, which drops
+/// desktop elements at the API. This check is the second line of defence for a
+/// session that hands back a desktop entry anyway; it is deliberately narrow,
+/// because a name that matches nothing here is treated as an application, and
+/// deforming once against a wallpaper is the smaller error than refusing to deform
 /// against a real window.
-const DESKTOP_OWNER_NAMES: [&str; 2] = ["Window Server", "Finder"];
+const DESKTOP_OWNER_NAMES: [&str; 1] = ["Window Server"];
 
 /// Whether an owner name belongs to the desktop.
 fn is_desktop_owner_name(name: &str) -> bool {
@@ -1945,7 +1959,6 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
                     pill_rect,
                     foreground_window_at(point),
                     monitor,
-                    rm,
                 ),
                 edge_pressure_for(pill_rect, monitor, rm),
             )
@@ -3727,10 +3740,20 @@ mod typing_geometry_tests {
     #[test]
     fn the_desktop_is_identified_by_owner() {
         assert!(is_desktop_owner_name("Window Server"));
-        assert!(is_desktop_owner_name("Finder"));
         // Spacing and case in the owner name are not worth a broken feature.
         assert!(is_desktop_owner_name("window server"));
-        assert!(is_desktop_owner_name("  Finder  "));
+        assert!(is_desktop_owner_name("  Window Server  "));
+    }
+
+    /// Finder owns ordinary windows, so naming it as the shell silently disabled
+    /// the deformation for every Finder window -- the one application a person is
+    /// most likely to have under the pill.
+    #[test]
+    fn finder_windows_are_boundaries_not_the_desktop() {
+        assert!(
+            !is_desktop_owner_name("Finder"),
+            "a Finder window is an application window and must deform"
+        );
     }
 
     #[test]

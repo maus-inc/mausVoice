@@ -619,7 +619,13 @@ fn frame_tick(
     if let Some(gdk_win) = win_tick.window() {
         input::update_input_region(&gdk_win, state_tick);
     }
-    da.queue_draw();
+    // Keep frames coming while the silhouette is still different from the last
+    // one drawn. Unconditional `queue_draw` hid this: the pill was repainted for
+    // other reasons, so a boundary shape that changed without a spring moving
+    // looked like it worked -- until the frame rate or the idle policy changed.
+    if state_tick.boundary.borrow().needs_paint() {
+        da.queue_draw();
+    }
     ControlFlow::Continue
 }
 
@@ -688,6 +694,11 @@ fn wire_entry_and_keys(wiring: Wiring) {
         let width_before = state_draw.tooltip_width.get();
         let flash_before = input::flash_click_signature(&state_draw);
         draw::draw_all(cr, &state_draw);
+        // What just reached the screen, for the boundary rig's redraw gate. The
+        // shape can change without any spring moving -- reduced motion snaps the
+        // depths straight to their measurement -- so a gate based on velocity
+        // would leave a deformed pill painted after the contact was gone.
+        state_draw.boundary.borrow().mark_painted();
         if let Err(error) = cr.status() {
             let now = Instant::now();
             if last_draw_error
@@ -1086,6 +1097,7 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         drag_save_due: Cell::new(None),
         x11_drop_owed: RefCell::new(None),
         x11_drag_applied: Cell::new((UNAPPLIED_ORIGIN, UNAPPLIED_ORIGIN)),
+        x11_drag_requested: Cell::new((f64::NAN, f64::NAN)),
         anchor: Cell::new(rust_pill_shared::layout::Anchor::LaunchAtCursor),
         drag_draw_offset_x: Cell::new(0.0),
         drag_draw_offset_y: Cell::new(0.0),
@@ -2124,6 +2136,17 @@ fn crossing_monitor(window: &gtk::Window, state: &PillState) -> (f64, f64, f64, 
 /// border flash instead of deforming.
 fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
     let (mx, my, mw, mh, cx, cy) = crossing_monitor(window, state);
+    // The work area is what the drag clamp holds the pill inside, so it is the
+    // rectangle edge pressure is measured against. The full monitor is not: on a
+    // screen with a panel or a Dock, the pill can never reach `rcMonitor` on that
+    // side, so pressing toward it read as no press at all -- silent on exactly the
+    // edge a user pushes hardest.
+    let work = pill_monitor(window, state)
+        .map(|monitor| {
+            let area = x11::work_area_rect(&monitor, x11::x11_root_scale(window));
+            (area.x, area.y, area.width, area.height)
+        })
+        .unwrap_or((mx, my, mw, mh));
     let rm = reduced_motion();
     let out = state
         .crossing
@@ -2156,6 +2179,10 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
             application_window_contact(window, state, (mx, my, mw, mh), (cx, cy), rm)
         {
             state.boundary_window.set(contact);
+            // This measurement belongs to where the pill is now, and the re-home
+            // check is what compares that against where it later drifts to.
+            state.boundary.borrow().note_origin(cx, cy);
+            state.boundary.borrow().note_measured_origin();
         }
     }
     // The screen edge is read every frame, not on the poll. It is local arithmetic
@@ -2173,16 +2200,22 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
         .borrow_mut()
         .set_target(rust_pill_shared::boundary::compose_contact(
             state.boundary_window.get(),
-            screen_edge_contact(window, state, (mx, my, mw, mh)),
+            screen_edge_contact(window, state, work),
         ));
+    state.boundary.borrow().note_origin(cx, cy);
     // A pill that has been re-homed refuses the old window's shape: the boundary
     // belonged to the place it used to be, and keeping it painted something the
     // user is no longer touching.
-    if state.boundary.borrow().stale_for(cx, cy) {
+    //
+    // Measured against where the pill was when the window was last *read*, not
+    // against the previous frame. Both this check and `note_origin` used to run
+    // every frame, so a drag -- which moves the pill every frame by definition --
+    // looked like a re-home on every frame and reset the contact continuously,
+    // which is why the deformation never survived being dragged along an edge.
+    if state.boundary.borrow().stale_since_poll() {
         state.boundary.borrow_mut().reset();
         state.boundary.borrow_mut().invalidate();
     }
-    state.boundary.borrow().note_origin(cx, cy);
     state
         .boundary
         .borrow_mut()
@@ -2201,6 +2234,13 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
 /// by the resting gap, so the two can never disagree about where the edge is.
 /// Only exposed sides count: a seam between two screens is something the pill may
 /// cross, and pressing it would fight the monitor-crossing deformation.
+///
+/// The measurement is taken from the *pointer's request*, not from where the pill
+/// ended up, and that is the whole correctness of the thing. [`ease_axis`] exists
+/// to pull a pill held against an edge back onto the resting line, so by the time
+/// the position is applied the centre is sitting exactly on the line and any
+/// pressure read from it is structurally zero -- strongest press, no response.
+/// What the ease refuses is available only in the request that it refused.
 fn screen_edge_contact(
     window: &gtk::Window,
     state: &PillState,
@@ -2216,17 +2256,22 @@ fn screen_edge_contact(
     if !scale.is_finite() || scale <= 0.0 {
         return rust_pill_shared::boundary::EdgeContact::NONE;
     }
-    let Some(live) = x11_pill_center(state, scale) else {
+    let (request_x, request_y) = state.x11_drag_requested.get();
+    if !request_x.is_finite() || !request_y.is_finite() {
         return rust_pill_shared::boundary::EdgeContact::NONE;
-    };
-    let Some(root) = live.root else {
-        return rust_pill_shared::boundary::EdgeContact::NONE;
-    };
-    let pill = (
-        state.draw_width.get() * scale,
-        state.draw_height.get() * scale,
+    }
+    // The drawn pill, in root pixels, measured the way the renderer draws it: the
+    // canvas is several times the pill and would report a press while the pill is
+    // still far from anything.
+    let (_, _, pw, ph) = draw::pill_position(state, state.draw_width.get(), state.draw_height.get());
+    let pill = (pw * scale, ph * scale);
+    // The request is a window origin, so the centre is that origin plus half the
+    // pill -- the same relationship the drag clamp holds.
+    let centre = (
+        request_x + pw * scale / 2.0,
+        request_y + ph * scale / 2.0,
     );
-    edge_pressure(root, pill, work, scale)
+    edge_pressure(centre, pill, work, scale)
 }
 
 /// The pressure arithmetic, split from the window plumbing so it can be tested.
@@ -2297,7 +2342,6 @@ fn application_window_contact(
         pill,
         x11::application_window_at(window, centre),
         work,
-        rm,
     ))
 }
 

@@ -164,15 +164,35 @@ fn paint_pill_attached(
     wh: f64,
     paint: impl FnOnce(&cairo::Context),
 ) {
-    let _ = (state, ww, wh);
-    // No composed scale here. The window's influence is already in the body rect
-    // (`PillTransform::body_rect`), anchored per side so only the edge that met the
-    // window moves. Scaling the whole surface on top of that multiplied the same
-    // squeeze in twice and, being centre-anchored, cancelled the asymmetry.
+    // The *window* half of the influence is deliberately not scaled here: it is
+    // already in the body rect (`PillTransform::body_rect`), anchored per side so
+    // only the edge that met the window moves. Applying it again would multiply the
+    // same squeeze in twice and, being centre-anchored, cancel the asymmetry that
+    // makes it readable as a dent.
     //
-    // The monitor-crossing deformation still scales, and still wants to: it is a
-    // whole-pill squish centred on the pill, which is exactly what a display seam is.
+    // The monitor-crossing half must still be applied, and this is where the two
+    // part company. A display seam is a whole-pill squish about the pill's centre --
+    // it has no body rect and no anchored side -- so the outlines that hang off the
+    // pill (the long-press ring, the flash) have to carry it or they detach from the
+    // body as the pill is squished across a seam. Dropping the whole transform here
+    // to stop the double squeeze also dropped the seam, which is why the crossing
+    // scale is pushed on its own.
+    let transform = pill_paint_transform(state);
+    let scaled = (transform.crossing_x - 1.0).abs() > f64::EPSILON
+        || (transform.crossing_y - 1.0).abs() > f64::EPSILON;
+    if !scaled {
+        paint(cr);
+        return;
+    }
+    // Symmetric about the laid-out centre: that is what a seam does, and the body
+    // rect's own one-sided dent is painted inside this transform already.
+    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
+    cr.save().ok();
+    cr.translate(rx + pill_w / 2.0, ry + pill_h / 2.0);
+    cr.scale(transform.crossing_x, transform.crossing_y);
+    cr.translate(-(rx + pill_w / 2.0), -(ry + pill_h / 2.0));
     paint(cr);
+    cr.restore().ok();
 }
 
 /// The one paint-only transform for this frame.
@@ -283,14 +303,19 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
 
     draw_cancel_flash(cr, bx, by, bw, bh, state);
 
-    // The click region follows the body. Leaving it on the laid-out rect would keep a
-    // strip of pill that is no longer painted looking clickable, and the pressed side
-    // -- the part under the user's attention -- would stop responding.
+    // The click region follows the body exactly.
+    //
+    // It used to be the union of the laid-out rect and the body, which is the
+    // worst of both: a strip of pill that is no longer painted stayed clickable on
+    // one side, while the pressed side -- the part under the user's attention --
+    // could fall outside it. The body rect is what was drawn, so it is what can be
+    // clicked. Nothing else moves: the deformation is paint-only, so an undeformed
+    // pill gets the layout rect back unchanged.
     state.click_regions.borrow_mut().push(ClickRegion {
-        x: rx.min(bx),
-        y: ry.min(by),
-        w: pill_w.max(bw),
-        h: pill_h.max(bh),
+        x: bx,
+        y: by,
+        w: bw,
+        h: bh,
         action: ClickAction::Pill,
     });
 }
