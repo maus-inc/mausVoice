@@ -656,7 +656,7 @@ const cueTextStart = (
   const cueEnd = tokens[index + cue.length - 1]?.end ?? afterCue;
   const gap = text.slice(cueEnd, afterCue);
   const keptStart = cueEnd + (gap.length - gap.trimStart().length);
-  return keptStart < afterCue ? keptStart : afterCue;
+  return Math.min(keptStart, afterCue);
 };
 
 /** The boundary a cue phrase marks, or null when it cannot split here. */
@@ -1018,16 +1018,12 @@ export const restorePunctuation = (
     : sentences.text;
 
   const ruleIds: string[] = [];
-  if (boundaries.some((boundary) => boundary.mark === ".")) {
+  const marks = new Set(boundaries.map((boundary) => boundary.mark));
+  if (marks.has(".") || marks.has("?")) {
     ruleIds.push("punctuation.sentence-split");
   }
-  if (boundaries.some((boundary) => boundary.mark === "?")) {
-    ruleIds.push("punctuation.sentence-split");
-    ruleIds.push("punctuation.question-mark");
-  }
-  if (boundaries.some((boundary) => boundary.mark === ",")) {
-    ruleIds.push("punctuation.clause-comma");
-  }
+  if (marks.has("?")) ruleIds.push("punctuation.question-mark");
+  if (marks.has(",")) ruleIds.push("punctuation.clause-comma");
   if (finalText !== sentences.text) ruleIds.push("punctuation.question-mark");
   if (sentences.changed) ruleIds.push("punctuation.salutation-comma");
   return { text: finalText, ruleIds: [...new Set(ruleIds)] };

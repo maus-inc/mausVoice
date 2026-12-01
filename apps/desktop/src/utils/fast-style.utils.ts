@@ -1267,8 +1267,14 @@ const ACTION_IMPERATIVES: ReadonlyArray<string> = [
   "write",
 ];
 
+const ACTION_OPENER_PREFIXES = ACTION_OPENERS.map(
+  (word) => String.raw`(?:${word.trim()}),?\s+`,
+).join("|");
+const ACTION_FIRST_PERSON = String.raw`^(?:i|we)(?:'ll|'d| will| would| need to| should| must)\b`;
+const ACTION_ANYWHERE = String.raw`\b(?:${ACTION_VERBS_ANYWHERE.join("|")})\b`;
+
 const ACTION_SENTENCE_RE = new RegExp(
-  `^(?:${ACTION_OPENERS.map((word) => `(?:${word.trim()}),?\\s+`).join("|")})?(?:${ACTION_IMPERATIVES.join("|")})\\b|^(?:i|we)(?:'ll|'d| will| would| need to| should| must)\\b|\\b(?:${ACTION_VERBS_ANYWHERE.join("|")})\\b`,
+  String.raw`^(?:${ACTION_OPENER_PREFIXES})?(?:${ACTION_IMPERATIVES.join("|")})\b|${ACTION_FIRST_PERSON}|${ACTION_ANYWHERE}`,
   "i",
 );
 /** What one chunk's sentences are: the ordinary ones, and the ones that name an action. */

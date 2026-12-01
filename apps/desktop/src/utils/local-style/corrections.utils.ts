@@ -124,7 +124,7 @@ const FILLER_RULES: ReadonlyArray<{
   { ruleId: "filler.hesitation", pattern: FILLER_RE, leadingOnly: false },
   {
     ruleId: "filler.you-know-what-i-mean",
-    pattern: /[,\s]*\byou know what i mean\b[.!?]?/giu,
+    pattern: /(?:[,\s]+)?\byou know what i mean\b[.!?]?/giu,
     leadingOnly: false,
   },
   {
@@ -953,7 +953,7 @@ const paragraphCapitalEdits = (
 ): void => {
   // A dictated paragraph break starts a sentence and carries no terminator.
   // The newline is required, so "9 a.m." keeps its lower case m.
-  for (const match of text.matchAll(/\n[ \t]*\n?[ \t]*([a-z])/gu)) {
+  for (const match of text.matchAll(/\n(?:[ \t]*\n)?[ \t]*([a-z])/gu)) {
     pushCapitalEdit(
       edits,
       spans,
@@ -1575,13 +1575,14 @@ export const runLocalCorrections = (
   const chunks = splitIntoChunks(raw);
   const joined = chunks
     .map((chunk, index) => {
-      const leading = /^\s*/u.exec(chunk.text)?.[0] ?? "";
-      const trailing = /\s*$/u.exec(chunk.text)?.[0] ?? "";
-      const coreEnd = chunk.text.length - trailing.length;
+      const leadingLength = chunk.text.length - chunk.text.trimStart().length;
+      const coreEnd = chunk.text.trimEnd().length;
+      const leading = chunk.text.slice(0, leadingLength);
+      const trailing = chunk.text.slice(coreEnd);
       // A chunk that is nothing but separators has nothing to correct, and only
       // a mid-string one can exist, because the cut lands on a space.
-      if (coreEnd <= leading.length) return chunk.text;
-      const core = chunk.text.slice(leading.length, coreEnd);
+      if (coreEnd <= leadingLength) return chunk.text;
+      const core = chunk.text.slice(leadingLength, coreEnd);
       const trace: string[] = [];
       const corrected = correctChunk(
         core,
