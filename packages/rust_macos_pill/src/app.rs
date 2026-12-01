@@ -3082,11 +3082,6 @@ unsafe fn setup(
     // first layout pass happens to arrive. The method removes what it finds
     // before adding, so the later calls AppKit makes do not stack.
     let _: () = msg_send![view, updateTrackingAreas];
-    // AppKit installs tracking areas by calling this on the view once it has a
-    // window, and every cursor the pill sets comes from one of them. Asking now
-    // means the areas exist from the first frame instead of from whenever the
-    // first layout pass happens to arrive. The method removes what it finds
-    // before adding, so the later calls AppKit makes do not stack.
 
     // From this point the pill reacts to displays appearing, disappearing,
     // moving and rescaling instead of being stranded by them.
