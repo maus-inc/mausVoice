@@ -196,6 +196,13 @@ impl VoiceActivationMachine {
             }
             VaEvent::Failed(reason) => {
                 if self.state != VaState::Disabled {
+                    // A failure while a take is recording must stop it, or the
+                    // microphone keeps recording with no worker left to stop it.
+                    if self.state == VaState::Dictating {
+                        effects.push(Effect::StopDictation {
+                            keep_to_sample: u64::MAX,
+                        });
+                    }
                     self.last_reason = Some(reason);
                     self.state = VaState::Unavailable;
                 }
@@ -447,6 +454,26 @@ mod tests {
         assert_eq!(machine.state(), VaState::Recovering);
         machine.reduce(VaEvent::Ready, now);
         assert_eq!(machine.state(), VaState::Armed);
+    }
+
+    #[test]
+    fn failure_while_dictating_stops_the_take() {
+        let mut machine = machine();
+        let now = Instant::now();
+        machine.reduce(
+            VaEvent::WakeDetected {
+                phrase_end_sample: 1_600,
+                confidence: 0.9,
+            },
+            now,
+        );
+        machine.reduce(VaEvent::Started, now);
+        assert_eq!(machine.state(), VaState::Dictating);
+        let effects = machine.reduce(VaEvent::Failed(UnavailableReason::Worker), now);
+        assert!(effects.contains(&Effect::StopDictation {
+            keep_to_sample: u64::MAX
+        }));
+        assert_eq!(machine.state(), VaState::Unavailable);
     }
 
     #[test]

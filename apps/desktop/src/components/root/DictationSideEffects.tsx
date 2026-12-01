@@ -286,13 +286,17 @@ const beginVoiceTake = (
   // because a later manual start would otherwise inherit this wake boundary.
   const controller = controllerRef.current;
   if (!controller) return;
+  // A start that lands while a take is already running must not set the refs:
+  // the running take owns them, and leaving them set would make the next manual
+  // dictation inherit a stale wake boundary and phrase trimming.
+  if (controller.isActive) return;
   cueRef.current = payload.cue === "start" ? "start" : null;
   // Bind the wake boundary to this specific attempt instead of a module
   // global, so an unrelated manual start cannot inherit it.
   voiceRefs.keepFromSample.current = payload.phraseEndSample ?? null;
   // Mark the take as voice-activated so phrase trimming applies only to it.
   voiceRefs.origin.current = true;
-  if (!controller.isActive) controller.toggle();
+  controller.toggle();
 };
 
 const endVoiceTake = (

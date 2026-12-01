@@ -13046,7 +13046,7 @@ pub fn voice_activation_start(
     let sample_rate = warm
         .warm_sample_rate()
         .or_else(|| recorder.current_sample_rate())
-        .unwrap_or(48_000);
+        .ok_or_else(|| "the microphone capture rate is unknown".to_owned())?;
     let (handle, tap) = crate::voice_activation::worker::spawn(
         crate::voice_activation::worker::WorkerConfig {
             start_phrase: args.start_phrase,

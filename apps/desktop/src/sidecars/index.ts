@@ -90,6 +90,16 @@ class LocalTranscriptionSidecarFacade {
     return runtime.baseUrl;
   }
 
+  /**
+   * Pins the CPU sidecar for the lifetime of the voice activation worker, so a
+   * long silence cannot idle-dispose the process its segments are posted to.
+   * Returns a release function (safe to call multiple times).
+   */
+  async acquireActivationLease(): Promise<() => void> {
+    await this.cpuSidecar.ensureStarted();
+    return this.cpuSidecar.acquireActivityLease();
+  }
+
   async listModelStatuses({
     preferGpu,
     validate = true,

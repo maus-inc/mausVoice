@@ -27,6 +27,17 @@ const voiceActivationPreferences = () => getMyUserPreferences(getAppState());
 const isVoiceActivationEnabled = (): boolean =>
   voiceActivationPreferences()?.voiceActivationEnabled === true;
 
+/**
+ * Pins the sidecar for as long as the worker runs, so a long silence cannot let
+ * the idle dispose kill the process the worker posts segments to.
+ */
+let activationLease: (() => void) | null = null;
+
+const releaseActivationLease = (): void => {
+  activationLease?.();
+  activationLease = null;
+};
+
 type ActivationConfig = {
   startPhrase: string;
   stopPhrase: string;
@@ -159,12 +170,20 @@ const prepareLocalModel = async (): Promise<PreparedModel | null> => {
 const startVoiceActivation = async (): Promise<boolean> => {
   const config = resolveActivationConfig();
   if (!config) return false;
-  const prepared = await prepareLocalModel();
-  if (!prepared) return false;
-  // A disable may land while the sidecar URL resolves, so re-check before start
-  // to avoid recognition beginning after the user turned it off.
-  if (!isVoiceActivationEnabled()) return false;
   try {
+    // Pin the sidecar before resolving its URL so it cannot idle-dispose
+    // between prepare and start, leaving the worker on a dead port.
+    if (!activationLease) {
+      activationLease =
+        await getLocalTranscriptionSidecarManager().acquireActivationLease();
+    }
+    const prepared = await prepareLocalModel();
+    // A disable may land while the sidecar URL resolves, so re-check before
+    // start to avoid recognition beginning after the user turned it off.
+    if (!prepared || !isVoiceActivationEnabled()) {
+      releaseActivationLease();
+      return false;
+    }
     await invoke("voice_activation_start", {
       args: {
         sidecarUrl: prepared.sidecarUrl,
@@ -176,6 +195,7 @@ const startVoiceActivation = async (): Promise<boolean> => {
     });
     return true;
   } catch (error) {
+    releaseActivationLease();
     getLogger().error(`Voice activation could not start: ${error}`);
     return false;
   }
@@ -315,5 +335,6 @@ export const loadVoiceActivationSampleAudio = async (
 };
 
 const stopVoiceActivation = async (): Promise<void> => {
+  releaseActivationLease();
   await invoke("voice_activation_stop");
 };
