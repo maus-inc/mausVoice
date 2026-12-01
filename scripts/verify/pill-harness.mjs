@@ -1124,11 +1124,28 @@ const runDrag = async (drag) => {
   };
   const from = point(drag.from, "from");
   const to = point(drag.to, "to");
-  const pressHoldMs = Number(drag.pressHoldMs ?? 700);
-  const moveMs = Number(drag.moveMs ?? 300);
-  const dwellMs = Number(drag.dwellMs ?? 220);
-  const settleMs = Number(drag.settleMs ?? 900);
-  const segments = Math.max(1, Number(drag.steps ?? 12));
+  // A duration is either absent, and the default stands, or a finite number of
+  // milliseconds. Anything else fails with the field named: a coerced `NaN`
+  // reaches `setTimeout` as zero, so the gesture would run with a stage missing
+  // and the clip would be evidence for a drag that never happened.
+  const duration = (value, fallback, label) => {
+    if (value === undefined) return fallback;
+    const ms = Number(value);
+    if (!Number.isFinite(ms) || ms < 0)
+      fail(`drag.${label} must be a number of milliseconds`);
+    return ms;
+  };
+  const pressHoldMs = duration(drag.pressHoldMs, 700, "pressHoldMs");
+  const moveMs = duration(drag.moveMs, 300, "moveMs");
+  const dwellMs = duration(drag.dwellMs, 220, "dwellMs");
+  const settleMs = duration(drag.settleMs, 900, "settleMs");
+  // The step count is the one that cannot be repaired by a default: a `NaN` here
+  // skips the travel loop entirely, so the drag presses, holds and releases at
+  // the starting point and records a gesture with no movement in it.
+  const steps = drag.steps === undefined ? 12 : Number(drag.steps);
+  if (!Number.isFinite(steps) || steps < 1)
+    fail("drag.steps must be at least one step");
+  const segments = Math.max(1, Math.round(steps));
   const run = (...args) => {
     const result = spawnSync(xdo, args, {
       env: xEnv({ DISPLAY }),
