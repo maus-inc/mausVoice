@@ -243,7 +243,9 @@ box for the whole recording would leave an opaque margin in the narrower states.
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `Xvfb exited` with `Failed to activate virtual core keyboard` | `xkbcomp` or `xkeyboard-config` is not where the server looks | `node scripts/verify/pill-harness.mjs setup` re-links both (needs sudo) |
-| `the pill never mapped a window` | the pill only shows itself after a `visibility` message | the harness sends one before it looks; if it persists, check `doctor` and `/tmp/pill-vendor/Xvfb.log` |
+| `the pill never mapped a window` | the pill only shows itself after a `visibility` message, and it quits as soon as stdin reaches EOF | the harness sends one before it looks and holds stdin open; if it persists, check `doctor` and `/tmp/pill-vendor/Xvfb.log` |
+| `no window` although the pill logged `ready` | GTK titles the toplevel with the executable's basename, so a binary copied to `/tmp/pill-head` answers to `pill-head`, not to `mausvoice-gtk-pill` | search by class or by geometry, not by a window name you assumed; `xdotool search --class ""` plus `getwindowname` lists everything that exists |
+| a bare launch prints `ready`, then exits, and maps nothing | stdin was a closed descriptor, so the reader hit EOF and queued `Quit` before the first frame | hold the pipe open (`sleep 3600 > fifo &`), or drive the pill through the harness |
 | `cargo build` fails in `cairo-sys-rs` | `PKG_CONFIG_PATH` is missing the sysroot's `share/pkgconfig` | use `build`, which sets the three pkg-config variables |
 | `fetching ffmpeg failed` | `gh api` truncates large blobs when stdout is captured | fixed: the fetch writes through a file descriptor |
 | `No such filter: 'drawtext'` | the vendored ffmpeg is a static build without freetype | fixed: captions are an ASS track rendered with libass |

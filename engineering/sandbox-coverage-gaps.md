@@ -57,7 +57,7 @@ These constraints belong to the sandbox runtime itself and cannot be closed by v
   exec /tmp/gtk-sysroot/usr/bin/Xvfb :97 -screen 0 1280x800x24 -ac -nolisten tcp -noreset'
   ```
 
-  `XKB_CONFIG_ROOT` and `XLOCALEDIR` do not fix it and `Xvfb` has no `-xkbdir`. Under that server `import -window root` captures the screen, but `packages/rust_gtk_pill` maps no X window into it: `xdotool search --pid` returns nothing and the root capture is blank, so the pill's motion still cannot be recorded this way.
+  `XKB_CONFIG_ROOT` and `XLOCALEDIR` do not fix it and `Xvfb` has no `-xkbdir`. Once the server is up, `packages/rust_gtk_pill` renders in it and `import -window root` captures real frames, but only after two things that are easy to miss: the pill exits the moment stdin reaches EOF, so it needs a pipe that stays open, and it starts `Visibility::Hidden`, so it maps nothing until it receives `{"type":"visibility","visibility":"persistent"}`. A pill launched with a closed stdin and no visibility message prints `ready` and then exits without ever mapping a window, which is what makes this look like an X server problem rather than a launch one. `docs/visual-verification/pill-harness.md` carries the working recipe for a pointer gesture.
 
 - **Sandbox resource ceilings.** Memory limits require `CARGO_BUILD_JOBS=1` on `cargo test` to avoid linker OOM kills, and workspace snapshot caps require keeping fetched toolchains, `CARGO_HOME`, and `CARGO_TARGET_DIR` under `/tmp`.
 
