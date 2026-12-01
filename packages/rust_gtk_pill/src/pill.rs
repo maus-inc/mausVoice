@@ -274,6 +274,9 @@ fn on_reset_position(
     state_tick.save_guard.borrow_mut().drag_cancelled();
     state_tick.selector_placement.borrow_mut().reset();
     state_tick.crossing.borrow_mut().reset();
+    // The window a boundary was measured against is gone with the placement, so
+    // the shape it produced goes too rather than persisting across the move.
+    state_tick.boundary.borrow_mut().reset();
     state_tick.has_saved_position.set(false);
     state_tick.saved_display_id.set(None);
     state_tick
@@ -1063,6 +1066,7 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         hover_intent: RefCell::new(rust_pill_shared::hover::HoverIntent::new()),
         selector_placement: RefCell::new(rust_pill_shared::placement::SelectorPlacement::new()),
         crossing: RefCell::new(rust_pill_shared::deform::CrossingDeform::new()),
+        boundary: RefCell::new(rust_pill_shared::boundary::BoundaryRig::new()),
         hover_probed: Cell::new(false),
         hover_probe_x: Cell::new(0.0),
         hover_probe_y: Cell::new(0.0),
@@ -2139,6 +2143,73 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
         state.flash_blue_active.set(true);
         state.flash_blue_elapsed.set(0.0);
     }
+
+    // The application window the pill is over shapes it too, on the same
+    // paint-only terms as the crossing above (issue #428). The query is an IPC
+    // round-trip, so it is gated: only its answer is polled, and the shape it
+    // produces still springs at frame rate.
+    let now = drag_clock_now();
+    if state.boundary.borrow().is_due(now) {
+        state.boundary.borrow().note_poll(now);
+        if let Some(contact) =
+            application_window_contact(window, state, (mx, my, mw, mh), (cx, cy), rm)
+        {
+            state.boundary.borrow_mut().set_target(contact);
+        }
+    }
+    state
+        .boundary
+        .borrow_mut()
+        .advance(SPRING_STIFFNESS, dt, rm);
+}
+
+/// How much the application window under the pill is shaping it, per backend.
+///
+/// X11 can answer: the root window's children are the top-level windows and the
+/// server can translate their corners into root space. Wayland cannot, by
+/// design -- a client is not told where its surface is, let alone where another
+/// application's window is -- so a Wayland pill has no boundary to meet and
+/// answers [`rust_pill_shared::boundary::WindowContact::NONE`]. That is the
+/// documented fallback rather than a gap: the pill keeps 1:1 tracking, its
+/// clamps and its reduced-motion behaviour, and only the elastic shape is absent.
+fn application_window_contact(
+    window: &gtk::Window,
+    state: &PillState,
+    monitor: (f64, f64, f64, f64),
+    centre: (f64, f64),
+    rm: bool,
+) -> Option<rust_pill_shared::boundary::WindowContact> {
+    if rm || state.backend.get() != Backend::X11 {
+        return Some(rust_pill_shared::boundary::WindowContact::NONE);
+    }
+    let scale = x11::x11_root_scale(window);
+    if !scale.is_finite() || scale <= 0.0 {
+        return Some(rust_pill_shared::boundary::WindowContact::NONE);
+    }
+    // Every rectangle below is in root pixels, the space the X server answers in
+    // and the space `crossing_monitor` already reports the monitor in. The pill
+    // rectangle comes from the same function the crossing probe does, so the two
+    // can never describe the painted pill differently.
+    let live = x11_pill_center(state, scale)?;
+    let Some((root_x, root_y)) = live.root else {
+        return Some(rust_pill_shared::boundary::WindowContact::NONE);
+    };
+    let (_, _, pw, ph) =
+        draw::pill_position(state, state.draw_width.get(), state.draw_height.get());
+    let pill = rust_pill_shared::edge::MonitorRect::without_id(
+        root_x - pw * scale / 2.0,
+        root_y - ph * scale / 2.0,
+        pw * scale,
+        ph * scale,
+    );
+    let work =
+        rust_pill_shared::edge::MonitorRect::without_id(monitor.0, monitor.1, monitor.2, monitor.3);
+    Some(rust_pill_shared::boundary::window_contact(
+        pill,
+        x11::application_window_at(window, centre),
+        work,
+        rm,
+    ))
 }
 
 /// Advances hover intent one frame from the latest probe and reports edges.

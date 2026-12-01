@@ -1,0 +1,1047 @@
+//! Environmental boundary influence shared by the three pill renderers.
+//!
+//! Issue #428 asks for the pill to react to the surfaces it meets, not only to
+//! the monitor it sits on. Two of those surfaces are already shared:
+//! [`crate::edge`] repels the pill from a monitor edge and [`crate::deform`]
+//! gives it an impulse when it crosses a monitor seam. This module covers the
+//! third: the rectangle of the application window underneath the pill.
+//!
+//! The contract mirrors the other two in the one way that matters. **Position
+//! is never changed here.** The drag controller owns where the pill is, and it
+//! tracks the pointer 1:1 while held; nothing in this module can introduce a
+//! lag, a snap, or a grab-offset error, because nothing in this module moves
+//! anything. It answers only how the pill *looks* as it crosses a window edge:
+//! a squeeze along the axis being crossed, a small stretch on the perpendicular
+//! axis, and two 0..1 emphasis channels the renderer spends on its own layers
+//! (a temporary lift, and an interaction contact tint).
+//!
+//! That makes the output paint-only, exactly like [`crate::deform`]: hit
+//! regions, saved positions and selection state never see it.
+//!
+//! Reduced motion is a hard gate rather than a scale factor. It answers
+//! [`WindowContact::NONE`], which is the same answer the monitor crossing gives,
+//! so a user who asked for less motion loses the elastic deformation and keeps
+//! every constraint and every 1:1 tracking guarantee.
+//!
+//! Nothing here is platform-specific. The platforms differ in where the window
+//! rectangle comes from and in whether they can supply one at all; a platform
+//! that cannot (Wayland compositors own placement and expose no absolute window
+//! geometry) passes `None` and gets [`WindowContact::NONE`], which is the clean
+//! fallback issue #428 asks for. That is why [`window_contact`] takes an
+//! `Option`: the "unsupported" answer is a value in the type, not a branch a
+//! caller has to remember to write.
+
+use std::cell::Cell;
+
+use crate::edge::MonitorRect;
+use crate::spring::spring_01;
+
+/// Engagement depth that reaches full deformation, as a fraction of the
+/// window's shorter side. The window is usually smaller than a display, so the
+/// band is measured against the window rather than against the monitor work
+/// area the way [`crate::edge::EDGE_BAND_FRACTION`] is.
+pub const WINDOW_BAND_FRACTION: f64 = 0.05;
+
+/// Floor for that band, in px, so a small utility window still has a usable
+/// engagement range instead of a band that collapses to zero.
+pub const WINDOW_MIN_BAND: f64 = 24.0;
+
+/// Peak squeeze along the axis whose edge is being crossed. Deliberately
+/// smaller than [`crate::deform::CROSS_SQUEEZE`] (0.14): a monitor crossing is a
+/// single impulse that decays, while this one is sustained for as long as the
+/// pill straddles the edge, so the same peak would read as a much bigger event.
+pub const WINDOW_SQUEEZE: f64 = 0.06;
+
+/// Peak stretch on the perpendicular axis. Same relationship to
+/// [`crate::deform::CROSS_STRETCH`] as the squeeze above.
+pub const WINDOW_STRETCH: f64 = 0.04;
+
+/// A window that covers at least this fraction of the monitor on both axes is
+/// the desktop shell rather than an application window, and is not an edge the
+/// user would recognise meeting the pill.
+///
+/// Every platform reports the desktop as an ordinary top-level window: the
+/// Windows shell, Finder on macOS, and the root/desktop client on X11. Rejecting
+/// it here rather than in each platform's query means all three agree on what
+/// counts, and a platform that forgets to filter simply degrades to the shared
+/// answer instead of drawing a boundary at the monitor's own edges.
+pub const WINDOW_SHELL_FRACTION: f64 = 0.98;
+
+/// How often a renderer re-reads the application window.
+///
+/// The query behind it is an IPC round-trip to the window server -- on macOS
+/// `CGWindowListCopyWindowInfo` walks every on-screen window, and Apple's own
+/// documentation warns against calling it frequently -- so it is deliberately not
+/// a per-frame cost. It matches [`crate::layout::LAYOUT_POLL_SECONDS`], which is
+/// the same trade for the same reason: two reads a second is far slower than a
+/// window can be switched and far faster than a user notices, and the shape itself
+/// still animates at frame rate because only the *target* comes from the query.
+///
+/// A pill is stationary most of the time, which is the case this optimises for.
+/// A drag that moves the pill onto a new window is up to half a second stale on
+/// its first frame and exact from the next read onward; at a typical drag speed
+/// that is one pill-width of travel, which is why the interval is not longer.
+pub const WINDOW_POLL_SECONDS: f64 = 0.5;
+
+/// Peak brightening of the pill's border at full contact, as a fraction of the
+/// border's own alpha.
+///
+/// The "temporary lift" and "interaction tint" of the design are spent here
+/// rather than as geometry: the pill brightens as it meets a window and does not
+/// move, so nothing about the lift can become a position change by another name,
+/// and all three renderers spend the same amount.
+pub const WINDOW_BORDER_LIFT: f64 = 0.6;
+
+/// Peak stroke width of the contact ring, in px, at full contact.
+///
+/// The ring is drawn inside the pill's own outline. A small dedicated width keeps
+/// it reading as a contact highlight instead of as a second border.
+pub const WINDOW_CONTACT_RING_PX: f64 = 1.5;
+
+/// How far the pill has crossed the window's edges, each normalised to 0..1.
+///
+/// Two axes rather than one shape, because the axes are the integrated state:
+/// the shape is derived from them every frame, so a change to
+/// [`WINDOW_SQUEEZE`] or [`WINDOW_STRETCH`] is a paint decision and never has to
+/// be re-tuned in the integrator.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct WindowContact {
+    pub depth_x: f64,
+    pub depth_y: f64,
+}
+
+impl WindowContact {
+    /// No engagement at all: the pill is round and nothing is emphasised.
+    pub const NONE: Self = Self {
+        depth_x: 0.0,
+        depth_y: 0.0,
+    };
+
+    /// Whether the pill has reached any window edge.
+    pub fn engaged(&self) -> bool {
+        self.depth_x > 0.0 || self.depth_y > 0.0
+    }
+
+    /// The paint state these depths produce.
+    ///
+    /// Squeezing one axis stretches the other by a smaller, paired constant, the
+    /// same relationship [`crate::deform`] uses, so the shape reads as one
+    /// material being pushed rather than as two independent scales. Both depths
+    /// are clamped, so a caller that built a contact by hand cannot drive the
+    /// shape outside its documented range.
+    pub fn influence(&self) -> BoundaryInfluence {
+        let x = self.depth_x.clamp(0.0, 1.0);
+        let y = self.depth_y.clamp(0.0, 1.0);
+        if x == 0.0 && y == 0.0 {
+            return BoundaryInfluence::at_rest();
+        }
+        BoundaryInfluence {
+            scale_x: 1.0 - WINDOW_SQUEEZE * x + WINDOW_STRETCH * y,
+            scale_y: 1.0 - WINDOW_SQUEEZE * y + WINDOW_STRETCH * x,
+            lift: x.max(y),
+            contact: (x + y).clamp(0.0, 1.0),
+        }
+    }
+}
+
+/// How the pill should look for one frame. `at_rest` is the identity.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BoundaryInfluence {
+    /// Paint scale about the pill centre on each axis. Both are exactly 1.0 at
+    /// rest, and bounded by [`WINDOW_SQUEEZE`] and [`WINDOW_STRETCH`] otherwise.
+    pub scale_x: f64,
+    pub scale_y: f64,
+    /// 0..1 emphasis for the renderer's raised layer. "Temporary lift" in the
+    /// Liquid Glass sense: the pill looks picked up, and it does not move. Spent
+    /// through [`PillTransform::border_lift`].
+    pub lift: f64,
+    /// 0..1 emphasis for the renderer's interaction tint. Spent as a contact ring
+    /// inside the outline, not as a colour change, through
+    /// [`PillTransform::contact_ring_px`].
+    pub contact: f64,
+}
+
+impl BoundaryInfluence {
+    /// The identity: no window influence at all.
+    pub const fn at_rest() -> Self {
+        Self {
+            scale_x: 1.0,
+            scale_y: 1.0,
+            lift: 0.0,
+            contact: 0.0,
+        }
+    }
+
+    /// Whether this frame asks the renderer to draw anything different.
+    pub fn deformed(&self) -> bool {
+        self.scale_x != 1.0 || self.scale_y != 1.0
+    }
+
+    /// Whether any emphasis channel is non-zero.
+    pub fn emphasised(&self) -> bool {
+        self.lift != 0.0 || self.contact != 0.0
+    }
+}
+
+impl Default for BoundaryInfluence {
+    fn default() -> Self {
+        Self::at_rest()
+    }
+}
+
+/// A rectangle with positive, finite extent and a finite far corner.
+///
+/// The same test [`MonitorRect`] applies internally, written out here because a
+/// window rectangle from a platform API arrives with no such guarantee: a
+/// minimised window, a hidden one, and a query that failed all produce a
+/// zero-sized or non-finite rectangle, and every one of those must read as "no
+/// window" instead of as a boundary at the origin.
+fn usable(rect: MonitorRect) -> bool {
+    rect.x.is_finite()
+        && rect.y.is_finite()
+        && rect.width.is_finite()
+        && rect.height.is_finite()
+        && rect.width > 0.0
+        && rect.height > 0.0
+        && rect.right().is_finite()
+        && rect.bottom().is_finite()
+}
+
+/// Whether two rectangles share any extent on the vertical axis.
+fn overlaps_vertically(pill: MonitorRect, window: MonitorRect) -> bool {
+    pill.y < window.bottom() && pill.bottom() > window.y
+}
+
+/// Whether two rectangles share any extent on the horizontal axis.
+fn overlaps_horizontally(pill: MonitorRect, window: MonitorRect) -> bool {
+    pill.x < window.right() && pill.right() > window.x
+}
+
+/// The engagement band on one axis. Measured against the window's shorter side
+/// so the band is a property of the window being crossed, then floored so a
+/// small window still has a range, then capped at the pill's own extent on that
+/// axis so full engagement is reachable at all.
+fn band(window: MonitorRect, pill_extent: f64) -> f64 {
+    let reference = window.width.min(window.height);
+    (reference * WINDOW_BAND_FRACTION)
+        .max(WINDOW_MIN_BAND)
+        .min(pill_extent)
+        .max(0.0)
+}
+
+/// How far the pill has crossed one edge, normalised to 0..1.
+///
+/// `depth` is the distance the pill has travelled past the edge line. Negative
+/// means it has not reached the edge at all, which is the common case and
+/// answers 0.
+fn normalised(depth: f64, band: f64) -> f64 {
+    if !depth.is_finite() || !band.is_finite() || band <= 0.0 || depth <= 0.0 {
+        return 0.0;
+    }
+    (depth / band).clamp(0.0, 1.0)
+}
+
+/// How far the pill has crossed the window's horizontal edges, 0..1.
+///
+/// Both edges are considered and the larger depth wins. A pill fully inside the
+/// window has crossed neither, so this answers 0 and the pill relaxes -- which is
+/// what makes the influence feel like a boundary being met rather than a
+/// permanent state.
+fn horizontal_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> f64 {
+    if !overlaps_vertically(pill, window) {
+        return 0.0;
+    }
+    let across_left = if pill.x < window.x && pill.right() > window.x {
+        pill.right() - window.x
+    } else {
+        0.0
+    };
+    let across_right = if pill.right() > window.right() && pill.x < window.right() {
+        window.right() - pill.x
+    } else {
+        0.0
+    };
+    normalised(across_left.max(across_right), band)
+}
+
+/// How far the pill has crossed the window's vertical edges, 0..1. The mirror of
+/// [`horizontal_depth`].
+fn vertical_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> f64 {
+    if !overlaps_horizontally(pill, window) {
+        return 0.0;
+    }
+    let across_top = if pill.y < window.y && pill.bottom() > window.y {
+        pill.bottom() - window.y
+    } else {
+        0.0
+    };
+    let across_bottom = if pill.bottom() > window.bottom() && pill.y < window.bottom() {
+        window.bottom() - pill.y
+    } else {
+        0.0
+    };
+    normalised(across_top.max(across_bottom), band)
+}
+
+/// Whether `window` is the desktop shell rather than an application window.
+///
+/// See [`WINDOW_SHELL_FRACTION`]. Both axes have to be covered: a tall window
+/// that spans the monitor's width is an ordinary maximised editor, and its
+/// vertical edges are real boundaries.
+fn window_covers_monitor(window: MonitorRect, monitor: MonitorRect) -> bool {
+    window.width >= monitor.width * WINDOW_SHELL_FRACTION
+        && window.height >= monitor.height * WINDOW_SHELL_FRACTION
+}
+
+/// How much the window under the pill is shaping it this frame.
+///
+/// `pill` is the painted pill rectangle -- the thing the user sees -- not the
+/// transparent host window the platform renders it inside. The host window is
+/// several times the pill's size, so passing it here would have the pill "cross"
+/// every edge long before it visibly reached one.
+///
+/// `window` is the frontmost application window in the same coordinate space, or
+/// `None` when the platform cannot supply one. `monitor` is the full bounds of
+/// the monitor owning the pill centre; it is only used to reject a snapshot that
+/// is not self-consistent, because a window rectangle from a different space
+/// would otherwise be read as a boundary somewhere on the desk.
+///
+/// Reduced motion answers [`WindowContact::NONE`].
+pub fn window_contact(
+    pill: MonitorRect,
+    window: Option<MonitorRect>,
+    monitor: MonitorRect,
+    reduced_motion: bool,
+) -> WindowContact {
+    if reduced_motion {
+        return WindowContact::NONE;
+    }
+    let Some(window) = window.filter(|window| usable(*window)) else {
+        return WindowContact::NONE;
+    };
+    if !usable(pill) || !usable(monitor) {
+        return WindowContact::NONE;
+    }
+    // The desktop shell is not a window edge. Checked before the overlap test
+    // below, because the shell always overlaps.
+    if window_covers_monitor(window, monitor) {
+        return WindowContact::NONE;
+    }
+    // A window that shares no extent with the monitor is geometry from another
+    // space or from a snapshot that has already been superseded. Either way it
+    // describes no boundary the pill could be meeting.
+    if window.right() <= monitor.x
+        || window.x >= monitor.right()
+        || window.bottom() <= monitor.y
+        || window.y >= monitor.bottom()
+    {
+        return WindowContact::NONE;
+    }
+    let band = band(window, pill.width.min(pill.height));
+    WindowContact {
+        depth_x: horizontal_depth(pill, window, band),
+        depth_y: vertical_depth(pill, window, band),
+    }
+}
+
+/// The paint state for one frame, without any smoothing.
+///
+/// The convenience wrapper most callers want: `window_contact(..).influence()`.
+/// A renderer that draws the target directly, with no spring of its own, is
+/// still correct -- it just steps between shapes instead of easing between them,
+/// which is why [`BoundaryRig`] exists.
+pub fn boundary_influence(
+    pill: MonitorRect,
+    window: Option<MonitorRect>,
+    monitor: MonitorRect,
+    reduced_motion: bool,
+) -> BoundaryInfluence {
+    window_contact(pill, window, monitor, reduced_motion).influence()
+}
+
+/// Smoothed boundary influence for one renderer.
+///
+/// The pure [`window_contact`] answers where the pill has reached; this
+/// integrates toward that answer so the shape follows with the same critically
+/// damped spring the pill's other transitions use. Without it, dragging across a
+/// window edge would step the silhouette between two shapes on consecutive
+/// frames, which is the one thing a liquid surface must not do.
+#[derive(Debug, Clone)]
+pub struct BoundaryRig {
+    depth_x: Cell<f64>,
+    depth_x_vel: Cell<f64>,
+    depth_y: Cell<f64>,
+    depth_y_vel: Cell<f64>,
+    reduced: Cell<bool>,
+    target: Cell<WindowContact>,
+    polled_at: Cell<f64>,
+}
+
+impl Default for BoundaryRig {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BoundaryRig {
+    pub fn new() -> Self {
+        Self {
+            depth_x: Cell::new(0.0),
+            depth_x_vel: Cell::new(0.0),
+            depth_y: Cell::new(0.0),
+            depth_y_vel: Cell::new(0.0),
+            reduced: Cell::new(false),
+            target: Cell::new(WindowContact::NONE),
+            polled_at: Cell::new(f64::NEG_INFINITY),
+        }
+    }
+
+    /// True while the shape is still moving. The renderer's redraw gate reads it
+    /// to keep painting until the shape reaches its target, the same way
+    /// [`crate::deform::CrossingDeform::animating`] is read.
+    ///
+    /// The test is the velocity, not the depth. A pill resting against a window
+    /// edge is fully engaged and stationary -- deformed, but not moving -- and a
+    /// gate that watched the depth would keep asking for frames for as long as
+    /// the pill sat there. `spring_01` snaps a settled spring to zero velocity,
+    /// so this stops on the frame the shape lands.
+    pub fn animating(&self) -> bool {
+        self.depth_x_vel.get() != 0.0 || self.depth_y_vel.get() != 0.0
+    }
+
+    /// True when the last advance was under reduced motion. The renderer reads it
+    /// to skip the emphasis channels as well as the deformation, so the
+    /// preference removes the whole effect rather than half of it.
+    pub fn reduced(&self) -> bool {
+        self.reduced.get()
+    }
+
+    /// Whether it is time to re-read the application window.
+    ///
+    /// Renderers ask this *before* querying, because the query is the expensive
+    /// half; calling it every frame only for the interval to discard the answer
+    /// pays for a window-server round trip 29 times out of 30. See
+    /// [`WINDOW_POLL_SECONDS`].
+    pub fn is_due(&self, now: f64) -> bool {
+        if !now.is_finite() {
+            return false;
+        }
+        let then = self.polled_at.get();
+        if !then.is_finite() {
+            // Never read. A launch has no window to compare against, so the first
+            // frame always queries; the sentinel is why this cannot be an elapsed
+            // comparison, since subtracting it would be infinite.
+            return true;
+        }
+        now - then >= WINDOW_POLL_SECONDS
+    }
+
+    /// Record that the window was just read, so [`Self::is_due`] measures from
+    /// this read rather than the last one.
+    pub fn note_poll(&self, now: f64) {
+        if now.is_finite() {
+            self.polled_at.set(now);
+        }
+    }
+
+    /// Forget the window. Used when the platform re-homes the pill itself, and
+    /// after a display change, so a boundary that no longer exists cannot keep
+    /// the pill deformed.
+    ///
+    /// The poll deadline is left alone: this forgets a window, it does not tell
+    /// the renderer when to look for the next one, and re-arming the deadline
+    /// here would let a repeated forget turn into a per-frame query.
+    pub fn reset(&mut self) {
+        self.depth_x.set(0.0);
+        self.depth_x_vel.set(0.0);
+        self.depth_y.set(0.0);
+        self.depth_y_vel.set(0.0);
+        self.reduced.set(false);
+        self.target.set(WindowContact::NONE);
+    }
+
+    /// Current paint state, suitable for the renderer whether or not a frame has
+    /// been advanced since the last one.
+    pub fn influence(&self) -> BoundaryInfluence {
+        WindowContact {
+            depth_x: self.depth_x.get(),
+            depth_y: self.depth_y.get(),
+        }
+        .influence()
+    }
+
+    /// Store the newest window measurement.
+    ///
+    /// Separate from [`Self::advance`] because the measurement is throttled (see
+    /// [`WINDOW_POLL_SECONDS`]) while the spring is not: the target changes twice
+    /// a second, the shape it pulls toward is recomputed every frame. Clamping
+    /// happens here so a measurement cannot bank depth that `advance` would then
+    /// have to spend frames unwinding.
+    pub fn set_target(&mut self, target: WindowContact) {
+        if !target.depth_x.is_finite() || !target.depth_y.is_finite() {
+            self.target.set(WindowContact::NONE);
+            return;
+        }
+        self.target.set(WindowContact {
+            depth_x: target.depth_x.clamp(0.0, 1.0),
+            depth_y: target.depth_y.clamp(0.0, 1.0),
+        });
+    }
+
+    /// Advance one frame toward the stored target.
+    ///
+    /// `stiffness` is the platform's own spring stiffness, so the boundary
+    /// follows at the speed the rest of the pill's transitions use. Reduced
+    /// motion snaps to rest instead of easing: the elastic behaviour is what the
+    /// preference switches off, and there is no partial version of it that is
+    /// still worth animating.
+    pub fn advance(&mut self, stiffness: f64, dt: f64, reduced_motion: bool) -> BoundaryInfluence {
+        if reduced_motion {
+            self.reset();
+            self.reduced.set(true);
+            return BoundaryInfluence::at_rest();
+        }
+        self.reduced.set(false);
+        let target = self.target.get();
+        spring_01(
+            &self.depth_x,
+            &self.depth_x_vel,
+            target.depth_x,
+            stiffness,
+            dt,
+        );
+        spring_01(
+            &self.depth_y,
+            &self.depth_y_vel,
+            target.depth_y,
+            stiffness,
+            dt,
+        );
+        self.influence()
+    }
+}
+
+/// The paint-only transform a renderer applies around the pill body.
+///
+/// Two deformation sources share one transform rather than nesting two, because
+/// nesting multiplies them: a pill crossing a monitor seam while it straddles an
+/// application window edge would be squeezed twice, and the second squeeze would
+/// compound the first's stretch back out. Multiplying the scales and keeping the
+/// larger lift and contact is what makes the two effects compose into one shape
+/// instead of two shapes overlaid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PillTransform {
+    /// Paint scale about the pill centre on each axis.
+    pub scale_x: f64,
+    pub scale_y: f64,
+    /// 0..1 emphasis for the renderer's raised layer.
+    pub lift: f64,
+    /// 0..1 emphasis for the renderer's interaction tint.
+    pub contact: f64,
+}
+
+impl PillTransform {
+    /// No transform: the renderer draws the pill exactly as laid out.
+    pub const IDENTITY: Self = Self {
+        scale_x: 1.0,
+        scale_y: 1.0,
+        lift: 0.0,
+        contact: 0.0,
+    };
+
+    /// Whether the renderer has to push a transform before drawing.
+    pub fn deformed(&self) -> bool {
+        self.scale_x != 1.0 || self.scale_y != 1.0
+    }
+
+    /// Whether any emphasis channel is non-zero.
+    pub fn emphasised(&self) -> bool {
+        self.lift != 0.0 || self.contact != 0.0
+    }
+
+    /// The border brightening this transform asks for, as a multiplier on the
+    /// renderer's own border alpha. Exactly 1.0 at rest, so a pile of multiplied
+    /// paint values cannot drift the resting look.
+    pub fn border_lift(&self) -> f64 {
+        1.0 + WINDOW_BORDER_LIFT * self.lift.clamp(0.0, 1.0)
+    }
+
+    /// The contact ring's stroke width in px. Zero at rest, so the ring is not
+    /// drawn at all unless the pill is meeting something.
+    pub fn contact_ring_px(&self) -> f64 {
+        WINDOW_CONTACT_RING_PX * self.contact.clamp(0.0, 1.0)
+    }
+}
+
+impl Default for PillTransform {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+/// Combine a monitor-crossing scale with a window influence into the one
+/// transform the renderer should apply.
+///
+/// `crossing` is [`crate::deform::CrossingDeform::scales`], which is already
+/// `(1, 1)` at rest and under reduced motion. `window` is
+/// [`boundary_influence`]'s answer, likewise. Neither can move the pill, so the
+/// combined transform cannot either: it is paint only, and the clamps keep a
+/// pathological input from producing a scale the renderer cannot draw.
+pub fn pill_transform(crossing: (f64, f64), window: BoundaryInfluence) -> PillTransform {
+    let (cx, cy) = crossing;
+    let cx = if cx.is_finite() { cx } else { 1.0 };
+    let cy = if cy.is_finite() { cy } else { 1.0 };
+    let sx = window.scale_x;
+    let sy = window.scale_y;
+    let sx = if sx.is_finite() { sx } else { 1.0 };
+    let sy = if sy.is_finite() { sy } else { 1.0 };
+    PillTransform {
+        // A renderer that scaled by zero would collapse the pill to a line and
+        // never bring it back; the floor keeps a corrupted input survivable.
+        scale_x: (cx * sx).clamp(PILL_TRANSFORM_MIN, PILL_TRANSFORM_MAX),
+        scale_y: (cy * sy).clamp(PILL_TRANSFORM_MIN, PILL_TRANSFORM_MAX),
+        lift: window.lift.clamp(0.0, 1.0),
+        contact: window.contact.clamp(0.0, 1.0),
+    }
+}
+
+/// Smallest paint scale a transform may carry. Well below any real deformation
+/// and well above zero, so a bad frame stays visible instead of vanishing.
+pub const PILL_TRANSFORM_MIN: f64 = 0.5;
+/// Largest paint scale a transform may carry, for the same reason.
+pub const PILL_TRANSFORM_MAX: f64 = 1.5;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MONITOR: MonitorRect = MonitorRect {
+        x: 0.0,
+        y: 0.0,
+        width: 1920.0,
+        height: 1080.0,
+        id: None,
+    };
+
+    fn rect(x: f64, y: f64, width: f64, height: f64) -> MonitorRect {
+        MonitorRect::without_id(x, y, width, height)
+    }
+
+    /// A pill resting inside a window's left edge, straddling it by `depth`.
+    fn crossing_left_edge(depth: f64) -> (MonitorRect, MonitorRect) {
+        let window = rect(600.0, 300.0, 800.0, 600.0);
+        let pill = rect(600.0 - 48.0 + depth, 700.0, 48.0, 24.0);
+        (pill, window)
+    }
+
+    #[test]
+    fn a_platform_without_window_geometry_is_at_rest() {
+        let (pill, _) = crossing_left_edge(20.0);
+        let influence = boundary_influence(pill, None, MONITOR, false);
+        assert_eq!(influence, BoundaryInfluence::at_rest());
+        assert!(!influence.deformed());
+        assert_eq!(
+            window_contact(pill, None, MONITOR, false),
+            WindowContact::NONE
+        );
+    }
+
+    #[test]
+    fn a_pill_that_has_not_reached_the_window_is_at_rest() {
+        let window = rect(600.0, 300.0, 800.0, 600.0);
+        let pill = rect(100.0, 700.0, 48.0, 24.0);
+        assert_eq!(
+            boundary_influence(pill, Some(window), MONITOR, false),
+            BoundaryInfluence::at_rest()
+        );
+    }
+
+    #[test]
+    fn crossing_a_window_edge_squeezes_the_axis_being_crossed() {
+        let (pill, window) = crossing_left_edge(20.0);
+        let influence = boundary_influence(pill, Some(window), MONITOR, false);
+        assert!(influence.scale_x < 1.0, "the crossed axis must squeeze");
+        assert!(influence.scale_y > 1.0, "the other axis must stretch");
+        assert!(
+            (1.0 - influence.scale_x) <= WINDOW_SQUEEZE + f64::EPSILON,
+            "the squeeze must stay inside its documented bound"
+        );
+        assert!(influence.lift > 0.0 && influence.contact > 0.0);
+    }
+
+    #[test]
+    fn deeper_engagement_deforms_more_until_the_band_is_full() {
+        let shallow_contact = window_contact(
+            crossing_left_edge(4.0).0,
+            Some(crossing_left_edge(4.0).1),
+            MONITOR,
+            false,
+        );
+        let deep_contact = window_contact(
+            crossing_left_edge(24.0).0,
+            Some(crossing_left_edge(24.0).1),
+            MONITOR,
+            false,
+        );
+        let shallow = shallow_contact.influence();
+        let deep = deep_contact.influence();
+        assert!(deep.scale_x < shallow.scale_x);
+        assert!(deep.lift > shallow.lift);
+        // The band is WINDOW_MIN_BAND on a window this size, so 24 px is full.
+        assert!((deep.lift - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn crossing_a_top_edge_squeezes_the_vertical_axis_instead() {
+        let window = rect(600.0, 300.0, 800.0, 600.0);
+        let pill = rect(800.0, 300.0 - 12.0, 48.0, 24.0);
+        let influence = boundary_influence(pill, Some(window), MONITOR, false);
+        assert!(influence.scale_y < 1.0, "the crossed axis must squeeze");
+        assert!(influence.scale_x > 1.0);
+    }
+
+    #[test]
+    fn a_pill_wholly_inside_the_window_relaxes() {
+        let window = rect(600.0, 300.0, 800.0, 600.0);
+        let pill = rect(900.0, 700.0, 48.0, 24.0);
+        assert_eq!(
+            boundary_influence(pill, Some(window), MONITOR, false),
+            BoundaryInfluence::at_rest()
+        );
+    }
+
+    #[test]
+    fn an_edge_crossing_needs_overlap_on_the_perpendicular_axis() {
+        // Directly to the left of the window's left edge but far below it: the
+        // two rectangles share no vertical extent, so nothing was crossed.
+        let window = rect(600.0, 300.0, 800.0, 600.0);
+        let pill = rect(564.0, 1000.0, 48.0, 24.0);
+        assert_eq!(
+            boundary_influence(pill, Some(window), MONITOR, false),
+            BoundaryInfluence::at_rest()
+        );
+    }
+
+    #[test]
+    fn reduced_motion_never_deforms() {
+        let (pill, window) = crossing_left_edge(24.0);
+        let influence = boundary_influence(pill, Some(window), MONITOR, true);
+        assert_eq!(influence, BoundaryInfluence::at_rest());
+        assert!(!influence.deformed());
+        assert!(!influence.emphasised());
+    }
+
+    #[test]
+    fn unusable_window_and_pill_geometry_are_at_rest() {
+        let (pill, window) = crossing_left_edge(20.0);
+        for broken in [
+            rect(600.0, 300.0, 0.0, 600.0),
+            rect(600.0, 300.0, 800.0, 0.0),
+            rect(f64::NAN, 300.0, 800.0, 600.0),
+            rect(600.0, 300.0, f64::INFINITY, 600.0),
+        ] {
+            assert_eq!(
+                boundary_influence(pill, Some(broken), MONITOR, false),
+                BoundaryInfluence::at_rest(),
+                "a window of {broken:?} must not be a boundary"
+            );
+        }
+        assert_eq!(
+            boundary_influence(rect(0.0, 0.0, 0.0, 0.0), Some(window), MONITOR, false),
+            BoundaryInfluence::at_rest()
+        );
+    }
+
+    #[test]
+    fn the_desktop_shell_is_not_a_window_edge() {
+        // The pill has crossed into a shell that covers the whole monitor, which
+        // every platform reports as an ordinary top-level window.
+        let shell = rect(0.0, 0.0, 1920.0, 1080.0);
+        let pill = rect(10.0, 700.0, 48.0, 24.0);
+        assert_eq!(
+            boundary_influence(pill, Some(shell), MONITOR, false),
+            BoundaryInfluence::at_rest()
+        );
+    }
+
+    #[test]
+    fn a_maximised_window_still_has_real_vertical_edges() {
+        // Full width, but not the full height: an ordinary maximised editor, and
+        // the pill reaching its title bar is a boundary the user can see.
+        let editor = rect(0.0, 0.0, 1920.0, 900.0);
+        let pill = rect(900.0, 900.0 - 12.0, 48.0, 24.0);
+        let influence = boundary_influence(pill, Some(editor), MONITOR, false);
+        assert!(influence.deformed());
+        assert!(influence.scale_y < 1.0);
+    }
+
+    #[test]
+    fn a_window_from_another_space_is_not_a_boundary() {
+        // A window on a display that is no longer connected, or a snapshot in a
+        // different coordinate space, sits wholly outside the pill's monitor.
+        let (pill, _) = crossing_left_edge(24.0);
+        let elsewhere = rect(5000.0, 300.0, 800.0, 600.0);
+        assert_eq!(
+            boundary_influence(pill, Some(elsewhere), MONITOR, false),
+            BoundaryInfluence::at_rest()
+        );
+    }
+
+    #[test]
+    fn negative_origins_and_negative_coordinates_are_handled() {
+        // A monitor to the left of the primary one owns negative coordinates.
+        let monitor = rect(-1920.0, 0.0, 1920.0, 1080.0);
+        let window = rect(-1600.0, 300.0, 800.0, 600.0);
+        let pill = rect(-1600.0 - 48.0 + 20.0, 700.0, 48.0, 24.0);
+        let influence = boundary_influence(pill, Some(window), monitor, false);
+        assert!(influence.deformed());
+        assert!(influence.scale_x < 1.0);
+    }
+
+    #[test]
+    fn the_band_scales_with_the_window_but_stays_bounded() {
+        let large = rect(0.0, 0.0, 1600.0, 1000.0);
+        assert!(band(large, 48.0) >= WINDOW_MIN_BAND);
+        // A small window is floored rather than collapsed.
+        let small = rect(0.0, 0.0, 100.0, 100.0);
+        assert_eq!(band(small, 48.0), WINDOW_MIN_BAND);
+        // The band can never exceed the pill, or full engagement is unreachable.
+        assert!(band(large, 12.0) <= 12.0);
+    }
+
+    #[test]
+    fn the_shape_never_leaves_its_documented_range() {
+        // Sweep both depths over the unit square, including beyond it.
+        for step_x in -2..=12 {
+            for step_y in -2..=12 {
+                let x = step_x as f64 / 10.0;
+                let y = step_y as f64 / 10.0;
+                let influence = WindowContact {
+                    depth_x: x,
+                    depth_y: y,
+                }
+                .influence();
+                let low = 1.0 - WINDOW_SQUEEZE - 1e-12;
+                let high = 1.0 + WINDOW_STRETCH + 1e-12;
+                assert!(
+                    (low..=high).contains(&influence.scale_x),
+                    "scale_x {} out of range at ({x}, {y})",
+                    influence.scale_x
+                );
+                assert!((low..=high).contains(&influence.scale_y));
+                assert!((0.0..=1.0).contains(&influence.lift));
+                assert!((0.0..=1.0).contains(&influence.contact));
+            }
+        }
+    }
+
+    #[test]
+    fn the_rig_eases_toward_its_target_and_settles() {
+        let (pill, window) = crossing_left_edge(24.0);
+        let target = window_contact(pill, Some(window), MONITOR, false);
+        let mut rig = BoundaryRig::new();
+        assert_eq!(rig.influence(), BoundaryInfluence::at_rest());
+
+        // One frame cannot reach the target from rest.
+        rig.set_target(target);
+        let first = rig.advance(200.0, 1.0 / 60.0, false);
+        assert!(first.scale_x > target.influence().scale_x, "must ease in");
+        assert!(rig.animating());
+
+        // Enough frames converge on it and stop.
+        let mut last = first;
+        for _ in 0..240 {
+            last = rig.advance(200.0, 1.0 / 60.0, false);
+        }
+        assert!((last.scale_x - target.influence().scale_x).abs() < 1e-6);
+        assert!(
+            !rig.animating(),
+            "a settled rig must stop asking for frames"
+        );
+        // Settled is not the same as round: the pill is still engaged with the
+        // edge it is parked against.
+        assert!(last.deformed());
+    }
+
+    #[test]
+    fn the_rig_returns_to_rest_when_the_pill_leaves_the_edge() {
+        let (pill, window) = crossing_left_edge(24.0);
+        let mut rig = BoundaryRig::new();
+        for _ in 0..60 {
+            rig.set_target(window_contact(pill, Some(window), MONITOR, false));
+            rig.advance(200.0, 1.0 / 60.0, false);
+        }
+        assert!(rig.influence().deformed());
+        // Wholly inside the window: nothing to cross.
+        let inside = rect(900.0, 700.0, 48.0, 24.0);
+        for _ in 0..240 {
+            rig.set_target(window_contact(inside, Some(window), MONITOR, false));
+            rig.advance(200.0, 1.0 / 60.0, false);
+        }
+        assert_eq!(rig.influence(), BoundaryInfluence::at_rest());
+        assert!(!rig.animating());
+    }
+
+    #[test]
+    fn the_rig_snaps_to_rest_under_reduced_motion() {
+        let (pill, window) = crossing_left_edge(24.0);
+        let target = window_contact(pill, Some(window), MONITOR, false);
+        let mut rig = BoundaryRig::new();
+        rig.set_target(target);
+        for _ in 0..30 {
+            rig.advance(200.0, 1.0 / 60.0, false);
+        }
+        assert!(rig.influence().deformed());
+        assert!(!rig.reduced());
+
+        let output = rig.advance(200.0, 1.0 / 60.0, true);
+        assert_eq!(output, BoundaryInfluence::at_rest());
+        assert!(!rig.animating());
+        assert!(rig.reduced());
+        assert_eq!(rig.influence(), BoundaryInfluence::at_rest());
+    }
+
+    #[test]
+    fn the_rig_ignores_a_garbage_contact_instead_of_diverging() {
+        let mut rig = BoundaryRig::new();
+        let garbage = WindowContact {
+            depth_x: f64::NAN,
+            depth_y: f64::INFINITY,
+        };
+        rig.set_target(garbage);
+        let output = rig.advance(200.0, 1.0 / 60.0, false);
+        assert!(output.scale_x.is_finite(), "a NaN contact reached paint");
+        assert!(output.scale_y.is_finite());
+        assert!((0.0..=1.0).contains(&output.lift));
+        assert!((0.0..=1.0).contains(&output.contact));
+    }
+
+    #[test]
+    fn an_undeformed_pair_is_the_identity_transform() {
+        let transform = pill_transform((1.0, 1.0), BoundaryInfluence::at_rest());
+        assert_eq!(transform, PillTransform::IDENTITY);
+        assert!(!transform.deformed());
+        assert!(!transform.emphasised());
+        // Rest is exactly the values the renderers drew before this module
+        // existed: no brightening multiplier, and no ring to stroke.
+        assert_eq!(transform.border_lift(), 1.0);
+        assert_eq!(transform.contact_ring_px(), 0.0);
+    }
+
+    #[test]
+    fn the_two_deformation_sources_compose_into_one_scale() {
+        // A crossing squeeze on X and a window squeeze on X must not be applied
+        // one after the other: the renderer pushes one transform.
+        let window = WindowContact {
+            depth_x: 1.0,
+            depth_y: 0.0,
+        }
+        .influence();
+        let transform = pill_transform((0.9, 1.05), window);
+        assert!((transform.scale_x - 0.9 * window.scale_x).abs() < 1e-12);
+        assert!((transform.scale_y - 1.05 * window.scale_y).abs() < 1e-12);
+        assert!((transform.lift - window.lift).abs() < 1e-12);
+        assert!((transform.border_lift() - (1.0 + WINDOW_BORDER_LIFT)).abs() < 1e-12);
+        assert!((transform.contact_ring_px() - WINDOW_CONTACT_RING_PX).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_emphasis_channels_are_bounded_and_never_leave_the_pill_small() {
+        // A ring wider than the pill would invert its rounded rect, and a scale
+        // outside the documented range would let a hand-built contact drive the
+        // shape anywhere. Both are clamped at the source.
+        let full = PillTransform {
+            scale_x: 1.0,
+            scale_y: 1.0,
+            lift: 7.0,
+            contact: 9.0,
+        };
+        assert!((full.border_lift() - (1.0 + WINDOW_BORDER_LIFT)).abs() < 1e-12);
+        assert!((full.contact_ring_px() - WINDOW_CONTACT_RING_PX).abs() < 1e-12);
+        let negative = PillTransform {
+            scale_x: 1.0,
+            scale_y: 1.0,
+            lift: -3.0,
+            contact: -2.0,
+        };
+        assert_eq!(negative.border_lift(), 1.0);
+        assert_eq!(negative.contact_ring_px(), 0.0);
+    }
+
+    #[test]
+    fn a_garbage_crossing_does_not_reach_the_renderer() {
+        let transform = pill_transform(
+            (f64::NAN, f64::INFINITY),
+            WindowContact {
+                depth_x: 1.0,
+                depth_y: 1.0,
+            }
+            .influence(),
+        );
+        assert!(transform.scale_x.is_finite() && transform.scale_y.is_finite());
+        assert!((PILL_TRANSFORM_MIN..=PILL_TRANSFORM_MAX).contains(&transform.scale_x));
+        assert!((PILL_TRANSFORM_MIN..=PILL_TRANSFORM_MAX).contains(&transform.scale_y));
+    }
+
+    #[test]
+    fn a_pathological_crossing_cannot_collapse_the_pill() {
+        // The clamp is the renderer's last line of defence: a zero scale would
+        // collapse the pill to nothing and never bring it back.
+        for crossing in [(0.0, 0.0), (100.0, -100.0)] {
+            let transform = pill_transform(crossing, BoundaryInfluence::at_rest());
+            assert!(transform.scale_x >= PILL_TRANSFORM_MIN);
+            assert!(transform.scale_y >= PILL_TRANSFORM_MIN);
+            assert!(transform.scale_x <= PILL_TRANSFORM_MAX);
+            assert!(transform.scale_y <= PILL_TRANSFORM_MAX);
+        }
+    }
+
+    #[test]
+    fn the_first_frame_is_due_so_a_launch_queries_at_once() {
+        let rig = BoundaryRig::new();
+        assert!(rig.is_due(0.0));
+        assert!(rig.is_due(1_000.0));
+    }
+
+    #[test]
+    fn the_poll_gate_holds_for_the_interval_and_then_reopens() {
+        let rig = BoundaryRig::new();
+        rig.note_poll(10.0);
+        assert!(!rig.is_due(10.0));
+        assert!(!rig.is_due(10.0 + WINDOW_POLL_SECONDS * 0.99));
+        assert!(rig.is_due(10.0 + WINDOW_POLL_SECONDS));
+        rig.note_poll(11.0);
+        assert!(!rig.is_due(11.0 + WINDOW_POLL_SECONDS * 0.5));
+    }
+
+    #[test]
+    fn a_garbage_clock_neither_opens_the_gate_nor_moves_it() {
+        let rig = BoundaryRig::new();
+        rig.note_poll(f64::NAN);
+        assert!(rig.is_due(0.0), "a NaN read must not close the gate");
+        rig.note_poll(5.0);
+        assert!(!rig.is_due(f64::NAN), "a NaN clock must not open it");
+        assert!(!rig.is_due(f64::INFINITY));
+    }
+
+    #[test]
+    fn forgetting_the_window_does_not_rearm_the_poll() {
+        let mut rig = BoundaryRig::new();
+        rig.note_poll(20.0);
+        rig.reset();
+        assert!(!rig.is_due(20.1), "a reset must not become a query");
+    }
+
+    #[test]
+    fn reset_forgets_a_deformation_that_is_still_moving() {
+        let (pill, window) = crossing_left_edge(24.0);
+        let mut rig = BoundaryRig::new();
+        rig.set_target(window_contact(pill, Some(window), MONITOR, false));
+        rig.advance(200.0, 1.0 / 60.0, false);
+        assert!(rig.animating());
+        rig.reset();
+        assert!(!rig.animating());
+        assert!(!rig.reduced());
+        assert_eq!(rig.influence(), BoundaryInfluence::at_rest());
+    }
+}

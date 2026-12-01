@@ -145,19 +145,32 @@ fn paint_pill_attached(
     wh: f64,
     paint: impl FnOnce(&mut Gfx),
 ) {
-    let (dsx, dsy) = state.crossing.borrow().scales();
-    let deformed = dsx != 1.0 || dsy != 1.0;
-    if deformed {
+    let transform = pill_paint_transform(state);
+    if transform.deformed() {
         let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
         let (dcx, dcy) = (rx + pill_w / 2.0, ry + pill_h / 2.0);
         gfx.save();
-        gfx.scale_around(dcx, dcy, dsx, dsy);
+        gfx.scale_around(dcx, dcy, transform.scale_x, transform.scale_y);
     }
 
     paint(gfx);
-    if deformed {
+    if transform.deformed() {
         gfx.restore();
     }
+}
+
+/// The one paint-only transform for this frame.
+///
+/// Both deformation sources are composed here rather than nested, so a pill that
+/// is crossing a monitor seam while it straddles an application window edge
+/// carries one shape instead of two multiplied ones. Nothing here moves the
+/// pill: the transform is pushed around the body and popped again, which is why
+/// hit regions and saved positions are unaffected (issue #428).
+fn pill_paint_transform(state: &PillState) -> rust_pill_shared::boundary::PillTransform {
+    rust_pill_shared::boundary::pill_transform(
+        state.crossing.borrow().scales(),
+        state.boundary.borrow().influence(),
+    )
 }
 
 /// Renders the pill body and its current content (waveform, paused bar,
@@ -176,15 +189,42 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     }
 
     gfx.fill_rounded_rect(rx, ry, pill_w, pill_h, radius, [0.0, 0.0, 0.0, bg_alpha]);
+    // The window the pill is meeting lifts the border and adds an inner ring,
+    // both scaled by how far it has crossed that window's edge. At rest both are
+    // exactly the values this line drew before, so the resting pill is unchanged.
+    let emphasis = pill_paint_transform(state);
     gfx.stroke_rounded_rect(
         rx + 0.5,
         ry + 0.5,
         pill_w - 1.0,
         pill_h - 1.0,
         radius - 0.5,
-        [1.0, 1.0, 1.0, BORDER_ALPHA],
+        [
+            1.0,
+            1.0,
+            1.0,
+            (BORDER_ALPHA * emphasis.border_lift()).min(1.0),
+        ],
         1.0,
     );
+
+    let ring = emphasis.contact_ring_px();
+    if ring > 0.0 {
+        gfx.stroke_rounded_rect(
+            rx + ring / 2.0 + 1.0,
+            ry + ring / 2.0 + 1.0,
+            pill_w - ring - 2.0,
+            pill_h - ring - 2.0,
+            radius - ring / 2.0 - 1.0,
+            [
+                1.0,
+                1.0,
+                1.0,
+                (CONTACT_RING_ALPHA * emphasis.contact).min(1.0),
+            ],
+            ring,
+        );
+    }
 
     match state.phase.get() {
         Phase::Recording | Phase::Paused if expand_t > 0.1 => {

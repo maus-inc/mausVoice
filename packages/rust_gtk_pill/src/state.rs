@@ -241,6 +241,10 @@ pub(crate) struct PillState {
     /// Crossing-deformation state machine: squeezes the paint briefly when
     /// the pill changes monitors. See rust_pill_shared::deform.
     pub(crate) crossing: RefCell<rust_pill_shared::deform::CrossingDeform>,
+    /// How the application window under the pill shapes it this frame. Paint
+    /// only, and at rest (`scale_x == scale_y == 1.0`) whenever the platform
+    /// cannot name a window or the user asked for reduced motion.
+    pub(crate) boundary: RefCell<rust_pill_shared::boundary::BoundaryRig>,
     // Latest hover probe (hit test plus pointer position). Motion, enter,
     // leave, and release handlers only record; the frame tick runs the probe
     // through the controller so bursts coalesce into one decision per frame.

@@ -4324,7 +4324,15 @@ describe("native gesture adapter contracts", () => {
 
   it("uses centered Windows scaling for both crossing and flash paint", () => {
     assert.match(source.windowsGfx, /Matrix3x2::scale_around/);
-    assert.match(source.windowsDraw, /gfx\.scale_around\(dcx, dcy, dsx, dsy\)/);
+    // The pill body and the outlines attached to it take their scale from the one
+    // composed transform, so the two can never disagree about the shape they are
+    // drawing (issue #428 merges the monitor-crossing deformation with the
+    // application-window one). Centred scaling is what keeps the pill from
+    // sliding sideways as it deforms.
+    assert.match(
+      source.windowsDraw,
+      /gfx\.scale_around\(dcx, dcy, transform\.scale_x, transform\.scale_y\)/,
+    );
     assert.match(
       source.windowsDraw,
       /gfx\.scale_around\(center_x, center_y, scale, scale\)/,

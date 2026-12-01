@@ -1141,6 +1141,9 @@ fn on_reset_position(state: &PillState, msg: InMessage) {
     state.pending_restore.set(None);
     state.selector_placement.borrow_mut().reset();
     state.crossing.borrow_mut().reset();
+    // The window a boundary was measured against is gone with the placement, so
+    // the shape it produced goes too rather than persisting across the move.
+    state.boundary.borrow_mut().reset();
     // A reset names its destination, so the anchor carries it.
     state
         .anchor
@@ -2485,6 +2488,7 @@ fn initial_state(
         hover_intent: RefCell::new(HoverIntent::new()),
         selector_placement: RefCell::new(rust_pill_shared::placement::SelectorPlacement::new()),
         crossing: RefCell::new(rust_pill_shared::deform::CrossingDeform::new()),
+        boundary: RefCell::new(rust_pill_shared::boundary::BoundaryRig::new()),
         // A restored window is already parked where the user left it, so the
         // state starts saved. Without this the first cursor tick re-homes the
         // pill to the default corner, undoing the restore 60 ms after launch.
@@ -2956,6 +2960,136 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
         state.flash_blue_active.set(true);
         state.flash_blue_elapsed.set(0.0);
     }
+
+    // The application window the pill is over shapes it as well, on the same
+    // paint-only terms as the crossing above (issue #428). `None` is the
+    // documented answer for a platform that cannot name one, and for the frame
+    // before the first query succeeds; both draw the pill round.
+    // The painted pill, not the window: `rect` is the transparent host canvas,
+    // which is several times the pill's size, so measuring the boundary against
+    // it would report a crossing long before the user sees the pill reach one.
+    // `live_pill_footprint` already carries the content offset and the surface
+    // scale, so the window origin plus that offset is the pill's own top-left.
+    let pill_rect = rust_pill_shared::edge::MonitorRect::without_id(
+        rect.x + offset.0,
+        rect.y + offset.1,
+        size.0,
+        size.1,
+    );
+    // The window query is a round-trip through the window manager, so it is
+    // gated: only the measurement is polled, and the shape it produces still
+    // springs at frame rate.
+    let now = drag_now();
+    if state.boundary.borrow().is_due(now) {
+        state.boundary.borrow().note_poll(now);
+        // SAFETY: the probe is the pill's own on-screen centre and the monitor
+        // rect it was resolved against; both come from live window geometry.
+        let window_rect = unsafe { foreground_window_at(cx, cy, monitor) };
+        let contact = rust_pill_shared::boundary::window_contact(
+            pill_rect,
+            window_rect,
+            rust_pill_shared::edge::MonitorRect::without_id(
+                monitor.x,
+                monitor.y,
+                monitor.width,
+                monitor.height,
+            ),
+            rm,
+        );
+        state.boundary.borrow_mut().set_target(contact);
+    }
+    let boundary_animating = state.boundary.borrow().animating();
+    state
+        .boundary
+        .borrow_mut()
+        .advance(SPRING_STIFFNESS, dt, rm);
+    if state.boundary.borrow().animating() || boundary_animating {
+        state.dirty.set(true);
+    }
+}
+
+/// The frontmost application window containing `point`, in the pill's own
+/// physical-pixel space, or `None` when there is none to report.
+///
+/// Deliberately conservative. Win32 hands back every top-level window on the
+/// desktop, so this asks `WindowFromPoint` for exactly one -- the window the
+/// point is over, in z-order -- and then rejects the ones that cannot be a
+/// boundary the user would recognise: our own pill, a window belonging to this
+/// process, an invisible or zero-sized window, the desktop itself, and anything
+/// not on the pill's monitor. A rejected point answers `None`, which
+/// [`rust_pill_shared::boundary::window_contact`] treats as "no boundary".
+///
+/// The rectangle is returned as-is. It is left unclipped by the monitor so the
+/// shared code can tell a window that merely touches the monitor edge from one
+/// that is genuinely off it, and the shared code is what decides that.
+/// Whether a window handle names an application the pill can meet at an edge.
+///
+/// Split out of the query so the rules are testable without a window manager.
+/// Each one rejects a specific way the answer would be wrong:
+///
+/// * a zero owner, which is what Windows reports for a handle that has already
+///   been destroyed -- a stale handle would otherwise be measured at `(0, 0)`;
+/// * the pill's own process, which is not an application the user is working in
+///   and would otherwise always be the window under its own pointer;
+/// * an invisible window, which occupies no screen the user can see.
+///
+/// Screen-sized windows are not rejected here: the desktop shell is rejected by
+/// extent in the shared model, so all three platforms agree on it, and a
+/// maximised application window legitimately spans the monitor on one axis.
+fn is_boundary_window(owner: u32, own_pid: u32, visible: bool) -> bool {
+    owner != 0 && owner != own_pid && visible
+}
+
+/// The application window under `(x, y)`, as a screen rectangle, or `None` when
+/// Windows cannot name one.
+unsafe fn foreground_window_at(
+    x: f64,
+    y: f64,
+    monitor: Rect,
+) -> Option<rust_pill_shared::edge::MonitorRect> {
+    if !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    let point = POINT {
+        x: x.round() as i32,
+        y: y.round() as i32,
+    };
+    let target = unsafe { WindowFromPoint(point) };
+    if target == HWND::default() || target == HWND_CELL.with(Cell::get) {
+        return None;
+    }
+    // A window belonging to the pill process is not an application the user is
+    // working in. `GetWindowThreadProcessId` also reports whether the handle is
+    // still live, since a stale one answers zero.
+    let mut owner = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(target, Some(&mut owner));
+    }
+    if !is_boundary_window(owner, std::process::id(), unsafe {
+        IsWindowVisible(target).as_bool()
+    }) {
+        return None;
+    }
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(target, &mut rect) }.is_err() {
+        return None;
+    }
+    let candidate = rust_pill_shared::edge::MonitorRect::without_id(
+        rect.left as f64,
+        rect.top as f64,
+        (rect.right - rect.left) as f64,
+        (rect.bottom - rect.top) as f64,
+    );
+    // The desktop shell covers the whole monitor and is not a window edge the
+    // user would recognise meeting the pill. The shared code rejects a window
+    // that covers the monitor's full extent for the same reason.
+    if candidate.width <= 0.0 || candidate.height <= 0.0 {
+        return None;
+    }
+    if candidate.width >= monitor.width && candidate.height >= monitor.height {
+        return None;
+    }
+    Some(candidate)
 }
 
 fn advance_crossing(
@@ -4144,5 +4278,32 @@ mod monitor_query_tests {
     #[test]
     fn null_monitor_is_not_a_zero_sized_work_area() {
         assert!(query_monitor_info(HMONITOR::default()).is_none());
+    }
+}
+
+#[cfg(test)]
+mod boundary_window_tests {
+    use super::is_boundary_window;
+
+    const OWN_PID: u32 = 4242;
+
+    #[test]
+    fn a_stale_handle_is_never_the_boundary() {
+        // `GetWindowThreadProcessId` answers zero once a window is destroyed, and
+        // that handle would otherwise be measured at the screen origin.
+        assert!(!is_boundary_window(0, OWN_PID, true));
+    }
+
+    #[test]
+    fn the_pills_own_window_is_never_the_boundary() {
+        // Without this the pill meets its own edge every frame and never settles.
+        assert!(!is_boundary_window(OWN_PID, OWN_PID, true));
+        assert!(is_boundary_window(OWN_PID + 1, OWN_PID, true));
+    }
+
+    #[test]
+    fn an_invisible_window_has_no_edge_to_meet() {
+        assert!(!is_boundary_window(OWN_PID + 1, OWN_PID, false));
+        assert!(is_boundary_window(OWN_PID + 1, OWN_PID, true));
     }
 }

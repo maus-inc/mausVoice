@@ -48,6 +48,200 @@ extern "C" {
     ) -> c_int;
     fn XMoveWindow(display: *mut XDisplay, w: XWindow, x: c_int, y: c_int) -> c_int;
     fn XFlush(display: *mut XDisplay) -> c_int;
+    fn XQueryTree(
+        display: *mut XDisplay,
+        w: XWindow,
+        root_return: *mut XWindow,
+        parent_return: *mut XWindow,
+        children_return: *mut *mut XWindow,
+        nchildren_return: *mut c_uint,
+    ) -> c_int;
+    fn XFree(data: *mut c_void) -> c_int;
+    fn XGetWindowAttributes(
+        display: *mut XDisplay,
+        w: XWindow,
+        attributes_return: *mut XWindowAttributes,
+    ) -> c_int;
+    fn XTranslateCoordinates(
+        display: *mut XDisplay,
+        src: XWindow,
+        dest: XWindow,
+        src_x: c_int,
+        src_y: c_int,
+        dest_x_return: *mut c_int,
+        dest_y_return: *mut c_int,
+        child_return: *mut XWindow,
+    ) -> c_int;
+}
+
+/// The leading fields of `XWindowAttributes`, which is all a boundary query
+/// reads.
+///
+/// Xlib measures the real struct, so only the prefix up to the last field read
+/// has to match. The order here is the one `Xlib.h` declares: `x`, `y`,
+/// `width`, `height` first, then the backing-store and class fields. `map_state`
+/// is what says whether the window is viewable, and it sits after the bitfields
+/// Xlib packs into two `int`s, which is why those are spelled out rather than
+/// skipped.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct XWindowAttributes {
+    x: c_int,
+    y: c_int,
+    width: c_int,
+    height: c_int,
+    border_width: c_int,
+    depth: c_int,
+    visual: *mut c_void,
+    root: XWindow,
+    class: c_int,
+    bit_gravity: c_int,
+    win_gravity: c_int,
+    backing_store: c_int,
+    backing_planes: c_ulong,
+    backing_pixel: c_ulong,
+    save_under: c_int,
+    colormap: XWindow,
+    map_installed: c_int,
+    map_state: c_int,
+}
+
+impl Default for XWindowAttributes {
+    fn default() -> Self {
+        // SAFETY: every field is a plain integer, pointer or XID, so the all-zero
+        // value is a valid (if meaningless) attribute set.
+        unsafe { std::mem::zeroed() }
+    }
+}
+
+/// `IsViewable`, the `map_state` of a window the user can actually see.
+const IS_VIEWABLE: c_int = 2;
+/// How many top-level windows the walk will look at.
+///
+/// A busy desktop has a few dozen; a session that has leaked thousands of
+/// override-redirect windows should not turn a per-frame query into a stall. The
+/// walk stops here and answers `None`, which reads as "no boundary" and leaves
+/// the pill round.
+const MAX_TOP_LEVEL_WINDOWS: c_uint = 64;
+
+/// Whether a root child is a window the pill can meet a boundary at.
+///
+/// Split out of the walk so the rules are testable without an X server. Each one
+/// rejects a specific way the answer would be wrong:
+///
+/// * the pill's own toplevel, which is a root child like any other and would
+///   otherwise always be the topmost window under the pill;
+/// * an unmapped or iconified window, which occupies no screen the user can see;
+/// * a zero-extent window, which cannot have an edge to meet.
+///
+/// Screen-sized windows are *not* rejected here. The desktop shell is a window the
+/// shared model rejects by extent, so all three platforms agree on it, and a
+/// maximised application window legitimately spans the monitor on one axis.
+fn is_boundary_window(
+    own: Option<XWindow>,
+    candidate: XWindow,
+    map_state: c_int,
+    width: c_int,
+    height: c_int,
+) -> bool {
+    if Some(candidate) == own {
+        return false;
+    }
+    map_state == IS_VIEWABLE && width > 0 && height > 0
+}
+
+/// Whether a root-space rectangle contains `point`.
+///
+/// Half-open, matching how monitor containment is decided elsewhere: a point
+/// exactly on the right or bottom edge belongs to the next window, so the pill
+/// does not read as touching two windows at once. The top-left corner is inside.
+fn rect_contains(rect: (c_int, c_int, c_int, c_int), point: (f64, f64)) -> bool {
+    let (x, y, w, h) = rect;
+    point.0 >= x as f64
+        && point.0 < (x.saturating_add(w)) as f64
+        && point.1 >= y as f64
+        && point.1 < (y.saturating_add(h)) as f64
+}
+
+/// The application window under `point` in root pixels, as a root-space
+/// rectangle, or `None` when X11 cannot name one.
+///
+/// The root window's children, queried back to front, are the top-level windows.
+/// A window that is not viewable, that is this process's own toplevel, or whose
+/// attributes cannot be read is skipped rather than guessed at. The desktop
+/// shell is left to the shared code, which rejects it by extent so all three
+/// platforms agree on what counts.
+///
+/// Windows on X11 are placed by their window manager, so the child's own `x`/`y`
+/// are relative to its parent and usually zero. `XTranslateCoordinates` converts
+/// the two corners into root space, which keeps the answer correct under a
+/// reparenting window manager and on a monitor with a negative origin.
+pub(crate) fn application_window_at(
+    window: &gtk::Window,
+    point: (f64, f64),
+) -> Option<rust_pill_shared::edge::MonitorRect> {
+    if !point.0.is_finite() || !point.1.is_finite() {
+        return None;
+    }
+    let own = toplevel_xid(window);
+    let xdisplay = xdisplay_for_window(window);
+    if xdisplay.is_null() {
+        return None;
+    }
+    unsafe {
+        let root = XDefaultRootWindow(xdisplay);
+        let (mut root_return, mut parent_return) = (0 as XWindow, 0 as XWindow);
+        let (mut children, mut count) = (std::ptr::null_mut::<XWindow>(), 0 as c_uint);
+        if XQueryTree(
+            xdisplay,
+            root,
+            &mut root_return,
+            &mut parent_return,
+            &mut children,
+            &mut count,
+        ) == 0
+            || children.is_null()
+        {
+            return None;
+        }
+        let mut found = None;
+        // Back to front: the last child is drawn on top, so it is searched first.
+        for index in (0..count.min(MAX_TOP_LEVEL_WINDOWS)).rev() {
+            let candidate = *children.add(index as usize);
+            let mut attributes = XWindowAttributes::default();
+            if XGetWindowAttributes(xdisplay, candidate, &mut attributes) == 0 {
+                continue;
+            }
+            if !is_boundary_window(
+                own,
+                candidate,
+                attributes.map_state,
+                attributes.width,
+                attributes.height,
+            ) {
+                continue;
+            }
+            let (mut left, mut top, mut child) = (0 as c_int, 0 as c_int, 0 as XWindow);
+            if XTranslateCoordinates(
+                xdisplay, candidate, root, 0, 0, &mut left, &mut top, &mut child,
+            ) == 0
+            {
+                continue;
+            }
+            if !rect_contains((left, top, attributes.width, attributes.height), point) {
+                continue;
+            }
+            found = Some(rust_pill_shared::edge::MonitorRect::without_id(
+                left as f64,
+                top as f64,
+                attributes.width as f64,
+                attributes.height as f64,
+            ));
+            break;
+        }
+        XFree(children as *mut c_void);
+        found
+    }
 }
 
 fn query_root_pointer(xdisplay: *mut XDisplay) -> (c_int, c_int) {
@@ -1143,5 +1337,59 @@ mod press_scale_tests {
         });
         assert!((output.x - 420.0).abs() < 1e-6);
         assert!((output.y - 370.0).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod boundary_window_tests {
+    use super::*;
+
+    const VIEWABLE: c_int = IS_VIEWABLE;
+
+    #[test]
+    fn the_pills_own_toplevel_is_never_the_boundary() {
+        // Own window first in the walk (topmost): without this rejection the pill
+        // would meet its own edge every frame and never stop deforming.
+        assert!(!is_boundary_window(Some(7), 7, VIEWABLE, 800, 600));
+        assert!(is_boundary_window(Some(7), 8, VIEWABLE, 800, 600));
+    }
+
+    #[test]
+    fn an_unmapped_window_has_no_edge_to_meet() {
+        // Iconified is `IsUnmapped` (0), `IsUnviewable` (1) is an unmapped child of
+        // a mapped parent: neither occupies visible screen.
+        assert!(!is_boundary_window(None, 3, 0, 800, 600));
+        assert!(!is_boundary_window(None, 3, 1, 800, 600));
+        assert!(is_boundary_window(None, 3, VIEWABLE, 800, 600));
+    }
+
+    #[test]
+    fn a_zero_extent_window_has_no_edge_to_meet() {
+        assert!(!is_boundary_window(None, 3, VIEWABLE, 0, 600));
+        assert!(!is_boundary_window(None, 3, VIEWABLE, 800, 0));
+        assert!(!is_boundary_window(None, 3, VIEWABLE, -1, 600));
+    }
+
+    #[test]
+    fn containment_is_half_open_so_an_edge_belongs_to_one_window() {
+        let rect = (100, 100, 800, 600);
+        assert!(rect_contains(rect, (100.0, 100.0)), "top-left is inside");
+        assert!(rect_contains(rect, (500.0, 400.0)));
+        // Right and bottom edges belong to the neighbour, not to both.
+        assert!(!rect_contains(rect, (900.0, 400.0)));
+        assert!(!rect_contains(rect, (500.0, 700.0)));
+        assert!(!rect_contains(rect, (99.9, 400.0)));
+        assert!(rect_contains(rect, (899.9, 699.9)));
+    }
+
+    #[test]
+    fn containment_survives_a_negative_origin_and_an_overflowing_extent() {
+        // A monitor to the left of the primary puts windows at a negative origin.
+        let left_of_primary = (-1920, 100, 1920, 1080);
+        assert!(rect_contains(left_of_primary, (-1000.0, 500.0)));
+        assert!(!rect_contains(left_of_primary, (10.0, 500.0)));
+        // A corrupt extent must not wrap around into a false hit.
+        let absurd = (0, 0, c_int::MAX, c_int::MAX);
+        assert!(!rect_contains(absurd, (1e12, 1.0)));
     }
 }
