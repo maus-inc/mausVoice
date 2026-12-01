@@ -513,7 +513,7 @@ export const AITranscriptionConfiguration = ({
     }
 
     void refreshLocalTranscriptionModelStatuses();
-  }, [effectiveMode, transcription.device]);
+  }, [effectiveMode, transcription.device, modelValue]);
 
   useEffect(() => {
     if (
@@ -591,14 +591,17 @@ export const AITranscriptionConfiguration = ({
 
       void (async () => {
         const statuses = await deleteLocalTranscriptionModel(model);
-        if (modelValue !== model || !statuses) {
+        const currentModel = normalizeLocalWhisperModel(
+          useAppStore.getState().settings.aiTranscription.modelSize,
+        );
+        if (currentModel !== model || !statuses) {
           return;
         }
 
         await selectValidLocalTranscriptionFallbackModel();
       })();
     },
-    [localTranscriptionConfig.modelDeletes, modelValue],
+    [localTranscriptionConfig.modelDeletes],
   );
 
   const getModelRowState = (option: LocalModelOption) => {

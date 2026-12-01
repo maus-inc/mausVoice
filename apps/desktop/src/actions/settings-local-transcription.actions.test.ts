@@ -156,4 +156,38 @@ describe("refreshLocalTranscriptionModelStatuses", () => {
     expect(statuses.tiny).toMatchObject({ downloaded: true, valid: false });
     expect(statuses.base).toMatchObject({ downloaded: true, valid: true });
   });
+
+  it("follows a second selection change made during validation", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+    manager.listModelStatuses.mockImplementation(() =>
+      Promise.resolve(
+        statusMap({
+          tiny: status("tiny", true, true),
+          base: status("base", true, true),
+          small: status("small", true, true),
+        }),
+      ),
+    );
+    manager.getModelStatus.mockImplementation(
+      ({ model }: { model: LocalWhisperModel }) => {
+        if (model === "tiny") {
+          produceAppState((draft) => {
+            draft.settings.aiTranscription.modelSize = "base";
+          });
+        } else if (model === "base") {
+          produceAppState((draft) => {
+            draft.settings.aiTranscription.modelSize = "small";
+          });
+        }
+        return Promise.resolve(status(model, true, true));
+      },
+    );
+
+    await refreshLocalTranscriptionModelStatuses();
+
+    expect(manager.getModelStatus).toHaveBeenCalledTimes(3);
+    const statuses =
+      getAppState().settings.aiTranscription.localModelManagement.modelStatuses;
+    expect(statuses.small).toMatchObject({ downloaded: true, valid: true });
+  });
 });

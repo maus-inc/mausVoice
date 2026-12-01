@@ -366,6 +366,10 @@ async fn delete_model(
         }
     }
 
+    // Drop the cached native context with the file, or a deleted model keeps
+    // its weights resident until eviction or sidecar exit.
+    state.transcriber.evict_context(&model_path);
+
     // For ONNX models, also remove the rest of the artifact set and any
     // in-progress auxiliary fragments in the model-specific directory.
     if model.is_onnx() {

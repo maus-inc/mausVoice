@@ -129,15 +129,19 @@ export const refreshLocalTranscriptionModelStatuses = async ({
         validate: true,
       });
     };
-    await validateModel(selectedModel);
-    // The selection can change while the list request is in flight. Validate
-    // the current one too, so the commit never replaces a checked status with
-    // the unchecked entry the list returned.
-    const currentModel = normalizeLocalWhisperModel(
-      getAppState().settings.aiTranscription.modelSize,
-    );
-    if (currentModel !== selectedModel) {
-      await validateModel(currentModel);
+    // The selection can change while a validation is in flight, and each
+    // change must not be replaced by the unchecked entry the list returned.
+    // Follow the selection until it settles, bounded by the model count.
+    let modelToValidate = selectedModel;
+    for (let attempt = 0; attempt < LOCAL_WHISPER_MODELS.length; attempt += 1) {
+      await validateModel(modelToValidate);
+      const nextModel = normalizeLocalWhisperModel(
+        getAppState().settings.aiTranscription.modelSize,
+      );
+      if (nextModel === modelToValidate) {
+        break;
+      }
+      modelToValidate = nextModel;
     }
 
     produceAppState((draft) => {

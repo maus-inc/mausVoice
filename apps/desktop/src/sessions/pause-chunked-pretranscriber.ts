@@ -252,7 +252,19 @@ export class PauseChunkedPretranscriber {
 
     const spans = this.enqueueSpanSamples(samples, start);
     if (!spans) return this.doom();
-    const chunks = await this.collectChunks(spans);
+    // A span that is waiting on model readiness or a sidecar DELETE can outlive
+    // the abort signal. Bound the wait so stop returns and the caller falls
+    // back instead of hanging on a span that no longer matters.
+    let timedOut = false;
+    const chunks = await withTimeout(
+      this.collectChunks(spans),
+      SPAN_SETTLE_TIMEOUT_MS,
+      "Pretranscription span settlement",
+    ).catch(() => {
+      timedOut = true;
+      return null;
+    });
+    if (timedOut) return null;
     if (!chunks || this.failed || this.disposed) return this.doom();
 
     return this.buildResult(chunks);

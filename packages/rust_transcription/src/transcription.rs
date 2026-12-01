@@ -36,6 +36,9 @@ pub const INFERENCE_THREADS_ENV: &str = "RUST_TRANSCRIPTION_INFERENCE_THREADS";
 /// Settings validation used to load every downloaded model and never reuse the
 /// context, so a 4 GB machine held several full models at once.
 const MAX_CACHED_CONTEXTS: usize = 2;
+
+/// A settings refresh must not hang on a native model load that never returns.
+const MODEL_VALIDATION_TIMEOUT: Duration = Duration::from_secs(30);
 /// whisper-rs defaults to `min(4, hardware_concurrency)`. Keep that ceiling and
 /// let the environment override it for the AVX-only benchmark.
 const MAX_INFERENCE_THREADS: i32 = 4;
@@ -259,9 +262,20 @@ impl TranscriptionEngine {
         model_path: PathBuf,
     ) -> Result<bool, String> {
         let engine = self.clone();
-        tokio::task::spawn_blocking(move || engine.validate_model_blocking(model, &model_path))
-            .await
-            .map_err(|err| format!("model validation task failed: {err}"))?
+        // A native model load cannot be interrupted, so bound the caller and let
+        // the load finish in the background instead of blocking a settings refresh.
+        match tokio::time::timeout(
+            MODEL_VALIDATION_TIMEOUT,
+            tokio::task::spawn_blocking(move || engine.validate_model_blocking(model, &model_path)),
+        )
+        .await
+        {
+            Ok(joined) => joined.map_err(|err| format!("model validation task failed: {err}"))?,
+            Err(_) => Err(format!(
+                "model validation exceeded {}s",
+                MODEL_VALIDATION_TIMEOUT.as_secs()
+            )),
+        }
     }
 
     fn transcribe_blocking(
@@ -329,6 +343,9 @@ impl TranscriptionEngine {
         // still resolve the requested device so invalid IDs are rejected, but
         // report the device that actually performed inference.
         if input.model.is_onnx() {
+            if let Some(reason) = deadline.abort_reason() {
+                return Err(abort_message(reason, self.inference_timeout));
+            }
             let _requested_device = self.resolve_device_blocking(input.device_id.as_deref())?;
             let text = crate::onnx_inference::transcribe(
                 input.model,
@@ -336,6 +353,11 @@ impl TranscriptionEngine {
                 &processed,
                 input.language.as_deref(),
             )?;
+            // ONNX Runtime inference is not interruptible, so a cancellation or
+            // timeout that lands during it can only be reported once it returns.
+            if let Some(reason) = deadline.abort_reason() {
+                return Err(abort_message(reason, self.inference_timeout));
+            }
             return Ok(TranscriptionOutput {
                 text,
                 inference_device: "CPU".to_string(),
@@ -559,6 +581,16 @@ impl TranscriptionEngine {
             .map_err(|_| "context cache lock poisoned".to_string())?
             .get(key)
             .cloned())
+    }
+
+    pub fn evict_context(&self, model_path: &Path) {
+        let Some(model_key) = model_path.to_str() else {
+            return;
+        };
+        let prefix = format!("{model_key}#");
+        if let Ok(mut cache) = self.context_cache.lock() {
+            cache.retain(|key, _| !key.starts_with(&prefix));
+        }
     }
 
     fn store_context(&self, key: String, context: Arc<WhisperContext>) -> Result<(), String> {
@@ -1108,6 +1140,28 @@ mod inference_limit_tests {
             Err(error) => error,
         };
         let _ = std::fs::remove_file(&path);
+        assert!(error.contains("cancelled"), "{error}");
+    }
+
+    #[test]
+    fn a_cancelled_onnx_transcription_never_reaches_the_runtime() {
+        let engine = TranscriptionEngine::new(ComputeMode::Cpu);
+        let cancel = InferenceCancel::default();
+        cancel.cancel();
+        let input = TranscriptionInput {
+            model: WhisperModel::ParakeetCtc06B,
+            model_path: std::env::temp_dir().join("mausvoice-missing-onnx-model"),
+            samples: vec![0.5f32; 16_000],
+            sample_rate: 16_000,
+            language: None,
+            initial_prompt: None,
+            device_id: None,
+            hallucination_filter_enabled: false,
+        };
+        let error = match engine.transcribe_blocking(input, cancel) {
+            Ok(_) => panic!("a cancelled ONNX job reached the runtime"),
+            Err(error) => error,
+        };
         assert!(error.contains("cancelled"), "{error}");
     }
 
