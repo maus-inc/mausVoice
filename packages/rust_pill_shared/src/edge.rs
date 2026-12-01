@@ -29,9 +29,11 @@
 
 /// Band depth as a fraction of the work-area dimension on that axis.
 pub const EDGE_BAND_FRACTION: f64 = 0.05;
-/// Resting gap from each work-area edge, in logical pixels. The ease can pull
-/// the window no closer than this, so the visible pill keeps its distance from
-/// the screen boundary at every approach speed.
+/// Resting gap from each work-area edge, in logical pixels. Wherever the ease
+/// is active it pulls the window no closer than this, so the visible pill keeps
+/// its distance from the screen boundary at every approach speed. A work area
+/// too small to hold a band falls back to the hard clamp, which can reach the
+/// edge, and that fallback is the one case this gap does not describe.
 pub const EDGE_REST_GAP: f64 = 12.0;
 const MONITOR_SEAM_TOLERANCE: f64 = 1.0;
 

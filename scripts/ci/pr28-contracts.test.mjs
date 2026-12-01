@@ -3860,10 +3860,10 @@ describe("native gesture adapter contracts", () => {
     const fn = scope("windowsPill", marker);
     assert.match(
       fn,
-      /enumerate_displays\(true\b/,
+      /enumerate_displays\(true\s*,/,
       "windowsPill: the work-area enumeration asks for full monitor rects",
     );
-    assert.doesNotMatch(fn, /enumerate_displays\(false\b/);
+    assert.doesNotMatch(fn, /enumerate_displays\(false\s*,/);
   });
 
   it("fails a reset whose stored record survived the clear", () => {
