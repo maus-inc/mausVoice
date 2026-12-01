@@ -209,8 +209,7 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
                   textDecoration: "underline",
                   textDecorationColor: "transparent",
                   textUnderlineOffset: 3,
-                  transition:
-                    `${cssTransition("color")}, ${cssTransition("text-decoration-color")}, ${cssTransition("transform", duration.instant)}`,
+                  transition: `${cssTransition("color")}, ${cssTransition("text-decoration-color")}, ${cssTransition("transform", duration.instant)}`,
                   "&:hover": {
                     color: ink(0.9),
                     textDecorationColor: "currentColor",

@@ -71,8 +71,7 @@ export const AudioPlaybackButton = ({
         flexShrink: 0,
         borderRadius: "50%",
         color: ink(0.8),
-        transition:
-          `${cssTransition("background-color")}, ${cssTransition("color")}, ${cssTransition("transform", duration.instant)}`,
+        transition: `${cssTransition("background-color")}, ${cssTransition("color")}, ${cssTransition("transform", duration.instant)}`,
         "&:hover": {
           backgroundColor: ink(0.07),
           color: ink(1),

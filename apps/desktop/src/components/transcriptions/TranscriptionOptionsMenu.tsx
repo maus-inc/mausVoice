@@ -587,8 +587,7 @@ export const TranscriptionOptionsMenu = ({
             fontWeight: theme.typography.fontWeightMedium,
             color: ink(0.78),
             backgroundColor: theme.vars?.palette.level2,
-            transition:
-              `${cssTransition("background-color")}, ${cssTransition("color")}, ${cssTransition("transform", duration.instant)}`,
+            transition: `${cssTransition("background-color")}, ${cssTransition("color")}, ${cssTransition("transform", duration.instant)}`,
             "&:hover": {
               backgroundColor: theme.vars?.palette.level3,
               color: ink(1),
