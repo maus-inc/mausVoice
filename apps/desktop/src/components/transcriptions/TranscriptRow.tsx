@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 import { isEditableTarget, useContextMenu } from "../common/ContextMenu";
 import { ink, onDark } from "../../styles/palette";
+import { cssTransition, duration } from "../../styles/motion";
 import { useAppStore } from "../../store";
 import {
   selectIsRetranscribing,
@@ -209,7 +210,7 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
                   textDecorationColor: "transparent",
                   textUnderlineOffset: 3,
                   transition:
-                    "color 150ms ease, text-decoration-color 150ms ease, transform 100ms ease",
+                    `${cssTransition("color")}, ${cssTransition("text-decoration-color")}, ${cssTransition("transform", duration.instant)}`,
                   "&:hover": {
                     color: ink(0.9),
                     textDecorationColor: "currentColor",

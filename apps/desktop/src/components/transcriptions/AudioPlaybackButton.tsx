@@ -2,7 +2,12 @@ import { IconButton } from "@mui/material";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { LoaderCircle, Pause, Play, type LucideIcon } from "lucide-react";
 import { useIntl, type IntlShape } from "react-intl";
-import { spinContinuous, springPop } from "../../styles/motion";
+import {
+  cssTransition,
+  duration,
+  spinContinuous,
+  springPop,
+} from "../../styles/motion";
 import { accent, ink, onDark } from "../../styles/palette";
 
 type AudioPlaybackButtonProps = {
@@ -67,7 +72,7 @@ export const AudioPlaybackButton = ({
         borderRadius: "50%",
         color: ink(0.8),
         transition:
-          "background-color 150ms ease, color 150ms ease, transform 100ms ease",
+          `${cssTransition("background-color")}, ${cssTransition("color")}, ${cssTransition("transform", duration.instant)}`,
         "&:hover": {
           backgroundColor: ink(0.07),
           color: ink(1),

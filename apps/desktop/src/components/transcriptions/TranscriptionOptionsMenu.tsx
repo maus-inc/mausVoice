@@ -1,5 +1,6 @@
 import { Box, Button, CircularProgress } from "@mui/material";
 import { accent, ink, onDark } from "../../styles/palette";
+import { cssTransition, duration } from "../../styles/motion";
 import {
   CheckCircle,
   ChevronDown,
@@ -587,7 +588,7 @@ export const TranscriptionOptionsMenu = ({
             color: ink(0.78),
             backgroundColor: theme.vars?.palette.level2,
             transition:
-              "background-color 150ms ease, color 150ms ease, transform 100ms ease",
+              `${cssTransition("background-color")}, ${cssTransition("color")}, ${cssTransition("transform", duration.instant)}`,
             "&:hover": {
               backgroundColor: theme.vars?.palette.level3,
               color: ink(1),
