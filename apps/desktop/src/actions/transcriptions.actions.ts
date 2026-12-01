@@ -346,7 +346,7 @@ const getFeedbackSnackbarAction = (
  * so no failure sentinel accompanies it, and the text stored is raw ASR all the
  * same. Leaving it out let a retranscription replace polished text with raw ASR.
  */
-const isUnstyledPostProcess = (metadata: PostProcessMetadata): boolean =>
+export const isUnstyledPostProcess = (metadata: PostProcessMetadata): boolean =>
   orFalse(metadata.postProcessFailed) ||
   orFalse(metadata.postProcessEditFailed) ||
   orFalse(metadata.postProcessUnsupportedLocal) ||
@@ -468,7 +468,7 @@ const postProcessOutcomeFields = (
  * text this row already holds stays the best answer; falling back to the new
  * raw ASR covers a row that was never styled in the first place.
  */
-const resolveRetranscribedText = (
+export const resolveRetranscribedText = (
   transcription: Transcription,
   finalTranscript: string,
   unstyled: boolean,
