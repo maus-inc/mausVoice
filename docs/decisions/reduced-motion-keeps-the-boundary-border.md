@@ -1,0 +1,35 @@
+# Reduced motion turns the boundary into a border, not into silence
+
+Date: 2026-12-01
+Status: accepted
+
+## Context
+
+Issue #428 asks that reduced motion never produces elastic deformation, and also asks
+for a "simple non-elastic indication" of the boundary. Read carelessly the two become
+one: suppress the deformation, and the whole feature is suppressed. A pill that is
+pixel-identical whether or not it straddles an edge has not honoured the preference, it
+has removed the information the preference was never about.
+
+## Decision
+
+`WindowContact` splits its two outputs. The axis depths are the animation; the lift and
+the contact bit are the state. Under reduced motion `boundary_influence` dispatches
+`WindowContact::calm()`, which answers `scale_x = scale_y = 1.0` and keeps `lift` and
+`contact` intact, so the pill paints its border lift and contact ring and its outline
+does not move.
+
+`calm()` is deliberately not `at_rest()`: rest means "no window here", calm means "a
+window is here and this is how we say so".
+
+Rejected: a second reduced-motion preference to opt back into the deformation (the
+issue forbids a second preference), and suppressing the border with the geometry.
+
+## Consequences
+
+The preference changes how the boundary is shown, not whether it is shown, and one
+shared function serves all three renderers.
+
+Anything added to the deformation later has to be routed through `calm()` as well, so a
+new animated output needs a non-animated form. The tests assert both halves, which is
+what keeps "reduced motion" from quietly becoming "no feedback".
