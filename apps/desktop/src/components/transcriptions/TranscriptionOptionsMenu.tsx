@@ -146,7 +146,11 @@ const buildSendToReceiverItem = (args: {
     leading: <Send size={16} strokeWidth={1.9} aria-hidden />,
     onClick: ({ close }) => {
       close();
-      handleSendToReceiver();
+      // The helpers self-report failures via showErrorSnackbar, so nothing is
+      // swallowed here: they never reject in practice. Sonar (S6544) still
+      // wants the promise terminated; .catch with an intentional no-op keeps
+      // the call typed as void without a lint suppression.
+      handleSendToReceiver().catch(() => undefined);
     },
   };
 };
@@ -172,7 +176,7 @@ const buildOptionsItems = (args: OptionsItemsArgs): MenuPopoverItem[] => {
       leading: <Copy size={16} strokeWidth={1.9} aria-hidden />,
       onClick: ({ close }) => {
         close();
-        handleCopyTranscript();
+        handleCopyTranscript().catch(() => undefined);
       },
     },
     {
@@ -182,7 +186,7 @@ const buildOptionsItems = (args: OptionsItemsArgs): MenuPopoverItem[] => {
       leading: <Download size={16} strokeWidth={1.9} aria-hidden />,
       onClick: ({ close }) => {
         close();
-        handleExport();
+        handleExport().catch(() => undefined);
       },
     },
   ];

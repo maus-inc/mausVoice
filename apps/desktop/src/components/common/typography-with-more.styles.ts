@@ -140,9 +140,9 @@ const LEVEL_FALLBACKS = (theme: Theme): Record<OverlaySurface, string> => ({
  */
 const overlaySurfaceColor = (
   theme: Theme,
-  surface: OverlaySurface | undefined,
+  surface: OverlaySurface | undefined = "level0",
 ): string => {
-  const key = surface ?? "level0";
+  const key = surface;
   const fromVars = theme.vars?.palette as unknown as
     Record<string, unknown> | undefined;
   const candidate =

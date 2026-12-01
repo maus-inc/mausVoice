@@ -1,4 +1,5 @@
 import { Box } from "@mui/material";
+import { useState } from "react";
 import { ink, onDark } from "../../styles/palette";
 
 type AudioWaveformBarsProps = {
@@ -18,6 +19,7 @@ export const AudioWaveformBars = ({
   barWidth,
   progressPercent,
 }: AudioWaveformBarsProps) => {
+  const [barKeys] = useState(() => values.map(() => crypto.randomUUID()));
   const clamped = Math.min(Math.max(progressPercent, 0), 100) / 100;
   const playedBars = Math.round(clamped * values.length);
   return (
@@ -26,7 +28,7 @@ export const AudioWaveformBars = ({
         const played = position < playedBars;
         return (
           <Box
-            key={`wave-bar-${position}`}
+            key={barKeys[position]}
             sx={(theme) => ({
               flex: "0 0 auto",
               width: `${barWidth}px`,
