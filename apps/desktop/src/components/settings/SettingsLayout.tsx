@@ -2,7 +2,14 @@ import { isComposingKey } from "../common/ime-keyboard";
 import { Search } from "lucide-react";
 import { Box, InputAdornment, Stack, TextField } from "@mui/material";
 import { FormattedMessage, useIntl } from "react-intl";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   Link,
   Navigate,
@@ -16,6 +23,7 @@ import {
   SETTINGS_PAGES,
   searchSettings,
   type SettingHit,
+  type SettingsPageId,
 } from "../../utils/settings-registry";
 import { visuallyHidden } from "../../styles/a11y";
 import { cssTransition } from "../../styles/motion";
@@ -243,21 +251,6 @@ export const SettingsLayout = () => {
   };
 
   const searching = query.trim().length > 0;
-  // The band names what sits under it: the page, or the results while a query
-  // is open. A page name the registry does not know is on its way to the
-  // entry redirect, so the surface's own name stands in for that one frame.
-  const pageTitle = searching ? (
-    <FormattedMessage defaultMessage="Search settings" />
-  ) : activePage ? (
-    SETTINGS_PAGE_COPY[activePage.id].title
-  ) : (
-    <FormattedMessage defaultMessage="Settings" />
-  );
-  const pageDescription =
-    searching || !activePage
-      ? undefined
-      : SETTINGS_PAGE_COPY[activePage.id].description;
-
   return (
     <SettingsFocusContext.Provider value={focusSetting}>
       <SettingsHighlightContext.Provider value={highlight}>
@@ -292,101 +285,19 @@ export const SettingsLayout = () => {
               },
             }}
           >
-            <Stack
-              className="settings-layout-rail"
-              spacing={2}
-              sx={{
-                width: "100%",
-                flexShrink: 0,
-                position: "sticky",
-                top: 0,
-                // Selected segmented buttons can have their own stacking order;
-                // the sticky rail must remain above the scrolled page controls.
-                zIndex: 10,
-                bgcolor: "background.default",
-                alignSelf: "flex-start",
-                [settingsWideLayoutQuery]: {
-                  // At 680px of page space, 208px plus the 32px gap leaves a
-                  // 416px reading column after the 24px outer inset.
-                  width: 208,
-                },
+            <SettingsRail
+              query={query}
+              activePageId={activePage?.id}
+              searchInput={searchInput}
+              onQueryChange={(next) => {
+                cancelPendingFocus();
+                setQuery(next);
               }}
-            >
-              <TextField
-                inputRef={searchInput}
-                className="settings-layout-search"
-                sx={{
-                  width: "100%",
-                  maxWidth: 360,
-                  "& input::placeholder": {
-                    color: "text.secondary",
-                    opacity: 1,
-                  },
-                }}
-                fullWidth
-                size="small"
-                value={query}
-                onChange={(event) => {
-                  cancelPendingFocus();
-                  setQuery(event.target.value);
-                }}
-                onKeyDown={(event) =>
-                  handleSearchKeyDown(event, { hits, setQuery, openHit })
-                }
-                placeholder={intl.formatMessage({
-                  defaultMessage: "Search settings",
-                })}
-                slotProps={{
-                  htmlInput: {
-                    "aria-label": intl.formatMessage({
-                      defaultMessage: "Search settings",
-                    }),
-                  },
-                  input: {
-                    startAdornment: (
-                      <InputAdornment position="start">
-                        <Search {...settingSearchGlyphProps} />
-                      </InputAdornment>
-                    ),
-                  },
-                }}
-              />
-              <Stack
-                className="settings-layout-navigation"
-                component="nav"
-                aria-label={intl.formatMessage({
-                  defaultMessage: "Settings sections",
-                })}
-                direction="row"
-                spacing={0.25}
-                useFlexGap
-                sx={{
-                  flexWrap: "wrap",
-                  pb: 0.5,
-                  [settingsWideLayoutQuery]: {
-                    flexDirection: "column",
-                    flexWrap: "nowrap",
-                    pb: 0,
-                  },
-                }}
-              >
-                {SETTINGS_PAGES.map((page) => (
-                  <SettingsRailLink
-                    key={page.id}
-                    pageId={page.id}
-                    selected={page.id === activePage?.id}
-                  />
-                ))}
-              </Stack>
-            </Stack>
-            <Box component="span" role="status" sx={visuallyHidden}>
-              {searching && (
-                <FormattedMessage
-                  defaultMessage="{count, plural, =0 {No settings found.} one {# setting found.} other {# settings found.}}"
-                  values={{ count: hits.length }}
-                />
-              )}
-            </Box>
+              onSearchKeyDown={(event) =>
+                handleSearchKeyDown(event, { hits, setQuery, openHit })
+              }
+            />
+            <SearchStatus searching={searching} count={hits.length} />
             <Box
               sx={{
                 flexGrow: 1,
@@ -404,8 +315,13 @@ export const SettingsLayout = () => {
                   still belongs to the page it names: it shrinks and sticks
                   rather than scrolling away from it. */}
               <CollapsingHeaderPage
-                title={pageTitle}
-                subtitle={pageDescription}
+                title={
+                  <SettingsBandTitle
+                    searching={searching}
+                    pageId={activePage?.id}
+                  />
+                }
+                subtitle={settingsBandDescription(searching, activePage?.id)}
                 subtitleSx={settingsDescriptionSx}
                 headerContainerProps={settingsBandContainerProps}
                 // The shell stays mounted across pages, so a new page would
@@ -426,6 +342,158 @@ export const SettingsLayout = () => {
     </SettingsFocusContext.Provider>
   );
 };
+
+type SettingsRailProps = {
+  query: string;
+  activePageId: string | undefined;
+  searchInput: React.RefObject<HTMLInputElement | null>;
+  onQueryChange: (value: string) => void;
+  onSearchKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void;
+};
+
+/**
+ * Search and the page links. Sticky above the reading column in the wide
+ * layout, wrapped above it in the compact one; either way it never scrolls
+ * with the page it names.
+ */
+const SettingsRail = ({
+  query,
+  activePageId,
+  searchInput,
+  onQueryChange,
+  onSearchKeyDown,
+}: SettingsRailProps) => {
+  const intl = useIntl();
+  return (
+    <Stack
+      className="settings-layout-rail"
+      spacing={2}
+      sx={{
+        width: "100%",
+        flexShrink: 0,
+        position: "sticky",
+        top: 0,
+        // Selected segmented buttons can have their own stacking order;
+        // the sticky rail must remain above the scrolled page controls.
+        zIndex: 10,
+        bgcolor: "background.default",
+        alignSelf: "flex-start",
+        [settingsWideLayoutQuery]: {
+          // At 680px of page space, 208px plus the 32px gap leaves a
+          // 416px reading column after the 24px outer inset.
+          width: 208,
+        },
+      }}
+    >
+      <TextField
+        inputRef={searchInput}
+        className="settings-layout-search"
+        sx={{
+          width: "100%",
+          maxWidth: 360,
+          "& input::placeholder": {
+            color: "text.secondary",
+            opacity: 1,
+          },
+        }}
+        fullWidth
+        size="small"
+        value={query}
+        onChange={(event) => onQueryChange(event.target.value)}
+        onKeyDown={onSearchKeyDown}
+        placeholder={intl.formatMessage({
+          defaultMessage: "Search settings",
+        })}
+        slotProps={{
+          htmlInput: {
+            "aria-label": intl.formatMessage({
+              defaultMessage: "Search settings",
+            }),
+          },
+          input: {
+            startAdornment: (
+              <InputAdornment position="start">
+                <Search {...settingSearchGlyphProps} />
+              </InputAdornment>
+            ),
+          },
+        }}
+      />
+      <Stack
+        className="settings-layout-navigation"
+        component="nav"
+        aria-label={intl.formatMessage({
+          defaultMessage: "Settings sections",
+        })}
+        direction="row"
+        spacing={0.25}
+        useFlexGap
+        sx={{
+          flexWrap: "wrap",
+          pb: 0.5,
+          [settingsWideLayoutQuery]: {
+            flexDirection: "column",
+            flexWrap: "nowrap",
+            pb: 0,
+          },
+        }}
+      >
+        {SETTINGS_PAGES.map((page) => (
+          <SettingsRailLink
+            key={page.id}
+            pageId={page.id}
+            selected={page.id === activePageId}
+          />
+        ))}
+      </Stack>
+    </Stack>
+  );
+};
+
+/**
+ * The band names what sits under it: the page, or the results while a query
+ * is open. A page name the registry does not know is on its way to the entry
+ * redirect, so the surface's own name stands in for that one frame.
+ */
+const SettingsBandTitle = ({
+  searching,
+  pageId,
+}: {
+  searching: boolean;
+  pageId: SettingsPageId | undefined;
+}) =>
+  searching ? (
+    <FormattedMessage defaultMessage="Search settings" />
+  ) : pageId ? (
+    SETTINGS_PAGE_COPY[pageId].title
+  ) : (
+    <FormattedMessage defaultMessage="Settings" />
+  );
+
+/** The page's description, which the results view has no use for. */
+const settingsBandDescription = (
+  searching: boolean,
+  pageId: SettingsPageId | undefined,
+): ReactNode =>
+  searching || !pageId ? undefined : SETTINGS_PAGE_COPY[pageId].description;
+
+/** Announces how many settings a query found, without showing the count. */
+const SearchStatus = ({
+  searching,
+  count,
+}: {
+  searching: boolean;
+  count: number;
+}) => (
+  <Box component="span" role="status" sx={visuallyHidden}>
+    {searching && (
+      <FormattedMessage
+        defaultMessage="{count, plural, =0 {No settings found.} one {# setting found.} other {# settings found.}}"
+        values={{ count }}
+      />
+    )}
+  </Box>
+);
 
 /**
  * `/dashboard/settings` on its own, plus any unknown page name under it.

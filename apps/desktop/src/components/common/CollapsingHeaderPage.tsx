@@ -35,7 +35,11 @@ export type CollapsingHeaderPageProps = Omit<
 > & {
   /** The page name: an `h1` at `h4` expanded, shrunk to `h5` once collapsed. */
   title: ReactNode;
-  /** A line under the title. Fades and scales away as the header collapses. */
+  /**
+   * A line under the title. Fades and scales away as the header collapses.
+   * Pass no subtitle rather than an element that renders nothing: the band
+   * is measured with whatever it is given, and an empty node still counts.
+   */
   subtitle?: ReactNode;
   /** A control on the title row that stays put while the header collapses. */
   action?: ReactNode;
@@ -100,17 +104,14 @@ const collapsedBandPadding: SystemStyleObject<Theme> = { pt: 1, pb: 1 };
  *
  * See `collapsingHeader.ts` for the scroll-to-progress mapping.
  */
-export function CollapsingHeaderPage({
-  title,
-  subtitle,
-  action,
-  titleSx,
-  subtitleSx,
-  headerContainerProps,
-  resetKey,
-  children,
-  ...rootProps
-}: CollapsingHeaderPageProps) {
+
+/**
+ * Attaches the collapse engine to the scroller and keeps the measured band
+ * sizes in state. Returns the four refs the measure clones and the scroller
+ * take, the metrics the band's `calc()` rules are built from, and the
+ * `resetKey` effect that returns the pane to its top when the key changes.
+ */
+const useCollapsingHeader = (resetKey: string | null | undefined) => {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const expandedHeaderMeasureRef = useRef<HTMLDivElement>(null);
   const collapsedHeaderMeasureRef = useRef<HTMLDivElement>(null);
@@ -198,10 +199,35 @@ export function CollapsingHeaderPage({
     }
   }, [resetKey]);
 
-  const scaleRange = titleScaleRange(headerMetrics.titleScale);
-  const headerHeight = headerHeightExpr(headerMetrics);
-  const titleHeight = titleHeightExpr(headerMetrics);
-  const collapseSpacer = collapseSpacerExpr(headerMetrics.collapseDistance);
+  return {
+    refs: {
+      scroller: scrollerRef,
+      expandedHeader: expandedHeaderMeasureRef,
+      collapsedHeader: collapsedHeaderMeasureRef,
+      expandedTitle: expandedTitleMeasureRef,
+      collapsedTitle: collapsedTitleMeasureRef,
+    },
+    metrics: headerMetrics,
+  };
+};
+
+export function CollapsingHeaderPage({
+  title,
+  subtitle,
+  action,
+  titleSx,
+  subtitleSx,
+  headerContainerProps,
+  resetKey,
+  children,
+  ...rootProps
+}: CollapsingHeaderPageProps) {
+  const { refs, metrics } = useCollapsingHeader(resetKey);
+
+  const scaleRange = titleScaleRange(metrics.titleScale);
+  const headerHeight = headerHeightExpr(metrics);
+  const titleHeight = titleHeightExpr(metrics);
+  const collapseSpacer = collapseSpacerExpr(metrics.collapseDistance);
   // MUI's Container defaults to `lg`; the list pages this shell came from
   // centre their header at `sm`, so that stays the default.
   const { sx: headerContainerSx, ...headerContainerRest } =
@@ -216,7 +242,7 @@ export function CollapsingHeaderPage({
   return (
     <Box {...rootProps} data-collapsing-header-page="" sx={rootSx}>
       <Box
-        ref={scrollerRef}
+        ref={refs.scroller}
         data-collapsing-header-scroller=""
         sx={{
           "--p": 0,
@@ -319,14 +345,14 @@ export function CollapsingHeaderPage({
       <Box aria-hidden sx={measureRootSx}>
         <Container
           {...bandContainerProps}
-          ref={expandedHeaderMeasureRef}
+          ref={refs.expandedHeader}
           sx={expandedBandSx}
         >
           <Stack spacing={1.5}>
             <Stack direction="row" spacing={2} sx={titleRowSx}>
               <Typography
                 component="span"
-                ref={expandedTitleMeasureRef}
+                ref={refs.expandedTitle}
                 variant="h4"
                 sx={{ fontWeight: 700, ...titleSx, display: "block" }}
               >
@@ -347,13 +373,13 @@ export function CollapsingHeaderPage({
         </Container>
         <Container
           {...bandContainerProps}
-          ref={collapsedHeaderMeasureRef}
+          ref={refs.collapsedHeader}
           sx={collapsedBandSx}
         >
           <Stack direction="row" spacing={2} sx={titleRowSx}>
             <Typography
               component="span"
-              ref={collapsedTitleMeasureRef}
+              ref={refs.collapsedTitle}
               variant="h5"
               sx={{ fontWeight: 700, ...titleSx, display: "block" }}
             >
