@@ -32,17 +32,16 @@ const LOCALES = [
 const SCHEMES = ["light", "dark"];
 
 // The only words the storyboard writes itself. Each is short and names the step.
-const OPEN_CAPTION = {
-  en: "Menu open: five options, each with its live preview",
-  es: "Menú abierto: cinco opciones con vista previa",
-  fr: "Menu ouvert : cinq options avec aperçu",
-  de: "Menü geöffnet: fünf Optionen mit Vorschau",
-  pt: "Menu aberto: cinco opções com pré-visualização",
-  "pt-BR": "Menu aberto: cinco opções com prévia",
-  it: "Menu aperto: cinque opzioni con anteprima",
-  "zh-TW": "展開選單：五個選項與即時預覽",
-  "zh-CN": "展开菜单：五个选项及实时预览",
-  ko: "메뉴 열림: 실시간 미리보기가 있는 옵션 5개",
+// The one caption the storyboard writes itself, per locale. It lives beside the
+// script rather than in the app catalogs: `i18n:extract` regenerates those from
+// the app source and prunes any key the source does not use.
+const OPEN_CAPTIONS = JSON.parse(
+  readFileSync(new URL("./pill-picker-captions.json", import.meta.url), "utf8"),
+);
+const openCaption = (locale) => {
+  const caption = OPEN_CAPTIONS[locale];
+  if (!caption) throw new Error(`no open caption for locale ${locale}`);
+  return caption;
 };
 
 const readMessages = (locale) =>
@@ -67,7 +66,7 @@ const storyboard = (locale, scheme, messages) => {
       { action: "badge", text: "pill-loading-picker" },
       { action: "subtitle", text: closed },
       { action: "wait", ms: 900 },
-      { action: "dismiss" },
+      { action: "dismiss", strict: true },
       {
         action: "move",
         selector: '[data-setting-select="pill_loading_indicator"]',
@@ -80,7 +79,7 @@ const storyboard = (locale, scheme, messages) => {
         ms: 400,
       },
       { action: "wait", ms: 700 },
-      { action: "subtitle", text: OPEN_CAPTION[locale] },
+      { action: "subtitle", text: openCaption(locale) },
       { action: "screenshot", label: `${scheme}-menu-open` },
       {
         action: "move",
