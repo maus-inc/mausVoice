@@ -545,6 +545,14 @@ const sentenceStartOf = (
   return from;
 };
 
+const tokenWord = (tokens: readonly Token[], index: number): string =>
+  tokens[index]?.lower ?? "";
+
+/** "how many are there": a degree word between the wh-word and the auxiliary. */
+const opensDegreeQuestion = (tokens: readonly Token[], at: number): boolean =>
+  DEGREE_WORDS.has(tokenWord(tokens, at)) &&
+  AUXILIARIES.has(tokenWord(tokens, at + 1));
+
 /**
  * A question needs inversion or a wh-word with an auxiliary. A sentence that
  * merely opens with "what" or "will" is not one: "What I need is a break" and
@@ -557,13 +565,13 @@ const opensQuestion = (
   end: number,
 ): boolean => {
   if (end - start < 2) return false;
-  const first = tokens[start]?.lower ?? "";
-  const second = tokens[start + 1]?.lower ?? "";
-  const third = tokens[start + 2]?.lower ?? "";
-  if (AUXILIARIES.has(first)) return QUESTION_SUBJECTS.has(second);
+  const first = tokenWord(tokens, start);
+  if (AUXILIARIES.has(first)) {
+    return QUESTION_SUBJECTS.has(tokenWord(tokens, start + 1));
+  }
   if (!WH_WORDS.has(first)) return false;
-  if (AUXILIARIES.has(second)) return true;
-  return DEGREE_WORDS.has(second) && AUXILIARIES.has(third);
+  if (AUXILIARIES.has(tokenWord(tokens, start + 1))) return true;
+  return opensDegreeQuestion(tokens, start + 1);
 };
 
 const absorbConjunction = (
@@ -606,6 +614,51 @@ const cueAllowed = (
   return sinceBoundary >= (listMode ? 2 : proseMinimum);
 };
 
+/**
+ * The stop a splitting cue closes on: a question when the clause it ends opens
+ * like one, a full stop otherwise. A comma cue only ever adds a comma.
+ */
+const cueMark = (
+  text: string,
+  tokens: readonly Token[],
+  cue: CueMatch,
+  cut: number,
+  lastBoundary: number,
+): Boundary["mark"] => {
+  if (!cue.split) return ",";
+  const sentenceStart = sentenceStartOf(text, tokens, lastBoundary, cut);
+  return opensQuestion(tokens, sentenceStart, cut) ? "?" : ".";
+};
+
+/**
+ * Where the text after the cue begins.
+ *
+ * Only a cue the list never needs is dropped. An absorbed conjunction before
+ * the cue is skipped, but the cue itself stays. Whatever the cue's own words do
+ * not cover, such as an emoji typed after it, is kept: dropping the gap
+ * wholesale deleted it.
+ */
+const cueTextStart = (
+  text: string,
+  tokens: readonly Token[],
+  index: number,
+  cue: CueMatch,
+  listMode: boolean,
+): number => {
+  const start = tokens[index].start;
+  if (!listMode) return start;
+  const phrase = tokens
+    .slice(index, index + cue.length)
+    .map((token) => token.lower)
+    .join(" ");
+  if (!DROPPED_IN_LIST.has(phrase)) return start;
+  const afterCue = tokens[index + cue.length]?.start ?? start;
+  const cueEnd = tokens[index + cue.length - 1]?.end ?? afterCue;
+  const gap = text.slice(cueEnd, afterCue);
+  const keptStart = cueEnd + (gap.length - gap.trimStart().length);
+  return keptStart < afterCue ? keptStart : afterCue;
+};
+
 /** The boundary a cue phrase marks, or null when it cannot split here. */
 const cueBoundary = (
   text: string,
@@ -629,31 +682,11 @@ const cueBoundary = (
     text.slice(0, tokens[cut].start).trimEnd(),
   );
   if (alreadyMarked && !cue.split) return null;
-  const sentenceStart = sentenceStartOf(text, tokens, lastBoundary, cut);
-  const mark: Boundary["mark"] = cue.split
-    ? opensQuestion(tokens, sentenceStart, cut)
-      ? "?"
-      : "."
-    : ",";
-  const phrase = tokens
-    .slice(index, index + cue.length)
-    .map((token) => token.lower)
-    .join(" ");
-  const afterCue = tokens[index + cue.length]?.start ?? start;
-  // Only a cue the list never needs is dropped. An absorbed conjunction before
-  // the cue is skipped, but the cue itself stays. Whatever the cue's own words
-  // do not cover, such as an emoji typed after it, is kept: dropping the gap
-  // wholesale deleted it.
-  const cueEnd = tokens[index + cue.length - 1]?.end ?? afterCue;
-  const gap = text.slice(cueEnd, afterCue);
-  const keptStart = cueEnd + (gap.length - gap.trimStart().length);
-  const textStart =
-    listMode && DROPPED_IN_LIST.has(phrase)
-      ? keptStart < afterCue
-        ? keptStart
-        : afterCue
-      : start;
-  return { index: cut, mark, textStart };
+  return {
+    index: cut,
+    mark: cueMark(text, tokens, cue, cut, lastBoundary),
+    textStart: cueTextStart(text, tokens, index, cue, listMode),
+  };
 };
 
 /**
@@ -665,24 +698,65 @@ const cueBoundary = (
  * infinitive before the pronoun closes the sentence first, so "in order to
  * ship we need tests" stays one too.
  */
+/**
+ * "in order to ship we need tests" is one clause. The infinitive before the
+ * pronoun closes the sentence, and that is the clause the pronoun does not open.
+ */
+const afterInfinitiveOpener = (
+  tokens: readonly Token[],
+  index: number,
+): boolean =>
+  tokenWord(tokens, index - 2) === "to" &&
+  IMPERATIVE_OPENERS.has(tokenWord(tokens, index - 1));
+
+const pronounOpensClause = (tokens: readonly Token[], index: number): boolean =>
+  SENTENCE_SUBJECTS.has(tokens[index].lower) &&
+  SUBJECT_VERBS.has(tokenWord(tokens, index + 1)) &&
+  !SUBORDINATORS.has(tokenWord(tokens, index - 1)) &&
+  !afterInfinitiveOpener(tokens, index);
+
 const pronounBoundary = (
   tokens: readonly Token[],
   index: number,
   sinceBoundary: number,
 ): Boundary | null => {
-  const opensClause =
-    SENTENCE_SUBJECTS.has(tokens[index].lower) &&
-    SUBJECT_VERBS.has(tokens[index + 1]?.lower ?? "") &&
-    !SUBORDINATORS.has(tokens[index - 1]?.lower ?? "") &&
-    // "in order to ship we need tests" is one clause, and the infinitive
-    // before the pronoun is what closes the sentence, not the pronoun.
-    !(
-      tokens[index - 2]?.lower === "to" &&
-      IMPERATIVE_OPENERS.has(tokens[index - 1]?.lower ?? "")
-    );
-  if (sinceBoundary < MIN_WORDS_BEFORE_SPLIT || !opensClause) return null;
+  if (sinceBoundary < MIN_WORDS_BEFORE_SPLIT) return null;
+  if (!pronounOpensClause(tokens, index)) return null;
   return { index, mark: ".", textStart: tokens[index].start };
 };
+
+/**
+ * "buy milk eggs and finish the report" is a list step, and the conjunction
+ * carries no meaning of its own once the bullet separates the step.
+ */
+const listImperativeSplit = (
+  tokens: readonly Token[],
+  index: number,
+  sinceBoundary: number,
+  spans: readonly ProtectedSpan[],
+  listMode: boolean,
+): boolean => {
+  if (!listMode) return false;
+  if (tokens[index].lower !== "and") return false;
+  if (!IMPERATIVE_OPENERS.has(tokenWord(tokens, index + 1))) return false;
+  if (sinceBoundary < MIN_WORDS_BEFORE_COMMA) return false;
+  const start = tokens[index].start;
+  const verbStart = tokens[index + 1]?.start ?? start;
+  // The cut deletes everything between the conjunction and the verb. A span
+  // that opens there means the verb sits inside quoted or code text, and the
+  // cut would take the delimiter with it.
+  return !overlapsProtectedSpan(start, verbStart, spans);
+};
+
+/** A closing such as "thanks" only closes near the end of the dictation. */
+const isSignOff = (
+  tokens: readonly Token[],
+  index: number,
+  sinceBoundary: number,
+): boolean =>
+  sinceBoundary >= 5 &&
+  SIGN_OFFS.has(tokens[index].lower) &&
+  index >= tokens.length - 3;
 
 const boundaryAt = (
   text: string,
@@ -704,23 +778,10 @@ const boundaryAt = (
   );
   if (cue || matchCue(tokens, index)) return cue;
   const start = tokens[index].start;
-  if (
-    listMode &&
-    tokens[index].lower === "and" &&
-    IMPERATIVE_OPENERS.has(tokens[index + 1]?.lower ?? "") &&
-    sinceBoundary >= MIN_WORDS_BEFORE_COMMA &&
-    // The cut deletes everything between the conjunction and the verb. A span
-    // that opens there means the verb sits inside quoted or code text, and the
-    // cut would take the delimiter with it.
-    !overlapsProtectedSpan(start, tokens[index + 1]?.start ?? start, spans)
-  ) {
+  if (listImperativeSplit(tokens, index, sinceBoundary, spans, listMode)) {
     return { index, mark: ".", textStart: tokens[index + 1]?.start ?? start };
   }
-  if (
-    sinceBoundary >= 5 &&
-    SIGN_OFFS.has(tokens[index].lower) &&
-    index >= tokens.length - 3
-  ) {
+  if (isSignOff(tokens, index, sinceBoundary)) {
     return { index, mark: ".", textStart: start };
   }
   return pronounBoundary(tokens, index, sinceBoundary);

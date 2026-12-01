@@ -198,44 +198,78 @@ const STUTTER_RULE: PatternRule = {
  * collapses to one copy. A token walk keeps the work linear, which a back
  * reference cannot promise.
  */
-const collapseRepeatedPhrase = (
-  text: string,
-  dictionaryTerms: readonly string[],
-): string => {
-  const parts = text.split(/(\s+)/u);
-  const words = parts.filter((_, index) => index % 2 === 0);
-  const normalize = (word: string): string =>
-    word.toLowerCase().replaceAll(/[^\p{L}\p{N}']/gu, "");
-  // Character offsets let the cut be checked against protected spans before it
-  // happens. A quoted phrase is one span, so a repeat that is half inside it
-  // stays, exactly as the single-word stutter rule leaves it alone.
+const normalizeWord = (word: string): string =>
+  word.toLowerCase().replaceAll(/[^\p{L}\p{N}']/gu, "");
+
+const offsetsOf = (parts: readonly string[]): number[] => {
   const offsets: number[] = [];
   let cursor = 0;
   for (const part of parts) {
     offsets.push(cursor);
     cursor += part.length;
   }
-  const spans = findProtectedSpans(text, dictionaryTerms);
+  return offsets;
+};
+
+/** The character range a repeat at this position would delete. */
+const cutRangeOf = (
+  repeat: PhraseRepeat,
+  offsets: readonly number[],
+  parts: readonly string[],
+): { cutStart: number; cutEnd: number } => {
+  const cutStart = offsets[repeat.index * 2 + repeat.size * 2 - 1] ?? 0;
+  const lastCut = repeat.index * 2 + repeat.size * 2 - 1 + repeat.size * 2 - 1;
+  const cutEnd = (offsets[lastCut] ?? 0) + (parts[lastCut]?.length ?? 0);
+  return { cutStart, cutEnd };
+};
+
+type PhraseRepeat = { index: number; size: number };
+
+/**
+ * Looks for the longest verbatim repeat, four words down to two, that no
+ * protected span covers. Offsets are needed here because a quoted phrase is one
+ * span, and a repeat half inside it must stay untouched, exactly as the
+ * single-word stutter rule leaves it alone.
+ */
+const findPhraseRepeat = (
+  words: readonly string[],
+  parts: readonly string[],
+  offsets: readonly number[],
+  spans: readonly ProtectedSpan[],
+): PhraseRepeat | null => {
   for (let size = 4; size >= 2; size -= 1) {
     for (let index = 0; index + size * 2 <= words.length; index += 1) {
-      const first = words.slice(index, index + size).map(normalize);
-      const second = words.slice(index + size, index + size * 2).map(normalize);
+      const first = words.slice(index, index + size).map(normalizeWord);
+      const second = words
+        .slice(index + size, index + size * 2)
+        .map(normalizeWord);
       if (first.some((word) => word.length === 0)) continue;
       if (first.join(" ") !== second.join(" ")) continue;
-      const cutStart = offsets[index * 2 + size * 2 - 1] ?? 0;
-      const lastCut = index * 2 + size * 2 - 1 + size * 2 - 1;
-      const cutEnd = (offsets[lastCut] ?? 0) + (parts[lastCut]?.length ?? 0);
-      const cutsSpan = spans.some(
-        (span) => span.start < cutEnd && cutStart < span.end,
-      );
-      if (cutsSpan) continue;
-      return collapseRepeatedPhrase(
-        text.slice(0, cutStart) + text.slice(cutEnd),
-        dictionaryTerms,
-      );
+      const repeat = { index, size };
+      const { cutStart, cutEnd } = cutRangeOf(repeat, offsets, parts);
+      if (spans.some((span) => span.start < cutEnd && cutStart < span.end)) {
+        continue;
+      }
+      return repeat;
     }
   }
-  return text;
+  return null;
+};
+
+const collapseRepeatedPhrase = (
+  text: string,
+  dictionaryTerms: readonly string[],
+): string => {
+  const parts = text.split(/(\s+)/u);
+  const words = parts.filter((_, index) => index % 2 === 0);
+  const spans = findProtectedSpans(text, dictionaryTerms);
+  const repeat = findPhraseRepeat(words, parts, offsetsOf(parts), spans);
+  if (!repeat) return text;
+  const { cutStart, cutEnd } = cutRangeOf(repeat, offsetsOf(parts), parts);
+  return collapseRepeatedPhrase(
+    text.slice(0, cutStart) + text.slice(cutEnd),
+    dictionaryTerms,
+  );
 };
 
 const SELF_CORRECTION_RULES: ReadonlyArray<PatternRule> = [
@@ -872,6 +906,63 @@ const isProtectedIndex = (
   index: number,
 ): boolean => spans.some((span) => index >= span.start && index < span.end);
 
+const capitalEdit = (start: number, letter: string): LocalEdit => ({
+  start,
+  end: start + 1,
+  replacement: letter.toUpperCase(),
+  ruleId: "punctuation.sentence-capital",
+  category: "punctuation",
+  priority: 32,
+  confidence: 0.9,
+});
+
+/** A capital edit, unless the character it changes sits in a protected span. */
+const pushCapitalEdit = (
+  edits: LocalEdit[],
+  spans: readonly ProtectedSpan[],
+  start: number,
+  letter: string,
+): void => {
+  if (isProtectedIndex(spans, start)) return;
+  edits.push(capitalEdit(start, letter));
+};
+
+const terminatorCapitalEdits = (
+  text: string,
+  spans: readonly ProtectedSpan[],
+  edits: LocalEdit[],
+): void => {
+  for (const match of text.matchAll(/([.!?…。！？])(\s+)([a-z])/gu)) {
+    const terminatorIndex = match.index;
+    if (isProtectedIndex(spans, terminatorIndex)) continue;
+    const token = tokenBeforeTerminator(text, terminatorIndex);
+    if (SENTENCE_ABBREVIATIONS.has(token)) continue;
+    pushCapitalEdit(
+      edits,
+      spans,
+      terminatorIndex + 1 + match[2].length,
+      match[3],
+    );
+  }
+};
+
+const paragraphCapitalEdits = (
+  text: string,
+  spans: readonly ProtectedSpan[],
+  edits: LocalEdit[],
+): void => {
+  // A dictated paragraph break starts a sentence and carries no terminator.
+  // The newline is required, so "9 a.m." keeps its lower case m.
+  for (const match of text.matchAll(/\n[ \t]*\n?[ \t]*([a-z])/gu)) {
+    pushCapitalEdit(
+      edits,
+      spans,
+      (match.index ?? 0) + match[0].length - 1,
+      match[1],
+    );
+  }
+};
+
 const sentenceCapitalizationEdits = (
   text: string,
   spans: readonly ProtectedSpan[] = [],
@@ -881,48 +972,10 @@ const sentenceCapitalizationEdits = (
   if (first) {
     const start = first[1].length;
     if (isProtectedIndex(spans, start)) return edits;
-    edits.push({
-      start,
-      end: start + 1,
-      replacement: first[2].toUpperCase(),
-      ruleId: "punctuation.sentence-capital",
-      category: "punctuation",
-      priority: 32,
-      confidence: 0.9,
-    });
+    edits.push(capitalEdit(start, first[2]));
   }
-  for (const match of text.matchAll(/([.!?…。！？])(\s+)([a-z])/gu)) {
-    const terminatorIndex = match.index;
-    if (isProtectedIndex(spans, terminatorIndex)) continue;
-    const token = tokenBeforeTerminator(text, terminatorIndex);
-    if (SENTENCE_ABBREVIATIONS.has(token)) continue;
-    const start = terminatorIndex + 1 + match[2].length;
-    if (isProtectedIndex(spans, start)) continue;
-    edits.push({
-      start,
-      end: start + 1,
-      replacement: match[3].toUpperCase(),
-      ruleId: "punctuation.sentence-capital",
-      category: "punctuation",
-      priority: 32,
-      confidence: 0.9,
-    });
-  }
-  // A dictated paragraph break starts a sentence and carries no terminator.
-  // The newline is required, so "9 a.m." keeps its lower case m.
-  for (const match of text.matchAll(/\n[ \t]*\n?[ \t]*([a-z])/gu)) {
-    const start = (match.index ?? 0) + match[0].length - 1;
-    if (isProtectedIndex(spans, start)) continue;
-    edits.push({
-      start,
-      end: start + 1,
-      replacement: match[1].toUpperCase(),
-      ruleId: "punctuation.sentence-capital",
-      category: "punctuation",
-      priority: 32,
-      confidence: 0.9,
-    });
-  }
+  terminatorCapitalEdits(text, spans, edits);
+  paragraphCapitalEdits(text, spans, edits);
   return edits;
 };
 
@@ -972,6 +1025,36 @@ const isQuestionSentence = (raw: string): boolean => {
   return QUESTION_OPENER_RE.test(withoutGreeting);
 };
 
+/** Replaces the sentence's own full stop, so "Thanks." becomes "Thanks?". */
+const swappedQuestionMark = (
+  text: string,
+  span: SentenceSpan,
+  protectedSpans: readonly ProtectedSpan[],
+): LocalEdit | null => {
+  const index = span.start + text.slice(span.start, span.end).lastIndexOf(".");
+  if (isProtectedIndex(protectedSpans, index)) return null;
+  return {
+    start: index,
+    end: index + 1,
+    replacement: "?",
+    ...QUESTION_MARK_EDIT,
+  };
+};
+
+/**
+ * Appending keeps the character under the caret, so a sentence that ends on a
+ * protected span (a URL, a code fence) gains its mark without losing it.
+ */
+const appendedQuestionMark = (text: string, span: SentenceSpan): LocalEdit => {
+  const lastIndex = span.end - 1;
+  return {
+    start: lastIndex,
+    end: span.end,
+    replacement: `${text[lastIndex] ?? ""}?`,
+    ...QUESTION_MARK_EDIT,
+  };
+};
+
 const questionMarkEditForSpan = (
   text: string,
   span: SentenceSpan,
@@ -980,29 +1063,12 @@ const questionMarkEditForSpan = (
   const raw = text.slice(span.start, span.end).trim();
   if (!raw || raw.endsWith("?")) return null;
   if (!isQuestionSentence(raw)) return null;
-
   const terminator = /[.!?…。！？]$/u.exec(raw)?.[0];
   if (terminator === ".") {
-    const index =
-      span.start + text.slice(span.start, span.end).lastIndexOf(".");
-    if (isProtectedIndex(protectedSpans, index)) return null;
-    return {
-      start: index,
-      end: index + 1,
-      replacement: "?",
-      ...QUESTION_MARK_EDIT,
-    };
+    return swappedQuestionMark(text, span, protectedSpans);
   }
   if (terminator || span.end <= span.start) return null;
-  // Appending keeps the character under the caret, so a sentence that ends on
-  // a protected span (a URL, a code fence) gains its mark without losing it.
-  const lastIndex = span.end - 1;
-  return {
-    start: lastIndex,
-    end: span.end,
-    replacement: `${text[lastIndex] ?? ""}?`,
-    ...QUESTION_MARK_EDIT,
-  };
+  return appendedQuestionMark(text, span);
 };
 
 /**

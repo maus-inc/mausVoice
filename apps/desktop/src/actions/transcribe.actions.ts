@@ -370,15 +370,21 @@ export const transcribeAudio = async (
  * ASR. Retranscription keeps the row's existing polished text in that case
  * instead of overwriting it, and it can only do that if it is told.
  */
-const resolvePostProcessedTranscript = (
-  reply: string,
-  rawTranscript: string,
-): {
+/** Why a reply produced no styling, or null when it produced some. */
+type PostProcessParseReason =
+  "empty" | "unparseable" | "unreadable-edits" | "partial-edits";
+
+type PostProcessParseResult = {
   transcript: string;
   warning: string | null;
   unusable: boolean;
-  reason: "empty" | "unparseable" | "unreadable-edits" | "partial-edits" | null;
-} => {
+  reason: PostProcessParseReason | null;
+};
+
+const resolvePostProcessedTranscript = (
+  reply: string,
+  rawTranscript: string,
+): PostProcessParseResult => {
   const resolution = resolveProcessedTranscription(reply, rawTranscript);
   if (resolution.status === "cleaned") {
     return {
@@ -452,57 +458,70 @@ const buildPostProcessingRequest = (
   };
 };
 
-const applyPostProcessSuccess = (
-  genOutput: GenerateTextOutput,
-  processedTranscript: string,
+const recordPostProcessDuration = (
   metadata: PostProcessMetadata,
-  warnings: string[],
   postprocessStart: number,
-  previousEditFailureCount: number | null | undefined,
-): string => {
+): void => {
   const postprocessDuration = performance.now() - postprocessStart;
   metadata.postprocessDurationMs = Math.round(postprocessDuration);
-
   getLogger().info(
     `Post-processing complete in ${Math.round(postprocessDuration)}ms`,
   );
-  getLogger().verbose("LLM raw output length:", genOutput.text.length);
+};
 
-  const parseResult = resolvePostProcessedTranscript(
-    genOutput.text,
-    processedTranscript,
+/** An edit failure is counted, so the retry claim knows how many came before. */
+const isEditsFailure = (reason: PostProcessParseReason | null): boolean =>
+  reason === "partial-edits" || reason === "unreadable-edits";
+
+const markDegradedReply = (
+  metadata: PostProcessMetadata,
+  parseResult: PostProcessParseResult,
+  previousEditFailureCount: number | null | undefined,
+): void => {
+  // The request succeeded, so `postProcessFailed` stays false and the reason it
+  // was dropped rides on `warnings`. The row still has to be marked degraded:
+  // the transcript being stored is the raw ASR, and a caller that only reads
+  // the failure sentinel would treat this as a finished retranscription and
+  // overwrite text the user already had polished.
+  metadata.postProcessFallback = true;
+  if (!isEditsFailure(parseResult.reason)) return;
+  metadata.postProcessEditFailed = true;
+  metadata.postProcessEditFailureCount = nextPostProcessEditFailureCount(
+    previousEditFailureCount,
   );
-  const nextTranscript = parseResult.transcript;
+};
+
+const recordReplyOutcome = (
+  parseResult: PostProcessParseResult,
+  metadata: PostProcessMetadata,
+  warnings: string[],
+  previousEditFailureCount: number | null | undefined,
+): void => {
   if (parseResult.warning) {
     getLogger().warning(parseResult.warning);
     warnings.push(parseResult.warning);
   } else {
-    getLogger().verbose("Processed transcript length:", nextTranscript.length);
+    getLogger().verbose(
+      "Processed transcript length:",
+      parseResult.transcript.length,
+    );
   }
   if (parseResult.unusable) {
-    // The request succeeded, so `postProcessFailed` stays false and the reason
-    // it was dropped rides on `warnings`. The row still has to be marked
-    // degraded: the transcript being stored is the raw ASR, and a caller that
-    // only reads the failure sentinel would treat this as a finished
-    // retranscription and overwrite text the user already had polished.
-    metadata.postProcessFallback = true;
-    if (
-      parseResult.reason === "partial-edits" ||
-      parseResult.reason === "unreadable-edits"
-    ) {
-      metadata.postProcessEditFailed = true;
-      metadata.postProcessEditFailureCount = nextPostProcessEditFailureCount(
-        previousEditFailureCount,
-      );
-    }
+    markDegradedReply(metadata, parseResult, previousEditFailureCount);
   }
+};
 
+/** What actually answered, so the row records the provider it really used. */
+const recordReplyProvenance = (
+  genOutput: GenerateTextOutput,
+  metadata: PostProcessMetadata,
+): void => {
   metadata.postProcessMode =
     genOutput.metadata?.postProcessingMode || metadata.postProcessMode;
   metadata.postProcessDevice = genOutput.metadata?.inferenceDevice || null;
   metadata.postProcessModel = genOutput.metadata?.model || null;
-  // Clear any prior failure flags so a successful run never leaves a
-  // stale postProcessFailed=true on an updated row.
+  // Clear any prior failure flags so a successful run never leaves a stale
+  // postProcessFailed=true on an updated row.
   metadata.postProcessFailed = false;
   metadata.postProcessError = null;
   getLogger().verbose(
@@ -513,7 +532,25 @@ const applyPostProcessSuccess = (
     "model:",
     metadata.postProcessModel,
   );
-  return nextTranscript;
+};
+
+const applyPostProcessSuccess = (
+  genOutput: GenerateTextOutput,
+  processedTranscript: string,
+  metadata: PostProcessMetadata,
+  warnings: string[],
+  postprocessStart: number,
+  previousEditFailureCount: number | null | undefined,
+): string => {
+  recordPostProcessDuration(metadata, postprocessStart);
+  getLogger().verbose("LLM raw output length:", genOutput.text.length);
+  const parseResult = resolvePostProcessedTranscript(
+    genOutput.text,
+    processedTranscript,
+  );
+  recordReplyOutcome(parseResult, metadata, warnings, previousEditFailureCount);
+  recordReplyProvenance(genOutput, metadata);
+  return parseResult.transcript;
 };
 
 const redactTranscriptContent = (text: string, transcript?: string): string => {
@@ -663,15 +700,26 @@ const markLocalModeUnsupported = (
   metadata.postProcessUnsupportedLocalReason = reason;
 };
 
-const applyEngineStyle = (
-  rawTranscript: string,
-  toneId: Nullable<string>,
-  customProfileId: string | null,
-  state: AppState,
-  dictionaryTerms: readonly string[] | undefined,
-  reason: string,
-  language: string,
-): { styled: string | null; failed: boolean } => {
+/** Everything one local styling attempt needs to read, in one place. */
+type LocalStyleAttempt = {
+  rawTranscript: string;
+  toneId: Nullable<string>;
+  customProfileId: string | null;
+  state: AppState;
+  dictionaryTerms: readonly string[] | undefined;
+  reason: string;
+  language: string;
+};
+
+const applyEngineStyle = ({
+  rawTranscript,
+  toneId,
+  customProfileId,
+  state,
+  dictionaryTerms,
+  reason,
+  language,
+}: LocalStyleAttempt): { styled: string | null; failed: boolean } => {
   try {
     return {
       styled:
@@ -722,30 +770,16 @@ const isLocalLanguageSupported = (
 };
 
 const resolveStyledText = (
-  rawTranscript: string,
-  toneId: Nullable<string>,
-  customProfileId: string | null,
-  state: AppState,
-  dictionaryTerms: readonly string[] | undefined,
-  reason: string,
-  language: string,
+  attempt: LocalStyleAttempt,
 ): { styled: string | null; failed: boolean } => {
-  const engine = applyEngineStyle(
-    rawTranscript,
-    toneId,
-    customProfileId,
-    state,
-    dictionaryTerms,
-    reason,
-    language,
-  );
-  if (engine.styled !== null || reason === "local-mode") return engine;
+  const engine = applyEngineStyle(attempt);
+  if (engine.styled !== null || attempt.reason === "local-mode") return engine;
   return {
     styled: applyLegacyFastStyle(
-      rawTranscript,
-      toneId,
-      dictionaryTerms,
-      reason,
+      attempt.rawTranscript,
+      attempt.toneId,
+      attempt.dictionaryTerms,
+      attempt.reason,
     ),
     failed: engine.failed,
   };
@@ -804,7 +838,7 @@ const buildFastLocalStyle = ({
     tone?.localProfileId ?? parseLocalProfileToneId(toneId);
 
   const startedAt = performance.now();
-  const { styled, failed } = resolveStyledText(
+  const { styled, failed } = resolveStyledText({
     rawTranscript,
     toneId,
     customProfileId,
@@ -812,7 +846,7 @@ const buildFastLocalStyle = ({
     dictionaryTerms,
     reason,
     language,
-  );
+  });
 
   if (styled === null) {
     reportMissingStyle(metadata, reason, toneId, failed);
@@ -1354,6 +1388,96 @@ const persistAudioSnapshot = async (
   }
 };
 
+type BuildTranscriptionParams = {
+  input: StoreTranscriptionInput;
+  transcriptionId: string;
+  audioSnapshot: TranscriptionAudioSnapshot | undefined;
+  warnings: string[];
+  recordingDurationMs: number | null;
+  transcriptionFailed: boolean;
+  createdAt: string;
+  createdByUserId: string;
+};
+
+/** What the transcription leg recorded: model, device, prompt and key. */
+const transcriptionLegFields = (
+  input: StoreTranscriptionInput,
+): Pick<
+  Transcription,
+  | "modelSize"
+  | "inferenceDevice"
+  | "sanitizedTranscript"
+  | "transcriptionPrompt"
+  | "transcriptionApiKeyId"
+  | "transcriptionMode"
+  | "transcriptionDurationMs"
+> => ({
+  modelSize: orNull(input.transcriptionMetadata.modelSize),
+  inferenceDevice: orNull(input.transcriptionMetadata.inferenceDevice),
+  sanitizedTranscript: orNull(input.sanitizedTranscript),
+  transcriptionPrompt: orNull(input.transcriptionMetadata.transcriptionPrompt),
+  transcriptionApiKeyId: orNull(
+    input.transcriptionMetadata.transcriptionApiKeyId,
+  ),
+  transcriptionMode: orNull(input.transcriptionMetadata.transcriptionMode),
+  transcriptionDurationMs: orNull(
+    input.transcriptionMetadata.transcriptionDurationMs,
+  ),
+});
+
+/** What the post-processing leg recorded, including its degraded sentinels. */
+const postProcessLegFields = (
+  input: StoreTranscriptionInput,
+): Pick<
+  Transcription,
+  | "postProcessPrompt"
+  | "postProcessApiKeyId"
+  | "postProcessMode"
+  | "postProcessDevice"
+  | "postProcessModel"
+  | "postProcessProvider"
+  | "postProcessFailed"
+  | "postProcessEditFailed"
+  | "postProcessEditFailureCount"
+  | "postProcessEditAutoRetryUsed"
+  | "postProcessEditRetryToneId"
+  | "postProcessEditRetryLanguageCode"
+  | "postProcessEditRetryClaimCount"
+  | "postProcessFallback"
+  | "postProcessError"
+  | "postprocessDurationMs"
+> => {
+  const metadata = input.postProcessMetadata;
+  return {
+    postProcessPrompt: orNull(metadata.postProcessPrompt),
+    postProcessApiKeyId: orNull(metadata.postProcessApiKeyId),
+    postProcessMode: orNull(metadata.postProcessMode),
+    postProcessDevice: orNull(metadata.postProcessDevice),
+    postProcessModel: orNull(metadata.postProcessModel),
+    postProcessProvider: orNull(metadata.postProcessProvider),
+    postProcessFailed: metadata.postProcessFailed ?? null,
+    postProcessEditFailed: metadata.postProcessEditFailed ?? null,
+    postProcessEditFailureCount: metadata.postProcessEditFailureCount ?? null,
+    postProcessEditAutoRetryUsed: metadata.postProcessEditAutoRetryUsed ?? null,
+    // Retry context is written only when a recovery pass claims the row.
+    postProcessEditRetryToneId: null,
+    postProcessEditRetryLanguageCode: null,
+    postProcessEditRetryClaimCount: null,
+    postProcessFallback: metadata.postProcessFallback ?? null,
+    postProcessError: orNull(metadata.postProcessError),
+    postprocessDurationMs: orNull(metadata.postprocessDurationMs),
+  };
+};
+
+/** The text a failed run stores in place of a transcript it never produced. */
+const storedTranscript = (
+  input: StoreTranscriptionInput,
+  transcriptionFailed: boolean,
+): string => {
+  if (transcriptionFailed) return "[Transcription Failed]";
+  return input.transcript ?? "";
+};
+
 const buildTranscriptionRecord = ({
   input,
   transcriptionId,
@@ -1363,59 +1487,17 @@ const buildTranscriptionRecord = ({
   transcriptionFailed,
   createdAt,
   createdByUserId,
-}: {
-  input: StoreTranscriptionInput;
-  transcriptionId: string;
-  audioSnapshot: TranscriptionAudioSnapshot | undefined;
-  warnings: string[];
-  recordingDurationMs: number | null;
-  transcriptionFailed: boolean;
-  createdAt: string;
-  createdByUserId: string;
-}): Transcription => ({
+}: BuildTranscriptionParams): Transcription => ({
   id: transcriptionId,
-  transcript: !transcriptionFailed
-    ? (input.transcript ?? "")
-    : "[Transcription Failed]",
+  transcript: storedTranscript(input, transcriptionFailed),
   createdAt,
   createdByUserId,
   isDeleted: false,
   audio: audioSnapshot,
   recordingDurationMs,
-  modelSize: orNull(input.transcriptionMetadata.modelSize),
-  inferenceDevice: orNull(input.transcriptionMetadata.inferenceDevice),
+  ...transcriptionLegFields(input),
   rawTranscript: input.rawTranscript ?? input.transcript ?? "",
-  sanitizedTranscript: orNull(input.sanitizedTranscript),
-  transcriptionPrompt: orNull(input.transcriptionMetadata.transcriptionPrompt),
-  postProcessPrompt: orNull(input.postProcessMetadata.postProcessPrompt),
-  transcriptionApiKeyId: orNull(
-    input.transcriptionMetadata.transcriptionApiKeyId,
-  ),
-  postProcessApiKeyId: orNull(input.postProcessMetadata.postProcessApiKeyId),
-  transcriptionMode: orNull(input.transcriptionMetadata.transcriptionMode),
-  postProcessMode: orNull(input.postProcessMetadata.postProcessMode),
-  postProcessDevice: orNull(input.postProcessMetadata.postProcessDevice),
-  postProcessModel: orNull(input.postProcessMetadata.postProcessModel),
-  postProcessProvider: orNull(input.postProcessMetadata.postProcessProvider),
-  postProcessFailed: input.postProcessMetadata.postProcessFailed ?? null,
-  postProcessEditFailed:
-    input.postProcessMetadata.postProcessEditFailed ?? null,
-  postProcessEditFailureCount:
-    input.postProcessMetadata.postProcessEditFailureCount ?? null,
-  postProcessEditAutoRetryUsed:
-    input.postProcessMetadata.postProcessEditAutoRetryUsed ?? null,
-  // Retry context is written only when a recovery pass claims the row.
-  postProcessEditRetryToneId: null,
-  postProcessEditRetryLanguageCode: null,
-  postProcessEditRetryClaimCount: null,
-  postProcessFallback: input.postProcessMetadata.postProcessFallback ?? null,
-  postProcessError: orNull(input.postProcessMetadata.postProcessError),
-  transcriptionDurationMs: orNull(
-    input.transcriptionMetadata.transcriptionDurationMs,
-  ),
-  postprocessDurationMs: orNull(
-    input.postProcessMetadata.postprocessDurationMs,
-  ),
+  ...postProcessLegFields(input),
   warnings: warnings.length > 0 ? warnings : null,
   remoteStatus: orNull(input.remoteStatus),
   remoteDeviceId: orNull(input.remoteDeviceId),
@@ -1712,10 +1794,23 @@ const getAudioSnapshotLossWarning = (input: {
   return null;
 };
 
-const persistStoredRow = async (
+/** A copy of the recorded samples, in the shape the snapshot command takes. */
+const snapshotSamples = (plan: StorePlan): number[] => {
+  const samples = plan.input.audio.samples;
+  return Array.isArray(samples) ? samples.slice() : Array.from(samples ?? []);
+};
+
+/**
+ * Decide whether this run stores its audio, write the snapshot when it does,
+ * and report the warning when a snapshot the user asked for is not there.
+ */
+const prepareStoreAudio = async (
   plan: StorePlan,
-): Promise<StoreTranscriptionOutput> => {
-  const { input, lease, rate, sampleCount, transcriptionFailed } = plan;
+): Promise<{
+  audioSnapshot: TranscriptionAudioSnapshot | undefined;
+  warnings: string[];
+}> => {
+  const { rate, sampleCount, transcriptionFailed } = plan;
   const { preserveAudioOnFailure } = readStoragePreferences(plan.state);
   const persistAudio = shouldPersistAudioSnapshot({
     rate,
@@ -1723,16 +1818,12 @@ const persistStoredRow = async (
     transcriptionFailed,
     preserveAudioOnFailure,
   });
-  const recordingDurationMs = getRecordingDurationMs(sampleCount, rate);
-  const payloadSamples = Array.isArray(input.audio.samples)
-    ? input.audio.samples.slice()
-    : Array.from(input.audio.samples ?? []);
   const audioSnapshot = persistAudio
     ? await persistAudioSnapshot(
         plan.transcriptionId,
-        payloadSamples,
+        snapshotSamples(plan),
         rate,
-        lease,
+        plan.lease,
       )
     : undefined;
   const audioLossWarning = getAudioSnapshotLossWarning({
@@ -1744,52 +1835,73 @@ const persistStoredRow = async (
     sampleCount,
   });
   const warnings =
-    audioLossWarning && !input.warnings.includes(audioLossWarning)
-      ? [...input.warnings, audioLossWarning]
-      : input.warnings;
+    audioLossWarning && !plan.input.warnings.includes(audioLossWarning)
+      ? [...plan.input.warnings, audioLossWarning]
+      : plan.input.warnings;
+  return { audioSnapshot, warnings };
+};
 
-  const transcription = buildTranscriptionRecord({
-    input,
-    transcriptionId: plan.transcriptionId,
-    audioSnapshot,
-    warnings,
-    recordingDurationMs,
-    transcriptionFailed,
-    createdAt: input.createdAt ?? dayjs().toISOString(),
-    createdByUserId: getMyEffectiveUserId(plan.state),
-  });
-
-  const storedTranscription = await persistTranscription(transcription, lease);
-  if (!storedTranscription) {
-    if (audioSnapshot) {
-      // Housekeeping, deliberately not awaited. The pill goes idle as soon as
-      // the transcript is inserted, so it accepts clicks while the stop path is
-      // still unwinding; a click in that gap is taken natively and then dropped.
-      // A sweep that hangs would hold the session locked for as long as it
-      // takes, so it runs on its own and the row is already durable.
-      plan.deferWriteReleaseUntil(purgeStaleAudioSnapshots(lease));
-    }
-    return EMPTY_STORE_RESULT;
-  }
-
-  // `transcription_create` commits this row, its live usage event, and the
-  // profile counters in one SQLite transaction. Refreshing frontend state and
-  // notifying the heatmap are presentation work only. Keep them detached while
-  // the stop path remains locked; the next dashboard refresh can read the
-  // durable profile and activity aggregate if this refresh fails or the app exits.
+/**
+ * `transcription_create` commits this row, its live usage event, and the
+ * profile counters in one SQLite transaction. Refreshing frontend state and
+ * notifying the heatmap are presentation work only. Keep them detached while
+ * the stop path remains locked; the next dashboard refresh can read the durable
+ * profile and activity aggregate if this refresh fails or the app exits.
+ */
+const schedulePostSaveWork = (
+  plan: StorePlan,
+  storedTranscription: Transcription,
+): void => {
   if (
     shouldRefreshUsageAfterSave({
       wordsAdded: plan.wordsAdded,
-      transcriptionFailed,
+      transcriptionFailed: plan.transcriptionFailed,
       remoteStatus: storedTranscription.remoteStatus,
     })
   ) {
     plan.deferWriteReleaseUntil(refreshUsageAfterSavedTranscription());
   }
-  plan.deferWriteReleaseUntil(purgeStaleAudioSnapshots(lease));
+  plan.deferWriteReleaseUntil(purgeStaleAudioSnapshots(plan.lease));
+};
 
+/**
+ * A row the store refused. Housekeeping is deliberately not awaited: the pill
+ * goes idle as soon as the transcript is inserted, so it accepts clicks while
+ * the stop path is still unwinding; a click in that gap is taken natively and
+ * then dropped. A sweep that hangs would hold the session locked for as long as
+ * it takes, so it runs on its own.
+ */
+const abandonStoredRow = (
+  plan: StorePlan,
+  audioSnapshot: TranscriptionAudioSnapshot | undefined,
+): StoreTranscriptionOutput => {
+  if (audioSnapshot) {
+    plan.deferWriteReleaseUntil(purgeStaleAudioSnapshots(plan.lease));
+  }
+  return EMPTY_STORE_RESULT;
+};
+
+const persistStoredRow = async (
+  plan: StorePlan,
+): Promise<StoreTranscriptionOutput> => {
+  const { input, lease, rate, sampleCount, transcriptionFailed } = plan;
+  const { audioSnapshot, warnings } = await prepareStoreAudio(plan);
+  const transcription = buildTranscriptionRecord({
+    input,
+    transcriptionId: plan.transcriptionId,
+    audioSnapshot,
+    warnings,
+    recordingDurationMs: getRecordingDurationMs(sampleCount, rate),
+    transcriptionFailed,
+    createdAt: input.createdAt ?? dayjs().toISOString(),
+    createdByUserId: getMyEffectiveUserId(plan.state),
+  });
+  const storedTranscription = await persistTranscription(transcription, lease);
+  if (!storedTranscription) {
+    return abandonStoredRow(plan, audioSnapshot);
+  }
+  schedulePostSaveWork(plan, storedTranscription);
   recordProviderTiming(input, lease);
-
   return { transcription: storedTranscription, wordCount: plan.wordsAdded };
 };
 

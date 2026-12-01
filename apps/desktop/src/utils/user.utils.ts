@@ -423,6 +423,26 @@ type GenerativeConfigInput = {
   selectedApiKeyId: string | null;
 };
 
+/** Ollama and compatible endpoints run locally and accept an empty key. */
+const keylessProvider = (provider: ApiKeyProvider | undefined): boolean =>
+  provider === "ollama" || provider === "openai-compatible";
+
+/**
+ * The warning that stops the API mode being usable, or null when it is usable.
+ * Reported through the caller's warning list so the settings copy can explain
+ * which key is missing or unusable.
+ */
+const apiUnusableWarning = (
+  selectedApiKey: AppState["apiKeyById"][string] | undefined,
+  apiKey: string | null | undefined,
+  context: GenerativeWarningContext,
+): string | null => {
+  const unusable = getGenerativeUnusableKeyWarning(selectedApiKey, context);
+  if (unusable) return unusable;
+  if (apiKey || keylessProvider(selectedApiKey?.provider)) return null;
+  return `No API key configured for API ${context}.`;
+};
+
 const resolveApiGenerativePrefs = (
   state: AppState,
   config: GenerativeConfigInput,
@@ -431,24 +451,14 @@ const resolveApiGenerativePrefs = (
 ): ApiGenerativePrefs | null => {
   const selectedApiKey = getRec(state.apiKeyById, config.selectedApiKeyId);
   const apiKey = selectedApiKey?.keyFull;
-  const provider = selectedApiKey?.provider;
-  const noKeyRequired =
-    provider === "ollama" || provider === "openai-compatible";
-  const unusableWarning = getGenerativeUnusableKeyWarning(
-    selectedApiKey,
-    context,
-  );
-  if (unusableWarning) {
-    warnings.push(unusableWarning);
-    return null;
-  }
-  if (!apiKey && !noKeyRequired) {
-    warnings.push(`No API key configured for API ${context}.`);
+  const unusable = apiUnusableWarning(selectedApiKey, apiKey, context);
+  if (unusable) {
+    warnings.push(unusable);
     return null;
   }
   return {
     mode: "api",
-    provider: provider ?? "groq",
+    provider: selectedApiKey?.provider ?? "groq",
     apiKeyId: config.selectedApiKeyId!,
     apiKeyValue: apiKey ?? "",
     postProcessingModel: selectedApiKey?.postProcessingModel ?? null,
