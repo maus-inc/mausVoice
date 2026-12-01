@@ -368,7 +368,13 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       );
 
       return {
-        rawTranscript: result.rawTranscript,
+        // The pretranscription path delivers `sanitizedTranscript`, which has
+        // the wake and stop phrases trimmed. The whole-recording fallback must
+        // deliver the same text, or a voice-activated take that falls back keeps
+        // the spoken phrases in the transcript.
+        rawTranscript: this.context?.activationOrigin
+          ? result.sanitizedTranscript
+          : result.rawTranscript,
         metadata: result.metadata,
         warnings: [...warnings, ...result.warnings],
       };
