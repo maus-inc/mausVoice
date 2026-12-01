@@ -175,6 +175,30 @@ differ, and a reviewer should know them before reading a frame:
   the host feeds from the microphone. The waveform is the pill's own renderer;
   only the input numbers are generated, because there is no microphone.
 
+- **Stage text uses Pango, and the fonts are the system's.** The stage label is
+  laid out with Pango so that Chinese and Korean fall back to the system's Noto
+  CJK faces, as they would on a desktop. The sandbox has those faces under
+  `~/.local/share/fonts/cjk`, which fontconfig finds without an override. Cairo's
+  toy text API would not fall back, and the label would draw as empty boxes.
+
+## The Appearance loading previews
+
+`scripts/verify/pill-loading-previews.mjs` records the five loading styles once
+per locale, from the real pill, with that locale's two loading stage labels
+(`Finalizing audio`, then `Transcribing`). It writes the WebP and still that the
+Appearance dropdown shows, under `apps/desktop/src/assets/pill-loading/<locale>/`.
+
+```bash
+node scripts/verify/pill-loading-previews.mjs all      # scenarios, record, assets
+node scripts/verify/pill-loading-previews.mjs assets zh-CN-circular   # one run
+```
+
+The pill's window is opaque, so the transparent corners are not in the capture.
+Each frame is matted to its own pill outline: the pill is a stadium inside the
+box of its non-black pixels, and everything outside that shape is transparent.
+The box is per frame because the pill resizes as its label changes, so a single
+box for the whole recording would leave an opaque margin in the narrower states.
+
 ## What goes wrong, and the fix
 
 | Symptom | Cause | Fix |

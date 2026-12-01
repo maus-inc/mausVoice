@@ -3,17 +3,9 @@ import { Box } from "@mui/material";
 import { useReducedMotion } from "framer-motion";
 import { FormattedMessage, useIntl } from "react-intl";
 import { LoaderCircle } from "lucide-react";
-import circularPreview from "../../assets/pill-loading/circular.webp";
-import circularOnlyPreview from "../../assets/pill-loading/circular-only.webp";
-import lineOnlyPreview from "../../assets/pill-loading/line-only.webp";
-import textOnlyPreview from "../../assets/pill-loading/text-only.webp";
-import verbatimPreview from "../../assets/pill-loading/verbatim.webp";
-import circularStill from "../../assets/pill-loading/circular-still.png";
-import circularOnlyStill from "../../assets/pill-loading/circular-only-still.png";
-import lineOnlyStill from "../../assets/pill-loading/line-only-still.png";
-import textOnlyStill from "../../assets/pill-loading/text-only-still.png";
-import verbatimStill from "../../assets/pill-loading/verbatim-still.png";
 import { setPillLoadingIndicator } from "../../actions/user.actions";
+import { DEFAULT_LOCALE, type Locale } from "../../i18n/config";
+import { matchSupportedLocale } from "../../i18n/intl";
 import { useAppStore } from "../../store";
 import { logOnRejection } from "../../utils/promise.utils";
 import { getMyUserPreferences } from "../../utils/user.utils";
@@ -21,25 +13,48 @@ import { SettingRow } from "./SettingRow";
 import { SettingSelect, type SettingSelectOption } from "./SettingRowControls";
 import { settingGlyphProps } from "./setting-row-chassis";
 
-/** Looping placeholder and its static poster, per loading indicator style. */
-const PILL_LOADING_PREVIEWS: Record<
-  PillLoadingIndicator,
-  { animated: string; still: string }
-> = {
-  verbatim: { animated: verbatimPreview, still: verbatimStill },
-  circular: { animated: circularPreview, still: circularStill },
-  "circular-only": { animated: circularOnlyPreview, still: circularOnlyStill },
-  "text-only": { animated: textOnlyPreview, still: textOnlyStill },
-  "line-only": { animated: lineOnlyPreview, still: lineOnlyStill },
+/**
+ * Looping previews and their static posters, one set per locale. Each was
+ * recorded from the native pill with that locale's loading stage labels, so the
+ * option shows the words a person in that language will see. See
+ * scripts/verify/pill-loading-previews.mjs.
+ */
+const PILL_LOADING_ASSETS = import.meta.glob<string>(
+  "../../assets/pill-loading/*/*.{webp,png}",
+  { eager: true, query: "?url", import: "default" },
+);
+
+/** Looping placeholder and its static poster for a style, in a locale. */
+const pillLoadingPreview = (
+  locale: Locale,
+  style: PillLoadingIndicator,
+): { animated: string; still: string } => {
+  const pick = (folder: string) => ({
+    animated:
+      PILL_LOADING_ASSETS[`../../assets/pill-loading/${folder}/${style}.webp`],
+    still:
+      PILL_LOADING_ASSETS[
+        `../../assets/pill-loading/${folder}/${style}-still.png`
+      ],
+  });
+  const preview = pick(locale);
+  if (preview.animated && preview.still) return preview;
+  return pick(DEFAULT_LOCALE);
 };
 
 /**
  * The placeholder shown beside each option. Reduced motion gets the static
  * poster, so the option still shows what the style draws without moving.
  */
-const PillLoadingPreview = ({ style }: { style: PillLoadingIndicator }) => {
+const PillLoadingPreview = ({
+  locale,
+  style,
+}: {
+  locale: Locale;
+  style: PillLoadingIndicator;
+}) => {
   const reduceMotion = useReducedMotion();
-  const preview = PILL_LOADING_PREVIEWS[style];
+  const preview = pillLoadingPreview(locale, style);
   return (
     <Box
       component="img"
@@ -69,6 +84,7 @@ const MENU_MIN_WIDTH = 296;
  */
 export const PillLoadingIndicatorSetting = () => {
   const intl = useIntl();
+  const locale = matchSupportedLocale(intl.locale) ?? DEFAULT_LOCALE;
   const style = useAppStore(
     (state) => getMyUserPreferences(state)?.pillLoadingIndicator ?? "verbatim",
   );
@@ -102,7 +118,7 @@ export const PillLoadingIndicatorSetting = () => {
         component="span"
         sx={{ display: "inline-flex", alignItems: "center", gap: 1.5 }}
       >
-        <PillLoadingPreview style={value} />
+        <PillLoadingPreview locale={locale} style={value} />
         <Box component="span">{labels[value]}</Box>
       </Box>
     ),

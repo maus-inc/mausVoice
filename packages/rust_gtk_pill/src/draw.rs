@@ -427,13 +427,20 @@ fn loading_presentation(state: &PillState) -> rust_pill_shared::loading_arc::Loa
     state.loading_style.get().presentation_for(has_stage_text)
 }
 
-/// Measures and places the stage label in `slot` with Cairo, or `None` when
-/// there is nothing to draw or Cairo cannot measure it.
-///
-/// Cairo only fails to measure when its font backend is already in an error
-/// state, so there is no origin worth guessing and the frame is skipped. That
-/// keeps the failure inside the draw callback, where unwinding out of the
-/// signal trampoline aborts the process rather than skipping the frame.
+/// The stage label's layout. Pango, not Cairo's toy text API: the toy API picks
+/// one face and never falls back, so Chinese and Korean stage text drew as empty
+/// boxes. Pango walks the system's fallback fonts for the scripts Satoshi lacks.
+fn stage_label_layout(cr: &cairo::Context, text: &str) -> pango::Layout {
+    let layout = pangocairo::functions::create_layout(cr);
+    layout.set_font_description(Some(&pango::FontDescription::from_string(
+        "Satoshi 12",
+    )));
+    layout.set_text(text);
+    layout
+}
+
+/// Measures and places the stage label in `slot`, or `None` when there is
+/// nothing to draw.
 fn place_stage_label(
     cr: &cairo::Context,
     stage: &str,
@@ -442,28 +449,26 @@ fn place_stage_label(
     pill_h: f64,
     expand_t: f64,
 ) -> Option<StageLabel> {
-    cr.select_font_face(
-        "Satoshi",
-        cairo::FontSlant::Normal,
-        cairo::FontWeight::Normal,
-    );
-    cr.set_font_size(12.0);
     stage_label::place(stage, slot, pill_y, pill_h, expand_t, |s| {
-        cr.text_extents(s).ok().map(|ext| LabelMetrics {
-            width: ext.width(),
-            height: ext.height(),
-            x_bearing: ext.x_bearing(),
-            y_bearing: ext.y_bearing(),
+        let layout = stage_label_layout(cr, s);
+        let (width, height) = layout.pixel_size();
+        // The layout's top is the box top, so the baseline sits `baseline` below it.
+        let baseline = f64::from(layout.baseline()) / f64::from(pango::SCALE);
+        Some(LabelMetrics {
+            width: f64::from(width),
+            height: f64::from(height),
+            x_bearing: 0.0,
+            y_bearing: -baseline,
         })
     })
 }
 
-/// Paints a placed stage label. Cairo positions text by its baseline.
+/// Paints a placed stage label with its layout's top-left at the label's box.
 fn paint_stage_label(cr: &cairo::Context, label: &StageLabel) {
-    let (x, y) = label.baseline();
+    let layout = stage_label_layout(cr, &label.text);
     cr.set_source_rgba(1.0, 1.0, 1.0, label.alpha);
-    cr.move_to(x, y);
-    let _ = cr.show_text(&label.text);
+    cr.move_to(label.left, label.top);
+    pangocairo::functions::show_layout(cr, &layout);
 }
 
 #[allow(clippy::too_many_arguments)]

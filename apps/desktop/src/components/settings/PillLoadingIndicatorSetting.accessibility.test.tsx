@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { setAppState } from "../../store";
 import en from "../../i18n/locales/en.json";
+import zhCN from "../../i18n/locales/zh-CN.json";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import { SettingGroup } from "./SettingRow";
 import { PillLoadingIndicatorSetting } from "./PillLoadingIndicatorSetting";
@@ -49,12 +50,15 @@ afterEach(() => {
   host.remove();
 });
 
-const renderSetting = () =>
+const renderSetting = (
+  locale: string = "en",
+  messages: Record<string, string> = en,
+) =>
   act(() =>
     root.render(
       createElement(
         IntlProvider,
-        { locale: "en", messages: en },
+        { locale, messages },
         <SettingGroup title="Pill">
           <PillLoadingIndicatorSetting />
         </SettingGroup>,
@@ -144,6 +148,28 @@ it("shows the looping preview beside every option when reduced motion is off", (
   for (const src of srcs) {
     expect(src).toMatch(/\.webp/);
     expect(src).not.toMatch(/-still\.png/);
+  }
+});
+
+it("shows the previews recorded in the user's language", () => {
+  renderSetting("zh-CN", zhCN);
+  openMenu();
+
+  const srcs = menuOptions().map((item) => item.querySelector("img")?.src);
+  expect(srcs).toHaveLength(5);
+  for (const src of srcs) {
+    expect(src).toMatch(/\/zh-CN\//);
+  }
+});
+
+it("falls back to the English previews for an unsupported locale", () => {
+  renderSetting("xx-XX", en);
+  openMenu();
+
+  const srcs = menuOptions().map((item) => item.querySelector("img")?.src);
+  expect(srcs).toHaveLength(5);
+  for (const src of srcs) {
+    expect(src).toMatch(/\/en\//);
   }
 });
 
