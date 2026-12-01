@@ -150,8 +150,7 @@ fn run(
                 // wake or stop on its audio would toggle the user's own take.
                 // Reset the segmenter while it runs so a segment cannot span the
                 // manual take and fire once it stops.
-                let manual_recording =
-                    machine.state() == VaState::Armed && recorder.is_recording();
+                let manual_recording = machine.state() == VaState::Armed && recorder.is_recording();
                 let segments = if manual_recording {
                     segmenter.reset();
                     Vec::new()
