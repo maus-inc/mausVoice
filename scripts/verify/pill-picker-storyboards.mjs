@@ -104,8 +104,16 @@ for (const file of readdirSync(OUT_DIR)) {
 for (const locale of LOCALES) {
   const messages = readMessages(locale);
   for (const scheme of SCHEMES) {
-    const file = join(OUT_DIR, `desktop-pill-loading-picker-${scheme}-${locale}.json`);
-    writeFileSync(file, `${JSON.stringify(storyboard(locale, scheme, messages), null, 2)}\n`);
+    const file = join(
+      OUT_DIR,
+      `desktop-pill-loading-picker-${scheme}-${locale}.json`,
+    );
+    writeFileSync(
+      file,
+      `${JSON.stringify(storyboard(locale, scheme, messages), null, 2)}\n`,
+    );
   }
 }
-console.log(`wrote ${LOCALES.length * SCHEMES.length} storyboards to ${OUT_DIR}`);
+console.log(
+  `wrote ${LOCALES.length * SCHEMES.length} storyboards to ${OUT_DIR}`,
+);
