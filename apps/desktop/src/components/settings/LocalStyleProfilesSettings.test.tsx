@@ -88,7 +88,7 @@ const selectProfile = (name: string) => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  setLocalStyleProfileOverridesMock.mockResolvedValue(undefined);
+  setLocalStyleProfileOverridesMock.mockResolvedValue();
   setLocalStyleProfilesMock.mockImplementation((config) => {
     setAppState((draft) => {
       draft.settings.localStyleProfiles = config;

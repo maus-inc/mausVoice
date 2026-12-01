@@ -157,13 +157,16 @@ export const setLocalStyleProfileOverrides = (
   overrides: LocalStyleProfileOverrides,
 ): Promise<void> => {
   const current = getAppState().settings.localStyleProfiles;
-  const builtIn = { ...current.builtIn };
   if (Object.keys(overrides).length === 0) {
-    delete builtIn[toneId];
-  } else {
-    builtIn[toneId] = overrides;
+    const builtIn = Object.fromEntries(
+      Object.entries(current.builtIn).filter(([key]) => key !== toneId),
+    );
+    return setLocalStyleProfiles({ ...current, builtIn });
   }
-  return setLocalStyleProfiles({ ...current, builtIn });
+  return setLocalStyleProfiles({
+    ...current,
+    builtIn: { ...current.builtIn, [toneId]: overrides },
+  });
 };
 
 export const setPreferredPostProcessingApiKeyId = (

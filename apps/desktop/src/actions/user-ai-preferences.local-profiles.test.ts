@@ -54,7 +54,7 @@ beforeEach(() => {
     true,
   );
   mocks.get.mockReset().mockResolvedValue(null);
-  mocks.save.mockReset().mockImplementation(async (value) => value);
+  mocks.save.mockReset().mockImplementation((value) => Promise.resolve(value));
 });
 
 it("clears the selected style when its local profile is deleted", async () => {
