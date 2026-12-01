@@ -115,8 +115,15 @@ export class AgentStrategy extends BaseStrategy {
       // It is cleared at that point, so the rest of the agent run shows the
       // loading bar rather than a stale "Sending".
       sendPillStageText(getIntl().formatMessage({ defaultMessage: "Sending" }));
-      await sendChatMessage(this.conversationId, sanitizedTranscript, () =>
-        sendPillStageText(null),
+      // The label is cleared when the draft is saved, or when it is skipped
+      // because the conversation was deleted. Either way no run continues
+      // under "Sending".
+      const clearSending = () => sendPillStageText(null);
+      await sendChatMessage(
+        this.conversationId,
+        sanitizedTranscript,
+        clearSending,
+        clearSending,
       );
 
       return {

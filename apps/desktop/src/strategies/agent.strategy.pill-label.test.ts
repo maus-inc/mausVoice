@@ -67,6 +67,24 @@ describe("agent pill stage label", () => {
     expect(mocks.showToast).not.toHaveBeenCalled();
   });
 
+  it("clears Sending when the send is skipped, so no run continues under it", async () => {
+    // A conversation deleted while the send was queued is skipped, not saved.
+    mocks.sendChatMessage.mockImplementation(
+      async (
+        _id: string,
+        _text: string,
+        _onPersisted?: () => void,
+        onSkipped?: () => void,
+      ) => {
+        onSkipped?.();
+      },
+    );
+
+    await strategyWithConversation().handleTranscript(transcript);
+
+    expect(stageLabels()).toEqual(["Sending", null]);
+  });
+
   it("clears Sending when the save fails, so the label cannot outlive the send", async () => {
     // The real persist rejects before onPersisted is reached.
     mocks.sendChatMessage.mockRejectedValue(new Error("disk full"));

@@ -768,6 +768,8 @@ export const sendChatMessage = async (
   text: string,
   /** Called after the draft is durable, before the potentially long agent run. */
   onPersisted?: () => void,
+  /** Called instead of onPersisted when the draft is skipped, so no agent run follows. */
+  onSkipped?: () => void,
 ): Promise<void> => {
   const persisted = await enqueueConversationWrite(conversationId, () =>
     withLocalDataWrite(async (lease) => {
@@ -784,7 +786,14 @@ export const sendChatMessage = async (
       }
     }),
   );
-  if (!persisted) return;
+  if (!persisted) {
+    try {
+      onSkipped?.();
+    } catch (error) {
+      getLogger().error("Failed to notify skipped chat message", error);
+    }
+    return;
+  }
   try {
     onPersisted?.();
   } catch (error) {

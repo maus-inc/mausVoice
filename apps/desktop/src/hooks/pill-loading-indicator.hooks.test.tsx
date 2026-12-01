@@ -165,6 +165,73 @@ describe("usePushPillLoadingIndicator", () => {
     }
   });
 
+  it("sends the current choice again when a timed-out push lands late", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      // The first push stalls, then settles after a newer choice was sent.
+      let landStalled: () => void = () => {};
+      mocks.push.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            landStalled = resolve;
+          }),
+      );
+
+      await act(async () => {
+        root.render(<Probe isMainWindow />);
+      });
+      mocks.prefs = { pillLoadingIndicator: "circular" };
+      await act(async () => {
+        root.render(<Probe isMainWindow />);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(mocks.push.mock.calls.map(([style]) => style)).toEqual([
+        "text-only",
+        "circular",
+      ]);
+
+      // The stalled call now lands and would leave the pill on "text-only".
+      await act(async () => {
+        landStalled();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(mocks.push).toHaveBeenLastCalledWith("circular");
+      expect(mocks.push).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not resend when a timed-out push lands on the current choice", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let landStalled: () => void = () => {};
+      mocks.push.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            landStalled = resolve;
+          }),
+      );
+      await act(async () => {
+        root.render(<Probe isMainWindow />);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      await act(async () => {
+        landStalled();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(mocks.push.mock.calls.map(([style]) => style)).toEqual([
+        "text-only",
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("logs once and keeps going when a native push fails", async () => {
     mocks.push
       .mockRejectedValueOnce(new Error("native pill unavailable"))
