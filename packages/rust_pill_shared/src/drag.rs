@@ -1285,7 +1285,7 @@ mod tests {
     /// A controller holding the pill at x=400 on a 1920x1080 work area, with
     /// the pointer where the window is.
     fn edge_controller() -> (DragController, DragFrame) {
-        let mut drag = DragController::new();
+        let mut drag = DragController::default();
         drag.begin_drag(0.0, 0.0, 400.0, 500.0, 0.0);
         let frame = DragFrame {
             pointer_x: 400.0,
@@ -1609,7 +1609,7 @@ mod tests {
     /// Drags the pointer from `from` to `to` at about 4px a frame, then holds
     /// still for `hold` frames. Returns the window on arrival and at the end.
     fn drag_and_hold(from: (f64, f64), to: (f64, f64), hold: usize) -> ((f64, f64), (f64, f64)) {
-        let mut drag = DragController::new();
+        let mut drag = DragController::default();
         drag.begin_drag(0.0, 0.0, from.0, from.1, 0.0);
         let mut now = 0.0;
         let mut frame = DragFrame {
