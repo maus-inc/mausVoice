@@ -134,6 +134,22 @@ describe("restorePunctuation", () => {
     expect(out).not.toContain("\uFFFD");
   });
 
+  it("keeps a code span whole when a list split would cut into it", () => {
+    // The imperative split drops everything between "and" and the verb, which
+    // used to delete the opening backtick and capitalize the first word inside.
+    const out = restore("buy milk eggs and `finish the report` today", {
+      listMode: true,
+    });
+    expect(out).toContain("`finish the report`");
+  });
+
+  it("splits a list on an imperative that follows a plain conjunction", () => {
+    const out = restore("buy milk eggs and finish the report today", {
+      listMode: true,
+    });
+    expect(out).toContain(". Finish the report today");
+  });
+
   it("keeps numbers, times, versions and money intact", () => {
     expect(
       restore(

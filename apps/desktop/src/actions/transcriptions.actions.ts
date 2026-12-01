@@ -305,7 +305,11 @@ const describeUnstyledRun = (
     unusableResponseType: getUnusableResponseType(reason),
     canRecoverFromHistory,
   });
-  return { message: feedback?.message ?? "", reason, feedback };
+  // A run with no exceptional outcome has no feedback copy, and its last warning
+  // is the localized sentence explaining why nothing was styled. That sentence is
+  // the accurate thing to show, and an empty message would fall back to the
+  // generic failure toast.
+  return { message: feedback?.message ?? reason, reason, feedback };
 };
 
 const getFeedbackSnackbarAction = (
@@ -335,10 +339,17 @@ const getFeedbackSnackbarAction = (
  * path records one, because only it had a request that never came back. The
  * same split is what the dictation strategy uses, where a degraded run is still
  * delivered and pasted.
+ *
+ * `postProcessUnsupportedLocal` means Local mode was asked for and delivered the
+ * raw ASR: the style needs a provider, the dictation language is not English, the
+ * engine threw, or the transform emptied the text. No request left the machine,
+ * so no failure sentinel accompanies it, and the text stored is raw ASR all the
+ * same. Leaving it out let a retranscription replace polished text with raw ASR.
  */
 const isUnstyledPostProcess = (metadata: PostProcessMetadata): boolean =>
   orFalse(metadata.postProcessFailed) ||
   orFalse(metadata.postProcessEditFailed) ||
+  orFalse(metadata.postProcessUnsupportedLocal) ||
   (orFalse(metadata.postProcessFallback) && !metadata.postProcessError);
 
 /** This run's value when it recorded one, otherwise the value the row holds. */

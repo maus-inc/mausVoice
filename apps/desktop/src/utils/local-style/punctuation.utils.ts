@@ -708,7 +708,11 @@ const boundaryAt = (
     listMode &&
     tokens[index].lower === "and" &&
     IMPERATIVE_OPENERS.has(tokens[index + 1]?.lower ?? "") &&
-    sinceBoundary >= MIN_WORDS_BEFORE_COMMA
+    sinceBoundary >= MIN_WORDS_BEFORE_COMMA &&
+    // The cut deletes everything between the conjunction and the verb. A span
+    // that opens there means the verb sits inside quoted or code text, and the
+    // cut would take the delimiter with it.
+    !overlapsProtectedSpan(start, tokens[index + 1]?.start ?? start, spans)
   ) {
     return { index, mark: ".", textStart: tokens[index + 1]?.start ?? start };
   }
@@ -790,6 +794,7 @@ const assemble = (
   tokens: readonly Token[],
   boundaries: readonly Boundary[],
   capitalize: boolean,
+  spans: readonly ProtectedSpan[],
 ): string => {
   if (boundaries.length === 0) return text;
   let out = "";
@@ -803,8 +808,14 @@ const assemble = (
     // comma goes and the full stop takes its place, not "Tuesday,.".
     if (boundary.mark !== ",") out = out.replace(/[,;:]$/u, "");
     out += `${boundary.mark} `;
+    // A boundary that lands inside quoted, code or dictionary text must not
+    // change its case: the speaker's own words are what the span protects.
+    const insideSpan = spans.some(
+      (span) =>
+        span.start <= boundary.textStart && boundary.textStart < span.end,
+    );
     const head =
-      capitalize && boundary.mark !== ","
+      capitalize && boundary.mark !== "," && !insideSpan
         ? capitalizeAt(text, boundary.textStart)
         : text;
     const width = firstCharLength(text, boundary.textStart);
@@ -931,8 +942,8 @@ export const restorePunctuation = (
     options.listMode ?? false,
   );
   const assembled = capitalize
-    ? capitalizeAt(assemble(trimmed, tokens, boundaries, capitalize), 0)
-    : assemble(trimmed, tokens, boundaries, capitalize);
+    ? capitalizeAt(assemble(trimmed, tokens, boundaries, capitalize, spans), 0)
+    : assemble(trimmed, tokens, boundaries, capitalize, spans);
   const sentences = withSentenceCommas(assembled, capitalize);
   const spansAfter = sentenceSpans(sentences.text);
   const lastSpan = spansAfter.at(-1);

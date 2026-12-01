@@ -317,6 +317,14 @@ const DICTATION_CASES: ReadonlyArray<{
     expected: "Send it to jane. She is handling the vendor now.",
   },
   {
+    name: "leaves a quoted repeat alone when collapsing a stutter",
+    toneId: POLISHED_TONE_ID,
+    input: 'keep "red blue red blue" as the label',
+    // The quoted words are one protected span, so the phrase repeat inside it
+    // is never cut. The closing quote used to be deleted with the repeat.
+    expected: 'Keep "red blue red blue" as the label.',
+  },
+  {
     name: "honours dictated punctuation words",
     toneId: POLISHED_TONE_ID,
     input:

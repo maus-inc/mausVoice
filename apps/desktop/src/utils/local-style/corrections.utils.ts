@@ -198,19 +198,41 @@ const STUTTER_RULE: PatternRule = {
  * collapses to one copy. A token walk keeps the work linear, which a back
  * reference cannot promise.
  */
-const collapseRepeatedPhrase = (text: string): string => {
+const collapseRepeatedPhrase = (
+  text: string,
+  dictionaryTerms: readonly string[],
+): string => {
   const parts = text.split(/(\s+)/u);
   const words = parts.filter((_, index) => index % 2 === 0);
   const normalize = (word: string): string =>
     word.toLowerCase().replaceAll(/[^\p{L}\p{N}']/gu, "");
+  // Character offsets let the cut be checked against protected spans before it
+  // happens. A quoted phrase is one span, so a repeat that is half inside it
+  // stays, exactly as the single-word stutter rule leaves it alone.
+  const offsets: number[] = [];
+  let cursor = 0;
+  for (const part of parts) {
+    offsets.push(cursor);
+    cursor += part.length;
+  }
+  const spans = findProtectedSpans(text, dictionaryTerms);
   for (let size = 4; size >= 2; size -= 1) {
     for (let index = 0; index + size * 2 <= words.length; index += 1) {
       const first = words.slice(index, index + size).map(normalize);
       const second = words.slice(index + size, index + size * 2).map(normalize);
       if (first.some((word) => word.length === 0)) continue;
       if (first.join(" ") !== second.join(" ")) continue;
-      parts.splice(index * 2 + size * 2 - 1, size * 2);
-      return collapseRepeatedPhrase(parts.join(""));
+      const cutStart = offsets[index * 2 + size * 2 - 1] ?? 0;
+      const lastCut = index * 2 + size * 2 - 1 + size * 2 - 1;
+      const cutEnd = (offsets[lastCut] ?? 0) + (parts[lastCut]?.length ?? 0);
+      const cutsSpan = spans.some(
+        (span) => span.start < cutEnd && cutStart < span.end,
+      );
+      if (cutsSpan) continue;
+      return collapseRepeatedPhrase(
+        text.slice(0, cutStart) + text.slice(cutEnd),
+        dictionaryTerms,
+      );
     }
   }
   return text;
@@ -1264,7 +1286,7 @@ const applyCleanupRules = (
   }
   if (profile.cleanup.stutters) {
     text = applyRule(text, STUTTER_RULE, dictionaryTerms, trace);
-    const collapsed = collapseRepeatedPhrase(text);
+    const collapsed = collapseRepeatedPhrase(text, dictionaryTerms);
     if (collapsed !== text) {
       trace.push("stutter.repeated-phrase");
       text = collapsed;
@@ -1484,11 +1506,19 @@ export const runLocalCorrections = (
   context: CorrectionContext = {},
 ): { text: string; ruleIds: string[] } => {
   const ruleIds: string[] = [];
-  const joined = splitIntoChunks(raw)
-    .map((chunk) => {
+  const chunks = splitIntoChunks(raw);
+  const joined = chunks
+    .map((chunk, index) => {
+      const leading = /^\s*/u.exec(chunk.text)?.[0] ?? "";
+      const trailing = /\s*$/u.exec(chunk.text)?.[0] ?? "";
+      const coreEnd = chunk.text.length - trailing.length;
+      // A chunk that is nothing but separators has nothing to correct, and only
+      // a mid-string one can exist, because the cut lands on a space.
+      if (coreEnd <= leading.length) return chunk.text;
+      const core = chunk.text.slice(leading.length, coreEnd);
       const trace: string[] = [];
       const corrected = correctChunk(
-        chunk.text,
+        core,
         chunk.startsSentence,
         profile,
         dictionaryTerms,
@@ -1496,7 +1526,14 @@ export const runLocalCorrections = (
         trace,
       );
       ruleIds.push(...trace);
-      return corrected;
+      // The chunker cuts on a space, so a chunk can open or close with the
+      // separator that belongs between two words. Every rule trims its input, so
+      // rewriting the raw chunk lost that separator and the join glued the words
+      // at the seam into one. The separators sit outside the rewritten core, and
+      // the outer edges of the dictation stay trimmed as before.
+      const head = index === 0 ? "" : leading;
+      const tail = index === chunks.length - 1 ? "" : trailing;
+      return `${head}${corrected}${tail}`;
     })
     .join("");
   if (!profile.grammar.punctuation && profile.format === "prose") {

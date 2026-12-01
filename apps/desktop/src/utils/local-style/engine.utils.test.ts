@@ -7,6 +7,7 @@ import {
   FORMAL_TONE_ID,
   NOTES_TONE_ID,
   POLISHED_TONE_ID,
+  PROMPT_TONE_ID,
 } from "../tone.utils";
 import { applyLocalStyle, applyLocalStyleToTone } from "./engine.utils";
 import {
@@ -89,6 +90,47 @@ describe("local style engine", () => {
     const output = run(input);
     expect(output).not.toMatch(/[a-z][A-Z]/);
     expect(output).toContain("alpha bravo charlie");
+  });
+
+  it("never glues the two words either side of a chunk seam", () => {
+    const vocabulary = [
+      "alpha",
+      "bravo",
+      "charlie",
+      "delta",
+      "echo",
+      "foxtrot",
+      "golf",
+      "hotel",
+      "india",
+      "juliet",
+      "kilo",
+      "lima",
+      "mike",
+      "november",
+      "oscar",
+      "papa",
+      "quebec",
+      "romeo",
+      "sierra",
+      "tango",
+      "uniform",
+      "victor",
+      "whiskey",
+      "xray",
+      "yankee",
+      "zulu",
+    ];
+    const glued = new Set<string>();
+    for (const first of vocabulary) {
+      for (const second of vocabulary) glued.add(`${first}${second}`);
+    }
+    // Over the 15,000 character chunk cap, so the dictation is split and the
+    // seam is exercised. Anything shorter is a single chunk and never reaches it.
+    const input = `${vocabulary.join(" ")} `.repeat(130).trimEnd();
+    const output = run(input);
+    const tokens = output.toLowerCase().split(/\s+/u);
+    expect(tokens.filter((token) => glued.has(token))).toEqual([]);
   });
 
   it("keeps a space after a sentence at a chunk seam", () => {
@@ -193,6 +235,19 @@ describe("local style engine", () => {
         dictionaryTerms: ["Two PM"],
       }).text,
     ).toContain("Two PM");
+  });
+
+  it("keeps a filler when the Fillers setting is off, even for Prompt", () => {
+    // The Prompt formatter deleted a leading filler as politeness framing, so
+    // the setting was ignored for that style alone.
+    expect(
+      runTone("um build the report", PROMPT_TONE_ID, {
+        cleanup: { fillers: false },
+      }),
+    ).toBe("Um build the report.");
+    expect(runTone("um build the report", PROMPT_TONE_ID)).toBe(
+      "Build the report.",
+    );
   });
 
   it("keeps a disabled cleanup category disabled", () => {
