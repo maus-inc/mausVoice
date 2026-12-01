@@ -50,6 +50,17 @@ These constraints belong to the sandbox runtime itself and cannot be closed by v
 
   Two launch facts are still easy to miss when the pill is run by hand instead of through the harness: it exits as soon as stdin reaches EOF, so it needs a pipe that stays open, and it starts `Visibility::Hidden`, so it maps nothing until it receives `{"type":"visibility","visibility":"persistent"}`. A pill launched with a closed stdin and no visibility message prints `ready` and then exits without mapping a window, which is what makes this look like an X server problem rather than a launch one.
 
+  A second monitor is out of reach too, and this is what a seam claim runs into. `Xvfb` advertises RandR 1.6 and accepts `XRRSetMonitor`, so it looks like two monitors are one call away, but the server has exactly one output: two monitors that share it collapse to the last one set, and a monitor with no output at all is refused with `BadValue`. The probe is small enough to repeat in a minute — compile it against the sysroot's `libXrandr` and run it on a display the harness started:
+
+  ```c
+  XRRMonitorInfo *m = XRRAllocateMonitor(d, 1);
+  m->name = XInternAtom(d, "left", False);
+  m->x = 0; m->width = 640; m->height = 800;
+  m->outputs[0] = XRRGetOutputPrimary(d, root);
+  XRRSetMonitor(d, root, m);   /* a second one at x=640 replaces this one */
+  ```
+
+  What would settle a seam is a server with two outputs: `Xorg` with two `dummy` driver heads, or `Xephyr` nested inside a compositor that can place two monitors. Neither is in the vendored payload, so the seam path in `edge.rs` and `SeamTracker` stays covered by its unit tests and by CI, not by a recording.
   What is genuinely out of reach here is the compositor. `Xvfb` presents without one, and a frame can hold a shape the pill has already stopped drawing, so a sub-second motion claim cannot be settled from a capture; `docs/visual-verification/pill-harness.md` has the measurement that shows it and what to use instead.
 
 - **Sandbox resource ceilings.** Memory limits require `CARGO_BUILD_JOBS=1` on `cargo test` to avoid linker OOM kills, and workspace snapshot caps require keeping fetched toolchains, `CARGO_HOME`, and `CARGO_TARGET_DIR` under `/tmp`.
