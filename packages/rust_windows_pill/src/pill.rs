@@ -475,18 +475,7 @@ unsafe fn on_wm_mousemove(lparam: LPARAM) -> LRESULT {
             let cursor_id = match hit {
                 Some(r) if matches!(r.action, ClickAction::InputField) => IDC_IBEAM,
                 Some(_) => IDC_HAND,
-                // The body is the drag handle. The four-way cursor is the
-                // platform's word for a surface you move, and without it the arm
-                // of the pill reads as static chrome until the first click. A
-                // held drag keeps it even once the pointer leaves the body,
-                // because the body is what is being moved.
-                None => {
-                    if state.pointer_down.get() || input::is_on_pill_at(state, raw_x, raw_y) {
-                        IDC_SIZEALL
-                    } else {
-                        IDC_ARROW
-                    }
-                }
+                None => IDC_ARROW,
             };
             unsafe {
                 SetCursor(LoadCursorW(None, cursor_id).ok());

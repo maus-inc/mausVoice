@@ -95,17 +95,6 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
     false
 }
 
-/// Names a cursor over the pill so the body reads as something to pick up:
-/// a hand that is open at rest and closes while the pill is held. The window's
-/// input shape is the pill body, so this never shows over the transparent part
-/// of the canvas.
-pub(crate) fn set_drag_cursor(gdk_window: &gdk::Window, grabbing: bool) {
-    let name = if grabbing { "grabbing" } else { "grab" };
-    if let Some(cursor) = gdk::Cursor::from_name(&gdk_window.display(), name) {
-        gdk_window.set_cursor(Some(&cursor));
-    }
-}
-
 /// A23: Dispatch haptic/audio feedback to the desktop process.
 pub(crate) fn send_haptic(kind: &str) {
     ipc::send(&OutMessage::HapticFeedback {
