@@ -21,7 +21,7 @@ export const AudioWaveformBars = ({
 }: AudioWaveformBarsProps) => {
   const [barKeys] = useState(() => values.map(() => crypto.randomUUID()));
   const clamped = Math.min(Math.max(progressPercent, 0), 100) / 100;
-  const playedBars = Math.round(clamped * values.length);
+  const playedBars = Math.floor(clamped * values.length);
   return (
     <>
       {values.map((value, position) => {

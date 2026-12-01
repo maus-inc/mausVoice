@@ -191,10 +191,24 @@ const buildOptionsItems = (args: OptionsItemsArgs): MenuPopoverItem[] => {
     },
   ];
   if (hasAudio) {
-    items.push(buildRetranscribeItem(args));
+    items.push(
+      buildRetranscribeItem({
+        id: args.id,
+        retranscribeLabel: args.retranscribeLabel,
+        isRetranscribing: args.isRetranscribing,
+        prefersReducedMotion: args.prefersReducedMotion,
+        didRetranscribe: args.didRetranscribe,
+      }),
+    );
   }
   if (canSendToReceiver) {
-    items.push(buildSendToReceiverItem(args));
+    items.push(
+      buildSendToReceiverItem({
+        intl: args.intl,
+        receiverName: args.receiverName,
+        handleSendToReceiver: args.handleSendToReceiver,
+      }),
+    );
   }
   items.push(
     {

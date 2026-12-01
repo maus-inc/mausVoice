@@ -48,18 +48,30 @@ const StatusChips = ({
 }) => {
   const chips = [
     ...(isRemoteTranscript
-      ? [intl.formatMessage({ defaultMessage: "Remote" })]
+      ? [
+          {
+            id: "remote",
+            label: intl.formatMessage({ defaultMessage: "Remote" }),
+          },
+        ]
       : []),
-    ...(isSentToRemote ? [intl.formatMessage({ defaultMessage: "Sent" })] : []),
+    ...(isSentToRemote
+      ? [
+          {
+            id: "sent",
+            label: intl.formatMessage({ defaultMessage: "Sent" }),
+          },
+        ]
+      : []),
   ];
   if (chips.length === 0) {
     return null;
   }
   return (
     <>
-      {chips.map((label) => (
+      {chips.map(({ id, label }) => (
         <Chip
-          key={label}
+          key={id}
           size="small"
           variant="outlined"
           label={label}

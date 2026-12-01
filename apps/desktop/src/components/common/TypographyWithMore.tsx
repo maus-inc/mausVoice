@@ -181,9 +181,13 @@ const useTypographyWithMore = ({
     containerRef,
   );
 
+  const onOverflowChangeRef = useRef(onOverflowChange);
   useEffect(() => {
-    onOverflowChange?.(isOverflowing);
-  }, [isOverflowing, onOverflowChange]);
+    onOverflowChangeRef.current = onOverflowChange;
+  }, [onOverflowChange]);
+  useEffect(() => {
+    onOverflowChangeRef.current?.(isOverflowing);
+  }, [isOverflowing]);
 
   const clampStyles = useMemo(() => defaultClampStyles(maxLines), [maxLines]);
   const shouldClamp = isOverflowing && !expanded;
