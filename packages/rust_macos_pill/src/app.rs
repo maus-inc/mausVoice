@@ -1586,20 +1586,14 @@ fn edge_pressure_for(
     if reduced_motion {
         return rust_pill_shared::boundary::EdgeContact::NONE;
     }
-    let gap = rust_pill_shared::edge::EDGE_REST_GAP;
-    if !monitor.height.is_finite() || monitor.height <= 0.0 || gap <= 0.0 {
-        return rust_pill_shared::boundary::EdgeContact::NONE;
-    }
-    let centre_y = pill.y + pill.height / 2.0;
-    let top_line = monitor.y + gap + pill.height / 2.0;
-    let bottom_line = monitor.y + monitor.height - gap - pill.height / 2.0;
-    let pushed_top = (top_line - centre_y) / gap;
-    let pushed_bottom = (centre_y - bottom_line) / gap;
-    rust_pill_shared::boundary::EdgeContact::of_pressure(
-        0.0,
-        0.0,
-        pushed_top.max(0.0),
-        pushed_bottom.max(0.0),
+    // Both axes from the shared crate: a pill pressed into the left edge behaves
+    // like one pressed into the Dock, and the arithmetic cannot drift between the
+    // three platforms.
+    rust_pill_shared::boundary::work_area_pressure(
+        (pill.x + pill.width / 2.0, pill.y + pill.height / 2.0),
+        (pill.width / 2.0, pill.height / 2.0),
+        monitor,
+        rust_pill_shared::edge::EDGE_REST_GAP,
     )
 }
 

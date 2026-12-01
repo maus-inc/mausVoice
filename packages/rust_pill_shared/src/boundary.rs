@@ -557,6 +557,53 @@ impl EdgeContact {
     }
 }
 
+/// Pressure against one axis of a work area, from the pill's centre.
+///
+/// The arithmetic every adapter needs, kept here so the three platforms cannot
+/// drift apart on it and so the horizontal axis is the same code as the vertical
+/// one. `half_extent` is half the pill on that axis, `gap` the edge system's own
+/// resting gap, and `scale` the logical-pixel ratio of the space the numbers are
+/// in.
+///
+/// Returns `(depth_min, depth_max)` as unclamped ratios of the gap: the caller
+/// normally feeds them straight to [`EdgeContact::of_pressure`], which clamps.
+pub fn axis_pressure(
+    centre: f64,
+    half_extent: f64,
+    work_start: f64,
+    work_extent: f64,
+    gap: f64,
+) -> (f64, f64) {
+    if !centre.is_finite()
+        || !half_extent.is_finite()
+        || !work_start.is_finite()
+        || !work_extent.is_finite()
+        || work_extent <= 0.0
+        || !gap.is_finite()
+        || gap <= 0.0
+    {
+        return (0.0, 0.0);
+    }
+    let min_line = work_start + gap + half_extent;
+    let max_line = work_start + work_extent - gap - half_extent;
+    ((min_line - centre) / gap, (centre - max_line) / gap)
+}
+
+/// Both axes of a work area at once, from the pill's centre and size.
+///
+/// The `min` side of an axis is top/left. The caller passes the pill's centre and
+/// half-extents in the same space as the work area.
+pub fn work_area_pressure(
+    centre: (f64, f64),
+    half_extent: (f64, f64),
+    work: MonitorRect,
+    gap: f64,
+) -> EdgeContact {
+    let (px_min, px_max) = axis_pressure(centre.0, half_extent.0, work.x, work.width, gap);
+    let (py_min, py_max) = axis_pressure(centre.1, half_extent.1, work.y, work.height, gap);
+    EdgeContact::of_pressure(px_min, px_max, py_min, py_max)
+}
+
 /// How much further than the resting line the pointer must pull before the
 /// screen edge is at full contact. In units of the edge system's own resting
 /// gap, so the indication is a property of the edge rather than of the display.

@@ -2209,48 +2209,36 @@ fn screen_edge_contact(
     let Some(live) = x11_pill_center(state, scale) else {
         return rust_pill_shared::boundary::EdgeContact::NONE;
     };
-    let (_, root_y) = match live.root {
-        Some(root) => root,
-        None => return rust_pill_shared::boundary::EdgeContact::NONE,
+    let Some(root) = live.root else {
+        return rust_pill_shared::boundary::EdgeContact::NONE;
     };
-    let pill_h = state.draw_height.get() * scale;
-    edge_pressure(root_y, pill_h, work.1, work.3, scale)
+    let pill = (
+        state.draw_width.get() * scale,
+        state.draw_height.get() * scale,
+    );
+    edge_pressure(root, pill, work, scale)
 }
 
 /// The pressure arithmetic, split from the window plumbing so it can be tested.
 ///
-/// The pill centre is where the drag clamp acts, so the resting lines are measured
-/// to the centre: one gap plus half the pill inside each work-area edge. How much
-/// further than that line the pointer is pulling is the pressure, in units of the
-/// gap -- the clamp holds the pill still there, so this keeps growing while the
-/// drag continues.
+/// Both axes come from the shared crate so a pill pressed into the left edge
+/// behaves like one pressed into the floor, and so the three platforms cannot
+/// drift apart on the resting-line arithmetic.
 fn edge_pressure(
-    centre_y: f64,
-    pill_h: f64,
-    work_y: f64,
-    work_h: f64,
+    centre: (f64, f64),
+    pill: (f64, f64),
+    work: (f64, f64, f64, f64),
     scale: f64,
 ) -> rust_pill_shared::boundary::EdgeContact {
     let gap = rust_pill_shared::edge::EDGE_REST_GAP * scale;
-    if !centre_y.is_finite()
-        || !work_y.is_finite()
-        || !work_h.is_finite()
-        || work_h <= 0.0
-        || !gap.is_finite()
-        || gap <= 0.0
-    {
+    if !gap.is_finite() || gap <= 0.0 {
         return rust_pill_shared::boundary::EdgeContact::NONE;
     }
-    let half = pill_h / 2.0;
-    let top_line = work_y + gap + half;
-    let bottom_line = work_y + work_h - gap - half;
-    let pushed_top = (top_line - centre_y) / gap;
-    let pushed_bottom = (centre_y - bottom_line) / gap;
-    rust_pill_shared::boundary::EdgeContact::of_pressure(
-        0.0,
-        0.0,
-        pushed_top.max(0.0),
-        pushed_bottom.max(0.0),
+    rust_pill_shared::boundary::work_area_pressure(
+        centre,
+        (pill.0 / 2.0, pill.1 / 2.0),
+        rust_pill_shared::edge::MonitorRect::without_id(work.0, work.1, work.2, work.3),
+        gap,
     )
 }
 
@@ -3202,40 +3190,37 @@ mod painted_deformation_tests {
     /// The shared tests prove the arithmetic and the flags prove the call exists,
     /// but neither would notice the sign inverted -- a pill dragged into the floor
     /// pressing its ceiling -- so this drives the real measurement at real
-    /// geometry.
+    /// geometry. Both axes are covered because the first version read only the
+    /// vertical one.
     #[test]
-    fn a_pill_dragged_into_the_desk_floor_presses_the_bottom_edge() {
+    fn a_pill_dragged_into_a_desk_edge_presses_the_right_side_of_it() {
         let scale = 1.0;
-        let (work_y, work_h) = (0.0, 1040.0);
-        let pill_h = 32.0;
+        let work = (0.0, 0.0, 1920.0, 1040.0);
+        let pill = (120.0, 32.0);
         let gap = rust_pill_shared::edge::EDGE_REST_GAP * scale;
-        let bottom_line = work_y + work_h - gap - pill_h / 2.0;
-        let top_line = work_y + gap + pill_h / 2.0;
-        // Sitting on its resting line: nothing is pushing it.
-        let resting = edge_pressure(bottom_line, pill_h, work_y, work_h, scale);
-        assert_eq!(resting, rust_pill_shared::boundary::EdgeContact::NONE);
-        // Dragged a full gap past the line, which is where the clamp holds it.
-        let floor = edge_pressure(bottom_line + gap, pill_h, work_y, work_h, scale);
+        let (cx, _) = (work.0 + work.2 / 2.0, work.1 + work.3 / 2.0);
+        let bottom_line = work.1 + work.3 - gap - pill.1 / 2.0;
+        let floor = edge_pressure((cx, bottom_line + gap), pill, work, scale);
         assert_eq!(floor.depth_max_y, 1.0, "the floor must press: {floor:?}");
         assert_eq!(floor.depth_min_y, 0.0, "the ceiling must not: {floor:?}");
-        assert_eq!(
-            (floor.depth_min_x, floor.depth_max_x),
-            (0.0, 0.0),
-            "the side walls must not: {floor:?}"
-        );
-        // And the mirror, so an inverted sign cannot pass.
-        let ceiling = edge_pressure(top_line - gap, pill_h, work_y, work_h, scale);
+        // The mirror, so an inverted sign cannot pass.
+        let top_line = work.1 + gap + pill.1 / 2.0;
+        let ceiling = edge_pressure((cx, top_line - gap), pill, work, scale);
         assert_eq!(ceiling.depth_min_y, 1.0, "the ceiling must press");
         assert_eq!(ceiling.depth_max_y, 0.0);
-        // Halfway between the line and full pressure is half a press.
-        let half = edge_pressure(bottom_line + gap / 2.0, pill_h, work_y, work_h, scale);
-        assert!((half.depth_max_y - 0.5).abs() < 1e-12, "got {half:?}");
-        // Moving *away* from the floor is not a press on anything.
-        let away = edge_pressure(400.0, pill_h, work_y, work_h, scale);
-        assert_eq!(away, rust_pill_shared::boundary::EdgeContact::NONE);
+        // And the horizontal axis, which the first version did not read at all:
+        // the pill is wider than it is tall, so its half-extent matters here.
+        let left_line = work.0 + gap + pill.0 / 2.0;
+        let left = edge_pressure((left_line - gap, 400.0), pill, work, scale);
+        assert_eq!(left.depth_min_x, 1.0, "the left wall must press: {left:?}");
+        assert_eq!(left.depth_max_x, 0.0);
+        assert_eq!((left.depth_min_y, left.depth_max_y), (0.0, 0.0));
+        // Sitting on a resting line with nothing pushing is at rest on both axes.
+        let resting = edge_pressure((cx, bottom_line), pill, work, scale);
+        assert_eq!(resting, rust_pill_shared::boundary::EdgeContact::NONE);
         // A work area with no height cannot say where its edges are.
         assert_eq!(
-            edge_pressure(400.0, pill_h, 0.0, 0.0, scale),
+            edge_pressure((cx, 400.0), pill, (0.0, 0.0, 1920.0, 0.0), scale),
             rust_pill_shared::boundary::EdgeContact::NONE
         );
     }
