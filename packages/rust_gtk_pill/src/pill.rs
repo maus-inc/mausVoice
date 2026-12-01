@@ -2229,11 +2229,6 @@ fn tick(state: &PillState, dt: f64) {
         dt,
     );
 
-    // Loading offset
-    if is_loading {
-        state.advance_loading_frame(LOADING_SPEED, dt, reduced_motion());
-    }
-
     // Tooltip animation (spring)
     // Hover-revealed in every phase except Paused, so the chevrons stay
     // clickable mid-take. A take that starts under a parked pointer fades
@@ -2307,6 +2302,11 @@ fn tick(state: &PillState, dt: f64) {
 
     // Fireworks
     state.tick_celebration(SPRING_DT);
+
+    // Loading offset
+    if is_loading {
+        state.advance_loading_frame(LOADING_SPEED, dt, reduced_motion());
+    }
 
     // Flame
     tick_flame(state);

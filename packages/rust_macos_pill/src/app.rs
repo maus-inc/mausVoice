@@ -1674,6 +1674,11 @@ fn tick(state: &PillState, window: id, dt: f64) {
         frame_scale,
     );
 
+    // Loading offset
+    if phase == Phase::Loading {
+        state.advance_loading_frame(LOADING_SPEED, dt, reduced_motion());
+    }
+
     // Paused keeps the pill fully expanded (voice field stays open, not mini mode).
     let expand_target =
         if is_active || hovered || state.assistant_active.get() || phase == Phase::Paused {
@@ -1688,11 +1693,6 @@ fn tick(state: &PillState, window: id, dt: f64) {
         rust_pill_shared::PILL_EXPAND_STIFFNESS,
         dt,
     );
-
-    // Loading offset
-    if phase == Phase::Loading {
-        state.advance_loading_frame(LOADING_SPEED, dt, reduced_motion());
-    }
 
     // Tooltip animation (spring)
     // Hover-revealed in every phase except Paused, so the chevrons stay
