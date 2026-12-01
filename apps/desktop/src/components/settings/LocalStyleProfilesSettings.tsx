@@ -641,7 +641,14 @@ const useLocalProfileEditor = () => {
         mergeOverrides(config.builtIn[selectedToneId] ?? {}, patch),
       );
     },
-    [config, customDefinition, profile, saveProfiles, selectedToneId],
+    [
+      config,
+      customDefinition,
+      profile,
+      saveOverrides,
+      saveProfiles,
+      selectedToneId,
+    ],
   );
 
   const createProfile = useCallback(() => {
