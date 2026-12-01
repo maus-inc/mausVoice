@@ -6,12 +6,15 @@
 //! position for that frame.
 //!
 //! While the drag is held the window tracks the pointer 1:1 with no spring in
-//! the path, so the pill can never trail the cursor. Spring motion applies
-//! only to the release settle: a short velocity-aware glide that runs on the
-//! frame clock and is cancelled the moment a new drag begins. Platforms own
-//! the work-area bounds, applying the output position, and persisting the drop
-//! point; this module owns samples, release velocity, and settle physics, so
-//! all three pills move identically and stay testable without a display.
+//! the path, so the pill can never trail the cursor. The only motion applied
+//! while held is the edge field from [`crate::edge`], which is a function of
+//! distance to the work-area edges and therefore resolves the same pointer
+//! position to the same origin however the pointer got there. Spring motion
+//! applies only to the release settle: a short velocity-aware glide that runs
+//! on the frame clock and is cancelled the moment a new drag begins. Platforms
+//! own the work-area bounds, applying the output position, and persisting the
+//! drop point; this module owns samples, release velocity, and settle physics,
+//! so all three pills move identically and stay testable without a display.
 //!
 //! "Move identically" is exactly that. It does not extend to WHERE a drag may
 //! start, which each platform decides in its own `input.rs`, and where the three
@@ -159,8 +162,10 @@ pub struct DragFrame {
     pub bounds: DragBounds,
     /// True while the platform's drag is still armed.
     pub held: bool,
-    /// True when the OS asks for reduced motion. The settle snaps instead of
-    /// gliding; held tracking is unaffected (direct tracking is not animation).
+    /// True when the OS asks for reduced motion. The settle snaps to its
+    /// resting origin instead of gliding there. Held tracking is unaffected,
+    /// because direct tracking is not animation and the edge field is a
+    /// position map with no moving parts of its own.
     pub reduced_motion: bool,
     /// Work-area size for edge repulsion, if the platform knows it. `None`
     /// (or a dead size) keeps the existing hard clamp. See
@@ -174,10 +179,6 @@ pub struct DragOutput {
     /// Window top-left for this frame, already clamped to the frame bounds.
     pub x: f64,
     pub y: f64,
-    /// Release velocity in px/s while held (live estimate), settle velocity
-    /// while settling, zero once idle.
-    pub velocity_x: f64,
-    pub velocity_y: f64,
     pub phase: DragPhase,
     /// True on the frame a settle completes. Platforms persist the drop point
     /// when they see the Held -> Settling -> settled transition finish.
@@ -521,25 +522,18 @@ impl DragController {
         DragOutput {
             x: self.window_x,
             y: self.window_y,
-            velocity_x: 0.0,
-            velocity_y: 0.0,
             phase: self.phase,
             settled: false,
         }
     }
 
     /// Direct 1:1 tracking: newest pointer minus the fixed grab offset,
-    /// clamped to the frame bounds. No spring, no lag. A non-finite pointer
-    /// holds the last position instead of poisoning the window origin.
+    /// clamped to the frame bounds, then eased against the work-area edges. The
+    /// ease reads position only, so a pointer that stops moving leaves the pill
+    /// exactly where it is, with the grabbed point still under the cursor. A
+    /// non-finite pointer holds the last position instead of poisoning the
+    /// window origin.
     fn track_held(&mut self, frame: &DragFrame) -> DragOutput {
-        let (vx, vy) = self.estimate_velocity(frame.now);
-        // Reduced motion keeps the gap with the full ease: zero velocity
-        // reads as no fling, so the blend stays at one.
-        let (evx, evy) = if frame.reduced_motion {
-            (0.0, 0.0)
-        } else {
-            (vx, vy)
-        };
         let (x, y) = if frame.pointer_x.is_finite() && frame.pointer_y.is_finite() {
             let (cx, cy) = frame.bounds.clamp_point(
                 frame.pointer_x - self.grab_dx,
@@ -551,8 +545,6 @@ impl DragController {
             ease_point(
                 cx,
                 cy,
-                evx,
-                evy,
                 (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y),
                 frame.edge_work,
             )
@@ -564,8 +556,6 @@ impl DragController {
         DragOutput {
             x,
             y,
-            velocity_x: vx,
-            velocity_y: vy,
             phase: DragPhase::Held,
             settled: false,
         }
@@ -601,8 +591,6 @@ impl DragController {
                 let mapped = ease_point(
                     raw.0,
                     raw.1,
-                    0.0,
-                    0.0,
                     (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y),
                     frame.edge_work,
                 );
@@ -632,8 +620,6 @@ impl DragController {
             return DragOutput {
                 x: tx,
                 y: ty,
-                velocity_x: 0.0,
-                velocity_y: 0.0,
                 phase: DragPhase::Idle,
                 settled: true,
             };
@@ -675,8 +661,6 @@ impl DragController {
             return DragOutput {
                 x: tx,
                 y: ty,
-                velocity_x: 0.0,
-                velocity_y: 0.0,
                 phase: DragPhase::Idle,
                 settled: true,
             };
@@ -691,8 +675,6 @@ impl DragController {
         DragOutput {
             x: cx,
             y: cy,
-            velocity_x: vx,
-            velocity_y: vy,
             phase: DragPhase::Settling,
             settled: false,
         }
@@ -955,6 +937,110 @@ mod tests {
             out.x
         );
         assert_eq!(out.y, 500.0);
+    }
+
+    /// Drive the pointer from `from` to `to` at `speed` px/s along x, then keep
+    /// it at `to` for `hold_frames` frames. Returns the output of every frame,
+    /// the hold included.
+    fn sweep_to(from: f64, to: f64, speed: f64, hold_frames: usize) -> Vec<(f64, f64)> {
+        let mut drag = DragController::new();
+        drag.begin_drag(0.0, 0.0, from, 500.0, 0.0);
+        let mut now = 0.0;
+        let mut out = Vec::new();
+        let mut frame = DragFrame {
+            pointer_x: from,
+            pointer_y: 500.0,
+            now,
+            dt: FRAME_DT,
+            bounds: DragBounds {
+                min_x: 0.0,
+                min_y: 0.0,
+                max_x: 1920.0,
+                max_y: 1080.0,
+            },
+            held: true,
+            reduced_motion: false,
+            edge_work: Some(EdgeWork::all(1920.0, 1080.0)),
+        };
+        while frame.pointer_x > to {
+            now += FRAME_DT;
+            frame.now = now;
+            frame.pointer_x = (frame.pointer_x - speed * FRAME_DT).max(to);
+            let step = drag.advance(&frame);
+            out.push((step.x, step.y));
+        }
+        for _ in 0..hold_frames {
+            now += FRAME_DT;
+            frame.now = now;
+            let step = drag.advance(&frame);
+            out.push((step.x, step.y));
+        }
+        out
+    }
+
+    #[test]
+    fn a_stationary_pointer_never_moves_the_held_pill() {
+        // The regression this test exists for: the field used to compress its
+        // pull by the pointer's speed, so once the sample ring aged out of its
+        // velocity window the same pointer position mapped somewhere new. A pill
+        // held still at the edge slid from 3px to 12px inside the work area with
+        // no pointer motion at all, dragging the grabbed point out from under
+        // the cursor.
+        let frames = sweep_to(300.0, -50.0, 3000.0, 40);
+        // Every frame after the pointer stopped must report one position, and
+        // it is the resting line rather than a compressed one. All forty hold
+        // frames are checked, because the drift this guards against took about
+        // a tenth of a second to finish.
+        let still = &frames[frames.len() - 40..];
+        let first = still[0];
+        for frame in still {
+            assert_eq!(*frame, first, "the held pill moved under a still pointer");
+        }
+        assert!(
+            (first.0 - crate::edge::EDGE_REST_GAP).abs() < 1e-9,
+            "a pointer held past the edge rested at {}, not the resting gap",
+            first.0
+        );
+    }
+
+    #[test]
+    fn approach_speed_never_changes_the_held_position() {
+        // Same gesture, two speeds: the pill must end up in one place. Before
+        // the field became distance-only, a fast approach to a pointer 20px
+        // inside the band landed several pixels nearer the edge than a slow one.
+        let slow = sweep_to(300.0, 20.0, 200.0, 0);
+        let fast = sweep_to(300.0, 20.0, 4000.0, 0);
+        let slow_end = slow[slow.len() - 1];
+        let fast_end = fast[fast.len() - 1];
+        assert!(
+            (slow_end.0 - fast_end.0).abs() < 1e-9,
+            "slow {} and fast {} resolved the same pointer differently",
+            slow_end.0,
+            fast_end.0
+        );
+    }
+
+    #[test]
+    fn the_grab_point_holds_still_while_the_pointer_holds_still() {
+        // The grab offset inside the band is the field's resistance and nothing
+        // else: whatever it is, it must not change without pointer motion.
+        let frames = sweep_to(400.0, 30.0, 1200.0, 30);
+        let pointer = 30.0;
+        let offsets: Vec<f64> = frames[frames.len() - 30..]
+            .iter()
+            .map(|frame| pointer - frame.0)
+            .collect();
+        for offset in &offsets {
+            assert!(
+                (offset - offsets[0]).abs() < 1e-9,
+                "the grab point moved from {} to {offset} with a still pointer",
+                offsets[0]
+            );
+        }
+        assert!(
+            offsets[0] > 0.0,
+            "the field should hold the pill off a pointer inside the band"
+        );
     }
 
     #[test]

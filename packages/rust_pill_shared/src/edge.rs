@@ -4,12 +4,19 @@
 //! work area deep. Outside the band the pill tracks 1:1; inside, a cubic ease
 //! pulls it toward a [`EDGE_REST_GAP`] resting line. Matching slope at the
 //! band boundary makes entry invisible, and monotonicity prevents reversal
-//! or rebound. Fast flings compress the ease but remain clamped at the edge.
+//! or rebound.
 //!
-//! The ease is a pure function of position and velocity, not an integrator,
-//! so it is frame-rate independent by construction: no substeps, stall
-//! clamping, or snap thresholds. Reduced motion uses the full ease without
-//! speed modulation, preserving the safe gap with no moving parts.
+//! The ease is a pure function of distance, never of speed, and not an
+//! integrator, so it is frame-rate independent by construction: no substeps,
+//! stall clamping, or snap thresholds. The field used to compress its pull on
+//! a fast fling, keyed to the pointer's speed. That made the map depend on
+//! history rather than position, and two defects followed. A held pill crept
+//! inward on its own the moment the sample ring's velocity estimate decayed,
+//! up to `EDGE_REST_GAP` away from a pointer that had not moved, so the grab
+//! point slid out from under the cursor. A slow drag and a fast fling to the
+//! same pointer position also landed the pill in two different places. Both
+//! break the contract that the pill follows the pointer, so the resistance is
+//! distance only and every approach to the same point now maps to one origin.
 //!
 //! Easing runs on the window origin against bounds already adjusted for the
 //! visible pill footprint; an origin on a bound places the pill edge at the
@@ -22,14 +29,10 @@
 
 /// Band depth as a fraction of the work-area dimension on that axis.
 pub const EDGE_BAND_FRACTION: f64 = 0.05;
-/// Resting gap from each work-area edge, in logical pixels.
+/// Resting gap from each work-area edge, in logical pixels. The ease can pull
+/// the window no closer than this, so the visible pill keeps its distance from
+/// the screen boundary at every approach speed.
 pub const EDGE_REST_GAP: f64 = 12.0;
-/// Velocity scale controlling compression, in px/s. Increasing speed toward an edge
-/// reduces the pull down to EDGE_MIN_BLEND; it never turns the edge pull off.
-pub const EDGE_FLING_SPEED: f64 = 2500.0;
-/// Slowest ease blend. Even the fastest fling keeps this much pull toward
-/// the resting line, so the band always resists at least a little.
-pub const EDGE_MIN_BLEND: f64 = 0.25;
 const MONITOR_SEAM_TOLERANCE: f64 = 1.0;
 
 /// Work-area size in the platform's drag space. The band is a fraction of
@@ -454,24 +457,22 @@ fn overlaps_at(point: f64, a0: f64, a1: f64, b0: f64, b1: f64) -> bool {
         && point <= overlap_end + MONITOR_SEAM_TOLERANCE
 }
 
-/// Ease one axis toward its resting line. `pos` is the clamped window
-/// origin, `vel` its velocity (positive away from `min`), `min`/`max` the
-/// drag bounds, and `dim` the work-area size on this axis. Returns a position
-/// inside `[min, max]`.
-pub fn ease_axis(pos: f64, vel: f64, min: f64, max: f64, dim: f64) -> f64 {
-    ease_axis_with_edges(pos, vel, min, max, dim, true, true)
+/// Ease one axis toward its resting line. `pos` is the clamped window origin,
+/// `min`/`max` the drag bounds, and `dim` the work-area size on this axis.
+/// Returns a position inside `[min, max]`.
+pub fn ease_axis(pos: f64, min: f64, max: f64, dim: f64) -> f64 {
+    ease_axis_between_edges(pos, min, max, dim, true, true)
 }
 
-fn ease_axis_with_edges(
+fn ease_axis_between_edges(
     pos: f64,
-    vel: f64,
     min: f64,
     max: f64,
     dim: f64,
     ease_min: bool,
     ease_max: bool,
 ) -> f64 {
-    if !pos.is_finite() || !vel.is_finite() || !min.is_finite() || !max.is_finite() {
+    if !pos.is_finite() || !min.is_finite() || !max.is_finite() {
         return pos;
     }
     let span = (max - min).max(0.0);
@@ -482,10 +483,10 @@ fn ease_axis_with_edges(
     let from_min = pos - min;
     let from_max = max - pos;
     let eased = match (ease_min, ease_max) {
-        (true, true) if from_min < from_max => ease_side(pos, vel, min, band, -1.0),
-        (true, true) => ease_side(pos, vel, max, band, 1.0),
-        (true, false) => ease_side(pos, vel, min, band, -1.0),
-        (false, true) => ease_side(pos, vel, max, band, 1.0),
+        (true, true) if from_min < from_max => ease_side(pos, min, band, -1.0),
+        (true, true) => ease_side(pos, max, band, 1.0),
+        (true, false) => ease_side(pos, min, band, -1.0),
+        (false, true) => ease_side(pos, max, band, 1.0),
         (false, false) => pos,
     };
     eased.clamp(min, min + span)
@@ -493,9 +494,9 @@ fn ease_axis_with_edges(
 
 /// Ease against one edge. `edge` is the bounds value on that side, `dir` is
 /// -1 for the minimum edge and +1 for the maximum edge.
-fn ease_side(pos: f64, vel: f64, edge: f64, band: f64, dir: f64) -> f64 {
-    // `dir` points out of the work area, so `e` is positive inside either
-    // edge band and `vel * dir` is the speed moving toward that edge.
+fn ease_side(pos: f64, edge: f64, band: f64, dir: f64) -> f64 {
+    // `dir` points out of the work area, so `e` is the distance inside either
+    // edge band.
     let e = (edge - pos) * dir;
     if e < 0.0 || e >= band {
         return pos;
@@ -506,21 +507,13 @@ fn ease_side(pos: f64, vel: f64, edge: f64, band: f64, dir: f64) -> f64 {
     let s = ((e - start) / transition).clamp(0.0, 1.0);
     let rest =
         EDGE_REST_GAP + (3.0 * rise - transition) * s * s + (transition - 2.0 * rise) * s * s * s;
-    let toward_edge = (vel * dir).max(0.0);
-    let blend = if toward_edge.is_finite() {
-        (1.0 - toward_edge / EDGE_FLING_SPEED).clamp(EDGE_MIN_BLEND, 1.0)
-    } else {
-        1.0
-    };
-    edge - dir * (e + (rest - e) * blend)
+    edge - dir * rest
 }
 
 /// Ease a clamped window origin against the enabled work-area edges.
 pub fn ease_point(
     x: f64,
     y: f64,
-    vx: f64,
-    vy: f64,
     bounds: (f64, f64, f64, f64),
     work: Option<EdgeWork>,
 ) -> (f64, f64) {
@@ -529,18 +522,16 @@ pub fn ease_point(
     };
     let (min_x, min_y, max_x, max_y) = bounds;
     (
-        ease_axis_with_edges(
+        ease_axis_between_edges(
             x,
-            vx,
             min_x,
             max_x,
             work.width,
             work.edges.left,
             work.edges.right,
         ),
-        ease_axis_with_edges(
+        ease_axis_between_edges(
             y,
-            vy,
             min_y,
             max_y,
             work.height,
@@ -592,22 +583,22 @@ mod tests {
     #[test]
     fn outside_the_band_tracks_raw() {
         assert_eq!(
-            ease_axis(MIN + BAND + 50.0, 0.0, MIN, MAX, DIM),
+            ease_axis(MIN + BAND + 50.0, MIN, MAX, DIM),
             MIN + BAND + 50.0
         );
-        assert_eq!(ease_axis(MIN + BAND, 0.0, MIN, MAX, DIM), MIN + BAND);
+        assert_eq!(ease_axis(MIN + BAND, MIN, MAX, DIM), MIN + BAND);
     }
 
     #[test]
     fn at_the_edge_rests_on_the_gap_line() {
-        assert_eq!(ease_axis(MIN, 0.0, MIN, MAX, DIM), MIN + EDGE_REST_GAP);
+        assert_eq!(ease_axis(MIN, MIN, MAX, DIM), MIN + EDGE_REST_GAP);
     }
 
     #[test]
     fn disabled_edge_remains_direct_while_the_opposite_edge_still_resists() {
-        let x = ease_axis_with_edges(1.0, 0.0, 0.0, MAX, DIM, false, true);
+        let x = ease_axis_between_edges(1.0, 0.0, MAX, DIM, false, true);
         assert_eq!(x, 1.0);
-        let right = ease_axis_with_edges(MAX - 1.0, 0.0, 0.0, MAX, DIM, false, true);
+        let right = ease_axis_between_edges(MAX - 1.0, 0.0, MAX, DIM, false, true);
         assert!(right <= MAX - EDGE_REST_GAP && right > MAX - BAND);
     }
 
@@ -626,8 +617,6 @@ mod tests {
         let point = ease_point(
             900.0,
             1075.0,
-            0.0,
-            0.0,
             (
                 region.bounds.x,
                 region.bounds.y,
@@ -717,8 +706,6 @@ mod tests {
         let (eased_x, eased_y) = ease_point(
             seam_x,
             region.bounds.y,
-            0.0,
-            0.0,
             (
                 region.bounds.x,
                 region.bounds.y,
@@ -962,13 +949,13 @@ mod tests {
 
     #[test]
     fn both_inner_edge_bands_preserve_the_resting_gap() {
-        let left = ease_axis(MIN + 1.0, 0.0, MIN, MAX, DIM);
-        let right = ease_axis(MAX - 1.0, 0.0, MIN, MAX, DIM);
+        let left = ease_axis(MIN + 1.0, MIN, MAX, DIM);
+        let right = ease_axis(MAX - 1.0, MIN, MAX, DIM);
         assert!(left >= MIN + EDGE_REST_GAP);
         assert!(right <= MAX - EDGE_REST_GAP);
         assert!((left + right - MIN - MAX).abs() < 1e-9);
-        assert_eq!(ease_side(MIN - 1.0, 0.0, MIN, BAND, -1.0), MIN - 1.0);
-        assert_eq!(ease_side(MAX + 1.0, 0.0, MAX, BAND, 1.0), MAX + 1.0);
+        assert_eq!(ease_side(MIN - 1.0, MIN, BAND, -1.0), MIN - 1.0);
+        assert_eq!(ease_side(MAX + 1.0, MAX, BAND, 1.0), MAX + 1.0);
     }
 
     #[test]
@@ -976,7 +963,7 @@ mod tests {
         let mut last = f64::NEG_INFINITY;
         for step in 0..=200 {
             let pos = MIN + BAND * step as f64 / 200.0;
-            let eased = ease_axis(pos, 0.0, MIN, MAX, DIM);
+            let eased = ease_axis(pos, MIN, MAX, DIM);
             assert!(eased >= last, "ease reversed at {pos}");
             assert!(
                 (MIN..=MIN + BAND).contains(&eased),
@@ -986,60 +973,90 @@ mod tests {
         }
     }
 
+    /// The map depends on position alone, so walking into the band and back out
+    /// returns every position to the value it had on the way in. A map that
+    /// also read speed failed this: the same pointer position resolved to two
+    /// different origins depending on how fast the pointer got there, which is
+    /// what let a held pill drift away from a stationary pointer.
     #[test]
-    fn ease_is_monotone_at_fling_speed() {
-        let mut last = f64::NEG_INFINITY;
-        for i in 0..=100 {
-            let pos = MIN + BAND * i as f64 / 100.0;
-            let eased = ease_axis(pos, -5000.0, MIN, MAX, DIM);
-            assert!(eased >= last, "fling ease reversed at {pos}");
-            last = eased;
+    fn the_map_round_trips_without_reading_history() {
+        let step = BAND / 400.0;
+        let inward: Vec<f64> = (0..=400)
+            .map(|i| ease_axis(MIN + BAND - step * f64::from(i), MIN, MAX, DIM))
+            .collect();
+        let outward: Vec<f64> = (0..=400)
+            .rev()
+            .map(|i| ease_axis(MIN + BAND - step * f64::from(i), MIN, MAX, DIM))
+            .collect();
+        let reversed: Vec<f64> = inward.iter().rev().copied().collect();
+        assert_eq!(outward, reversed, "the same position mapped two ways");
+    }
+
+    /// The force cap, stated as the invariants the field guarantees. Inside the
+    /// band the pill never resolves closer to the edge than the resting gap and
+    /// never beyond the band boundary, and the pull displaces it by the band
+    /// depth at most, which is five percent of the axis and not an unbounded
+    /// inverse-distance term. This holds on every work-area size the renderers
+    /// can report, which is what keeps a corner, where two bands overlap, from
+    /// compounding the two pulls into a larger shove.
+    #[test]
+    fn the_ease_stays_inside_its_floor_and_band_at_every_size() {
+        for dim in [241.0, 260.0, 300.0, 1080.0, 1920.0, 4320.0] {
+            let band = dim * EDGE_BAND_FRACTION;
+            let mut step = 0;
+            while step <= 400 {
+                let pos = band * f64::from(step) / 400.0;
+                let eased = ease_axis(pos, 0.0, dim, dim);
+                assert!(
+                    (eased - pos).abs() <= band + 1e-9,
+                    "dim {dim}, position {pos}: eased to {eased}, past the band cap"
+                );
+                assert!(
+                    (EDGE_REST_GAP - 1e-9..=band + 1e-9).contains(&eased),
+                    "dim {dim}, position {pos}: eased to {eased}, outside the field"
+                );
+                step += 1;
+            }
+            assert_eq!(
+                ease_axis(dim * 0.5, 0.0, dim, dim),
+                dim * 0.5,
+                "dim {dim}: the middle of the work area must track raw"
+            );
         }
     }
 
     #[test]
-    fn fast_flings_compress_deeper_than_slow_drags() {
-        let pos = MIN + 4.0;
-        let slow = ease_axis(pos, -50.0, MIN, MAX, DIM);
-        let fast = ease_axis(pos, -2400.0, MIN, MAX, DIM);
-        assert!(
-            fast < slow,
-            "fast {fast} should compress deeper than slow {slow}"
-        );
-        assert!(fast >= MIN, "fling must stay clamped");
-    }
-
-    #[test]
-    fn outward_motion_eases_fully() {
-        let pos = MIN + 4.0;
-        assert_eq!(
-            ease_axis(pos, 300.0, MIN, MAX, DIM),
-            ease_axis(pos, 0.0, MIN, MAX, DIM)
-        );
-    }
-
-    #[test]
     fn right_edge_mirrors_left() {
-        assert_eq!(ease_axis(MAX, 0.0, MIN, MAX, DIM), MAX - EDGE_REST_GAP);
-        assert_eq!(ease_axis(MAX - BAND, 0.0, MIN, MAX, DIM), MAX - BAND);
-        let pos = MAX - 4.0;
-        assert!(ease_axis(pos, 2400.0, MIN, MAX, DIM) > ease_axis(pos, 50.0, MIN, MAX, DIM));
+        assert_eq!(ease_axis(MAX, MIN, MAX, DIM), MAX - EDGE_REST_GAP);
+        assert_eq!(ease_axis(MAX - BAND, MIN, MAX, DIM), MAX - BAND);
+        for offset in [1.0, 4.0, 20.0, 60.0] {
+            let from_left = ease_axis(MIN + offset, MIN, MAX, DIM) - MIN;
+            let from_right = MAX - ease_axis(MAX - offset, MIN, MAX, DIM);
+            assert!(
+                (from_left - from_right).abs() < 1e-9,
+                "left {from_left} and right {from_right} do not mirror at {offset}"
+            );
+        }
     }
 
+    /// Both edges land on the resting line at the boundary and nowhere closer.
+    /// The pill keeps `EDGE_REST_GAP` from the work-area edge however hard the
+    /// pointer is pushed past it, which is the force cap the field exists for.
     #[test]
-    fn both_edges_interpolate_between_raw_position_and_full_rest_pull() {
-        for (position, direction) in [(MIN + 4.0, -1.0), (MAX - 4.0, 1.0)] {
-            let full = ease_axis(position, 0.0, MIN, MAX, DIM);
-            for speed in [0.0, 1000.0, EDGE_FLING_SPEED, 5000.0] {
-                let blend = (1.0 - speed / EDGE_FLING_SPEED).clamp(EDGE_MIN_BLEND, 1.0);
-                let expected = position + (full - position) * blend;
-                let actual = ease_axis(position, direction * speed, MIN, MAX, DIM);
-                assert!((actual - expected).abs() < 1e-9);
+    fn both_edges_stop_at_the_resting_line() {
+        for (edge, overshoot) in [(MIN, -80.0), (MAX, 80.0)] {
+            for position in [edge, edge + overshoot * 0.25, edge + overshoot] {
+                let eased = ease_axis(position.clamp(MIN, MAX), MIN, MAX, DIM);
+                let expected = if edge == MIN {
+                    MIN + EDGE_REST_GAP
+                } else {
+                    MAX - EDGE_REST_GAP
+                };
+                assert!(
+                    (eased - expected).abs() < 1e-9,
+                    "position {position} eased to {eased}, expected {expected}"
+                );
             }
-            assert_eq!(
-                ease_axis(position, -direction * 5000.0, MIN, MAX, DIM),
-                full
-            );
         }
     }
 
@@ -1048,22 +1065,19 @@ mod tests {
         let epsilon = 0.0001;
         for dim in [260.0, 300.0, 1920.0] {
             let band = dim * EDGE_BAND_FRACTION;
-            for velocity in [-3000.0, 0.0, 3000.0] {
-                let left = (ease_axis(band, velocity, 0.0, dim, dim)
-                    - ease_axis(band - epsilon, velocity, 0.0, dim, dim))
-                    / epsilon;
-                let right = (ease_axis(dim - band + epsilon, velocity, 0.0, dim, dim)
-                    - ease_axis(dim - band, velocity, 0.0, dim, dim))
-                    / epsilon;
-                assert!(
-                    (left - 1.0).abs() < 0.001,
-                    "left slope {left}, dimension {dim}"
-                );
-                assert!(
-                    (right - 1.0).abs() < 0.001,
-                    "right slope {right}, dimension {dim}"
-                );
-            }
+            let left = (ease_axis(band, 0.0, dim, dim) - ease_axis(band - epsilon, 0.0, dim, dim))
+                / epsilon;
+            let right = (ease_axis(dim - band + epsilon, 0.0, dim, dim)
+                - ease_axis(dim - band, 0.0, dim, dim))
+                / epsilon;
+            assert!(
+                (left - 1.0).abs() < 0.001,
+                "left slope {left}, dimension {dim}"
+            );
+            assert!(
+                (right - 1.0).abs() < 0.001,
+                "right slope {right}, dimension {dim}"
+            );
         }
     }
 
@@ -1073,7 +1087,7 @@ mod tests {
             let band = dim * EDGE_BAND_FRACTION;
             let mut previous = EDGE_REST_GAP;
             for i in 0..=1000 {
-                let result = ease_axis(band * i as f64 / 1000.0, 0.0, 0.0, dim, dim);
+                let result = ease_axis(band * i as f64 / 1000.0, 0.0, dim, dim);
                 assert!(result >= previous - 1e-9);
                 assert!(result >= EDGE_REST_GAP - 1e-9 && result <= band + 1e-9);
                 previous = result;
@@ -1083,22 +1097,22 @@ mod tests {
 
     #[test]
     fn tiny_work_area_falls_back_to_hard_clamp() {
-        assert_eq!(ease_axis(100.0, 0.0, 0.0, 200.0, 200.0), 100.0);
+        assert_eq!(ease_axis(100.0, 0.0, 200.0, 200.0), 100.0);
     }
 
     #[test]
     fn garbage_input_returns_position_untouched() {
-        assert!(ease_axis(f64::NAN, 0.0, MIN, MAX, DIM).is_nan());
-        assert_eq!(ease_axis(100.0, 0.0, MIN, MAX, f64::NAN), 100.0);
-        assert_eq!(ease_axis(100.0, 0.0, MIN, MAX, 0.0), 100.0);
-        assert_eq!(ease_axis(100.0, 0.0, MIN, MAX, -50.0), 100.0);
+        assert!(ease_axis(f64::NAN, MIN, MAX, DIM).is_nan());
+        assert_eq!(ease_axis(100.0, MIN, MAX, f64::NAN), 100.0);
+        assert_eq!(ease_axis(100.0, MIN, MAX, 0.0), 100.0);
+        assert_eq!(ease_axis(100.0, MIN, MAX, -50.0), 100.0);
+        assert_eq!(ease_axis(100.0, f64::NAN, MAX, DIM), 100.0);
+        assert_eq!(ease_axis(100.0, MIN, f64::INFINITY, DIM), 100.0);
     }
 
     #[test]
     fn point_eases_corners_per_axis() {
         let (x, y) = ease_point(
-            0.0,
-            0.0,
             0.0,
             0.0,
             (MIN, MIN, MAX, MAX),
@@ -1108,8 +1122,6 @@ mod tests {
         let (x, y) = ease_point(
             500.0,
             500.0,
-            0.0,
-            0.0,
             (MIN, MIN, MAX, MAX),
             Some(EdgeWork::all(DIM, DIM)),
         );
@@ -1118,13 +1130,10 @@ mod tests {
 
     #[test]
     fn point_without_work_size_is_identity() {
-        assert_eq!(
-            ease_point(4.0, 4.0, 0.0, 0.0, (MIN, MIN, MAX, MAX), None),
-            (4.0, 4.0)
-        );
+        assert_eq!(ease_point(4.0, 4.0, (MIN, MIN, MAX, MAX), None), (4.0, 4.0));
         let dead = EdgeWork::all(0.0, DIM);
         assert_eq!(
-            ease_point(4.0, 4.0, 0.0, 0.0, (MIN, MIN, MAX, MAX), Some(dead)),
+            ease_point(4.0, 4.0, (MIN, MIN, MAX, MAX), Some(dead)),
             (4.0, 4.0)
         );
     }
