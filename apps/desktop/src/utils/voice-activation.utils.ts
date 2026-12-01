@@ -260,3 +260,24 @@ export const parseVoiceActivationSamples = (
 export const serializeVoiceActivationSamples = (
   samples: VoiceActivationSample[],
 ): string => JSON.stringify(samples);
+
+/**
+ * Picks the phrase that the most recordings transcribed to. Ties keep the
+ * earliest recording, so the order the user recorded in decides the result.
+ */
+export const derivePhraseFromTranscripts = (transcripts: string[]): string => {
+  const counts = new Map<string, { text: string; count: number }>();
+  for (const raw of transcripts) {
+    const text = raw.trim();
+    const key = normalizePhrase(text);
+    if (!key) continue;
+    const entry = counts.get(key);
+    if (entry) entry.count += 1;
+    else counts.set(key, { text, count: 1 });
+  }
+  let best: { text: string; count: number } | null = null;
+  for (const entry of counts.values()) {
+    if (!best || entry.count > best.count) best = entry;
+  }
+  return best?.text ?? "";
+};

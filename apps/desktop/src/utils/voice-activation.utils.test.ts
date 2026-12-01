@@ -4,6 +4,7 @@ import {
   capVoiceActivationSamples,
   DEFAULT_VOICE_ACTIVATION_START_PHRASE,
   DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
+  derivePhraseFromTranscripts,
   effectiveVoiceActivationStartPhrase,
   effectiveVoiceActivationStopPhrase,
   MAX_VOICE_ACTIVATION_SAMPLES,
@@ -289,5 +290,31 @@ describe("sample detection fields", () => {
       ]),
     );
     expect(parsed).toEqual([]);
+  });
+});
+
+describe("derivePhraseFromTranscripts", () => {
+  it("picks the most frequent transcript", () => {
+    expect(
+      derivePhraseFromTranscripts(["hey mouse", "hey maus", "hey maus"]),
+    ).toBe("hey maus");
+  });
+
+  it("counts transcripts that differ only in case and punctuation together", () => {
+    expect(
+      derivePhraseFromTranscripts(["Hey Maus", "hey, maus", "hey maus"]),
+    ).toBe("Hey Maus");
+  });
+
+  it("ignores empty transcripts", () => {
+    expect(derivePhraseFromTranscripts(["", "  ", "stop now"])).toBe(
+      "stop now",
+    );
+  });
+
+  it("keeps the first transcript on a tie", () => {
+    expect(derivePhraseFromTranscripts(["hey maus", "stop now"])).toBe(
+      "hey maus",
+    );
   });
 });

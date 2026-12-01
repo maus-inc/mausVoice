@@ -402,6 +402,29 @@ export const replaceVoiceActivationSample = async (
 };
 
 /**
+ * Re-tags saved clips with the phrase they were just used to configure, so a
+ * clip recorded against a draft phrase is not marked stale once the derived
+ * phrase is saved.
+ */
+export const retagVoiceActivationSamples = async (
+  ids: string[],
+  phrase: string,
+): Promise<void> => {
+  if (ids.length === 0) return;
+  const idSet = new Set(ids);
+  await updateUserPreferences((preferences) => {
+    const samples = parseVoiceActivationSamples(
+      preferences.voiceActivationSamples,
+    );
+    preferences.voiceActivationSamples = serializeVoiceActivationSamples(
+      samples.map((sample) =>
+        idSet.has(sample.id) ? { ...sample, phrase } : sample,
+      ),
+    );
+  }, saveError());
+};
+
+/**
  * Deletes every saved clip and clears the descriptor list in one preference
  * write. Deleting each clip through `deleteVoiceActivationSample` in parallel
  * would race on the same list, so one write owns the clear.

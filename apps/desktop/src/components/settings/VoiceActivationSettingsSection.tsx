@@ -16,13 +16,17 @@ import {
   Box,
   Button,
   Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   IconButton,
   Stack,
   TextField,
   Typography,
   type Theme,
 } from "@mui/material";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { FormattedMessage, type IntlShape, useIntl } from "react-intl";
 
 import {
@@ -32,6 +36,7 @@ import {
   recordVoiceActivationSample,
   replaceVoiceActivationSample,
   resetVoiceActivationPhrases,
+  retagVoiceActivationSamples,
   setVoiceActivationAudibleFeedback,
   setVoiceActivationEnabled,
   setVoiceActivationRetainSamples,
@@ -47,6 +52,7 @@ import type { AppState } from "../../state/app.state";
 import {
   DEFAULT_VOICE_ACTIVATION_START_PHRASE,
   DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
+  derivePhraseFromTranscripts,
   effectiveVoiceActivationStartPhrase,
   effectiveVoiceActivationStopPhrase,
   MAX_VOICE_ACTIVATION_PHRASE_CHARS,
@@ -262,28 +268,210 @@ type PhrasePracticeProps = {
   phrase: string;
   /** True while voice activation is on: the worker owns the microphone then. */
   enabled: boolean;
-  /** When on, a recorded sample is saved so it can be replayed and counted. */
-  retain: boolean;
   /** Saved clips, used to count the samples recorded for this phrase. */
   samples: VoiceActivationSample[];
+  /** Saves the phrase the recording flow derived. */
+  onPhrase: (phrase: string) => void;
 };
 
 const MIN_PHRASE_SAMPLES = 3;
 
+type PhraseRecorderDialogProps = {
+  kind: VoiceActivationSampleKind;
+  open: boolean;
+  /** The typed phrase, used only as the target for the detection report. */
+  draftPhrase: string;
+  onClose: () => void;
+  onUse: (phrase: string) => void;
+};
+
+const defaultPhraseFor = (kind: VoiceActivationSampleKind): string =>
+  kind === "start"
+    ? DEFAULT_VOICE_ACTIVATION_START_PHRASE
+    : DEFAULT_VOICE_ACTIVATION_STOP_PHRASE;
+
 /**
- * Tests a phrase and records pronunciation samples. A test clip is transient.
- * A recorded sample is kept when retention is on, so three of them confirm the
- * phrase works with this voice, and the saved list can replay or delete each.
+ * Records the phrase by voice. Three recordings are required, the phrase is
+ * derived from what the model heard, and the user can edit it before saving.
+ * This is the recording-based configuration flow, separate from typing.
+ */
+const PhraseRecorderDialog = ({
+  kind,
+  open,
+  draftPhrase,
+  onClose,
+  onUse,
+}: PhraseRecorderDialogProps) => {
+  const intl = useIntl();
+  const titleId = useId();
+  const [busy, setBusy] = useState(false);
+  const [recordings, setRecordings] = useState<
+    { id: string | null; transcript: string; detected: boolean }[]
+  >([]);
+  const [derived, setDerived] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setRecordings([]);
+    setDerived("");
+    setError(null);
+  }, [open]);
+
+  const trimmedDraft = draftPhrase.trim();
+  const target =
+    trimmedDraft.length >= MIN_VOICE_ACTIVATION_PHRASE_CHARS
+      ? trimmedDraft
+      : defaultPhraseFor(kind);
+
+  const record = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const sample = await recordVoiceActivationSample(kind, target);
+      const next = [
+        ...recordings,
+        {
+          id: sample.id,
+          transcript: sample.heard,
+          detected: sample.detected,
+        },
+      ];
+      setRecordings(next);
+      setDerived(
+        derivePhraseFromTranscripts(next.map((entry) => entry.transcript)),
+      );
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const enough = recordings.length >= MIN_PHRASE_SAMPLES;
+  const phrase = derived.trim();
+  const canUse =
+    enough &&
+    phrase.length >= MIN_VOICE_ACTIVATION_PHRASE_CHARS &&
+    phrase.length <= MAX_VOICE_ACTIVATION_PHRASE_CHARS;
+
+  const use = async () => {
+    if (!canUse) return;
+    const ids = recordings
+      .map((entry) => entry.id)
+      .filter((id): id is string => id !== null);
+    await retagVoiceActivationSamples(ids, phrase).catch(() => undefined);
+    onUse(phrase);
+    onClose();
+  };
+
+  const title =
+    kind === "start"
+      ? intl.formatMessage({ defaultMessage: "Record the start phrase" })
+      : intl.formatMessage({ defaultMessage: "Record the stop phrase" });
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      fullWidth
+      maxWidth="sm"
+      aria-labelledby={titleId}
+    >
+      <DialogTitle id={titleId}>{title}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={1.5} sx={{ pt: 0.5 }}>
+          <Typography variant="body2" color="text.secondary">
+            <FormattedMessage defaultMessage="Say the phrase three times. The phrase is read from what the local model hears, and you can edit it before saving." />
+          </Typography>
+          <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+            <Button
+              variant="contained"
+              size="small"
+              onClick={() => void record()}
+              disabled={busy}
+            >
+              {busy ? (
+                <FormattedMessage defaultMessage="Recording..." />
+              ) : (
+                <FormattedMessage defaultMessage="Record sample" />
+              )}
+            </Button>
+            <Typography variant="caption" color="text.secondary">
+              <FormattedMessage
+                defaultMessage="Recorded {count} of {min} samples."
+                values={{ count: recordings.length, min: MIN_PHRASE_SAMPLES }}
+              />
+            </Typography>
+          </Stack>
+          {recordings.map((entry, index) => (
+            <Typography
+              key={`${entry.id ?? "transient"}-${index}`}
+              variant="caption"
+              color="text.secondary"
+            >
+              <FormattedMessage
+                defaultMessage="Sample {index}: {text}"
+                values={{
+                  index: index + 1,
+                  text:
+                    entry.transcript ||
+                    intl.formatMessage({ defaultMessage: "Nothing heard" }),
+                }}
+              />
+              {entry.detected ? null : (
+                <>
+                  {" · "}
+                  <FormattedMessage defaultMessage="Not detected" />
+                </>
+              )}
+            </Typography>
+          ))}
+          {enough ? (
+            <TextField
+              label={intl.formatMessage({ defaultMessage: "Phrase" })}
+              value={derived}
+              onChange={(event) => setDerived(event.target.value)}
+              size="small"
+              fullWidth
+              slotProps={{
+                htmlInput: { maxLength: MAX_VOICE_ACTIVATION_PHRASE_CHARS },
+              }}
+              helperText={
+                <FormattedMessage defaultMessage="Edit the phrase if the model heard it wrong." />
+              }
+            />
+          ) : null}
+          {error ? <Alert severity="error">{error}</Alert> : null}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>
+          <FormattedMessage defaultMessage="Cancel" />
+        </Button>
+        <Button onClick={() => void use()} disabled={!canUse}>
+          <FormattedMessage defaultMessage="Use this phrase" />
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+};
+
+/**
+ * Tests a phrase and opens the recording flow that configures it by voice.
+ * The test clip is transient; the recording flow saves its samples when
+ * retention is on, so the saved list can replay, replace or delete each.
  */
 const PhrasePractice = ({
   kind,
   phrase,
   enabled,
-  retain,
   samples,
+  onPhrase,
 }: PhrasePracticeProps) => {
   const intl = useIntl();
-  const [running, setRunning] = useState<"test" | "record" | null>(null);
+  const [running, setRunning] = useState(false);
+  const [recorderOpen, setRecorderOpen] = useState(false);
   const [outcome, setOutcome] = useState<{
     detected: boolean;
     heard: string;
@@ -304,20 +492,17 @@ const PhrasePractice = ({
       sample.detected !== false,
   ).length;
 
-  const run = async (mode: "test" | "record") => {
-    setRunning(mode);
+  const run = async () => {
+    setRunning(true);
     setError(null);
     setOutcome(null);
     try {
-      const result =
-        mode === "record"
-          ? await recordVoiceActivationSample(kind, phrase)
-          : await testVoiceActivationPhrase(phrase);
+      const result = await testVoiceActivationPhrase(phrase);
       setOutcome({ detected: result.detected, heard: result.heard });
     } catch (cause) {
       setError(errorText(cause));
     } finally {
-      setRunning(null);
+      setRunning(false);
     }
   };
 
@@ -325,7 +510,11 @@ const PhrasePractice = ({
     kind === "start"
       ? intl.formatMessage({ defaultMessage: "Start phrase" })
       : intl.formatMessage({ defaultMessage: "Stop phrase" });
-  const disabled = isPracticeDisabled(enabled, running !== null, phrase);
+  const testDisabled = isPracticeDisabled(enabled, running, phrase);
+  // The record flow starts from an empty phrase on purpose: it derives the
+  // phrase from the samples. It only needs the microphone, so it is blocked
+  // while voice activation is on or a test is running.
+  const recordDisabled = enabled || running;
   const confirmed = detectedCount >= MIN_PHRASE_SAMPLES;
 
   return (
@@ -341,22 +530,18 @@ const PhrasePractice = ({
         <Button
           size="small"
           variant="outlined"
-          onClick={() => void run("test")}
-          disabled={disabled}
+          onClick={() => void run()}
+          disabled={testDisabled}
         >
-          {practiceButtonLabel(intl, running === "test")}
+          {practiceButtonLabel(intl, running)}
         </Button>
         <Button
           size="small"
           variant="outlined"
-          onClick={() => void run("record")}
-          disabled={disabled || !retain}
+          onClick={() => setRecorderOpen(true)}
+          disabled={recordDisabled}
         >
-          {running === "record" ? (
-            <FormattedMessage defaultMessage="Recording..." />
-          ) : (
-            <FormattedMessage defaultMessage="Record sample" />
-          )}
+          <FormattedMessage defaultMessage="Record phrase" />
         </Button>
         {outcome ? (
           <PracticeResult
@@ -383,11 +568,13 @@ const PhrasePractice = ({
           />
         )}
       </Typography>
-      {!retain ? (
-        <Typography variant="caption" color="text.secondary" sx={{ pl: 11 }}>
-          <FormattedMessage defaultMessage="Turn on Keep recordings to save samples for the three-sample check." />
-        </Typography>
-      ) : null}
+      <PhraseRecorderDialog
+        kind={kind}
+        open={recorderOpen}
+        draftPhrase={phrase}
+        onClose={() => setRecorderOpen(false)}
+        onUse={onPhrase}
+      />
     </Stack>
   );
 };
@@ -756,14 +943,16 @@ const TryPhrasesSection = ({
   startPhrase,
   stopPhrase,
   enabled,
-  retain,
   samples,
+  onStartPhrase,
+  onStopPhrase,
 }: {
   startPhrase: string;
   stopPhrase: string;
   enabled: boolean;
-  retain: boolean;
   samples: VoiceActivationSample[];
+  onStartPhrase: (phrase: string) => void;
+  onStopPhrase: (phrase: string) => void;
 }) => (
   <Box sx={sectionSx}>
     <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
@@ -781,15 +970,15 @@ const TryPhrasesSection = ({
         kind="start"
         phrase={startPhrase}
         enabled={enabled}
-        retain={retain}
         samples={samples}
+        onPhrase={onStartPhrase}
       />
       <PhrasePractice
         kind="stop"
         phrase={stopPhrase}
         enabled={enabled}
-        retain={retain}
         samples={samples}
+        onPhrase={onStopPhrase}
       />
     </Stack>
     {enabled ? (
@@ -1061,8 +1250,15 @@ export const VoiceActivationSettingsSection = () => {
         startPhrase={startDraft}
         stopPhrase={stopDraft}
         enabled={enabled}
-        retain={retain}
         samples={samples}
+        onStartPhrase={(phrase) => {
+          setStartDraft(phrase);
+          savePhrase(() => setVoiceActivationStartPhrase(phrase));
+        }}
+        onStopPhrase={(phrase) => {
+          setStopDraft(phrase);
+          savePhrase(() => setVoiceActivationStopPhrase(phrase));
+        }}
       />
       <SettingRow
         settingKey="voice_activation_sensitivity"

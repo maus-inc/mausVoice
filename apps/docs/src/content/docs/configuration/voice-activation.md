@@ -45,9 +45,9 @@ Recognition compares normalised text from the local transcription model, so it i
 
 ## Test and record your phrases
 
-Each phrase row has two actions. **Test** records a short clip and reports whether the phrase was recognised, without saving the clip. **Record sample** saves the clip when **Keep recordings on this device** is on.
+Each phrase row has two actions. **Test** records a short clip and reports whether the phrase was recognised, without saving the clip. **Record phrase** opens a flow that reads the phrase from your voice.
 
-To configure a phrase by voice, record at least three samples. The row counts the recognised samples and shows **Confirmed with 3 samples** once the phrase works with your voice and accent. You can record more than three. A sample that is not recognised is listed as **Not detected** and does not count, so record again until three are recognised.
+To configure a phrase by voice, choose **Record phrase** and say the phrase three times. The flow reads the phrase from what the local model hears, shows each sample, and lets you edit the phrase before saving. Three samples are required, and you can record more. A sample that is not recognised is listed as **Not detected**.
 
 Turn voice activation off to test or record, because the worker owns the microphone while it is on.
 
@@ -55,7 +55,7 @@ Turn voice activation off to test or record, because the worker owns the microph
 
 Saved samples appear under **Saved recordings**. Each row shows what the model heard, when it was recorded, and its length. Use the play button to replay a clip, the refresh button to record a replacement, and the trash button to delete it. **Delete all** removes every clip after a confirmation.
 
-When **Keep recordings on this device** is off, new samples are not saved and the three-sample check needs it on. Clips saved before the phrase changed are marked **Recorded for a different phrase**, so you can replace them.
+When **Keep recordings on this device** is off, new samples are not saved. Clips saved before the phrase changed are marked **Recorded for a different phrase**, so you can replace them.
 
 ## Visual and audible feedback
 

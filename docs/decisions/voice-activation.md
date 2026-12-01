@@ -322,3 +322,11 @@ the app data directory and the preferences store holds only a descriptor with
   the model heard and mark an unrecognised clip.
 - A replacement is recorded against the current phrase, so replacing a stale
   clip clears its stale marker.
+
+## 2026-11-29 record-only phrase configuration
+
+- A phrase can now be configured by voice. The user records three samples, the
+  phrase is derived from the most common transcript, and the user can edit it
+  before saving. This is separate from typing and does not train the model.
+- Recorded clips are re-tagged to the derived phrase so they are not marked
+  stale.
