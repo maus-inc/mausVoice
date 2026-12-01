@@ -13102,32 +13102,13 @@ pub struct VoiceActivationTestResult {
     pub detected: bool,
 }
 
-/// Records a short clip from the warm microphone and runs the local matcher on
-/// it, so a user can confirm a phrase works with their voice before enabling.
-/// It opens the microphone only for the clip and closes it again unless it was
-/// already held, so a test never leaves the microphone running.
-#[tauri::command]
-#[specta::specta]
-pub async fn voice_activation_test_phrase(
-    warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
-    service: State<'_, crate::voice_activation::service::VoiceActivationState>,
-    args: VoiceActivationTestArgs,
-) -> Result<VoiceActivationTestResult, String> {
-    if service.status() != "Disabled" {
-        return Err("Turn off voice activation before testing a phrase.".to_owned());
-    }
-    let warm = Arc::clone(&warm);
-    let duration = Duration::from_millis(args.duration_ms.clamp(1_500, 6_000));
-    tauri::async_runtime::spawn_blocking(move || run_phrase_test(warm, args, duration))
-        .await
-        .map_err(|error| format!("phrase test task failed: {error}"))?
-}
-
-fn run_phrase_test(
-    warm: Arc<dyn crate::platform::WarmCapture>,
-    args: VoiceActivationTestArgs,
+/// Opens the warm microphone for `duration`, collects the audio, and returns it
+/// resampled to 16 kHz. It closes the microphone again unless it was already
+/// held, so a one-off capture never leaves the mic running.
+fn capture_clip(
+    warm: &dyn crate::platform::WarmCapture,
     duration: Duration,
-) -> Result<VoiceActivationTestResult, String> {
+) -> Result<Vec<f32>, String> {
     let was_ready = warm.is_ready();
     if !was_ready {
         warm.warm_open(Duration::from_millis(200))?;
@@ -13149,20 +13130,170 @@ fn run_phrase_test(
         .lock()
         .map(|buffer| buffer.clone())
         .unwrap_or_default();
-    let resampled = crate::voice_activation::resample::resample_linear(&samples, rate, 16_000);
-    if resampled.is_empty() {
-        return Ok(VoiceActivationTestResult {
-            heard: String::new(),
-            detected: false,
-        });
+    Ok(crate::voice_activation::resample::resample_linear(
+        &samples, rate, 16_000,
+    ))
+}
+
+fn match_phrase(
+    transcriber: &crate::voice_activation::client::HttpTranscriber,
+    samples: &[f32],
+    phrase: &str,
+) -> Result<(String, bool), String> {
+    if samples.is_empty() {
+        return Ok((String::new(), false));
     }
-    let transcriber =
-        crate::voice_activation::client::HttpTranscriber::new(&args.sidecar_url, &args.model)?;
     let heard =
-        crate::voice_activation::client::Transcriber::transcribe(&transcriber, &resampled, 16_000)?;
+        crate::voice_activation::client::Transcriber::transcribe(transcriber, samples, 16_000)?;
     let detected = crate::voice_activation::phrase::phrase_detected(
         &crate::voice_activation::phrase::normalize_phrase(&heard),
-        &crate::voice_activation::phrase::normalize_phrase(&args.phrase),
+        &crate::voice_activation::phrase::normalize_phrase(phrase),
     );
-    Ok(VoiceActivationTestResult { heard, detected })
+    Ok((heard, detected))
+}
+
+fn new_sample_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    format!("s{nanos}")
+}
+
+fn sample_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|dir| dir.join("voice-activation-samples"))
+        .map_err(|error| format!("failed to resolve the samples directory: {error}"))
+}
+
+fn sample_path(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
+    if !crate::voice_activation::sample::is_safe_id(id) {
+        return Err("invalid sample id".to_owned());
+    }
+    Ok(sample_dir(app)?.join(format!("{id}.wav")))
+}
+
+fn write_sample_file(app: &AppHandle, id: &str, bytes: &[u8]) -> Result<(), String> {
+    let path = sample_path(app, id)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("failed to create the samples directory: {error}"))?;
+    }
+    std::fs::write(&path, bytes).map_err(|error| format!("failed to write the sample: {error}"))
+}
+
+fn delete_sample_file(app: &AppHandle, id: &str) -> Result<(), String> {
+    let path = sample_path(app, id)?;
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("failed to delete the sample: {error}")),
+    }
+}
+
+/// Records a short clip from the warm microphone and runs the local matcher on
+/// it, so a user can confirm a phrase works with their voice before enabling.
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_activation_test_phrase(
+    warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
+    service: State<'_, crate::voice_activation::service::VoiceActivationState>,
+    args: VoiceActivationTestArgs,
+) -> Result<VoiceActivationTestResult, String> {
+    if service.status() != "Disabled" {
+        return Err("Turn off voice activation before testing a phrase.".to_owned());
+    }
+    let warm = Arc::clone(&warm);
+    let duration = Duration::from_millis(args.duration_ms.clamp(1_500, 6_000));
+    tauri::async_runtime::spawn_blocking(move || {
+        let samples = capture_clip(warm.as_ref(), duration)?;
+        let transcriber =
+            crate::voice_activation::client::HttpTranscriber::new(&args.sidecar_url, &args.model)?;
+        let (heard, detected) = match_phrase(&transcriber, &samples, &args.phrase)?;
+        Ok::<VoiceActivationTestResult, String>(VoiceActivationTestResult { heard, detected })
+    })
+    .await
+    .map_err(|error| format!("phrase test task failed: {error}"))?
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceActivationRecordSampleArgs {
+    pub sidecar_url: String,
+    pub model: String,
+    pub phrase: String,
+    pub duration_ms: u64,
+    pub retain: bool,
+}
+
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceActivationRecordSampleResult {
+    pub id: Option<String>,
+    pub heard: String,
+    pub detected: bool,
+    pub duration_ms: u64,
+}
+
+/// Records a pronunciation sample, runs the matcher on it, and keeps the clip on
+/// disk when the user asked to retain samples. The descriptor list lives in the
+/// preferences row, so the renderer owns it and only the audio file is written
+/// here.
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_activation_record_sample(
+    app: AppHandle,
+    warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
+    service: State<'_, crate::voice_activation::service::VoiceActivationState>,
+    args: VoiceActivationRecordSampleArgs,
+) -> Result<VoiceActivationRecordSampleResult, String> {
+    if service.status() != "Disabled" {
+        return Err("Turn off voice activation before recording a sample.".to_owned());
+    }
+    let warm = Arc::clone(&warm);
+    let duration = Duration::from_millis(args.duration_ms.clamp(1_500, 6_000));
+    tauri::async_runtime::spawn_blocking(move || {
+        let samples = capture_clip(warm.as_ref(), duration)?;
+        let transcriber =
+            crate::voice_activation::client::HttpTranscriber::new(&args.sidecar_url, &args.model)?;
+        let (heard, detected) = match_phrase(&transcriber, &samples, &args.phrase)?;
+        let duration_ms = (samples.len() as u64) * 1_000 / 16_000;
+        let id = if args.retain && !samples.is_empty() {
+            let id = new_sample_id();
+            let wav = crate::voice_activation::sample::encode_wav(&samples, 16_000)?;
+            write_sample_file(&app, &id, &wav)?;
+            Some(id)
+        } else {
+            None
+        };
+        Ok::<VoiceActivationRecordSampleResult, String>(VoiceActivationRecordSampleResult {
+            id,
+            heard,
+            detected,
+            duration_ms,
+        })
+    })
+    .await
+    .map_err(|error| format!("sample task failed: {error}"))?
+}
+
+/// Returns the stored WAV bytes so the renderer can replay a sample without the
+/// asset protocol or a second device open.
+#[tauri::command]
+#[specta::specta]
+pub fn voice_activation_sample_audio(
+    app: AppHandle,
+    id: String,
+) -> Result<tauri::ipc::Response, String> {
+    let path = sample_path(&app, &id)?;
+    let bytes =
+        std::fs::read(&path).map_err(|error| format!("failed to read the sample: {error}"))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn voice_activation_delete_sample(app: AppHandle, id: String) -> Result<(), String> {
+    delete_sample_file(&app, &id)
 }

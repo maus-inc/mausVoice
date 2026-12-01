@@ -1,12 +1,31 @@
 import { invoke } from "@tauri-apps/api/core";
-import { Eye, Gauge, MessageSquare, Mic, Square, Volume2 } from "lucide-react";
-import { Button, Stack, TextField, Typography } from "@mui/material";
-import { useEffect, useState } from "react";
+import {
+  Eye,
+  Gauge,
+  MessageSquare,
+  Mic,
+  Play,
+  Square,
+  Trash2,
+  Volume2,
+} from "lucide-react";
+import {
+  Button,
+  IconButton,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
+import { useEffect, useRef, useState } from "react";
 import { FormattedMessage, type IntlShape, useIntl } from "react-intl";
 
 import {
+  deleteVoiceActivationSample,
+  loadVoiceActivationSampleAudio,
+  recordVoiceActivationSample,
   setVoiceActivationAudibleFeedback,
   setVoiceActivationEnabled,
+  setVoiceActivationRetainSamples,
   setVoiceActivationSensitivity,
   setVoiceActivationStartPhrase,
   setVoiceActivationStopPhrase,
@@ -17,8 +36,12 @@ import { useAppStore } from "../../store";
 import { getMyUserPreferences } from "../../utils/user.utils";
 import type { AppState } from "../../state/app.state";
 import {
+  MIN_VOICE_ACTIVATION_SAMPLES,
+  parseVoiceActivationSamples,
   validateVoiceActivationPhrases,
   type VoiceActivationPhraseError,
+  type VoiceActivationSample,
+  type VoiceActivationSampleKind,
 } from "../../utils/voice-activation.utils";
 import { SettingGroup, SettingRow, SettingToggleRow } from "./SettingRow";
 import { SettingSelect } from "./SettingRowControls";
@@ -221,6 +244,199 @@ const PhraseTester = ({ kind, phrase, disabled }: PhraseTesterProps) => {
   );
 };
 
+type VoiceSamplesProps = {
+  startPhrase: string;
+  stopPhrase: string;
+  samples: VoiceActivationSample[];
+  enabled: boolean;
+};
+
+/**
+ * Records, replays, and deletes pronunciation samples. The matcher does not
+ * train on them, so they exist only so the user can hear the phrase back and
+ * re-test it. Samples stay on this device and never reach a provider.
+ */
+const VoiceSamples = ({
+  startPhrase,
+  stopPhrase,
+  samples,
+  enabled,
+}: VoiceSamplesProps) => {
+  const intl = useIntl();
+  const [busyKind, setBusyKind] = useState<VoiceActivationSampleKind | null>(
+    null,
+  );
+  const [message, setMessage] = useState("");
+  const [failed, setFailed] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const urlRef = useRef<string | null>(null);
+
+  useEffect(
+    () => () => {
+      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+    },
+    [],
+  );
+
+  const report = (text: string, isError = false) => {
+    setMessage(text);
+    setFailed(isError);
+  };
+
+  const record = async (kind: VoiceActivationSampleKind) => {
+    const phrase = kind === "start" ? startPhrase : stopPhrase;
+    setBusyKind(kind);
+    report("");
+    try {
+      const result = await recordVoiceActivationSample(kind, phrase);
+      report(
+        result.detected
+          ? intl.formatMessage({
+              defaultMessage: "Sample recorded and the phrase was recognised.",
+            })
+          : intl.formatMessage({
+              defaultMessage:
+                "Sample recorded, but the phrase was not recognised. Try again.",
+            }),
+      );
+    } catch (cause) {
+      report(cause instanceof Error ? cause.message : String(cause), true);
+    } finally {
+      setBusyKind(null);
+    }
+  };
+
+  const play = async (id: string) => {
+    try {
+      const blob = await loadVoiceActivationSampleAudio(id);
+      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+      const url = URL.createObjectURL(blob);
+      urlRef.current = url;
+      if (!audioRef.current) audioRef.current = new Audio();
+      audioRef.current.src = url;
+      await audioRef.current.play();
+    } catch (cause) {
+      report(cause instanceof Error ? cause.message : String(cause), true);
+    }
+  };
+
+  const remove = async (id: string) => {
+    try {
+      await deleteVoiceActivationSample(id);
+    } catch (cause) {
+      report(cause instanceof Error ? cause.message : String(cause), true);
+    }
+  };
+
+  const startCount = samples.filter((sample) => sample.kind === "start").length;
+  const stopCount = samples.filter((sample) => sample.kind === "stop").length;
+
+  const sampleActionLabel = (
+    action: "play" | "delete",
+    kind: VoiceActivationSampleKind,
+  ): string => {
+    if (action === "play") {
+      return kind === "start"
+        ? intl.formatMessage({ defaultMessage: "Play start sample" })
+        : intl.formatMessage({ defaultMessage: "Play stop sample" });
+    }
+    return kind === "start"
+      ? intl.formatMessage({ defaultMessage: "Delete start sample" })
+      : intl.formatMessage({ defaultMessage: "Delete stop sample" });
+  };
+
+  const recordButtonLabel = (kind: VoiceActivationSampleKind): string => {
+    if (busyKind === kind) {
+      return intl.formatMessage({ defaultMessage: "Recording..." });
+    }
+    return kind === "start"
+      ? intl.formatMessage({ defaultMessage: "Record start sample" })
+      : intl.formatMessage({ defaultMessage: "Record stop sample" });
+  };
+
+  return (
+    <Stack spacing={1} sx={{ px: 2, pb: 1 }}>
+      <Typography variant="caption" sx={{ color: "text.secondary" }}>
+        <FormattedMessage
+          defaultMessage="Record at least {count} samples of each phrase so you can replay them and confirm the phrase works with your voice. Samples stay on this device."
+          values={{ count: MIN_VOICE_ACTIVATION_SAMPLES }}
+        />
+      </Typography>
+      <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
+        {(["start", "stop"] as const).map((kind) => (
+          <Button
+            key={kind}
+            size="small"
+            variant="outlined"
+            disabled={
+              enabled ||
+              busyKind !== null ||
+              (kind === "start" ? startPhrase : stopPhrase).trim().length === 0
+            }
+            onClick={() => void record(kind)}
+          >
+            {recordButtonLabel(kind)}
+          </Button>
+        ))}
+      </Stack>
+      <Typography variant="caption" sx={{ color: "text.secondary" }}>
+        {intl.formatMessage(
+          { defaultMessage: "Start: {start} of {min}, stop: {stop} of {min}" },
+          {
+            start: startCount,
+            stop: stopCount,
+            min: MIN_VOICE_ACTIVATION_SAMPLES,
+          },
+        )}
+      </Typography>
+      {samples.length > 0 ? (
+        <Stack spacing={0.5}>
+          {samples.map((sample) => (
+            <Stack
+              key={sample.id}
+              direction="row"
+              spacing={1}
+              sx={{ alignItems: "center" }}
+            >
+              <Typography variant="body2" sx={{ minWidth: 48 }}>
+                {sample.kind === "start"
+                  ? intl.formatMessage({ defaultMessage: "Start" })
+                  : intl.formatMessage({ defaultMessage: "Stop" })}
+              </Typography>
+              <IconButton
+                size="small"
+                aria-label={sampleActionLabel("play", sample.kind)}
+                onClick={() => void play(sample.id)}
+              >
+                <Play size={16} />
+              </IconButton>
+              <IconButton
+                size="small"
+                aria-label={sampleActionLabel("delete", sample.kind)}
+                onClick={() => void remove(sample.id)}
+              >
+                <Trash2 size={16} />
+              </IconButton>
+              <Typography variant="caption" sx={{ color: "text.secondary" }}>
+                {(sample.durationMs / 1000).toFixed(1)}s
+              </Typography>
+            </Stack>
+          ))}
+        </Stack>
+      ) : null}
+      {message ? (
+        <Typography
+          variant="caption"
+          role={failed ? "alert" : undefined}
+          sx={{ color: failed ? "error.main" : "text.secondary" }}
+        >
+          {message}
+        </Typography>
+      ) : null}
+    </Stack>
+  );
+};
+
 const selectVoiceActivationSettings = (state: AppState) => {
   const prefs = getMyUserPreferences(state);
   return {
@@ -230,6 +446,8 @@ const selectVoiceActivationSettings = (state: AppState) => {
     sensitivity: prefs?.voiceActivationSensitivity ?? "balanced",
     visual: prefs?.voiceActivationVisualFeedback ?? true,
     audible: prefs?.voiceActivationAudibleFeedback ?? true,
+    retain: prefs?.voiceActivationRetainSamples ?? true,
+    samplesJson: prefs?.voiceActivationSamples ?? "[]",
   };
 };
 
@@ -288,8 +506,17 @@ const StopPhraseRow = (props: PhraseRowProps) => (
 
 export const VoiceActivationSettingsSection = () => {
   const intl = useIntl();
-  const { enabled, startPhrase, stopPhrase, sensitivity, visual, audible } =
-    useAppStore(selectVoiceActivationSettings);
+  const {
+    enabled,
+    startPhrase,
+    stopPhrase,
+    sensitivity,
+    visual,
+    audible,
+    retain,
+    samplesJson,
+  } = useAppStore(selectVoiceActivationSettings);
+  const samples = parseVoiceActivationSamples(samplesJson);
 
   const status = useVoiceActivationStatus(enabled);
 
@@ -417,6 +644,26 @@ export const VoiceActivationSettingsSection = () => {
         onChange={(event) =>
           void setVoiceActivationAudibleFeedback(event.target.checked)
         }
+      />
+      <SettingToggleRow
+        settingKey="voice_activation_retain_samples"
+        title={
+          <FormattedMessage defaultMessage="Keep voice samples on this device" />
+        }
+        description={
+          <FormattedMessage defaultMessage="Keep the samples you record so you can replay them. Samples never leave this device." />
+        }
+        checked={retain}
+        icon={<MessageSquare {...settingGlyphProps} />}
+        onChange={(event) =>
+          void setVoiceActivationRetainSamples(event.target.checked)
+        }
+      />
+      <VoiceSamples
+        startPhrase={startDraft}
+        stopPhrase={stopDraft}
+        samples={samples}
+        enabled={enabled}
       />
     </SettingGroup>
   );

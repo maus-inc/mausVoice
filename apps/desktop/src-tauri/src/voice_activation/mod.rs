@@ -17,6 +17,7 @@ pub mod boundary;
 pub mod client;
 pub mod phrase;
 pub mod resample;
+pub mod sample;
 pub mod service;
 pub mod state;
 pub mod vad;

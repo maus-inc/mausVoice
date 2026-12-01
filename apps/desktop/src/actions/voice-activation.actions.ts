@@ -7,7 +7,13 @@ import { getLocalTranscriptionSidecarManager } from "../sidecars";
 import { DEFAULT_LOCAL_WHISPER_MODEL } from "../utils/local-transcription.utils";
 import { getLogger } from "../utils/log.utils";
 import { getMyUserPreferences } from "../utils/user.utils";
-import { validateVoiceActivationPhrases } from "../utils/voice-activation.utils";
+import {
+  parseVoiceActivationSamples,
+  serializeVoiceActivationSamples,
+  validateVoiceActivationPhrases,
+  type VoiceActivationSample,
+  type VoiceActivationSampleKind,
+} from "../utils/voice-activation.utils";
 import { updateUserPreferences } from "./user-actions-core";
 
 const saveError = (): string =>
@@ -196,6 +202,102 @@ export const testVoiceActivationPhrase = async (
       durationMs,
     },
   });
+};
+
+export type RecordedVoiceSample = {
+  id: string | null;
+  heard: string;
+  detected: boolean;
+  durationMs: number;
+};
+
+export const setVoiceActivationRetainSamples = async (
+  enabled: boolean,
+): Promise<void> => {
+  await updateUserPreferences((preferences) => {
+    preferences.voiceActivationRetainSamples = enabled;
+  }, saveError());
+};
+
+/**
+ * Records a pronunciation sample and keeps it on disk when the user chose to
+ * retain samples, appending its descriptor to the preference. The matcher does
+ * not train on samples, so this only stores the clip for replay and re-testing.
+ */
+export const recordVoiceActivationSample = async (
+  kind: VoiceActivationSampleKind,
+  phrase: string,
+  durationMs = 4_000,
+): Promise<RecordedVoiceSample> => {
+  const trimmed = phrase.trim();
+  if (!trimmed) {
+    throw new Error(
+      getIntl().formatMessage({ defaultMessage: "Enter a phrase to record." }),
+    );
+  }
+  const prepared = await prepareLocalModel();
+  if (!prepared) {
+    throw new Error(
+      getIntl().formatMessage({
+        defaultMessage: "The local model is not ready. Try again.",
+      }),
+    );
+  }
+  const retain =
+    voiceActivationPreferences()?.voiceActivationRetainSamples ?? true;
+  const recorded = await invoke<RecordedVoiceSample>(
+    "voice_activation_record_sample",
+    {
+      args: {
+        sidecarUrl: prepared.sidecarUrl,
+        model: prepared.model,
+        phrase: trimmed,
+        durationMs,
+        retain,
+      },
+    },
+  );
+  if (recorded.id) {
+    const descriptor: VoiceActivationSample = {
+      id: recorded.id,
+      kind,
+      durationMs: recorded.durationMs,
+      createdAt: Date.now(),
+    };
+    await updateUserPreferences((preferences) => {
+      const samples = parseVoiceActivationSamples(
+        preferences.voiceActivationSamples,
+      );
+      preferences.voiceActivationSamples = serializeVoiceActivationSamples([
+        ...samples,
+        descriptor,
+      ]);
+    }, saveError());
+  }
+  return recorded;
+};
+
+export const deleteVoiceActivationSample = async (
+  id: string,
+): Promise<void> => {
+  await invoke("voice_activation_delete_sample", { id });
+  await updateUserPreferences((preferences) => {
+    const samples = parseVoiceActivationSamples(
+      preferences.voiceActivationSamples,
+    );
+    preferences.voiceActivationSamples = serializeVoiceActivationSamples(
+      samples.filter((sample) => sample.id !== id),
+    );
+  }, saveError());
+};
+
+export const loadVoiceActivationSampleAudio = async (
+  id: string,
+): Promise<Blob> => {
+  const buffer = await invoke<ArrayBuffer>("voice_activation_sample_audio", {
+    id,
+  });
+  return new Blob([buffer], { type: "audio/wav" });
 };
 
 const stopVoiceActivation = async (): Promise<void> => {
