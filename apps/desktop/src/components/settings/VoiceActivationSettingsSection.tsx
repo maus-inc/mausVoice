@@ -396,7 +396,11 @@ const PhraseRecorderDialog = ({
                 <FormattedMessage defaultMessage="Record sample" />
               )}
             </Button>
-            <Typography variant="caption" color="text.secondary">
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              aria-live="polite"
+            >
               <FormattedMessage
                 defaultMessage="Recorded {count} of {min} samples."
                 values={{ count: recordings.length, min: MIN_PHRASE_SAMPLES }}
