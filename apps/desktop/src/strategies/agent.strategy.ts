@@ -127,6 +127,9 @@ export class AgentStrategy extends BaseStrategy {
         postProcessWarnings: [],
       };
     } catch (error) {
+      // "Sending" is cleared only once the draft is saved. A failed save never
+      // gets there, so clear the label here or it stays on the pill.
+      sendPillStageText(null);
       getLogger().error(`Chat message failed: ${error}`);
       await showToast({
         message: getIntl().formatMessage({
