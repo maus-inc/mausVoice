@@ -2122,7 +2122,8 @@ mod tests {
     /// frame through a window-server round trip. Pinning it costs one test.
     #[test]
     fn a_non_finite_clock_never_asks_for_a_poll_and_never_arms_one() {
-        let mut rig = BoundaryRig::new();
+        // Every mutator here takes `&self` -- the rig is cells all the way down.
+        let rig = BoundaryRig::new();
         // First frame always reads, whatever the clock says.
         assert!(rig.is_due(0.0));
         rig.note_poll(0.0);
