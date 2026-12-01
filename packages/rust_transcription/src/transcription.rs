@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 #[cfg(feature = "gpu")]
 use std::ffi::CStr;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -150,7 +150,7 @@ pub(crate) fn inference_threads_from_env(value: Option<&str>) -> i32 {
 
 fn default_inference_threads() -> i32 {
     std::thread::available_parallelism()
-        .map(|count| count.get())
+        .map(NonZeroUsize::get)
         .unwrap_or(1)
         .min(MAX_INFERENCE_THREADS as usize) as i32
 }
