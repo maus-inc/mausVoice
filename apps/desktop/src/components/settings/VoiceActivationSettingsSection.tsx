@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Eye, Gauge, MessageSquare, Mic, Square, Volume2 } from "lucide-react";
-import { TextField, Typography } from "@mui/material";
+import { Button, Stack, TextField, Typography } from "@mui/material";
 import { useEffect, useState } from "react";
 import { FormattedMessage, type IntlShape, useIntl } from "react-intl";
 
@@ -11,6 +11,7 @@ import {
   setVoiceActivationStartPhrase,
   setVoiceActivationStopPhrase,
   setVoiceActivationVisualFeedback,
+  testVoiceActivationPhrase,
 } from "../../actions/voice-activation.actions";
 import { useAppStore } from "../../store";
 import { getMyUserPreferences } from "../../utils/user.utils";
@@ -36,6 +37,16 @@ const FINALISING_STATES: ReadonlySet<string> = new Set([
   "StopDetected",
   "Finalising",
 ]);
+
+const STARTING_MESSAGE = { defaultMessage: "Starting" };
+const FINALISING_MESSAGE = { defaultMessage: "Finalising" };
+const OFF_MESSAGE = { defaultMessage: "Off" };
+const STATUS_MESSAGES: Record<string, { defaultMessage: string }> = {
+  Armed: { defaultMessage: "Listening" },
+  Dictating: { defaultMessage: "Dictating" },
+  Recovering: { defaultMessage: "Recovering" },
+  Unavailable: { defaultMessage: "Unavailable" },
+};
 
 const useVoiceActivationStatus = (enabled: boolean): string => {
   const [status, setStatus] = useState("Disabled");
@@ -65,25 +76,13 @@ const useVoiceActivationStatus = (enabled: boolean): string => {
 };
 
 const getStatusLabel = (intl: IntlShape, status: string): string => {
-  if (status === "Armed") {
-    return intl.formatMessage({ defaultMessage: "Listening" });
-  }
   if (STARTING_STATES.has(status)) {
-    return intl.formatMessage({ defaultMessage: "Starting" });
-  }
-  if (status === "Dictating") {
-    return intl.formatMessage({ defaultMessage: "Dictating" });
+    return intl.formatMessage(STARTING_MESSAGE);
   }
   if (FINALISING_STATES.has(status)) {
-    return intl.formatMessage({ defaultMessage: "Finalising" });
+    return intl.formatMessage(FINALISING_MESSAGE);
   }
-  if (status === "Recovering") {
-    return intl.formatMessage({ defaultMessage: "Recovering" });
-  }
-  if (status === "Unavailable") {
-    return intl.formatMessage({ defaultMessage: "Unavailable" });
-  }
-  return intl.formatMessage({ defaultMessage: "Off" });
+  return intl.formatMessage(STATUS_MESSAGES[status] ?? OFF_MESSAGE);
 };
 
 const getPhraseErrorMessage = (
@@ -129,6 +128,98 @@ const shouldShowPhraseError = (
   start: string,
   stop: string,
 ): boolean => error !== null && start.length > 0 && stop.length > 0;
+
+type PhraseTesterProps = {
+  kind: "start" | "stop";
+  phrase: string;
+  disabled: boolean;
+};
+
+/**
+ * Records a short clip and shows whether the phrase was recognised, so the user
+ * can confirm it works with their voice and accent before enabling activation.
+ */
+const PhraseTester = ({ kind, phrase, disabled }: PhraseTesterProps) => {
+  const intl = useIntl();
+  const [status, setStatus] = useState<"idle" | "testing" | "done" | "error">(
+    "idle",
+  );
+  const [message, setMessage] = useState("");
+
+  // A result belongs to the phrase it was measured against, so clear it when
+  // the phrase changes instead of showing a stale verdict.
+  useEffect(() => {
+    setStatus("idle");
+    setMessage("");
+  }, [phrase]);
+
+  const run = async () => {
+    setStatus("testing");
+    setMessage("");
+    try {
+      const result = await testVoiceActivationPhrase(phrase);
+      setStatus("done");
+      if (result.detected) {
+        setMessage(
+          intl.formatMessage({
+            defaultMessage: "Detected. This phrase works.",
+          }),
+        );
+      } else if (result.heard) {
+        setMessage(
+          intl.formatMessage(
+            { defaultMessage: "Not detected. We heard: {heard}" },
+            { heard: result.heard },
+          ),
+        );
+      } else {
+        setMessage(
+          intl.formatMessage({
+            defaultMessage: "Not detected. No speech was heard.",
+          }),
+        );
+      }
+    } catch (error) {
+      setStatus("error");
+      setMessage(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const label =
+    kind === "start"
+      ? intl.formatMessage({ defaultMessage: "Test start phrase" })
+      : intl.formatMessage({ defaultMessage: "Test stop phrase" });
+
+  return (
+    <Stack
+      direction="row"
+      spacing={1}
+      sx={{ px: 2, pb: 1, flexWrap: "wrap", alignItems: "center" }}
+    >
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={() => void run()}
+        disabled={disabled || status === "testing"}
+      >
+        {status === "testing"
+          ? intl.formatMessage({ defaultMessage: "Listening..." })
+          : label}
+      </Button>
+      {message ? (
+        <Typography
+          variant="caption"
+          sx={{
+            color: status === "error" ? "error.main" : "text.secondary",
+          }}
+          role={status === "error" ? "alert" : undefined}
+        >
+          {message}
+        </Typography>
+      ) : null}
+    </Stack>
+  );
+};
 
 const selectVoiceActivationSettings = (state: AppState) => {
   const prefs = getMyUserPreferences(state);
@@ -208,7 +299,7 @@ export const VoiceActivationSettingsSection = () => {
   const error = validateVoiceActivationPhrases(startDraft, stopDraft);
   const canEnable = error === null;
   const showError = shouldShowPhraseError(error, startDraft, stopDraft);
-  const invalid = showError && !!error;
+  const invalid = showError && Boolean(error);
 
   const statusLabel = getStatusLabel(intl, status);
 
@@ -272,6 +363,16 @@ export const VoiceActivationSettingsSection = () => {
           {getPhraseErrorMessage(intl, error)}
         </Typography>
       ) : null}
+      <PhraseTester
+        kind="start"
+        phrase={startDraft}
+        disabled={enabled || startDraft.trim().length === 0}
+      />
+      <PhraseTester
+        kind="stop"
+        phrase={stopDraft}
+        disabled={enabled || stopDraft.trim().length === 0}
+      />
       <SettingRow
         settingKey="voice_activation_sensitivity"
         title={<FormattedMessage defaultMessage="Sensitivity" />}

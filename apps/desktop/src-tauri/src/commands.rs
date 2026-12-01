@@ -13085,3 +13085,84 @@ pub fn voice_activation_status(
 ) -> String {
     service.status()
 }
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceActivationTestArgs {
+    pub sidecar_url: String,
+    pub model: String,
+    pub phrase: String,
+    pub duration_ms: u64,
+}
+
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceActivationTestResult {
+    pub heard: String,
+    pub detected: bool,
+}
+
+/// Records a short clip from the warm microphone and runs the local matcher on
+/// it, so a user can confirm a phrase works with their voice before enabling.
+/// It opens the microphone only for the clip and closes it again unless it was
+/// already held, so a test never leaves the microphone running.
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_activation_test_phrase(
+    warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
+    service: State<'_, crate::voice_activation::service::VoiceActivationState>,
+    args: VoiceActivationTestArgs,
+) -> Result<VoiceActivationTestResult, String> {
+    if service.status() != "Disabled" {
+        return Err("Turn off voice activation before testing a phrase.".to_owned());
+    }
+    let warm = Arc::clone(&warm);
+    let duration = Duration::from_millis(args.duration_ms.clamp(1_500, 6_000));
+    tauri::async_runtime::spawn_blocking(move || run_phrase_test(warm, args, duration))
+        .await
+        .map_err(|error| format!("phrase test task failed: {error}"))?
+}
+
+fn run_phrase_test(
+    warm: Arc<dyn crate::platform::WarmCapture>,
+    args: VoiceActivationTestArgs,
+    duration: Duration,
+) -> Result<VoiceActivationTestResult, String> {
+    let was_ready = warm.is_ready();
+    if !was_ready {
+        warm.warm_open(Duration::from_millis(200))?;
+    }
+    let collected = Arc::new(std::sync::Mutex::new(Vec::<f32>::new()));
+    let sink = Arc::clone(&collected);
+    warm.set_audio_tap(Some(Arc::new(move |samples: &[f32], _offset: u64| {
+        if let Ok(mut buffer) = sink.lock() {
+            buffer.extend_from_slice(samples);
+        }
+    })));
+    std::thread::sleep(duration);
+    warm.set_audio_tap(None);
+    let rate = warm.warm_sample_rate().unwrap_or(48_000);
+    if !was_ready {
+        warm.warm_close();
+    }
+    let samples = collected
+        .lock()
+        .map(|buffer| buffer.clone())
+        .unwrap_or_default();
+    let resampled = crate::voice_activation::resample::resample_linear(&samples, rate, 16_000);
+    if resampled.is_empty() {
+        return Ok(VoiceActivationTestResult {
+            heard: String::new(),
+            detected: false,
+        });
+    }
+    let transcriber =
+        crate::voice_activation::client::HttpTranscriber::new(&args.sidecar_url, &args.model)?;
+    let heard =
+        crate::voice_activation::client::Transcriber::transcribe(&transcriber, &resampled, 16_000)?;
+    let detected = crate::voice_activation::phrase::phrase_detected(
+        &crate::voice_activation::phrase::normalize_phrase(&heard),
+        &crate::voice_activation::phrase::normalize_phrase(&args.phrase),
+    );
+    Ok(VoiceActivationTestResult { heard, detected })
+}

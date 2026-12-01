@@ -978,6 +978,7 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
             crate::commands::voice_activation_start,
             crate::commands::voice_activation_stop,
             crate::commands::voice_activation_status,
+            crate::commands::voice_activation_test_phrase,
             crate::commands::stop_recording,
             crate::commands::acknowledge_recording,
             crate::commands::discard_recording,

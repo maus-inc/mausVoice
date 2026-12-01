@@ -113,9 +113,13 @@ export const setVoiceActivationAudibleFeedback = async (
   }, saveError());
 };
 
-const startVoiceActivation = async (): Promise<void> => {
-  const config = resolveActivationConfig();
-  if (!config) return;
+type PreparedModel = { sidecarUrl: string; model: string };
+
+/**
+ * Resolves the sidecar URL and makes sure the local model is present. Shared by
+ * the start path and the phrase test so both fail the same way.
+ */
+const prepareLocalModel = async (): Promise<PreparedModel | null> => {
   const sidecar = getLocalTranscriptionSidecarManager();
   const sidecarUrl = await sidecar.getBaseUrl();
   const modelStatus = await sidecar.getModelStatus({
@@ -132,19 +136,64 @@ const startVoiceActivation = async (): Promise<void> => {
       getLogger().warning(
         `Voice activation could not prepare the ${DEFAULT_LOCAL_WHISPER_MODEL} model: ${error}`,
       );
-      return;
+      return null;
     }
   }
+  return { sidecarUrl, model: DEFAULT_LOCAL_WHISPER_MODEL };
+};
+
+const startVoiceActivation = async (): Promise<void> => {
+  const config = resolveActivationConfig();
+  if (!config) return;
+  const prepared = await prepareLocalModel();
+  if (!prepared) return;
   // A disable may land while the sidecar URL resolves, so re-check before start
   // to avoid recognition beginning after the user turned it off.
   if (!isVoiceActivationEnabled()) return;
   await invoke("voice_activation_start", {
     args: {
-      sidecarUrl,
-      model: DEFAULT_LOCAL_WHISPER_MODEL,
+      sidecarUrl: prepared.sidecarUrl,
+      model: prepared.model,
       startPhrase: config.startPhrase,
       stopPhrase: config.stopPhrase,
       sensitivity: config.sensitivity,
+    },
+  });
+};
+
+export type VoiceActivationTestResult = {
+  heard: string;
+  detected: boolean;
+};
+
+/**
+ * Records a short clip from the microphone and runs the local matcher on it, so
+ * the user can confirm a phrase is recognised before enabling voice activation.
+ */
+export const testVoiceActivationPhrase = async (
+  phrase: string,
+  durationMs = 4_000,
+): Promise<VoiceActivationTestResult> => {
+  const trimmed = phrase.trim();
+  if (!trimmed) {
+    throw new Error(
+      getIntl().formatMessage({ defaultMessage: "Enter a phrase to test." }),
+    );
+  }
+  const prepared = await prepareLocalModel();
+  if (!prepared) {
+    throw new Error(
+      getIntl().formatMessage({
+        defaultMessage: "The local model is not ready. Try again.",
+      }),
+    );
+  }
+  return invoke<VoiceActivationTestResult>("voice_activation_test_phrase", {
+    args: {
+      sidecarUrl: prepared.sidecarUrl,
+      model: prepared.model,
+      phrase: trimmed,
+      durationMs,
     },
   });
 };

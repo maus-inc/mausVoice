@@ -49,12 +49,10 @@ impl VoiceActivationState {
     }
 
     pub fn status(&self) -> String {
-        self.worker
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|worker| format!("{:?}", worker.state()))
-            .unwrap_or_else(|| "Disabled".to_owned())
+        self.worker.lock().unwrap().as_ref().map_or_else(
+            || "Disabled".to_owned(),
+            |worker| format!("{:?}", worker.state()),
+        )
     }
 }
 

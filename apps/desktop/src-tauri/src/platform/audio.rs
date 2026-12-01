@@ -2724,7 +2724,7 @@ mod cpal_impl {
 
         fn set_audio_tap(&self, tap: Option<crate::platform::AudioTap>) {
             if let Ok(mut guard) = self.audio_tap.lock() {
-                *guard = tap.clone();
+                (*guard).clone_from(&tap);
             }
             if let Ok(warm) = self.warm.lock() {
                 if let Some(warm) = warm.as_ref() {
@@ -5155,7 +5155,7 @@ mod cpal_impl {
                 start: Instant::now(),
                 buffer: Some(Arc::new(Mutex::new(vec![0.1f32; len]))),
                 sample_rate: 16_000,
-                device_label: String::new(),
+                device_label: String::default(),
                 preferred: None,
                 channels: 1,
             };
