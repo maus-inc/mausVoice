@@ -14,10 +14,16 @@ has removed the information the preference was never about.
 ## Decision
 
 `WindowContact` splits its two outputs. The axis depths are the animation; the lift and
-the contact bit are the state. Under reduced motion `boundary_influence` dispatches
-`WindowContact::calm()`, which answers `scale_x = scale_y = 1.0` and keeps `lift` and
-`contact` intact, so the pill paints its border lift and contact ring and its outline
-does not move.
+the contact bit are the state. `WindowContact::calm()` answers `scale_x = scale_y = 1.0`
+and keeps `lift` and `contact` intact, so the pill paints its border lift and contact
+ring and its outline does not move.
+
+The branch lives in `BoundaryRig::influence`, which is the only way a renderer reads the
+rig. That placement is the decision, not an implementation detail: an earlier version put
+the same `calm` behind `boundary_influence` and then had `BoundaryRig::advance` reset
+itself under the preference, so the measurement was discarded and no renderer ever
+painted the indication this file describes. One accessor that cannot be bypassed is
+worth more than three draw passes each remembering the rule.
 
 `calm()` is deliberately not `at_rest()`: rest means "no window here", calm means "a
 window is here and this is how we say so".
@@ -31,5 +37,10 @@ The preference changes how the boundary is shown, not whether it is shown, and o
 shared function serves all three renderers.
 
 Anything added to the deformation later has to be routed through `calm()` as well, so a
-new animated output needs a non-animated form. The tests assert both halves, which is
-what keeps "reduced motion" from quietly becoming "no feedback".
+new animated output needs a non-animated form.
+
+The lesson that cost the most: a unit test on `calm()` was green for the whole time the
+indication was unreachable on screen, because the test drove `calm` directly instead of
+the accessor the renderers use. The tests that hold this now go through
+`BoundaryRig::influence` and through `draw_all`'s pixels, so an unwired branch fails
+instead of passing.

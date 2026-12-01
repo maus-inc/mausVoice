@@ -3245,6 +3245,48 @@ mod painted_deformation_tests {
         assert_eq!(rest.contact_ring_px(), 0.0);
     }
 
+    /// The reduced-motion path has to reach the transform the renderer uses.
+    ///
+    /// `WindowContact::calm` existed and was tested, but nothing called it: the rig
+    /// reset itself under the preference, so this assertion would have failed on
+    /// `calm.scale_x == 1.0` only by accident. Checking the transform rather than the
+    /// contact is what makes the wiring itself the subject.
+    #[test]
+    fn reduced_motion_reaches_the_paint_transform() {
+        use rust_pill_shared::boundary::WindowContact;
+        let state = recording_state();
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(WindowContact::on_axes(1.0, 0.0));
+        for _ in 0..60 {
+            state.boundary.borrow_mut().advance(200.0, 1.0 / 60.0, true);
+        }
+        let calm = draw::pill_paint_transform(&state);
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(WindowContact::on_axes(1.0, 0.0));
+        for _ in 0..60 {
+            state
+                .boundary
+                .borrow_mut()
+                .advance(200.0, 1.0 / 60.0, false);
+        }
+        let full = draw::pill_paint_transform(&state);
+        assert_eq!(
+            (calm.scale_x, calm.scale_y),
+            (1.0, 1.0),
+            "reduced motion must not deform"
+        );
+        assert!(
+            calm.border_lift() > 1.0,
+            "but it must still lift the border"
+        );
+        assert!(calm.contact_ring_px() > 0.0, "and still show the ring");
+        assert!(full.scale_x < 1.0, "and the elastic path must still deform");
+    }
+
     #[test]
     fn reduced_motion_still_paints_the_contact_on_screen() {
         // The regression this is here for: the rig used to reset itself under
