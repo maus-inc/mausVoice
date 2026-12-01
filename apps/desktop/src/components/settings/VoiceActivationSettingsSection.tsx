@@ -306,7 +306,7 @@ const PhraseRecorderDialog = ({
   const titleId = useId();
   const [busy, setBusy] = useState(false);
   const [recordings, setRecordings] = useState<
-    { id: string | null; transcript: string; detected: boolean }[]
+    { id: string | null; transcript: string }[]
   >([]);
   const [derived, setDerived] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -334,7 +334,6 @@ const PhraseRecorderDialog = ({
         {
           id: sample.id,
           transcript: sample.heard,
-          detected: sample.detected,
         },
       ];
       setRecordings(next);
@@ -419,12 +418,6 @@ const PhraseRecorderDialog = ({
                     intl.formatMessage({ defaultMessage: "Nothing heard" }),
                 }}
               />
-              {entry.detected ? null : (
-                <>
-                  {" · "}
-                  <FormattedMessage defaultMessage="Not detected" />
-                </>
-              )}
             </Typography>
           ))}
           {enough ? (

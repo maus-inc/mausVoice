@@ -418,7 +418,9 @@ export const retagVoiceActivationSamples = async (
     );
     preferences.voiceActivationSamples = serializeVoiceActivationSamples(
       samples.map((sample) =>
-        idSet.has(sample.id) ? { ...sample, phrase } : sample,
+        idSet.has(sample.id)
+          ? { ...sample, phrase, detected: undefined }
+          : sample,
       ),
     );
   }, saveError());
