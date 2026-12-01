@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { POLISHED_TONE_ID } from "../tone.utils";
-import { applyLocalStyle } from "./engine.utils";
+import {
+  BULLETS_TONE_ID,
+  CHAT_TONE_ID,
+  EMAIL_TONE_ID,
+  NOTES_TONE_ID,
+  POLISHED_TONE_ID,
+} from "../tone.utils";
+import { applyLocalStyle, applyLocalStyleToTone } from "./engine.utils";
 import type { LocalStyleProfileOverrides } from "./local-style.types";
 import { resolveLocalStyleProfile } from "./profiles.utils";
 
@@ -258,4 +264,89 @@ describe("local style corpus", () => {
     expect(output.length).toBeGreaterThan(input.length / 2);
     expect(elapsed).toBeLessThan(1000);
   });
+});
+
+/**
+ * Whole-pipeline cases taken from how people actually dictate. Each one used to
+ * come back as a single run-on sentence, because the engine only appended a
+ * final stop and the structured styles read sentences.
+ */
+const DICTATION_CASES: ReadonlyArray<{
+  name: string;
+  toneId: string;
+  input: string;
+  expected: string;
+}> = [
+  {
+    name: "restores the boundaries of a spoken update",
+    toneId: POLISHED_TONE_ID,
+    input:
+      "um so basically i wanted to say that we should probably move the meeting to tuesday at three pm and uh let me know if that works for you",
+    expected:
+      "Basically, I wanted to say that we should probably move the meeting to Tuesday at 3 PM. Let me know if that works for you.",
+  },
+  {
+    name: "reads a request with a greeting and a quarter",
+    toneId: POLISHED_TONE_ID,
+    input:
+      "hey john can you send me the q three report by friday i need it for the board meeting",
+    expected:
+      "Hey John, can you send me the Q3 report by Friday. I need it for the board meeting.",
+  },
+  {
+    name: "keeps a self-correction from doubling the phrase",
+    toneId: POLISHED_TONE_ID,
+    input:
+      "send it to john no wait send it to jane she is handling the vendor now",
+    expected: "Send it to jane she is handling the vendor now.",
+  },
+  {
+    name: "honours dictated punctuation words",
+    toneId: POLISHED_TONE_ID,
+    input:
+      "the meeting is on monday period i will bring the slides comma and the laptop period",
+    expected:
+      "The meeting is on Monday. I will bring the slides, and the laptop.",
+  },
+  {
+    name: "builds an email with a greeting, paragraphs and a closing",
+    toneId: EMAIL_TONE_ID,
+    input:
+      "hi team i wanted to give you an update on the launch we finished the migration and we are now testing the new flow let me know if you have questions thanks",
+    expected:
+      "Hi Team, I wanted to give you an update on the launch. We finished the migration and we are now testing the new flow.\n\nLet me know if you have questions.\n\nThanks.",
+  },
+  {
+    name: "asks a chat question with the right mark",
+    toneId: CHAT_TONE_ID,
+    input:
+      "hey are we still on for lunch tomorrow at noon i can do one pm if that is better",
+    expected:
+      "Hey, are we still on for lunch tomorrow at noon? I can do 1 PM if that is better.",
+  },
+  {
+    name: "splits a dictated list into steps",
+    toneId: BULLETS_TONE_ID,
+    input:
+      "i need to buy milk eggs and bread then call the dentist and finish the quarterly report before friday",
+    expected:
+      "- I need to buy milk eggs and bread\n- Call the dentist\n- Finish the quarterly report before Friday",
+  },
+  {
+    name: "files an action from a status update",
+    toneId: NOTES_TONE_ID,
+    input:
+      "project update the migration is done and the tests pass but we still need to update the docs also remember to tell sarah about the new endpoint and follow up with the design team next week",
+    expected:
+      "Actions\n- [ ] Project update the migration is done and the tests pass, but we still need to update the docs\n- [ ] Also, remember to tell sarah about the new endpoint\n- [ ] Follow up with the design team next week",
+  },
+];
+
+describe("local style corpus, real dictation", () => {
+  for (const item of DICTATION_CASES) {
+    it(item.name, () => {
+      const result = applyLocalStyleToTone(item.input, item.toneId, undefined);
+      expect(result?.text).toBe(item.expected);
+    });
+  }
 });

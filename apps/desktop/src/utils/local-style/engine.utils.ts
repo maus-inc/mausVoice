@@ -100,6 +100,12 @@ const applyListMarker = (
   return text
     .split("\n")
     .map((line) => {
+      // A checkbox is an action item, not a numbered list entry, and the
+      // counter restarts at each heading so the two sections number separately.
+      if (line.startsWith("- [ ]")) {
+        index = 0;
+        return line;
+      }
       if (!line.startsWith("- ")) return line;
       index += 1;
       return `${index}. ${line.slice(2)}`;

@@ -23,6 +23,7 @@ import {
 } from "../fast-style.utils";
 import type { LocalEdit, LocalEditCategory } from "./edits.utils";
 import { applyLocalEdits } from "./edits.utils";
+import { restorePunctuation } from "./punctuation.utils";
 import type { LocalStyleProfile } from "./local-style.types";
 import type { ProtectedSpan } from "./protected-spans.utils";
 import {
@@ -122,6 +123,11 @@ const FILLER_RULES: ReadonlyArray<{
 }> = [
   { ruleId: "filler.hesitation", pattern: FILLER_RE, leadingOnly: false },
   {
+    ruleId: "filler.you-know-what-i-mean",
+    pattern: /[,\s]*\byou know what i mean\b[.!?]?/giu,
+    leadingOnly: false,
+  },
+  {
     ruleId: "filler.you-know-leading",
     pattern: EXTRA_FILLER_LEADING_RE,
     leadingOnly: true,
@@ -182,6 +188,25 @@ const STUTTER_RULE: PatternRule = {
   confidence: 0.9,
   replacement: (match) =>
     isSpokenNumberWord(match[1] ?? "") ? null : (match[1] ?? null),
+};
+
+/**
+ * A dictation that corrects itself in the middle of a phrase leaves the phrase
+ * twice: "send it to john no wait send it to jane" keeps the second half only
+ * after the first is cut, and the seam reads "send it to send it to jane". A
+ * verbatim repeat of two to four words is that seam and nothing else, so it
+ * collapses to one copy.
+ */
+const REPEATED_PHRASE_RE =
+  /\b((?:[\p{L}\p{N}']+\s+){1,3}[\p{L}\p{N}']+)\s+\1\b/giu;
+
+const REPEATED_PHRASE_RULE: PatternRule = {
+  ruleId: "stutter.repeated-phrase",
+  category: "stutter",
+  pattern: REPEATED_PHRASE_RE,
+  priority: 66,
+  confidence: 0.85,
+  replacement: (match) => match[1] ?? null,
 };
 
 const SELF_CORRECTION_RULES: ReadonlyArray<PatternRule> = [
@@ -310,110 +335,49 @@ const SPOKEN_PUNCTUATION_RE = new RegExp(
   "giu",
 );
 
-const AMBIGUOUS_PUNCTUATION_NEIGHBOURS: ReadonlySet<string> = new Set([
+/** Words that turn "period" or "comma" into an ordinary noun. */
+const AMBIGUOUS_PUNCTUATION_BEFORE: ReadonlySet<string> = new Set([
   "a",
   "an",
-  "the",
-  "this",
-  "that",
-  "these",
-  "those",
-  "my",
-  "your",
-  "our",
-  "their",
-  "its",
+  "another",
+  "any",
+  "brief",
+  "each",
+  "every",
+  "final",
+  "full",
   "his",
   "her",
-  "of",
-  "in",
-  "on",
-  "at",
-  "for",
-  "and",
-  "or",
-  "but",
-  "is",
-  "was",
-  "are",
-  "were",
-  "be",
-  "been",
-  "being",
-  "has",
-  "have",
-  "had",
-  "do",
-  "does",
-  "did",
-  "will",
-  "would",
-  "can",
-  "could",
-  "should",
-  "must",
-  "may",
-  "might",
-  "to",
-  "from",
-  "with",
-  "without",
-  "by",
-  "as",
-  "if",
-  "when",
-  "while",
-  "after",
-  "before",
-  "so",
-  "then",
-  "than",
-  "there",
-  "here",
-  "it",
-  "he",
-  "she",
-  "they",
-  "we",
-  "you",
-  "i",
-  "me",
-  "him",
-  "them",
-  "us",
-  "one",
-  "two",
-  "three",
-  "four",
-  "five",
-  "six",
-  "seven",
-  "eight",
-  "nine",
-  "ten",
+  "its",
+  "last",
   "long",
-  "short",
+  "my",
   "new",
   "next",
-  "last",
-  "first",
-  "second",
-  "third",
-  "final",
+  "old",
+  "one",
+  "our",
+  "same",
+  "short",
+  "that",
+  "the",
+  "their",
+  "these",
+  "this",
+  "those",
   "whole",
-  "entire",
-  "brief",
-  "grace",
-  "trial",
-  "probation",
-  "notice",
-  "time",
-  "waiting",
-  "separated",
-  "splice",
+  "your",
+]);
+
+/** Words that show the noun is being used in its ordinary sense. */
+const AMBIGUOUS_PUNCTUATION_AFTER: ReadonlySet<string> = new Set([
+  "after",
+  "before",
   "delimited",
-  "delineated",
-  "section",
+  "in",
+  "of",
+  "separated",
+  "spliced",
 ]);
 
 const wordBefore = (text: string, index: number): string => {
@@ -449,8 +413,8 @@ const SPOKEN_PUNCTUATION_RULE: PatternRule = {
     if (!entry.ambiguous) return entry.replacement;
     const before = wordBefore(match.input, match.index);
     const after = wordAfter(match.input, match.index + match[0].length);
-    if (AMBIGUOUS_PUNCTUATION_NEIGHBOURS.has(before)) return null;
-    if (AMBIGUOUS_PUNCTUATION_NEIGHBOURS.has(after)) return null;
+    if (AMBIGUOUS_PUNCTUATION_BEFORE.has(before)) return null;
+    if (AMBIGUOUS_PUNCTUATION_AFTER.has(after)) return null;
     return entry.replacement;
   },
 };
@@ -750,6 +714,20 @@ const ARTICLE_RULE: PatternRule = {
 // ---------------------------------------------------------------------------
 // Punctuation, concision, register and regional spelling
 // ---------------------------------------------------------------------------
+
+const QUARTER_RULE: PatternRule = {
+  ruleId: "punctuation.quarter",
+  category: "punctuation",
+  pattern: /\bq\s+(one|two|three|four)\b/giu,
+  priority: 55,
+  confidence: 0.9,
+  replacement: (match) => {
+    const digit = { one: "1", two: "2", three: "3", four: "4" }[
+      (match[1] ?? "").toLowerCase()
+    ];
+    return digit ? `Q${digit}` : null;
+  },
+};
 
 const PUNCTUATION_RULES: ReadonlyArray<PatternRule> = [
   {
@@ -1255,6 +1233,7 @@ const applyCleanupRules = (
   }
   if (profile.cleanup.stutters) {
     text = applyRule(text, STUTTER_RULE, dictionaryTerms, trace);
+    text = applyRule(text, REPEATED_PHRASE_RULE, dictionaryTerms, trace);
   }
   if (profile.cleanup.fillers) {
     text = runFillerRules(text, dictionaryTerms, startsSentence, trace);
@@ -1316,6 +1295,11 @@ const applyGrammarRules = (
     text = applyRule(text, ARTICLE_RULE, dictionaryTerms, trace);
   }
   if (profile.grammar.punctuation) {
+    const restored = restorePunctuation(text, dictionaryTerms, {
+      listMode: profile.format === "bullets" || profile.format === "notes",
+    });
+    trace.push(...restored.ruleIds);
+    text = applyRule(restored.text, QUARTER_RULE, dictionaryTerms, trace);
     text = runRules(text, PUNCTUATION_RULES, dictionaryTerms, trace);
     text = applyPunctuationPasses(text, dictionaryTerms, trace);
   }

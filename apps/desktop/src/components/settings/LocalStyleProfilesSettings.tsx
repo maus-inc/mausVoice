@@ -1,4 +1,4 @@
-import { Button, Stack, TextField } from "@mui/material";
+import { Button, Stack, TextField, Typography } from "@mui/material";
 import {
   Baseline,
   CircleCheck,
@@ -28,6 +28,7 @@ import {
   setLocalStyleProfiles,
 } from "../../actions/user.actions";
 import { useAppStore } from "../../store";
+import { applyLocalStyle } from "../../utils/local-style/engine.utils";
 import { getLogger } from "../../utils/log.utils";
 import { ConditionalTooltip } from "../common/ConditionalTooltip";
 import { ConfirmDialog } from "../common/ConfirmDialog";
@@ -745,6 +746,50 @@ const useLocalProfileEditor = () => {
   };
 };
 
+const PREVIEW_SAMPLE =
+  "um so i think we should move the review to friday and uh let me know if that works for you";
+
+/**
+ * The engine is deterministic and instant, so the settings page can show what a
+ * style actually does instead of asking the user to trust a list of switches.
+ * The sample is editable because the sentence a person dictates is the one they
+ * want to judge.
+ */
+const LocalPreviewGroup = ({ profile }: { profile: LocalStyleProfile }) => {
+  const [sample, setSample] = useState(PREVIEW_SAMPLE);
+  const preview = useMemo(
+    () => applyLocalStyle(sample, profile).text,
+    [profile, sample],
+  );
+  return (
+    <SettingGroup
+      title={<FormattedMessage defaultMessage="Preview" />}
+      description={
+        <FormattedMessage defaultMessage="Type a sentence and see what this style does to it. Nothing leaves this computer." />
+      }
+    >
+      <Stack spacing={1} sx={{ width: "100%" }}>
+        <TextField
+          size="small"
+          fullWidth
+          multiline
+          minRows={2}
+          value={sample}
+          onChange={(event) => setSample(event.target.value)}
+          label={<FormattedMessage defaultMessage="Sample dictation" />}
+        />
+        <Typography
+          component="pre"
+          variant="body2"
+          sx={{ whiteSpace: "pre-wrap", m: 0, fontFamily: "inherit" }}
+        >
+          {preview}
+        </Typography>
+      </Stack>
+    </SettingGroup>
+  );
+};
+
 const NewProfileButton = ({
   title,
   atLimit,
@@ -817,6 +862,7 @@ export const LocalStyleProfilesSettings = () => {
         showsListMarker={showsListMarker}
         updateProfile={updateProfile}
       />
+      <LocalPreviewGroup profile={profile} />
       <Stack direction="row" spacing={1}>
         <NewProfileButton
           title={intl.formatMessage(

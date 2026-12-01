@@ -1,0 +1,765 @@
+import type { ProtectedSpan } from "./protected-spans.utils";
+import {
+  findProtectedSpans,
+  overlapsProtectedSpan,
+} from "./protected-spans.utils";
+
+type Token = { start: number; end: number; lower: string };
+
+const TOKEN_RE = /[\p{L}\p{N}][\p{L}\p{N}'’]*/gu;
+
+const tokenize = (text: string): Token[] =>
+  [...text.matchAll(TOKEN_RE)].map((match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+    lower: match[0].toLowerCase().replace(/’/gu, "'"),
+  }));
+
+/** Words a clause can open with, so a cue is never split from its object. */
+const CLAUSE_OPENERS: ReadonlySet<string> = new Set([
+  "a",
+  "an",
+  "anybody",
+  "everyone",
+  "he",
+  "her",
+  "his",
+  "i",
+  "if",
+  "it",
+  "its",
+  "let",
+  "lets",
+  "my",
+  "nobody",
+  "our",
+  "she",
+  "somebody",
+  "someone",
+  "that",
+  "the",
+  "their",
+  "these",
+  "they",
+  "this",
+  "those",
+  "there",
+  "we",
+  "whether",
+  "you",
+  "your",
+]);
+
+const IMPERATIVE_OPENERS: ReadonlySet<string> = new Set([
+  "add",
+  "accept",
+  "allow",
+  "ask",
+  "avoid",
+  "book",
+  "build",
+  "bring",
+  "buy",
+  "call",
+  "check",
+  "clean",
+  "close",
+  "confirm",
+  "create",
+  "delete",
+  "deploy",
+  "draft",
+  "email",
+  "finish",
+  "fix",
+  "follow",
+  "get",
+  "generate",
+  "give",
+  "handle",
+  "include",
+  "keep",
+  "make",
+  "merge",
+  "message",
+  "move",
+  "open",
+  "order",
+  "pay",
+  "ping",
+  "plan",
+  "prepare",
+  "put",
+  "read",
+  "remember",
+  "remove",
+  "reply",
+  "respect",
+  "return",
+  "review",
+  "run",
+  "schedule",
+  "send",
+  "set",
+  "share",
+  "ship",
+  "start",
+  "stop",
+  "support",
+  "take",
+  "tell",
+  "test",
+  "try",
+  "update",
+  "use",
+  "write",
+]);
+
+const canOpenClause = (token: Token | undefined): boolean =>
+  token !== undefined &&
+  (CLAUSE_OPENERS.has(token.lower) || IMPERATIVE_OPENERS.has(token.lower));
+
+/**
+ * Phrases that reliably start a new sentence when a speaker uses them after a
+ * complete clause. Longest first, so "and then" is not read as "then".
+ */
+const SPLIT_CUES: ReadonlyArray<readonly string[]> = [
+  ["after", "that"],
+  ["by", "the", "way"],
+  ["in", "addition"],
+  ["that", "said"],
+  ["let", "me", "know"],
+  ["let", "us", "know"],
+  ["then"],
+  ["next"],
+  ["finally"],
+  ["also"],
+  ["however"],
+  ["anyway"],
+  ["meanwhile"],
+  ["instead"],
+  ["otherwise"],
+  ["plus"],
+  ["so"],
+];
+
+/** Cues that join two clauses of one sentence, so they take a comma. */
+const COMMA_CUES: ReadonlyArray<readonly string[]> = [
+  ["but"],
+  ["yet"],
+  ["which"],
+];
+
+/** "so" joins clauses, but "so that", "so much" and "so far" do not. */
+const SO_OBJECTS: ReadonlySet<string> = new Set([
+  "as",
+  "far",
+  "long",
+  "many",
+  "much",
+  "on",
+  "that",
+]);
+
+/** Conjunctions dropped when the cue they precede starts a new sentence. */
+const ABSORBED_CONJUNCTIONS: ReadonlySet<string> = new Set([
+  "and",
+  "but",
+  "or",
+  "plus",
+  "so",
+]);
+
+/** Subjects that take a new sentence when a verb follows and the clause is long. */
+const SENTENCE_SUBJECTS: ReadonlySet<string> = new Set([
+  "he",
+  "i",
+  "she",
+  "they",
+  "we",
+]);
+
+/** Verbs a subject pronoun commonly opens a clause with. */
+const SUBJECT_VERBS: ReadonlySet<string> = new Set([
+  "am",
+  "are",
+  "believe",
+  "can",
+  "could",
+  "decided",
+  "did",
+  "do",
+  "found",
+  "guess",
+  "had",
+  "has",
+  "have",
+  "finished",
+  "fixed",
+  "got",
+  "hope",
+  "is",
+  "knew",
+  "know",
+  "mean",
+  "need",
+  "noticed",
+  "prefer",
+  "ran",
+  "realised",
+  "realized",
+  "reviewed",
+  "said",
+  "saw",
+  "sent",
+  "shipped",
+  "started",
+  "should",
+  "think",
+  "thought",
+  "tested",
+  "told",
+  "took",
+  "updated",
+  "want",
+  "was",
+  "were",
+  "will",
+  "wish",
+  "would",
+]);
+
+/** Words a pronoun never starts a sentence after, because they subordinate it. */
+const SUBORDINATORS: ReadonlySet<string> = new Set([
+  "and",
+  "as",
+  "at",
+  "because",
+  "before",
+  "but",
+  "by",
+  "for",
+  "from",
+  "if",
+  "in",
+  "of",
+  "on",
+  "or",
+  "so",
+  "than",
+  "how",
+  "that",
+  "to",
+  "unless",
+  "whether",
+  "what",
+  "when",
+  "where",
+  "which",
+  "while",
+  "who",
+  "whom",
+  "whose",
+  "why",
+  "with",
+]);
+
+const AUXILIARIES: ReadonlySet<string> = new Set([
+  "am",
+  "are",
+  "can",
+  "could",
+  "did",
+  "do",
+  "does",
+  "had",
+  "has",
+  "have",
+  "is",
+  "may",
+  "might",
+  "shall",
+  "should",
+  "was",
+  "were",
+  "will",
+  "would",
+]);
+
+const WH_WORDS: ReadonlySet<string> = new Set([
+  "how",
+  "what",
+  "when",
+  "where",
+  "which",
+  "who",
+  "whom",
+  "whose",
+  "why",
+]);
+
+/** Words that make an inverted clause a question only after a wh-word. */
+const QUESTION_SUBJECTS: ReadonlySet<string> = new Set([
+  "anyone",
+  "everyone",
+  "he",
+  "her",
+  "his",
+  "i",
+  "it",
+  "my",
+  "nobody",
+  "our",
+  "she",
+  "someone",
+  "that",
+  "the",
+  "their",
+  "these",
+  "they",
+  "this",
+  "those",
+  "we",
+  "you",
+  "your",
+]);
+
+const DEGREE_WORDS: ReadonlySet<string> = new Set([
+  "early",
+  "far",
+  "late",
+  "long",
+  "many",
+  "much",
+  "often",
+  "old",
+  "soon",
+]);
+
+const LEADING_ADVERBIALS: ReadonlySet<string> = new Set([
+  "actually",
+  "admittedly",
+  "also",
+  "anyway",
+  "basically",
+  "clearly",
+  "essentially",
+  "finally",
+  "first",
+  "fortunately",
+  "frankly",
+  "generally",
+  "honestly",
+  "however",
+  "ideally",
+  "importantly",
+  "interestingly",
+  "meanwhile",
+  "next",
+  "obviously",
+  "otherwise",
+  "plus",
+  "second",
+  "simply",
+  "still",
+  "surprisingly",
+  "then",
+  "therefore",
+  "third",
+  "unfortunately",
+  "usually",
+]);
+
+const GREETING_HEADS: ReadonlySet<string> = new Set([
+  "hi",
+  "hey",
+  "hello",
+  "dear",
+]);
+
+/** A word after a greeting that starts the sentence rather than name a person. */
+const GREETING_NON_VOCATIVE: ReadonlySet<string> = new Set([
+  "and",
+  "are",
+  "but",
+  "can",
+  "could",
+  "decided",
+  "did",
+  "do",
+  "does",
+  "had",
+  "has",
+  "have",
+  "how",
+  "i",
+  "if",
+  "is",
+  "it",
+  "just",
+  "may",
+  "might",
+  "or",
+  "should",
+  "so",
+  "thanks",
+  "thank",
+  "that",
+  "there",
+  "these",
+  "they",
+  "this",
+  "those",
+  "was",
+  "we",
+  "were",
+  "what",
+  "when",
+  "where",
+  "which",
+  "who",
+  "why",
+  "will",
+  "would",
+  "you",
+]);
+
+const SIGN_OFFS: ReadonlySet<string> = new Set([
+  "best",
+  "cheers",
+  "regards",
+  "thanks",
+]);
+
+/** Six words is the shortest run that reads as a clause worth a stop. */
+const MIN_WORDS_BEFORE_SPLIT = 4;
+const MIN_WORDS_BEFORE_COMMA = 3;
+
+type Boundary = {
+  index: number;
+  mark: "." | "?" | ",";
+  /** Where the new sentence's text starts, after any absorbed words. */
+  textStart: number;
+};
+
+/** Cues a list item never opens with, because the bullet is the step. */
+const DROPPED_IN_LIST: ReadonlySet<string> = new Set([
+  "after that",
+  "and then",
+  "finally",
+  "next",
+  "then",
+]);
+
+const cueAt = (
+  tokens: readonly Token[],
+  index: number,
+  cues: ReadonlyArray<readonly string[]>,
+): number => {
+  for (const cue of cues) {
+    if (index + cue.length > tokens.length) continue;
+    const matched = cue.every(
+      (word, offset) => tokens[index + offset]?.lower === word,
+    );
+    if (matched) return cue.length;
+  }
+  return 0;
+};
+
+const sentenceStartOf = (
+  text: string,
+  tokens: readonly Token[],
+  from: number,
+  index: number,
+): number => {
+  for (let cursor = index - 1; cursor >= from; cursor -= 1) {
+    const gap = text.slice(tokens[cursor].end, tokens[cursor + 1].start);
+    if (/[.!?]/u.test(gap)) return cursor + 1;
+  }
+  return from;
+};
+
+/**
+ * A question needs inversion or a wh-word with an auxiliary. A sentence that
+ * merely opens with "what" or "will" is not one: "What I need is a break" and
+ * "Will Smith is here" are statements, and a question mark on them is a defect
+ * a reader notices immediately.
+ */
+const opensQuestion = (
+  tokens: readonly Token[],
+  start: number,
+  end: number,
+): boolean => {
+  if (end - start < 2) return false;
+  const first = tokens[start]?.lower ?? "";
+  const second = tokens[start + 1]?.lower ?? "";
+  const third = tokens[start + 2]?.lower ?? "";
+  if (AUXILIARIES.has(first)) return QUESTION_SUBJECTS.has(second);
+  if (!WH_WORDS.has(first)) return false;
+  if (AUXILIARIES.has(second)) return true;
+  return DEGREE_WORDS.has(second) && AUXILIARIES.has(third);
+};
+
+const findBoundaries = (
+  text: string,
+  tokens: readonly Token[],
+  spans: readonly ProtectedSpan[],
+  listMode: boolean,
+): Boundary[] => {
+  const boundaries: Boundary[] = [];
+  const limit = Math.floor(tokens.length / 4);
+  let sinceBoundary = 0;
+  let lastBoundary = 0;
+  const push = (
+    cut: number,
+    mark: Boundary["mark"],
+    textStart: number,
+  ): void => {
+    boundaries.push({ index: cut, mark, textStart });
+    lastBoundary = cut;
+    sinceBoundary = 0;
+  };
+  for (
+    let index = 1;
+    index < tokens.length && boundaries.length < limit;
+    index += 1
+  ) {
+    const gapStart = tokens[index - 1].end;
+    const gap = text.slice(gapStart, tokens[index].start);
+    if (
+      /[.!?]/u.test(gap) &&
+      !overlapsProtectedSpan(gapStart, tokens[index].start, spans)
+    ) {
+      lastBoundary = index;
+      sinceBoundary = 0;
+      continue;
+    }
+    sinceBoundary += 1;
+    const splitLength = cueAt(tokens, index, SPLIT_CUES);
+    const commaLength =
+      splitLength === 0 ? cueAt(tokens, index, COMMA_CUES) : 0;
+    const length = splitLength || commaLength;
+    const start = tokens[index].start;
+    if (length > 0 && canOpenClause(tokens[index + length])) {
+      const blockedByObject =
+        splitLength > 0 &&
+        tokens[index].lower === "so" &&
+        SO_OBJECTS.has(tokens[index + length]?.lower ?? "");
+      const minimum = listMode
+        ? 2
+        : splitLength > 0
+          ? MIN_WORDS_BEFORE_SPLIT
+          : MIN_WORDS_BEFORE_COMMA;
+      if (
+        !blockedByObject &&
+        sinceBoundary >= minimum &&
+        !overlapsProtectedSpan(start, start + length, spans)
+      ) {
+        const cut = absorbConjunction(tokens, index, lastBoundary);
+        const sentenceStart = sentenceStartOf(text, tokens, lastBoundary, cut);
+        const mark: Boundary["mark"] =
+          splitLength > 0
+            ? opensQuestion(tokens, sentenceStart, cut)
+              ? "?"
+              : "."
+            : ",";
+        const cuePhrase = tokens
+          .slice(index, index + length)
+          .map((token) => token.lower)
+          .join(" ");
+        const afterCue = tokens[index + length]?.start ?? start;
+        // Only a cue the list never needs is dropped. An absorbed conjunction
+        // before the cue is skipped, but the cue itself stays.
+        const textStart =
+          listMode && DROPPED_IN_LIST.has(cuePhrase) ? afterCue : start;
+        push(cut, mark, textStart);
+        continue;
+      }
+    }
+    if (splitLength > 0 || commaLength > 0) continue;
+    if (
+      listMode &&
+      tokens[index].lower === "and" &&
+      IMPERATIVE_OPENERS.has(tokens[index + 1]?.lower ?? "") &&
+      sinceBoundary >= MIN_WORDS_BEFORE_COMMA
+    ) {
+      push(index, ".", tokens[index + 1]?.start ?? start);
+      continue;
+    }
+    if (
+      sinceBoundary >= 5 &&
+      SIGN_OFFS.has(tokens[index].lower) &&
+      index >= tokens.length - 3
+    ) {
+      push(index, ".", start);
+      continue;
+    }
+    if (
+      sinceBoundary >= 7 &&
+      SENTENCE_SUBJECTS.has(tokens[index].lower) &&
+      SUBJECT_VERBS.has(tokens[index + 1]?.lower ?? "") &&
+      !SUBORDINATORS.has(tokens[index - 1]?.lower ?? "")
+    ) {
+      push(index, ".", start);
+    }
+  }
+  return boundaries;
+};
+
+/** A cue that follows "and", "so" or "but" takes the conjunction with it. */
+const absorbConjunction = (
+  tokens: readonly Token[],
+  index: number,
+  lastBoundary: number,
+): number =>
+  index - 1 > lastBoundary &&
+  ABSORBED_CONJUNCTIONS.has(tokens[index - 1]?.lower ?? "")
+    ? index - 1
+    : index;
+
+const capitalizeAt = (text: string, index: number): string => {
+  const head = text.charAt(index);
+  if (!/\p{L}/u.test(head)) return text;
+  return `${text.slice(0, index)}${head.toUpperCase()}${text.slice(index + 1)}`;
+};
+
+const assemble = (
+  text: string,
+  tokens: readonly Token[],
+  boundaries: readonly Boundary[],
+): string => {
+  if (boundaries.length === 0) return text;
+  let out = "";
+  let cursor = 0;
+  for (const boundary of boundaries) {
+    let cut = tokens[boundary.index].start;
+    while (cut > cursor && /\s/u.test(text.charAt(cut - 1))) cut -= 1;
+    out += text.slice(cursor, cut);
+    out += `${boundary.mark} `;
+    out +=
+      boundary.mark === ","
+        ? text.charAt(boundary.textStart)
+        : capitalizeAt(text, boundary.textStart).charAt(boundary.textStart);
+    cursor = boundary.textStart + 1;
+  }
+  return out + text.slice(cursor);
+};
+
+const withTrailingMark = (sentence: string, mark: string): string => {
+  const trimmed = sentence.trimEnd();
+  if (trimmed.endsWith(".") || trimmed.endsWith("!") || trimmed.endsWith("?")) {
+    return `${trimmed.slice(0, -1)}${mark}`;
+  }
+  return `${trimmed}${mark}`;
+};
+
+const capitalizeWord = (word: string): string =>
+  word.length === 0 ? word : word[0].toUpperCase() + word.slice(1);
+
+const addGreetingComma = (sentence: string): string => {
+  const tokens = tokenize(sentence);
+  if (tokens.length < 3) return sentence;
+  if (!GREETING_HEADS.has(tokens[0].lower)) return sentence;
+  const vocative = !GREETING_NON_VOCATIVE.has(tokens[1].lower);
+  const target = vocative ? tokens[1] : tokens[0];
+  const after = sentence.slice(target.end);
+  if (/^\s*,/u.test(after)) return sentence;
+  const head = sentence.slice(0, target.start);
+  const name = capitalizeWord(sentence.slice(target.start, target.end));
+  return `${head}${name},${after}`;
+};
+
+const addLeadingAdverbialComma = (sentence: string): string => {
+  const tokens = tokenize(sentence);
+  if (tokens.length < 4) return sentence;
+  if (!LEADING_ADVERBIALS.has(tokens[0].lower)) return sentence;
+  if (tokens[1].lower === "that") return sentence;
+  const after = sentence.slice(tokens[0].end);
+  if (/^\s*,/u.test(after)) return sentence;
+  return `${sentence.slice(0, tokens[0].end)},${after}`;
+};
+
+const sentenceSpans = (text: string): Array<{ start: number; end: number }> => {
+  const spans: Array<{ start: number; end: number }> = [];
+  let start = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    if (!/[.!?]/u.test(text.charAt(index))) continue;
+    let end = index + 1;
+    while (end < text.length && /\s/u.test(text.charAt(end))) end += 1;
+    spans.push({ start, end });
+    start = end;
+    index = end - 1;
+  }
+  if (start < text.length) spans.push({ start, end: text.length });
+  return spans;
+};
+
+const withSentenceCommas = (
+  text: string,
+): { text: string; changed: boolean } => {
+  let changed = false;
+  const rebuilt = sentenceSpans(text)
+    .map((span) => {
+      const original = text.slice(span.start, span.end);
+      const next = addLeadingAdverbialComma(addGreetingComma(original));
+      if (next !== original) changed = true;
+      return next;
+    })
+    .join("");
+  return { text: rebuilt, changed };
+};
+
+/**
+ * Restores the sentence and clause punctuation a dictation engine drops.
+ *
+ * The transforms downstream read sentences, so an unpunctuated dictation
+ * arrives as one long sentence and every structured style collapses into one
+ * block. This pass inserts the boundaries a speaker marked with "then", "so" or
+ * "but", the comma a greeting or a leading adverb needs, and the question mark a
+ * question ends on. It is deliberately conservative: a cue only splits when a
+ * clause can open after it and enough words precede it, so "and then some"
+ * stays one sentence.
+ */
+export const restorePunctuation = (
+  text: string,
+  dictionaryTerms: readonly string[] = [],
+  options: { listMode?: boolean } = {},
+): { text: string; ruleIds: string[] } => {
+  const trimmed = text.trim();
+  if (!trimmed) return { text: trimmed, ruleIds: [] };
+  const tokens = tokenize(trimmed);
+  const spans = findProtectedSpans(trimmed, dictionaryTerms);
+  const boundaries = findBoundaries(
+    trimmed,
+    tokens,
+    spans,
+    options.listMode ?? false,
+  );
+  const assembled = capitalizeAt(assemble(trimmed, tokens, boundaries), 0);
+  const sentences = withSentenceCommas(assembled);
+  const spansAfter = sentenceSpans(sentences.text);
+  const lastSpan = spansAfter[spansAfter.length - 1];
+  const tail = lastSpan
+    ? sentences.text.slice(lastSpan.start, lastSpan.end)
+    : "";
+  const tailTokens = tokenize(tail);
+  const isQuestion = opensQuestion(tailTokens, 0, tailTokens.length);
+  const finalText = isQuestion
+    ? withTrailingMark(sentences.text, "?")
+    : sentences.text;
+
+  const ruleIds: string[] = [];
+  if (boundaries.some((boundary) => boundary.mark === ".")) {
+    ruleIds.push("punctuation.sentence-split");
+  }
+  if (boundaries.some((boundary) => boundary.mark === "?")) {
+    ruleIds.push("punctuation.sentence-split");
+    ruleIds.push("punctuation.question-mark");
+  }
+  if (boundaries.some((boundary) => boundary.mark === ",")) {
+    ruleIds.push("punctuation.clause-comma");
+  }
+  if (finalText !== sentences.text) ruleIds.push("punctuation.question-mark");
+  if (sentences.changed) ruleIds.push("punctuation.salutation-comma");
+  return { text: finalText, ruleIds: [...new Set(ruleIds)] };
+};

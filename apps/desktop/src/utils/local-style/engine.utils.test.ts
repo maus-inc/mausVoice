@@ -206,13 +206,18 @@ describe("local style engine", () => {
     expect(run(first)).toBe(first);
   });
 
-  it("numbers note items when the profile asks for it", () => {
+  it("numbers note items and leaves action items as checkboxes", () => {
     const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
       [NOTES_TONE_ID]: { listMarker: "numbered" },
     });
     if (!profile) throw new Error("notes profile missing");
-    expect(applyLocalStyle("buy milk. call mom.", profile).text).toBe(
-      "Notes\n1. Buy milk\n2. Call mom",
+    // An imperative is an action item, so "call mom" belongs in the checkbox
+    // section and the numbered list numbers only the notes.
+    expect(
+      applyLocalStyle("the budget is approved. buy milk. call mom.", profile)
+        .text,
+    ).toBe(
+      "Notes\n1. The budget is approved\n2. Buy milk\n\nActions\n- [ ] Call mom",
     );
   });
 
@@ -231,7 +236,7 @@ describe("local style engine", () => {
       CHAT_TONE_ID,
       undefined,
     );
-    expect(result?.text).toBe("Hey can you send the file over?");
+    expect(result?.text).toBe("Hey, can you send the file over?");
   });
 
   it("formats an email with a greeting and a closing", () => {
