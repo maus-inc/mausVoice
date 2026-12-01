@@ -56,32 +56,24 @@ pub const WINDOW_SQUEEZE: f64 = 0.06;
 /// [`crate::deform::CROSS_STRETCH`] as the squeeze above.
 pub const WINDOW_STRETCH: f64 = 0.04;
 
-/// A window that covers at least this fraction of the monitor on both axes is
-/// the desktop shell rather than an application window, and is not an edge the
-/// user would recognise meeting the pill.
-///
-/// Every platform reports the desktop as an ordinary top-level window: the
-/// Windows shell, Finder on macOS, and the root/desktop client on X11. Rejecting
-/// it here rather than in each platform's query means all three agree on what
-/// counts, and a platform that forgets to filter simply degrades to the shared
-/// answer instead of drawing a boundary at the monitor's own edges.
-pub const WINDOW_SHELL_FRACTION: f64 = 0.98;
-
 /// How often a renderer re-reads the application window.
 ///
 /// The query behind it is an IPC round-trip to the window server -- on macOS
 /// `CGWindowListCopyWindowInfo` walks every on-screen window, and Apple's own
 /// documentation warns against calling it frequently -- so it is deliberately not
-/// a per-frame cost. It matches [`crate::layout::LAYOUT_POLL_SECONDS`], which is
-/// the same trade for the same reason: two reads a second is far slower than a
-/// window can be switched and far faster than a user notices, and the shape itself
-/// still animates at frame rate because only the *target* comes from the query.
+/// a per-frame cost. Two reads a second is far slower than a window can be switched
+/// and far faster than a user notices, and the shape itself still animates at frame
+/// rate because only the *target* comes from the query.
+///
+/// Deliberately the same value as [`crate::layout::LAYOUT_POLL_SECONDS`]: both are
+/// "how often may this process ask the window server a question it does not have to
+/// answer every frame", and the two drifting apart would only ever be an accident.
+/// Deriving one from the other keeps them equal without a second number to notice.
 ///
 /// A pill is stationary most of the time, which is the case this optimises for.
-/// A drag that moves the pill onto a new window is up to half a second stale on
-/// its first frame and exact from the next read onward; at a typical drag speed
-/// that is one pill-width of travel, which is why the interval is not longer.
-pub const WINDOW_POLL_SECONDS: f64 = 0.5;
+/// The drag case is handled by [`BoundaryRig::invalidate`] rather than by a shorter
+/// interval.
+pub const WINDOW_POLL_SECONDS: f64 = crate::layout::LAYOUT_POLL_SECONDS;
 
 /// Peak brightening of the pill's border at full contact, as a fraction of the
 /// border's own alpha.
@@ -142,6 +134,32 @@ impl WindowContact {
             contact: (x + y).clamp(0.0, 1.0),
         }
     }
+
+    /// The same engagement, spent without moving the silhouette.
+    ///
+    /// This is the reduced-motion answer, and it is deliberately not
+    /// [`BoundaryInfluence::at_rest`]. A user who asked for less motion still needs
+    /// to know the pill has met a window; what they asked to be spared is the shape
+    /// changing while they are not the one moving it. So the two emphasis channels
+    /// -- a brighter border and a contact ring, both static for as long as the
+    /// contact lasts -- carry the indication and the scales stay exactly 1.0.
+    ///
+    /// Nothing here interpolates, so there is no motion to remove: the border
+    /// arrives at the same instant the contact does and leaves at the same instant
+    /// it ends.
+    pub fn calm(&self) -> BoundaryInfluence {
+        let x = self.depth_x.clamp(0.0, 1.0);
+        let y = self.depth_y.clamp(0.0, 1.0);
+        if x == 0.0 && y == 0.0 {
+            return BoundaryInfluence::at_rest();
+        }
+        BoundaryInfluence {
+            scale_x: 1.0,
+            scale_y: 1.0,
+            lift: x.max(y),
+            contact: (x + y).clamp(0.0, 1.0),
+        }
+    }
 }
 
 /// How the pill should look for one frame. `at_rest` is the identity.
@@ -186,6 +204,50 @@ impl BoundaryInfluence {
 impl Default for BoundaryInfluence {
     fn default() -> Self {
         Self::at_rest()
+    }
+}
+
+/// The application window under the pill, tagged with what the platform knows
+/// about it beyond its rectangle.
+///
+/// The rectangle alone cannot say whether a window is an application or the
+/// desktop itself, and the two need opposite answers. The desktop shell is not an
+/// edge anyone meets; a fullscreen application is, and is just as large. Extent
+/// cannot separate them -- a fullscreen video and a desktop wallpaper are the same
+/// rectangle -- so the platform must say which it is.
+pub struct WindowCover {
+    /// The window's bounds, in the same space as the pill and monitor.
+    pub rect: MonitorRect,
+    /// Whether the platform identified this window as the desktop shell.
+    ///
+    /// Answered by identity, not by size: a window class, an owner process, an
+    /// `_NET_WM_WINDOW_TYPE`. A platform that cannot tell answers `false` and the
+    /// window is treated as an application, because deforming against a wallpaper
+    /// the user is not looking at is a smaller error than refusing to deform
+    /// against a window they are.
+    pub is_shell: bool,
+}
+
+impl WindowCover {
+    /// An ordinary application window.
+    pub fn of(rect: MonitorRect) -> Self {
+        Self {
+            rect,
+            is_shell: false,
+        }
+    }
+
+    /// The platform identified the desktop shell.
+    pub fn shell(rect: MonitorRect) -> Self {
+        Self {
+            rect,
+            is_shell: true,
+        }
+    }
+
+    /// Whether this describes a surface the pill can meet a boundary at.
+    fn meets(&self) -> bool {
+        !self.is_shell && usable(self.rect)
     }
 }
 
@@ -283,16 +345,6 @@ fn vertical_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> f64 {
     normalised(across_top.max(across_bottom), band)
 }
 
-/// Whether `window` is the desktop shell rather than an application window.
-///
-/// See [`WINDOW_SHELL_FRACTION`]. Both axes have to be covered: a tall window
-/// that spans the monitor's width is an ordinary maximised editor, and its
-/// vertical edges are real boundaries.
-fn window_covers_monitor(window: MonitorRect, monitor: MonitorRect) -> bool {
-    window.width >= monitor.width * WINDOW_SHELL_FRACTION
-        && window.height >= monitor.height * WINDOW_SHELL_FRACTION
-}
-
 /// How much the window under the pill is shaping it this frame.
 ///
 /// `pill` is the painted pill rectangle -- the thing the user sees -- not the
@@ -306,25 +358,23 @@ fn window_covers_monitor(window: MonitorRect, monitor: MonitorRect) -> bool {
 /// is not self-consistent, because a window rectangle from a different space
 /// would otherwise be read as a boundary somewhere on the desk.
 ///
-/// Reduced motion answers [`WindowContact::NONE`].
+/// Reduced motion is a hard gate on the *elastic* part only. The depths still
+/// answer, because a caller that draws the shape directly still has to know
+/// whether to press the pill against something; what reduced motion removes is
+/// [`WindowContact::influence`]'s scaling, which [`BoundaryInfluence::at_rest`]
+/// and its calm counterpart handle. Printing `NONE` here instead would take
+/// the indication away from the people who asked for less motion.
 pub fn window_contact(
     pill: MonitorRect,
-    window: Option<MonitorRect>,
+    window: Option<WindowCover>,
     monitor: MonitorRect,
-    reduced_motion: bool,
+    _reduced_motion: bool,
 ) -> WindowContact {
-    if reduced_motion {
-        return WindowContact::NONE;
-    }
-    let Some(window) = window.filter(|window| usable(*window)) else {
+    let Some(window) = window.filter(WindowCover::meets) else {
         return WindowContact::NONE;
     };
+    let window = window.rect;
     if !usable(pill) || !usable(monitor) {
-        return WindowContact::NONE;
-    }
-    // The desktop shell is not a window edge. Checked before the overlap test
-    // below, because the shell always overlaps.
-    if window_covers_monitor(window, monitor) {
         return WindowContact::NONE;
     }
     // A window that shares no extent with the monitor is geometry from another
@@ -352,11 +402,16 @@ pub fn window_contact(
 /// which is why [`BoundaryRig`] exists.
 pub fn boundary_influence(
     pill: MonitorRect,
-    window: Option<MonitorRect>,
+    window: Option<WindowCover>,
     monitor: MonitorRect,
     reduced_motion: bool,
 ) -> BoundaryInfluence {
-    window_contact(pill, window, monitor, reduced_motion).influence()
+    let contact = window_contact(pill, window, monitor, reduced_motion);
+    if reduced_motion {
+        contact.calm()
+    } else {
+        contact.influence()
+    }
 }
 
 /// Smoothed boundary influence for one renderer.
@@ -434,6 +489,18 @@ impl BoundaryRig {
             return true;
         }
         now - then >= WINDOW_POLL_SECONDS
+    }
+
+    /// Make the next frame query immediately.
+    ///
+    /// Called when a gesture starts. Without it the first frame of a drag can read
+    /// a measurement up to [`WINDOW_POLL_SECONDS`] old, so a pill picked up across a
+    /// window edge would arrive at the edge either already deformed or still round.
+    /// One extra query per gesture costs nothing and removes the worst case
+    /// entirely, which is cheaper than shortening the interval and putting the
+    /// window server back on the frame path.
+    pub fn invalidate(&self) {
+        self.polled_at.set(f64::NEG_INFINITY);
     }
 
     /// Record that the window was just read, so [`Self::is_due`] measures from
@@ -651,7 +718,7 @@ mod tests {
         let window = rect(600.0, 300.0, 800.0, 600.0);
         let pill = rect(100.0, 700.0, 48.0, 24.0);
         assert_eq!(
-            boundary_influence(pill, Some(window), MONITOR, false),
+            boundary_influence(pill, Some(WindowCover::of(window)), MONITOR, false),
             BoundaryInfluence::at_rest()
         );
     }
@@ -659,7 +726,7 @@ mod tests {
     #[test]
     fn crossing_a_window_edge_squeezes_the_axis_being_crossed() {
         let (pill, window) = crossing_left_edge(20.0);
-        let influence = boundary_influence(pill, Some(window), MONITOR, false);
+        let influence = boundary_influence(pill, Some(WindowCover::of(window)), MONITOR, false);
         assert!(influence.scale_x < 1.0, "the crossed axis must squeeze");
         assert!(influence.scale_y > 1.0, "the other axis must stretch");
         assert!(
@@ -673,13 +740,13 @@ mod tests {
     fn deeper_engagement_deforms_more_until_the_band_is_full() {
         let shallow_contact = window_contact(
             crossing_left_edge(4.0).0,
-            Some(crossing_left_edge(4.0).1),
+            Some(WindowCover::of(crossing_left_edge(4.0).1)),
             MONITOR,
             false,
         );
         let deep_contact = window_contact(
             crossing_left_edge(24.0).0,
-            Some(crossing_left_edge(24.0).1),
+            Some(WindowCover::of(crossing_left_edge(24.0).1)),
             MONITOR,
             false,
         );
@@ -695,7 +762,7 @@ mod tests {
     fn crossing_a_top_edge_squeezes_the_vertical_axis_instead() {
         let window = rect(600.0, 300.0, 800.0, 600.0);
         let pill = rect(800.0, 300.0 - 12.0, 48.0, 24.0);
-        let influence = boundary_influence(pill, Some(window), MONITOR, false);
+        let influence = boundary_influence(pill, Some(WindowCover::of(window)), MONITOR, false);
         assert!(influence.scale_y < 1.0, "the crossed axis must squeeze");
         assert!(influence.scale_x > 1.0);
     }
@@ -705,7 +772,7 @@ mod tests {
         let window = rect(600.0, 300.0, 800.0, 600.0);
         let pill = rect(900.0, 700.0, 48.0, 24.0);
         assert_eq!(
-            boundary_influence(pill, Some(window), MONITOR, false),
+            boundary_influence(pill, Some(WindowCover::of(window)), MONITOR, false),
             BoundaryInfluence::at_rest()
         );
     }
@@ -717,18 +784,48 @@ mod tests {
         let window = rect(600.0, 300.0, 800.0, 600.0);
         let pill = rect(564.0, 1000.0, 48.0, 24.0);
         assert_eq!(
-            boundary_influence(pill, Some(window), MONITOR, false),
+            boundary_influence(pill, Some(WindowCover::of(window)), MONITOR, false),
             BoundaryInfluence::at_rest()
         );
     }
 
     #[test]
-    fn reduced_motion_never_deforms() {
+    fn reduced_motion_never_deforms_but_still_reports_the_contact() {
         let (pill, window) = crossing_left_edge(24.0);
-        let influence = boundary_influence(pill, Some(window), MONITOR, true);
-        assert_eq!(influence, BoundaryInfluence::at_rest());
-        assert!(!influence.deformed());
-        assert!(!influence.emphasised());
+        let cover = WindowCover::of(window);
+        let moving = boundary_influence(pill, Some(WindowCover::of(window)), MONITOR, false);
+        let calm = boundary_influence(pill, Some(WindowCover::of(window)), MONITOR, true);
+
+        // The silhouette does not move: no scale change on either axis.
+        assert!(!calm.deformed(), "reduced motion must not change the shape");
+        assert_eq!((calm.scale_x, calm.scale_y), (1.0, 1.0));
+
+        // But the engagement is still reported, and only the static channels carry
+        // it. An indication that vanishes for the people who asked for less motion
+        // is the bug this asserts against.
+        assert!(calm.emphasised(), "the contact must still be indicated");
+        assert_eq!(calm.lift, moving.lift);
+        assert_eq!(calm.contact, moving.contact);
+
+        // And no contact at all still reads as nothing at all.
+        assert_eq!(
+            boundary_influence(rect(900.0, 700.0, 48.0, 24.0), Some(cover), MONITOR, true),
+            BoundaryInfluence::at_rest()
+        );
+    }
+
+    #[test]
+    fn the_calm_influence_drives_a_border_but_never_a_ring_of_motion() {
+        // `border_lift` is a static multiplier and `contact_ring_px` a static
+        // width; both can change instantly without animating the silhouette. The
+        // scale methods are the only ones that could, so they must stay at rest.
+        let (pill, window) = crossing_left_edge(24.0);
+        let calm = boundary_influence(pill, Some(WindowCover::of(window)), MONITOR, true);
+        let transform = pill_transform((1.0, 1.0), calm);
+        assert_eq!(transform.scale_x, 1.0);
+        assert_eq!(transform.scale_y, 1.0);
+        assert!(transform.border_lift() > 1.0);
+        assert!(transform.contact_ring_px() > 0.0);
     }
 
     #[test]
@@ -741,13 +838,18 @@ mod tests {
             rect(600.0, 300.0, f64::INFINITY, 600.0),
         ] {
             assert_eq!(
-                boundary_influence(pill, Some(broken), MONITOR, false),
+                boundary_influence(pill, Some(WindowCover::of(broken)), MONITOR, false),
                 BoundaryInfluence::at_rest(),
                 "a window of {broken:?} must not be a boundary"
             );
         }
         assert_eq!(
-            boundary_influence(rect(0.0, 0.0, 0.0, 0.0), Some(window), MONITOR, false),
+            boundary_influence(
+                rect(0.0, 0.0, 0.0, 0.0),
+                Some(WindowCover::of(window)),
+                MONITOR,
+                false
+            ),
             BoundaryInfluence::at_rest()
         );
     }
@@ -759,8 +861,70 @@ mod tests {
         let shell = rect(0.0, 0.0, 1920.0, 1080.0);
         let pill = rect(10.0, 700.0, 48.0, 24.0);
         assert_eq!(
-            boundary_influence(pill, Some(shell), MONITOR, false),
+            boundary_influence(pill, Some(WindowCover::shell(shell)), MONITOR, false),
             BoundaryInfluence::at_rest()
+        );
+    }
+
+    #[test]
+    fn a_fullscreen_application_is_a_boundary_where_the_extent_rule_said_it_was_not() {
+        // The regression this closes: a fullscreen video, game or borderless
+        // presentation covers the monitor exactly like the desktop does, so an
+        // extent rule silently deleted the deformation in the one case a user is
+        // most obviously interacting with a window.
+        let fullscreen = rect(0.0, 0.0, 1920.0, 1080.0);
+        // Straddling the window's own left edge: a monitor-filling window still
+        // presents edges, they are just at the monitor boundary.
+        let pill = rect(-12.0, 700.0, 48.0, 24.0);
+        let influence = boundary_influence(pill, Some(WindowCover::of(fullscreen)), MONITOR, false);
+        assert!(
+            influence.deformed(),
+            "a fullscreen application is still an application"
+        );
+        assert!(influence.scale_x < 1.0, "it has a left edge to cross");
+
+        // The identical rectangle, identified as the shell, is not.
+        assert_eq!(
+            boundary_influence(pill, Some(WindowCover::shell(fullscreen)), MONITOR, false),
+            BoundaryInfluence::at_rest()
+        );
+    }
+
+    #[test]
+    fn the_shell_answer_comes_from_identity_not_from_size() {
+        // A shell too small to cover the monitor is still the shell, and an
+        // application covering it entirely is still an application. Only the flag
+        // decides, so a platform whose identity check is wrong is wrong in one
+        // place instead of in a fraction that drifts with the monitor size.
+        let small_shell = rect(0.0, 0.0, 200.0, 100.0);
+        let pill = rect(-12.0, 60.0, 48.0, 24.0);
+        assert_eq!(
+            boundary_influence(pill, Some(WindowCover::shell(small_shell)), MONITOR, false),
+            BoundaryInfluence::at_rest()
+        );
+
+        for (w, h) in [(1920.0, 1080.0), (3840.0, 2160.0), (9999.0, 9999.0)] {
+            let influence = boundary_influence(
+                pill,
+                Some(WindowCover::of(rect(0.0, 0.0, w, h))),
+                MONITOR,
+                false,
+            );
+            assert!(influence.deformed(), "{w}x{h} must still deform");
+        }
+    }
+
+    #[test]
+    fn a_platform_that_cannot_identify_the_shell_still_deforms() {
+        // `WindowCover::of` is the "I could not tell" answer, and it has to err
+        // towards deforming. If a platform cannot name the desktop, the pill meets
+        // the wallpaper once and stops; the other default would take the feature
+        // away from every fullscreen application on a platform that was merely
+        // honest about not knowing.
+        let wallpaper = rect(0.0, 0.0, 1920.0, 1080.0);
+        let pill = rect(-12.0, 700.0, 48.0, 24.0);
+        assert!(
+            boundary_influence(pill, Some(WindowCover::of(wallpaper)), MONITOR, false).deformed()
         );
     }
 
@@ -770,9 +934,67 @@ mod tests {
         // the pill reaching its title bar is a boundary the user can see.
         let editor = rect(0.0, 0.0, 1920.0, 900.0);
         let pill = rect(900.0, 900.0 - 12.0, 48.0, 24.0);
-        let influence = boundary_influence(pill, Some(editor), MONITOR, false);
+        let influence = boundary_influence(pill, Some(WindowCover::of(editor)), MONITOR, false);
         assert!(influence.deformed());
         assert!(influence.scale_y < 1.0);
+    }
+
+    #[test]
+    fn a_pill_on_a_left_hand_monitor_meets_a_window_at_a_negative_origin() {
+        // Displays to the left of the primary put every rectangle at a negative x.
+        // Containment and band math are all relative, but nothing had exercised it,
+        // and a sign error here would only ever show up on a two-monitor desk.
+        let left_monitor = rect(-1920.0, -100.0, 1920.0, 1080.0);
+        let window = rect(-1700.0, 200.0, 800.0, 600.0);
+        let pill = rect(-1700.0 - 12.0, 500.0, 48.0, 24.0);
+        let influence =
+            boundary_influence(pill, Some(WindowCover::of(window)), left_monitor, false);
+        assert!(
+            influence.deformed(),
+            "the left edge of the window was crossed"
+        );
+        assert!(influence.scale_x < 1.0);
+
+        // Fully inside the window: nothing crossed, even at a negative origin.
+        let inside = rect(-1400.0, 500.0, 48.0, 24.0);
+        assert_eq!(
+            boundary_influence(inside, Some(WindowCover::of(window)), left_monitor, false),
+            BoundaryInfluence::at_rest()
+        );
+    }
+
+    #[test]
+    fn a_window_on_the_neighbouring_monitor_is_not_a_boundary() {
+        // The window is real and adjacent, but it belongs to the display the pill
+        // is not on. Treating it as an edge would deform across a monitor seam for
+        // a surface the user cannot see under the pill.
+        let right_monitor = rect(1920.0, 0.0, 1920.0, 1080.0);
+        let neighbour_window = rect(500.0, 200.0, 800.0, 600.0);
+        let pill = rect(1900.0, 500.0, 48.0, 24.0);
+        assert_eq!(
+            boundary_influence(
+                pill,
+                Some(WindowCover::of(neighbour_window)),
+                right_monitor,
+                false
+            ),
+            BoundaryInfluence::at_rest()
+        );
+    }
+
+    #[test]
+    fn a_window_spanning_two_monitors_is_measured_against_the_pills_monitor() {
+        // A maximised window across a two-display desk overlaps both. The pill sits
+        // on the right one and straddles the window's right edge, which is on that
+        // display, so the boundary is real even though the window also extends onto
+        // its neighbour.
+        let right_monitor = rect(1920.0, 0.0, 1920.0, 1080.0);
+        let spanning = rect(0.0, 0.0, 3000.0, 1000.0);
+        let pill = rect(3000.0 - 12.0, 500.0, 48.0, 24.0);
+        let influence =
+            boundary_influence(pill, Some(WindowCover::of(spanning)), right_monitor, false);
+        assert!(influence.deformed());
+        assert!(influence.scale_x < 1.0);
     }
 
     #[test]
@@ -782,7 +1004,7 @@ mod tests {
         let (pill, _) = crossing_left_edge(24.0);
         let elsewhere = rect(5000.0, 300.0, 800.0, 600.0);
         assert_eq!(
-            boundary_influence(pill, Some(elsewhere), MONITOR, false),
+            boundary_influence(pill, Some(WindowCover::of(elsewhere)), MONITOR, false),
             BoundaryInfluence::at_rest()
         );
     }
@@ -793,7 +1015,7 @@ mod tests {
         let monitor = rect(-1920.0, 0.0, 1920.0, 1080.0);
         let window = rect(-1600.0, 300.0, 800.0, 600.0);
         let pill = rect(-1600.0 - 48.0 + 20.0, 700.0, 48.0, 24.0);
-        let influence = boundary_influence(pill, Some(window), monitor, false);
+        let influence = boundary_influence(pill, Some(WindowCover::of(window)), monitor, false);
         assert!(influence.deformed());
         assert!(influence.scale_x < 1.0);
     }
@@ -838,7 +1060,7 @@ mod tests {
     #[test]
     fn the_rig_eases_toward_its_target_and_settles() {
         let (pill, window) = crossing_left_edge(24.0);
-        let target = window_contact(pill, Some(window), MONITOR, false);
+        let target = window_contact(pill, Some(WindowCover::of(window)), MONITOR, false);
         let mut rig = BoundaryRig::new();
         assert_eq!(rig.influence(), BoundaryInfluence::at_rest());
 
@@ -868,14 +1090,24 @@ mod tests {
         let (pill, window) = crossing_left_edge(24.0);
         let mut rig = BoundaryRig::new();
         for _ in 0..60 {
-            rig.set_target(window_contact(pill, Some(window), MONITOR, false));
+            rig.set_target(window_contact(
+                pill,
+                Some(WindowCover::of(window)),
+                MONITOR,
+                false,
+            ));
             rig.advance(200.0, 1.0 / 60.0, false);
         }
         assert!(rig.influence().deformed());
         // Wholly inside the window: nothing to cross.
         let inside = rect(900.0, 700.0, 48.0, 24.0);
         for _ in 0..240 {
-            rig.set_target(window_contact(inside, Some(window), MONITOR, false));
+            rig.set_target(window_contact(
+                inside,
+                Some(WindowCover::of(window)),
+                MONITOR,
+                false,
+            ));
             rig.advance(200.0, 1.0 / 60.0, false);
         }
         assert_eq!(rig.influence(), BoundaryInfluence::at_rest());
@@ -885,7 +1117,7 @@ mod tests {
     #[test]
     fn the_rig_snaps_to_rest_under_reduced_motion() {
         let (pill, window) = crossing_left_edge(24.0);
-        let target = window_contact(pill, Some(window), MONITOR, false);
+        let target = window_contact(pill, Some(WindowCover::of(window)), MONITOR, false);
         let mut rig = BoundaryRig::new();
         rig.set_target(target);
         for _ in 0..30 {
@@ -1025,6 +1257,20 @@ mod tests {
     }
 
     #[test]
+    fn a_gesture_start_makes_the_very_next_frame_query() {
+        // The drag case: without this the first frame of a drag reads a
+        // measurement from up to half a second ago, because the interval that
+        // protects the window server does not know a gesture just began.
+        let rig = BoundaryRig::new();
+        rig.note_poll(10.0);
+        assert!(!rig.is_due(10.1), "inside the interval");
+        rig.invalidate();
+        assert!(rig.is_due(10.1), "a gesture start must force a read");
+        rig.note_poll(10.1);
+        assert!(!rig.is_due(10.2), "and the interval resumes afterwards");
+    }
+
+    #[test]
     fn forgetting_the_window_does_not_rearm_the_poll() {
         let mut rig = BoundaryRig::new();
         rig.note_poll(20.0);
@@ -1036,7 +1282,12 @@ mod tests {
     fn reset_forgets_a_deformation_that_is_still_moving() {
         let (pill, window) = crossing_left_edge(24.0);
         let mut rig = BoundaryRig::new();
-        rig.set_target(window_contact(pill, Some(window), MONITOR, false));
+        rig.set_target(window_contact(
+            pill,
+            Some(WindowCover::of(window)),
+            MONITOR,
+            false,
+        ));
         rig.advance(200.0, 1.0 / 60.0, false);
         assert!(rig.animating());
         rig.reset();
