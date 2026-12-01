@@ -158,6 +158,26 @@ const loadOverlay = () => {
   return window.__uicap;
 };
 
+/**
+ * The full body of a CSS block, found by counting braces from its header.
+ * A non-greedy `([\s\S]*?)}` stops at the first inner closing brace, which for
+ * `@keyframes` is the end of the `0%` step: a translate added to a later step
+ * would then go unseen, which is the exact regression this suite exists to
+ * catch. Counting braces reads every step.
+ */
+const cssBlock = (css, headerPattern) => {
+  const header = css.match(headerPattern);
+  if (!header) return null;
+  const open = css.indexOf("{", header.index);
+  if (open === -1) return null;
+  let depth = 0;
+  for (let i = open; i < css.length; i++) {
+    if (css[i] === "{") depth++;
+    else if (css[i] === "}" && --depth === 0) return css.slice(open + 1, i);
+  }
+  return null;
+};
+
 const byClass = (name) => allElements.filter((el) => el._classes.has(name));
 const one = (name) => {
   const found = byClass(name);
@@ -220,9 +240,9 @@ test("the CSS really centers each indicator on its marker, as the stub assumes",
   assert.ok(style, "overlay should install a style node");
   const css = style.textContent;
   const rule = (selector) => {
-    const block = css.match(new RegExp(`\\.${selector}\\s*{([\\s\\S]*?)}`));
+    const block = cssBlock(css, new RegExp(`\\.${selector}\\s*{`));
     assert.ok(block, `.${selector} rule should exist`);
-    return block[1];
+    return block;
   };
   const px = (decl, prop) => {
     const found = decl.match(new RegExp(`${prop}\\s*:\\s*(-?[\\d.]+)px`));
@@ -260,10 +280,12 @@ test("the scale keyframes never carry a translate that could move the indicator"
   assert.ok(style, "overlay should install a style node");
   const css = style.textContent;
   for (const name of ["uicap-pulse", "uicap-burst"]) {
-    const block = css.match(new RegExp(`@keyframes\\s+${name}\\s*{([\\s\\S]*?)}`));
+    const block = cssBlock(css, new RegExp(`@keyframes\\s+${name}\\s*{`));
     assert.ok(block, `@keyframes ${name} should exist`);
-    assert.ok(/scale\(/.test(block[1]), `${name} should animate scale`);
-    assert.ok(!/translate/.test(block[1]), `${name} must not animate translate; position belongs to the marker`);
+    // Every step must be read, not just the first: prove the last one is present.
+    assert.match(block, /100%\s*{/, `${name} should still have its final step in scope`);
+    assert.ok(/scale\(/.test(block), `${name} should animate scale`);
+    assert.ok(!/translate/.test(block), `${name} must not animate translate; position belongs to the marker`);
   }
 });
 
