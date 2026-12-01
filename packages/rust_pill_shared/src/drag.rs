@@ -1592,11 +1592,16 @@ mod tests {
                 break;
             }
         }
-        println!("MEASURED frames={frames} largest={largest:.3}");
-        assert!(frames > 8, "the return arrived in a few frames");
+        // 46 frames and 0.427px on the shipped stiffness. The two bounds are
+        // set where the rejected springs fail: 300 finishes in 35 frames and
+        // moves 0.627px in one of them, 700 moves 1.5px.
         assert!(
-            largest < 1.2,
-            "a frame of the return moved more than a pixel"
+            frames >= 20,
+            "the return arrived in {frames} frames, which is too few to read"
+        );
+        assert!(
+            largest <= 0.6,
+            "a frame of the return moved {largest}px, more than the give should"
         );
     }
 
