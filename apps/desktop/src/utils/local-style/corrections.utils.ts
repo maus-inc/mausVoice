@@ -844,7 +844,7 @@ const PUNCTUATION_RULES: ReadonlyArray<PatternRule> = [
   {
     ruleId: "punctuation.space-after-open",
     category: "punctuation",
-    pattern: /([([])\s+(?!\])/gu,
+    pattern: /([([])\s+/gu,
     priority: 30,
     confidence: 0.85,
     replacement: (match) => match[1] ?? "",
@@ -852,8 +852,7 @@ const PUNCTUATION_RULES: ReadonlyArray<PatternRule> = [
   {
     ruleId: "punctuation.space-before-close",
     category: "punctuation",
-    // The bracket that opens a checkbox (`- [ ]`) keeps its space.
-    pattern: /(?<![\[\s])\s+(?=[)\]])/gu,
+    pattern: /(?<!\s)\s+(?=[)\]])/gu,
     priority: 30,
     confidence: 0.85,
     replacement: () => "",

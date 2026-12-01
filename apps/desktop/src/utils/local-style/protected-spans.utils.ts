@@ -17,6 +17,7 @@ export type ProtectedSpanKind =
   | "number"
   | "identifier"
   | "handle"
+  | "checkbox"
   | "dictionary";
 
 export type ProtectedSpan = {
@@ -67,10 +68,10 @@ const FILE_EXTENSIONS = [
 
 // Unicode letters and digits, so a name like `recieve-é.ts` is protected too.
 const NAME_CHAR = String.raw`\p{L}\p{N}_.-`;
-const NOT_NAME_CHAR_BEFORE = String.raw`(?<![${NAME_CHAR}])`;
+const NOT_NAME_CHAR_BEFORE = `(?<![${NAME_CHAR}])`;
 
 const FILENAME_RE = new RegExp(
-  `${NOT_NAME_CHAR_BEFORE}[${NAME_CHAR}]+\\.(?:${FILE_EXTENSIONS.join("|")})(?![${NAME_CHAR}])`,
+  String.raw`${NOT_NAME_CHAR_BEFORE}[${NAME_CHAR}]+\.(?:${FILE_EXTENSIONS.join("|")})(?![${NAME_CHAR}])`,
   "gu",
 );
 
@@ -113,6 +114,7 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
   },
   { kind: "identifier", pattern: /\bv?\d+\.\d+(?:\.\d+)*\b/gu },
   { kind: "handle", pattern: /[@#][\p{L}\p{N}_-]{2,}/gu },
+  { kind: "checkbox", pattern: /\[[ xX]\]/gu },
 ];
 
 const escapeRegExp = (value: string): string =>

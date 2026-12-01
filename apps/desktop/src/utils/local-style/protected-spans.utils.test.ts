@@ -24,6 +24,12 @@ describe("findProtectedSpans", () => {
     expect(span?.kinds).toEqual(["identifier", "dictionary"]);
   });
 
+  it("keeps a checkbox marker intact for the spacing rules", () => {
+    const text = "actions - [ ] call mom";
+
+    expect(spanAt(text, 10, 13, [])?.kinds).toEqual(["checkbox"]);
+  });
+
   it("protects a filename that carries a non-ASCII letter", () => {
     const text = "rename recieve-é.ts before the standup";
 
