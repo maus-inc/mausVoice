@@ -148,6 +148,26 @@ impl<P: RecordingPhase> DictationIndicator<P> {
         self.loading_style
             .set(crate::loading_arc::LoadingIndicatorStyle::from_wire(wire));
     }
+
+    /// Advances the loading bar sweep and the circular arc by one frame.
+    ///
+    /// Each renderer calls this only while its own loading gate holds, so the
+    /// gate stays with the caller. Both offsets step from their current value,
+    /// in the order the renderers always used.
+    pub fn advance_loading_frame(&self, speed: f64, dt: f64, reduced_motion: bool) {
+        self.loading_offset.set(crate::advance_loading_offset(
+            self.loading_offset.get(),
+            speed,
+            dt,
+            reduced_motion,
+        ));
+        self.loading_turn
+            .set(crate::loading_arc::advance_circular_turn(
+                self.loading_turn.get(),
+                dt,
+                reduced_motion,
+            ));
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -164,6 +184,29 @@ mod tests {
         const IDLE: Self = Self::Idle;
         const RECORDING: Self = Self::Recording;
         const LOADING: Self = Self::Loading;
+    }
+
+    #[test]
+    fn advance_loading_frame_steps_offset_and_turn_like_the_renderers() {
+        let indicator: DictationIndicator<Wire> = DictationIndicator::default();
+        let (speed, dt) = (0.015, 1.0 / 60.0);
+        let (mut offset, mut turn) = (0.2, 0.7);
+        indicator.loading_offset.set(offset);
+        indicator.loading_turn.set(turn);
+        for _ in 0..90 {
+            indicator.advance_loading_frame(speed, dt, false);
+            offset = crate::advance_loading_offset(offset, speed, dt, false);
+            turn = crate::loading_arc::advance_circular_turn(turn, dt, false);
+            assert_eq!(indicator.loading_offset.get(), offset);
+            assert_eq!(indicator.loading_turn.get(), turn);
+        }
+
+        indicator.advance_loading_frame(speed, dt, true);
+        assert_eq!(indicator.loading_offset.get(), 0.5);
+        assert_eq!(
+            indicator.loading_turn.get(),
+            crate::loading_arc::CIRCULAR_REDUCED_MOTION_TURN
+        );
     }
 
     #[test]

@@ -43,22 +43,23 @@ const withTimeout = <T>(work: Promise<T>, ms: number): Promise<T> =>
     );
   });
 
+// Each step sends the newest pending choice, then drains again. The recursion
+// runs only after the previous push has settled, so pushes stay sequential.
 const drain = async (): Promise<void> => {
-  while (latestStyle !== null) {
-    const style = latestStyle;
-    latestStyle = null;
-    try {
-      await withTimeout(
-        pushPillLoadingIndicatorToNative(style),
-        PUSH_TIMEOUT_MS,
-      );
-    } catch (error) {
-      getLogger().warning(
-        `Failed to push pill loading indicator to native pill: ${error}`,
-      );
-    }
+  const style = latestStyle;
+  if (style === null) {
+    draining = null;
+    return;
   }
-  draining = null;
+  latestStyle = null;
+  try {
+    await withTimeout(pushPillLoadingIndicatorToNative(style), PUSH_TIMEOUT_MS);
+  } catch (error) {
+    getLogger().warning(
+      `Failed to push pill loading indicator to native pill: ${error}`,
+    );
+  }
+  return drain();
 };
 
 const requestPush = (style: PillLoadingIndicator): void => {

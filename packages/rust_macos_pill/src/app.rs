@@ -1691,20 +1691,7 @@ fn tick(state: &PillState, window: id, dt: f64) {
 
     // Loading offset
     if phase == Phase::Loading {
-        let next_offset = rust_pill_shared::advance_loading_offset(
-            state.loading_offset.get(),
-            LOADING_SPEED,
-            dt,
-            reduced_motion(),
-        );
-        state.loading_offset.set(next_offset);
-        state
-            .loading_turn
-            .set(rust_pill_shared::loading_arc::advance_circular_turn(
-                state.loading_turn.get(),
-                dt,
-                reduced_motion(),
-            ));
+        state.advance_loading_frame(LOADING_SPEED, dt, reduced_motion());
     }
 
     // Tooltip animation (spring)

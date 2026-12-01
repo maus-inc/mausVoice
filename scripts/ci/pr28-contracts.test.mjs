@@ -4753,7 +4753,9 @@ describe("native pill loading animation behind stage text", () => {
       /pub const LOADING_DIMMED_INDICATOR_ALPHA: f64 = 0\.22;/,
     );
 
-    const sharedStageLabel = read("packages/rust_pill_shared/src/stage_label.rs");
+    const sharedStageLabel = read(
+      "packages/rust_pill_shared/src/stage_label.rs",
+    );
     assert.match(sharedStageLabel, /crate::loading_stage_text_budget\(/);
     assert.match(sharedStageLabel, /crate::text_fit::elide_to_width\(/);
     assert.match(sharedStageLabel, /crate::loading_stage_text_alpha\(/);
@@ -4912,8 +4914,8 @@ describe("native pill loading animation behind stage text", () => {
       );
       assert.match(
         text,
-        /rust_pill_shared::advance_loading_offset\(\s*state\.loading_offset\.get\(\),\s*LOADING_SPEED,\s*dt,\s*reduced_motion\(\),\s*\)/,
-        `${label}: tick must advance loading_offset via rust_pill_shared::advance_loading_offset with dt and reduced_motion()`,
+        /state\.advance_loading_frame\(\s*LOADING_SPEED,\s*dt,\s*reduced_motion\(\),?\s*\)/,
+        `${label}: tick must advance the loading bar and arc via DictationIndicator::advance_loading_frame with dt and reduced_motion()`,
       );
 
       const stageTextArm = handlerBody(
@@ -4949,6 +4951,11 @@ describe("native pill loading animation behind stage text", () => {
       source.sharedIndicator,
       /if phase == P::IDLE && prev != P::IDLE \{[\s\S]*?self\.loading_offset\.set\(0\.0\);/,
       "sharedIndicator: apply_phase must reset loading_offset when returning to Phase::Idle",
+    );
+    assert.match(
+      source.sharedIndicator,
+      /pub fn advance_loading_frame\(&self, speed: f64, dt: f64, reduced_motion: bool\) \{\s*self\.loading_offset\s*\.set\(crate::advance_loading_offset\(\s*self\.loading_offset\.get\(\),\s*speed,\s*dt,\s*reduced_motion,\s*\)\);\s*self\.loading_turn\s*\.set\(crate::loading_arc::advance_circular_turn\(\s*self\.loading_turn\.get\(\),\s*dt,\s*reduced_motion,\s*\)\);\s*\}/,
+      "sharedIndicator: advance_loading_frame must step loading_offset then loading_turn",
     );
   });
 });
