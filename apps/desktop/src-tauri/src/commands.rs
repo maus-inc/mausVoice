@@ -13058,10 +13058,9 @@ pub fn voice_activation_start(
         recorder.inner().clone(),
         app,
     )?;
-    warm.set_audio_tap(Some(tap));
-    if !service.replace_if_current(handle, generation) {
-        warm.set_audio_tap(None);
-    }
+    // Install the tap under the same lock that replaces the worker, so a stale
+    // start that loses the generation check never overwrites a newer tap.
+    service.replace_if_current(handle, generation, || warm.set_audio_tap(Some(tap)));
     Ok(())
 }
 

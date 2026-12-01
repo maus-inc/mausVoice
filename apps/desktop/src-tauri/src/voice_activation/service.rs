@@ -13,10 +13,16 @@ pub struct VoiceActivationState {
 }
 
 impl VoiceActivationState {
-    /// Install `worker` only if no stop bumped the generation since `generation`
-    /// was read. Otherwise stop the new worker and report false so the caller
-    /// drops its audio tap instead of re-enabling after a stop won.
-    pub fn replace_if_current(&self, worker: WorkerHandle, generation: u64) -> bool {
+    /// Replaces the worker only if `generation` is still current, and installs
+    /// the audio tap under the same lock. Installing here, rather than at the
+    /// call site, stops a stale start from overwriting a newer worker's tap:
+    /// the loser is stopped and never installs.
+    pub fn replace_if_current<F: FnOnce()>(
+        &self,
+        worker: WorkerHandle,
+        generation: u64,
+        install_tap: F,
+    ) -> bool {
         let mut guard = self.worker.lock().unwrap();
         if self.generation.load(Ordering::SeqCst) != generation {
             drop(guard);
@@ -26,6 +32,7 @@ impl VoiceActivationState {
         if let Some(previous) = guard.replace(worker) {
             previous.stop();
         }
+        install_tap();
         true
     }
 
