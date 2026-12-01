@@ -71,6 +71,59 @@ it("names the primary and additional recorders using their setting and ordinal",
   }
 });
 
+it("reflows labels and recorder controls instead of creating horizontal scroll", () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.settings.hotkeyIds = ["primary", "extra"];
+  state.hotkeyById = {
+    primary: { id: "primary", actionName: "dictate", keys: ["KeyA"] },
+    extra: { id: "extra", actionName: "dictate", keys: ["KeyB"] },
+  };
+  setAppState(state, true);
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        createElement(
+          IntlProvider,
+          { locale: "en", messages: en },
+          createElement(HotkeySetting, {
+            title: "Hold to dictate",
+            description: "Hold a key",
+            actionName: "dictate",
+          }),
+        ),
+      ),
+    );
+
+    const recorders = Array.from(
+      host.querySelectorAll<HTMLElement>('[role="textbox"]'),
+    );
+    expect(recorders).toHaveLength(2);
+    const titleId = recorders[0].getAttribute("aria-labelledby")?.split(" ")[0];
+    const title = document.getElementById(titleId!);
+    const labelStack = title?.parentElement?.parentElement;
+    const settingRow = labelStack?.parentElement;
+    const controls = recorders[0].parentElement?.parentElement;
+
+    expect(settingRow).not.toBeNull();
+    expect(getComputedStyle(settingRow!).flexWrap).toBe("wrap");
+    expect(getComputedStyle(labelStack!).minWidth).toBe("min(240px, 100%)");
+    expect(getComputedStyle(labelStack!).overflowWrap).toBe("anywhere");
+    expect(controls).toBe(recorders[1].parentElement?.parentElement);
+    expect(getComputedStyle(controls!).maxWidth).toBe("100%");
+    for (const recorder of recorders) {
+      // The revert/delete action wraps below the 200px recorder only when the
+      // available row cannot hold both. Normal desktop rows stay on one line.
+      expect(getComputedStyle(recorder.parentElement!).flexWrap).toBe("wrap");
+    }
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
 it("translates the delete failure when a local write cannot start", () => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.settings.hotkeyIds = ["primary"];
