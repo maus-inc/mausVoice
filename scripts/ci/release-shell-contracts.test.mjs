@@ -1210,10 +1210,11 @@ describe("release workflow shell contracts", () => {
       "expected the three enforcement scans",
     );
 
-    // The trusted policy has to come from the base, never from the commit under
-    // scan. On a push event `github.sha` IS the pushed commit, so pinning the
-    // trusted checkout to it would make the word "trusted" mean nothing while
-    // every other assertion in this test still passed.
+    // The trusted policy has to come from before the commit under scan, never
+    // from it. On a pull request that is the base sha. On a push it is
+    // `github.event.before`: `github.sha` and `main` both name the pushed
+    // commit, so a push that weakened gitleaks.toml would be scanned with its own
+    // weakened policy while every other assertion in this test still passed.
     //
     // Matched inside the TRUSTED step's own body, not against the whole file. A
     // file-wide match is satisfied by any step that happens to carry the string --
@@ -1232,8 +1233,25 @@ describe("release workflow shell contracts", () => {
     );
     assert.match(
       trustedCheckout.inputs.join("\n"),
-      /ref: \$\{\{ github\.event\.pull_request\.base\.sha \|\| 'main' \}\}/,
-      "the trusted policy checkout must be pinned to the base sha, or main on push",
+      /ref: \$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.event\.before \}\}/,
+      "the trusted policy checkout must be pinned to the base sha, or the previous commit on push",
+    );
+
+    // An all-zero `before` is a branch with no previous commit and therefore no
+    // trusted policy. The guard has to fail closed rather than fall through to the
+    // pushed tree, which is what a `main` fallback did.
+    const beforeGuard = steps.find(
+      (step) => step.name === "Require a previous commit on a push",
+    );
+    assert.ok(
+      beforeGuard,
+      "secret-scan.yml needs a step named 'Require a previous commit on a push' so the " +
+        "previous-commit resolution has a fail-closed guard",
+    );
+    assert.match(
+      beforeGuard.run.join("\n"),
+      /\[ "\$BEFORE" = "0{40}" \][\s\S]*?exit 1/,
+      "the push guard must fail closed on an all-zero previous commit",
     );
 
     for (const step of scanSteps) {
@@ -1527,16 +1545,15 @@ describe("release workflow shell contracts", () => {
           "range, which is the property that was silently false",
       );
 
-      // The message must name the ref the trusted checkout actually used. Asserted
-      // by deriving the expected expression from the checkout itself, so the two
-      // cannot drift, and separately barred from `github.sha`, which on a push
-      // event is the pushed commit -- so the one event where an operator is told
-      // to go look at the base was the one event naming a commit whose policy was
-      // never read.
+      // The message must name the ref the trusted checkout actually used, so the
+      // two cannot drift. On a push that ref is `github.event.before`; `main` and
+      // `github.sha` both name the pushed commit there, so either one scans a
+      // weakened policy with its own rules.
       assert.match(
         run,
-        /POLICY_REF="\$\{\{ github\.event\.pull_request\.base\.sha \|\| 'main' \}\}"/,
-        `${step.name} must name the trusted policy's ref, which is the base sha or main`,
+        /POLICY_REF="\$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.event\.before \}\}"/,
+        `${step.name} must name the trusted policy's ref, which is the base sha on a ` +
+          `pull request and the previous commit on a push`,
       );
 
       // Case 3: never the scanned checkout. An enforcement step may not so much as
