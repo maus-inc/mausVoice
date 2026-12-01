@@ -1467,6 +1467,126 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_resting_hand_does_not_twitch_the_return() {
+        // A hand holding a mouse still rattles by a fraction of a pixel. Under a
+        // per-frame distance test that rattle crosses the threshold every other
+        // frame, the target flips between the drag map and the resting line, and
+        // the window twitches. Stillness is a disc now, so the return runs once
+        // and the rattle never leaves it.
+        let (mut drag, mut frame) = edge_controller();
+        let mut now = 0.0;
+        while frame.pointer_x > 0.0 {
+            now += FRAME_DT;
+            frame.now = now;
+            frame.pointer_x = (frame.pointer_x - 4.0).max(0.0);
+            drag.advance(&frame);
+        }
+        let mut xs = Vec::new();
+        for step in 0..180 {
+            now += FRAME_DT;
+            frame.now = now;
+            frame.pointer_x = if step % 2 == 0 { 0.4 } else { 0.0 };
+            xs.push(drag.advance(&frame).x);
+        }
+        let mut low = f64::INFINITY;
+        let mut high = f64::NEG_INFINITY;
+        for x in &xs[60..] {
+            low = low.min(*x);
+            high = high.max(*x);
+        }
+        assert!(
+            (high - crate::edge::EDGE_REST_GAP).abs() < 0.6,
+            "the rattle stopped the return: the window sat at {high}"
+        );
+        assert!(
+            high - low < 0.6,
+            "the window twitched between {low} and {high} under a hand that had not moved"
+        );
+    }
+
+    #[test]
+    fn a_hand_that_keeps_moving_keeps_the_window() {
+        // After a return has run, a hand that carries on moving takes the window
+        // back out to the drag map. It lags while the displacement decays, which
+        // is the magnetic catch-up, and it must end up with the grip rather than
+        // parked on the line.
+        let (mut drag, mut frame) = edge_controller();
+        let mut now = 0.0;
+        while frame.pointer_x > 0.0 {
+            now += FRAME_DT;
+            frame.now = now;
+            frame.pointer_x = (frame.pointer_x - 4.0).max(0.0);
+            drag.advance(&frame);
+        }
+        for _ in 0..40 {
+            now += FRAME_DT;
+            frame.now = now;
+            drag.advance(&frame);
+        }
+        let mut pointer = 0.0;
+        let mut xs = Vec::new();
+        for _ in 0..30 {
+            now += FRAME_DT;
+            frame.now = now;
+            pointer += 20.0 * FRAME_DT;
+            frame.pointer_x = pointer;
+            xs.push(drag.advance(&frame).x);
+        }
+        let b = frame.bounds;
+        let bounds = (b.min_x, b.min_y, b.max_x, b.max_y);
+        let edges = Some(EdgeWork::all(1920.0, 1080.0));
+        let (mapped, _) = crate::edge::drag_point(pointer, frame.pointer_y, bounds, edges);
+        let out = *xs.last().expect("half a second of movement");
+        assert!(
+            (out - mapped).abs() < 1.0,
+            "the window trailed the hand by {}px after half a second of movement",
+            (out - mapped).abs()
+        );
+    }
+
+    #[test]
+    fn a_release_that_interrupts_the_return_keeps_the_motion() {
+        // Releasing while the window is still easing home must continue that
+        // motion. The settle takes the pointer's velocity, but the window's
+        // velocity at that moment is the pointer plus the displacement, and
+        // dropping the displacement stopped the window dead for a frame before
+        // starting the same travel again from rest.
+        let (mut drag, mut frame) = edge_controller();
+        let mut now = 0.0;
+        while frame.pointer_x > 0.0 {
+            now += FRAME_DT;
+            frame.now = now;
+            frame.pointer_x = (frame.pointer_x - 4.0).max(0.0);
+            drag.advance(&frame);
+        }
+        let arrival = drag.advance(&frame).x;
+        let mut before = arrival;
+        let mut frames = 0;
+        while before - arrival <= 1.5 && frames < 120 {
+            now += FRAME_DT;
+            frame.now = now;
+            before = drag.advance(&frame).x;
+            frames += 1;
+        }
+        assert!(
+            before - arrival > 1.5,
+            "the return never got under way, so there was nothing to interrupt"
+        );
+        now += FRAME_DT;
+        frame.now = now;
+        frame.held = false;
+        let after = drag.advance(&frame).x;
+        assert!(
+            after > before,
+            "the release reversed the return: {before} -> {after}"
+        );
+        assert!(
+            after - before >= 0.25,
+            "the release stopped the window dead: {before} -> {after}"
+        );
+    }
+
     /// Drags the pointer from `from` to `to` at about 4px a frame, then holds
     /// still for `hold` frames. Returns the window on arrival and at the end.
     fn drag_and_hold(from: (f64, f64), to: (f64, f64), hold: usize) -> ((f64, f64), (f64, f64)) {
