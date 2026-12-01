@@ -561,7 +561,7 @@
   "how_mausvoice_listens_and_what_it_does_with_the_words_it_hea": "Comment mausVoice écoute et ce qu'il fait des mots qu'il entend.",
   "how_much_speech_to_keep_from_just_before_you_press_so_a_word": "Combien de parole conserver juste avant l'appui, pour qu'un mot commencé tôt ne soit pas coupé. Le microphone doit déjà être ouvert : activez la préparation ou une fenêtre après la dictée.",
   "how_text_is_inserted_into_applications": "Comment le texte est inséré dans les applications",
-  "how_the_pill_shows_that_a_transcription_is_in_progress_verba": "Comment la pilule indique qu'une transcription est en cours. Mot à mot fait défiler une ligne sur la pilule, à côté du texte d'état. Circulaire affiche un court arc à côté du texte d'état. Circulaire seul n'affiche que l'arc. Texte seul n'affiche que le texte d'état. Ligne animée ne fait défiler que la ligne.",
+  "how_the_pill_shows_that_a_transcription_is_in_progress_verba": "Comment la pilule indique qu'une transcription est en cours. Mot à mot fait défiler une ligne sur la pilule, derrière le texte d'état. Circulaire affiche un court arc à côté du texte d'état. Circulaire seul n'affiche que l'arc. Texte seul n'affiche que le texte d'état. Ligne animée ne fait défiler que la ligne.",
   "how_the_pill_the_menu_bar_icon_and_celebrations_look_and_beh": "L'apparence et le comportement de la pilule, de l'icône de la barre de menus et des célébrations.",
   "how_you_appear_in_mausvoice_and_the_name_it_writes_with_on_y": "Votre apparence dans mausVoice et le nom qu'il utilise pour écrire à votre place.",
   "i_already_have_an_account": "J'ai déjà un compte",

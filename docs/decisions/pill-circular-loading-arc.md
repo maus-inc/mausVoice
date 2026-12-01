@@ -71,7 +71,7 @@ Rejected alternatives:
 - Progress fill or percentage ring. Excluded by #412, and the pill has no honest progress
   value to show.
 
-Reduced motion (OS or mausVoice preference) freezes the arc at a fixed angle and keeps the
+Reduced motion (the OS setting, which the app reads and does not override) freezes the arc at a fixed angle and keeps the
 track. The arc stays visible because a stationary indicator alone reads as stalled, the risk
 Apple's guidance describes. The stage text and the loading phase carry the status in that
 state.

@@ -103,7 +103,7 @@ export const PillLoadingIndicatorSetting = () => {
       titleHeadingLevel={3}
       icon={<LoaderCircle {...settingGlyphProps} />}
       description={
-        <FormattedMessage defaultMessage="How the pill shows that a transcription is in progress. Verbatim sweeps a line across the pill beside the status text. Circular turns a short arc beside the status text. Circular only shows the arc alone. Text only shows the status text alone. Moving line sweeps the line alone." />
+        <FormattedMessage defaultMessage="How the pill shows that a transcription is in progress. Verbatim sweeps a line across the pill behind the status text. Circular turns a short arc beside the status text. Circular only shows the arc alone. Text only shows the status text alone. Moving line sweeps the line alone." />
       }
       control={
         <SettingSelect<PillLoadingIndicator>

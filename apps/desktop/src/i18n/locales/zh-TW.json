@@ -561,7 +561,7 @@
   "how_mausvoice_listens_and_what_it_does_with_the_words_it_hea": "mausVoice 如何聆聽，以及如何處理聽到的內容。",
   "how_much_speech_to_keep_from_just_before_you_press_so_a_word": "按下前保留多少語音，以免提早說出的詞被截斷。這需要麥克風已開啟：請開啟保持就緒或聽寫後保持視窗。",
   "how_text_is_inserted_into_applications": "文字如何插入到應用程式中",
-  "how_the_pill_shows_that_a_transcription_is_in_progress_verba": "小工具如何顯示轉錄正在進行。逐字會讓一條線在小工具上掃過，位於狀態文字旁。環形會在狀態文字旁顯示一段短弧。僅環形只顯示弧線。僅文字只顯示狀態文字。移動線條只顯示掃過的線條。",
+  "how_the_pill_shows_that_a_transcription_is_in_progress_verba": "小工具如何顯示轉錄正在進行。逐字會讓一條線在小工具上掃過，位於狀態文字後面。環形會在狀態文字旁顯示一段短弧。僅環形只顯示弧線。僅文字只顯示狀態文字。移動線條只顯示掃過的線條。",
   "how_the_pill_the_menu_bar_icon_and_celebrations_look_and_beh": "語音輸入小工具、選單列圖示與慶祝效果的外觀與行為。",
   "how_you_appear_in_mausvoice_and_the_name_it_writes_with_on_y": "你在 mausVoice 中的顯示方式，以及它代你書寫時使用的名稱。",
   "i_already_have_an_account": "我已有帳戶",

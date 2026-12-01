@@ -561,7 +561,7 @@
   "how_mausvoice_listens_and_what_it_does_with_the_words_it_hea": "How mausVoice listens and what it does with the words it hears.",
   "how_much_speech_to_keep_from_just_before_you_press_so_a_word": "How much speech to keep from just before you press, so a word you start early is not cut off. This needs the microphone to already be open: turn on keep-ready or a post-dictation window for it to apply.",
   "how_text_is_inserted_into_applications": "How text is inserted into applications",
-  "how_the_pill_shows_that_a_transcription_is_in_progress_verba": "How the pill shows that a transcription is in progress. Verbatim sweeps a line across the pill beside the status text. Circular turns a short arc beside the status text. Circular only shows the arc alone. Text only shows the status text alone. Moving line sweeps the line alone.",
+  "how_the_pill_shows_that_a_transcription_is_in_progress_verba": "How the pill shows that a transcription is in progress. Verbatim sweeps a line across the pill behind the status text. Circular turns a short arc beside the status text. Circular only shows the arc alone. Text only shows the status text alone. Moving line sweeps the line alone.",
   "how_the_pill_the_menu_bar_icon_and_celebrations_look_and_beh": "How the pill, the menu bar icon, and celebrations look and behave.",
   "how_you_appear_in_mausvoice_and_the_name_it_writes_with_on_y": "How you appear in mausVoice, and the name it writes with on your behalf.",
   "i_already_have_an_account": "I already have an account",
