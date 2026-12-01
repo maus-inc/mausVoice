@@ -2263,14 +2263,12 @@ fn screen_edge_contact(
     // The drawn pill, in root pixels, measured the way the renderer draws it: the
     // canvas is several times the pill and would report a press while the pill is
     // still far from anything.
-    let (_, _, pw, ph) = draw::pill_position(state, state.draw_width.get(), state.draw_height.get());
+    let (_, _, pw, ph) =
+        draw::pill_position(state, state.draw_width.get(), state.draw_height.get());
     let pill = (pw * scale, ph * scale);
     // The request is a window origin, so the centre is that origin plus half the
     // pill -- the same relationship the drag clamp holds.
-    let centre = (
-        request_x + pw * scale / 2.0,
-        request_y + ph * scale / 2.0,
-    );
+    let centre = (request_x + pw * scale / 2.0, request_y + ph * scale / 2.0);
     edge_pressure(centre, pill, work, scale)
 }
 
