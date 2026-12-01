@@ -974,6 +974,11 @@ const RowNote = ({ children }: { children: ReactNode }) => (
   </Box>
 );
 
+// Empty drafts read as "Not set". An explicit length check keeps the fallback
+// distinct from a null check, so the same value stays a string for validation.
+const phraseDisplayValue = (value: string): ReactNode =>
+  value.length > 0 ? value : <FormattedMessage defaultMessage="Not set" />;
+
 const SavedRecordingsSection = ({
   samples,
   retain,
@@ -1237,9 +1242,7 @@ export const VoiceActivationSettingsSection = () => {
                     <FormattedMessage defaultMessage="Say this to begin dictating." />
                   }
                   icon={<Play {...settingGlyphProps} />}
-                  value={
-                    startDraft || <FormattedMessage defaultMessage="Not set" />
-                  }
+                  value={phraseDisplayValue(startDraft)}
                   action={{ label: <FormattedMessage defaultMessage="Edit" /> }}
                   onClick={() => setEditingPhrase("start")}
                 />
@@ -1250,9 +1253,7 @@ export const VoiceActivationSettingsSection = () => {
                     <FormattedMessage defaultMessage="Say this to finish dictating." />
                   }
                   icon={<Square {...settingGlyphProps} />}
-                  value={
-                    stopDraft || <FormattedMessage defaultMessage="Not set" />
-                  }
+                  value={phraseDisplayValue(stopDraft)}
                   action={{ label: <FormattedMessage defaultMessage="Edit" /> }}
                   onClick={() => setEditingPhrase("stop")}
                 />
