@@ -192,6 +192,19 @@ A scenario that drives the pointer also wants `"cursor": true`. The capture is
 all: the cursor is not part of the root window, so `import -window root` cannot
 capture it however it is asked.
 
+What that buys for a gesture clip is the cursor itself. In `pill-drag-to-edge`
+the two stills either side of the release are the pair to read: while the button
+is down the pointer wears GTK's closed hand even after the pill has moved out
+from under it, and once the button is up over the empty band it is the arrow
+again. That is the whole cursor rule in two frames, and no unit test can show it,
+because the hand is a window property the server, not the crate, draws.
+
+What the clip does not cover is the transparent padding around the body: the
+scenario never parks the pointer inside that margin, so the arrow it shows there
+rests on `drag_cursor_for`'s own test and not on a frame. The two facts that a
+frame adds are the ones a unit test cannot state, which is why the clip carries
+the cursor at all.
+
 ```sh
 node scripts/verify/pill-harness.mjs record docs/visual-verification/pill-scenarios/drag-to-edge.json
 ```
