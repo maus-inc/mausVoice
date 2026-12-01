@@ -305,4 +305,33 @@ describe("LocalStyleProfilesSettings", () => {
       custom: [],
     });
   });
+
+  it("stores correction strictness for the style being tuned", () => {
+    seed();
+    render();
+
+    const combobox = must(
+      container.querySelector<HTMLElement>(
+        '[role="combobox"][aria-label="Correction strictness"]',
+      ),
+      "strictness select",
+    );
+    act(() => {
+      combobox.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+      );
+    });
+    const option = must(
+      Array.from(document.querySelectorAll<HTMLElement>("[role=option]")).find(
+        (candidate) => candidate.textContent?.includes("Conservative"),
+      ) ?? null,
+      "conservative option",
+    );
+    act(() => option.click());
+
+    expect(setLocalStyleProfileOverridesMock).toHaveBeenCalledWith(
+      "default",
+      expect.objectContaining({ strictness: "conservative" }),
+    );
+  });
 });

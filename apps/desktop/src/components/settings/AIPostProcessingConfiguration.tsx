@@ -10,6 +10,7 @@ import { getEffectivePostProcessingMode } from "../../utils/user.utils";
 import { type PostProcessingMode } from "../../types/ai.types";
 import { AnimateSwitch } from "../common/AnimateIn";
 import { SegmentedControl } from "../common/SegmentedControl";
+import { LocalModeNotice } from "../styling/LocalModeNotice";
 import { LocalStylingNotice } from "../styling/LocalStylingNotice";
 import { ApiKeyList } from "./ApiKeyList";
 import { LocalStyleProfilesSettings } from "./LocalStyleProfilesSettings";
@@ -58,7 +59,12 @@ export const AIPostProcessingConfiguration = () => {
       />
 
       <AnimateSwitch activeKey={effectiveMode}>
-        {effectiveMode === "local" && <LocalStyleProfilesSettings />}
+        {effectiveMode === "local" && (
+          <Stack spacing={2} sx={{ width: "100%" }}>
+            <LocalModeNotice />
+            <LocalStyleProfilesSettings />
+          </Stack>
+        )}
 
         {effectiveMode === "none" && <LocalStylingNotice />}
 

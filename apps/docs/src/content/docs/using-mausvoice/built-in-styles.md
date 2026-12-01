@@ -1,6 +1,6 @@
 ---
 title: "Built-in styles"
-description: "Polished, Verbatim, Email, Chat, Formal, Prompt, Bullets, Concise, and Notes. What each does and when to use it."
+description: "Polished, Verbatim, Email, Chat, Formal, Prompt, Bullets, Concise, Notes, and the five local styles. What each does and when to use it."
 sidebar:
   order: 8
 ---
@@ -18,6 +18,18 @@ mausVoice ships these built-in writing styles. Select one in the style picker be
 - **Bullets** turns separate ideas into a scannable bulleted list.
 - **Concise** removes unnecessary words while preserving all important meaning.
 - **Notes** organizes dictated content into compact notes, decisions, and next steps.
+
+## Local styles
+
+These five styles are styled by the on-device engine. They run on your computer at any dictation length, in Local mode and in API mode alike, and they never make a provider request.
+
+- **Local standard** cleans up speech, spelling, grammar and punctuation, then formats the result as prose.
+- **Local cleanup** fixes speech, spelling and grammar without changing your wording.
+- **Local casual** cleans up a message and keeps it casual and short.
+- **Local professional** cleans up the dictation in a professional register, expanding contractions.
+- **Local custom** runs the cleanup, register and format options you choose in **Settings → AI and processing → AI post processing → Local**.
+
+Each of these styles has its own options in the Local panel, and the panel's live preview shows what the selected style does to a sentence before you dictate with it. A local style is a promise about where the text goes, so selecting one keeps the dictation on the device even while API mode is selected. A prompt-only custom style is the one thing Local mode cannot run, because it needs a provider.
 
 ## Deprecated styles
 

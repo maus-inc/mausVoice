@@ -61,8 +61,11 @@ const overlaps = (left: LocalEdit, right: LocalEdit): boolean =>
 export const applyLocalEdits = (
   text: string,
   edits: readonly LocalEdit[],
+  confidenceFloor = 0,
 ): LocalEditApplication => {
-  const candidates = edits.filter((edit) => isApplicable(text, edit));
+  const candidates = edits.filter(
+    (edit) => edit.confidence >= confidenceFloor && isApplicable(text, edit),
+  );
   const ordered = [...candidates].sort(
     (left, right) =>
       right.priority - left.priority ||

@@ -153,6 +153,7 @@ export const YourModelsCard = () => {
     defaultMessage: "Re-enter key",
   });
   const off = intl.formatMessage({ defaultMessage: "Off" });
+  const localEngine = intl.formatMessage({ defaultMessage: "Local engine" });
 
   // Where the work happens, in the app's own words: the local engine's row says
   // "On this computer" for the same reason an endpoint on loopback does.
@@ -219,11 +220,13 @@ export const YourModelsCard = () => {
   const postProcessingSummary: ModelSummary =
     postProcessingMode === "none"
       ? { model: off, location: null }
-      : apiRowOf(
-          postProcessingKey,
-          "post-processing",
-          postProcessingDispatches,
-        );
+      : postProcessingMode === "local"
+        ? { model: localEngine, location: onThisComputer }
+        : apiRowOf(
+            postProcessingKey,
+            "post-processing",
+            postProcessingDispatches,
+          );
 
   const agentSummary: ModelSummary =
     agentMode === "none"

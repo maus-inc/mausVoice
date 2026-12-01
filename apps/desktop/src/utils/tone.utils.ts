@@ -11,6 +11,11 @@ import {
   CONCISE_TONE_ID,
   EMAIL_TONE_ID,
   FORMAL_TONE_ID,
+  LOCAL_CASUAL_TONE_ID,
+  LOCAL_CLEAN_TONE_ID,
+  LOCAL_CUSTOM_TONE_ID,
+  LOCAL_PROFESSIONAL_TONE_ID,
+  LOCAL_STANDARD_TONE_ID,
   NOTES_TONE_ID,
   POLISHED_TONE_ID,
   PROMPT_TONE_ID,
@@ -23,6 +28,11 @@ export {
   CONCISE_TONE_ID,
   EMAIL_TONE_ID,
   FORMAL_TONE_ID,
+  LOCAL_CASUAL_TONE_ID,
+  LOCAL_CLEAN_TONE_ID,
+  LOCAL_CUSTOM_TONE_ID,
+  LOCAL_PROFESSIONAL_TONE_ID,
+  LOCAL_STANDARD_TONE_ID,
   NOTES_TONE_ID,
   POLISHED_TONE_ID,
   PROMPT_TONE_ID,
@@ -236,6 +246,81 @@ Use short headings or bullets when helpful. Never invent a decision or task that
       isSystem: true,
       createdAt: 0,
       sortOrder: 8,
+    },
+    {
+      id: LOCAL_STANDARD_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local standard" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Clean up the dictation on this computer and format it as prose.",
+      }),
+      promptTemplate:
+        "Runs on this computer. Cleans up speech, spelling, grammar and punctuation, then formats the result as prose. No provider request is made.",
+      category: "local",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 9,
+    },
+    {
+      id: LOCAL_CLEAN_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local cleanup" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Fix speech, spelling and grammar on this computer without changing the wording.",
+      }),
+      promptTemplate:
+        "Runs on this computer. Fixes speech, spelling and grammar but keeps your wording and does not rewrite sentences.",
+      category: "local",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 10,
+    },
+    {
+      id: LOCAL_CASUAL_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local casual" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Clean up a message on this computer and keep it casual and short.",
+      }),
+      promptTemplate:
+        "Runs on this computer. Cleans up the dictation and formats it as a casual chat message.",
+      category: "local",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 11,
+    },
+    {
+      id: LOCAL_PROFESSIONAL_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local professional" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Clean up the dictation on this computer in a professional register.",
+      }),
+      promptTemplate:
+        "Runs on this computer. Cleans up the dictation, expands contractions and rewrites casual wording in a professional register.",
+      category: "local",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 12,
+    },
+    {
+      id: LOCAL_CUSTOM_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local custom" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Your own on-device style. Change its options in AI post processing settings.",
+      }),
+      promptTemplate:
+        "Runs on this computer with the cleanup, register and format options you choose in AI post processing settings.",
+      category: "local",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 13,
     },
     ...getDeprecatedSystemTones(),
   ];

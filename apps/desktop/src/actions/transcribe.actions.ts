@@ -1213,12 +1213,14 @@ const applyPreProviderRoute = (
     metadata.postProcessMode = "none";
     return input.rawTranscript;
   }
-  // A local profile is an explicit on-device style, so it runs locally even
-  // while API mode is selected. It has no prompt, so sending it to a provider
-  // would ask the provider to apply nothing.
+  // A local style is an explicit on-device promise, so it runs locally even
+  // while API mode is selected. A local profile has no prompt, and a local
+  // style's prompt documents the on-device behaviour, so sending either to a
+  // provider would ask it to do nothing or to break the promise.
   const localRequested =
     state.settings.aiPostProcessing.mode === "local" ||
-    Boolean(tone?.localProfileId);
+    Boolean(tone?.localProfileId) ||
+    tone?.isLocalStyle === true;
   if (!localRequested) return null;
   return applyLocalModePostProcessing(input, state, metadata, warnings);
 };

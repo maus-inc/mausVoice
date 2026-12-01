@@ -14,7 +14,10 @@ import {
 } from "../../../actions/user.actions";
 import { logOnRejection } from "../../../utils/promise.utils";
 import { getEffectiveStylingMode } from "../../../utils/feature.utils";
-import { isPostProcessingOff } from "../../../utils/post-processing.utils";
+import {
+  isLocalOnlyPostProcessing,
+  isPostProcessingOff,
+} from "../../../utils/post-processing.utils";
 import {
   apiKeyNeedsAttention,
   apiKeyNeedsReentry,
@@ -33,6 +36,7 @@ import { openAssistantModeDialog } from "../../../actions/assistant-mode.actions
 import { setTipAction } from "../../onboarding/tip-actions";
 import { useSettingsFocus } from "../settings-highlight";
 import { useSettingsAvailability } from "../settings-availability";
+import { LocalModeNotice } from "../../styling/LocalModeNotice";
 import { LocalStylingNotice } from "../../styling/LocalStylingNotice";
 import {
   settingGlyphProps,
@@ -243,6 +247,7 @@ export default function AiModelsSettingsPage() {
   // stored preference: the notice describes what will run, and the preference
   // only says what the user would like to run.
   const postProcessingOff = useAppStore(isPostProcessingOff);
+  const postProcessingLocal = useAppStore(isLocalOnlyPostProcessing);
 
   const handleStylingModeChange = (value: StylingMode) => {
     logOnRejection(setStylingMode(value), "settings page: setStylingMode");
@@ -340,6 +345,15 @@ export default function AiModelsSettingsPage() {
             checked={fastStyleShortDictationsEnabled}
             onChange={handleToggleFastStyleShortDictations}
           />
+        )}
+        {postProcessingLocal && (
+          <Box sx={{ display: "flex", gap: 2, px: 2, py: 1.5 }}>
+            <Box
+              aria-hidden
+              sx={{ width: settingsRowLeadingSlotFloor, flexShrink: 0 }}
+            />
+            <LocalModeNotice />
+          </Box>
         )}
         {postProcessingOff && (
           <Box sx={{ display: "flex", gap: 2, px: 2, py: 1.5 }}>

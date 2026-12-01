@@ -5,6 +5,11 @@ import {
   CONCISE_TONE_ID,
   EMAIL_TONE_ID,
   FORMAL_TONE_ID,
+  LOCAL_CASUAL_TONE_ID,
+  LOCAL_CLEAN_TONE_ID,
+  LOCAL_CUSTOM_TONE_ID,
+  LOCAL_PROFESSIONAL_TONE_ID,
+  LOCAL_STANDARD_TONE_ID,
   NOTES_TONE_ID,
   POLISHED_TONE_ID,
   PROMPT_TONE_ID,
@@ -19,6 +24,7 @@ import {
   type LocalStyleProfileOverrides,
   type LocalStyleProfileOverridesByTone,
   type LocalStyleProfilesConfig,
+  type LocalStyleStrictness,
 } from "./local-style.types";
 
 const BASE_PROFILE: LocalStyleProfile = {
@@ -39,6 +45,7 @@ const BASE_PROFILE: LocalStyleProfile = {
     punctuation: true,
   },
   concision: "off",
+  strictness: "balanced",
   contractions: "keep",
   spellingVariant: "keep",
   paragraphs: "auto",
@@ -94,7 +101,49 @@ const BUILT_IN_PROFILES: Readonly<Record<string, LocalStyleProfile>> = {
     concision: "light",
     headings: true,
   }),
+  // The local styles are the on-device promise made selectable. Each one is a
+  // profile the engine understands, so it is honoured with no provider, and
+  // the style list can describe what it does.
+  [LOCAL_STANDARD_TONE_ID]: withProfile({ concision: "light" }),
+  [LOCAL_CLEAN_TONE_ID]: withProfile({}),
+  [LOCAL_CASUAL_TONE_ID]: withProfile({
+    format: "chat",
+    register: "casual",
+    concision: "light",
+  }),
+  [LOCAL_PROFESSIONAL_TONE_ID]: withProfile({
+    register: "formal",
+    contractions: "expand",
+    concision: "light",
+  }),
+  [LOCAL_CUSTOM_TONE_ID]: withProfile({}),
 };
+
+/**
+ * The categories that remove or rewrite the speaker's words. Conservative
+ * raises the bar for these only: fixing an error is not a style choice, so a
+ * spelling or article repair runs at every strictness.
+ */
+const REWRITE_CATEGORIES: ReadonlySet<string> = new Set([
+  "concision",
+  "filler",
+  "register",
+  "self-correction",
+  "stutter",
+]);
+
+/**
+ * The confidence an edit in this category needs to survive. Balanced keeps
+ * every rule the engine ships. Conservative keeps a rewrite only when it is
+ * near certain, so the dictation keeps its wording unless the engine is sure.
+ */
+export const localStyleConfidenceFloor = (
+  strictness: LocalStyleStrictness,
+  category?: string,
+): number =>
+  strictness === "conservative" && category && REWRITE_CATEGORIES.has(category)
+    ? 0.9
+    : 0;
 
 const formatSchema = z.enum([
   "prose",
@@ -143,6 +192,7 @@ const localStyleProfileOverridesSchema = z.object({
   cleanup: cleanupSchema.optional(),
   grammar: grammarSchema.optional(),
   concision: concisionSchema.optional(),
+  strictness: z.enum(["conservative", "balanced"]).optional(),
   contractions: contractionsSchema.optional(),
   spellingVariant: spellingVariantSchema.optional(),
   paragraphs: paragraphsSchema.optional(),

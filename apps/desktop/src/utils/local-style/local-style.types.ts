@@ -51,12 +51,16 @@ export type LocalGrammarOptions = {
   punctuation: boolean;
 };
 
+/** How much an edit may change. Conservative drops the less certain rules. */
+export type LocalStyleStrictness = "conservative" | "balanced";
+
 export type LocalStyleProfile = {
   format: LocalStyleFormat;
   register: LocalStyleRegister;
   cleanup: LocalCleanupOptions;
   grammar: LocalGrammarOptions;
   concision: LocalStyleConcision;
+  strictness: LocalStyleStrictness;
   contractions: LocalContractionPolicy;
   spellingVariant: LocalSpellingVariant;
   paragraphs: LocalParagraphMode;
@@ -72,6 +76,7 @@ export type LocalStyleProfileOverrides = {
   cleanup?: Partial<LocalCleanupOptions>;
   grammar?: Partial<LocalGrammarOptions>;
   concision?: LocalStyleConcision;
+  strictness?: LocalStyleStrictness;
   contractions?: LocalContractionPolicy;
   spellingVariant?: LocalSpellingVariant;
   paragraphs?: LocalParagraphMode;

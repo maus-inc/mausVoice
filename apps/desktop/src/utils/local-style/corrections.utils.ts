@@ -22,7 +22,9 @@ import {
   splitIntoChunks,
 } from "../fast-style.utils";
 import type { LocalEdit, LocalEditCategory } from "./edits.utils";
+import type { LocalStyleStrictness } from "./local-style.types";
 import { applyLocalEdits } from "./edits.utils";
+import { localStyleConfidenceFloor } from "./profiles.utils";
 import { restorePunctuation } from "./punctuation.utils";
 import type { LocalStyleProfile } from "./local-style.types";
 import type { ProtectedSpan } from "./protected-spans.utils";
@@ -106,11 +108,13 @@ const applyRule = (
   text: string,
   rule: PatternRule,
   dictionaryTerms: readonly string[],
+  strictness: LocalStyleStrictness,
   trace?: string[],
 ): string => {
   const result = applyLocalEdits(
     text,
     collectPatternEdits(text, findProtectedSpans(text, dictionaryTerms), rule),
+    localStyleConfidenceFloor(strictness, rule.category),
   );
   if (trace && result.applied.length > 0) trace.push(rule.ruleId);
   return result.text;
@@ -172,6 +176,7 @@ const runFillerRules = (
   text: string,
   dictionaryTerms: readonly string[],
   startsSentence: boolean,
+  strictness: LocalStyleStrictness,
   trace: string[],
 ): string => {
   let out = text;
@@ -189,6 +194,7 @@ const runFillerRules = (
         extendStart,
       },
       dictionaryTerms,
+      strictness,
       trace,
     );
   }
@@ -317,9 +323,11 @@ const SELF_CORRECTION_PROTECTED_KINDS: ReadonlySet<ProtectedSpan["kind"]> =
 const runSelfCorrectionRules = (
   text: string,
   dictionaryTerms: readonly string[],
+  strictness: LocalStyleStrictness,
   trace: string[],
 ): string => {
   let out = text;
+  const floor = localStyleConfidenceFloor(strictness, "self-correction");
   for (const rule of SELF_CORRECTION_RULES) {
     const spans = findProtectedSpans(out, dictionaryTerms);
     const edits = collectPatternEdits(out, spans, rule).filter(
@@ -331,7 +339,7 @@ const runSelfCorrectionRules = (
           SELF_CORRECTION_PROTECTED_KINDS,
         ),
     );
-    out = applyLocalEdits(out, edits).text;
+    out = applyLocalEdits(out, edits, floor).text;
     if (edits.length > 0) trace.push(rule.ruleId);
   }
   return out;
@@ -1318,11 +1326,12 @@ const runRules = (
   text: string,
   rules: ReadonlyArray<PatternRule>,
   dictionaryTerms: readonly string[],
+  strictness: LocalStyleStrictness,
   trace: string[],
 ): string => {
   let out = text;
   for (const rule of rules) {
-    out = applyRule(out, rule, dictionaryTerms, trace);
+    out = applyRule(out, rule, dictionaryTerms, strictness, trace);
   }
   return out;
 };
@@ -1356,17 +1365,24 @@ const applyCleanupRules = (
   trace: string[],
 ): string => {
   let text = out;
+  const { strictness } = profile;
   // Spoken punctuation converts first. "new line" is a command, and once it is
   // a newline the stutter pass below no longer reads the word before it and the
   // word after it as a repeat to collapse.
   if (profile.cleanup.spokenPunctuation) {
-    text = applyRule(text, SPOKEN_PUNCTUATION_RULE, dictionaryTerms, trace);
+    text = applyRule(
+      text,
+      SPOKEN_PUNCTUATION_RULE,
+      dictionaryTerms,
+      strictness,
+      trace,
+    );
   }
   if (profile.cleanup.selfCorrections) {
-    text = runSelfCorrectionRules(text, dictionaryTerms, trace);
+    text = runSelfCorrectionRules(text, dictionaryTerms, strictness, trace);
   }
   if (profile.cleanup.stutters) {
-    text = applyRule(text, STUTTER_RULE, dictionaryTerms, trace);
+    text = applyRule(text, STUTTER_RULE, dictionaryTerms, strictness, trace);
     const collapsed = collapseRepeatedPhrase(text, dictionaryTerms);
     if (collapsed !== text) {
       trace.push("stutter.repeated-phrase");
@@ -1374,7 +1390,13 @@ const applyCleanupRules = (
     }
   }
   if (profile.cleanup.fillers) {
-    text = runFillerRules(text, dictionaryTerms, startsSentence, trace);
+    text = runFillerRules(
+      text,
+      dictionaryTerms,
+      startsSentence,
+      strictness,
+      trace,
+    );
   }
   if (profile.cleanup.spokenForms) {
     text = applySpokenFormsOutsideProtected(text, dictionaryTerms);
@@ -1455,25 +1477,38 @@ const applyGrammarRules = (
   trace: string[],
 ): string => {
   let text = out;
+  const { strictness } = profile;
   if (profile.grammar.spelling) {
-    text = applyRule(text, SPELLING_RULE, dictionaryTerms, trace);
+    text = applyRule(text, SPELLING_RULE, dictionaryTerms, strictness, trace);
   }
   if (profile.grammar.wordConfusion) {
-    text = runRules(text, WORD_CONFUSION_RULES, dictionaryTerms, trace);
+    text = runRules(
+      text,
+      WORD_CONFUSION_RULES,
+      dictionaryTerms,
+      strictness,
+      trace,
+    );
   }
   if (profile.grammar.agreement) {
-    text = runRules(text, AGREEMENT_RULES, dictionaryTerms, trace);
+    text = runRules(text, AGREEMENT_RULES, dictionaryTerms, strictness, trace);
   }
   if (profile.grammar.articles) {
-    text = applyRule(text, ARTICLE_RULE, dictionaryTerms, trace);
+    text = applyRule(text, ARTICLE_RULE, dictionaryTerms, strictness, trace);
   }
   text = restoreBoundaries(text, profile, dictionaryTerms, context, trace);
   // A structured format finishes the sentences it restored: the formatter
   // splits on the capital after a terminator, so leaving the speaker's case
   // alone here would hand it one run-on block.
   if (profile.grammar.punctuation || profile.format !== "prose") {
-    text = applyRule(text, QUARTER_RULE, dictionaryTerms, trace);
-    text = runRules(text, PUNCTUATION_RULES, dictionaryTerms, trace);
+    text = applyRule(text, QUARTER_RULE, dictionaryTerms, strictness, trace);
+    text = runRules(
+      text,
+      PUNCTUATION_RULES,
+      dictionaryTerms,
+      strictness,
+      trace,
+    );
     text = applyPunctuationPasses(text, dictionaryTerms, trace);
   }
   return text;
@@ -1486,9 +1521,22 @@ const applyConcisionRules = (
   trace: string[],
 ): string => {
   if (profile.concision === "off") return out;
-  const text = runRules(out, CONCISION_RULES, dictionaryTerms, trace);
+  const { strictness } = profile;
+  const text = runRules(
+    out,
+    CONCISION_RULES,
+    dictionaryTerms,
+    strictness,
+    trace,
+  );
   if (profile.concision !== "strong") return text;
-  return runRules(text, STRONG_CONCISION_RULES, dictionaryTerms, trace);
+  return runRules(
+    text,
+    STRONG_CONCISION_RULES,
+    dictionaryTerms,
+    strictness,
+    trace,
+  );
 };
 
 // An explicit Expand or Contract wins. Keep defers to the register, so a
@@ -1509,14 +1557,33 @@ const applyRegisterAndContractionRules = (
   trace: string[],
 ): string => {
   let text = out;
+  const { strictness } = profile;
   const contractions = resolveContractions(profile);
   if (contractions === "expand") {
-    text = runRules(text, CONTRACTION_EXPANSION_RULES, dictionaryTerms, trace);
+    text = runRules(
+      text,
+      CONTRACTION_EXPANSION_RULES,
+      dictionaryTerms,
+      strictness,
+      trace,
+    );
   } else if (contractions === "contract") {
-    text = applyRule(text, CASUAL_CONTRACTION_RULE, dictionaryTerms, trace);
+    text = applyRule(
+      text,
+      CASUAL_CONTRACTION_RULE,
+      dictionaryTerms,
+      strictness,
+      trace,
+    );
   }
   if (profile.register === "formal") {
-    text = runRules(text, INFORMAL_REGISTER_RULES, dictionaryTerms, trace);
+    text = runRules(
+      text,
+      INFORMAL_REGISTER_RULES,
+      dictionaryTerms,
+      strictness,
+      trace,
+    );
   }
   return text;
 };
@@ -1527,11 +1594,24 @@ const applySpellingVariantRules = (
   dictionaryTerms: readonly string[],
   trace: string[],
 ): string => {
+  const { strictness } = profile;
   if (profile.spellingVariant === "american") {
-    return applyRule(out, AMERICAN_SPELLING_RULE, dictionaryTerms, trace);
+    return applyRule(
+      out,
+      AMERICAN_SPELLING_RULE,
+      dictionaryTerms,
+      strictness,
+      trace,
+    );
   }
   if (profile.spellingVariant === "british") {
-    return applyRule(out, BRITISH_SPELLING_RULE, dictionaryTerms, trace);
+    return applyRule(
+      out,
+      BRITISH_SPELLING_RULE,
+      dictionaryTerms,
+      strictness,
+      trace,
+    );
   }
   return out;
 };

@@ -380,3 +380,63 @@ describe("local style corpus, real dictation", () => {
     });
   }
 });
+
+/**
+ * A precision budget rather than a case list.
+ *
+ * The exact-output cases above pin what a specific rule must do. This sample
+ * states the promise a person actually cares about, that text they already got
+ * right comes back untouched, as a rate, so a rule that starts over-reaching
+ * fails here before a user notices it.
+ */
+const CLEAN_DICTATION = [
+  "We shipped the release on Friday.",
+  "The API returned a 500 error.",
+  "Please review the attached document.",
+  "The meeting is at 3:30 PM.",
+  "She said the file is in /tmp/output.log.",
+  "Email support@example.com for help.",
+  "The color is blue.",
+  "They were late because of traffic.",
+  "Our revenue grew by 12 percent last quarter.",
+  "I will send the deck tomorrow morning.",
+  "The team agreed to move the launch to March.",
+  "He asked whether the invoice had been paid.",
+  "We need two more days to finish the migration.",
+  "The report covers Q3 and Q4 of last year.",
+  "Please confirm the time and I will book the room.",
+  "The tests pass on Linux and on Windows.",
+  "She owns the design and he owns the API.",
+  "The client signed the contract on Monday.",
+  "We deployed version 2.4.1 this afternoon.",
+  "The invoice is due on the 15th of next month.",
+  "Our support hours are 9 to 5 on weekdays.",
+  "The new dashboard loads in under a second.",
+  "They reviewed the pull request and approved it.",
+  "The office is closed on public holidays.",
+];
+
+describe("local style precision budget", () => {
+  it("leaves at least 95 percent of already-correct dictation unchanged", () => {
+    const changed = CLEAN_DICTATION.filter((input) => run(input) !== input);
+    const unchangedRate = 1 - changed.length / CLEAN_DICTATION.length;
+    expect(
+      unchangedRate,
+      `changed: ${changed.join(" | ")}`,
+    ).toBeGreaterThanOrEqual(0.95);
+  });
+
+  it("changes every dictation in the correction sample", () => {
+    const missed = CORRECTION_CASES.filter(
+      (item) => run(item.input, item.overrides) === item.input,
+    );
+    expect(missed.map((item) => item.input)).toHaveLength(0);
+  });
+
+  it("produces the same output twice for every clean sentence", () => {
+    for (const input of CLEAN_DICTATION) {
+      const first = run(input);
+      expect(run(input)).toBe(first);
+    }
+  });
+});

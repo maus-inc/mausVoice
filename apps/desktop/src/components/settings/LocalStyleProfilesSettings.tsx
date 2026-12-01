@@ -15,6 +15,7 @@ import {
   Quote,
   Repeat2,
   Replace,
+  ShieldCheck,
   SpellCheck,
   Split,
   Type,
@@ -104,6 +105,7 @@ const LocalProfileIdentityGroup = ({
   onSelectTone,
   onRename,
   onSelectBase,
+  selectedName,
 }: {
   intl: ReturnType<typeof useIntl>;
   profileOptions: { value: string; label: string }[];
@@ -113,19 +115,23 @@ const LocalProfileIdentityGroup = ({
   onSelectTone: (toneId: string) => void;
   onRename: (name: string) => void;
   onSelectBase: (baseToneId: string) => void;
+  selectedName: string;
 }) => (
   <SettingGroup
-    title={<FormattedMessage defaultMessage="Local style" />}
+    title={<FormattedMessage defaultMessage="Local styles" />}
     description={
-      <FormattedMessage defaultMessage="The on-device engine applies these rules. Nothing here leaves this device." />
+      <FormattedMessage defaultMessage="Every local style appears in the style list. The options below change how the selected style styles a dictation." />
     }
   >
     <SettingRow
       settingKey="local-style-profile"
       icon={<Palette {...settingGlyphProps} />}
-      title={<FormattedMessage defaultMessage="Profile" />}
+      title={<FormattedMessage defaultMessage="Style to tune" />}
       description={
-        <FormattedMessage defaultMessage="Pick a built-in style or one of your profiles." />
+        <FormattedMessage
+          defaultMessage="The options below apply to {name}. Choose it in the style list to use it."
+          values={{ name: selectedName }}
+        />
       }
       control={
         <SettingSelect
@@ -133,7 +139,7 @@ const LocalProfileIdentityGroup = ({
           options={profileOptions}
           onChange={onSelectTone}
           ariaLabel={intl.formatMessage({
-            defaultMessage: "Local style",
+            defaultMessage: "Local style to tune",
           })}
         />
       }
@@ -179,22 +185,51 @@ const LocalProfileIdentityGroup = ({
 );
 
 const LocalCleanupGroup = ({
+  intl,
   profile,
   updateProfile,
 }: {
+  intl: ReturnType<typeof useIntl>;
   profile: LocalStyleProfile;
   updateProfile: (patch: LocalStyleProfileOverrides) => void;
 }) => (
   <SettingGroup
-    title={<FormattedMessage defaultMessage="Cleanup" />}
+    title={<FormattedMessage defaultMessage="Corrections" />}
     description={
-      <FormattedMessage defaultMessage="What the engine removes or rewrites from the spoken transcript." />
+      <FormattedMessage defaultMessage="What the engine fixes in the spoken transcript, and how sure it must be." />
     }
   >
+    <SettingRow
+      settingKey="local-style-strictness"
+      icon={<ShieldCheck {...settingGlyphProps} />}
+      title={<FormattedMessage defaultMessage="Correction strictness" />}
+      description={
+        <FormattedMessage defaultMessage="Balanced applies every rule. Conservative keeps a phrase unless the correction is near certain." />
+      }
+      control={
+        <SettingSelect
+          value={profile.strictness}
+          options={[
+            {
+              value: "balanced",
+              label: intl.formatMessage({ defaultMessage: "Balanced" }),
+            },
+            {
+              value: "conservative",
+              label: intl.formatMessage({ defaultMessage: "Conservative" }),
+            },
+          ]}
+          onChange={(strictness) => updateProfile({ strictness })}
+          ariaLabel={intl.formatMessage({
+            defaultMessage: "Correction strictness",
+          })}
+        />
+      }
+    />
     <SettingToggleRow
       settingKey="local-style-fillers"
       icon={<VolumeX {...settingGlyphProps} />}
-      title={<FormattedMessage defaultMessage="Filler words" />}
+      title={<FormattedMessage defaultMessage="Remove filler words" />}
       description={
         <FormattedMessage defaultMessage='Hesitations and discourse markers such as "um" and "you know".' />
       }
@@ -208,7 +243,7 @@ const LocalCleanupGroup = ({
     <SettingToggleRow
       settingKey="local-style-stutters"
       icon={<Repeat2 {...settingGlyphProps} />}
-      title={<FormattedMessage defaultMessage="Stutters" />}
+      title={<FormattedMessage defaultMessage="Remove stutters" />}
       description={
         <FormattedMessage defaultMessage="Repeated words and abandoned phrases." />
       }
@@ -222,7 +257,7 @@ const LocalCleanupGroup = ({
     <SettingToggleRow
       settingKey="local-style-self-corrections"
       icon={<Undo2 {...settingGlyphProps} />}
-      title={<FormattedMessage defaultMessage="Self-corrections" />}
+      title={<FormattedMessage defaultMessage="Keep the corrected version" />}
       description={
         <FormattedMessage defaultMessage='Keep only the corrected version of "Monday, no wait Tuesday".' />
       }
@@ -236,7 +271,7 @@ const LocalCleanupGroup = ({
     <SettingToggleRow
       settingKey="local-style-spoken-punctuation"
       icon={<Quote {...settingGlyphProps} />}
-      title={<FormattedMessage defaultMessage="Spoken punctuation" />}
+      title={<FormattedMessage defaultMessage="Write spoken punctuation" />}
       description={
         <FormattedMessage defaultMessage='Turn "comma", "new line" and emoji names into characters.' />
       }
@@ -250,7 +285,7 @@ const LocalCleanupGroup = ({
     <SettingToggleRow
       settingKey="local-style-spoken-forms"
       icon={<Hash {...settingGlyphProps} />}
-      title={<FormattedMessage defaultMessage="Numbers" />}
+      title={<FormattedMessage defaultMessage="Write spoken numbers" />}
       description={
         <FormattedMessage defaultMessage="Write spoken numbers, dates, times and currency in their written form." />
       }
@@ -280,7 +315,7 @@ const LocalGrammarGroup = ({
     <SettingToggleRow
       settingKey="local-style-spelling"
       icon={<SpellCheck {...settingGlyphProps} />}
-      title={<FormattedMessage defaultMessage="Spelling" />}
+      title={<FormattedMessage defaultMessage="Fix spelling" />}
       checked={profile.grammar.spelling}
       onChange={(event) =>
         updateProfile({
@@ -291,7 +326,7 @@ const LocalGrammarGroup = ({
     <SettingToggleRow
       settingKey="local-style-agreement"
       icon={<CircleCheck {...settingGlyphProps} />}
-      title={<FormattedMessage defaultMessage="Agreement" />}
+      title={<FormattedMessage defaultMessage="Fix agreement" />}
       description={
         <FormattedMessage defaultMessage='Subject-verb agreement such as "there is many".' />
       }
@@ -305,7 +340,7 @@ const LocalGrammarGroup = ({
     <SettingToggleRow
       settingKey="local-style-articles"
       icon={<Type {...settingGlyphProps} />}
-      title={<FormattedMessage defaultMessage="Articles" />}
+      title={<FormattedMessage defaultMessage="Fix articles" />}
       description={
         <FormattedMessage defaultMessage='"a apple" becomes "an apple".' />
       }
@@ -319,7 +354,7 @@ const LocalGrammarGroup = ({
     <SettingToggleRow
       settingKey="local-style-word-confusion"
       icon={<Replace {...settingGlyphProps} />}
-      title={<FormattedMessage defaultMessage="Word confusion" />}
+      title={<FormattedMessage defaultMessage="Fix confused words" />}
       description={
         <FormattedMessage defaultMessage='Common mix-ups such as "more then".' />
       }
@@ -334,7 +369,7 @@ const LocalGrammarGroup = ({
       settingKey="local-style-punctuation"
       icon={<Baseline {...settingGlyphProps} />}
       title={
-        <FormattedMessage defaultMessage="Capitalization and punctuation" />
+        <FormattedMessage defaultMessage="Fix capitalization and punctuation" />
       }
       description={
         <FormattedMessage defaultMessage="Sentence starts, standalone I, spacing and question marks. Email, Bullets and Notes keep sentence boundaries either way." />
@@ -407,15 +442,19 @@ const LocalWritingGroup = ({
           options={[
             {
               value: "off",
-              label: intl.formatMessage({ defaultMessage: "Off" }),
+              label: intl.formatMessage({
+                defaultMessage: "Keep every word",
+              }),
             },
             {
               value: "light",
-              label: intl.formatMessage({ defaultMessage: "Light" }),
+              label: intl.formatMessage({
+                defaultMessage: "Trim redundancy",
+              }),
             },
             {
               value: "strong",
-              label: intl.formatMessage({ defaultMessage: "Strong" }),
+              label: intl.formatMessage({ defaultMessage: "Tighten" }),
             },
           ]}
           onChange={(concision) => updateProfile({ concision })}
@@ -442,11 +481,15 @@ const LocalWritingGroup = ({
             },
             {
               value: "expand",
-              label: intl.formatMessage({ defaultMessage: "Expand" }),
+              label: intl.formatMessage({
+                defaultMessage: "Always expand",
+              }),
             },
             {
               value: "contract",
-              label: intl.formatMessage({ defaultMessage: "Contract" }),
+              label: intl.formatMessage({
+                defaultMessage: "Always contract",
+              }),
             },
           ]}
           onChange={(contractions) => updateProfile({ contractions })}
@@ -464,7 +507,9 @@ const LocalWritingGroup = ({
           options={[
             {
               value: "keep",
-              label: intl.formatMessage({ defaultMessage: "Keep" }),
+              label: intl.formatMessage({
+                defaultMessage: "Keep as dictated",
+              }),
             },
             {
               value: "american",
@@ -868,6 +913,7 @@ export const LocalStyleProfilesSettings = () => {
 
   if (!profile) return null;
 
+  const selectedName = toneById[selectedToneId]?.name ?? "";
   const { atProfileLimit, hasOverrides, showsListMarker } = profileFlags(
     config,
     selectedToneId,
@@ -886,8 +932,13 @@ export const LocalStyleProfilesSettings = () => {
         onSelectTone={setSelectedToneId}
         onRename={renameProfile}
         onSelectBase={setBaseTone}
+        selectedName={selectedName}
       />
-      <LocalCleanupGroup profile={profile} updateProfile={updateProfile} />
+      <LocalCleanupGroup
+        intl={intl}
+        profile={profile}
+        updateProfile={updateProfile}
+      />
       <LocalGrammarGroup profile={profile} updateProfile={updateProfile} />
       <LocalWritingGroup
         intl={intl}
