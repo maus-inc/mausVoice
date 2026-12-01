@@ -748,34 +748,32 @@ const resolveStyledText = (
   };
 };
 
-const handleMissingStyle = (
+const reportMissingStyle = (
   metadata: PostProcessMetadata,
   reason: string,
   toneId: Nullable<string>,
   failed: boolean,
-): null => {
-  if (reason !== "local-mode") return null;
+): void => {
+  if (reason !== "local-mode") return;
   markLocalModeUnsupported(metadata, failed ? "error" : "style");
   getLogger().warning(
     failed
       ? `Local mode failed to style tone=${toneId}`
       : `Local mode has no local profile for tone=${toneId}`,
   );
-  return null;
 };
 
-const handleEmptyStyle = (
+const reportEmptyStyle = (
   metadata: PostProcessMetadata,
   reason: string,
   toneId: Nullable<string>,
-): null => {
+): void => {
   if (reason === "local-mode") {
     markLocalModeUnsupported(metadata, "empty");
   }
   getLogger().warning(
     `Fast local style produced no output for tone=${toneId}, reason=${reason}`,
   );
-  return null;
 };
 
 type LocalStyleRequest = {
@@ -812,7 +810,8 @@ const buildFastLocalStyle = ({
   );
 
   if (styled === null) {
-    return handleMissingStyle(metadata, reason, toneId, failed);
+    reportMissingStyle(metadata, reason, toneId, failed);
+    return null;
   }
 
   // Several transforms are subtractive rather than rewriting — the filler,
@@ -825,7 +824,8 @@ const buildFastLocalStyle = ({
   // raw transcript when no provider is configured, the provider request when
   // one is.
   if (styled.trim().length === 0) {
-    return handleEmptyStyle(metadata, reason, toneId);
+    reportEmptyStyle(metadata, reason, toneId);
+    return null;
   }
 
   return {
@@ -1047,16 +1047,18 @@ const pushLocalUnsupportedWarning = (
   }
 };
 
+type RoutablePostProcessInput = Pick<
+  PostProcessInput,
+  "rawTranscript" | "toneId" | "dictationLanguage" | "onPolishStart"
+>;
+
 const applyLocalModePostProcessing = (
   {
     rawTranscript,
     toneId,
     dictationLanguage,
     onPolishStart,
-  }: Pick<
-    PostProcessInput,
-    "rawTranscript" | "toneId" | "dictationLanguage" | "onPolishStart"
-  >,
+  }: RoutablePostProcessInput,
   state: AppState,
   metadata: PostProcessMetadata,
   warnings: string[],
@@ -1087,10 +1089,7 @@ const applyNoProviderFallback = (
     toneId,
     dictationLanguage,
     onPolishStart,
-  }: Pick<
-    PostProcessInput,
-    "rawTranscript" | "toneId" | "dictationLanguage" | "onPolishStart"
-  >,
+  }: RoutablePostProcessInput,
   state: AppState,
   metadata: PostProcessMetadata,
   warnings: string[],
@@ -1165,10 +1164,7 @@ const applyShortInputRoute = (
 
 const applyPreProviderRoute = (
   tone: Nullable<Tone>,
-  input: Pick<
-    PostProcessInput,
-    "rawTranscript" | "toneId" | "dictationLanguage" | "onPolishStart"
-  >,
+  input: RoutablePostProcessInput,
   state: AppState,
   metadata: PostProcessMetadata,
   warnings: string[],

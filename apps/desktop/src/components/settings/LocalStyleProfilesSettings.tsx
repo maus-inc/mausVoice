@@ -656,8 +656,10 @@ const useLocalProfileEditor = () => {
     const baseName = intl.formatMessage({ defaultMessage: "My style" });
     const usedNames = new Set(config.custom.map((profile) => profile.name));
     let name = baseName;
-    for (let suffix = 2; usedNames.has(name); suffix += 1) {
+    let suffix = 2;
+    while (usedNames.has(name)) {
       name = `${baseName} ${suffix}`;
+      suffix += 1;
     }
     saveProfiles({
       ...config,

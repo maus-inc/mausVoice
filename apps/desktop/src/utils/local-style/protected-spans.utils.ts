@@ -30,6 +30,41 @@ type ProtectedPattern = {
   pattern: RegExp;
 };
 
+/** Longest first, so a short extension never shadows a longer one. */
+const FILE_EXTENSIONS = [
+  "html",
+  "json",
+  "scss",
+  "toml",
+  "yaml",
+  "cpp",
+  "css",
+  "hpp",
+  "jsx",
+  "php",
+  "sql",
+  "tsx",
+  "txt",
+  "yml",
+  "cc",
+  "cs",
+  "go",
+  "js",
+  "md",
+  "py",
+  "rb",
+  "rs",
+  "sh",
+  "ts",
+  "c",
+  "h",
+];
+
+const FILENAME_RE = new RegExp(
+  String.raw`\b[\w.-]+\.(?:${FILE_EXTENSIONS.join("|")})\b`,
+  "gu",
+);
+
 const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
   { kind: "url", pattern: /\bhttps?:\/\/[^\s<>"'`]+/giu },
   { kind: "url", pattern: /\bwww\.[^\s<>"'`]+/giu },
@@ -44,11 +79,7 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
     kind: "file-path",
     pattern: /(?:[A-Za-z]:\\[^\s"'`]+|\/(?:[\w.-]+\/)+[\w.-]+)/gu,
   },
-  {
-    kind: "file-path",
-    pattern:
-      /\b[\w.-]+\.(?:html|json|scss|toml|yaml|cpp|css|hpp|jsx|php|sql|tsx|txt|yml|cc|cs|go|js|md|py|rb|rs|sh|ts|c|h)\b/gu,
-  },
+  { kind: "file-path", pattern: FILENAME_RE },
   {
     kind: "number",
     pattern: /\b\d{1,2}:\d{2}(?::\d{2})?(?:\s?[ap]\.?m\.?)?\b/giu,
@@ -62,7 +93,7 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
   { kind: "identifier", pattern: /\b[A-Z]{2,}s?\b/gu },
   {
     kind: "identifier",
-    pattern: /\b[\p{L}\p{N}_]*[\p{Ll}][\p{Lu}][\p{L}\p{N}_]*\b/gu,
+    pattern: /\b[\p{L}\p{N}_]*\p{Ll}\p{Lu}[\p{L}\p{N}_]*\b/gu,
   },
   {
     kind: "identifier",
@@ -103,9 +134,10 @@ const mergeSpans = (spans: ProtectedSpan[]): ProtectedSpan[] => {
   const sorted = [...spans].sort(
     (left, right) => left.start - right.start || left.end - right.end,
   );
-  const merged: ProtectedSpan[] = [sorted[0]];
+  const merged: ProtectedSpan[] = [{ ...sorted[0] }];
   for (const span of sorted.slice(1)) {
-    const last = merged[merged.length - 1];
+    const last = merged.at(-1);
+    if (!last) break;
     if (span.start <= last.end) {
       last.end = Math.max(last.end, span.end);
       continue;

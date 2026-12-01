@@ -73,6 +73,10 @@ describe("local style engine", () => {
     );
   });
 
+  it("removes spaces before a closing bracket", () => {
+    expect(run("call ( the office ) now")).toBe("Call (the office) now.");
+  });
+
   it("fixes common spelling errors", () => {
     expect(run("teh adress is wrong")).toBe("The address is wrong.");
   });

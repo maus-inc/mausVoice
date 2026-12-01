@@ -9,11 +9,11 @@ import { FormattedMessage, useIntl } from "react-intl";
 import { openToneEditorDialog } from "../../actions/tone.actions";
 import { toggleActiveTone } from "../../actions/user.actions";
 import { logOnRejection } from "../../utils/promise.utils";
-import { isToneReadOnly } from "../../utils/tone.utils";
 import { useAppStore } from "../../store";
 import {
   getActiveManualToneIds,
   getSortedToneIds,
+  isToneReadOnly,
 } from "../../utils/tone.utils";
 import {
   MenuPopoverBuilder,

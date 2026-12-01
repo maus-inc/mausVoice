@@ -731,7 +731,7 @@ const isAcronym = (word: string): boolean =>
 const ARTICLE_RULE: PatternRule = {
   ruleId: "grammar.article",
   category: "grammar",
-  pattern: /\b(a|an)\s+([A-Za-z][\w'-]*)/giu,
+  pattern: /\b(a|an)\s+([a-z][\w'-]*)/giu,
   priority: 40,
   confidence: 0.8,
   replacement: (match) => {
@@ -769,7 +769,7 @@ const PUNCTUATION_RULES: ReadonlyArray<PatternRule> = [
   {
     ruleId: "punctuation.space-after-open",
     category: "punctuation",
-    pattern: /(\(|\[)\s+/gu,
+    pattern: /([([])\s+/gu,
     priority: 30,
     confidence: 0.85,
     replacement: (match) => match[1] ?? "",
@@ -777,10 +777,10 @@ const PUNCTUATION_RULES: ReadonlyArray<PatternRule> = [
   {
     ruleId: "punctuation.space-before-close",
     category: "punctuation",
-    pattern: /\s+([)\]])/gu,
+    pattern: /(?<![ \t])\s+(?=[)\]])/gu,
     priority: 30,
     confidence: 0.85,
-    replacement: (match) => match[1] ?? "",
+    replacement: () => "",
   },
   {
     ruleId: "punctuation.collapse-spaces",
@@ -793,7 +793,7 @@ const PUNCTUATION_RULES: ReadonlyArray<PatternRule> = [
   {
     ruleId: "punctuation.space-around-newline",
     category: "punctuation",
-    pattern: /[ \t]*\n[ \t]*/gu,
+    pattern: /(?<![ \t])[ \t]*\n[ \t]*/gu,
     priority: 20,
     confidence: 0.95,
     replacement: () => "\n",
@@ -901,8 +901,18 @@ const sentenceCapitalizationEdits = (
 
 const LEADING_GREETING_RE = /^(?:hey|hi|hello|okay|ok|so|well)[,\s]+/iu;
 
-const QUESTION_OPENER_RE =
-  /^(?:(?:can|could|would|will|should|shall|do|does|did|is|are|was|were|have|has|had|am|may|might|must)\s+(?:you|i|we|they|he|she|it|the|this|that|these|those|there|anyone|someone|everyone)\b|(?:what|where|when|why|how|who|which|whose)\s+(?:is|are|was|were|do|does|did|can|could|would|will|should|has|have|had)\b)/iu;
+const AUXILIARY_OPENERS =
+  "can|could|would|will|should|shall|do|does|did|is|are|was|were|have|has|had|am|may|might|must";
+const QUESTION_SUBJECTS =
+  "you|i|we|they|he|she|it|the|this|that|these|those|there|anyone|someone|everyone";
+const WH_OPENERS = "what|where|when|why|how|who|which|whose";
+const WH_AUXILIARIES =
+  "is|are|was|were|do|does|did|can|could|would|will|should|has|have|had";
+
+const QUESTION_OPENER_RE = new RegExp(
+  `^(?:(?:${AUXILIARY_OPENERS})\\s+(?:${QUESTION_SUBJECTS})\\b|(?:${WH_OPENERS})\\s+(?:${WH_AUXILIARIES})\\b)`,
+  "iu",
+);
 
 type SentenceSpan = { start: number; end: number };
 
