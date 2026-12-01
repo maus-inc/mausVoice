@@ -1568,19 +1568,15 @@ mod tests {
             frame.pointer_x = (frame.pointer_x - 4.0).max(0.0);
             drag.advance(&frame);
         }
-        let arrival = drag.advance(&frame).x;
-        let mut before = arrival;
-        let mut frames = 0;
-        while before - arrival <= 1.5 && frames < 120 {
+        // Fifteen frames in, the return is at its fastest and the hand has
+        // been still for a quarter of a second, so the pointer's own velocity
+        // is empty and only the displacement's can carry the settle.
+        let mut before = drag.advance(&frame).x;
+        for _ in 0..15 {
             now += FRAME_DT;
             frame.now = now;
             before = drag.advance(&frame).x;
-            frames += 1;
         }
-        assert!(
-            before - arrival > 1.5,
-            "the return never got under way, so there was nothing to interrupt"
-        );
         now += FRAME_DT;
         frame.now = now;
         frame.held = false;
@@ -1590,8 +1586,43 @@ mod tests {
             "the release reversed the return: {before} -> {after}"
         );
         assert!(
-            after - before >= 0.25,
+            after - before >= 0.5,
             "the release stopped the window dead: {before} -> {after}"
+        );
+    }
+
+    /// The return has to read as motion and not as a snap. The 700 stiffness
+    /// this replaced covered the same eight pixels in about a third of a
+    /// second and moved the window 1.5px in a frame at 60Hz.
+    #[test]
+    fn the_return_is_slow_enough_to_read() {
+        let (mut drag, mut frame) = edge_controller();
+        let mut now = 0.0;
+        while frame.pointer_x > 0.0 {
+            now += FRAME_DT;
+            frame.now = now;
+            frame.pointer_x = (frame.pointer_x - 4.0).max(0.0);
+            drag.advance(&frame);
+        }
+        let mut previous = drag.advance(&frame).x;
+        let mut largest: f64 = 0.0;
+        let mut frames = 0;
+        while frames < 120 {
+            now += FRAME_DT;
+            frame.now = now;
+            let x = drag.advance(&frame).x;
+            largest = largest.max((x - previous).abs());
+            previous = x;
+            frames += 1;
+            if x >= crate::edge::EDGE_REST_GAP - 0.05 {
+                break;
+            }
+        }
+        println!("MEASURED frames={frames} largest={largest:.3}");
+        assert!(frames > 8, "the return arrived in a few frames");
+        assert!(
+            largest < 1.2,
+            "a frame of the return moved more than a pixel"
         );
     }
 
@@ -1600,10 +1631,22 @@ mod tests {
     /// instead of the spring easing the window back to the hand.
     #[test]
     fn a_moving_hand_does_not_snap_a_negative_give() {
-        assert!(hold_outside_the_map(-3.0, 0.0) < -2.9, "the give snapped to zero");
-        assert!(hold_outside_the_map(3.0, 0.0) > 2.9, "the give snapped to zero");
-        assert!(hold_outside_the_map(-3.0, 1.0) > -0.1, "the give crossed the map");
-        assert!(hold_outside_the_map(3.0, -1.0) < 0.1, "the give crossed the map");
+        assert!(
+            hold_outside_the_map(-3.0, 0.0) < -2.9,
+            "the give snapped to zero"
+        );
+        assert!(
+            hold_outside_the_map(3.0, 0.0) > 2.9,
+            "the give snapped to zero"
+        );
+        assert!(
+            hold_outside_the_map(-3.0, 1.0) > -0.1,
+            "the give crossed the map"
+        );
+        assert!(
+            hold_outside_the_map(3.0, -1.0) < 0.1,
+            "the give crossed the map"
+        );
     }
 
     /// Drags the pointer from `from` to `to` at about 4px a frame, then holds

@@ -1319,6 +1319,6 @@ mod tests {
     #[test]
     fn one_exposed_side_in_a_narrow_work_area_stays_inside() {
         let rested = rest_axis_between_edges(3.0, 0.0, 8.0, true, false);
-        assert!(rested >= 0.0 && rested <= 8.0, "the axis left the work area");
+        assert!((0.0..=8.0).contains(&rested), "the axis left the work area");
     }
 }

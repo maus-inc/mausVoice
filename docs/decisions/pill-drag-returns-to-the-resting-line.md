@@ -49,8 +49,8 @@ The return is a spring on an additive displacement, not on the window position.
 line, integrated by the critically damped `spring_integrate` at stiffness 300,
 Material 3's slow-spatial spring: the travel is eight pixels, so a stiffer spring
 covers it in a few frames and reads as a correction rather than motion, while 300
-takes about 0.4s and never moves the window more than about a pixel in a frame at
-60Hz. The target is zero while the pointer moves, so the held path stays
+takes about 0.45s, measured on the controller at 60Hz, and never moves the window
+more than 0.90px in a frame. The target is zero while the pointer moves, so the held path stays
 frame-exact and the displacement never lags the hand; after `EDGE_DWELL` 0.16s of
 stillness the target becomes the distance from the drag map to the resting line,
 and the window eases 3.66px to 12px without crossing. Moving again returns the

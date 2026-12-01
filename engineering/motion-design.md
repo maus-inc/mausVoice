@@ -146,8 +146,8 @@ The return is the only spring in the held path, and it runs on a displacement be
 the two maps, never on the window position. Stiffness 300, critically damped, is
 Material 3's slow-spatial spring. Its target is zero while the pointer moves, so the
 hand is never lagged; after `EDGE_DWELL` 0.16s of stillness the target becomes the
-distance to the resting line and the window eases there in about 0.4s, never moving more
-than about a pixel in a frame. Moving again zeroes the target and the displacement
+distance to the resting line and the window eases there in about 0.45s, measured
+frame by frame on the controller, never moving more than 0.90px in a frame. Moving again zeroes the target and the displacement
 decays over about 0.15s rather than snapping. Eight pixels is short enough that a
 stiffness chosen for a longer travel covers it before the eye can read it as motion, so
 the give is deliberately the slowest spring in the app; the displacement is clamped at
