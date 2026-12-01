@@ -4912,8 +4912,12 @@ describe("native pill loading animation behind stage text", () => {
         routesPhase(text, owner, bannerOwner),
         `${label}: phase IPC must update this window's indicator and banner`,
       );
+      // Scope the check to this platform's `fn tick` body. A match anywhere in
+      // the file would still pass after `tick` stopped advancing the loading bar.
+      const tickBody = scopeOf(pathOf.get(path), "fn tick(");
+      assert.ok(tickBody.length > 0, `${label}: fn tick must be found`);
       assert.match(
-        text,
+        tickBody,
         /state\.advance_loading_frame\(\s*LOADING_SPEED,\s*dt,\s*reduced_motion\(\),?\s*\)/,
         `${label}: tick must advance the loading bar and arc via DictationIndicator::advance_loading_frame with dt and reduced_motion()`,
       );
