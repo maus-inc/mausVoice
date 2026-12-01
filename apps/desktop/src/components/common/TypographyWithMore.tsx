@@ -127,6 +127,35 @@ const useOverflowMeasurement = (
   return { isOverflowing, measureOverflow };
 };
 
+/** Controlled/uncontrolled expansion, with latest-callback notification. */
+const useControlledExpansion = ({
+  controlledExpanded,
+  initiallyExpanded,
+  onExpandedChange,
+}: {
+  controlledExpanded: boolean | undefined;
+  initiallyExpanded: boolean;
+  onExpandedChange: ((expanded: boolean) => void) | undefined;
+}): { expanded: boolean; toggleExpanded: () => void } => {
+  const [internalExpanded, setInternalExpanded] = useState(initiallyExpanded);
+  // Always notify through the latest callback so the effect below never has
+  // to resubscribe on a parent's inline closure identity.
+  const onExpandedChangeRef = useRef(onExpandedChange);
+  useEffect(() => {
+    onExpandedChangeRef.current = onExpandedChange;
+  }, [onExpandedChange]);
+  const expanded = controlledExpanded ?? internalExpanded;
+  const setExpanded = (next: boolean | ((prev: boolean) => boolean)) => {
+    const value = typeof next === "function" ? next(expanded) : next;
+    if (controlledExpanded === undefined) {
+      setInternalExpanded(value);
+    }
+    onExpandedChangeRef.current?.(value);
+  };
+  const toggleExpanded = () => setExpanded((prev) => !prev);
+  return { expanded, toggleExpanded };
+};
+
 type TypographyWithMoreState = {
   containerRef: RefObject<HTMLDivElement | null>;
   hiddenTypographyRef: RefObject<HTMLElement | null>;
@@ -162,16 +191,11 @@ const useTypographyWithMore = ({
   onExpandedChange: ((expanded: boolean) => void) | undefined;
   onOverflowChange: ((overflowing: boolean) => void) | undefined;
 }): TypographyWithMoreState => {
-  const [internalExpanded, setInternalExpanded] = useState(initiallyExpanded);
-  const expanded = controlledExpanded ?? internalExpanded;
-  const setExpanded = (next: boolean | ((prev: boolean) => boolean)) => {
-    const value = typeof next === "function" ? next(expanded) : next;
-    if (controlledExpanded === undefined) {
-      setInternalExpanded(value);
-    }
-    onExpandedChange?.(value);
-  };
-  const toggleExpanded = () => setExpanded((prev) => !prev);
+  const { expanded, toggleExpanded } = useControlledExpansion({
+    controlledExpanded,
+    initiallyExpanded,
+    onExpandedChange,
+  });
   const hiddenTypographyRef = useRef<HTMLElement | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
