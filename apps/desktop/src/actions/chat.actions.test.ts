@@ -246,6 +246,23 @@ describe("sendChatMessage", () => {
     expect(acknowledge).not.toHaveBeenCalled();
     expect(runAgentMock).not.toHaveBeenCalled();
   });
+  it("reports a skipped send through onSkipped only, never onPersisted", async () => {
+    const persisted = vi.fn();
+    const skipped = vi.fn();
+    await sendChatMessage("missing", "Draft", persisted, skipped);
+    expect(skipped).toHaveBeenCalledTimes(1);
+    expect(persisted).not.toHaveBeenCalled();
+    expect(runAgentMock).not.toHaveBeenCalled();
+  });
+
+  it("reports a saved send through onPersisted only, never onSkipped", async () => {
+    const persisted = vi.fn();
+    const skipped = vi.fn();
+    await sendChatMessage("conv-1", "Saved draft", persisted, skipped);
+    expect(persisted).toHaveBeenCalledTimes(1);
+    expect(skipped).not.toHaveBeenCalled();
+    expect(runAgentMock).toHaveBeenCalledTimes(1);
+  });
   it("does not fail an already persisted send when its UI callback throws", async () => {
     const acknowledge = vi.fn(() => {
       throw new Error("UI callback failed");

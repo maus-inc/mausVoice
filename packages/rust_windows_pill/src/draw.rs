@@ -3,6 +3,7 @@ use crate::gfx::Gfx;
 use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 use crate::state::{ClickAction, ClickRegion, PillState, RocketPhase};
 use rust_pill_shared::flash_banner::BannerButton;
+use rust_pill_shared::stage_label::{self, LabelMetrics, StageLabel, StageSlot};
 use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
 /// Paints the whole pill window: begins the Direct2D frame, clears, then
@@ -316,6 +317,14 @@ fn draw_edge_gradient(
     gfx.restore();
 }
 
+/// The parts to draw for the current style and stage label. A text-only pill
+/// with no label falls back to the bar, so the pill is never left blank.
+fn loading_presentation(state: &PillState) -> rust_pill_shared::loading_arc::LoadingPresentation {
+    let stage_ref = state.stage_text.borrow();
+    let has_stage_text = rust_pill_shared::active_stage_text(stage_ref.as_deref()).is_some();
+    state.loading_style.get().presentation_for(has_stage_text)
+}
+
 fn draw_loading(
     gfx: &mut Gfx,
     rx: f64,
@@ -325,6 +334,62 @@ fn draw_loading(
     expand_t: f64,
     state: &PillState,
 ) {
+    if loading_presentation(state).arc {
+        draw_loading_circular(gfx, rx, ry, pill_w, pill_h, expand_t, state);
+    } else {
+        draw_loading_bar(gfx, rx, ry, pill_w, pill_h, expand_t, state);
+    }
+}
+
+/// Measures and places the stage label in `slot` with DirectWrite. Every
+/// measurement succeeds, so the label is only skipped when there is no text.
+/// Direct2D positions text by its top-left corner, so the bearings stay zero.
+fn place_stage_label(
+    gfx: &Gfx,
+    stage: &str,
+    slot: StageSlot,
+    pill_y: f64,
+    pill_h: f64,
+    expand_t: f64,
+) -> Option<StageLabel> {
+    stage_label::place(stage, slot, pill_y, pill_h, expand_t, |s| {
+        let (width, height) = gfx.measure_text(s, 12.0, false);
+        Some(LabelMetrics {
+            width,
+            height,
+            x_bearing: 0.0,
+            y_bearing: 0.0,
+        })
+    })
+}
+
+/// Paints a placed stage label at its top-left corner.
+fn paint_stage_label(gfx: &mut Gfx, label: &StageLabel) {
+    gfx.draw_text_top_left(
+        &label.text,
+        label.left,
+        label.top,
+        12.0,
+        false,
+        false,
+        [1.0, 1.0, 1.0, label.alpha],
+    );
+}
+
+/// Draws the verbatim loading bar and the stage text it sits behind.
+#[allow(clippy::too_many_arguments)]
+fn draw_loading_bar(
+    gfx: &mut Gfx,
+    rx: f64,
+    ry: f64,
+    pill_w: f64,
+    pill_h: f64,
+    expand_t: f64,
+    state: &PillState,
+) {
+    // `TextOnly` draws the text with no line and `LineOnly` the line with no
+    // text, so the presentation decides which of the two reaches the layout.
+    let presentation = loading_presentation(state);
     gfx.save();
     gfx.clip_rounded_rect(
         rx,
@@ -335,7 +400,8 @@ fn draw_loading(
     );
 
     let stage_ref = state.stage_text.borrow();
-    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref());
+    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref())
+        .filter(|_| presentation.stage_text);
     let bar = rust_pill_shared::loading_bar_layout(
         rx,
         ry,
@@ -347,7 +413,7 @@ fn draw_loading(
     );
 
     // Paint the loading bar first so it sits dimly behind any stage text.
-    if bar.track_w > 0.0 {
+    if presentation.bar && bar.track_w > 0.0 {
         gfx.fill_rect(
             bar.track_x,
             bar.bar_y,
@@ -368,29 +434,81 @@ fn draw_loading(
     }
 
     if let Some(stage) = stage {
-        let max_w = rust_pill_shared::loading_stage_text_budget(pill_w, EXPANDED_PILL_WIDTH);
-        let stage = rust_pill_shared::text_fit::elide_to_width(stage, max_w, "…", |s| {
-            gfx.measure_text(s, 12.0, false).0
-        });
-        // Feathered scrim behind the rendered bounds, below the text.
-        let (text_w, text_h) = gfx.measure_text(&stage, 12.0, false);
-        if let Some(scrim) = rust_pill_shared::loading_scrim_for_centered_text!(
-            rx, ry, pill_w, pill_h, text_w, text_h, expand_t
-        ) {
-            gfx.fill_loading_scrim(&scrim);
+        let slot = StageSlot::bar(rx, pill_w, EXPANDED_PILL_WIDTH);
+        if let Some(label) = place_stage_label(gfx, stage, slot, ry, pill_h, expand_t) {
+            // Feathered scrim behind the rendered bounds, below the text.
+            if let Some(scrim) = rust_pill_shared::loading_scrim_for_centered_text!(
+                rx,
+                ry,
+                pill_w,
+                pill_h,
+                label.metrics.width,
+                label.metrics.height,
+                expand_t
+            )
+            .filter(|_| presentation.bar)
+            {
+                gfx.fill_loading_scrim(&scrim);
+            }
+            paint_stage_label(gfx, &label);
         }
-        // Reuse the scrim measurement to place the label rather than
-        // measuring the same text again inside a centred draw.
-        let text_alpha = rust_pill_shared::loading_stage_text_alpha(expand_t);
-        gfx.draw_text_top_left(
-            &stage,
-            rx + (pill_w - text_w) / 2.0,
-            ry + (pill_h - text_h) / 2.0,
-            12.0,
-            false,
-            false,
-            [1.0, 1.0, 1.0, text_alpha],
-        );
+    }
+
+    gfx.restore();
+
+    // The edge fade belongs to every loading style, as it did before the
+    // styles existed. Only the bar and the text are chosen by the style.
+    draw_edge_gradient(gfx, rx, ry, pill_w, pill_h, expand_t, state);
+}
+
+/// Draws the circular loading indicator beside the stage text, or alone for
+/// `CircularOnly`, where the arc is centred and no text is drawn.
+///
+/// The arc sits in its own slot at the left end and the text is centred in the
+/// rest, so the text is never drawn behind it. Geometry and painting are shared
+/// with the other renderers through `rust_pill_shared::loading_arc`.
+fn draw_loading_circular(
+    gfx: &mut Gfx,
+    rx: f64,
+    ry: f64,
+    pill_w: f64,
+    pill_h: f64,
+    expand_t: f64,
+    state: &PillState,
+) {
+    gfx.save();
+    gfx.clip_rounded_rect(
+        rx,
+        ry,
+        pill_w,
+        pill_h,
+        pill_radius(pill_w, pill_h, state.inflate_t.get()),
+    );
+
+    let stage_ref = state.stage_text.borrow();
+    // `CircularOnly` draws the arc alone, so no stage text reaches the layout.
+    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref())
+        .filter(|_| state.loading_style.get().shows_stage_text());
+    let layout = rust_pill_shared::loading_arc::circular_loading_layout(
+        rx,
+        ry,
+        pill_w,
+        pill_h,
+        stage.is_some(),
+    );
+    rust_pill_shared::loading_arc::paint_circular_loading(
+        &mut D2DRing::new(gfx, state.path_scratch.borrow_mut()),
+        &layout,
+        state.loading_turn.get(),
+        expand_t,
+        (1.0, 1.0, 1.0),
+    );
+
+    if let Some(stage) = stage {
+        let slot = StageSlot::beside_arc(&layout);
+        if let Some(label) = place_stage_label(gfx, stage, slot, ry, pill_h, expand_t) {
+            paint_stage_label(gfx, &label);
+        }
     }
 
     gfx.restore();
@@ -2203,21 +2321,27 @@ struct D2DRing<'a> {
     gfx: &'a Gfx,
     rgba: [f64; 4],
     width: f64,
-    path: Vec<(f64, f64, f64)>,
+    /// Borrowed from the pill state so the path reuses one allocation.
+    path: std::cell::RefMut<'a, Vec<(f64, f64, f64)>>,
 }
 
 impl<'a> D2DRing<'a> {
-    fn new(gfx: &'a Gfx) -> Self {
+    fn new(gfx: &'a Gfx, path: std::cell::RefMut<'a, Vec<(f64, f64, f64)>>) -> Self {
         Self {
             gfx,
             rgba: [0.0; 4],
             width: 0.0,
-            path: Vec::new(),
+            path,
         }
     }
 }
 
 impl rust_pill_shared::RingPainter for D2DRing<'_> {
+    fn set_round_caps(&mut self) {
+        // Every Windows line draw already uses `round_stroke_style`, which is
+        // round-capped, so there is no per-stroke state to set.
+    }
+
     fn begin_stroke(&mut self, rgba: [f64; 4], width: f64) {
         self.rgba = rgba;
         self.width = width;
@@ -2250,7 +2374,7 @@ impl rust_pill_shared::RingPainter for D2DRing<'_> {
 fn draw_long_press_ring(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
     let (x, y, w, h) = pill_position(state, ww, wh);
     rust_pill_shared::paint_ring_frame(
-        &mut D2DRing::new(gfx),
+        &mut D2DRing::new(gfx, state.path_scratch.borrow_mut()),
         state,
         rust_pill_shared::PillRect::new(x, y, w, h),
         LONG_PRESS_OUTLINE_COLOR,

@@ -111,8 +111,20 @@ export class AgentStrategy extends BaseStrategy {
       getLogger().info(
         `Sending chat message (${sanitizedTranscript.length} chars)`,
       );
-      sendPillStageText(null);
-      await sendChatMessage(this.conversationId, sanitizedTranscript);
+      // The label covers only the short window before the draft is saved.
+      // It is cleared at that point, so the rest of the agent run shows the
+      // loading bar rather than a stale "Sending".
+      sendPillStageText(getIntl().formatMessage({ defaultMessage: "Sending" }));
+      // The label is cleared when the draft is saved, or when it is skipped
+      // because the conversation was deleted. Either way no run continues
+      // under "Sending".
+      const clearSending = () => sendPillStageText(null);
+      await sendChatMessage(
+        this.conversationId,
+        sanitizedTranscript,
+        clearSending,
+        clearSending,
+      );
 
       return {
         shouldContinue: true,
@@ -122,6 +134,9 @@ export class AgentStrategy extends BaseStrategy {
         postProcessWarnings: [],
       };
     } catch (error) {
+      // "Sending" is cleared only once the draft is saved. A failed save never
+      // gets there, so clear the label here or it stays on the pill.
+      sendPillStageText(null);
       getLogger().error(`Chat message failed: ${error}`);
       await showToast({
         message: getIntl().formatMessage({

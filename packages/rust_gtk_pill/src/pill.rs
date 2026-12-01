@@ -88,6 +88,9 @@ fn drain_messages(
             // Only the Win32 pill anchors to a screen edge; the desktop
             // broadcasts the preference, so accept it and ignore it here.
             InMessage::PillPlacement { .. } => {}
+            InMessage::LoadingIndicator { style } => {
+                state_tick.indicator.apply_loading_style(&style);
+            }
             InMessage::Quit => on_quit(quit),
         }
     }
@@ -2253,17 +2256,6 @@ fn tick(state: &PillState, dt: f64) {
         dt,
     );
 
-    // Loading offset
-    if is_loading {
-        let next_offset = rust_pill_shared::advance_loading_offset(
-            state.loading_offset.get(),
-            LOADING_SPEED,
-            dt,
-            reduced_motion(),
-        );
-        state.loading_offset.set(next_offset);
-    }
-
     // Tooltip animation (spring)
     // Hover-revealed in every phase except Paused, so the chevrons stay
     // clickable mid-take. A take that starts under a parked pointer fades
@@ -2337,6 +2329,11 @@ fn tick(state: &PillState, dt: f64) {
 
     // Fireworks
     state.tick_celebration(SPRING_DT);
+
+    // Loading offset
+    if is_loading {
+        state.advance_loading_frame(LOADING_SPEED, dt, reduced_motion());
+    }
 
     // Flame
     tick_flame(state);

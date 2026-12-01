@@ -269,6 +269,19 @@ export const SETTING_ENTRIES: SettingEntry[] = [
   ...settingsForGroup("appearance", "pill", {
     dictation_pill_visibility: ["pill", "show pill", "hide pill"],
     pill_placement: ["pill position", "top", "bottom", "anchor"],
+    pill_loading_indicator: [
+      "loading indicator",
+      "loading",
+      "spinner",
+      "circular",
+      "circular only",
+      "verbatim",
+      "text only",
+      "moving line",
+      "progress",
+      "activity",
+      "transcribing",
+    ],
     show_pill_position_with_modifier_double_tap: [
       "find pill",
       "locate pill",

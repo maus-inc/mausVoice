@@ -4,6 +4,7 @@ use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 use crate::constants::*;
 use crate::state::{ClickAction, ClickRegion, PillState, RocketPhase};
 use rust_pill_shared::flash_banner::BannerButton;
+use rust_pill_shared::stage_label::{self, LabelMetrics, StageLabel, StageSlot};
 use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
 /// Paints the whole pill window: clears, scales for the UI scale factor, then
@@ -328,8 +329,144 @@ fn draw_edge_gradient(
     ctx.restore();
 }
 
+/// The parts to draw for the current style and stage label. A text-only pill
+/// with no label falls back to the bar, so the pill is never left blank.
+fn loading_presentation(state: &PillState) -> rust_pill_shared::loading_arc::LoadingPresentation {
+    let stage_ref = state.stage_text.borrow();
+    let has_stage_text = rust_pill_shared::active_stage_text(stage_ref.as_deref()).is_some();
+    state.loading_style.get().presentation_for(has_stage_text)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_loading(
+    ctx: &Ctx,
+    rx: f64,
+    ry: f64,
+    pill_w: f64,
+    pill_h: f64,
+    radius: f64,
+    expand_t: f64,
+    state: &PillState,
+) {
+    if loading_presentation(state).arc {
+        draw_loading_circular(ctx, rx, ry, pill_w, pill_h, radius, expand_t, state);
+    } else {
+        draw_loading_bar(ctx, rx, ry, pill_w, pill_h, radius, expand_t, state);
+    }
+}
+
+/// Measures and places the stage label in `slot` with CoreGraphics. Every
+/// measurement succeeds, so the label is only skipped when there is no text.
+fn place_stage_label(
+    ctx: &Ctx,
+    stage: &str,
+    slot: StageSlot,
+    pill_y: f64,
+    pill_h: f64,
+    expand_t: f64,
+) -> Option<StageLabel> {
+    ctx.select_font_face("Satoshi", false, false);
+    ctx.set_font_size(12.0);
+    stage_label::place(stage, slot, pill_y, pill_h, expand_t, |s| {
+        let ext = ctx.text_extents(s);
+        Some(LabelMetrics {
+            width: ext.width,
+            height: ext.height,
+            x_bearing: ext.x_bearing,
+            y_bearing: ext.y_bearing,
+        })
+    })
+}
+
+/// Paints a placed stage label. CoreGraphics positions text by its baseline.
+fn paint_stage_label(ctx: &Ctx, label: &StageLabel) {
+    let (x, y) = label.baseline();
+    ctx.set_source_rgba(1.0, 1.0, 1.0, label.alpha);
+    ctx.move_to(x, y);
+    ctx.show_text(&label.text);
+}
+
+/// Draws the verbatim loading bar and the stage text it sits behind.
+#[allow(clippy::too_many_arguments)]
+fn draw_loading_bar(
+    ctx: &Ctx,
+    rx: f64,
+    ry: f64,
+    pill_w: f64,
+    pill_h: f64,
+    radius: f64,
+    expand_t: f64,
+    state: &PillState,
+) {
+    // `TextOnly` draws the text with no line and `LineOnly` the line with no
+    // text, so the presentation decides which of the two reaches the layout.
+    let presentation = loading_presentation(state);
+    ctx.save();
+    gfx::rounded_rect(ctx, rx, ry, pill_w, pill_h, radius);
+    ctx.clip();
+
+    let stage_ref = state.stage_text.borrow();
+    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref())
+        .filter(|_| presentation.stage_text);
+    let bar = rust_pill_shared::loading_bar_layout(
+        rx,
+        ry,
+        pill_w,
+        pill_h,
+        state.loading_offset.get(),
+        expand_t,
+        stage.is_some(),
+    );
+
+    // Paint the loading bar first so it sits dimly behind any stage text.
+    if presentation.bar && bar.track_w > 0.0 {
+        ctx.set_source_rgba(1.0, 1.0, 1.0, bar.track_alpha);
+        ctx.rectangle(bar.track_x, bar.bar_y, bar.track_w, bar.bar_h);
+        ctx.fill();
+
+        if let Some((draw_left, draw_right)) = bar.indicator_span {
+            ctx.set_source_rgba(1.0, 1.0, 1.0, bar.indicator_alpha);
+            ctx.rectangle(draw_left, bar.bar_y, draw_right - draw_left, bar.bar_h);
+            ctx.fill();
+        }
+    }
+
+    if let Some(stage) = stage {
+        let slot = StageSlot::bar(rx, pill_w, EXPANDED_PILL_WIDTH);
+        if let Some(label) = place_stage_label(ctx, stage, slot, ry, pill_h, expand_t) {
+            // Feathered scrim behind the rendered bounds, below the text.
+            if let Some(scrim) = rust_pill_shared::loading_scrim_for_centered_text!(
+                rx,
+                ry,
+                pill_w,
+                pill_h,
+                label.metrics.width,
+                label.metrics.height,
+                expand_t
+            )
+            .filter(|_| presentation.bar)
+            {
+                ctx.draw_loading_scrim(&scrim);
+            }
+            paint_stage_label(ctx, &label);
+        }
+    }
+
+    ctx.restore();
+
+    // The edge fade belongs to every loading style, as it did before the
+    // styles existed. Only the bar and the text are chosen by the style.
+    draw_edge_gradient(ctx, rx, ry, pill_w, pill_h, radius, expand_t);
+}
+
+/// Draws the circular loading indicator beside the stage text, or alone for
+/// `CircularOnly`, where the arc is centred and no text is drawn.
+///
+/// The arc sits in its own slot at the left end and the text is centred in the
+/// rest, so the text is never drawn behind it. Geometry and painting are shared
+/// with the other renderers through `rust_pill_shared::loading_arc`.
+#[allow(clippy::too_many_arguments)]
+fn draw_loading_circular(
     ctx: &Ctx,
     rx: f64,
     ry: f64,
@@ -344,50 +481,29 @@ fn draw_loading(
     ctx.clip();
 
     let stage_ref = state.stage_text.borrow();
-    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref());
-    let bar = rust_pill_shared::loading_bar_layout(
+    // `CircularOnly` draws the arc alone, so no stage text reaches the layout.
+    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref())
+        .filter(|_| state.loading_style.get().shows_stage_text());
+    let layout = rust_pill_shared::loading_arc::circular_loading_layout(
         rx,
         ry,
         pill_w,
         pill_h,
-        state.loading_offset.get(),
-        expand_t,
         stage.is_some(),
     );
-
-    // Paint the loading bar first so it sits dimly behind any stage text.
-    if bar.track_w > 0.0 {
-        ctx.set_source_rgba(1.0, 1.0, 1.0, bar.track_alpha);
-        ctx.rectangle(bar.track_x, bar.bar_y, bar.track_w, bar.bar_h);
-        ctx.fill();
-
-        if let Some((draw_left, draw_right)) = bar.indicator_span {
-            ctx.set_source_rgba(1.0, 1.0, 1.0, bar.indicator_alpha);
-            ctx.rectangle(draw_left, bar.bar_y, draw_right - draw_left, bar.bar_h);
-            ctx.fill();
-        }
-    }
+    rust_pill_shared::loading_arc::paint_circular_loading(
+        &mut CgRing(ctx),
+        &layout,
+        state.loading_turn.get(),
+        expand_t,
+        (1.0, 1.0, 1.0),
+    );
 
     if let Some(stage) = stage {
-        ctx.select_font_face("Satoshi", false, false);
-        ctx.set_font_size(12.0);
-        let max_w = rust_pill_shared::loading_stage_text_budget(pill_w, EXPANDED_PILL_WIDTH);
-        let stage = rust_pill_shared::text_fit::elide_to_width(stage, max_w, "…", |s| {
-            ctx.text_extents(s).width
-        });
-        let ext = ctx.text_extents(&stage);
-        let tx = rx + (pill_w - ext.width) / 2.0 - ext.x_bearing;
-        let ty = ry + (pill_h - ext.height) / 2.0 - ext.y_bearing;
-        // Feathered scrim behind the rendered bounds, below the text.
-        if let Some(scrim) = rust_pill_shared::loading_scrim_for_centered_text!(
-            rx, ry, pill_w, pill_h, ext.width, ext.height, expand_t
-        ) {
-            ctx.draw_loading_scrim(&scrim);
+        let slot = StageSlot::beside_arc(&layout);
+        if let Some(label) = place_stage_label(ctx, stage, slot, ry, pill_h, expand_t) {
+            paint_stage_label(ctx, &label);
         }
-        let text_alpha = rust_pill_shared::loading_stage_text_alpha(expand_t);
-        ctx.set_source_rgba(1.0, 1.0, 1.0, text_alpha);
-        ctx.move_to(tx, ty);
-        ctx.show_text(&stage);
     }
 
     ctx.restore();
@@ -2054,7 +2170,7 @@ fn wrap_text(ctx: &Ctx, text: &str, max_width: f64) -> Vec<String> {
 /// Core Graphics adapter for the shared ring painter.
 struct CgRing<'a>(&'a Ctx);
 
-rust_pill_shared::impl_cairo_ring_painter!(CgRing<'_>, TAU);
+rust_pill_shared::impl_cairo_ring_painter!(CgRing<'_>, TAU, |ctx| ctx.set_line_cap_round());
 
 fn draw_long_press_ring(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     let (x, y, w, h) = pill_position(state, ww, wh);
