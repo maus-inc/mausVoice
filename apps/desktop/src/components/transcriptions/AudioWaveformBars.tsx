@@ -1,5 +1,5 @@
 import { Box } from "@mui/material";
-import { useState } from "react";
+import { useMemo } from "react";
 import { ink, onDark } from "../../styles/palette";
 
 type AudioWaveformBarsProps = {
@@ -19,7 +19,13 @@ export const AudioWaveformBars = ({
   barWidth,
   progressPercent,
 }: AudioWaveformBarsProps) => {
-  const [barKeys] = useState(() => values.map(() => crypto.randomUUID()));
+  // Regenerate only when the bar count changes (a different clip was loaded);
+  // otherwise per-bar identity stays stable across renders. The bars never
+  // reorder, so length is the whole identity problem.
+  const barKeys = useMemo(
+    () => Array.from({ length: values.length }, () => crypto.randomUUID()),
+    [values.length],
+  );
   const clamped = Math.min(Math.max(progressPercent, 0), 100) / 100;
   const playedBars = Math.floor(clamped * values.length);
   return (
