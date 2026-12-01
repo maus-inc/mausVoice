@@ -25,6 +25,10 @@ import {
   type HeaderMetrics,
 } from "./collapsingHeader";
 
+type BandContainerProps = Omit<ContainerProps, "children" | "sx"> & {
+  sx?: SystemStyleObject<Theme>;
+};
+
 export type CollapsingHeaderPageProps = Omit<
   BoxProps,
   "title" | "children" | "sx"
@@ -72,10 +76,6 @@ const measureRootSx: SxProps<Theme> = {
   visibility: "hidden",
   pointerEvents: "none",
   overflow: "hidden",
-};
-
-type BandContainerProps = Omit<ContainerProps, "children" | "sx"> & {
-  sx?: SystemStyleObject<Theme>;
 };
 
 const expandedBandPadding: SystemStyleObject<Theme> = { pt: 1, pb: 4 };

@@ -181,10 +181,13 @@ describe("CollapsingHeaderPage", () => {
       expect(scroller().scrollTop).toBe(0);
     });
 
-    it("does nothing on mount for a pane that already starts at the top", () => {
+    it("leaves the scroll alone when the key does not change", () => {
+      render({ resetKey: "appearance" });
+      scroller().scrollTop = 300;
+
       render({ resetKey: "appearance" });
 
-      expect(scroller().scrollTop).toBe(0);
+      expect(scroller().scrollTop).toBe(300);
     });
   });
 });
