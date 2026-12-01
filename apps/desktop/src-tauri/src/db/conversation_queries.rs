@@ -87,26 +87,11 @@ pub async fn delete_conversation(pool: SqlitePool, id: &str) -> Result<(), sqlx:
 #[cfg(test)]
 mod tests {
     use super::delete_conversation;
-    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+    use crate::db::test_support::in_memory_pool;
     use sqlx::SqlitePool;
 
-    /// One connection, because `sqlite::memory:` is per-connection and the pragma is too --
-    /// a second connection would be a second, empty database with foreign keys OFF.
     async fn conversation_pool() -> SqlitePool {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            // `in_memory(true)`, NOT `.filename("sqlite::memory:")`. The latter looks
-            // right and is not: `SqlitePoolOptions::connect("sqlite::memory:")` special-cases
-            // that string, while `filename` takes it as a literal path -- and SQLite then tries
-            // to create a file with that name. Measured: code 14, "unable to open database file",
-            // from all three tests at once.
-            .connect_with(
-                SqliteConnectOptions::new()
-                    .in_memory(true)
-                    .foreign_keys(true),
-            )
-            .await
-            .expect("connect");
+        let pool = in_memory_pool().await;
         sqlx::query(
             "CREATE TABLE conversations (id TEXT PRIMARY KEY, title TEXT, updated_at TEXT)",
         )

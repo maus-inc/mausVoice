@@ -2,6 +2,7 @@ import {
   AgentMode,
   DictationPillVisibility,
   Nullable,
+  PillLoadingIndicator,
   PillLocateGestureModifier,
   PillPlacement,
   PillResetMonitorStrategy,
@@ -79,6 +80,7 @@ type LocalUserPreferences = {
   elevenLabsKeytermsEnabled?: boolean;
   inDictationStyleSwitchingEnabled?: boolean;
   pillLocateGestureModifier?: Nullable<string>;
+  pillLoadingIndicator?: Nullable<string>;
   hallucinationFilterEnabled?: boolean;
   fastStyleShortDictationsEnabled?: boolean;
   reviewBeforeInsert?: Nullable<boolean>;
@@ -114,6 +116,16 @@ const normalizePillLocateGestureModifier = (
   value: Nullable<string> | undefined,
 ): PillLocateGestureModifier =>
   value === "alt" || value === "shift" || value === "control" ? value : "none";
+
+const normalizePillLoadingIndicator = (
+  value: Nullable<string> | undefined,
+): PillLoadingIndicator =>
+  value === "circular" ||
+  value === "circular-only" ||
+  value === "text-only" ||
+  value === "line-only"
+    ? value
+    : "verbatim";
 
 const normalizePillPlacement = (
   value: Nullable<string> | undefined,
@@ -275,6 +287,9 @@ const fromLocalFeaturePreferences = (preferences: LocalUserPreferences) => ({
   pillLocateGestureModifier: normalizePillLocateGestureModifier(
     preferences.pillLocateGestureModifier,
   ),
+  pillLoadingIndicator: normalizePillLoadingIndicator(
+    preferences.pillLoadingIndicator,
+  ),
   hallucinationFilterEnabled: orTrue(preferences.hallucinationFilterEnabled),
   fastStyleShortDictationsEnabled:
     preferences.fastStyleShortDictationsEnabled ?? true,
@@ -367,6 +382,7 @@ const toLocalFeaturePreferences = (preferences: UserPreferences) => ({
   inDictationStyleSwitchingEnabled:
     preferences.inDictationStyleSwitchingEnabled,
   pillLocateGestureModifier: preferences.pillLocateGestureModifier,
+  pillLoadingIndicator: preferences.pillLoadingIndicator,
   hallucinationFilterEnabled: preferences.hallucinationFilterEnabled,
   fastStyleShortDictationsEnabled: preferences.fastStyleShortDictationsEnabled,
   reviewBeforeInsert: orNull(preferences.reviewBeforeInsert),

@@ -417,6 +417,7 @@ const createOnboardingPreferences = (
   handsFreeDelayMs: DEFAULT_HANDS_FREE_DELAY_MS,
   inDictationStyleSwitchingEnabled: false,
   pillLocateGestureModifier: "none",
+  pillLoadingIndicator: "verbatim",
   hallucinationFilterEnabled: true,
   fastStyleShortDictationsEnabled: true,
   reviewBeforeInsert: null,

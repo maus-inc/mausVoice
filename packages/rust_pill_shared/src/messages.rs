@@ -215,6 +215,15 @@ pub enum InMessage {
     PillPlacement {
         placement: String,
     },
+    /// The user's loading indicator choice: `verbatim` (the sweeping bar and
+    /// the stage text, the default), `circular` (the arc beside the stage
+    /// text), `circular-only` (the arc alone), `text-only` (the stage text
+    /// alone), or `line-only` (the sweeping bar alone). Every platform accepts
+    /// it. An unknown value is read as `verbatim`, so a bad preference never
+    /// hides the loading state.
+    LoadingIndicator {
+        style: String,
+    },
     /// Ask the pill to re-publish its current geometry.
     ///
     /// The pill only emits `PositionChanged` when the user moves it, so a
@@ -330,7 +339,18 @@ pub fn start_stdin_reader(sender: std::sync::mpsc::Sender<InMessage>) {
 
 #[cfg(test)]
 mod review_localization_tests {
-    use super::PillReview;
+    use super::{InMessage, PillReview};
+
+    #[test]
+    fn loading_indicator_wire_message_carries_the_style() {
+        let msg: InMessage =
+            serde_json::from_str(r#"{"type":"loading_indicator","style":"circular-only"}"#)
+                .expect("parse the loading indicator message");
+        match msg {
+            InMessage::LoadingIndicator { style } => assert_eq!(style, "circular-only"),
+            _ => panic!("expected the loading indicator variant"),
+        }
+    }
 
     #[test]
     fn review_edit_label_accepts_legacy_and_localized_payloads() {

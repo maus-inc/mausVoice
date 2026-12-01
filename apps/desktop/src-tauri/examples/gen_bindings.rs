@@ -107,6 +107,7 @@ fn main() {
         set_menu_icon,
         set_phase,
         set_pill_placement,
+        set_pill_loading_indicator,
         set_pill_visibility,
         set_pill_visibility_menu_state,
         set_pill_window_size,

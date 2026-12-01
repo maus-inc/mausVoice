@@ -7,6 +7,7 @@ use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 use crate::constants::*;
 use crate::state::{rect_contains, ClickAction, ClickRegion, PillState, RocketPhase};
 use rust_pill_shared::flash_banner::BannerButton;
+use rust_pill_shared::stage_label::{self, LabelMetrics, StageLabel, StageSlot};
 use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
 // Cairo retains paint errors on the context; the draw callback reports them.
@@ -254,7 +255,8 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
 /// Cairo adapter for the shared ring painter.
 struct CairoRing<'a>(&'a cairo::Context);
 
-rust_pill_shared::impl_cairo_ring_painter!(CairoRing<'_>, 2.0 * PI);
+rust_pill_shared::impl_cairo_ring_painter!(CairoRing<'_>, 2.0 * PI, |cr| cr
+    .set_line_cap(cairo::LineCap::Round));
 
 fn draw_long_press_ring(
     cr: &cairo::Context,
@@ -417,8 +419,160 @@ fn draw_stage_scrim(cr: &cairo::Context, scrim: &rust_pill_shared::LoadingStageS
     let _ = cr.restore();
 }
 
+/// The parts to draw for the current style and stage label. A text-only pill
+/// with no label falls back to the bar, so the pill is never left blank.
+fn loading_presentation(state: &PillState) -> rust_pill_shared::loading_arc::LoadingPresentation {
+    let stage_ref = state.stage_text.borrow();
+    let has_stage_text = rust_pill_shared::active_stage_text(stage_ref.as_deref()).is_some();
+    state.loading_style.get().presentation_for(has_stage_text)
+}
+
+/// The stage label's layout. Pango, not Cairo's toy text API: the toy API picks
+/// one face and never falls back, so Chinese and Korean stage text drew as empty
+/// boxes. Pango walks the system's fallback fonts for the scripts Satoshi lacks.
+fn stage_label_layout(cr: &cairo::Context, text: &str) -> pango::Layout {
+    let layout = pangocairo::functions::create_layout(cr);
+    // An absolute size is 12 device pixels, the size the cairo text used. A
+    // point size would scale with the resolution and draw about a third larger.
+    let mut font = pango::FontDescription::from_string("Satoshi");
+    font.set_absolute_size(12.0 * f64::from(pango::SCALE));
+    layout.set_font_description(Some(&font));
+    layout.set_text(text);
+    layout
+}
+
+/// Measures and places the stage label in `slot`, or `None` when there is
+/// nothing to draw.
+fn place_stage_label(
+    cr: &cairo::Context,
+    stage: &str,
+    slot: StageSlot,
+    pill_y: f64,
+    pill_h: f64,
+    expand_t: f64,
+) -> Option<StageLabel> {
+    stage_label::place(stage, slot, pill_y, pill_h, expand_t, |s| {
+        let layout = stage_label_layout(cr, s);
+        let (width, height) = layout.pixel_size();
+        // The layout's top is the box top, so the baseline sits `baseline` below it.
+        let baseline = f64::from(layout.baseline()) / f64::from(pango::SCALE);
+        Some(LabelMetrics {
+            width: f64::from(width),
+            height: f64::from(height),
+            x_bearing: 0.0,
+            y_bearing: -baseline,
+        })
+    })
+}
+
+/// Paints a placed stage label with its layout's top-left at the label's box.
+fn paint_stage_label(cr: &cairo::Context, label: &StageLabel) {
+    let layout = stage_label_layout(cr, &label.text);
+    cr.set_source_rgba(1.0, 1.0, 1.0, label.alpha);
+    cr.move_to(label.left, label.top);
+    pangocairo::functions::show_layout(cr, &layout);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_loading(
+    cr: &cairo::Context,
+    rx: f64,
+    ry: f64,
+    pill_w: f64,
+    pill_h: f64,
+    radius: f64,
+    expand_t: f64,
+    state: &PillState,
+) {
+    if loading_presentation(state).arc {
+        draw_loading_circular(cr, rx, ry, pill_w, pill_h, radius, expand_t, state);
+    } else {
+        draw_loading_bar(cr, rx, ry, pill_w, pill_h, radius, expand_t, state);
+    }
+}
+
+/// Draws the sweeping loading line and the stage text, as the style's
+/// presentation selects. `Verbatim` draws both, `LineOnly` the line alone and
+/// `TextOnly` the text alone.
+#[allow(clippy::too_many_arguments)]
+fn draw_loading_bar(
+    cr: &cairo::Context,
+    rx: f64,
+    ry: f64,
+    pill_w: f64,
+    pill_h: f64,
+    radius: f64,
+    expand_t: f64,
+    state: &PillState,
+) {
+    let presentation = loading_presentation(state);
+    cr.save().ok();
+    rounded_rect(cr, rx, ry, pill_w, pill_h, radius);
+    cr.clip();
+
+    let stage_ref = state.stage_text.borrow();
+    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref())
+        .filter(|_| presentation.stage_text);
+    let bar = rust_pill_shared::loading_bar_layout(
+        rx,
+        ry,
+        pill_w,
+        pill_h,
+        state.loading_offset.get(),
+        expand_t,
+        stage.is_some(),
+    );
+
+    // Paint the loading bar first so it sits dimly behind any stage text.
+    if presentation.bar && bar.track_w > 0.0 {
+        cr.set_source_rgba(1.0, 1.0, 1.0, bar.track_alpha);
+        cr.rectangle(bar.track_x, bar.bar_y, bar.track_w, bar.bar_h);
+        let _ = cr.fill();
+
+        if let Some((draw_left, draw_right)) = bar.indicator_span {
+            cr.set_source_rgba(1.0, 1.0, 1.0, bar.indicator_alpha);
+            cr.rectangle(draw_left, bar.bar_y, draw_right - draw_left, bar.bar_h);
+            let _ = cr.fill();
+        }
+    }
+
+    if let Some(stage) = stage {
+        let slot = StageSlot::bar(rx, pill_w, EXPANDED_PILL_WIDTH);
+        if let Some(label) = place_stage_label(cr, stage, slot, ry, pill_h, expand_t) {
+            // Feathered scrim behind the rendered bounds, below the text.
+            if let Some(scrim) = rust_pill_shared::loading_scrim_for_centered_text!(
+                rx,
+                ry,
+                pill_w,
+                pill_h,
+                label.metrics.width,
+                label.metrics.height,
+                expand_t
+            )
+            .filter(|_| presentation.bar)
+            {
+                draw_stage_scrim(cr, &scrim);
+            }
+            paint_stage_label(cr, &label);
+        }
+    }
+
+    cr.restore().ok();
+
+    // The edge fade belongs to every loading style, as it did before the
+    // styles existed. Only the bar and the text are chosen by the style.
+    draw_edge_gradient(cr, rx, ry, pill_w, pill_h, radius, expand_t);
+}
+
+/// Draws the circular loading indicator beside the stage text, or alone for
+/// `CircularOnly`, where the arc is centred and no text is drawn.
+///
+/// The arc sits in its own slot at the left end and the text is centred in the
+/// rest, so the text is never drawn behind it. The geometry and the painting
+/// are shared with the other renderers, so this only sets up the clip, the
+/// text and the edge gradient the verbatim path also uses.
+#[allow(clippy::too_many_arguments)]
+fn draw_loading_circular(
     cr: &cairo::Context,
     rx: f64,
     ry: f64,
@@ -433,69 +587,28 @@ fn draw_loading(
     cr.clip();
 
     let stage_ref = state.stage_text.borrow();
-    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref());
-    let bar = rust_pill_shared::loading_bar_layout(
+    // `CircularOnly` draws the arc alone, so no stage text reaches the layout.
+    let stage = rust_pill_shared::active_stage_text(stage_ref.as_deref())
+        .filter(|_| state.loading_style.get().shows_stage_text());
+    let layout = rust_pill_shared::loading_arc::circular_loading_layout(
         rx,
         ry,
         pill_w,
         pill_h,
-        state.loading_offset.get(),
-        expand_t,
         stage.is_some(),
     );
-
-    // Paint the loading bar first so it sits dimly behind any stage text.
-    if bar.track_w > 0.0 {
-        cr.set_source_rgba(1.0, 1.0, 1.0, bar.track_alpha);
-        cr.rectangle(bar.track_x, bar.bar_y, bar.track_w, bar.bar_h);
-        let _ = cr.fill();
-
-        if let Some((draw_left, draw_right)) = bar.indicator_span {
-            cr.set_source_rgba(1.0, 1.0, 1.0, bar.indicator_alpha);
-            cr.rectangle(draw_left, bar.bar_y, draw_right - draw_left, bar.bar_h);
-            let _ = cr.fill();
-        }
-    }
+    rust_pill_shared::loading_arc::paint_circular_loading(
+        &mut CairoRing(cr),
+        &layout,
+        state.loading_turn.get(),
+        expand_t,
+        (1.0, 1.0, 1.0),
+    );
 
     if let Some(stage) = stage {
-        cr.select_font_face(
-            "Satoshi",
-            cairo::FontSlant::Normal,
-            cairo::FontWeight::Normal,
-        );
-        cr.set_font_size(12.0);
-        let max_w = rust_pill_shared::loading_stage_text_budget(pill_w, EXPANDED_PILL_WIDTH);
-        let stage = rust_pill_shared::text_fit::elide_to_width(stage, max_w, "…", |s| {
-            cr.text_extents(s).map(|ext| ext.width()).unwrap_or(0.0)
-        });
-        // Cairo only fails to measure when the font backend is already in an
-        // error state, so there is no origin worth falling back to: the Ok arm
-        // below hands move_to a left edge and a baseline, not a centre point,
-        // and the pill centre would draw the label from the middle of the word
-        // on the pill's mid-line. Skip the label for this frame instead. This
-        // also keeps the failure inside the drawing area's draw callback, where
-        // unwinding out of the signal trampoline aborts the process rather than
-        // just skipping the frame.
-        if let Ok(ext) = cr.text_extents(&stage) {
-            // Feathered scrim behind the rendered bounds, below the text.
-            if let Some(scrim) = rust_pill_shared::loading_scrim_for_centered_text!(
-                rx,
-                ry,
-                pill_w,
-                pill_h,
-                ext.width(),
-                ext.height(),
-                expand_t
-            ) {
-                draw_stage_scrim(cr, &scrim);
-            }
-            let text_alpha = rust_pill_shared::loading_stage_text_alpha(expand_t);
-            cr.set_source_rgba(1.0, 1.0, 1.0, text_alpha);
-            cr.move_to(
-                rx + (pill_w - ext.width()) / 2.0 - ext.x_bearing(),
-                ry + (pill_h - ext.height()) / 2.0 - ext.y_bearing(),
-            );
-            let _ = cr.show_text(&stage);
+        let slot = StageSlot::beside_arc(&layout);
+        if let Some(label) = place_stage_label(cr, stage, slot, ry, pill_h, expand_t) {
+            paint_stage_label(cr, &label);
         }
     }
 

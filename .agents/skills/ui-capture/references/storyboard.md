@@ -10,6 +10,7 @@ underneath the whole run.
 | --- | --- | --- | --- |
 | `name` | string | `capture` | Label used in the timeline and the badge |
 | `colorScheme` | `"light"` \| `"dark"` | `"light"` | Emulated `prefers-color-scheme`. The app follows it, so a dark clip is a setting rather than a second storyboard (`--dark` does the same from the CLI) |
+| `locale` | BCP-47 tag, e.g. `"pt-BR"` | browser default | Sets the browser locale, which the app reads from `navigator.languages`. Invalid tags fail before the browser starts, so a wrong language cannot be recorded silently |
 | `reducedMotion` | `"no-preference"` \| `"reduce"` | `"no-preference"` | Emulated `prefers-reduced-motion`. Record the reduced path as its own clip when the change touches it (`--reduced-motion`) |
 | `url` | string | `http://127.0.0.1:1420/` | Page to open. Use `?seed=project` for the fake open project. It has to be on the app's origin, and that is the only origin allowed: the capture browser is local and unsandboxed, so another host, or another local port, is another service this storyboard has no business reaching. `--allow-external-origin` is the explicit exception |
 | `userAgent` | string | browser default | Sent as the user agent. The desktop bundle detects its platform from it, so a macOS-only path needs a macOS user agent. Leave unset for everything else |

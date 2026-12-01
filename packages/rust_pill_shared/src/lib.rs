@@ -18,11 +18,13 @@ pub mod indicator;
 pub mod ipc;
 pub mod layout;
 pub mod level;
+pub mod loading_arc;
 pub mod messages;
 pub mod placement;
 pub mod restore;
 pub mod review_key;
 pub mod spring;
+pub mod stage_label;
 pub mod text_fit;
 
 use std::cell::{Cell, RefCell};
@@ -1232,6 +1234,9 @@ impl RingPaint {
 /// used to be reimplemented per platform and drifted; the loop now lives in
 /// [`paint_ring`] and each backend only supplies these primitives.
 pub trait RingPainter {
+    /// Use round line caps for every stroke that follows, so the arc and the
+    /// track end the same way on every platform.
+    fn set_round_caps(&mut self);
     /// Start a stroked path in `rgba` at `width`.
     fn begin_stroke(&mut self, rgba: [f64; 4], width: f64);
     fn move_to(&mut self, x: f64, y: f64);
@@ -1420,8 +1425,13 @@ pub fn pill_radius(pill_w: f64, pill_h: f64, inflate: f64) -> f64 {
 /// `0`; Cairo's `Result`-returning `stroke`/`fill` are discarded uniformly.
 #[macro_export]
 macro_rules! impl_cairo_ring_painter {
-    ($ty:ty, $tau:expr) => {
+    ($ty:ty, $tau:expr, |$cr:ident| $cap:expr) => {
         impl $crate::RingPainter for $ty {
+            fn set_round_caps(&mut self) {
+                let $cr = &self.0;
+                $cap;
+            }
+
             fn begin_stroke(&mut self, rgba: [f64; 4], width: f64) {
                 self.0.set_line_width(width);
                 self.0.set_source_rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
@@ -4864,24 +4874,85 @@ mod tests {
             let path = manifest.join(format!("../{crate_dir}/src/draw.rs"));
             let src = std::fs::read_to_string(&path)
                 .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
-            let raw_body = src
-                .split("fn draw_loading(")
-                .nth(1)
-                .and_then(|rest| rest.split("\n}\n").next())
-                .unwrap_or_else(|| panic!("{crate_dir}: draw_loading not found"));
-            let body: String = raw_body
-                .lines()
-                .map(|line| line.split("//").next().unwrap_or(""))
-                .collect::<Vec<_>>()
-                .join("\n");
+            let function_body = |name: &str| -> String {
+                let raw = src
+                    .split(&format!("fn {name}("))
+                    .nth(1)
+                    .and_then(|rest| rest.split("\n}\n").next())
+                    .unwrap_or_else(|| panic!("{crate_dir}: {name} not found"));
+                raw.lines()
+                    .map(|line| line.split("//").next().unwrap_or(""))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
 
+            // The dispatcher picks one of the two indicators and nothing else.
+            let dispatch = function_body("draw_loading");
+            assert!(dispatch.contains("draw_loading_circular("), "{crate_dir}");
+            assert!(dispatch.contains("draw_loading_bar("), "{crate_dir}");
+            assert!(
+                !dispatch.contains(".save()") && !dispatch.contains("fill"),
+                "{crate_dir}"
+            );
+
+            // The circular indicator never paints a scrim behind text and
+            // draws the arc before the label. The label is placed in the slot
+            // beside the arc and painted by the shared helpers, so the
+            // placement cannot drift between renderers.
+            let circular = function_body("draw_loading_circular");
+            assert!(circular.contains("paint_circular_loading("), "{crate_dir}");
+            assert!(
+                circular.contains("StageSlot::beside_arc(&layout)"),
+                "{crate_dir}: the label must sit in the slot beside the arc"
+            );
+            assert!(circular.contains("place_stage_label("), "{crate_dir}");
+            assert!(circular.contains("paint_stage_label("), "{crate_dir}");
+            assert!(
+                !circular.contains("loading_scrim_for_centered_text!("),
+                "{crate_dir}"
+            );
+            assert!(
+                circular.find("paint_circular_loading(").unwrap()
+                    < circular.find("paint_stage_label(").unwrap(),
+                "{crate_dir}: arc must be painted before the text"
+            );
+            assert_eq!(
+                circular.matches("draw_edge_gradient(").count(),
+                1,
+                "{crate_dir}"
+            );
+            assert_eq!(
+                circular.matches(".save()").count(),
+                circular.matches(".restore()").count(),
+                "{crate_dir}: circular save/restore must balance"
+            );
+
+            // The verbatim bar keeps the single-exit layout it has always had.
+            let body = function_body("draw_loading_bar");
             assert!(!body.contains("return;"));
             assert!(body.contains("rust_pill_shared::active_stage_text("));
             assert!(body.contains("bar.track_alpha") && body.contains("bar.indicator_alpha"));
-            assert!(body.contains("rust_pill_shared::loading_stage_text_alpha("));
-            assert!(body.contains("rust_pill_shared::loading_stage_text_budget("));
+            assert!(body.contains("StageSlot::bar(rx, pill_w, EXPANDED_PILL_WIDTH)"));
+            assert!(body.contains("place_stage_label("));
+            assert!(body.contains("paint_stage_label("));
             assert!(body.contains("rust_pill_shared::loading_scrim_for_centered_text!("));
-            assert!(body.contains("rust_pill_shared::text_fit::elide_to_width("));
+            // Trimming, alpha and the centring budget are shared, so neither
+            // loading body repeats them.
+            for body_name in ["draw_loading_bar", "draw_loading_circular"] {
+                let text = function_body(body_name);
+                for shared_only in [
+                    "elide_to_width(",
+                    "loading_stage_text_budget(",
+                    "loading_stage_text_alpha(",
+                ] {
+                    assert!(
+                        !text.contains(shared_only),
+                        "{crate_dir}: {body_name} must not repeat {shared_only}"
+                    );
+                }
+            }
+            assert!(src.contains("fn place_stage_label("), "{crate_dir}");
+            assert!(src.contains("fn paint_stage_label("), "{crate_dir}");
             let bar_pos = body.find("rust_pill_shared::loading_bar_layout(").unwrap();
             let stage_pos = body.find("if let Some(stage) = stage").unwrap();
             let scrim_pos = body

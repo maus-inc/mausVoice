@@ -31,6 +31,7 @@ on:
       # any of them is exactly the edit most likely to break it. Name both the
       # suite and the skill it reads, or the guard only runs on unrelated edits.
       - "scripts/ci/ui-capture-overlay.test.mjs"
+      - "scripts/ci/ui-capture-locale.test.mjs"
       - ".agents/skills/ui-capture/**"
       # The guard reads these, so a change to one of them is exactly the edit
       # most likely to break it and the one that would not start the job.
@@ -349,6 +350,12 @@ jobs:
         # geometry model assumes. It failed 10 of its 13 behavioral checks on the
         # pre-fix overlay, so it is a regression guard, not a tautology.
         run: node --test scripts/ci/ui-capture-overlay.test.mjs
+      - name: Test the ui-capture locale option
+        # The capture skill maps a locale to its UI language and region. This
+        # suite pins that mapping. It is run here, not only from the package
+        # script, because no workflow calls `test:qa-docs`, so without this step
+        # the suite never gates a merge.
+        run: node --test scripts/ci/ui-capture-locale.test.mjs
       - name: Test the Chromium installer's cache and staging logic
         # The installer decides "already installed" from a manifest and sweeps
         # leftover partial extractions. Both are easy to get subtly wrong in ways

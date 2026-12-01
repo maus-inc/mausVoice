@@ -2,6 +2,7 @@ import type {
   AgentMode,
   DictationPillVisibility,
   Nullable,
+  PillLoadingIndicator,
   PillLocateGestureModifier,
   PillPlacement,
   PillResetMonitorStrategy,
@@ -58,6 +59,8 @@ export type UserPreferences = {
   inDictationStyleSwitchingEnabled: boolean;
   /** Which modifier double-tap replays the pill outline; "none" disables it. */
   pillLocateGestureModifier: PillLocateGestureModifier;
+  /** Loading indicator style for the native pill; "verbatim" is the default. */
+  pillLoadingIndicator: PillLoadingIndicator;
   /** Suppress common silence hallucinations before post-processing. */
   hallucinationFilterEnabled: boolean;
   /**

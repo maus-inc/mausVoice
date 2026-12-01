@@ -2433,10 +2433,15 @@ pub async fn daily_activity_list(
 #[tauri::command]
 #[specta::specta]
 pub async fn user_preferences_set(
-    preferences: crate::domain::UserPreferences,
+    mut preferences: crate::domain::UserPreferences,
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<crate::domain::UserPreferences, String> {
     validate_pill_locate_gesture_modifier(&preferences.pill_locate_gesture_modifier)?;
+    // An unknown loading indicator is stored as the default rather than
+    // failing the whole save, so the rest of the user's settings still land.
+    preferences.pill_loading_indicator =
+        crate::domain::normalize_pill_loading_indicator(&preferences.pill_loading_indicator)
+            .to_string();
     let _write_guard = acquire_local_data_write_guard().await?;
     crate::db::preferences_queries::upsert_user_preferences(database.pool(), &preferences)
         .await
@@ -5671,6 +5676,27 @@ pub fn set_pill_placement(app: AppHandle, placement: String) -> Result<(), Strin
     validate_pill_placement(&placement)?;
     crate::platform::overlay::notify_pill_placement(&app, &placement);
     Ok(())
+}
+
+/// Forwards the user's loading indicator choice to the native pill. The value
+/// is checked against the accept-list first, so an IPC caller cannot push an
+/// unknown style to the renderer.
+#[tauri::command]
+#[specta::specta]
+pub fn set_pill_loading_indicator(app: AppHandle, style: String) -> Result<(), String> {
+    validate_pill_loading_indicator(&style)?;
+    crate::platform::overlay::notify_pill_loading_indicator(&app, &style);
+    Ok(())
+}
+
+/// Accept-list for [`set_pill_loading_indicator`]. Kept separate so the policy is
+/// unit-testable without an `AppHandle`.
+fn validate_pill_loading_indicator(style: &str) -> Result<(), String> {
+    if crate::domain::PILL_LOADING_INDICATOR_VALUES.contains(&style) {
+        Ok(())
+    } else {
+        Err(format!("invalid pill loading indicator: {style:?}"))
+    }
 }
 
 /// Accept-list for [`set_pill_placement`]; kept separate so the policy is
@@ -9239,6 +9265,18 @@ mod tests {
             "always_on_top",
             "hidden" | "persistent" | "while_active"
         ));
+    }
+
+    #[test]
+    fn pill_loading_indicator_accepts_the_five_styles_only() {
+        assert!(validate_pill_loading_indicator("verbatim").is_ok());
+        assert!(validate_pill_loading_indicator("circular").is_ok());
+        assert!(validate_pill_loading_indicator("circular-only").is_ok());
+        assert!(validate_pill_loading_indicator("text-only").is_ok());
+        assert!(validate_pill_loading_indicator("line-only").is_ok());
+        assert!(validate_pill_loading_indicator("").is_err());
+        assert!(validate_pill_loading_indicator("spinner").is_err());
+        assert!(validate_pill_loading_indicator("Circular").is_err());
     }
 
     #[test]

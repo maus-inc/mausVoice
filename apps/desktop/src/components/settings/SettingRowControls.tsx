@@ -4,11 +4,14 @@ import {
   Select,
   TextField,
   type SelectChangeEvent,
+  type SxProps,
+  type Theme,
 } from "@mui/material";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type HTMLAttributes, type ReactNode } from "react";
 import {
   chromeSelectMenuItemSx,
   chromeSelectMenuProps,
+  chromeMenuPaperSx,
 } from "../common/chromeMenu";
 import { settingAnchorId } from "./settings-routes";
 
@@ -27,6 +30,8 @@ export type SettingSelectOption<Value extends string> = {
   node?: ReactNode;
   /** Accessible name for the menu row when `node` replaces the visible text. */
   ariaLabel?: string;
+  /** Stable hook for capture scripts. Never shown and never translated. */
+  testId?: string;
 };
 
 export const SettingSelect = <Value extends string>({
@@ -37,6 +42,8 @@ export const SettingSelect = <Value extends string>({
   displayEmpty,
   renderValue,
   minWidth,
+  menuMinWidth,
+  testId,
 }: {
   value: Value;
   options: SettingSelectOption<Value>[];
@@ -47,6 +54,13 @@ export const SettingSelect = <Value extends string>({
   /** Replaces the trigger's text, for a value that reads better as a glyph. */
   renderValue?: (value: Value) => ReactNode;
   minWidth?: number | Record<string, number>;
+  /**
+   * Floor for the open menu's width. The menu otherwise matches the trigger,
+   * so rows whose options carry a preview need a wider menu to fit the label.
+   */
+  menuMinWidth?: number;
+  /** Stable hook for capture scripts, on the trigger. */
+  testId?: string;
 }) => (
   <Select<Value>
     size="small"
@@ -56,18 +70,41 @@ export const SettingSelect = <Value extends string>({
     displayEmpty={displayEmpty}
     renderValue={renderValue}
     sx={minWidth === undefined ? undefined : { minWidth }}
+    SelectDisplayProps={
+      (testId === undefined
+        ? {}
+        : { "data-setting-select": testId }) as HTMLAttributes<HTMLDivElement>
+    }
     onChange={(event: SelectChangeEvent) => {
       void Promise.resolve(onChange(event.target.value as Value)).catch(
         () => {},
       );
     }}
-    MenuProps={chromeSelectMenuProps}
+    // MUI pins the open menu to the trigger's width unless autoWidth is set, which
+    // clips option labels wider than the trigger. With a floor, the menu sizes
+    // from its content and never drops below the floor.
+    autoWidth={menuMinWidth !== undefined}
+    MenuProps={
+      menuMinWidth === undefined
+        ? chromeSelectMenuProps
+        : {
+            slotProps: {
+              paper: {
+                sx: [
+                  chromeMenuPaperSx,
+                  { minWidth: menuMinWidth },
+                ] as SxProps<Theme>,
+              },
+            },
+          }
+    }
   >
     {options.map((option) => (
       <MenuItem
         key={option.value}
         value={option.value}
         aria-label={option.ariaLabel}
+        data-option-id={option.testId}
         sx={chromeSelectMenuItemSx}
       >
         {option.node ?? option.label}

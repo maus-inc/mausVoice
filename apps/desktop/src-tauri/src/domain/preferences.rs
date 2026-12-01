@@ -177,6 +177,11 @@ pub struct UserPreferences {
     /// database; this column only describes them.
     #[serde(default = "default_voice_activation_samples")]
     pub voice_activation_samples: String,
+    /// Which loading indicator the native pill draws: `verbatim` (the sweeping
+    /// bar and text), `circular`, `circular-only`, `text-only`, or `line-only`.
+    /// A missing or unknown value reads as `verbatim`.
+    #[serde(default = "default_pill_loading_indicator")]
+    pub pill_loading_indicator: String,
 }
 
 fn default_voice_activation_sensitivity() -> String {
@@ -185,6 +190,32 @@ fn default_voice_activation_sensitivity() -> String {
 
 fn default_voice_activation_samples() -> String {
     "[]".to_string()
+}
+
+/// The accepted loading indicator values. Anything else is `verbatim`, the
+/// default for every existing user, so a bad value never hides loading.
+pub const PILL_LOADING_INDICATOR_VALUES: &[&str] = &[
+    "verbatim",
+    "circular",
+    "circular-only",
+    "text-only",
+    "line-only",
+];
+
+/// Maps a stored or received loading indicator value onto the accept-list.
+///
+/// Reads the accept-list itself rather than repeating it, so a sixth style
+/// added there is accepted here with no second edit.
+pub fn normalize_pill_loading_indicator(value: &str) -> &'static str {
+    PILL_LOADING_INDICATOR_VALUES
+        .iter()
+        .copied()
+        .find(|known| *known == value)
+        .unwrap_or("verbatim")
+}
+
+fn default_pill_loading_indicator() -> String {
+    "verbatim".to_string()
 }
 
 fn default_hallucination_filter_enabled() -> bool {
@@ -293,5 +324,42 @@ mod tests {
         });
         let prefs: UserPreferences = serde_json::from_value(payload).unwrap();
         assert_eq!(prefs.expansion_flags, "{\"meetingNotesEnabled\":true}");
+    }
+}
+
+#[cfg(test)]
+mod pill_loading_indicator_tests {
+    use super::*;
+
+    #[test]
+    fn known_values_pass_through_and_anything_else_is_verbatim() {
+        assert_eq!(normalize_pill_loading_indicator("circular"), "circular");
+        assert_eq!(
+            normalize_pill_loading_indicator("circular-only"),
+            "circular-only"
+        );
+        assert_eq!(normalize_pill_loading_indicator("text-only"), "text-only");
+        assert_eq!(normalize_pill_loading_indicator("line-only"), "line-only");
+        assert_eq!(normalize_pill_loading_indicator("verbatim"), "verbatim");
+        assert_eq!(normalize_pill_loading_indicator(""), "verbatim");
+        assert_eq!(normalize_pill_loading_indicator("Circular"), "verbatim");
+        assert_eq!(
+            normalize_pill_loading_indicator("Circular-Only"),
+            "verbatim"
+        );
+        assert_eq!(normalize_pill_loading_indicator("spinner"), "verbatim");
+    }
+
+    #[test]
+    fn default_value_is_verbatim() {
+        assert_eq!(default_pill_loading_indicator(), "verbatim");
+    }
+
+    #[test]
+    fn every_listed_value_is_accepted_as_itself() {
+        for value in PILL_LOADING_INDICATOR_VALUES {
+            assert_eq!(normalize_pill_loading_indicator(value), *value);
+        }
+        assert_eq!(PILL_LOADING_INDICATOR_VALUES.len(), 5);
     }
 }

@@ -11,6 +11,8 @@ pub mod paired_remote_device_queries;
 pub mod pill_position_queries;
 pub mod preferences_queries;
 pub mod term_queries;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod tone_queries;
 pub mod transcription_queries;
 pub mod user_queries;
@@ -19,8 +21,10 @@ pub const RECORDING_DURATION_MIGRATION_SQL: &str =
     include_str!("migrations/099_recording_duration.sql");
 pub const BACKFILL_RECORDING_DURATION_MIGRATION_SQL: &str =
     include_str!("migrations/100_backfill_recording_duration.sql");
+pub const PILL_LOADING_INDICATOR_MIGRATION_SQL: &str =
+    include_str!("migrations/101_pill_loading_indicator.sql");
 pub const VOICE_ACTIVATION_MIGRATION_SQL: &str =
-    include_str!("migrations/101_voice_activation.sql");
+    include_str!("migrations/102_voice_activation.sql");
 
 pub const DB_FILENAME: &str = "mausvoice.db";
 pub const DB_CONNECTION: &str = "sqlite:mausvoice.db";
@@ -720,6 +724,12 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
         },
         tauri_plugin_sql::Migration {
             version: 101,
+            description: "add_pill_loading_indicator",
+            sql: PILL_LOADING_INDICATOR_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            version: 102,
             description: "voice_activation",
             sql: VOICE_ACTIVATION_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,
