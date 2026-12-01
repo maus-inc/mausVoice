@@ -38,17 +38,18 @@ it("keeps the accessible shortcut value from extending a scroll container", () =
     );
 
     const recorder = container.querySelector<HTMLElement>('[role="textbox"]');
-    expect(recorder).not.toBeNull();
-    const descriptionId = recorder?.getAttribute("aria-describedby");
-    expect(descriptionId).toBeTruthy();
-    const description = document.getElementById(descriptionId!);
+    if (!recorder) throw new Error("Expected the shortcut recorder");
+    const descriptionId = recorder.getAttribute("aria-describedby");
+    if (!descriptionId) throw new Error("Expected an accessible description");
+    const description = document.getElementById(descriptionId);
     const hiddenDescription = description?.firstElementChild;
-    expect(hiddenDescription?.textContent).toBe("⌥ + Space");
+    if (!hiddenDescription) throw new Error("Expected the hidden description");
+    expect(hiddenDescription.textContent).toBe("⌥ + Space");
 
     // jsdom cannot measure scrollable overflow. These are the properties that
     // keep the clipped, absolutely positioned description inside its recorder.
     // In MUI sx, numeric width/height 1 means 100%, not the required 1px.
-    const style = getComputedStyle(hiddenDescription!);
+    const style = getComputedStyle(hiddenDescription);
     expect(style.position).toBe("absolute");
     expect(style.top).toBe("0px");
     expect(style.left).toBe("0px");

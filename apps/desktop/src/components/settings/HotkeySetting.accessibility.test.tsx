@@ -102,21 +102,26 @@ it("reflows labels and recorder controls instead of creating horizontal scroll",
     );
     expect(recorders).toHaveLength(2);
     const titleId = recorders[0].getAttribute("aria-labelledby")?.split(" ")[0];
-    const title = document.getElementById(titleId!);
+    if (!titleId) throw new Error("Expected the recorder label");
+    const title = document.getElementById(titleId);
     const labelStack = title?.parentElement?.parentElement;
     const settingRow = labelStack?.parentElement;
     const controls = recorders[0].parentElement?.parentElement;
+    if (!labelStack || !settingRow || !controls) {
+      throw new Error("Expected the setting and recorder layout rows");
+    }
 
-    expect(settingRow).not.toBeNull();
-    expect(getComputedStyle(settingRow!).flexWrap).toBe("wrap");
-    expect(getComputedStyle(labelStack!).minWidth).toBe("min(240px, 100%)");
-    expect(getComputedStyle(labelStack!).overflowWrap).toBe("anywhere");
+    expect(getComputedStyle(settingRow).flexWrap).toBe("wrap");
+    expect(getComputedStyle(labelStack).minWidth).toBe("min(240px, 100%)");
+    expect(getComputedStyle(labelStack).overflowWrap).toBe("anywhere");
     expect(controls).toBe(recorders[1].parentElement?.parentElement);
-    expect(getComputedStyle(controls!).maxWidth).toBe("100%");
+    expect(getComputedStyle(controls).maxWidth).toBe("100%");
     for (const recorder of recorders) {
       // The revert/delete action wraps below the 200px recorder only when the
       // available row cannot hold both. Normal desktop rows stay on one line.
-      expect(getComputedStyle(recorder.parentElement!).flexWrap).toBe("wrap");
+      const recorderRow = recorder.parentElement;
+      if (!recorderRow) throw new Error("Expected the recorder action row");
+      expect(getComputedStyle(recorderRow).flexWrap).toBe("wrap");
     }
   } finally {
     act(() => root.unmount());
