@@ -1869,20 +1869,29 @@ export const DictationSideEffects = () => {
         // inference behind it, running with no owner. Cancelling the session
         // aborts the request so the sidecar can stop the work.
         () => sessionRef.current?.cancel?.(),
-      ).catch((error: unknown): TranscriptionSessionResult | undefined => {
-        // The outer bound exists so a hung provider cannot block the stop path
-        // forever. Losing the result with it is not acceptable: the captured
-        // audio is complete, so the stop path keeps it and writes a row whose
-        // warning names the timeout.
-        if (!isFinalizeTimeoutError(error)) {
-          throw error;
-        }
-        getLogger().error(
-          "Finalize exceeded the outer bound; keeping the recording",
-        );
-        return finalizeTimeoutResult(FINALIZE_TIMEOUT_MS);
-      });
-      transcription.catch(() => undefined);
+      )
+        .catch((error: unknown): TranscriptionSessionResult | undefined => {
+          // The outer bound exists so a hung provider cannot block the stop path
+          // forever. Losing the result with it is not acceptable: the captured
+          // audio is complete, so the stop path keeps it and writes a row whose
+          // warning names the timeout.
+          if (!isFinalizeTimeoutError(error)) {
+            throw error;
+          }
+          getLogger().error(
+            "Finalize exceeded the outer bound; keeping the recording",
+          );
+          return finalizeTimeoutResult(FINALIZE_TIMEOUT_MS);
+        })
+        .catch((error: unknown): TranscriptionSessionResult | undefined => {
+          // A provider or sidecar failure is not a reason to lose a recording the
+          // user already made. The failed result flows into the empty-transcript
+          // branch below, which keeps the audio with a warning that names it.
+          getLogger().error(
+            `stopRecordingRaw: transcription failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          return finalizeFailedResult(error);
+        });
 
       const { a11yInfo, appTarget } = await context;
       trackAppUsed(appTarget?.name ?? "Unknown");
@@ -1912,22 +1921,7 @@ export const DictationSideEffects = () => {
         liveSelectedToneId: getManuallySelectedToneId(getAppState()),
         appTargetToneId: appTarget?.toneId ?? null,
       });
-      let transcribeResult: TranscriptionSessionResult | undefined;
-      try {
-        transcribeResult = await transcription;
-      } catch (error) {
-        // A provider or sidecar failure is not a reason to lose a recording the
-        // user already made. Keep it with a row that names the failure, the same
-        // way the outer bound keeps it.
-        getLogger().error(
-          `stopRecordingRaw: transcription failed: ${error instanceof Error ? error.message : String(error)}`,
-        );
-        const preservation = preserveFailedRecording(
-          finalizeFailedResult(error),
-        );
-        if (preservation) await preservation;
-        return { shouldContinue: false };
-      }
+      const transcribeResult = await transcription;
       markPipeline(pipelineTraceRef.current, "audioFinalized");
       if (!pipelineTraceRef.current?.marks.transcribed) {
         markPipeline(pipelineTraceRef.current, "transcribed");
