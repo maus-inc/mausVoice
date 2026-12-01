@@ -1,11 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
-  ChevronDown,
-  ChevronUp,
   Eye,
   Gauge,
   HardDrive,
-  MessageSquare,
   Mic,
   Play,
   RefreshCw,
@@ -18,7 +15,6 @@ import {
   Box,
   Button,
   Chip,
-  Collapse,
   Dialog,
   DialogActions,
   DialogContent,
@@ -27,7 +23,6 @@ import {
   Stack,
   TextField,
   Typography,
-  type Theme,
 } from "@mui/material";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { FormattedMessage, type IntlShape, useIntl } from "react-intl";
@@ -69,26 +64,18 @@ import {
   type VoiceActivationSampleKind,
 } from "../../utils/voice-activation.utils";
 import {
-  settingsCardContentInset,
+  settingsCardSx,
   settingsRowLeadingSlotFloor,
   settingGlyphProps,
-  SettingRowText,
 } from "./setting-row-chassis";
 import { ConfirmDialog } from "../common/ConfirmDialog";
+import { SegmentedControl } from "../common/SegmentedControl";
 import { SettingGroup, SettingRow, SettingToggleRow } from "./SettingRow";
 import { SettingSelect } from "./SettingRowControls";
 
 const SENSITIVITIES = ["low", "balanced", "high"] as const;
 
 const PHRASE_ERROR_ID = "voice-activation-phrase-error";
-
-/**
- * The row text lane: the card inset plus the leading slot and its gap. Sub
- * sections that sit between rows use it so their words line up with the row
- * titles instead of floating at the card edge.
- */
-const rowTextInset = (theme: Theme): string =>
-  `calc(${settingsCardContentInset(theme)} + ${settingsRowLeadingSlotFloor}px + ${theme.spacing(2)})`;
 
 const useVoiceActivationStatus = (enabled: boolean): string => {
   const [status, setStatus] = useState("Disabled");
@@ -515,7 +502,7 @@ const PhrasePractice = ({
   const confirmed = detectedCount >= MIN_PHRASE_SAMPLES;
 
   return (
-    <Stack spacing={0.5} sx={{ mt: 1 }}>
+    <Stack spacing={0.5}>
       <Stack
         direction="row"
         spacing={1.5}
@@ -773,9 +760,9 @@ const SavedRecordings = ({
 
   if (samples.length === 0) {
     return (
-      <Typography variant="caption" color="text.secondary">
+      <RowNote>
         <FormattedMessage defaultMessage="No recordings yet. Test a phrase to save one." />
-      </Typography>
+      </RowNote>
     );
   }
 
@@ -827,22 +814,16 @@ const selectVoiceActivationSettings = (state: AppState) => {
   };
 };
 
-type PhraseRowProps = {
+type VoiceActivationTab = "phrases" | "behavior" | "recordings";
+
+type PhraseInputProps = {
   value: string;
   onChange: (value: string) => void;
   onBlur: () => void;
   placeholder: string;
   ariaLabel: string;
   invalid: boolean;
-  enabled: boolean;
-  samples: VoiceActivationSample[];
-  onPhrase: (phrase: string) => void;
 };
-
-type PhraseInputProps = Pick<
-  PhraseRowProps,
-  "value" | "onChange" | "onBlur" | "placeholder" | "ariaLabel" | "invalid"
->;
 
 const PhraseInput = ({
   value,
@@ -855,7 +836,6 @@ const PhraseInput = ({
   <TextField
     fullWidth
     size="small"
-    sx={{ mt: 1 }}
     value={value}
     onChange={(event) => onChange(event.target.value)}
     onBlur={onBlur}
@@ -871,51 +851,69 @@ const PhraseInput = ({
   />
 );
 
-type PhraseEditorProps = PhraseRowProps & {
+type PhraseDialogProps = {
   kind: VoiceActivationSampleKind;
-  icon: ReactNode;
+  open: boolean;
   title: ReactNode;
   description: ReactNode;
+  value: string;
+  onChange: (value: string) => void;
+  onBlur: () => void;
+  placeholder: string;
+  ariaLabel: string;
+  invalid: boolean;
+  enabled: boolean;
+  samples: VoiceActivationSample[];
+  onPhrase: (phrase: string) => void;
+  onClose: () => void;
 };
 
-const PhraseEditor = ({
+const PhraseDialog = ({
   kind,
-  icon,
+  open,
   title,
   description,
-  ...props
-}: PhraseEditorProps) => (
-  <Box
-    sx={{
-      display: "flex",
-      alignItems: "flex-start",
-      gap: 2,
-      px: 2,
-      py: 1.5,
-    }}
-  >
-    <Box
-      aria-hidden
-      sx={{
-        minWidth: settingsRowLeadingSlotFloor,
-        color: "text.secondary",
-        pt: 0.25,
-      }}
-    >
-      {icon}
-    </Box>
-    <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-      <SettingRowText title={title} description={description} />
-      <PhraseInput {...props} />
-      <PhrasePractice
-        kind={kind}
-        phrase={props.value}
-        enabled={props.enabled}
-        samples={props.samples}
-        onPhrase={props.onPhrase}
-      />
-    </Box>
-  </Box>
+  value,
+  onChange,
+  onBlur,
+  placeholder,
+  ariaLabel,
+  invalid,
+  enabled,
+  samples,
+  onPhrase,
+  onClose,
+}: PhraseDialogProps) => (
+  <Dialog open={open} onClose={onClose} fullWidth maxWidth="xs">
+    <DialogTitle>{title}</DialogTitle>
+    <DialogContent>
+      <Stack spacing={1.5} sx={{ pt: 0.5 }}>
+        <Typography variant="body2" color="text.secondary">
+          {description}
+        </Typography>
+        <PhraseInput
+          value={value}
+          onChange={onChange}
+          onBlur={onBlur}
+          placeholder={placeholder}
+          ariaLabel={ariaLabel}
+          invalid={invalid}
+        />
+        <PhrasePractice
+          kind={kind}
+          phrase={value}
+          enabled={enabled}
+          samples={samples}
+          onPhrase={onPhrase}
+        />
+      </Stack>
+    </DialogContent>
+    <DialogActions>
+      <Button onClick={onClose}>
+        <FormattedMessage defaultMessage="Done" />
+      </Button>
+    </DialogActions>
+  </Dialog>
 );
 
 const EnableAlerts = ({
@@ -957,50 +955,21 @@ const PhraseErrorCaption = ({
       role="alert"
       variant="caption"
       color="error"
-      sx={(theme) => ({
-        display: "block",
-        pl: rowTextInset(theme),
-        pr: 2,
-        pb: 1,
-      })}
+      sx={{ display: "block", px: 2, py: 1 }}
     >
       {getPhraseErrorMessage(intl, error)}
     </Typography>
   );
 };
 
-const sectionSx = (theme: Theme) => ({
-  pl: rowTextInset(theme),
-  pr: rowTextInset(theme),
-  pb: 1,
-  pt: 1.5,
-});
-
-const sectionHeadingSx = {
-  display: "block",
-  color: "text.secondary",
-  letterSpacing: "0.06em",
-} as const;
-
-const PhraseSectionHeader = () => (
-  <Box sx={sectionSx}>
-    <Typography variant="overline" component="h3" sx={sectionHeadingSx}>
-      <FormattedMessage defaultMessage="Phrases" />
-    </Typography>
-    <Typography
-      variant="caption"
-      color="text.secondary"
-      sx={{ display: "block", maxWidth: "52ch", mt: 0.25 }}
-    >
-      <FormattedMessage defaultMessage="Edit a phrase, then test it. Record three samples to confirm the detector hears you. Phrases use 2 to 64 characters." />
-    </Typography>
-  </Box>
-);
-
-const BehaviorHeader = () => (
-  <Box sx={sectionSx}>
-    <Typography variant="overline" component="h3" sx={sectionHeadingSx}>
-      <FormattedMessage defaultMessage="Behavior" />
+const RowNote = ({ children }: { children: ReactNode }) => (
+  <Box sx={{ display: "flex", gap: 2, px: 2, py: 1.5 }}>
+    <Box
+      aria-hidden
+      sx={{ width: settingsRowLeadingSlotFloor, flexShrink: 0 }}
+    />
+    <Typography variant="caption" color="text.secondary">
+      {children}
     </Typography>
   </Box>
 );
@@ -1018,96 +987,59 @@ const SavedRecordingsSection = ({
 }) => {
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearError, setClearError] = useState(false);
-  const [open, setOpen] = useState(false);
   return (
-    <Box sx={(theme) => ({ ...sectionSx(theme), pb: 1.5 })}>
-      <Stack
-        direction="row"
-        sx={{
-          alignItems: "baseline",
-          justifyContent: "space-between",
-          gap: 1,
-        }}
-      >
-        <Button
-          size="small"
-          color="inherit"
-          onClick={() => setOpen((current) => !current)}
-          aria-expanded={open}
-          endIcon={
-            open ? (
-              <ChevronUp {...settingGlyphProps} />
-            ) : (
-              <ChevronDown {...settingGlyphProps} />
-            )
+    <Box sx={settingsCardSx}>
+      <SettingToggleRow
+        settingKey="voice_activation_retain_samples"
+        title={
+          <FormattedMessage defaultMessage="Keep recordings on this device" />
+        }
+        description={
+          <FormattedMessage defaultMessage="Save the clips you test so you can replay them. Recordings never leave this device." />
+        }
+        checked={retain}
+        icon={<HardDrive {...settingGlyphProps} />}
+        onChange={(event) =>
+          void setVoiceActivationRetainSamples(event.target.checked)
+        }
+      />
+      <RowNote>
+        {retain ? (
+          <FormattedMessage
+            defaultMessage="Up to {max} clips are kept. Recording another removes the oldest."
+            values={{ max: MAX_VOICE_ACTIVATION_SAMPLES }}
+          />
+        ) : (
+          <FormattedMessage defaultMessage="New test clips are not saved while keeping recordings is off. Existing recordings stay until you delete them." />
+        )}
+      </RowNote>
+      <SavedRecordings
+        samples={samples}
+        currentStart={currentStart}
+        currentStop={currentStop}
+      />
+      {samples.length > 0 ? (
+        <SettingRow
+          settingKey="voice_activation_delete_recordings"
+          title={<FormattedMessage defaultMessage="Delete recordings" />}
+          description={
+            <FormattedMessage defaultMessage="The clips are removed from this device. Your phrases and settings stay." />
           }
-          sx={{ px: 0, textTransform: "none", fontWeight: 600 }}
+          icon={<Trash2 {...settingGlyphProps} />}
+          action={{ label: <FormattedMessage defaultMessage="Delete all" /> }}
+          onClick={() => setConfirmClear(true)}
+        />
+      ) : null}
+      {clearError ? (
+        <Typography
+          variant="caption"
+          color="error"
+          role="alert"
+          sx={{ px: 2, pb: 1 }}
         >
-          <FormattedMessage defaultMessage="Saved recordings" />
-          {samples.length > 0 ? ` (${samples.length})` : null}
-        </Button>
-        {samples.length > 0 ? (
-          <Button
-            size="small"
-            color="inherit"
-            onClick={() => setConfirmClear(true)}
-          >
-            <FormattedMessage defaultMessage="Delete all" />
-          </Button>
-        ) : null}
-      </Stack>
-      <Collapse in={open}>
-        <Stack spacing={0.5} sx={{ pt: 0.5 }}>
-          <SettingToggleRow
-            settingKey="voice_activation_retain_samples"
-            title={
-              <FormattedMessage defaultMessage="Keep recordings on this device" />
-            }
-            description={
-              <FormattedMessage defaultMessage="Save the clips you test so you can replay them. Recordings never leave this device." />
-            }
-            checked={retain}
-            icon={<HardDrive {...settingGlyphProps} />}
-            onChange={(event) =>
-              void setVoiceActivationRetainSamples(event.target.checked)
-            }
-          />
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            sx={(theme) => ({
-              display: "block",
-              pl: rowTextInset(theme),
-              pr: 2,
-              pb: 1,
-            })}
-          >
-            {retain ? (
-              <FormattedMessage
-                defaultMessage="Up to {max} clips are kept. Recording another removes the oldest."
-                values={{ max: MAX_VOICE_ACTIVATION_SAMPLES }}
-              />
-            ) : (
-              <FormattedMessage defaultMessage="New test clips are not saved while keeping recordings is off. Existing recordings stay until you delete them." />
-            )}
-          </Typography>
-          <SavedRecordings
-            samples={samples}
-            currentStart={currentStart}
-            currentStop={currentStop}
-          />
-          {clearError ? (
-            <Typography
-              variant="caption"
-              color="error"
-              role="alert"
-              sx={{ px: 2, pb: 1 }}
-            >
-              <FormattedMessage defaultMessage="Could not delete every recording. Try again." />
-            </Typography>
-          ) : null}
-        </Stack>
-      </Collapse>
+          <FormattedMessage defaultMessage="Could not delete every recording. Try again." />
+        </Typography>
+      ) : null}
       <ConfirmDialog
         isOpen={confirmClear}
         destructive
@@ -1142,34 +1074,27 @@ const PhraseFooter = ({
   usingDefaults: boolean;
   onReset: () => void;
 }) => (
-  <>
+  <Box sx={{ px: 2, py: 1.5 }}>
     {!canEnable && !showError ? (
       <Typography
         variant="caption"
         color="text.secondary"
-        sx={(theme) => ({
-          display: "block",
-          pl: rowTextInset(theme),
-          pr: 2,
-          pb: 1,
-        })}
+        sx={{ display: "block", mb: 1 }}
       >
         <FormattedMessage defaultMessage="Set both phrases to turn voice activation on." />
       </Typography>
     ) : null}
     {saveError ? (
-      <Alert severity="error" sx={{ mx: 2, mb: 1 }}>
+      <Alert severity="error" sx={{ mb: 1 }}>
         {saveError}
       </Alert>
     ) : null}
     {!usingDefaults ? (
-      <Box sx={(theme) => ({ pl: rowTextInset(theme), pr: 2, pb: 1 })}>
-        <Button size="small" color="inherit" onClick={onReset}>
-          <FormattedMessage defaultMessage="Use default phrases" />
-        </Button>
-      </Box>
+      <Button size="small" color="inherit" onClick={onReset}>
+        <FormattedMessage defaultMessage="Use default phrases" />
+      </Button>
     ) : null}
-  </>
+  </Box>
 );
 
 export const VoiceActivationSettingsSection = () => {
@@ -1192,6 +1117,10 @@ export const VoiceActivationSettingsSection = () => {
   const [stopDraft, setStopDraft] = useSyncedDraft(stopPhrase);
   const [enableError, setEnableError] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [editingPhrase, setEditingPhrase] =
+    useState<VoiceActivationSampleKind | null>(null);
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<VoiceActivationTab>("phrases");
 
   const error = validateVoiceActivationPhrases(startDraft, stopDraft);
   const canEnable = error === null;
@@ -1221,36 +1150,207 @@ export const VoiceActivationSettingsSection = () => {
   };
 
   return (
-    <SettingGroup
-      title={<FormattedMessage defaultMessage="Voice activation" />}
-      action={enabled ? <StatusChip status={status} /> : undefined}
-    >
-      <SettingToggleRow
-        settingKey="voice_activation_enabled"
-        title={
-          <FormattedMessage defaultMessage="Hands-free voice activation" />
-        }
-        description={
-          <FormattedMessage defaultMessage="Say a phrase to start and stop dictating. Detection runs on this device." />
-        }
-        checked={enabled}
-        disabled={!canEnable && !enabled}
-        icon={<Mic {...settingGlyphProps} />}
-        onChange={(event) => onEnableChange(event.target.checked)}
-      />
-      <EnableAlerts
-        enableError={enableError}
-        enabled={enabled}
-        status={status}
-      />
-      <PhraseSectionHeader />
-      <PhraseEditor
+    <>
+      <SettingGroup
+        title={<FormattedMessage defaultMessage="Voice activation" />}
+      >
+        <SettingRow
+          settingKey="voice_activation"
+          title={
+            <FormattedMessage defaultMessage="Hands-free voice activation" />
+          }
+          description={
+            <FormattedMessage defaultMessage="Say a phrase to start and stop dictating. Detection runs on this device." />
+          }
+          icon={<Mic {...settingGlyphProps} />}
+          control={enabled ? <StatusChip status={status} /> : undefined}
+          action={{ label: <FormattedMessage defaultMessage="Configure" /> }}
+          onClick={() => setOpen(true)}
+        />
+      </SettingGroup>
+
+      <Dialog
+        open={open}
+        onClose={() => setOpen(false)}
+        fullWidth
+        maxWidth="sm"
+      >
+        <DialogTitle>
+          <FormattedMessage defaultMessage="Voice activation" />
+        </DialogTitle>
+        <DialogContent>
+          <Stack spacing={2}>
+            <Box sx={settingsCardSx}>
+              <SettingToggleRow
+                settingKey="voice_activation_enabled"
+                title={
+                  <FormattedMessage defaultMessage="Hands-free voice activation" />
+                }
+                description={
+                  <FormattedMessage defaultMessage="Say a phrase to start and stop dictating. Detection runs on this device." />
+                }
+                checked={enabled}
+                disabled={!canEnable && !enabled}
+                icon={<Mic {...settingGlyphProps} />}
+                onChange={(event) => onEnableChange(event.target.checked)}
+              />
+              <EnableAlerts
+                enableError={enableError}
+                enabled={enabled}
+                status={status}
+              />
+              {enabled ? (
+                <RowNote>
+                  <FormattedMessage defaultMessage="The microphone stays active while this is on. On a Bluetooth headset, holding it switches to the call profile, so playback sounds like a phone call and the battery drains faster." />
+                </RowNote>
+              ) : null}
+            </Box>
+
+            <SegmentedControl
+              value={tab}
+              options={[
+                {
+                  value: "phrases",
+                  label: intl.formatMessage({ defaultMessage: "Phrases" }),
+                },
+                {
+                  value: "behavior",
+                  label: intl.formatMessage({ defaultMessage: "Behavior" }),
+                },
+                {
+                  value: "recordings",
+                  label: intl.formatMessage({ defaultMessage: "Recordings" }),
+                },
+              ]}
+              onChange={setTab}
+              ariaLabel={intl.formatMessage({
+                defaultMessage: "Voice activation sections",
+              })}
+            />
+
+            {tab === "phrases" ? (
+              <Box sx={settingsCardSx}>
+                <SettingRow
+                  settingKey="voice_activation_start_phrase"
+                  title={<FormattedMessage defaultMessage="Start phrase" />}
+                  description={
+                    <FormattedMessage defaultMessage="Say this to begin dictating." />
+                  }
+                  icon={<Play {...settingGlyphProps} />}
+                  value={
+                    startDraft || <FormattedMessage defaultMessage="Not set" />
+                  }
+                  action={{ label: <FormattedMessage defaultMessage="Edit" /> }}
+                  onClick={() => setEditingPhrase("start")}
+                />
+                <SettingRow
+                  settingKey="voice_activation_stop_phrase"
+                  title={<FormattedMessage defaultMessage="Stop phrase" />}
+                  description={
+                    <FormattedMessage defaultMessage="Say this to finish dictating." />
+                  }
+                  icon={<Square {...settingGlyphProps} />}
+                  value={
+                    stopDraft || <FormattedMessage defaultMessage="Not set" />
+                  }
+                  action={{ label: <FormattedMessage defaultMessage="Edit" /> }}
+                  onClick={() => setEditingPhrase("stop")}
+                />
+                <PhraseErrorCaption error={showError ? error : null} />
+                <PhraseFooter
+                  canEnable={canEnable}
+                  showError={showError}
+                  saveError={saveError}
+                  usingDefaults={usingDefaults}
+                  onReset={() =>
+                    savePhrase(async () => {
+                      await resetVoiceActivationPhrases();
+                      setStartDraft(DEFAULT_VOICE_ACTIVATION_START_PHRASE);
+                      setStopDraft(DEFAULT_VOICE_ACTIVATION_STOP_PHRASE);
+                    })
+                  }
+                />
+              </Box>
+            ) : null}
+
+            {tab === "behavior" ? (
+              <Box sx={settingsCardSx}>
+                <SettingRow
+                  settingKey="voice_activation_sensitivity"
+                  title={<FormattedMessage defaultMessage="Sensitivity" />}
+                  description={
+                    <FormattedMessage defaultMessage="Higher sensitivity reacts to quieter speech and finishes sooner, but can trigger on background noise." />
+                  }
+                  icon={<Gauge {...settingGlyphProps} />}
+                  control={
+                    <SettingSelect
+                      value={sensitivity}
+                      options={SENSITIVITIES.map((value) => ({
+                        value,
+                        label: sensitivityLabels[value],
+                      }))}
+                      onChange={(value) =>
+                        void setVoiceActivationSensitivity(value)
+                      }
+                      ariaLabel={intl.formatMessage({
+                        defaultMessage: "Voice activation sensitivity",
+                      })}
+                    />
+                  }
+                />
+                <SettingToggleRow
+                  settingKey="voice_activation_visual_feedback"
+                  title={
+                    <FormattedMessage defaultMessage="Show a visual cue" />
+                  }
+                  description={
+                    <FormattedMessage defaultMessage="Show the dictation pill when a phrase is detected." />
+                  }
+                  checked={visual}
+                  icon={<Eye {...settingGlyphProps} />}
+                  onChange={(event) =>
+                    void setVoiceActivationVisualFeedback(event.target.checked)
+                  }
+                />
+                <SettingToggleRow
+                  settingKey="voice_activation_audible_feedback"
+                  title={<FormattedMessage defaultMessage="Play a sound" />}
+                  description={
+                    <FormattedMessage defaultMessage="Play a short cue when a phrase is detected." />
+                  }
+                  checked={audible}
+                  icon={<Volume2 {...settingGlyphProps} />}
+                  onChange={(event) =>
+                    void setVoiceActivationAudibleFeedback(event.target.checked)
+                  }
+                />
+              </Box>
+            ) : null}
+
+            {tab === "recordings" ? (
+              <SavedRecordingsSection
+                samples={samples}
+                retain={retain}
+                currentStart={startPhrase}
+                currentStop={stopPhrase}
+              />
+            ) : null}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setOpen(false)}>
+            <FormattedMessage defaultMessage="Done" />
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <PhraseDialog
         kind="start"
+        open={editingPhrase === "start"}
         title={<FormattedMessage defaultMessage="Start phrase" />}
         description={
           <FormattedMessage defaultMessage="Say this to begin dictating." />
         }
-        icon={<MessageSquare {...settingGlyphProps} />}
         value={startDraft}
         onChange={setStartDraft}
         onBlur={() => {
@@ -1267,14 +1367,15 @@ export const VoiceActivationSettingsSection = () => {
           setStartDraft(phrase);
           savePhrase(() => setVoiceActivationStartPhrase(phrase));
         }}
+        onClose={() => setEditingPhrase(null)}
       />
-      <PhraseEditor
+      <PhraseDialog
         kind="stop"
+        open={editingPhrase === "stop"}
         title={<FormattedMessage defaultMessage="Stop phrase" />}
         description={
           <FormattedMessage defaultMessage="Say this to finish dictating." />
         }
-        icon={<Square {...settingGlyphProps} />}
         value={stopDraft}
         onChange={setStopDraft}
         onBlur={() => {
@@ -1291,88 +1392,8 @@ export const VoiceActivationSettingsSection = () => {
           setStopDraft(phrase);
           savePhrase(() => setVoiceActivationStopPhrase(phrase));
         }}
+        onClose={() => setEditingPhrase(null)}
       />
-      <PhraseErrorCaption error={showError ? error : null} />
-      <PhraseFooter
-        canEnable={canEnable}
-        showError={showError}
-        saveError={saveError}
-        usingDefaults={usingDefaults}
-        onReset={() =>
-          savePhrase(async () => {
-            await resetVoiceActivationPhrases();
-            setStartDraft(DEFAULT_VOICE_ACTIVATION_START_PHRASE);
-            setStopDraft(DEFAULT_VOICE_ACTIVATION_STOP_PHRASE);
-          })
-        }
-      />
-      <BehaviorHeader />
-      <SettingRow
-        settingKey="voice_activation_sensitivity"
-        title={<FormattedMessage defaultMessage="Sensitivity" />}
-        description={
-          <FormattedMessage defaultMessage="Higher sensitivity reacts to quieter speech and finishes sooner, but can trigger on background noise." />
-        }
-        icon={<Gauge {...settingGlyphProps} />}
-        control={
-          <SettingSelect
-            value={sensitivity}
-            options={SENSITIVITIES.map((value) => ({
-              value,
-              label: sensitivityLabels[value],
-            }))}
-            onChange={(value) => void setVoiceActivationSensitivity(value)}
-            ariaLabel={intl.formatMessage({
-              defaultMessage: "Voice activation sensitivity",
-            })}
-          />
-        }
-      />
-      <SettingToggleRow
-        settingKey="voice_activation_visual_feedback"
-        title={<FormattedMessage defaultMessage="Show a visual cue" />}
-        description={
-          <FormattedMessage defaultMessage="Show the dictation pill when a phrase is detected." />
-        }
-        checked={visual}
-        icon={<Eye {...settingGlyphProps} />}
-        onChange={(event) =>
-          void setVoiceActivationVisualFeedback(event.target.checked)
-        }
-      />
-      <SettingToggleRow
-        settingKey="voice_activation_audible_feedback"
-        title={<FormattedMessage defaultMessage="Play a sound" />}
-        description={
-          <FormattedMessage defaultMessage="Play a short cue when a phrase is detected." />
-        }
-        checked={audible}
-        icon={<Volume2 {...settingGlyphProps} />}
-        onChange={(event) =>
-          void setVoiceActivationAudibleFeedback(event.target.checked)
-        }
-      />
-      <SavedRecordingsSection
-        samples={samples}
-        retain={retain}
-        currentStart={startPhrase}
-        currentStop={stopPhrase}
-      />
-      {enabled ? (
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          sx={(theme) => ({
-            display: "block",
-            pl: rowTextInset(theme),
-            pr: 2,
-            pt: 1,
-            pb: 1.5,
-          })}
-        >
-          <FormattedMessage defaultMessage="The microphone stays active while this is on. On a Bluetooth headset, holding it switches to the call profile, so playback sounds like a phone call and the battery drains faster." />
-        </Typography>
-      ) : null}
-    </SettingGroup>
+    </>
   );
 };
