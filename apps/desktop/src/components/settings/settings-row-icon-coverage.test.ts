@@ -345,6 +345,7 @@ describe("settings row icon coverage", () => {
       "apps/desktop/src/components/settings/pages/AiModelsSettingsPage.tsx",
       "apps/desktop/src/components/settings/pages/AppearanceSettingsPage.tsx",
       "apps/desktop/src/components/settings/pages/DictationSettingsPage.tsx",
+      "apps/desktop/src/components/settings/pages/PostProcessingGroup.tsx",
       "apps/desktop/src/components/settings/pages/PrivacyDataSettingsPage.tsx",
       "apps/desktop/src/components/settings/pages/ShortcutsSettingsPage.tsx",
       "apps/desktop/src/components/settings/pages/SystemSettingsPage.tsx",
