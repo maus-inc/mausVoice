@@ -1146,21 +1146,29 @@ const runDrag = async (drag) => {
   if (!Number.isFinite(steps) || steps < 1)
     fail("drag.steps must be at least one step");
   const segments = Math.max(1, Math.round(steps));
+  // A failed command while the button is down cannot exit here: the gesture has
+  // to be abandoned through the `finally`, or the pointer stays pressed after
+  // the process is gone and every later run inherits a drag that never ended.
+  // The failure is carried out instead, and raised once the release has run.
+  let buttonDown = false;
   const run = (...args) => {
     const result = spawnSync(xdo, args, {
       env: xEnv({ DISPLAY }),
       encoding: "utf8",
     });
-    if (result.status !== 0)
-      fail(
-        `xdotool ${args[0]} failed: ${(result.stderr ?? "").slice(0, 200) || `exit ${result.status}`}`,
-      );
+    if (result.status !== 0) {
+      const message = `xdotool ${args[0]} failed: ${(result.stderr ?? "").slice(0, 200) || `exit ${result.status}`}`;
+      if (buttonDown) throw new Error(message);
+      fail(message);
+    }
   };
   run("mousemove", String(from[0]), String(from[1]));
   // The pill picks the pointer up on a motion event: a press delivered on a
   // pointer that never moved shows no hover state and no press dip.
   await sleep(120);
   run("mousedown", "1");
+  buttonDown = true;
+  let gestureError = null;
   try {
     // Past the long press: the drag arms there, and a shorter press records a
     // gesture that never became a drag.
@@ -1178,11 +1186,15 @@ const runDrag = async (drag) => {
     // after the pointer has been quiet for the dwell, so the release has to land
     // after it.
     await sleep(dwellMs);
+  } catch (error) {
+    gestureError = error;
   } finally {
     // Released on the failure path too: a button left down turns every later run
     // into a drag that never ends.
+    buttonDown = false;
     run("mouseup", "1");
   }
+  if (gestureError) fail(gestureError.message);
   await sleep(settleMs);
 };
 
