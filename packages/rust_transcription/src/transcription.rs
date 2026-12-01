@@ -52,10 +52,6 @@ pub struct InferenceCancel {
 }
 
 impl InferenceCancel {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
     }
@@ -136,22 +132,23 @@ unsafe extern "C" fn progress_callback(
 pub(crate) fn inference_timeout_from_env(value: Option<&str>) -> Duration {
     value
         .and_then(|value| value.trim().parse::<u64>().ok())
-        .map(|ms| Duration::from_millis(ms.clamp(1_000, 10 * 60 * 1_000)))
-        .unwrap_or(DEFAULT_INFERENCE_TIMEOUT)
+        .map_or(DEFAULT_INFERENCE_TIMEOUT, |ms| {
+            Duration::from_millis(ms.clamp(1_000, 10 * 60 * 1_000))
+        })
 }
 
 /// Parses `RUST_TRANSCRIPTION_INFERENCE_THREADS`, clamped to 1..=4.
 pub(crate) fn inference_threads_from_env(value: Option<&str>) -> i32 {
     value
         .and_then(|value| value.trim().parse::<i32>().ok())
-        .map(|threads| threads.clamp(1, MAX_INFERENCE_THREADS))
-        .unwrap_or_else(default_inference_threads)
+        .map_or_else(default_inference_threads, |threads| {
+            threads.clamp(1, MAX_INFERENCE_THREADS)
+        })
 }
 
 fn default_inference_threads() -> i32 {
     std::thread::available_parallelism()
-        .map(NonZeroUsize::get)
-        .unwrap_or(1)
+        .map_or(1, NonZeroUsize::get)
         .min(MAX_INFERENCE_THREADS as usize) as i32
 }
 
@@ -391,12 +388,13 @@ impl TranscriptionEngine {
         let progress_bucket = AtomicU8::new(0);
         unsafe {
             params.set_abort_callback(Some(abort_callback));
-            params.set_abort_callback_user_data(
-                &abort_probe as *const InferenceDeadline as *mut std::ffi::c_void,
-            );
+            // The C API stores the pointer and hands it back read-only. The
+            // callback never writes through it, so a mutable pointer is only
+            // the ABI's shape, not permission to mutate.
+            params.set_abort_callback_user_data(std::ptr::from_ref(&abort_probe).cast_mut().cast());
             params.set_progress_callback(Some(progress_callback));
             params.set_progress_callback_user_data(
-                &progress_bucket as *const AtomicU8 as *mut std::ffi::c_void,
+                std::ptr::from_ref(&progress_bucket).cast_mut().cast(),
             );
         }
 
@@ -492,6 +490,20 @@ impl TranscriptionEngine {
         self.context_for_model(model_path, &device).map(|_| true)
     }
 
+    /// Identity of the file on disk, so a replaced model cannot be validated or
+    /// inferred through a context that loaded the previous bytes.
+    fn model_file_stamp(model_path: &Path) -> Result<String, String> {
+        let metadata = std::fs::metadata(model_path)
+            .map_err(|err| format!("failed to read model metadata: {err}"))?;
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_nanos())
+            .unwrap_or_default();
+        Ok(format!("{}:{modified}", metadata.len()))
+    }
+
     fn context_for_model(
         &self,
         model_path: &Path,
@@ -501,7 +513,11 @@ impl TranscriptionEngine {
             .to_str()
             .ok_or_else(|| "model path is not valid UTF-8".to_string())?
             .to_string();
-        let key = format!("{model_key}#{}", device.id);
+        let key = format!(
+            "{model_key}#{}#{}",
+            device.id,
+            Self::model_file_stamp(model_path)?
+        );
 
         if let Some(existing) = self.cached_context(&key)? {
             return Ok((existing, true));
@@ -877,7 +893,7 @@ mod filter_contract_tests {
         let engine = TranscriptionEngine::new(ComputeMode::Cpu);
         for model in [WhisperModel::Tiny, WhisperModel::ParakeetCtc06B] {
             let output = engine
-                .transcribe_blocking(quiet_input(model, true, 16_000), InferenceCancel::new())
+                .transcribe_blocking(quiet_input(model, true, 16_000), InferenceCancel::default())
                 .unwrap();
             assert!(output.text.is_empty());
             assert!(output.segments.is_empty());
@@ -889,7 +905,10 @@ mod filter_contract_tests {
         let engine = TranscriptionEngine::new(ComputeMode::Cpu);
         for model in [WhisperModel::Tiny, WhisperModel::ParakeetCtc06B] {
             let error = engine
-                .transcribe_blocking(quiet_input(model, false, 16_000), InferenceCancel::new())
+                .transcribe_blocking(
+                    quiet_input(model, false, 16_000),
+                    InferenceCancel::default(),
+                )
                 .unwrap_err();
             // The invalid device stops this test before model loading, proving
             // the ordinary inference path was reached rather than silence-gated.
@@ -990,7 +1009,7 @@ mod filter_contract_tests {
         let error = engine
             .transcribe_blocking(
                 quiet_input(WhisperModel::Tiny, true, 0),
-                InferenceCancel::new(),
+                InferenceCancel::default(),
             )
             .unwrap_err();
         assert!(
@@ -1008,7 +1027,7 @@ mod filter_contract_tests {
                     let error = engine
                         .transcribe_blocking(
                             quiet_input(model, enabled, rate),
-                            InferenceCancel::new(),
+                            InferenceCancel::default(),
                         )
                         .unwrap_err();
                     assert!(error.contains("unsupported sample rate"), "{error}");
@@ -1067,7 +1086,7 @@ mod inference_limit_tests {
 
     #[test]
     fn cancel_flag_is_visible_to_the_abort_probe() {
-        let cancel = InferenceCancel::new();
+        let cancel = InferenceCancel::default();
         let deadline = InferenceDeadline::new(cancel.clone(), Duration::from_secs(60));
         assert_eq!(deadline.abort_reason(), None);
         cancel.cancel();
@@ -1076,7 +1095,7 @@ mod inference_limit_tests {
 
     #[test]
     fn elapsed_deadline_reports_a_timeout() {
-        let deadline = InferenceDeadline::new(InferenceCancel::new(), Duration::ZERO);
+        let deadline = InferenceDeadline::new(InferenceCancel::default(), Duration::ZERO);
         assert_eq!(deadline.abort_reason(), Some(InferenceAbort::TimedOut));
     }
 
@@ -1098,5 +1117,17 @@ mod inference_limit_tests {
             TranscriptionEngine::with_limits(ComputeMode::Cpu, Duration::from_secs(75), 99);
         assert_eq!(engine.inference_threads(), MAX_INFERENCE_THREADS);
         assert_eq!(engine.inference_timeout(), Duration::from_secs(75));
+    }
+
+    #[test]
+    fn model_file_stamp_changes_when_the_file_is_replaced() {
+        let path =
+            std::env::temp_dir().join(format!("mausvoice-model-stamp-{}.bin", std::process::id()));
+        std::fs::write(&path, b"first").unwrap();
+        let first = TranscriptionEngine::model_file_stamp(&path).unwrap();
+        std::fs::write(&path, b"second-bytes").unwrap();
+        let second = TranscriptionEngine::model_file_stamp(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_ne!(first, second);
     }
 }

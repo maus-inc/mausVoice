@@ -497,7 +497,7 @@ async fn transcribe(
             device_id: request.device_id,
             hallucination_filter_enabled: request.hallucination_filter_enabled,
         },
-        InferenceCancel::new(),
+        InferenceCancel::default(),
     )
     .await?;
 
@@ -918,10 +918,12 @@ async fn remove_partial_model_downloads(
 fn map_transcription_error(model: WhisperModel, error: String) -> ApiError {
     let lower = error.to_ascii_lowercase();
 
-    if lower.contains("timed out") {
+    // Match the engine's exact abort messages, not a substring: a device id or
+    // model path that happens to contain "timed out" must stay a 400.
+    if lower.starts_with("inference timed out") {
         return ApiError::gateway_timeout("inference_timeout", error);
     }
-    if lower.contains("cancelled") {
+    if lower.starts_with("inference cancelled") {
         return ApiError::client_closed("inference_cancelled", error);
     }
 

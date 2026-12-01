@@ -75,13 +75,11 @@ impl SessionStore {
         let before = self.sessions.len();
         self.sessions.retain(|_, session| {
             now.checked_duration_since(session.last_activity)
-                .map(|d| d < SESSION_IDLE_TTL)
-                .unwrap_or(true)
+                .is_none_or(|d| d < SESSION_IDLE_TTL)
         });
         self.in_flight.retain(|_, inference| {
             now.checked_duration_since(inference.started)
-                .map(|d| d < IN_FLIGHT_TTL)
-                .unwrap_or(true)
+                .is_none_or(|d| d < IN_FLIGHT_TTL)
         });
         self.last_eviction = Some(now);
         before - self.sessions.len()
@@ -144,7 +142,7 @@ impl TranscriptionSessionRegistry {
     ) -> Option<(BufferedTranscriptionSession, InferenceCancel)> {
         let mut store = self.inner.lock().await;
         let session = store.sessions.remove(&session_id)?;
-        let cancel = InferenceCancel::new();
+        let cancel = InferenceCancel::default();
         store.in_flight.insert(
             session_id,
             InFlightInference {

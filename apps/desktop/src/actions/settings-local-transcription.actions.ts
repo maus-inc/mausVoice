@@ -19,7 +19,10 @@ import {
 } from "../utils/local-transcription.utils";
 import { getEffectiveTranscriptionMode } from "../utils/user.utils";
 import { showErrorSnackbar } from "./app.actions";
-import { setPreferredTranscriptionDevice } from "./user.actions";
+import {
+  setPreferredTranscriptionDevice,
+  setPreferredTranscriptionModelSize,
+} from "./user.actions";
 
 const getPreferGpu = (state: AppState): boolean =>
   isGpuPreferredTranscriptionDevice(state.settings.aiTranscription.device);
@@ -119,11 +122,23 @@ export const refreshLocalTranscriptionModelStatuses = async ({
       validate: false,
       models: LOCAL_WHISPER_MODELS,
     });
-    statuses[selectedModel] = await sidecarManager.getModelStatus({
-      model: selectedModel,
-      preferGpu,
-      validate: true,
-    });
+    const validateModel = async (model: LocalWhisperModel) => {
+      statuses[model] = await sidecarManager.getModelStatus({
+        model,
+        preferGpu,
+        validate: true,
+      });
+    };
+    await validateModel(selectedModel);
+    // The selection can change while the list request is in flight. Validate
+    // the current one too, so the commit never replaces a checked status with
+    // the unchecked entry the list returned.
+    const currentModel = normalizeLocalWhisperModel(
+      getAppState().settings.aiTranscription.modelSize,
+    );
+    if (currentModel !== selectedModel) {
+      await validateModel(currentModel);
+    }
 
     produceAppState((draft) => {
       draft.settings.aiTranscription.localModelManagement.modelStatuses =
@@ -299,3 +314,35 @@ export const deleteLocalTranscriptionModel = async (
     });
   }
 };
+
+/**
+ * Picks the first downloaded model that validates, after the active model is
+ * deleted. The status list leaves every non-selected model unchecked, so a
+ * damaged file reports `valid` until it is loaded. Validating here keeps a
+ * damaged model from becoming the selected one.
+ */
+export const selectValidLocalTranscriptionFallbackModel =
+  async (): Promise<void> => {
+    const state = getAppState();
+    if (getEffectiveTranscriptionMode(state) !== "local") {
+      return;
+    }
+    const sidecarManager = getLocalTranscriptionSidecarManager();
+    const preferGpu = getPreferGpu(state);
+    const statuses =
+      state.settings.aiTranscription.localModelManagement.modelStatuses;
+    for (const model of LOCAL_WHISPER_MODELS) {
+      if (!statuses[model]?.downloaded) {
+        continue;
+      }
+      const status = await sidecarManager.getModelStatus({
+        model,
+        preferGpu,
+        validate: true,
+      });
+      if (status.downloaded && status.valid) {
+        await setPreferredTranscriptionModelSize(model);
+        return;
+      }
+    }
+  };

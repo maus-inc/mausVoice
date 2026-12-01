@@ -328,24 +328,30 @@ async fn cpu_sidecar_rejects_invalid_device_id(
     let sidecar = RunningSidecar::start_cpu().await?;
     tokio::fs::write(sidecar.model_path(TINY_MODEL_FILENAME), b"fake model bytes").await?;
 
-    let response = sidecar
-        .client
-        .post(sidecar.url("/v1/transcriptions"))
-        .json(&TranscribeRequest {
-            model: "tiny".to_string(),
-            samples: vec![0.1_f32, -0.1_f32, 0.0_f32],
-            sample_rate: 16_000,
-            language: Some("en".to_string()),
-            initial_prompt: None,
-            device_id: Some("cpu:999".to_string()),
-        })
-        .send()
-        .await?;
+    for device_id in ["cpu:999", "timed out", "cancelled"] {
+        let response = sidecar
+            .client
+            .post(sidecar.url("/v1/transcriptions"))
+            .json(&TranscribeRequest {
+                model: "tiny".to_string(),
+                samples: vec![0.1_f32, -0.1_f32, 0.0_f32],
+                sample_rate: 16_000,
+                language: Some("en".to_string()),
+                initial_prompt: None,
+                device_id: Some(device_id.to_string()),
+            })
+            .send()
+            .await?;
 
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    let body = response.json::<ApiErrorEnvelope>().await?;
-    assert_eq!(body.error.code, "invalid_device");
-    assert!(body.error.message.contains("unsupported deviceId"));
+        assert_eq!(
+            response.status(),
+            StatusCode::BAD_REQUEST,
+            "device id {device_id}"
+        );
+        let body = response.json::<ApiErrorEnvelope>().await?;
+        assert_eq!(body.error.code, "invalid_device");
+        assert!(body.error.message.contains("unsupported deviceId"));
+    }
 
     Ok(())
 }

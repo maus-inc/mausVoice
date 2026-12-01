@@ -1,0 +1,130 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { INITIAL_APP_STATE } from "../state/app.state";
+import {
+  createEmptyLocalTranscriptionModelStatusMap,
+  type LocalTranscriptionModelStatusMap,
+} from "../state/settings.state";
+import { getAppState, produceAppState, setAppState } from "../store";
+import type { LocalWhisperModel } from "../utils/local-transcription.utils";
+import {
+  refreshLocalTranscriptionModelStatuses,
+  selectValidLocalTranscriptionFallbackModel,
+} from "./settings-local-transcription.actions";
+
+const { manager, setPreferredModel } = vi.hoisted(() => ({
+  manager: {
+    listModelStatuses: vi.fn(),
+    getModelStatus: vi.fn(),
+    deleteModel: vi.fn(),
+  },
+  setPreferredModel: vi.fn(),
+}));
+
+vi.mock("../sidecars", () => ({
+  getLocalTranscriptionSidecarManager: () => manager,
+}));
+vi.mock("./user.actions", () => ({
+  setPreferredTranscriptionDevice: vi.fn(),
+  setPreferredTranscriptionModelSize: setPreferredModel,
+}));
+vi.mock("./app.actions", () => ({ showErrorSnackbar: vi.fn() }));
+
+const status = (
+  model: LocalWhisperModel,
+  downloaded: boolean,
+  valid: boolean,
+) => ({
+  model,
+  downloaded,
+  valid,
+  fileBytes: downloaded ? 1 : null,
+  validationError: valid ? null : "damaged",
+});
+
+const statusMap = (
+  entries: Partial<Record<LocalWhisperModel, ReturnType<typeof status>>>,
+): LocalTranscriptionModelStatusMap => {
+  const map = createEmptyLocalTranscriptionModelStatusMap();
+  for (const [model, entry] of Object.entries(entries)) {
+    map[model as LocalWhisperModel] = entry ?? null;
+  }
+  return map;
+};
+
+const seedState = ({
+  modelSize,
+  statuses,
+}: {
+  modelSize: string;
+  statuses: LocalTranscriptionModelStatusMap;
+}) => {
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  produceAppState((draft) => {
+    draft.settings.aiTranscription.mode = "local";
+    draft.settings.aiTranscription.modelSize = modelSize;
+    draft.settings.aiTranscription.localModelManagement.modelStatuses =
+      statuses;
+  });
+};
+
+describe("selectValidLocalTranscriptionFallbackModel", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("skips a downloaded model that fails validation", async () => {
+    seedState({
+      modelSize: "tiny",
+      statuses: statusMap({
+        tiny: status("tiny", true, true),
+        base: status("base", true, true),
+      }),
+    });
+    manager.getModelStatus.mockImplementation(
+      async ({ model }: { model: LocalWhisperModel }) =>
+        model === "tiny"
+          ? status("tiny", true, false)
+          : status("base", true, true),
+    );
+
+    await selectValidLocalTranscriptionFallbackModel();
+
+    expect(manager.getModelStatus).toHaveBeenCalledWith({
+      model: "tiny",
+      preferGpu: false,
+      validate: true,
+    });
+    expect(setPreferredModel).toHaveBeenCalledWith("base");
+  });
+});
+
+describe("refreshLocalTranscriptionModelStatuses", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("validates a model selected while the list request is in flight", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+    manager.listModelStatuses.mockImplementation(async () => {
+      produceAppState((draft) => {
+        draft.settings.aiTranscription.modelSize = "base";
+      });
+      return statusMap({
+        tiny: status("tiny", true, true),
+        base: status("base", true, true),
+      });
+    });
+    manager.getModelStatus.mockImplementation(
+      async ({ model }: { model: LocalWhisperModel }) =>
+        status(model, true, model === "base"),
+    );
+
+    await refreshLocalTranscriptionModelStatuses();
+
+    expect(manager.getModelStatus).toHaveBeenCalledTimes(2);
+    const statuses =
+      getAppState().settings.aiTranscription.localModelManagement.modelStatuses;
+    expect(statuses.tiny).toMatchObject({ downloaded: true, valid: false });
+    expect(statuses.base).toMatchObject({ downloaded: true, valid: true });
+  });
+});

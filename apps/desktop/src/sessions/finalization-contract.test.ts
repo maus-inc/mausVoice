@@ -4,6 +4,7 @@ import {
   LONGEST_PROVIDER_FINALIZE_BOUND_MS,
 } from "./finalization-bounds";
 import {
+  finalizeFailedWarning,
   finalizeTimedOutWarning,
   isUnconfirmedSettlement,
   unconfirmedFinalizationWarning,
@@ -84,5 +85,17 @@ describe("finalizeTimedOutWarning", () => {
 
   it("rounds a sub-second bound rather than printing a fraction", () => {
     expect(finalizeTimedOutWarning(500)).toContain("within 1 seconds");
+  });
+});
+
+describe("finalizeFailedWarning", () => {
+  it("keeps the provider message when it is present", () => {
+    expect(finalizeFailedWarning(new Error("sidecar timed out"))).toContain(
+      "sidecar timed out",
+    );
+  });
+
+  it("falls back to a translated message when the error message is empty", () => {
+    expect(finalizeFailedWarning(new Error(""))).toContain("unknown error");
   });
 });

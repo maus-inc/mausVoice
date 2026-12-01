@@ -81,11 +81,14 @@ export const finalizeFailedWarning = (error: unknown): string => {
   const raw = error instanceof Error ? error.message : String(error);
   const reason = raw.split("\n")[0].trim();
   const capped = reason.length > 240 ? `${reason.slice(0, 237)}...` : reason;
-  return getIntl().formatMessage(
+  const intl = getIntl();
+  return intl.formatMessage(
     {
       defaultMessage:
         "Transcription failed: {reason}. The recording was kept so you can try again.",
     },
-    { reason: capped || "unknown error" },
+    {
+      reason: capped || intl.formatMessage({ defaultMessage: "unknown error" }),
+    },
   );
 };

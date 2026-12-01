@@ -412,6 +412,38 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     expect(result.rawTranscript).toBeNull();
   });
 
+  it("aborts a committed span when the outer bound cancels the session", async () => {
+    const session = makeSession();
+    await session.onRecordingStart(RATE);
+    streamRecording(recording);
+
+    let spanSignal: AbortSignal | undefined;
+    let spanStarted = false;
+    mocks.transcribeAudio.mockImplementation(({ samples, signal }) => {
+      if (!spanStarted) {
+        spanStarted = true;
+        spanSignal = signal;
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          );
+        });
+      }
+      return Promise.resolve(spanResult(samples));
+    });
+
+    const pending = session.finalize({ samples: recording, sampleRate: RATE });
+    await vi.waitFor(() => expect(spanStarted).toBe(true));
+
+    session.cancel();
+    // Disposing the pretranscriber is what reaches a span that `finish` is
+    // still awaiting; aborting only the session scope leaves it running.
+    expect(spanSignal?.aborted).toBe(true);
+
+    const result = await pending;
+    expect(result.rawTranscript).toBeNull();
+  });
+
   it("keeps recording when the audio_chunk listener fails to attach", async () => {
     mocks.listen.mockRejectedValueOnce(new Error("no event permission"));
     const session = makeSession();

@@ -22,6 +22,7 @@ import {
   resumeLocalTranscriptionModelDownload,
   cancelLocalTranscriptionModelDownload,
   refreshLocalTranscriptionModelStatuses,
+  selectValidLocalTranscriptionFallbackModel,
 } from "../../actions/settings-local-transcription.actions";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import {
@@ -594,14 +595,7 @@ export const AITranscriptionConfiguration = ({
           return;
         }
 
-        const fallbackModel = LOCAL_MODEL_OPTIONS.find(
-          (option) =>
-            statuses[option.value]?.downloaded && statuses[option.value]?.valid,
-        )?.value;
-
-        if (fallbackModel) {
-          await setPreferredTranscriptionModelSize(fallbackModel);
-        }
+        await selectValidLocalTranscriptionFallbackModel();
       })();
     },
     [localTranscriptionConfig.modelDeletes, modelValue],

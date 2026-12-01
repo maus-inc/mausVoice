@@ -220,11 +220,13 @@ export class LocalTranscriptionSession implements TranscriptionSession {
 
     try {
       const pretranscribed = await this.finishPretranscription(audio, warnings);
-      if (pretranscribed) return pretranscribed;
-      // Cancelled mid-finalize: the session is already torn down.
+      // A cancelled finalize discards whatever the spans produced. The check
+      // sits before the return so a span that settled after the abort does not
+      // resurrect a result the user already gave up on.
       if (pretranscriber?.isDisposed || this.abortScope.isAborted) {
         return discarded();
       }
+      if (pretranscribed) return pretranscribed;
       return await this.transcribeWholeRecording(audio, warnings, discarded);
     } finally {
       this.cleanup();
@@ -233,11 +235,14 @@ export class LocalTranscriptionSession implements TranscriptionSession {
 
   cancel(): void {
     getLogger().info(
-      "[local-session] finalize cancelled by the outer bound; aborting the request",
+      "[local-session] finalize cancelled by the outer bound; aborting the request and pretranscription spans",
     );
-    // `finalize` owns teardown in its `finally`. Aborting the scope rejects the
-    // in-flight request, which triggers the sidecar session DELETE, which
-    // signals the native inference to stop.
+    // `finalize` owns teardown in its `finally`. Disposing the pretranscriber
+    // aborts span requests that are queued or in flight, so the next recording
+    // does not queue behind native inference for a finalize nobody waits for.
+    // The whole-recording path is covered by the abort scope, which rejects the
+    // sidecar request and triggers the session DELETE.
+    this.pretranscriber?.dispose();
     this.abortScope.abort();
   }
 
