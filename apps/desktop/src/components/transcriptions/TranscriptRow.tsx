@@ -1,10 +1,13 @@
 import { Box, Chip, Stack, Typography } from "@mui/material";
 import { Calendar } from "lucide-react";
-import { getRec } from "@maus-inc/utilities";
 import { useCallback, useMemo } from "react";
 import { useIntl } from "react-intl";
 import { isEditableTarget, useContextMenu } from "../common/ContextMenu";
 import { useAppStore } from "../../store";
+import {
+  selectIsRetranscribing,
+  selectTranscription,
+} from "./transcription-selectors";
 import { formatShortTime } from "../../utils/date.utils";
 import { TypographyWithMore } from "../common/TypographyWithMore";
 import { AudioPlayerPill } from "./AudioPlayerPill";
@@ -20,13 +23,9 @@ export type TranscriptionRowProps = {
 
 export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
   const intl = useIntl();
-  const transcription = useAppStore((state) =>
-    getRec(state.transcriptionById, id),
-  );
+  const transcription = useAppStore(selectTranscription(id));
 
-  const isRetranscribing = useAppStore((state) =>
-    state.transcriptions.retranscribingIds.includes(id),
-  );
+  const isRetranscribing = useAppStore(selectIsRetranscribing(id));
   const audioSnapshot = transcription?.audio;
   const isRemoteTranscript = transcription?.remoteStatus === "received";
   const isSentToRemote = transcription?.remoteStatus === "sent";
