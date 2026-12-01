@@ -408,14 +408,14 @@ const VoiceSamples = ({
                 aria-label={sampleActionLabel("play", sample.kind)}
                 onClick={() => void play(sample.id)}
               >
-                <Play size={16} />
+                <Play {...settingGlyphProps} />
               </IconButton>
               <IconButton
                 size="small"
                 aria-label={sampleActionLabel("delete", sample.kind)}
                 onClick={() => void remove(sample.id)}
               >
-                <Trash2 size={16} />
+                <Trash2 {...settingGlyphProps} />
               </IconButton>
               <Typography variant="caption" sx={{ color: "text.secondary" }}>
                 {(sample.durationMs / 1000).toFixed(1)}s
