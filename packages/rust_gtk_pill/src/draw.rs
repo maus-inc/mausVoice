@@ -432,9 +432,7 @@ fn loading_presentation(state: &PillState) -> rust_pill_shared::loading_arc::Loa
 /// boxes. Pango walks the system's fallback fonts for the scripts Satoshi lacks.
 fn stage_label_layout(cr: &cairo::Context, text: &str) -> pango::Layout {
     let layout = pangocairo::functions::create_layout(cr);
-    layout.set_font_description(Some(&pango::FontDescription::from_string(
-        "Satoshi 12",
-    )));
+    layout.set_font_description(Some(&pango::FontDescription::from_string("Satoshi 12")));
     layout.set_text(text);
     layout
 }
