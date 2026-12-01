@@ -1,11 +1,14 @@
-//! Critically damped spring integrator shared by the three pill renderers.
+//! Spring integrator shared by the three pill renderers.
 //!
 //! Every transition on the pill (expand, tooltip, panel, buttons, flash,
-//! window size) runs through one of the two step functions here, so the same
-//! stiffness draws the same curve on every platform at every frame rate. The
-//! spring is critically damped (damping ratio 1). From rest it approaches its
-//! target without overshoot; callers supplying launch velocity must bound
-//! that trajectory separately.
+//! window size) runs through one of the step functions here, so the same
+//! stiffness draws the same curve on every platform at every frame rate.
+//! [`spring_integrate`] is critically damped (damping ratio 1) and approaches
+//! its target from rest without overshoot; callers supplying launch velocity
+//! must bound that trajectory separately. [`spring_integrate_damped`] takes the
+//! ratio as an argument for the one caller that wants a little give, the edge
+//! displacement on a held drag, and clamps it so a bad constant cannot
+//! integrate an unstable trajectory.
 //!
 //! Long frames integrate in substeps of at most [`SUBSTEP`], which keeps the
 //! curve nearly frame-rate independent: one long frame lands within a
@@ -53,6 +56,22 @@ pub fn spring_integrate(
     stiffness: f64,
     dt: f64,
 ) -> (f64, f64) {
+    spring_integrate_damped(value, velocity, target, stiffness, 1.0, dt)
+}
+
+/// One spring step under a chosen damping ratio. `1.0` is critical damping and
+/// matches [`spring_integrate`]; below it the spring passes the target once
+/// before settling, which is the small give the edge field uses so a boundary
+/// reads as a soft limit rather than a wall. The ratio is clamped to a usable
+/// range so a bad constant cannot integrate an unstable trajectory.
+pub fn spring_integrate_damped(
+    value: f64,
+    velocity: f64,
+    target: f64,
+    stiffness: f64,
+    damping_ratio: f64,
+    dt: f64,
+) -> (f64, f64) {
     let dt = clamp_dt(dt);
     if dt == 0.0 || !target.is_finite() {
         return (value, velocity);
@@ -70,7 +89,12 @@ pub fn spring_integrate(
     };
     let steps = ((dt / SUBSTEP).ceil() as usize).max(1);
     let h = dt / steps as f64;
-    let damping = 2.0 * stiffness.sqrt();
+    let ratio = if damping_ratio.is_finite() {
+        damping_ratio.clamp(0.1, 4.0)
+    } else {
+        1.0
+    };
+    let damping = 2.0 * ratio * stiffness.sqrt();
     let (mut v, mut vel) = (value, velocity);
     for _ in 0..steps {
         vel += (stiffness * (target - v) - damping * vel) * h;

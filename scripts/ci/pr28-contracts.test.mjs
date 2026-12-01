@@ -3029,7 +3029,9 @@ describe("native gesture adapter contracts", () => {
   });
 
   it("recovers invalid spring state without propagating it through integration", () => {
-    const pure = scope("sharedSpring", "pub fn spring_integrate(");
+    // The guard lives in the damped step, which the critically damped entry
+    // point delegates to, so both ratios recover the same way.
+    const pure = scope("sharedSpring", "pub fn spring_integrate_damped(");
     assert.match(
       pure,
       /if !value\.is_finite\(\) \{\s*return \(target, 0\.0\);/,
@@ -4434,9 +4436,9 @@ describe("native gesture adapter contracts", () => {
     const settle = source.sharedDrag
       .split("fn track_settle(")[1]
       .split("fn estimate_velocity(")[0];
-    assert.equal(settle.match(/ease_point\(/g)?.length, 1);
+    assert.equal(settle.match(/rest_point\(/g)?.length, 1);
     const integration = settle.split("let (x, mut vx)")[1];
-    assert.doesNotMatch(integration, /ease_point\(/);
+    assert.doesNotMatch(integration, /rest_point\(/);
     assert.match(integration, /clamp_point\(x, y\)/);
   });
 

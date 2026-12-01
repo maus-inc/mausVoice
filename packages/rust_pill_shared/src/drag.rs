@@ -46,7 +46,9 @@
 //! above the pill start a drag. Neither can be checked from here -- all three are behind
 //! platform gates -- so the fix belongs with someone who can use all three.
 
-use crate::edge::{ease_point, DragRegion, EdgeMask, EdgeWork, MonitorRect, SeamTracker};
+use crate::edge::{
+    drag_point, rest_point, DragRegion, EdgeMask, EdgeWork, MonitorRect, SeamTracker,
+};
 
 /// One pointer observation. `time` is seconds on a monotonic clock; platforms
 /// pass their own frame clock (it only ever compares samples with each other).
@@ -163,14 +165,23 @@ pub struct DragFrame {
     /// True while the platform's drag is still armed.
     pub held: bool,
     /// True when the OS asks for reduced motion. The settle snaps to its
-    /// resting origin instead of gliding there. Held tracking is unaffected,
-    /// because direct tracking is not animation and the edge field is a
-    /// position map with no moving parts of its own.
+    /// resting origin instead of gliding there, and a held drag places the
+    /// window on the drag map without the edge spring.
     pub reduced_motion: bool,
     /// Work-area size for edge repulsion, if the platform knows it. `None`
     /// (or a dead size) keeps the existing hard clamp. See
     /// [`crate::edge::ease_point`].
     pub edge_work: Option<EdgeWork>,
+}
+
+/// Keeps a displacement on the side of zero that its target is on, so the
+/// spring can overshoot the resting line but never the drag map.
+fn hold_outside_the_map(value: f64, target: f64) -> f64 {
+    if target >= 0.0 {
+        value.max(0.0)
+    } else {
+        value.min(0.0)
+    }
 }
 
 /// One frame of output from [`DragController::advance`].
@@ -196,6 +207,37 @@ const VELOCITY_WINDOW: f64 = 0.12;
 /// change can hand a huge `dt` to one frame; clamping keeps the spring (and
 /// the velocity estimate) from exploding on it.
 const MAX_DT: f64 = 0.05;
+/// Pointer speed, in logical pixels per second, below which the hand counts as
+/// still. Written as a speed rather than a distance per frame so the same
+/// gesture reads the same at 60 Hz and 144 Hz.
+///
+/// The number is low on purpose. Platforms send no move event at all while a
+/// hand rests on the pointer, so anything the platform reports is a real move
+/// and the dwell is timed from the last one. A threshold high enough to filter
+/// a 1px report would also swallow a slow, deliberate drag, and a pill that
+/// stops following that drag is the sticky failure this design exists to
+/// avoid; the cost of a low one is only that a pointer rattling in place
+/// postpones the return until it stops, and the release still puts the window
+/// back.
+const POINTER_STILL_SPEED: f64 = 8.0;
+/// How long the pointer has to stay that still before the window eases back to
+/// the resting line. Long enough to read as intent rather than lag, short
+/// enough that a drag parked against an edge settles before the hand lets go.
+const EDGE_DWELL: f64 = 0.18;
+/// Stiffness of the spring that carries the edge displacement. It runs on the
+/// displacement, not on the window position, so free tracking stays exactly
+/// 1:1 and only the boundary has any give. 700 is the Material 3 expressive
+/// default-spatial spring.
+const EDGE_SPRING_STIFFNESS: f64 = 700.0;
+/// Damping ratio for that spring. 0.9 leaves a single, sub-pixel give past the
+/// resting line before it settles, which reads as a soft limit rather than a
+/// wall; at 1.0 the stop is dead and at 0.7 it wobbles.
+const EDGE_SPRING_DAMPING: f64 = 0.9;
+/// The displacement spring snaps once it is this close to its target with this
+/// little motion left, so it cannot ease asymptotically forever.
+const EDGE_SNAP_PX: f64 = 0.05;
+const EDGE_SNAP_SPEED: f64 = 0.5;
+
 /// Release speeds above this are clock-jump outliers (two samples with nearly
 /// identical timestamps), never a real hand. 20,000 px/s crosses a 4K screen
 /// in a fifth of a second.
@@ -241,6 +283,21 @@ pub struct DragController {
     settle_target: Option<(f64, f64)>,
     settle_elapsed: f64,
     seam_tracker: SeamTracker,
+    /// Displacement between the drag map and the resting line, in px, and its
+    /// velocity. The window is `drag_point(pointer - grab) + edge`, so free
+    /// tracking stays exact and the boundary is the only thing with motion in
+    /// it. Zero or the sign of the resting line, never across the map.
+    edge_x: f64,
+    edge_y: f64,
+    edge_vx: f64,
+    edge_vy: f64,
+    /// Frame time of the last pointer movement worth the name.
+    last_move: f64,
+    /// True on a frame whose pointer moved further than the stillness floor.
+    pointer_moved: bool,
+    /// Previous frame's pointer, for that stillness test.
+    last_pointer_x: f64,
+    last_pointer_y: f64,
 }
 
 fn bounded_launch_velocity(velocity: f64, displacement: f64) -> f64 {
@@ -288,6 +345,14 @@ impl DragController {
             settle_target: None,
             settle_elapsed: 0.0,
             seam_tracker: SeamTracker::default(),
+            edge_x: 0.0,
+            edge_y: 0.0,
+            edge_vx: 0.0,
+            edge_vy: 0.0,
+            last_move: 0.0,
+            pointer_moved: false,
+            last_pointer_x: 0.0,
+            last_pointer_y: 0.0,
         }
     }
 
@@ -358,6 +423,10 @@ impl DragController {
         self.settle_target = None;
         self.settle_elapsed = 0.0;
         self.seam_tracker.reset();
+        self.edge_x = 0.0;
+        self.edge_y = 0.0;
+        self.edge_vx = 0.0;
+        self.edge_vy = 0.0;
     }
 
     /// Arm a drag. The grab offset is the pointer position minus the window
@@ -370,7 +439,7 @@ impl DragController {
         grab_dy: f64,
         window_x: f64,
         window_y: f64,
-        _now: f64,
+        now: f64,
     ) {
         // Ignore invalid geometry without discarding a valid in-flight gesture.
         if !grab_dx.is_finite()
@@ -392,6 +461,14 @@ impl DragController {
         self.release_vy = 0.0;
         self.settle_target = None;
         self.settle_elapsed = 0.0;
+        // A new gesture starts with no stored displacement: the window is
+        // wherever the grab put it, and the field grows from there.
+        self.edge_x = 0.0;
+        self.edge_y = 0.0;
+        self.edge_vx = 0.0;
+        self.edge_vy = 0.0;
+        self.last_move = if now.is_finite() { now } else { 0.0 };
+        self.pointer_moved = false;
     }
 
     /// Rebase the latched grab offset onto a new surface scale.
@@ -448,6 +525,14 @@ impl DragController {
         } else {
             (self.window_x + self.grab_dx, self.window_y + self.grab_dy)
         });
+        // The displacement spring is dropped here rather than folded into the
+        // release velocity. Its motion is already spent driving the window back
+        // toward the resting line, and adding it to the glide would launch the
+        // settle through the line the release is aiming at.
+        self.edge_x = 0.0;
+        self.edge_y = 0.0;
+        self.edge_vx = 0.0;
+        self.edge_vy = 0.0;
         self.release_vx = vx;
         self.release_vy = vy;
         self.settle_x = self.window_x;
@@ -478,6 +563,17 @@ impl DragController {
             0.0
         };
         self.push_sample(frame.pointer_x, frame.pointer_y, frame.now);
+        let still_step = POINTER_STILL_SPEED * dt.max(1.0 / 240.0);
+        self.pointer_moved = frame.held
+            && frame.pointer_x.is_finite()
+            && frame.pointer_y.is_finite()
+            && (frame.pointer_x - self.last_pointer_x).hypot(frame.pointer_y - self.last_pointer_y)
+                > still_step;
+        if self.pointer_moved {
+            self.last_move = frame.now;
+        }
+        self.last_pointer_x = frame.pointer_x;
+        self.last_pointer_y = frame.pointer_y;
 
         match self.phase {
             DragPhase::Idle => {
@@ -487,13 +583,13 @@ impl DragController {
                     // (zero until the first begin_drag).
                     self.seam_tracker.reset();
                     self.phase = DragPhase::Held;
-                    return self.track_held(frame);
+                    return self.track_held(frame, dt);
                 }
                 self.stationary_output()
             }
             DragPhase::Held => {
                 if frame.held {
-                    self.track_held(frame)
+                    self.track_held(frame, dt)
                 } else {
                     self.end_drag(frame.now);
                     self.track_settle(frame, dt)
@@ -510,7 +606,7 @@ impl DragController {
                     self.grab_dy = frame.pointer_y - self.window_y;
                     self.phase = DragPhase::Held;
                     self.settle_target = None;
-                    self.track_held(frame)
+                    self.track_held(frame, dt)
                 } else {
                     self.track_settle(frame, dt)
                 }
@@ -527,27 +623,88 @@ impl DragController {
         }
     }
 
-    /// Direct 1:1 tracking: newest pointer minus the fixed grab offset,
-    /// clamped to the frame bounds, then eased against the work-area edges. The
-    /// ease reads position only, so a pointer that stops moving leaves the pill
-    /// exactly where it is, with the grabbed point still under the cursor. A
-    /// non-finite pointer holds the last position instead of poisoning the
-    /// window origin.
-    fn track_held(&mut self, frame: &DragFrame) -> DragOutput {
+    /// Direct tracking, a soft edge, and a spring that gives the edge back.
+    ///
+    /// The window follows the pointer exactly, minus the grab offset, with one
+    /// correction: within [`crate::edge::EDGE_REST_GAP`] of an exposed edge it
+    /// is placed by the drag map, which lets it travel to
+    /// [`crate::edge::EDGE_DRAG_FLOOR`] from the boundary and no nearer. The map
+    /// is the constraint, so the window can never cross the floor no matter how
+    /// fast the hand moves; it leaves the resting line with slope one, so the
+    /// handover from free tracking has no kink.
+    ///
+    /// On top of that sits `edge_x`/`edge_y`, a spring-carried displacement that
+    /// only ever moves the window away from the boundary. While the hand keeps
+    /// moving its target is zero, so free dragging stays frame-exact. Once the
+    /// pointer has been still for [`EDGE_DWELL`] the target becomes the
+    /// distance from the drag map to the resting map, and the window eases onto
+    /// the line where it belongs. Move again and the target returns to zero
+    /// and the displacement decays rather than snapping, which is what makes
+    /// the pull feel magnetic instead of sticky.
+    ///
+    /// A work area that changes under the drag still moves the window in one
+    /// step, because a window that is off-screen cannot be animated, and the
+    /// final clamp outranks any easing. Monitor handovers widen the bounds
+    /// instead of narrowing them, so crossing a seam never takes that path.
+    fn track_held(&mut self, frame: &DragFrame, dt: f64) -> DragOutput {
         let (x, y) = if frame.pointer_x.is_finite() && frame.pointer_y.is_finite() {
             let (cx, cy) = frame.bounds.clamp_point(
                 frame.pointer_x - self.grab_dx,
                 frame.pointer_y - self.grab_dy,
             );
-            // Edge repulsion eases the clamped origin toward the resting gap
-            // inside the activation band; outside it this is identity.
             let bounds = frame.bounds;
-            ease_point(
-                cx,
-                cy,
-                (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y),
-                frame.edge_work,
-            )
+            let boxed = (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y);
+            let (mx, my) = drag_point(cx, cy, boxed, frame.edge_work);
+
+            let (tx, ty) = if frame.reduced_motion {
+                (0.0, 0.0)
+            } else if frame.now - self.last_move >= EDGE_DWELL {
+                let (rx, ry) = rest_point(cx, cy, boxed, frame.edge_work);
+                (rx - mx, ry - my)
+            } else {
+                (0.0, 0.0)
+            };
+            if frame.reduced_motion {
+                self.edge_x = tx;
+                self.edge_y = ty;
+                self.edge_vx = 0.0;
+                self.edge_vy = 0.0;
+            } else if !(self.edge_x == tx
+                && self.edge_y == ty
+                && self.edge_vx == 0.0
+                && self.edge_vy == 0.0)
+            {
+                let (ex, evx) = crate::spring::spring_integrate_damped(
+                    self.edge_x,
+                    self.edge_vx,
+                    tx,
+                    EDGE_SPRING_STIFFNESS,
+                    EDGE_SPRING_DAMPING,
+                    dt,
+                );
+                let (ey, evy) = crate::spring::spring_integrate_damped(
+                    self.edge_y,
+                    self.edge_vy,
+                    ty,
+                    EDGE_SPRING_STIFFNESS,
+                    EDGE_SPRING_DAMPING,
+                    dt,
+                );
+                let close_x = (ex - tx).abs() < EDGE_SNAP_PX && evx.abs() < EDGE_SNAP_SPEED;
+                let close_y = (ey - ty).abs() < EDGE_SNAP_PX && evy.abs() < EDGE_SNAP_SPEED;
+                self.edge_x = if close_x { tx } else { ex };
+                self.edge_y = if close_y { ty } else { ey };
+                self.edge_vx = if close_x { 0.0 } else { evx };
+                self.edge_vy = if close_y { 0.0 } else { evy };
+            }
+            // The displacement may only move the window away from the
+            // boundary, so it never crosses zero: zero is the drag map, and the
+            // map is the constraint. On the left and top edges that means a
+            // floor at zero; on the right and bottom, a ceiling.
+            let ex = hold_outside_the_map(self.edge_x, tx);
+            let ey = hold_outside_the_map(self.edge_y, ty);
+            let (x, y) = frame.bounds.clamp_point(mx + ex, my + ey);
+            (x, y)
         } else {
             (self.window_x, self.window_y)
         };
@@ -588,7 +745,7 @@ impl DragController {
                 };
                 let raw = frame.bounds.clamp_point(origin.0 + gx, origin.1 + gy);
                 let bounds = frame.bounds;
-                let mapped = ease_point(
+                let mapped = rest_point(
                     raw.0,
                     raw.1,
                     (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y),
@@ -979,27 +1136,50 @@ mod tests {
     }
 
     #[test]
-    fn a_stationary_pointer_never_moves_the_held_pill() {
-        // The regression this test exists for: the field used to compress its
-        // pull by the pointer's speed, so once the sample ring aged out of its
-        // velocity window the same pointer position mapped somewhere new. A pill
-        // held still at the edge slid from 3px to 12px inside the work area with
-        // no pointer motion at all, dragging the grabbed point out from under
-        // the cursor.
-        let frames = sweep_to(300.0, -50.0, 3000.0, 40);
-        // Every frame after the pointer stopped must report one position, and
-        // it is the resting line rather than a compressed one. All forty hold
-        // frames are checked, because the drift this guards against took about
-        // a tenth of a second to finish.
+    fn a_still_pointer_outside_the_band_never_moves_the_pill() {
+        // Far from any edge there is nothing to animate: every held frame is
+        // the pointer minus the grab offset, bit for bit. A drag that trails
+        // the hand in open space is the one thing a direct manipulation must
+        // not do.
+        let frames = sweep_to(900.0, 700.0, 3000.0, 40);
         let still = &frames[frames.len() - 40..];
         let first = still[0];
         for frame in still {
             assert_eq!(*frame, first, "the held pill moved under a still pointer");
         }
+        assert_eq!(first.0, 700.0);
+    }
+
+    #[test]
+    fn a_point_parked_in_the_band_eases_back_to_the_resting_line() {
+        // The regression this test used to guard was speed-dependent drift:
+        // the field compressed its pull by the pointer's speed, so a pill held
+        // still slid from 3px to 12px inside the work area with no pointer
+        // motion at all. That drift is gone, and the return is now deliberate:
+        // a pointer parked inside the band hands the window back to the
+        // resting line once it has been still for the dwell, and it arrives
+        // there once and stays.
+        let frames = sweep_to(300.0, -50.0, 3000.0, 90);
+        let still = &frames[frames.len() - 90..];
+        let mut previous = still[0].0;
+        for frame in still {
+            assert!(
+                frame.0 >= previous - 1e-9,
+                "the return to the resting line reversed: {previous} -> {}",
+                frame.0
+            );
+            previous = frame.0;
+        }
+        let last = *still.last().unwrap();
         assert!(
-            (first.0 - crate::edge::EDGE_REST_GAP).abs() < 1e-9,
+            (last.0 - crate::edge::EDGE_REST_GAP).abs() < 0.05,
             "a pointer held past the edge rested at {}, not the resting gap",
-            first.0
+            last.0
+        );
+        assert_eq!(
+            still[still.len() - 1],
+            still[still.len() - 2],
+            "the window was still moving once it had settled"
         );
     }
 
@@ -1021,25 +1201,343 @@ mod tests {
     }
 
     #[test]
-    fn the_grab_point_holds_still_while_the_pointer_holds_still() {
-        // The grab offset inside the band is the field's resistance and nothing
-        // else: whatever it is, it must not change without pointer motion.
-        let frames = sweep_to(400.0, 30.0, 1200.0, 30);
-        let pointer = 30.0;
-        let offsets: Vec<f64> = frames[frames.len() - 30..]
+    fn the_grab_point_settles_onto_the_resting_map_without_overshooting() {
+        // Inside the gap the drag map holds the pill nearer the edge than it
+        // belongs. While the hand keeps moving that is the give; once the hand
+        // stops, the displacement eases to zero and the pill lands on the
+        // resting line. It must approach from one side: a spring that swings
+        // past the line is a wobble under a still pointer.
+        let pointer = 4.0;
+        let frames = sweep_to(400.0, pointer, 1200.0, 60);
+        let resting = crate::edge::rest_point(
+            pointer,
+            500.0,
+            (0.0, 0.0, 1920.0, 1080.0),
+            Some(EdgeWork::all(1920.0, 1080.0)),
+        )
+        .0;
+        let offsets: Vec<f64> = frames[frames.len() - 60..]
             .iter()
             .map(|frame| pointer - frame.0)
             .collect();
-        for offset in &offsets {
+        let settle = pointer - resting;
+        for pair in offsets.windows(2) {
+            let before = (pair[0] - settle).abs();
+            let after = (pair[1] - settle).abs();
             assert!(
-                (offset - offsets[0]).abs() < 1e-9,
-                "the grab point moved from {} to {offset} with a still pointer",
-                offsets[0]
+                after <= before + 0.05,
+                "the grab offset moved away from the resting map: {} -> {}",
+                pair[0],
+                pair[1]
             );
         }
+        let last = offsets[offsets.len() - 1];
         assert!(
-            offsets[0] > 0.0,
-            "the field should hold the pill off a pointer inside the band"
+            (last - settle).abs() < 1e-3,
+            "the pill settled at an offset of {last}, not the resting map of {settle}"
+        );
+        assert!(
+            (offsets[0] - settle).abs() > 1.0,
+            "the sweep should leave a displacement for the dwell to give back"
+        );
+    }
+
+    /// A controller holding the pill at x=400 on a 1920x1080 work area, with
+    /// the pointer where the window is.
+    fn edge_controller() -> (DragController, DragFrame) {
+        let mut drag = DragController::new();
+        drag.begin_drag(0.0, 0.0, 400.0, 500.0, 0.0);
+        let frame = DragFrame {
+            pointer_x: 400.0,
+            pointer_y: 500.0,
+            now: 0.0,
+            dt: FRAME_DT,
+            bounds: DragBounds {
+                min_x: 0.0,
+                min_y: 0.0,
+                max_x: 1920.0,
+                max_y: 1080.0,
+            },
+            held: true,
+            reduced_motion: false,
+            edge_work: Some(EdgeWork::all(1920.0, 1080.0)),
+        };
+        (drag, frame)
+    }
+
+    #[test]
+    fn the_edge_gives_way_past_the_resting_map_without_a_step() {
+        // Dragging into the band is not a wall and not a stair. The window
+        // keeps following the hand, the last pixels of travel give back less
+        // and less, and no frame moves further than the pointer did.
+        let speed = 2000.0;
+        let frames = sweep_to(400.0, 0.0, speed, 0);
+        let mut previous = frames[0].0;
+        for frame in &frames[1..] {
+            let step = previous - frame.0;
+            assert!(
+                step >= -1e-9,
+                "the window moved back out while the hand pushed in"
+            );
+            assert!(
+                step <= speed * FRAME_DT + 1.0,
+                "the window jumped {step}px while the pointer moved {}px",
+                speed * FRAME_DT
+            );
+            previous = frame.0;
+        }
+        let end = frames[frames.len() - 1].0;
+        assert!(
+            end >= crate::edge::EDGE_DRAG_FLOOR,
+            "the window reached {end}, past the floor"
+        );
+        assert!(
+            end < 8.0,
+            "the window stopped {end}px from the edge, which is not close"
+        );
+    }
+
+    #[test]
+    fn the_edge_settles_near_the_boundary_then_the_dwell_gives_it_back() {
+        let (mut drag, mut frame) = edge_controller();
+        let mut now = 0.0;
+        // A slow drag to the boundary, slow enough that the map is what the
+        // window shows at every frame.
+        let mut parked = 0.0;
+        while frame.pointer_x > 0.0 {
+            now += FRAME_DT;
+            frame.now = now;
+            frame.pointer_x = (frame.pointer_x - 4.0).max(0.0);
+            parked = drag.advance(&frame).x;
+        }
+        assert!(
+            parked < 4.5,
+            "the window did not travel to the boundary: {parked}"
+        );
+
+        // Short of the dwell it still sits there.
+        for _ in 0..((EDGE_DWELL - 0.05) * 60.0) as usize {
+            now += FRAME_DT;
+            frame.now = now;
+            drag.advance(&frame);
+        }
+        now += FRAME_DT;
+        frame.now = now;
+        let before = drag.advance(&frame).x;
+        assert!(
+            (before - parked).abs() < 0.6,
+            "the return started before the dwell: {parked} -> {before}"
+        );
+
+        // Past the dwell it eases back without reversing, over a length of
+        // time a person can see: a jump to the line is not a return, and a
+        // return that takes a second is a stall.
+        let mut last = before;
+        let mut frames_to_the_line = None;
+        for step in 0..120 {
+            now += FRAME_DT;
+            frame.now = now;
+            let x = drag.advance(&frame).x;
+            assert!(x >= last - 0.1, "the return reversed at {x}");
+            last = x;
+            if frames_to_the_line.is_none() && (x - crate::edge::EDGE_REST_GAP).abs() < 0.5 {
+                frames_to_the_line = Some(step + 1);
+            }
+        }
+        let frames = frames_to_the_line.expect("the window never reached the resting line");
+        assert!(
+            (8..=45).contains(&frames),
+            "the return took {frames} frames, which is {}",
+            if frames < 8 { "a jump" } else { "a stall" }
+        );
+        assert!(
+            (last - crate::edge::EDGE_REST_GAP).abs() < 0.5,
+            "the window did not ease back onto the resting line: {parked} -> {last}"
+        );
+    }
+
+    #[test]
+    fn moving_again_takes_the_displacement_back() {
+        // The pull is magnetic, not sticky: after the dwell has given the
+        // window back, movement hands it to the drag map again, so a drag taken
+        // away and back to the boundary is nearer the edge than the resting
+        // line alone would allow.
+        let (mut drag, mut frame) = edge_controller();
+        let mut now = 0.0;
+        while frame.pointer_x > 0.0 {
+            now += FRAME_DT;
+            frame.now = now;
+            frame.pointer_x = (frame.pointer_x - 4.0).max(0.0);
+            drag.advance(&frame);
+        }
+        let mut rested = 0.0;
+        for _ in 0..60 {
+            now += FRAME_DT;
+            frame.now = now;
+            rested = drag.advance(&frame).x;
+        }
+        assert!(
+            (rested - crate::edge::EDGE_REST_GAP).abs() < 0.5,
+            "the dwell did not return the window: {rested}"
+        );
+
+        // Away, then back to the boundary with the hand still moving.
+        for step in 1..=40 {
+            now += FRAME_DT;
+            frame.now = now;
+            frame.pointer_x = step as f64 * 2.0;
+            drag.advance(&frame);
+        }
+        let mut after = rested;
+        while frame.pointer_x > 0.0 {
+            now += FRAME_DT;
+            frame.now = now;
+            frame.pointer_x = (frame.pointer_x - 4.0).max(0.0);
+            after = drag.advance(&frame).x;
+        }
+        assert!(
+            after < rested - 2.0,
+            "a moving hand left the window parked on the resting line: {rested} -> {after}"
+        );
+        assert!(
+            after >= crate::edge::EDGE_DRAG_FLOOR,
+            "the window went past the floor: {after}"
+        );
+    }
+
+    #[test]
+    fn the_dwell_return_does_not_depend_on_the_frame_rate() {
+        let run = |hz: f64| -> f64 {
+            let (mut drag, mut frame) = edge_controller();
+            frame.dt = 1.0 / hz;
+            let mut now = 0.0;
+            // The same speed in pixels per second, not per frame.
+            let speed = 400.0;
+            while frame.pointer_x > 0.0 {
+                now += frame.dt;
+                frame.now = now;
+                frame.pointer_x = (frame.pointer_x - speed * frame.dt).max(0.0);
+                drag.advance(&frame);
+            }
+            let mut last = 0.0;
+            for _ in 0..(0.4 * hz) as usize {
+                now += frame.dt;
+                frame.now = now;
+                last = drag.advance(&frame).x;
+            }
+            last
+        };
+        let sixty = run(60.0);
+        let one_twenty = run(120.0);
+        assert!(
+            (sixty - one_twenty).abs() < 0.5,
+            "the same second of gesture landed at {sixty} and {one_twenty}"
+        );
+    }
+
+    /// Drags the pointer from `from` to `to` at about 4px a frame, then holds
+    /// still for `hold` frames. Returns the window on arrival and at the end.
+    fn drag_and_hold(from: (f64, f64), to: (f64, f64), hold: usize) -> ((f64, f64), (f64, f64)) {
+        let mut drag = DragController::new();
+        drag.begin_drag(0.0, 0.0, from.0, from.1, 0.0);
+        let mut now = 0.0;
+        let mut frame = DragFrame {
+            pointer_x: from.0,
+            pointer_y: from.1,
+            now,
+            dt: FRAME_DT,
+            bounds: DragBounds {
+                min_x: 0.0,
+                min_y: 0.0,
+                max_x: 1920.0,
+                max_y: 1080.0,
+            },
+            held: true,
+            reduced_motion: false,
+            edge_work: Some(EdgeWork::all(1920.0, 1080.0)),
+        };
+        let mut arrived = from;
+        while (frame.pointer_x - to.0).hypot(frame.pointer_y - to.1) > 1e-9 {
+            now += FRAME_DT;
+            frame.now = now;
+            let (dx, dy) = (to.0 - frame.pointer_x, to.1 - frame.pointer_y);
+            let left = dx.hypot(dy);
+            let step = 4.0_f64.min(left);
+            frame.pointer_x += dx / left * step;
+            frame.pointer_y += dy / left * step;
+            let out = drag.advance(&frame);
+            arrived = (out.x, out.y);
+        }
+        let mut end = arrived;
+        for _ in 0..hold {
+            now += FRAME_DT;
+            frame.now = now;
+            let out = drag.advance(&frame);
+            end = (out.x, out.y);
+        }
+        (arrived, end)
+    }
+
+    /// All four edges give, and all four give back. The left and top edges
+    /// move the window in the positive direction and the right and bottom
+    /// edges in the negative, so a displacement that assumed "inward is
+    /// positive" returned on two edges and did nothing on the other two.
+    #[test]
+    fn every_edge_gives_and_gives_back() {
+        let cases = [
+            (
+                "left",
+                (900.0, 540.0),
+                (0.0, 540.0),
+                crate::edge::EDGE_REST_GAP,
+            ),
+            (
+                "right",
+                (900.0, 540.0),
+                (1920.0, 540.0),
+                1920.0 - crate::edge::EDGE_REST_GAP,
+            ),
+            (
+                "top",
+                (900.0, 540.0),
+                (900.0, 0.0),
+                crate::edge::EDGE_REST_GAP,
+            ),
+            (
+                "bottom",
+                (900.0, 540.0),
+                (900.0, 1080.0),
+                1080.0 - crate::edge::EDGE_REST_GAP,
+            ),
+        ];
+        for (name, from, to, line) in cases {
+            let (arrived, end) = drag_and_hold(from, to, 90);
+            let coordinate = |point: (f64, f64)| if to.1 == 540.0 { point.0 } else { point.1 };
+            let held = coordinate(arrived);
+            let settled = coordinate(end);
+            assert!(
+                (held - line).abs() > 5.0,
+                "{name}: the window did not give way, sitting at {held} against a line at {line}"
+            );
+            assert!(
+                (settled - line).abs() < 0.5,
+                "{name}: the window did not give back, sitting at {settled} against a line at {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_corner_gives_back_on_both_axes() {
+        let (arrived, end) = drag_and_hold((900.0, 540.0), (0.0, 0.0), 90);
+        assert!(
+            arrived.0 < crate::edge::EDGE_REST_GAP - 5.0
+                && arrived.1 < crate::edge::EDGE_REST_GAP - 5.0,
+            "the corner did not give way: {arrived:?}"
+        );
+        assert!(
+            (end.0 - crate::edge::EDGE_REST_GAP).abs() < 0.5
+                && (end.1 - crate::edge::EDGE_REST_GAP).abs() < 0.5,
+            "the corner did not give back: {end:?}"
         );
     }
 
@@ -1662,7 +2160,14 @@ mod tests {
             let held = drag.advance(&frame);
             assert_eq!(held.phase, DragPhase::Held);
             if edge_work.is_some() {
-                assert!(held.x >= EDGE_REST_GAP && held.y >= EDGE_REST_GAP);
+                // Reduced motion places the drag map without a spring, so the
+                // window sits where the rubber band puts it: inside the gap and
+                // no nearer the boundary than the floor.
+                assert!(
+                    held.x >= crate::edge::EDGE_DRAG_FLOOR
+                        && held.y >= crate::edge::EDGE_DRAG_FLOOR
+                );
+                assert!(held.x < EDGE_REST_GAP && held.y < EDGE_REST_GAP);
             } else {
                 assert_eq!((held.x, held.y), (1.0, 1.0));
             }
@@ -1672,7 +2177,15 @@ mod tests {
             frame.dt = FRAME_DT;
             let released = drag.advance(&frame);
             assert!(released.settled);
-            assert_eq!((released.x, released.y), (held.x, held.y));
+            if edge_work.is_some() {
+                // Reduced motion jumps to the resting line instead of easing
+                // there, so the release still ends at the gap, not at the
+                // position the rubber band was holding.
+                assert!((released.x - crate::edge::EDGE_REST_GAP).abs() < 0.5);
+                assert!((released.y - crate::edge::EDGE_REST_GAP).abs() < 0.5);
+            } else {
+                assert_eq!((released.x, released.y), (held.x, held.y));
+            }
             assert!(released.x >= 0.0 && released.x <= 1000.0);
             assert!(released.y >= 0.0 && released.y <= 1000.0);
         }

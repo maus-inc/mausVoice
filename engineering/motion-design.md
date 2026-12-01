@@ -128,6 +128,39 @@ hiding a control entirely.
 - Do not animate a property that triggers layout on every frame when a transform will
   do. `riseVariants` animates `y` and `scale`, not `top` and `height`.
 
+## Native pill drag
+
+The pill is the only surface that follows a pointer for a living, so it carries the
+clearest version of the rules above. `packages/rust_pill_shared/src/edge.rs` holds two
+maps and `drag.rs` holds one spring.
+
+`drag_point` is the held map and it tracks the pointer 1:1 in the middle of the screen.
+The last 12px before an edge is a rubber band, `EDGE_REST_GAP` 12px down to
+`EDGE_DRAG_FLOOR` 2px, with unit slope where it leaves the line and an asymptote at the
+floor. That is the give: the hand keeps moving, the pill keeps answering, and neither a
+wall nor a lag appears.
+
+`rest_point` is where a pill belongs: the resting line, 12px from every exposed edge.
+
+The return is the only spring in the held path, and it runs on a displacement between
+the two maps, never on the window position. Stiffness 700 with damping ratio 0.9 is
+Material 3's default-spatial spring. Its target is zero while the pointer moves, so the
+hand is never lagged; after 0.18s of stillness the target becomes the distance to the
+resting line and the window eases there in about 0.3s. Moving again zeroes the target
+and the displacement decays over about 0.15s rather than snapping. Ratio 0.9 crosses
+the target by roughly 0.6px, the smallest visible overshoot in the app and the only
+subcritical motion a user activates this often; the displacement is clamped at zero so
+it only ever moves the window away from the boundary.
+
+A release uses the settle spring at `SETTLE_STIFFNESS` 220 and lands on `rest_point`.
+Reduced motion places both maps directly, with no spring in the held path and no glide
+on release.
+
+Verifying a drag needs a real screen: `docs/visual-verification/pill-harness.md` sends
+no pointer events. Pull into each edge and corner slowly and fast, hold still at the
+boundary, and watch for a jump on press, a lost grab offset, a return that starts while
+the hand is moving, or a return that snaps instead of easing.
+
 ## Review checklist
 
 Before calling motion work done:
@@ -139,6 +172,7 @@ Before calling motion work done:
 - [ ] Frequent and keyboard-driven surfaces stayed immediate
 - [ ] A hover-only affordance has a resting state under `noHoverQuery`
 - [ ] The motion is interruptible and retraces on reversal
+- [ ] A drag tracks the pointer 1:1 and any spring in it runs on a displacement, not on the window position
 - [ ] `motion.test.ts` and `motion.noHover.test.ts` still pass, and a new token has a new test
 
 ## Skill routing for motion

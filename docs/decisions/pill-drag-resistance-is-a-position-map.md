@@ -1,7 +1,7 @@
 # Pill drag resistance is a position map, not a velocity blend
 
 Date: 2026-12-01
-Status: accepted
+Status: superseded by pill-drag-returns-to-the-resting-line.md
 
 ## Context
 
