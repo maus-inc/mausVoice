@@ -35,26 +35,26 @@ wall and a lagging follow.
 There are two lines and one gap between them.
 
 `EDGE_REST_GAP` is 12px, the resting line, and it is where a pill belongs.
-`EDGE_DRAG_FLOOR` is 2px, the closest a held drag may travel, and it exists
+`EDGE_DRAG_FLOOR` is 6px, the closest a held drag may travel, and it exists
 because the pointer itself can reach the screen boundary. `edge::drag_point`
 maps the distance past the resting line through `reach * tanh(t / reach)` with
 `reach = EDGE_REST_GAP - EDGE_DRAG_FLOOR`, so the held map leaves the resting
 line with slope one, gives back more and more of each pixel, and approaches the
-floor without touching it. A pointer on the boundary puts the window 3.66px out.
+floor without touching it. A pointer on the boundary puts the window 6.22px out.
 `edge::rest_point` is the resting map: the clamped origin, moved onto the line
 of every exposed edge. It is the settle target and the target of the return.
 
 The return is a spring on an additive displacement, not on the window position.
 `DragController` carries `edge_x`/`edge_y` between the drag map and the resting
-line, integrated by the critically damped `spring_integrate` at stiffness 300,
-Material 3's slow-spatial spring: the travel is eight pixels, so a stiffer spring
-covers it in a few frames and reads as a correction rather than motion, while 300
-takes 0.45s of travel, 0.62s from the moment the hand stops once the dwell is
-counted, measured on the controller at 60Hz, and never moves the window more than
-0.90px in a frame. The target is zero while the pointer moves, so the held path stays
+line, integrated by the critically damped `spring_integrate` at stiffness 140:
+the travel is under six pixels, so a spring sized for a longer motion covers it in
+a few frames and reads as a correction rather than motion. 140 takes 0.77s of
+travel, 0.93s from the moment the hand stops once the dwell is counted, measured on
+the controller at 60Hz, never moves the window more than 0.43px in a frame and
+moves it 0.16px in the first. The target is zero while the pointer moves, so the held path stays
 frame-exact and the displacement never lags the hand; after `EDGE_DWELL` 0.16s of
 stillness the target becomes the distance from the drag map to the resting line,
-and the window eases 3.66px to 12px without crossing. Moving again returns the
+and the window eases 6.22px to 12px without crossing. Moving again returns the
 target to zero and the displacement decays over about 0.15s instead of snapping.
 The displacement is clamped at zero so it can only move the window away from the
 boundary: the map is the constraint and the spring is the give.
@@ -63,7 +63,7 @@ Stillness is `EDGE_STILL_RADIUS`, a 1px disc around the point the pointer came t
 rest at; leaving it re-centres the disc and restarts the dwell. A per-frame
 distance gate could not do this job: it is an effective speed, so with a hand
 rattling by 0.4px at 30Hz the target flipped 118 times in two seconds and the
-window twitched between 3.66px and 3.79px instead of returning, while raising the
+window twitched between 6.2px and 6.4px instead of returning, while raising the
 gate to swallow the rattle also swallowed a slow deliberate drag. A disc keeps
 the rattle inside and lets a hand moving faster than about 6px/s leave before the
 dwell expires. A release starts the settle from the window's own velocity — the
@@ -81,14 +81,14 @@ release, because the settle then overshoots the resting line.
 
 ## Consequences
 
-The last twelve pixels of hand travel now move the window 8.34px, because the
-drag map reaches 3.66px on the boundary rather than the 2px floor, and a release
+The last twelve pixels of hand travel now move the window 5.78px, because the
+drag map reaches 6.22px on the boundary rather than the 6px floor, and a release
 or a dwell brings it back to the line. One rule describes every edge case, so the
 band depth, its cubic, and the 23.4px grab offset are gone from the code and the
 docs.
 
-The band is 10px wide — the distance between the resting line and the drag floor
-— and a hand on the boundary itself uses 8.34px of it. That is deliberate: the
+The band is 6px wide — the distance between the resting line and the drag floor
+— and a hand on the boundary itself uses 5.78px of it. That is deliberate: the
 space between the line and the boundary is what a hand can give, and any larger
 give would either move the resting line outward or let the window cross the
 boundary. A future request for a longer magnetic

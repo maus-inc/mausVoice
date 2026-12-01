@@ -36,8 +36,10 @@ pub const EDGE_REST_GAP: f64 = 12.0;
 /// Closest a held drag may travel to a work-area edge, in logical pixels. The
 /// pointer can reach the boundary, so the window has to be allowed nearer than
 /// [`EDGE_REST_GAP`] or the last few pixels of pointer travel would move
-/// nothing. A hairline stays so the pill never touches the boundary.
-pub const EDGE_DRAG_FLOOR: f64 = 2.0;
+/// nothing. Six pixels is the measured compromise: the window gets to 6.22px
+/// on the boundary, close enough that the pill visibly reaches the edge, and
+/// far enough that it never looks like it is being swallowed by it.
+pub const EDGE_DRAG_FLOOR: f64 = 6.0;
 const MONITOR_SEAM_TOLERANCE: f64 = 1.0;
 
 /// Work-area size in the platform's drag space, plus which sides are exposed.
@@ -705,8 +707,8 @@ mod tests {
     #[test]
     fn the_drag_map_can_reach_very_close_to_the_edge_without_touching_it() {
         // The pointer can reach the boundary, so the map has to let the window
-        // follow it almost there: at a pointer on the edge the window sits a
-        // few pixels inside it, never on it and never past the floor.
+        // follow it as far as the floor: at a pointer on the edge the window
+        // sits about 6px inside it, never on it and never past the floor.
         let at_edge = drag_axis(0.0);
         assert!(
             at_edge >= EDGE_DRAG_FLOOR,
@@ -717,7 +719,7 @@ mod tests {
             "the window stayed at the resting gap instead of travelling"
         );
         assert!(
-            at_edge <= 4.0,
+            at_edge <= EDGE_DRAG_FLOOR + 0.5,
             "the window stopped {at_edge}px from the edge, which is not close"
         );
     }

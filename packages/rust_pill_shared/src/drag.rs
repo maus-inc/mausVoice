@@ -243,12 +243,13 @@ const EDGE_DWELL: f64 = 0.16;
 /// displacement, not on the window position, so free tracking stays exactly
 /// 1:1 and only the boundary has any give.
 ///
-/// 300 is Material 3's slow-spatial spring, and it is the slowest thing in the
-/// pill on purpose. The travel is eight pixels, so a stiffer spring covers it
-/// in a few frames and reads as a correction rather than as motion; at 300 the
-/// return takes about 0.4s and no frame moves it more than a pixel, which is
-/// what makes it look eased instead of snapped.
-const EDGE_SPRING_STIFFNESS: f64 = 300.0;
+/// 140 is deliberately slower than Material 3's expressive springs. The travel
+/// is six pixels, and a critically damped spring leaves its start at zero
+/// velocity and peaks in the middle, so on this stiffness the window moves
+/// 0.16px in the first frame, at most 0.43px in any frame, and lands 0.77s
+/// after the dwell expires. Anything stiffer covered the same distance in
+/// under half a second and read as a correction rather than as motion.
+const EDGE_SPRING_STIFFNESS: f64 = 140.0;
 /// The displacement spring snaps once it is this close to its target with this
 /// little motion left, so it cannot ease asymptotically forever.
 const EDGE_SNAP_PX: f64 = 0.05;
@@ -1351,7 +1352,7 @@ mod tests {
             parked = drag.advance(&frame).x;
         }
         assert!(
-            parked < 4.5,
+            parked < crate::edge::EDGE_DRAG_FLOOR + 0.5,
             "the window did not travel to the boundary: {parked}"
         );
 
@@ -1371,7 +1372,8 @@ mod tests {
 
         // Past the dwell it eases back without reversing, over a length of
         // time a person can see: a jump to the line is not a return, and a
-        // return that takes a second is a stall.
+        // return that takes over a second is a stall. At the 140 stiffness
+        // this runs on, the travel is 46 frames.
         let mut last = before;
         let mut frames_to_the_line = None;
         for step in 0..120 {
@@ -1386,9 +1388,9 @@ mod tests {
         }
         let frames = frames_to_the_line.expect("the window never reached the resting line");
         assert!(
-            (8..=45).contains(&frames),
+            (20..=70).contains(&frames),
             "the return took {frames} frames, which is {}",
-            if frames < 8 { "a jump" } else { "a stall" }
+            if frames < 20 { "a jump" } else { "a stall" }
         );
         assert!(
             (last - crate::edge::EDGE_REST_GAP).abs() < 0.5,
@@ -1561,15 +1563,17 @@ mod tests {
             after > before,
             "the release reversed the return: {before} -> {after}"
         );
+        // 0.426px with the handoff, 0.154px without it, measured at the
+        // 140 stiffness the return now runs on.
         assert!(
-            after - before >= 0.5,
+            after - before >= 0.3,
             "the release stopped the window dead: {before} -> {after}"
         );
     }
 
     /// The return has to read as motion and not as a snap. The 700 stiffness
-    /// this replaced covered the same eight pixels in about a third of a
-    /// second and moved the window 1.5px in a frame at 60Hz.
+    /// this replaced covered the same distance in about a third of a second
+    /// and moved the window 1.5px in a frame at 60Hz.
     #[test]
     fn the_return_is_slow_enough_to_read() {
         let (mut drag, mut frame) = edge_controller();

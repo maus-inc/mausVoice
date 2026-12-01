@@ -136,23 +136,24 @@ maps and `drag.rs` holds one spring.
 
 `drag_point` is the held map and it tracks the pointer 1:1 in the middle of the screen.
 The last 12px before an edge is a rubber band, `EDGE_REST_GAP` 12px down to
-`EDGE_DRAG_FLOOR` 2px, with unit slope where it leaves the line and an asymptote at the
-floor. That is the give: the hand keeps moving, the pill keeps answering, and neither a
+`EDGE_DRAG_FLOOR` 6px, with unit slope where it leaves the line and an asymptote at the
+floor: a pointer on the screen boundary puts the window 6.2px out. That is the give: the hand keeps moving, the pill keeps answering, and neither a
 wall nor a lag appears.
 
 `rest_point` is where a pill belongs: the resting line, 12px from every exposed edge.
 
 The return is the only spring in the held path, and it runs on a displacement between
-the two maps, never on the window position. Stiffness 300, critically damped, is
-Material 3's slow-spatial spring. Its target is zero while the pointer moves, so the
-hand is never lagged; after `EDGE_DWELL` 0.16s of stillness the target becomes the
-distance to the resting line and the window eases there in 0.45s of travel — 0.62s from the moment the hand
-stops, the dwell included — measured frame by frame on the controller, never
-moving more than 0.90px in a frame. Moving again zeroes the target and the displacement
-decays over about 0.15s rather than snapping. Eight pixels is short enough that a
-stiffness chosen for a longer travel covers it before the eye can read it as motion, so
-the give is deliberately the slowest spring in the app; the displacement is clamped at
-zero so it only ever moves the window away from the boundary.
+the two maps, never on the window position. Stiffness 140, critically damped, is slower
+than Material 3's slow-spatial spring on purpose. Its target is zero while the pointer
+moves, so the hand is never lagged; after `EDGE_DWELL` 0.16s of stillness the target
+becomes the distance to the resting line and the window eases the 5.8px there in 0.77s
+of travel — 0.93s from the moment the hand stops, the dwell included — measured frame by
+frame on the controller, never moving more than 0.43px in a frame and only 0.16px in the
+first. Moving again zeroes the target and the displacement decays over about 0.15s rather
+than snapping. Stiffer springs were measured and rejected: 300 covered the same travel in
+0.45s and read as a correction rather than as motion, which is exactly the failure this
+distance is short enough to invite. The displacement is clamped at zero so it only ever moves the window away from
+the boundary.
 
 Stillness is `EDGE_STILL_RADIUS`, a 1px disc around the point the pointer came to rest
 at, not a speed. A hand rattling by a pixel stays inside it, so the return runs once
