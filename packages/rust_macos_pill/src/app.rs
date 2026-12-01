@@ -608,8 +608,10 @@ extern "C" fn mouse_down(_this: &Object, _sel: Sel, event: id) {
                 ctx.state.long_press_elapsed.set(0.0);
                 ctx.state.long_press_start_x.set(view_loc.x);
                 ctx.state.long_press_start_y.set(view_loc.y);
-                let cursor: id = msg_send![class!(NSCursor), closedHandCursor];
-                let _: () = msg_send![cursor, set];
+                // Through `set_drag_cursor` rather than a closed hand written
+                // here, so the press, the entry and the interior motion all name
+                // the cursor from one rule and cannot drift apart.
+                set_drag_cursor(&ctx.state, view_loc.x, view_loc.y);
                 // The guard is armed where the drag actually arms, in
                 // `tick_long_press`. Arming it here would clear a previous drop's
                 // hold on every click, including a click that never becomes a drag,
