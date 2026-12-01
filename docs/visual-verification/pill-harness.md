@@ -223,6 +223,17 @@ can land on three frames or on five. Say so when a clip is the evidence for a
 timing claim; the numbers themselves come from the controller's tests, not from
 the clip.
 
+A shape can also outlive the paint that made it. Measured at a release, the pill's
+own draw callback ran about sixty times a second and asked for thirteen
+successive widths, 141.6, 138.6, 134.2, 130.2, 127.0, 124.7, 123.2, 122.2, 121.5,
+121.0, 120.6, 120.4, 120.2, while the frames held the 130.2 shape for about 300ms
+and then showed 120. The same happened with the window still, so it is not the
+move: it is somewhere between the drawing and the grab. Until that is understood,
+a frame is evidence for a state that lasts half a second or more, and anything
+shorter has to come from a log inside `connect_draw` or from the controller's
+tests. That is the difference between "the edge moves out and back", which the
+frames can show, and "the springs disagree", which they cannot.
+
 ## What is exact, and what differs from a desktop
 
 The pill's pixels are exact. The pill receives its real messages and paints with
@@ -284,6 +295,7 @@ box for the whole recording would leave an opaque margin in the narrower states.
 | A GIF is choppy | the display was under load while frames were captured | `timeline.json` records the measured rate; re-record on an idle host |
 | `display :99 is already in use` | another recording, or a run that was killed before the fix above | `pgrep -a Xvfb`, kill the stale server, or record with `PILL_DISPLAY=101` |
 | The caption is a second or two off the pill state | the clock was started after the encoder's lead-in | fixed: the clock starts with the capture, so `startMs` and the frames share an origin |
+| A shape in the frames sits still for a quarter of a second and then jumps, while the animation looked smooth on the machine that ran it | the capture can hold one painted shape while the pill goes on painting new ones: at a release, the pill painted thirteen successive widths (141.6 down to 120.2) and the frames showed a single one of them for about 300ms, with the window still and moving alike. Cause not established; it is downstream of the drawing, which is why the app's own `connect_draw` ran about sixty times a second through it | do not read a sub-second shape out of the frames. Log the rect inside `connect_draw` behind an environment variable, record the same scenario, and compare the log with the frames; the frames are evidence for states that hold for half a second or more |
 
 ## What the artifacts say
 
