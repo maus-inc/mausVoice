@@ -1363,6 +1363,52 @@ describe("PR28 ring-alpha render-loop policy", () => {
     );
   });
 
+  it("keeps the macOS tracking area active without key-window status", () => {
+    // The panel refuses key status, so an area built from the responder or
+    // key-window bits is never active and delivers nothing at all: no cursor
+    // update, and no enter or exit either. 0x80 and 0x200 are
+    // NSTrackingActiveAlways and NSTrackingInVisibleRect; 0x10 and 0x20 are the
+    // two that need a window this panel never becomes, and they were here once
+    // with a comment that called them by the wrong names.
+    const options = source.macApp.match(/let options: usize = ([^;]+);/);
+    assert.ok(options, "the macOS tracking-area options are not recognisable");
+    const bits = [...options[1].matchAll(/0x[0-9a-fA-F]+/g)]
+      .map((hit) => Number.parseInt(hit[0], 16))
+      .sort((a, b) => a - b);
+    assert.deepEqual(
+      bits,
+      [0x01, 0x02, 0x04, 0x80, 0x200],
+      "macOS: the tracking area lost its always-active or in-visible-rect bit, or regained a key-window one",
+    );
+  });
+
+  it("names the macOS cursor on interior motion, not only on entry", () => {
+    // `cursorUpdate:` is an entry notification and does not repeat inside an
+    // area that covers the whole partly transparent window, so a pointer that
+    // arrives in the padding and then moves onto the body would keep the arrow.
+    assert.match(
+      source.macApp,
+      /decl\.add_method\(\s*sel!\(mouseMoved:\),\s*mouse_moved as extern "C" fn/,
+      "macOS: mouseMoved: is not registered, so interior motion names nothing",
+    );
+    assert.match(
+      source.macApp,
+      /extern "C" fn mouse_moved\([^)]*\)\s*\{[\s\S]*?set_drag_cursor\(&ctx\.state/,
+      "macOS: interior motion does not go through the cursor the entry path uses",
+    );
+  });
+
+  it("converts the Windows release point to client coordinates before hit-testing it", () => {
+    // `pointer_to_canvas` only undoes the content scale, so a screen point
+    // tested as a client one misses the body by the window's own origin: off the
+    // screen origin the arrow stayed up over the pill until the next move.
+    assert.match(
+      source.windowsPill,
+      /let _ = ScreenToClient\(hwnd, &mut point\);\s*let \(cx, cy\) = state\.pointer_to_canvas\(/,
+      "Windows: the release hit test runs on screen coordinates",
+    );
+  });
+
   it("reports the drop on macOS too, not the window the retry found", () => {
     const write = scope("macApp", "fn write_drag_position(");
     assert.match(
