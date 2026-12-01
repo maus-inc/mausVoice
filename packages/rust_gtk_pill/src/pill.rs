@@ -3379,6 +3379,22 @@ mod painted_deformation_tests {
     /// contact painted *less* ink than rest, so the resting pill was the loudest
     /// state and the press was the quiet one. Total ink is the right measure here
     /// because it is what the eye integrates over the whole glyph.
+    /// The contact ring has to be the brightest thing in the pill, not the dullest.
+    ///
+    /// It was 0.22 against a border that lifts to about 0.48 at full contact, so the
+    /// "highlight" drew a dark line inside a bright one. Total ink does not catch
+    /// this on its own -- the bulge tuning is enough to push ink positive while the
+    /// ring is still inverted -- so the hierarchy is asserted directly, which is the
+    /// property that was actually wrong.
+    #[test]
+    fn the_contact_ring_outshines_the_border_it_sits_inside() {
+        let lifted_border = BORDER_ALPHA * (1.0 + rust_pill_shared::boundary::WINDOW_BORDER_LIFT);
+        assert!(
+            CONTACT_RING_ALPHA > lifted_border,
+            "the ring ({CONTACT_RING_ALPHA}) must out-shine the lifted border ({lifted_border})"
+        );
+    }
+
     #[test]
     fn a_press_paints_more_ink_than_rest() {
         let state = recording_state();
