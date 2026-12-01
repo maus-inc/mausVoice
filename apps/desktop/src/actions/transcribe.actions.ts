@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
   Nullable,
+  Tone,
   Transcription,
   TranscriptionAudioSnapshot,
 } from "@maus-inc/types";
@@ -777,15 +778,7 @@ const handleEmptyStyle = (
   return null;
 };
 
-export const applyFastLocalStyle = ({
-  rawTranscript,
-  toneId,
-  metadata,
-  warnings,
-  reason,
-  dictionaryTerms,
-  language,
-}: {
+type LocalStyleRequest = {
   rawTranscript: string;
   toneId: Nullable<string>;
   metadata: PostProcessMetadata;
@@ -794,17 +787,19 @@ export const applyFastLocalStyle = ({
   dictionaryTerms?: readonly string[];
   /** The dictation language. The local rules are English-only. */
   language: string;
-}): { styled: string; fastDurationMs: number } | null => {
+};
+
+const buildFastLocalStyle = ({
+  rawTranscript,
+  toneId,
+  metadata,
+  dictionaryTerms,
+  reason,
+}: LocalStyleRequest): { styled: string; fastDurationMs: number } | null => {
   const state = getAppState();
   const tone = getToneById(state, toneId);
   const customProfileId =
     tone?.localProfileId ?? parseLocalProfileToneId(toneId);
-
-  // The rules delete words that are fillers in English and content elsewhere,
-  // so a non-English dictation must never reach them. The short-input router
-  // already checked this; the provider-less and provider-failure paths did not,
-  // which is the same bug in a different caller.
-  if (!isLocalLanguageSupported(language, metadata, reason)) return null;
 
   const startedAt = performance.now();
   const { styled, failed } = resolveStyledText(
@@ -833,7 +828,16 @@ export const applyFastLocalStyle = ({
     return handleEmptyStyle(metadata, reason, toneId);
   }
 
-  const fastDurationMs = Math.round(performance.now() - startedAt);
+  return {
+    styled,
+    fastDurationMs: Math.round(performance.now() - startedAt),
+  };
+};
+
+const recordFastLocalStyle = (
+  { rawTranscript, toneId, metadata, warnings, reason }: LocalStyleRequest,
+  fastDurationMs: number,
+): void => {
   metadata.postProcessMode = reason === "local-mode" ? "local" : "fast";
   metadata.postProcessModel = null;
   metadata.postprocessDurationMs = fastDurationMs;
@@ -846,7 +850,29 @@ export const applyFastLocalStyle = ({
   getLogger().info(
     `Fast local style applied for tone=${toneId}, reason=${reason}, in ${fastDurationMs}ms`,
   );
-  return { styled, fastDurationMs };
+};
+
+export const applyFastLocalStyle = (
+  request: LocalStyleRequest,
+): { styled: string; fastDurationMs: number } | null => {
+  // The rules delete words that are fillers in English and content elsewhere,
+  // so a non-English dictation must never reach them. The short-input router
+  // already checked this; the provider-less and provider-failure paths did not,
+  // which is the same bug in a different caller.
+  if (
+    !isLocalLanguageSupported(
+      request.language,
+      request.metadata,
+      request.reason,
+    )
+  ) {
+    return null;
+  }
+
+  const result = buildFastLocalStyle(request);
+  if (result === null) return null;
+  recordFastLocalStyle(request, result.fastDurationMs);
+  return result;
 };
 
 const runPostProcessingRequest = async ({
@@ -1137,38 +1163,47 @@ const applyShortInputRoute = (
   return null;
 };
 
-const applyPostProcessing = async (
-  {
-    rawTranscript,
-    toneId,
-    dictationLanguage,
-    postProcessEditFailureCount,
-    onPolishStart,
-  }: PostProcessInput,
+const applyPreProviderRoute = (
+  tone: Nullable<Tone>,
+  input: Pick<
+    PostProcessInput,
+    "rawTranscript" | "toneId" | "dictationLanguage" | "onPolishStart"
+  >,
   state: AppState,
   metadata: PostProcessMetadata,
   warnings: string[],
-): Promise<string> => {
-  const tone = getToneById(state, toneId);
+): string | null => {
   if (tone?.shouldDisablePostProcessing) {
-    getLogger().info(`Post-processing disabled for tone=${toneId}`);
+    getLogger().info(`Post-processing disabled for tone=${input.toneId}`);
     metadata.postProcessMode = "none";
-    return rawTranscript;
+    return input.rawTranscript;
   }
   // A local profile is an explicit on-device style, so it runs locally even
   // while API mode is selected. It has no prompt, so sending it to a provider
   // would ask the provider to apply nothing.
-  if (
+  const localRequested =
     state.settings.aiPostProcessing.mode === "local" ||
-    tone?.localProfileId
-  ) {
-    return applyLocalModePostProcessing(
-      { rawTranscript, toneId, dictationLanguage, onPolishStart },
-      state,
-      metadata,
-      warnings,
-    );
-  }
+    Boolean(tone?.localProfileId);
+  if (!localRequested) return null;
+  return applyLocalModePostProcessing(input, state, metadata, warnings);
+};
+
+const applyPostProcessing = async (
+  input: PostProcessInput,
+  state: AppState,
+  metadata: PostProcessMetadata,
+  warnings: string[],
+): Promise<string> => {
+  const { rawTranscript, toneId, dictationLanguage, onPolishStart } = input;
+  const tone = getToneById(state, toneId);
+  const routed = applyPreProviderRoute(
+    tone,
+    { rawTranscript, toneId, dictationLanguage, onPolishStart },
+    state,
+    metadata,
+    warnings,
+  );
+  if (routed !== null) return routed;
 
   // Built only now, because its construction warns about a missing provider
   // key. A Local run never calls a provider, so that warning would be false.
@@ -1203,7 +1238,7 @@ const applyPostProcessing = async (
     genProvider: gen.provider,
     metadata,
     warnings,
-    previousEditFailureCount: postProcessEditFailureCount,
+    previousEditFailureCount: input.postProcessEditFailureCount,
   });
 };
 
