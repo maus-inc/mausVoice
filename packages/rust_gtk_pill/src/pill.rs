@@ -824,6 +824,11 @@ fn wire_events(wiring: Wiring) {
         state_enter.hover_probe_y.set(my);
         if let Some(gdk_win) = win.window() {
             input::set_expanded_input_region(&gdk_win, &state_enter);
+            // The cursor is named here as well as on motion: a pointer can
+            // arrive and then stay still, and the window it left may have been
+            // setting the default arrow. Motion alone leaves that until the
+            // hand twitches.
+            input::refresh_drag_cursor(&gdk_win, &state_enter, mx, my);
         }
         glib::Propagation::Proceed
     });
@@ -852,9 +857,7 @@ fn wire_events(wiring: Wiring) {
         // named from the pointer every time it moves rather than set once on
         // the window: a hand in the padding would sit over transparent canvas.
         if let Some(gdk_win) = win_motion.window() {
-            let dragging = state_motion.dragging.get();
-            let on_body = input::is_on_pill_at(&state_motion, mx, my);
-            input::set_drag_cursor(&gdk_win, on_body, dragging);
+            input::refresh_drag_cursor(&gdk_win, &state_motion, mx, my);
         }
 
         cancel_long_press_if_moved(&state_motion, mx, my);
@@ -913,7 +916,11 @@ fn wire_events(wiring: Wiring) {
             state_press.drag_last_x.set(x);
             state_press.drag_last_y.set(y);
             if let Some(gdk_window) = win_press.window() {
-                input::set_drag_cursor(&gdk_window, true, true);
+                // The button is the state the hand is named from, and it is set
+                // above, so the same call the motion path makes is the right one
+                // here: the pill has not armed as a drag yet and the hand still
+                // closes on the press.
+                input::refresh_drag_cursor(&gdk_window, &state_press, x, y);
             }
         }
         glib::Propagation::Proceed
@@ -963,8 +970,9 @@ fn wire_events(wiring: Wiring) {
         state_click.hover_probe_x.set(rx);
         state_click.hover_probe_y.set(ry);
         if let Some(gdk_window) = win_click.window() {
-            let on_body = input::is_on_pill_at(&state_click, rx, ry);
-            input::set_drag_cursor(&gdk_window, on_body, false);
+            // The button is already up by the time this runs, so this reopens the
+            // hand over the body and drops it in the padding.
+            input::refresh_drag_cursor(&gdk_window, &state_click, rx, ry);
         }
         glib::Propagation::Proceed
     });
@@ -1759,6 +1767,10 @@ fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
     // event reaches, so the cursor cannot be left closed. The next motion, or
     // a release that knows where it landed, names it again.
     if let Some(gdk_window) = window.window() {
+        // The cache is forgotten with the cursor, not just bypassed: a cache that
+        // still says "closed hand" over a window showing the arrow would skip the
+        // `set_cursor` that puts the hand back on the next event.
+        input::forget_drag_cursor();
         gdk_window.set_cursor(None);
     }
 }

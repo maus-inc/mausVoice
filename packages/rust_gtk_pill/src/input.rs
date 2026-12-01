@@ -98,20 +98,52 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
 thread_local! {
     // The cursor the window is showing, so a burst of motion events does not
     // re-set the same one on every frame.
-    static DRAG_CURSOR: Cell<u8> = const { Cell::new(CURSOR_NONE) };
+    static DRAG_CURSOR: Cell<DragCursorKind> = const { Cell::new(DragCursorKind::None) };
 }
 
-/// No hand: the pointer is in the padded hover region but not on the body.
-const CURSOR_NONE: u8 = 0;
-/// The open hand: the body is a drag handle and nothing is held.
-const CURSOR_GRAB: u8 = 1;
-/// The closed hand: the body is held, wherever the pointer happens to be.
-const CURSOR_GRABBING: u8 = 2;
+/// Which cursor the pointer position asks for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum DragCursorKind {
+    /// No hand: the pointer is in the padded hover region but not on the body.
+    None,
+    /// The open hand: the body is a drag handle and nothing is held.
+    Grab,
+    /// The closed hand: the body is held, wherever the pointer happens to be.
+    Grabbing,
+}
+
+impl DragCursorKind {
+    /// The name GDK knows this cursor by, or `None` for the default arrow.
+    fn name(self) -> Option<&'static str> {
+        match self {
+            DragCursorKind::None => None,
+            DragCursorKind::Grab => Some("grab"),
+            DragCursorKind::Grabbing => Some("grabbing"),
+        }
+    }
+}
+
+/// The cursor a pointer position asks for.
+///
+/// `held` is the button, not the drag, and the two are different for the whole
+/// long press: the press puts the button down and the pill only arms about 0.45s
+/// later. The hand has to close on the press rather than on the arm, or a finger
+/// resting on the pill reopens it on the first pixel of movement and reads as
+/// nothing having happened.
+fn drag_cursor_for(on_body: bool, held: bool) -> DragCursorKind {
+    if held {
+        DragCursorKind::Grabbing
+    } else if on_body {
+        DragCursorKind::Grab
+    } else {
+        DragCursorKind::None
+    }
+}
 
 /// Forgets the cached cursor. A realized window starts with none, and so does a
-/// reparented one, so the next motion event has to name the cursor again.
+/// reparented one, so the next event has to name the cursor again.
 pub(crate) fn forget_drag_cursor() {
-    DRAG_CURSOR.with(|state| state.set(CURSOR_NONE));
+    DRAG_CURSOR.with(|state| state.set(DragCursorKind::None));
 }
 
 /// Names a cursor over the pill so the body reads as something to pick up:
@@ -122,25 +154,71 @@ pub(crate) fn forget_drag_cursor() {
 /// window once and left there: the padding would show a hand over transparent
 /// canvas. Callers pass the pointer's own position, and the window gets a hand
 /// only over the painted body, or anywhere at all while the pill is held.
-pub(crate) fn set_drag_cursor(gdk_window: &gdk::Window, on_body: bool, grabbing: bool) {
-    let wanted = if grabbing {
-        CURSOR_GRABBING
-    } else if on_body {
-        CURSOR_GRAB
-    } else {
-        CURSOR_NONE
-    };
+fn set_drag_cursor(gdk_window: &gdk::Window, on_body: bool, held: bool) {
+    let wanted = drag_cursor_for(on_body, held);
     if DRAG_CURSOR.with(Cell::get) == wanted {
         return;
     }
     DRAG_CURSOR.with(|state| state.set(wanted));
-    if wanted == CURSOR_NONE {
+    let Some(name) = wanted.name() else {
         gdk_window.set_cursor(None);
         return;
-    }
-    let name = if grabbing { "grabbing" } else { "grab" };
+    };
     if let Some(cursor) = gdk::Cursor::from_name(&gdk_window.display(), name) {
         gdk_window.set_cursor(Some(&cursor));
+    }
+}
+
+/// Names the cursor for the pointer at `(mx, my)`, reading the button from the
+/// pill's own state.
+///
+/// Every place the pointer can arrive at or move over the pill goes through
+/// here, and none of them passes the flag itself: the button and the drag are
+/// different states and the one that decides the hand is the button, so leaving
+/// that choice to each caller is how one of them ends up naming it from
+/// `dragging` and reopening the hand between the press and the arm.
+pub(crate) fn refresh_drag_cursor(gdk_window: &gdk::Window, state: &PillState, mx: f64, my: f64) {
+    set_drag_cursor(
+        gdk_window,
+        is_on_pill_at(state, mx, my),
+        state.pointer_down.get(),
+    );
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::*;
+
+    #[test]
+    fn a_held_button_closes_the_hand_wherever_the_pointer_is() {
+        assert_eq!(drag_cursor_for(true, true), DragCursorKind::Grabbing);
+        assert_eq!(drag_cursor_for(false, true), DragCursorKind::Grabbing);
+    }
+
+    #[test]
+    fn an_unheld_body_offers_the_open_hand_and_the_padding_offers_none() {
+        assert_eq!(drag_cursor_for(true, false), DragCursorKind::Grab);
+        assert_eq!(drag_cursor_for(false, false), DragCursorKind::None);
+    }
+
+    /// The defect the press-to-arm window had: the button is down for the whole
+    /// long press while the drag is still false, so naming the hand from the drag
+    /// reopened it on the first pixel of movement after a press.
+    #[test]
+    fn the_hand_stays_closed_through_the_press_to_arm_window() {
+        let pressed_but_not_armed = drag_cursor_for(false, true);
+        assert_eq!(
+            pressed_but_not_armed,
+            DragCursorKind::Grabbing,
+            "a finger resting on the pill before it arms should still see a closed hand"
+        );
+    }
+
+    #[test]
+    fn every_kind_but_none_names_a_cursor_gdk_knows() {
+        assert_eq!(DragCursorKind::Grab.name(), Some("grab"));
+        assert_eq!(DragCursorKind::Grabbing.name(), Some("grabbing"));
+        assert_eq!(DragCursorKind::None.name(), None);
     }
 }
 
