@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { IntlProvider } from "react-intl";
 import { expect, it, vi } from "vitest";
+import { requireElement } from "../../../test/helpers/dom";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import en from "../../i18n/locales/en.json";
 import { INITIAL_APP_STATE } from "../../state/app.state";
@@ -37,13 +38,18 @@ it("keeps the accessible shortcut value from extending a scroll container", () =
       ),
     );
 
-    const recorder = container.querySelector<HTMLElement>('[role="textbox"]');
-    if (!recorder) throw new Error("Expected the shortcut recorder");
-    const descriptionId = recorder.getAttribute("aria-describedby");
-    if (!descriptionId) throw new Error("Expected an accessible description");
-    const description = document.getElementById(descriptionId);
-    const hiddenDescription = description?.firstElementChild;
-    if (!hiddenDescription) throw new Error("Expected the hidden description");
+    const recorder = requireElement(
+      container.querySelector<HTMLElement>('[role="textbox"]'),
+      "the shortcut recorder",
+    );
+    const description = requireElement(
+      document.getElementById(recorder.getAttribute("aria-describedby") ?? ""),
+      "the accessible shortcut description",
+    );
+    const hiddenDescription = requireElement(
+      description.firstElementChild,
+      "the hidden shortcut description",
+    );
     expect(hiddenDescription.textContent).toBe("⌥ + Space");
 
     // jsdom cannot measure scrollable overflow. These are the properties that
