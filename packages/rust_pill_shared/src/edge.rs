@@ -540,13 +540,11 @@ fn rest_axis_between_edges(pos: f64, min: f64, max: f64, rest_min: bool, rest_ma
     // A line needs one gap of room per exposed side. Where there is room for
     // none the line cannot exist, so the axis falls back to the hard clamp
     // instead of pushing the pill past the far edge to honour it.
-    let mut needed = 0.0;
-    if rest_min {
-        needed += EDGE_REST_GAP;
-    }
-    if rest_max {
-        needed += EDGE_REST_GAP;
-    }
+    let needed = match (rest_min, rest_max) {
+        (true, true) => 2.0 * EDGE_REST_GAP,
+        (true, false) | (false, true) => EDGE_REST_GAP,
+        (false, false) => 0.0,
+    };
     let span = max - min;
     if span <= needed {
         return pos.clamp(min, max);
@@ -1320,5 +1318,12 @@ mod tests {
     fn one_exposed_side_in_a_narrow_work_area_stays_inside() {
         let rested = rest_axis_between_edges(3.0, 0.0, 8.0, true, false);
         assert!((0.0..=8.0).contains(&rested), "the axis left the work area");
+        // The line cannot exist in an 8px work area, so the axis keeps the
+        // position it came in with instead of being shoved to the far edge to
+        // honour a line it cannot reach.
+        assert!(
+            rested < 7.0,
+            "the axis was shoved to the far edge for a line that cannot fit"
+        );
     }
 }

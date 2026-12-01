@@ -1403,13 +1403,7 @@ mod tests {
         // away and back to the boundary is nearer the edge than the resting
         // line alone would allow.
         let (mut drag, mut frame) = edge_controller();
-        let mut now = 0.0;
-        while frame.pointer_x > 0.0 {
-            now += FRAME_DT;
-            frame.now = now;
-            frame.pointer_x = (frame.pointer_x - 4.0).max(0.0);
-            drag.advance(&frame);
-        }
+        let mut now = drag_to_the_edge(&mut drag, &mut frame);
         let mut rested = 0.0;
         for _ in 0..60 {
             now += FRAME_DT;
@@ -1483,13 +1477,7 @@ mod tests {
         // the window twitches. Stillness is a disc now, so the return runs once
         // and the rattle never leaves it.
         let (mut drag, mut frame) = edge_controller();
-        let mut now = 0.0;
-        while frame.pointer_x > 0.0 {
-            now += FRAME_DT;
-            frame.now = now;
-            frame.pointer_x = (frame.pointer_x - 4.0).max(0.0);
-            drag.advance(&frame);
-        }
+        let mut now = drag_to_the_edge(&mut drag, &mut frame);
         let mut xs = Vec::new();
         for step in 0..180 {
             now += FRAME_DT;
@@ -1504,11 +1492,11 @@ mod tests {
             high = high.max(*x);
         }
         assert!(
-            (high - crate::edge::EDGE_REST_GAP).abs() < 0.6,
+            (high - crate::edge::EDGE_REST_GAP).abs() < 0.25,
             "the rattle stopped the return: the window sat at {high}"
         );
         assert!(
-            high - low < 0.6,
+            high - low < 0.25,
             "the window twitched between {low} and {high} under a hand that had not moved"
         );
     }
@@ -1520,13 +1508,7 @@ mod tests {
         // is the magnetic catch-up, and it must end up with the grip rather than
         // parked on the line.
         let (mut drag, mut frame) = edge_controller();
-        let mut now = 0.0;
-        while frame.pointer_x > 0.0 {
-            now += FRAME_DT;
-            frame.now = now;
-            frame.pointer_x = (frame.pointer_x - 4.0).max(0.0);
-            drag.advance(&frame);
-        }
+        let mut now = drag_to_the_edge(&mut drag, &mut frame);
         for _ in 0..40 {
             now += FRAME_DT;
             frame.now = now;
@@ -1561,13 +1543,7 @@ mod tests {
         // dropping the displacement stopped the window dead for a frame before
         // starting the same travel again from rest.
         let (mut drag, mut frame) = edge_controller();
-        let mut now = 0.0;
-        while frame.pointer_x > 0.0 {
-            now += FRAME_DT;
-            frame.now = now;
-            frame.pointer_x = (frame.pointer_x - 4.0).max(0.0);
-            drag.advance(&frame);
-        }
+        let mut now = drag_to_the_edge(&mut drag, &mut frame);
         // Fifteen frames in, the return is at its fastest and the hand has
         // been still for a quarter of a second, so the pointer's own velocity
         // is empty and only the displacement's can carry the settle.
@@ -1597,13 +1573,7 @@ mod tests {
     #[test]
     fn the_return_is_slow_enough_to_read() {
         let (mut drag, mut frame) = edge_controller();
-        let mut now = 0.0;
-        while frame.pointer_x > 0.0 {
-            now += FRAME_DT;
-            frame.now = now;
-            frame.pointer_x = (frame.pointer_x - 4.0).max(0.0);
-            drag.advance(&frame);
-        }
+        let mut now = drag_to_the_edge(&mut drag, &mut frame);
         let mut previous = drag.advance(&frame).x;
         let mut largest: f64 = 0.0;
         let mut frames = 0;
@@ -1647,6 +1617,30 @@ mod tests {
             hold_outside_the_map(3.0, -1.0) < 0.1,
             "the give crossed the map"
         );
+    }
+
+    /// A displacement that is not a number is dropped rather than carried into
+    /// the window position, where every later frame would inherit it.
+    #[test]
+    fn a_non_finite_give_is_dropped() {
+        assert!(
+            hold_outside_the_map(f64::NAN, 0.0) == 0.0,
+            "a NaN displacement reached the window"
+        );
+    }
+
+    /// Runs the hand from where the rig starts to the screen boundary at
+    /// 400px/s and returns the frame time it stopped at, so every test below
+    /// starts its scenario at the same arrival.
+    fn drag_to_the_edge(drag: &mut DragController, frame: &mut DragFrame) -> f64 {
+        let mut now = 0.0;
+        while frame.pointer_x > 0.0 {
+            now += FRAME_DT;
+            frame.now = now;
+            frame.pointer_x = (frame.pointer_x - 4.0).max(0.0);
+            drag.advance(frame);
+        }
+        now
     }
 
     /// Drags the pointer from `from` to `to` at about 4px a frame, then holds

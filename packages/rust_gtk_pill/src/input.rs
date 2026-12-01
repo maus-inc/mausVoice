@@ -1,6 +1,6 @@
 use gtk::cairo;
 use gtk::gdk;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use crate::ipc::{self, OutMessage, Phase};
 
@@ -95,6 +95,25 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
     false
 }
 
+thread_local! {
+    // The cursor the window is showing, so a burst of motion events does not
+    // re-set the same one on every frame.
+    static DRAG_CURSOR: Cell<u8> = const { Cell::new(CURSOR_NONE) };
+}
+
+/// No hand: the pointer is in the padded hover region but not on the body.
+const CURSOR_NONE: u8 = 0;
+/// The open hand: the body is a drag handle and nothing is held.
+const CURSOR_GRAB: u8 = 1;
+/// The closed hand: the body is held, wherever the pointer happens to be.
+const CURSOR_GRABBING: u8 = 2;
+
+/// Forgets the cached cursor. A realized window starts with none, and so does a
+/// reparented one, so the next motion event has to name the cursor again.
+pub(crate) fn forget_drag_cursor() {
+    DRAG_CURSOR.with(|state| state.set(CURSOR_NONE));
+}
+
 /// Names a cursor over the pill so the body reads as something to pick up:
 /// a hand that is open at rest and closes while the pill is held.
 ///
@@ -104,7 +123,18 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
 /// canvas. Callers pass the pointer's own position, and the window gets a hand
 /// only over the painted body, or anywhere at all while the pill is held.
 pub(crate) fn set_drag_cursor(gdk_window: &gdk::Window, on_body: bool, grabbing: bool) {
-    if !on_body && !grabbing {
+    let wanted = if grabbing {
+        CURSOR_GRABBING
+    } else if on_body {
+        CURSOR_GRAB
+    } else {
+        CURSOR_NONE
+    };
+    if DRAG_CURSOR.with(Cell::get) == wanted {
+        return;
+    }
+    DRAG_CURSOR.with(|state| state.set(wanted));
+    if wanted == CURSOR_NONE {
         gdk_window.set_cursor(None);
         return;
     }

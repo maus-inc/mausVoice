@@ -1337,6 +1337,9 @@ pub fn run(receiver: Receiver<InMessage>, restored_position: Option<ParkedWindow
     if backend == Backend::X11 {
         let state_realize = state.clone();
         window.connect_realize(move |window| {
+            // A realized window starts with no cursor, so the cached state has to
+            // forget what the last one was showing.
+            input::forget_drag_cursor();
             x11::setup_x11_window(window, state_realize.clone());
             seed_layout_baseline(window, &state_realize);
         });
