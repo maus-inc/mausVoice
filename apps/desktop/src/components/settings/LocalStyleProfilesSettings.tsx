@@ -28,6 +28,7 @@ import {
   setLocalStyleProfiles,
 } from "../../actions/user.actions";
 import { useAppStore } from "../../store";
+import { getLogger } from "../../utils/log.utils";
 import { ConditionalTooltip } from "../common/ConditionalTooltip";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import {
@@ -36,6 +37,7 @@ import {
   type LocalStyleProfile,
   type LocalStyleProfileDefinition,
   type LocalStyleProfileOverrides,
+  type LocalStyleProfilesConfig,
 } from "../../utils/local-style/local-style.types";
 import {
   getBuiltInLocalProfileToneIds,
@@ -552,6 +554,35 @@ const LocalWritingGroup = ({
   </SettingGroup>
 );
 
+const findCustomDefinition = (
+  config: LocalStyleProfilesConfig,
+  customProfileId: string | null,
+): LocalStyleProfileDefinition | undefined =>
+  customProfileId
+    ? config.custom.find((profile) => profile.id === customProfileId)
+    : undefined;
+
+const withCustomProfile = (
+  config: LocalStyleProfilesConfig,
+  id: string,
+  update: (profile: LocalStyleProfileDefinition) => LocalStyleProfileDefinition,
+): LocalStyleProfilesConfig => ({
+  ...config,
+  custom: config.custom.map((candidate) =>
+    candidate.id === id ? update(candidate) : candidate,
+  ),
+});
+
+const buildCustomProfileUpdate = (
+  config: LocalStyleProfilesConfig,
+  customDefinition: LocalStyleProfileDefinition,
+  patch: LocalStyleProfileOverrides,
+): LocalStyleProfilesConfig =>
+  withCustomProfile(config, customDefinition.id, (candidate) => ({
+    ...candidate,
+    overrides: mergeOverrides(candidate.overrides, patch),
+  }));
+
 const useLocalProfileEditor = () => {
   const intl = useIntl();
   const config = useAppStore((state) => state.settings.localStyleProfiles);
@@ -560,9 +591,7 @@ const useLocalProfileEditor = () => {
     useState<string>(POLISHED_TONE_ID);
 
   const customProfileId = parseLocalProfileToneId(selectedToneId);
-  const customDefinition = customProfileId
-    ? config.custom.find((profile) => profile.id === customProfileId)
-    : undefined;
+  const customDefinition = findCustomDefinition(config, customProfileId);
 
   const profile =
     resolveLocalStyleProfileForTone(selectedToneId, config, customProfileId) ??
@@ -583,28 +612,36 @@ const useLocalProfileEditor = () => {
     [config.custom, toneById],
   );
 
+  const saveProfiles = useCallback((next: LocalStyleProfilesConfig): void => {
+    setLocalStyleProfiles(next).catch((error: unknown) => {
+      getLogger().error("Failed to save local style profiles", error);
+    });
+  }, []);
+
+  const saveOverrides = useCallback(
+    (toneId: string, overrides: LocalStyleProfileOverrides): void => {
+      setLocalStyleProfileOverrides(toneId, overrides).catch(
+        (error: unknown) => {
+          getLogger().error("Failed to save local style overrides", error);
+        },
+      );
+    },
+    [],
+  );
+
   const updateProfile = useCallback(
     (patch: LocalStyleProfileOverrides) => {
       if (!profile) return;
       if (customDefinition) {
-        const overrides = mergeOverrides(customDefinition.overrides, patch);
-        void setLocalStyleProfiles({
-          ...config,
-          custom: config.custom.map((candidate) =>
-            candidate.id === customDefinition.id
-              ? { ...candidate, overrides }
-              : candidate,
-          ),
-        });
+        saveProfiles(buildCustomProfileUpdate(config, customDefinition, patch));
         return;
       }
-      const overrides = mergeOverrides(
-        config.builtIn[selectedToneId] ?? {},
-        patch,
+      saveOverrides(
+        selectedToneId,
+        mergeOverrides(config.builtIn[selectedToneId] ?? {}, patch),
       );
-      void setLocalStyleProfileOverrides(selectedToneId, overrides);
     },
-    [config, customDefinition, profile, selectedToneId],
+    [config, customDefinition, profile, saveProfiles, selectedToneId],
   );
 
   const createProfile = useCallback(() => {
@@ -615,7 +652,7 @@ const useLocalProfileEditor = () => {
     for (let suffix = 2; usedNames.has(name); suffix += 1) {
       name = `${baseName} ${suffix}`;
     }
-    void setLocalStyleProfiles({
+    saveProfiles({
       ...config,
       custom: [
         ...config.custom,
@@ -623,62 +660,56 @@ const useLocalProfileEditor = () => {
       ],
     });
     setSelectedToneId(localProfileToneId(id));
-  }, [config, intl]);
+  }, [config, intl, saveProfiles]);
 
   const resetProfile = useCallback(() => {
     if (customDefinition) {
-      void setLocalStyleProfiles({
-        ...config,
-        custom: config.custom.map((candidate) =>
-          candidate.id === customDefinition.id
-            ? { ...candidate, overrides: {} }
-            : candidate,
-        ),
-      });
+      saveProfiles(
+        withCustomProfile(config, customDefinition.id, (candidate) => ({
+          ...candidate,
+          overrides: {},
+        })),
+      );
       return;
     }
-    void setLocalStyleProfileOverrides(selectedToneId, {});
-  }, [config, customDefinition, selectedToneId]);
+    saveOverrides(selectedToneId, {});
+  }, [config, customDefinition, saveOverrides, saveProfiles, selectedToneId]);
 
   const deleteProfile = useCallback(() => {
     if (!customDefinition) return;
-    void setLocalStyleProfiles({
+    saveProfiles({
       ...config,
       custom: config.custom.filter(
         (candidate) => candidate.id !== customDefinition.id,
       ),
     });
     setSelectedToneId(POLISHED_TONE_ID);
-  }, [config, customDefinition]);
+  }, [config, customDefinition, saveProfiles]);
 
   const renameProfile = useCallback(
     (name: string) => {
       if (!customDefinition) return;
-      void setLocalStyleProfiles({
-        ...config,
-        custom: config.custom.map((candidate) =>
-          candidate.id === customDefinition.id
-            ? { ...candidate, name }
-            : candidate,
-        ),
-      });
+      saveProfiles(
+        withCustomProfile(config, customDefinition.id, (candidate) => ({
+          ...candidate,
+          name,
+        })),
+      );
     },
-    [config, customDefinition],
+    [config, customDefinition, saveProfiles],
   );
 
   const setBaseTone = useCallback(
     (baseToneId: string) => {
       if (!customDefinition) return;
-      void setLocalStyleProfiles({
-        ...config,
-        custom: config.custom.map((candidate) =>
-          candidate.id === customDefinition.id
-            ? { ...candidate, baseToneId }
-            : candidate,
-        ),
-      });
+      saveProfiles(
+        withCustomProfile(config, customDefinition.id, (candidate) => ({
+          ...candidate,
+          baseToneId,
+        })),
+      );
     },
-    [config, customDefinition],
+    [config, customDefinition, saveProfiles],
   );
 
   useEffect(() => {
@@ -704,6 +735,29 @@ const useLocalProfileEditor = () => {
     setBaseTone,
   };
 };
+
+const NewProfileButton = ({
+  title,
+  atLimit,
+  onCreate,
+}: {
+  title: string;
+  atLimit: boolean;
+  onCreate: () => void;
+}) => (
+  <ConditionalTooltip enabled={atLimit} title={title}>
+    <span>
+      <Button
+        variant="outlined"
+        size="small"
+        onClick={onCreate}
+        disabled={atLimit}
+      >
+        <FormattedMessage defaultMessage="New profile" />
+      </Button>
+    </span>
+  </ConditionalTooltip>
+);
 
 export const LocalStyleProfilesSettings = () => {
   const {
@@ -755,26 +809,16 @@ export const LocalStyleProfilesSettings = () => {
         updateProfile={updateProfile}
       />
       <Stack direction="row" spacing={1}>
-        <ConditionalTooltip
-          enabled={atProfileLimit}
+        <NewProfileButton
           title={intl.formatMessage(
             {
               defaultMessage: "You can keep up to {limit} profiles.",
             },
             { limit: LOCAL_PROFILE_LIMIT },
           )}
-        >
-          <span>
-            <Button
-              variant="outlined"
-              size="small"
-              onClick={createProfile}
-              disabled={atProfileLimit}
-            >
-              <FormattedMessage defaultMessage="New profile" />
-            </Button>
-          </span>
-        </ConditionalTooltip>
+          atLimit={atProfileLimit}
+          onCreate={createProfile}
+        />
         {hasOverrides && (
           <Button variant="text" size="small" onClick={resetProfile}>
             <FormattedMessage defaultMessage="Reset" />
