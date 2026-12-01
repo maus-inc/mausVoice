@@ -1748,6 +1748,13 @@ fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
     state.long_press_active.set(false);
     state.long_press_elapsed.set(0.0);
     state.pointer_down.set(false);
+    // The hand is only held while the pill is. Every path that ends a gesture
+    // runs through here, including the frame-tick backstop that no release
+    // event reaches, so the cursor cannot be left closed. The next motion, or
+    // a release that knows where it landed, names it again.
+    if let Some(gdk_window) = window.window() {
+        gdk_window.set_cursor(None);
+    }
 }
 
 thread_local! {

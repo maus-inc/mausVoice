@@ -627,22 +627,27 @@ extern "C" fn draw_rect(this: &Object, _sel: Sel, _dirty: NSRect) {
 
 extern "C" fn mouse_entered(_this: &Object, _sel: Sel, _event: id) {}
 
-/// The pill body is a drag handle, so the pointer says so before the first
-/// press: an open hand over the body, a closed one while it is held, and the
-/// arrow anywhere else in the (rectangular, partly transparent) window.
+/// Names the cursor for a pointer position in view coordinates. The pill body
+/// is a drag handle, so the hand is open over it, closed for the whole of a
+/// held gesture (the pointer routinely leaves the body once the window is
+/// moving under it), and the arrow elsewhere in the (rectangular, partly
+/// transparent) window.
+unsafe fn set_drag_cursor(state: &PillState, x: f64, y: f64) {
+    let cursor: id = if state.pointer_down.get() {
+        msg_send![class!(NSCursor), closedHandCursor]
+    } else if input::is_on_pill_at(state, x, y) {
+        msg_send![class!(NSCursor), openHandCursor]
+    } else {
+        msg_send![class!(NSCursor), arrowCursor]
+    };
+    let _: () = msg_send![cursor, set];
+}
+
 extern "C" fn cursor_update(this: &Object, _sel: Sel, event: id) {
     with_ctx(|ctx| unsafe {
         let loc: NSPoint = msg_send![event, locationInWindow];
         let view_loc = convert_point_to_view((this as *const Object).cast_mut(), loc);
-        let on_pill = input::is_on_pill_at(&ctx.state, view_loc.x, view_loc.y);
-        let cursor: id = if ctx.state.pointer_down.get() && on_pill {
-            msg_send![class!(NSCursor), closedHandCursor]
-        } else if on_pill {
-            msg_send![class!(NSCursor), openHandCursor]
-        } else {
-            msg_send![class!(NSCursor), arrowCursor]
-        };
-        let _: () = msg_send![cursor, set];
+        set_drag_cursor(&ctx.state, view_loc.x, view_loc.y);
     });
 }
 
@@ -688,13 +693,7 @@ extern "C" fn mouse_up(_this: &Object, _sel: Sel, event: id) {
         unsafe {
             let loc: NSPoint = msg_send![event, locationInWindow];
             let view_loc = convert_point_to_view((_this as *const Object).cast_mut(), loc);
-            let on_pill = input::is_on_pill_at(&ctx.state, view_loc.x, view_loc.y);
-            let cursor: id = if on_pill {
-                msg_send![class!(NSCursor), openHandCursor]
-            } else {
-                msg_send![class!(NSCursor), arrowCursor]
-            };
-            let _: () = msg_send![cursor, set];
+            set_drag_cursor(&ctx.state, view_loc.x, view_loc.y);
         }
 
         // Hover was pinned for the duration of the gesture; now that the

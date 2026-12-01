@@ -474,6 +474,10 @@ unsafe fn on_wm_mousemove(lparam: LPARAM) -> LRESULT {
             let hit = regions.iter().rev().find(|r| r.contains(x, y));
             let cursor_id = match hit {
                 Some(r) if matches!(r.action, ClickAction::InputField) => IDC_IBEAM,
+                // The body carries its own region, so it has to be matched
+                // before the generic arm or the four-way cursor never shows
+                // over the one surface that is a drag handle.
+                Some(r) if matches!(r.action, ClickAction::Pill) => IDC_SIZEALL,
                 Some(_) => IDC_HAND,
                 // The body is the drag handle. The four-way cursor is the
                 // platform's word for a surface you move, and without it the arm
