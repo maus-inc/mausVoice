@@ -781,9 +781,24 @@ impl BoundaryRig {
 /// instead of two shapes overlaid.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PillTransform {
-    /// Paint scale about the pill centre on each axis.
+    /// The combined paint scale about the pill centre on each axis.
+    ///
+    /// Kept for the outlines that are painted as a whole surface -- the long-press
+    /// ring, the flash -- and for anything that wants one number for "how deformed
+    /// is this frame". The body itself is not scaled by this: it is drawn from
+    /// [`Self::body_rect`], which separates the two sources so the window holds the
+    /// pressed edge still and the monitor seam stays centred.
     pub scale_x: f64,
     pub scale_y: f64,
+    /// The monitor-crossing scale alone, 1.0 when the pill is not on a seam.
+    ///
+    /// Only this one is applied as a centred surface transform. A display seam is a
+    /// whole-pill squish about the pill's own centre, which is what it looks like
+    /// when half the pill hangs over the edge of one screen. The window deformation
+    /// is the opposite: it must leave the far edge exactly where the layout put it,
+    /// so it cannot be expressed as a transform about a centre.
+    pub crossing_x: f64,
+    pub crossing_y: f64,
     /// 0..1 emphasis for the renderer's raised layer.
     pub lift: f64,
     /// 0..1 emphasis for the renderer's interaction tint.
@@ -808,6 +823,8 @@ impl PillTransform {
         toward_y: 0,
         depth_x: 0.0,
         depth_y: 0.0,
+        crossing_x: 1.0,
+        crossing_y: 1.0,
     };
 
     /// The pill's body rectangle for this frame, in the layout's coordinates.
@@ -839,7 +856,7 @@ impl PillTransform {
         // contact, but it must not move the outline. `calm` is exactly the case where
         // the two scales are pinned at 1.0 with engagement left over, so the scales are
         // what decides whether there is geometry to build -- not the depths.
-        let deforming = self.scale_x != 1.0 || self.scale_y != 1.0;
+        let deforming = self.depth_x > 0.0 && (self.scale_x != 1.0 || self.scale_y != 1.0);
         let dx = if deforming {
             self.depth_x.clamp(0.0, 1.0)
         } else {
@@ -871,7 +888,30 @@ impl PillTransform {
             t if t < 0 => ry + (h - bh),
             _ => ry - (bh - h) / 2.0,
         };
+        // The monitor seam is centred on the pill by its nature, so it is applied
+        // last, about the centre of the laid-out rect. Composing both geometries
+        // here rather than nesting transforms in each renderer is what lets the body
+        // be one rectangle on every platform.
+        let (x, bw) = self.about_laid_out_centre(x, bw, rx, pill_w, self.crossing_x);
+        let (y, bh) = self.about_laid_out_centre(y, bh, ry, pill_h, self.crossing_y);
         (x, y, bw, bh)
+    }
+
+    /// Scales one axis of a rect about the centre of the *laid-out* rect.
+    ///
+    /// The seam is a property of where the pill sits on the desktop, not of what it
+    /// is touching, so it is anchored to the layout and not to the dented body.
+    fn about_laid_out_centre(&self, x: f64, w: f64, base: f64, base_w: f64, s: f64) -> (f64, f64) {
+        let s = if s.is_finite() {
+            s.clamp(PILL_TRANSFORM_MIN, PILL_TRANSFORM_MAX)
+        } else {
+            1.0
+        };
+        if s == 1.0 {
+            return (x, w);
+        }
+        let c = base + base_w / 2.0;
+        (c + (x - c) * s, w * s)
     }
 
     /// Whether the renderer has to push a transform before drawing.
@@ -944,6 +984,8 @@ pub fn pill_transform(crossing: (f64, f64), window: BoundaryInfluence) -> PillTr
         toward_y: window.toward_y.clamp(-1, 1),
         depth_x: window.depth_x.clamp(0.0, 1.0),
         depth_y: window.depth_y.clamp(0.0, 1.0),
+        crossing_x: cx,
+        crossing_y: cy,
     }
 }
 
@@ -974,6 +1016,46 @@ mod tests {
         let window = rect(600.0, 300.0, 800.0, 600.0);
         let pill = rect(600.0 - 48.0 + depth, 700.0, 48.0, 24.0);
         (pill, window)
+    }
+
+    /// The monitor seam is a second deformation source and must survive the move to
+    /// a rectangle. It was easy to lose: the seam used to be a centred Cairo
+    /// transform applied by the renderer, and deleting that transform to stop the
+    /// squeeze being applied twice also deleted the seam.
+    #[test]
+    fn the_monitor_seam_still_squeezes_the_body_about_its_centre() {
+        let seam = pill_transform((0.9, 1.0), WindowContact::NONE.influence());
+        let (x, _, w, _) = seam.body_rect(40.0, 5.0, 120.0, 32.0);
+        assert!(
+            (w - 108.0).abs() < 1e-9,
+            "a 0.9 seam must narrow to 108: {w}"
+        );
+        // Centred on the laid-out rect, whose centre is 100: 46..154.
+        assert!((x - 46.0).abs() < 1e-9);
+        assert!((x + w - 154.0).abs() < 1e-9);
+        // No seam, no change: the resting rect is still the layout's own.
+        let rest = pill_transform((1.0, 1.0), WindowContact::NONE.influence());
+        assert_eq!(
+            rest.body_rect(40.0, 5.0, 120.0, 32.0),
+            (40.0, 5.0, 120.0, 32.0)
+        );
+        // Both at once compose, and the window still holds the far edge.
+        let both = pill_transform(
+            (0.9, 1.0),
+            WindowContact {
+                depth_x: 1.0,
+                depth_y: 0.0,
+                toward_x: PRESS_RIGHT,
+                toward_y: 0,
+            }
+            .influence(),
+        );
+        let (bx, _, bw, _) = both.body_rect(40.0, 5.0, 120.0, 32.0);
+        assert!(
+            bw < 108.0,
+            "the press must narrow past the seam alone: {bw}"
+        );
+        assert!(bx > 46.0 || (bx - 46.0).abs() < 1e-9);
     }
 
     #[test]
@@ -1649,6 +1731,8 @@ mod tests {
             toward_y: 0,
             depth_x: 0.0,
             depth_y: 0.0,
+            crossing_x: 1.0,
+            crossing_y: 1.0,
         };
         assert!((full.border_lift() - (1.0 + WINDOW_BORDER_LIFT)).abs() < 1e-12);
         assert!((full.contact_ring_px() - WINDOW_CONTACT_RING_PX).abs() < 1e-12);
@@ -1661,6 +1745,8 @@ mod tests {
             toward_y: 0,
             depth_x: 0.0,
             depth_y: 0.0,
+            crossing_x: 1.0,
+            crossing_y: 1.0,
         };
         assert_eq!(negative.border_lift(), 1.0);
         assert_eq!(negative.contact_ring_px(), 0.0);
