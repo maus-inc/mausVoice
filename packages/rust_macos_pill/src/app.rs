@@ -1571,6 +1571,38 @@ fn crossing_identity(
 /// Pure and separate from the query so the flip can be tested: on a display above
 /// the primary the flip is a translation as well as a reflection, and a rect that
 /// skips it lands in the wrong band of whatever window it is compared against.
+/// How far the pill is pressed into an exposed display edge.
+///
+/// Shared shape with the GTK and Windows adapters: the drag clamp stops the pill
+/// one resting gap inside an exposed edge and gives nothing to a hard flick, so
+/// the pill never crosses one and the window measure cannot describe it. The
+/// suppressed travel -- how much further than the resting line the pointer is
+/// pulling -- is the pressure, in units of the gap.
+fn edge_pressure_for(
+    pill: rust_pill_shared::edge::MonitorRect,
+    monitor: rust_pill_shared::edge::MonitorRect,
+    reduced_motion: bool,
+) -> rust_pill_shared::boundary::EdgeContact {
+    if reduced_motion {
+        return rust_pill_shared::boundary::EdgeContact::NONE;
+    }
+    let gap = rust_pill_shared::edge::EDGE_REST_GAP;
+    if !monitor.height.is_finite() || monitor.height <= 0.0 || gap <= 0.0 {
+        return rust_pill_shared::boundary::EdgeContact::NONE;
+    }
+    let centre_y = pill.y + pill.height / 2.0;
+    let top_line = monitor.y + gap + pill.height / 2.0;
+    let bottom_line = monitor.y + monitor.height - gap - pill.height / 2.0;
+    let pushed_top = (top_line - centre_y) / gap;
+    let pushed_bottom = (centre_y - bottom_line) / gap;
+    rust_pill_shared::boundary::EdgeContact::of_pressure(
+        0.0,
+        0.0,
+        pushed_top.max(0.0),
+        pushed_bottom.max(0.0),
+    )
+}
+
 fn pill_screen_rect(
     frame: NSRect,
     content_offset: (f64, f64),
@@ -1903,16 +1935,25 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
             let point = (pill.x + pw / 2.0, pill.y + ph / 2.0);
             let monitor =
                 rust_pill_shared::edge::MonitorRect::without_id(mon_x, mon_y, mon_w, mon_h);
-            rust_pill_shared::boundary::window_contact(
-                rust_pill_shared::edge::MonitorRect::without_id(
-                    pill.x,
-                    pill.y,
-                    pill.width,
-                    pill.height,
+            // The screen edge the pill is parked against is a boundary too, and it
+            // is often the only one: a full-screen window covers its display
+            // exactly, so there is no window edge for the pill to be inside of. The
+            // two compose rather than layer, so a pill caught between a window edge
+            // and the Dock gets one answer instead of two that fight.
+            let pill_rect = rust_pill_shared::edge::MonitorRect::without_id(
+                pill.x,
+                pill.y,
+                pill.width,
+                pill.height,
+            );
+            rust_pill_shared::boundary::compose_contact(
+                rust_pill_shared::boundary::window_contact(
+                    pill_rect,
+                    foreground_window_at(point),
+                    monitor,
+                    rm,
                 ),
-                foreground_window_at(point),
-                monitor,
-                rm,
+                edge_pressure_for(pill_rect, monitor, rm),
             )
         };
         state.boundary.borrow_mut().set_target(contact);

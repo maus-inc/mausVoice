@@ -2985,16 +2985,20 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
         // SAFETY: the probe is the pill's own on-screen centre and the monitor
         // rect it was resolved against; both come from live window geometry.
         let window_rect = unsafe { foreground_window_at(cx, cy) };
-        let contact = rust_pill_shared::boundary::window_contact(
-            pill_rect,
-            window_rect,
-            rust_pill_shared::edge::MonitorRect::without_id(
-                monitor.x,
-                monitor.y,
-                monitor.width,
-                monitor.height,
-            ),
-            rm,
+        let monitor_rect = rust_pill_shared::edge::MonitorRect::without_id(
+            monitor.x,
+            monitor.y,
+            monitor.width,
+            monitor.height,
+        );
+        // The screen edge the pill is parked against is a boundary too, and on
+        // Windows it is usually the only one: a maximised window covers its monitor
+        // exactly, so there is no window edge for the pill to be inside of. The
+        // two are composed rather than layered, so a pill caught between a window
+        // edge and the taskbar gets one answer instead of two that fight.
+        let contact = rust_pill_shared::boundary::compose_contact(
+            rust_pill_shared::boundary::window_contact(pill_rect, window_rect, monitor_rect, rm),
+            edge_pressure_for(pill_rect, monitor_rect, rm),
         );
         state.boundary.borrow_mut().set_target(contact);
     }
@@ -3034,6 +3038,41 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
 /// Split out so the decision is testable with chosen handles rather than a live
 /// window tree. `GetAncestor` answers the same handle for a window that is already
 /// top-level, so this is idempotent.
+/// How far the pill is pressed into an exposed monitor edge.
+///
+/// Shared shape with the GTK adapter: the drag clamp stops the pill one resting
+/// gap inside an exposed edge and gives nothing to a hard fling, so the pill never
+/// crosses one and the window measure cannot describe it. The suppressed travel --
+/// how much further than the resting line the pointer is pulling -- is the
+/// pressure, read in units of the gap so it is a property of the edge rather than
+/// of the display.
+fn edge_pressure_for(
+    pill: rust_pill_shared::edge::MonitorRect,
+    monitor: rust_pill_shared::edge::MonitorRect,
+    reduced_motion: bool,
+) -> rust_pill_shared::boundary::EdgeContact {
+    // The safe gap is enforced by the drag clamp, which is not a preference, so
+    // reduced motion only removes the elastic shape.
+    if reduced_motion {
+        return rust_pill_shared::boundary::EdgeContact::NONE;
+    }
+    let gap = rust_pill_shared::edge::EDGE_REST_GAP;
+    if !monitor.height.is_finite() || monitor.height <= 0.0 || gap <= 0.0 {
+        return rust_pill_shared::boundary::EdgeContact::NONE;
+    }
+    let centre_y = pill.y + pill.height / 2.0;
+    let top_line = monitor.y + gap + pill.height / 2.0;
+    let bottom_line = monitor.y + monitor.height - gap - pill.height / 2.0;
+    let pushed_top = (top_line - centre_y) / gap;
+    let pushed_bottom = (centre_y - bottom_line) / gap;
+    rust_pill_shared::boundary::EdgeContact::of_pressure(
+        0.0,
+        0.0,
+        pushed_top.max(0.0),
+        pushed_bottom.max(0.0),
+    )
+}
+
 fn root_of(clicked: HWND, ancestor: impl FnOnce(HWND) -> HWND) -> HWND {
     if clicked == HWND::default() {
         return clicked;
