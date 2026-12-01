@@ -2984,7 +2984,7 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
         state.boundary.borrow().note_poll(now);
         // SAFETY: the probe is the pill's own on-screen centre and the monitor
         // rect it was resolved against; both come from live window geometry.
-        let window_rect = unsafe { foreground_window_at(cx, cy, monitor) };
+        let window_rect = unsafe { foreground_window_at(cx, cy) };
         let contact = rust_pill_shared::boundary::window_contact(
             pill_rect,
             window_rect,
@@ -3022,6 +3022,52 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
 /// The rectangle is returned as-is. It is left unclipped by the monitor so the
 /// shared code can tell a window that merely touches the monitor edge from one
 /// that is genuinely off it, and the shared code is what decides that.
+/// Walk a point-clicked window up to the top-level window that owns it.
+///
+/// `WindowFromPoint` returns the deepest child under the pointer, which for
+/// Chrome, Electron, WPF, Qt and most toolkits is a render widget several levels
+/// inside the frame. Measuring that child gives the client area, offset from the
+/// visible frame by the title bar and borders, so the pill would deform against a
+/// rectangle the user cannot see. The boundary the user meets is the top-level
+/// window's.
+///
+/// Split out so the decision is testable with chosen handles rather than a live
+/// window tree. `GetAncestor` answers the same handle for a window that is already
+/// top-level, so this is idempotent.
+fn root_of(clicked: HWND, ancestor: impl FnOnce(HWND) -> HWND) -> HWND {
+    if clicked == HWND::default() {
+        return clicked;
+    }
+    let root = ancestor(clicked);
+    // A failed `GetAncestor` answers null; the clicked handle is still a better
+    // answer than nothing, and it was already validated by the caller.
+    if root == HWND::default() {
+        clicked
+    } else {
+        root
+    }
+}
+
+/// The window classes Windows uses for the desktop itself.
+///
+/// `Progman` is the classic desktop list-view; `WorkerW` is the wallpaper host
+/// that Windows 8 and later create next to it, and the one that holds a child when
+/// the desktop is drawn by a separate process. Both fill the monitor, so an extent
+/// rule cannot tell them from a fullscreen application -- only the class can.
+const DESKTOP_CLASSES: [&str; 2] = ["Progman", "WorkerW"];
+
+/// Whether a window class name is the desktop shell.
+///
+/// Split out as a pure predicate over the name so the rule is testable without a
+/// window manager. A window whose class cannot be read answers `false`: it is
+/// treated as an application, which is the safe direction (see
+/// [`rust_pill_shared::boundary::WindowCover`]).
+fn is_desktop_class(class: &str) -> bool {
+    DESKTOP_CLASSES
+        .iter()
+        .any(|desktop| class.trim_end_matches('\0').eq_ignore_ascii_case(desktop))
+}
+
 /// Whether a window handle names an application the pill can meet at an edge.
 ///
 /// Split out of the query so the rules are testable without a window manager.
@@ -3042,11 +3088,7 @@ fn is_boundary_window(owner: u32, own_pid: u32, visible: bool) -> bool {
 
 /// The application window under `(x, y)`, as a screen rectangle, or `None` when
 /// Windows cannot name one.
-unsafe fn foreground_window_at(
-    x: f64,
-    y: f64,
-    monitor: Rect,
-) -> Option<rust_pill_shared::edge::MonitorRect> {
+unsafe fn foreground_window_at(x: f64, y: f64) -> Option<rust_pill_shared::boundary::WindowCover> {
     if !x.is_finite() || !y.is_finite() {
         return None;
     }
@@ -3054,7 +3096,12 @@ unsafe fn foreground_window_at(
         x: x.round() as i32,
         y: y.round() as i32,
     };
-    let target = unsafe { WindowFromPoint(point) };
+    let clicked = unsafe { WindowFromPoint(point) };
+    if clicked == HWND::default() || clicked == HWND_CELL.with(Cell::get) {
+        return None;
+    }
+    // The top-level window, not the render widget under the pointer.
+    let target = root_of(clicked, |window| unsafe { GetAncestor(window, GA_ROOT) });
     if target == HWND::default() || target == HWND_CELL.with(Cell::get) {
         return None;
     }
@@ -3080,16 +3127,26 @@ unsafe fn foreground_window_at(
         (rect.right - rect.left) as f64,
         (rect.bottom - rect.top) as f64,
     );
-    // The desktop shell covers the whole monitor and is not a window edge the
-    // user would recognise meeting the pill. The shared code rejects a window
-    // that covers the monitor's full extent for the same reason.
     if candidate.width <= 0.0 || candidate.height <= 0.0 {
         return None;
     }
-    if candidate.width >= monitor.width && candidate.height >= monitor.height {
-        return None;
+    // Whether this is the desktop is asked of the class, not of the extent: a
+    // fullscreen application fills the monitor exactly as the desktop does, and
+    // the two need opposite answers.
+    if is_desktop_class(&window_class(target)) {
+        return Some(rust_pill_shared::boundary::WindowCover::shell(candidate));
     }
-    Some(candidate)
+    Some(rust_pill_shared::boundary::WindowCover::of(candidate))
+}
+
+/// The window's class name, or an empty string when it cannot be read.
+fn window_class(window: HWND) -> String {
+    let mut buffer = [0u16; 256];
+    let written = unsafe { GetClassNameW(window, &mut buffer) };
+    if written <= 0 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buffer[..written as usize])
 }
 
 fn advance_crossing(
@@ -4283,7 +4340,80 @@ mod monitor_query_tests {
 
 #[cfg(test)]
 mod boundary_window_tests {
-    use super::is_boundary_window;
+    use super::{is_boundary_window, is_desktop_class, root_of};
+    use windows::Win32::Foundation::HWND;
+
+    fn handle(raw: isize) -> HWND {
+        HWND(raw as *mut core::ffi::c_void)
+    }
+
+    #[test]
+    fn a_click_on_a_child_window_is_measured_at_its_top_level() {
+        // The regression: `WindowFromPoint` returns the render widget inside a
+        // Chrome or Electron window, and its rect is the client area -- offset from
+        // the visible frame by the title bar and borders.
+        let clicked = handle(0x11);
+        let top = handle(0x22);
+        assert_eq!(
+            root_of(clicked, |w| if w == clicked { top } else { w }),
+            top
+        );
+    }
+
+    #[test]
+    fn a_click_on_a_top_level_window_is_left_alone() {
+        // `GetAncestor(GA_ROOT)` answers the same handle for a top-level window,
+        // so the walk must be idempotent rather than climbing forever.
+        let top = handle(0x33);
+        assert_eq!(root_of(top, |w| w), top);
+    }
+
+    #[test]
+    fn a_failed_ancestor_lookup_falls_back_to_the_clicked_window() {
+        // `GetAncestor` answers null on failure. The clicked handle was already
+        // validated, so it is the better answer than dropping the boundary.
+        let clicked = handle(0x44);
+        assert_eq!(root_of(clicked, |_| HWND::default()), clicked);
+    }
+
+    #[test]
+    fn a_null_click_stays_null() {
+        assert_eq!(root_of(HWND::default(), |_| handle(0x55)), HWND::default());
+    }
+
+    #[test]
+    fn the_windows_desktop_classes_are_the_shell() {
+        assert!(is_desktop_class("Progman"));
+        assert!(is_desktop_class("WorkerW"));
+        // `GetClassNameW` writing a shorter name would otherwise leave the match
+        // dependent on how the buffer happened to be trimmed.
+        assert!(is_desktop_class("Progman\0"));
+    }
+
+    #[test]
+    fn an_application_class_is_not_the_shell() {
+        // A fullscreen application is an application. This is the whole reason the
+        // rule moved off extent: these classes fill the monitor too.
+        for class in [
+            "Chrome_WidgetWin_1",
+            "ApplicationFrameWindow",
+            "SDL_app",
+            "",
+        ] {
+            assert!(
+                !is_desktop_class(class),
+                "{class} must not read as the desktop"
+            );
+        }
+    }
+
+    #[test]
+    fn the_class_match_ignores_case() {
+        // Class names are case-sensitive in Win32, but a mismatch here silently
+        // deletes the feature on one machine, so the comparison is forgiving.
+        assert!(is_desktop_class("progman"));
+        assert!(is_desktop_class("WORKERW"));
+    }
 
     const OWN_PID: u32 = 4242;
 

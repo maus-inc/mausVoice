@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::ffi::{c_char, c_int, c_uchar, c_uint, c_ulong, c_void};
+use std::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -10,6 +10,7 @@ use gtk::prelude::*;
 use crate::constants::MARGIN_BOTTOM;
 use crate::ipc::{self, OutMessage};
 use crate::state::{OwedDrop, PillState, WindowMode};
+use rust_pill_shared::boundary::WindowCover;
 use rust_pill_shared::drag::{DragBounds, DragFrame, DragPhase};
 
 type XDisplay = c_void;
@@ -62,6 +63,21 @@ extern "C" {
         w: XWindow,
         attributes_return: *mut XWindowAttributes,
     ) -> c_int;
+    #[allow(clippy::too_many_arguments)]
+    fn XGetWindowProperty(
+        display: *mut XDisplay,
+        w: XWindow,
+        property: XAtom,
+        long_offset: c_long,
+        long_length: c_long,
+        delete: c_int,
+        req_type: XAtom,
+        actual_type_return: *mut XAtom,
+        actual_format_return: *mut c_int,
+        nitems_return: *mut c_ulong,
+        bytes_after_return: *mut c_ulong,
+        prop_return: *mut *mut c_uchar,
+    ) -> c_int;
     fn XTranslateCoordinates(
         display: *mut XDisplay,
         src: XWindow,
@@ -104,6 +120,11 @@ struct XWindowAttributes {
     colormap: XWindow,
     map_installed: c_int,
     map_state: c_int,
+    // Xlib declares `Bool` as `int`, so these four are `c_int`.
+    all_event_masks: c_long,
+    your_event_mask: c_long,
+    do_not_propagate_mask: c_long,
+    override_redirect: c_int,
 }
 
 impl Default for XWindowAttributes {
@@ -124,6 +145,68 @@ const IS_VIEWABLE: c_int = 2;
 /// the pill round.
 const MAX_TOP_LEVEL_WINDOWS: c_uint = 64;
 
+/// Whether an `_NET_WM_WINDOW_TYPE` atom list names the desktop.
+///
+/// Split out as a pure predicate over the atom ids the caller resolved, so the
+/// rule is testable without an X server. `_NET_WM_WINDOW_TYPE_DESKTOP` is the
+/// EWMH statement that this window *is* the desktop; a window with no such
+/// property, or with any other type, is an application.
+fn is_desktop_type(types: &[XAtom], desktop_atom: XAtom) -> bool {
+    desktop_atom != 0 && types.contains(&desktop_atom)
+}
+
+/// How many atoms a type query will read. `_NET_WM_WINDOW_TYPE` is a short list.
+const MAX_WINDOW_TYPE_ATOMS: c_long = 16;
+
+/// The `_NET_WM_WINDOW_TYPE` atoms of a window, or an empty list.
+///
+/// A window that never set the property, or whose property is in an unexpected
+/// format, answers an empty list, which reads as "an application". That is the
+/// safe direction: deforming once against the desktop is a smaller error than
+/// refusing to deform against a real window.
+unsafe fn window_types(xdisplay: *mut XDisplay, window: XWindow) -> Vec<XAtom> {
+    unsafe {
+        let r#type = XInternAtom(
+            xdisplay,
+            c"_NET_WM_WINDOW_TYPE".as_ptr() as *const c_char,
+            0,
+        );
+        if r#type == 0 {
+            return Vec::new();
+        }
+        let (mut actual_type, mut format) = (0 as XAtom, 0 as c_int);
+        let (mut nitems, mut bytes_after) = (0 as c_ulong, 0 as c_ulong);
+        let mut data: *mut c_uchar = std::ptr::null_mut();
+        if XGetWindowProperty(
+            xdisplay,
+            window,
+            r#type,
+            0,
+            MAX_WINDOW_TYPE_ATOMS,
+            0,
+            0, // AnyPropertyType
+            &mut actual_type,
+            &mut format,
+            &mut nitems,
+            &mut bytes_after,
+            &mut data,
+        ) != 0
+            || data.is_null()
+        {
+            return Vec::new();
+        }
+        // The server answers 32-bit data as `long`, even where `long` is wider.
+        let atoms = if format == 32 {
+            let raw = std::slice::from_raw_parts(data as *const c_long, nitems as usize);
+            raw.iter().map(|atom| *atom as XAtom).collect()
+        } else {
+            Vec::new()
+        };
+        XFree(data as *mut c_void);
+        atoms
+    }
+}
+
 /// Whether a root child is a window the pill can meet a boundary at.
 ///
 /// Split out of the walk so the rules are testable without an X server. Each one
@@ -132,22 +215,28 @@ const MAX_TOP_LEVEL_WINDOWS: c_uint = 64;
 /// * the pill's own toplevel, which is a root child like any other and would
 ///   otherwise always be the topmost window under the pill;
 /// * an unmapped or iconified window, which occupies no screen the user can see;
-/// * a zero-extent window, which cannot have an edge to meet.
+/// * a zero-extent window, which cannot have an edge to meet;
+/// * an override-redirect window. Menus, tooltips, dropdowns and drag icons are
+///   override-redirect children of the root, so without this a context menu
+///   passing under the pill would read as a window edge.
 ///
-/// Screen-sized windows are *not* rejected here. The desktop shell is a window the
-/// shared model rejects by extent, so all three platforms agree on it, and a
-/// maximised application window legitimately spans the monitor on one axis.
+/// Screen-sized windows are deliberately still accepted. The desktop is identified
+/// by its `_NET_WM_WINDOW_TYPE_DESKTOP`, not by its extent, because a fullscreen
+/// application covers the monitor exactly as the desktop does and the two need
+/// opposite answers.
+#[allow(clippy::too_many_arguments)]
 fn is_boundary_window(
     own: Option<XWindow>,
     candidate: XWindow,
     map_state: c_int,
     width: c_int,
     height: c_int,
+    override_redirect: bool,
 ) -> bool {
     if Some(candidate) == own {
         return false;
     }
-    map_state == IS_VIEWABLE && width > 0 && height > 0
+    !override_redirect && map_state == IS_VIEWABLE && width > 0 && height > 0
 }
 
 /// Whether a root-space rectangle contains `point`.
@@ -168,9 +257,10 @@ fn rect_contains(rect: (c_int, c_int, c_int, c_int), point: (f64, f64)) -> bool 
 ///
 /// The root window's children, queried back to front, are the top-level windows.
 /// A window that is not viewable, that is this process's own toplevel, or whose
-/// attributes cannot be read is skipped rather than guessed at. The desktop
-/// shell is left to the shared code, which rejects it by extent so all three
-/// platforms agree on what counts.
+/// attributes cannot be read is skipped rather than guessed at. The desktop is
+/// reported as a [`WindowCover::shell`] rather than skipped, so the shared model
+/// can tell "the desktop is under the pill" from "an application is", which is
+/// what a fullscreen window needs.
 ///
 /// Windows on X11 are placed by their window manager, so the child's own `x`/`y`
 /// are relative to its parent and usually zero. `XTranslateCoordinates` converts
@@ -179,7 +269,7 @@ fn rect_contains(rect: (c_int, c_int, c_int, c_int), point: (f64, f64)) -> bool 
 pub(crate) fn application_window_at(
     window: &gtk::Window,
     point: (f64, f64),
-) -> Option<rust_pill_shared::edge::MonitorRect> {
+) -> Option<WindowCover> {
     if !point.0.is_finite() || !point.1.is_finite() {
         return None;
     }
@@ -218,6 +308,7 @@ pub(crate) fn application_window_at(
                 attributes.map_state,
                 attributes.width,
                 attributes.height,
+                attributes.override_redirect != 0,
             ) {
                 continue;
             }
@@ -231,12 +322,24 @@ pub(crate) fn application_window_at(
             if !rect_contains((left, top, attributes.width, attributes.height), point) {
                 continue;
             }
-            found = Some(rust_pill_shared::edge::MonitorRect::without_id(
+            let rect = rust_pill_shared::edge::MonitorRect::without_id(
                 left as f64,
                 top as f64,
                 attributes.width as f64,
                 attributes.height as f64,
-            ));
+            );
+            let desktop_atom = XInternAtom(
+                xdisplay,
+                c"_NET_WM_WINDOW_TYPE_DESKTOP".as_ptr() as *const c_char,
+                0,
+            );
+            found = Some(
+                if is_desktop_type(&window_types(xdisplay, candidate), desktop_atom) {
+                    WindowCover::shell(rect)
+                } else {
+                    WindowCover::of(rect)
+                },
+            );
             break;
         }
         XFree(children as *mut c_void);
@@ -1350,24 +1453,44 @@ mod boundary_window_tests {
     fn the_pills_own_toplevel_is_never_the_boundary() {
         // Own window first in the walk (topmost): without this rejection the pill
         // would meet its own edge every frame and never stop deforming.
-        assert!(!is_boundary_window(Some(7), 7, VIEWABLE, 800, 600));
-        assert!(is_boundary_window(Some(7), 8, VIEWABLE, 800, 600));
+        assert!(!is_boundary_window(Some(7), 7, VIEWABLE, 800, 600, false));
+        assert!(is_boundary_window(Some(7), 8, VIEWABLE, 800, 600, false));
     }
 
     #[test]
     fn an_unmapped_window_has_no_edge_to_meet() {
         // Iconified is `IsUnmapped` (0), `IsUnviewable` (1) is an unmapped child of
         // a mapped parent: neither occupies visible screen.
-        assert!(!is_boundary_window(None, 3, 0, 800, 600));
-        assert!(!is_boundary_window(None, 3, 1, 800, 600));
-        assert!(is_boundary_window(None, 3, VIEWABLE, 800, 600));
+        assert!(!is_boundary_window(None, 3, 0, 800, 600, false));
+        assert!(!is_boundary_window(None, 3, 1, 800, 600, false));
+        assert!(is_boundary_window(None, 3, VIEWABLE, 800, 600, false));
     }
 
     #[test]
     fn a_zero_extent_window_has_no_edge_to_meet() {
-        assert!(!is_boundary_window(None, 3, VIEWABLE, 0, 600));
-        assert!(!is_boundary_window(None, 3, VIEWABLE, 800, 0));
-        assert!(!is_boundary_window(None, 3, VIEWABLE, -1, 600));
+        assert!(!is_boundary_window(None, 3, VIEWABLE, 0, 600, false));
+        assert!(!is_boundary_window(None, 3, VIEWABLE, 800, 0, false));
+        assert!(!is_boundary_window(None, 3, VIEWABLE, -1, 600, false));
+    }
+
+    #[test]
+    fn an_override_redirect_popup_is_not_a_window_edge() {
+        // Menus, tooltips and dropdowns are override-redirect root children. A
+        // context menu opening under the pill must not make it deform.
+        assert!(!is_boundary_window(None, 3, VIEWABLE, 200, 300, true));
+        assert!(is_boundary_window(None, 3, VIEWABLE, 200, 300, false));
+        // Every other rule still applies on top of it.
+        assert!(!is_boundary_window(None, 3, 0, 200, 300, true));
+        assert!(!is_boundary_window(Some(3), 3, VIEWABLE, 200, 300, false));
+    }
+
+    #[test]
+    fn a_fullscreen_application_is_still_a_boundary() {
+        // The whole point of identifying the desktop by type rather than extent:
+        // a fullscreen window covers the monitor exactly and must still deform.
+        let screen_sized = (0, 0, 1920, 1080);
+        assert!(screen_sized.2 > 0 && screen_sized.3 > 0);
+        assert!(is_boundary_window(None, 3, VIEWABLE, 1920, 1080, false));
     }
 
     #[test]
@@ -1391,5 +1514,109 @@ mod boundary_window_tests {
         // A corrupt extent must not wrap around into a false hit.
         let absurd = (0, 0, c_int::MAX, c_int::MAX);
         assert!(!rect_contains(absurd, (1e12, 1.0)));
+    }
+}
+
+#[cfg(test)]
+mod window_type_tests {
+    use super::*;
+
+    const DESKTOP: XAtom = 275;
+
+    #[test]
+    fn the_desktop_type_names_the_shell() {
+        assert!(is_desktop_type(&[DESKTOP], DESKTOP));
+    }
+
+    #[test]
+    fn an_application_type_is_not_the_shell() {
+        // _NET_WM_WINDOW_TYPE_NORMAL, in practice.
+        assert!(!is_desktop_type(&[306, DESKTOP + 1], DESKTOP));
+    }
+
+    #[test]
+    fn a_window_with_no_type_is_an_application() {
+        // No property, or a format X cannot read: deform against it rather than
+        // silently ignore a real window.
+        assert!(!is_desktop_type(&[], DESKTOP));
+    }
+
+    #[test]
+    fn an_unresolvable_desktop_atom_never_matches() {
+        // XInternAtom answering 0 means the server does not know the type. A list
+        // of zeros must not then read as "every window is the desktop".
+        assert!(!is_desktop_type(&[0, 0], 0));
+        assert!(!is_desktop_type(&[0], 0));
+    }
+}
+
+/// The hand-written `XWindowAttributes` must match Xlib's, field for field.
+///
+/// A wrong offset here is not a compile error: the server fills the struct by
+/// offset, so a missing or misordered field silently reads another field's value
+/// and the pill deforms against the wrong rectangle. These assertions pin the
+/// layout against `X11/Xlib.h`, where `Bool` is `int` and the four mask fields
+/// before `override_redirect` are `long`.
+#[cfg(test)]
+mod xlib_layout_tests {
+    use super::*;
+    use std::mem::offset_of;
+
+    #[test]
+    fn xwindowattributes_matches_xlib() {
+        // x, y, width, height, border_width, depth
+        assert_eq!(offset_of!(XWindowAttributes, x), 0);
+        assert_eq!(offset_of!(XWindowAttributes, y), 4);
+        assert_eq!(offset_of!(XWindowAttributes, width), 8);
+        assert_eq!(offset_of!(XWindowAttributes, height), 12);
+        assert_eq!(offset_of!(XWindowAttributes, border_width), 16);
+        assert_eq!(offset_of!(XWindowAttributes, depth), 20);
+        // visual, root
+        assert_eq!(offset_of!(XWindowAttributes, visual), 24);
+        assert_eq!(offset_of!(XWindowAttributes, root), 32);
+        // class, bit_gravity, win_gravity, backing_store
+        assert_eq!(offset_of!(XWindowAttributes, class), 40);
+        assert_eq!(offset_of!(XWindowAttributes, bit_gravity), 44);
+        assert_eq!(offset_of!(XWindowAttributes, win_gravity), 48);
+        assert_eq!(offset_of!(XWindowAttributes, backing_store), 52);
+        // backing_planes, backing_pixel are unsigned long
+        assert_eq!(offset_of!(XWindowAttributes, backing_planes), 56);
+        assert_eq!(offset_of!(XWindowAttributes, backing_pixel), 64);
+        // save_under, colormap, map_installed, map_state
+        assert_eq!(offset_of!(XWindowAttributes, save_under), 72);
+        assert_eq!(offset_of!(XWindowAttributes, colormap), 80);
+        assert_eq!(offset_of!(XWindowAttributes, map_installed), 88);
+        assert_eq!(offset_of!(XWindowAttributes, map_state), 92);
+        // The three event masks are long; override_redirect is a Bool (int).
+        assert_eq!(offset_of!(XWindowAttributes, all_event_masks), 96);
+        assert_eq!(offset_of!(XWindowAttributes, your_event_mask), 104);
+        assert_eq!(offset_of!(XWindowAttributes, do_not_propagate_mask), 112);
+        assert_eq!(offset_of!(XWindowAttributes, override_redirect), 120);
+    }
+
+    #[test]
+    fn the_struct_ends_where_xlib_puts_the_screen() {
+        // The struct stops deliberately at `override_redirect`, the last field
+        // this code reads. In Xlib the next member is `screen`, a pointer at
+        // offset 128, so a struct that is 128 bytes long here has the same extent
+        // as Xlib's up to the last field used. A missing or misordered field would
+        // move that boundary.
+        assert_eq!(std::mem::size_of::<XWindowAttributes>(), 128);
+        assert_eq!(offset_of!(XWindowAttributes, override_redirect), 120);
+    }
+
+    #[test]
+    fn override_redirect_past_every_mask_field_is_the_one_read() {
+        // Decisive check: if any mask field were mis-sized, override_redirect
+        // would land on a mask rather than on the flag the walker tests.
+        assert!(
+            offset_of!(XWindowAttributes, override_redirect)
+                > offset_of!(XWindowAttributes, do_not_propagate_mask)
+        );
+        assert_eq!(
+            offset_of!(XWindowAttributes, override_redirect)
+                - offset_of!(XWindowAttributes, do_not_propagate_mask),
+            8
+        );
     }
 }

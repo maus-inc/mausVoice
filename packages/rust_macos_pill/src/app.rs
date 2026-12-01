@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::ffi::{c_char, c_void};
+use std::ffi::{c_char, c_void, CStr};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
@@ -1663,6 +1663,7 @@ extern "C" {
     static kCGWindowOwnerPID: id;
     static kCGWindowLayer: id;
     static kCGWindowBounds: id;
+    static kCGWindowOwnerName: id;
 }
 
 /// `CGRect` from `CoreGraphics`. Declared here rather than imported so the
@@ -1690,7 +1691,9 @@ struct CGRect {
 /// process, and entries whose bounds cannot be read. The desktop shell is left
 /// to the shared code, which rejects it by extent so all three platforms agree
 /// on what counts.
-unsafe fn foreground_window_at(point: (f64, f64)) -> Option<rust_pill_shared::edge::MonitorRect> {
+unsafe fn foreground_window_at(
+    point: (f64, f64),
+) -> Option<rust_pill_shared::boundary::WindowCover> {
     if !point.0.is_finite() || !point.1.is_finite() {
         return None;
     }
@@ -1731,12 +1734,22 @@ unsafe fn foreground_window_at(point: (f64, f64)) -> Option<rust_pill_shared::ed
         {
             continue;
         }
-        found = Some(rust_pill_shared::edge::MonitorRect::without_id(
+        let rect = rust_pill_shared::edge::MonitorRect::without_id(
             bounds.origin.x,
             bounds.origin.y,
             bounds.size.width,
             bounds.size.height,
-        ));
+        );
+        // Whether this is the desktop is asked of the owner process, not of the
+        // extent: a fullscreen application covers the monitor exactly as the
+        // wallpaper does and the two need opposite answers.
+        found = Some(
+            if is_desktop_owner_name(&unsafe { window_owner_name(dict) }) {
+                rust_pill_shared::boundary::WindowCover::shell(rect)
+            } else {
+                rust_pill_shared::boundary::WindowCover::of(rect)
+            },
+        );
         break;
     }
     unsafe { CFRelease(list as *const c_void) };
@@ -1773,6 +1786,44 @@ unsafe fn number_at(dict: id, key: id) -> Option<i32> {
 /// application window legitimately spans the monitor on one axis.
 fn is_boundary_window(layer: i32, owner: i32, own_pid: i32) -> bool {
     layer == NORMAL_WINDOW_LAYER && owner > 0 && owner != own_pid
+}
+
+/// Window-owner names that belong to the desktop rather than to an application.
+///
+/// Every platform reports the desktop as an ordinary layer-0 window, and it fills
+/// the monitor exactly as a fullscreen application does, so extent cannot separate
+/// them. `kCGWindowOwnerName` can: the desktop is owned by `WindowServer` (or, in
+/// some sessions, attributed to Finder), while a fullscreen video belongs to the
+/// media player that is playing it.
+///
+/// A name that matches nothing here is an application, which is the safe direction:
+/// deforming once against the desktop is a smaller error than refusing to deform
+/// against a real window.
+const DESKTOP_OWNER_NAMES: [&str; 2] = ["Window Server", "Finder"];
+
+/// Whether an owner name belongs to the desktop.
+fn is_desktop_owner_name(name: &str) -> bool {
+    DESKTOP_OWNER_NAMES
+        .iter()
+        .any(|desktop| name.trim().eq_ignore_ascii_case(desktop))
+}
+
+/// The window's owner name, or an empty string when the entry carries none.
+unsafe fn window_owner_name(dict: id) -> String {
+    let value = unsafe { CFDictionaryGetValue(dict, kCGWindowOwnerName as *const c_void) } as id;
+    if value.is_null() {
+        return String::new();
+    }
+    // CFString is toll-free bridged to NSString, whose UTF8String is null when the
+    // string cannot be represented as UTF-8 -- in which case there is no name to
+    // compare and "not the desktop" is the right answer.
+    let utf8: *const c_char = unsafe { msg_send![value, UTF8String] };
+    if utf8.is_null() {
+        return String::new();
+    }
+    unsafe { CStr::from_ptr(utf8) }
+        .to_string_lossy()
+        .into_owned()
 }
 
 unsafe fn window_layer(dict: id) -> i32 {
@@ -3623,6 +3674,60 @@ mod typing_geometry_tests {
         let (_, _, _, _, probe_x, probe_y) = crossing_identity(frame, primary_top, cx_up, cy_up);
         assert!((rect.x + rect.width / 2.0 - probe_x).abs() < 1e-9);
         assert!((rect.y + rect.height / 2.0 - probe_y).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_fullscreen_application_is_not_the_desktop() {
+        // The regression: an extent rule cannot tell a fullscreen video from the
+        // wallpaper, and deleting the deformation on every fullscreen app is the
+        // worst false negative this feature can have.
+        for name in ["IINA", "QuickTime Player", "Google Chrome", "steam_osx", ""] {
+            assert!(
+                !is_desktop_owner_name(name),
+                "{name} must read as an application"
+            );
+        }
+    }
+
+    #[test]
+    fn the_desktop_is_identified_by_owner() {
+        assert!(is_desktop_owner_name("Window Server"));
+        assert!(is_desktop_owner_name("Finder"));
+        // Spacing and case in the owner name are not worth a broken feature.
+        assert!(is_desktop_owner_name("window server"));
+        assert!(is_desktop_owner_name("  Finder  "));
+    }
+
+    #[test]
+    fn an_unreadable_owner_name_is_not_the_desktop() {
+        // A window whose name cannot be read, or cannot be represented as UTF-8,
+        // is treated as an application: deforming once against the desktop is a
+        // smaller error than refusing to deform against a real window.
+        assert!(!is_desktop_owner_name(""));
+    }
+
+    #[test]
+    fn the_pill_screen_rect_is_correct_on_a_display_above_the_primary() {
+        // The case I got wrong first time and never tested: above the primary the
+        // flip is a translation as well as a reflection, so a sign error moves the
+        // rectangle by a whole screen height. Frame origin y = +1080 is a display
+        // stacked above a 1080-tall primary.
+        let above = NSRect::new(NSPoint::new(0.0, 1080.0), NSSize::new(460.0, 640.0));
+        let primary_top = 1080.0;
+        let rect = pill_screen_rect(above, (0.0, 0.0), (0.0, 0.0, 10.0, 10.0), primary_top);
+        // A display above the primary has a negative top-down y.
+        assert!(
+            rect.y < 0.0,
+            "a display above the primary must produce a negative y, got {}",
+            rect.y
+        );
+        // And it agrees with the crossing probe, which is the independent statement
+        // of the same geometry.
+        let cx_up = above.origin.x + 5.0;
+        let cy_up = above.origin.y + above.size.height - 5.0;
+        let (_, _, _, _, probe_x, probe_y) = crossing_identity(above, primary_top, cx_up, cy_up);
+        assert!((rect.x + 5.0 - probe_x).abs() < 1e-9);
+        assert!((rect.y + 5.0 - probe_y).abs() < 1e-9);
     }
 
     #[test]
