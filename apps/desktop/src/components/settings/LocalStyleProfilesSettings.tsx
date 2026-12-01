@@ -826,9 +826,13 @@ const LocalPreviewGroup = ({ profile }: { profile: LocalStyleProfile }) => {
   useEffect(() => {
     let live = true;
     setLanguage(dictationLanguage);
-    loadMyEffectiveDictationLanguage(getAppState()).then((resolved) => {
-      if (live) setLanguage(resolved);
-    });
+    loadMyEffectiveDictationLanguage(getAppState()).then(
+      (resolved) => {
+        if (live) setLanguage(resolved);
+      },
+      // A failed resolve keeps the language the store already showed.
+      () => undefined,
+    );
     return () => {
       live = false;
     };

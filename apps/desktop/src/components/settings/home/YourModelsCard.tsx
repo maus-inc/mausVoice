@@ -217,16 +217,17 @@ export const YourModelsCard = () => {
         }
       : apiRowOf(transcriptionKey, "transcription", transcriptionDispatches);
 
-  const postProcessingSummary: ModelSummary =
-    postProcessingMode === "none"
-      ? { model: off, location: null }
-      : postProcessingMode === "local"
-        ? { model: localEngine, location: onThisComputer }
-        : apiRowOf(
-            postProcessingKey,
-            "post-processing",
-            postProcessingDispatches,
-          );
+  const postProcessingSummary: ModelSummary = (() => {
+    if (postProcessingMode === "none") return { model: off, location: null };
+    if (postProcessingMode === "local") {
+      return { model: localEngine, location: onThisComputer };
+    }
+    return apiRowOf(
+      postProcessingKey,
+      "post-processing",
+      postProcessingDispatches,
+    );
+  })();
 
   const agentSummary: ModelSummary =
     agentMode === "none"

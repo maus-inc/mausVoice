@@ -22,11 +22,13 @@ import {
   splitIntoChunks,
 } from "../fast-style.utils";
 import type { LocalEdit, LocalEditCategory } from "./edits.utils";
-import type { LocalStyleStrictness } from "./local-style.types";
+import type {
+  LocalStyleProfile,
+  LocalStyleStrictness,
+} from "./local-style.types";
 import { applyLocalEdits } from "./edits.utils";
 import { localStyleConfidenceFloor } from "./profiles.utils";
 import { restorePunctuation } from "./punctuation.utils";
-import type { LocalStyleProfile } from "./local-style.types";
 import type { ProtectedSpan, ProtectedSpanKind } from "./protected-spans.utils";
 import {
   findProtectedSpans,
