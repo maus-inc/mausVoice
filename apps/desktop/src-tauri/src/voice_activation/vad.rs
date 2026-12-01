@@ -6,9 +6,9 @@ const FRAME_MS: u32 = 20;
 pub struct SpeechSegment {
     pub start_sample: u64,
     pub samples: Vec<f32>,
-    /// Samples at the start of `samples` before the first voiced frame, the
-    /// leading pre-roll silence. The transcript starts after it, so a phrase
-    /// position maps over the voiced span.
+    /// Samples at the start of `samples` before the voiced run that opened the
+    /// gate, the leading pre-roll silence. The transcript starts after it, so a
+    /// phrase position maps over the voiced span.
     pub voiced_start: u64,
     /// Samples at the end of `samples` that are the trailing silence which
     /// closed the segment. The transcript covers the voiced part only, so a

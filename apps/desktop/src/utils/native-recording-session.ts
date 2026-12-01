@@ -69,7 +69,7 @@ export type NativeRecordingHandle = {
 
 export type NativeRecordingStartOptions = {
   waitForRelease?: boolean;
-  /** 16 kHz sample index where the kept audio begins in the warm seed. */
+  /** Capture-rate sample index where the kept audio begins in the warm seed. */
   keepFromSample?: number;
   /**
    * Independent callers retain their admission and use only that handle for
