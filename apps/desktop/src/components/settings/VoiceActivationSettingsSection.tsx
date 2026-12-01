@@ -491,9 +491,13 @@ const PhraseInput = ({
     onChange={(event) => onChange(event.target.value)}
     onBlur={onBlur}
     placeholder={placeholder}
-    aria-label={ariaLabel}
-    aria-invalid={invalid}
-    aria-describedby={invalid ? PHRASE_ERROR_ID : undefined}
+    slotProps={{
+      htmlInput: {
+        "aria-label": ariaLabel,
+        "aria-invalid": invalid,
+        "aria-describedby": invalid ? PHRASE_ERROR_ID : undefined,
+      },
+    }}
   />
 );
 
