@@ -456,9 +456,9 @@ fn draw_loading_bar(
 
     gfx.restore();
 
-    if presentation.bar {
-        draw_edge_gradient(gfx, rx, ry, pill_w, pill_h, expand_t, state);
-    }
+    // The edge fade belongs to every loading style, as it did before the
+    // styles existed. Only the bar and the text are chosen by the style.
+    draw_edge_gradient(gfx, rx, ry, pill_w, pill_h, expand_t, state);
 }
 
 /// Draws the circular loading indicator beside the stage text, or alone for
