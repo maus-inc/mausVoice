@@ -1129,7 +1129,7 @@ mod tests {
         // right, away from the left boundary); if it is carried across the work
         // area it adds to the right edge's map instead of subtracting from it,
         // and the window ends up inside the floor the map promised to keep.
-        let mut drag = DragController::new();
+        let mut drag = DragController::default();
         drag.begin_drag(0.0, 0.0, 0.0, 500.0, 0.0);
         let mut frame = held_frame(0.0, 500.0, 0.0);
         frame.bounds = DragBounds {
@@ -1165,7 +1165,7 @@ mod tests {
         // A finished drag leaves the pointer where it stopped. A held frame that
         // arrives without `begin_drag` must time its own dwell; inheriting the
         // previous gesture's clock would start the return on the first frame.
-        let mut drag = DragController::new();
+        let mut drag = DragController::default();
         drag.begin_drag(0.0, 0.0, 0.0, 500.0, 0.0);
         let mut frame = held_frame(0.0, 500.0, 0.0);
         frame.bounds = DragBounds {
