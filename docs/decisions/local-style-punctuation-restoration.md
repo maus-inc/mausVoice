@@ -45,3 +45,15 @@ it receives, so any new transform needs a corpus case with unpunctuated input.
 Second, a heuristic that looks at a sentence's first word alone will misfire
 ("What I need is a break"), so a question test needs inversion or a wh-word with
 an auxiliary.
+
+## Correction, 2026-11-30
+
+The claim above, that every rule is guarded by a protected-span check, was wrong
+when it was written. The greeting comma and the adverbial comma read the token
+stream directly and never consulted the spans, so dictating `hey acmecorp can you
+send the deck` with `AcmeCorp` in the dictionary returned `Hey, acmecorp can you
+send the deck`, which changes the user's own term. CodeAnt found it on PR 425.
+Both passes now call `overlapsProtectedSpan`, and a sentence boundary whose mark
+would land inside a quoted, code, path or dictionary span is held back until the
+span ends. The recorded lesson is that a sentence claiming "every rule" needs a
+test that walks every rule, not a reading of the code that produced the claim.
