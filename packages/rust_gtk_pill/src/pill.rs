@@ -900,6 +900,9 @@ fn wire_events(wiring: Wiring) {
             // pointer even if no motion event arrived since the press.
             state_press.drag_last_x.set(x);
             state_press.drag_last_y.set(y);
+            if let Some(gdk_window) = win_press.window() {
+                input::set_drag_cursor(&gdk_window, true);
+            }
         }
         glib::Propagation::Proceed
     });
@@ -947,6 +950,9 @@ fn wire_events(wiring: Wiring) {
             .set(input::is_over_pill_area(&state_click, rx, ry));
         state_click.hover_probe_x.set(rx);
         state_click.hover_probe_y.set(ry);
+        if let Some(gdk_window) = win_click.window() {
+            input::set_drag_cursor(&gdk_window, false);
+        }
         glib::Propagation::Proceed
     });
 
@@ -1325,6 +1331,15 @@ pub fn run(receiver: Receiver<InMessage>, restored_position: Option<ParkedWindow
             seed_layout_baseline(window, &state_realize);
         });
     }
+
+    // The body is a draggable surface, so the pointer says so before the first
+    // press: an open hand over the pill, closed while it is held. The window's
+    // input shape is the body itself, so this never shows over the canvas.
+    window.connect_realize(|window| {
+        if let Some(gdk_window) = window.window() {
+            input::set_drag_cursor(&gdk_window, false);
+        }
+    });
 
     let state_alloc = state.clone();
     window.connect_size_allocate(move |_, alloc| {
