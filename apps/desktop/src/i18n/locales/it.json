@@ -1392,7 +1392,7 @@
   "view_transcription_details": "Visualizza dettagli trascrizione",
   "voice_activation": "Voice activation",
   "voice_activation_could_not_start_check_that_the_local_model": "Impossibile avviare l'attivazione vocale. Verifica che il modello locale sia scaricato e che sia disponibile un microfono, quindi riprova.",
-  "voice_activation_sections": "Voice activation sections",
+  "voice_activation_sections": "Sezioni di attivazione vocale",
   "voice_activation_sensitivity": "Sensibilità dell'attivazione vocale",
   "voice_activation_stopped_listening_turn_it_off_and_on_again": "L'attivazione vocale ha smesso di ascoltare. Disattivala e riattivala. Se continua a non funzionare, controlla il microfono e il modello locale.",
   "voice_edit_mode": "Modalità di modifica vocale",

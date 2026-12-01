@@ -1392,7 +1392,7 @@
   "view_transcription_details": "查看转录详情",
   "voice_activation": "Voice activation",
   "voice_activation_could_not_start_check_that_the_local_model": "无法启动语音激活。请检查本地模型是否已下载以及麦克风是否可用，然后重试。",
-  "voice_activation_sections": "Voice activation sections",
+  "voice_activation_sections": "语音激活部分",
   "voice_activation_sensitivity": "语音激活灵敏度",
   "voice_activation_stopped_listening_turn_it_off_and_on_again": "语音激活已停止监听。请关闭后重新开启。如果仍然失败，请检查麦克风和本地模型。",
   "voice_edit_mode": "语音编辑模式",
