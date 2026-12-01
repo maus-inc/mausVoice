@@ -41,10 +41,9 @@ pub const EDGE_DRAG_FLOOR: f64 = 2.0;
 const MONITOR_SEAM_TOLERANCE: f64 = 1.0;
 
 /// Work-area size in the platform's drag space, plus which sides are exposed.
-/// Non-finite or non-positive dimensions disable both maps and leave the
-/// existing hard clamp in charge; the sizes themselves are no longer read by
-/// the maps, which work from the bounds and the mask, but every caller that
-/// builds one already has them and a dead size is still a dead work area.
+/// The maps read the bounds and the mask, so these sizes only reach
+/// [`EdgeWork::active`], which turns both maps off for a dead work area and
+/// leaves the hard clamp in charge.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EdgeWork {
     pub width: f64,
