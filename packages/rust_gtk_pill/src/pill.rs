@@ -3325,26 +3325,6 @@ mod painted_deformation_tests {
     }
 
     #[test]
-    fn probe_draw_path() {
-        use rust_pill_shared::boundary::WindowContact;
-        let state = recording_state();
-        settle(&state, WindowContact::on_axes(1.0, 0.0));
-        let t = draw::pill_paint_transform(&state);
-        let (rx, ry, pw, ph) =
-            draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
-        eprintln!(
-            "transform depth {},{} sides {},{} contact {}",
-            t.depth_x, t.depth_y, t.toward_x, t.toward_y, t.contact
-        );
-        eprintln!(
-            "rect {:?} from pill {:?}",
-            t.body_rect(rx, ry, pw, ph),
-            (rx, ry, pw, ph)
-        );
-        eprintln!("silhouette {:?}", painted_silhouette(&state));
-    }
-
-    #[test]
     fn meeting_a_window_edge_paints_a_squeeze_on_the_crossed_axis() {
         use rust_pill_shared::boundary::{WindowContact, WINDOW_SQUEEZE, WINDOW_STRETCH};
         let state = recording_state();
