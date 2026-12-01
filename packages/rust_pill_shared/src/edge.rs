@@ -620,6 +620,25 @@ fn drag_axis_between_edges(pos: f64, min: f64, max: f64, ease_min: bool, ease_ma
     if !pos.is_finite() || !min.is_finite() || !max.is_finite() {
         return pos;
     }
+    // Reversed bounds are a work area narrower than the pill, which no clamp can
+    // satisfy and which `f64::clamp` panics on. Collapse to the near edge, as the
+    // resting map does.
+    if max <= min {
+        return min;
+    }
+    // The map is measured from a resting line one gap inside each exposed edge,
+    // so it needs one gap of room per side. Below that the two lines cross and
+    // "which edge is nearer" flips on a sub-pixel move, which throws the window
+    // across the work area. Where the room is not there, the hard clamp is the
+    // honest answer -- the same trade [`rest_axis_between_edges`] makes.
+    let needed = match (ease_min, ease_max) {
+        (true, true) => 2.0 * EDGE_REST_GAP,
+        (true, false) | (false, true) => EDGE_REST_GAP,
+        (false, false) => 0.0,
+    };
+    if max - min < needed {
+        return pos.clamp(min, max);
+    }
     let from_min = pos - min;
     let from_max = max - pos;
     match (ease_min, ease_max) {

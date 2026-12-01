@@ -48,6 +48,7 @@
 
 use crate::edge::{
     drag_point, rest_point, DragRegion, EdgeMask, EdgeWork, MonitorRect, SeamTracker,
+    EDGE_DRAG_FLOOR,
 };
 
 /// One pointer observation. `time` is seconds on a monotonic clock; platforms
@@ -176,6 +177,46 @@ pub struct DragFrame {
 
 /// Keeps a displacement on the side of zero that its target is on, so the
 /// spring can overshoot the resting line but never the drag map.
+/// Keep a held origin [`EDGE_DRAG_FLOOR`] off every exposed edge.
+///
+/// [`drag_point`] already does that, but only for a displacement *inside* the
+/// map. The edge displacement is added after the map, so a value left over from
+/// the opposite side of the work area arrives at the far edge with the wrong
+/// sign and carries the window past the floor the map promised. That is a
+/// transient -- the spring is carrying the value to zero -- but it is a
+/// transient that visibly clips the pill against a boundary, so it is clamped
+/// rather than argued about.
+///
+/// The clamp gives way when a range cannot hold a floor at both ends: there the
+/// bounds clamp is the only answer, the same trade the resting map makes.
+fn hold_off_the_boundary(
+    x: f64,
+    y: f64,
+    bounds: (f64, f64, f64, f64),
+    work: Option<EdgeWork>,
+) -> (f64, f64) {
+    let Some(work) = work.filter(EdgeWork::active) else {
+        return (x, y);
+    };
+    let (min_x, min_y, max_x, max_y) = bounds;
+    (
+        floor_axis(x, min_x, max_x, work.edges.left, work.edges.right),
+        floor_axis(y, min_y, max_y, work.edges.top, work.edges.bottom),
+    )
+}
+
+fn floor_axis(pos: f64, min: f64, max: f64, ease_min: bool, ease_max: bool) -> f64 {
+    if !pos.is_finite() || !min.is_finite() || !max.is_finite() || max <= min {
+        return pos;
+    }
+    let lo = if ease_min { min + EDGE_DRAG_FLOOR } else { min };
+    let hi = if ease_max { max - EDGE_DRAG_FLOOR } else { max };
+    if lo > hi {
+        return pos;
+    }
+    pos.clamp(lo, hi)
+}
+
 fn hold_outside_the_map(value: f64, target: f64) -> f64 {
     if target > 0.0 {
         value.max(0.0)
@@ -621,6 +662,15 @@ impl DragController {
                     // (zero until the first begin_drag).
                     self.seam_tracker.reset();
                     self.phase = DragPhase::Held;
+                    // A fresh press is a fresh stillness clock. The previous
+                    // gesture's clock is long expired, so without this the dwell
+                    // would already be up on the first held frame and the return
+                    // would start before the hand had come to rest.
+                    self.last_move = frame.now;
+                    if frame.pointer_x.is_finite() && frame.pointer_y.is_finite() {
+                        self.still_x = frame.pointer_x;
+                        self.still_y = frame.pointer_y;
+                    }
                     return self.track_held(frame, dt);
                 }
                 self.stationary_output()
@@ -745,7 +795,7 @@ impl DragController {
             let ex = hold_outside_the_map(self.edge_x, tx);
             let ey = hold_outside_the_map(self.edge_y, ty);
             let (x, y) = frame.bounds.clamp_point(mx + ex, my + ey);
-            (x, y)
+            hold_off_the_boundary(x, y, boxed, frame.edge_work)
         } else {
             (self.window_x, self.window_y)
         };
@@ -1060,6 +1110,116 @@ mod tests {
         assert!(drag.advance(&release).settled);
         assert!(!drag.advance(&free_frame(0.16, FRAME_DT)).settled);
         assert!(!drag.advance(&free_frame(0.18, FRAME_DT)).settled);
+    }
+
+    /// The frame bounds the drag map is clamped inside, in origin space.
+    fn boxed(frame: &DragFrame) -> (f64, f64, f64, f64) {
+        (
+            frame.bounds.min_x,
+            frame.bounds.min_y,
+            frame.bounds.max_x,
+            frame.bounds.max_y,
+        )
+    }
+
+    #[test]
+    fn a_dwell_on_one_edge_cannot_push_the_window_past_the_other() {
+        // Dwell against the left edge, then take the pointer to the right edge.
+        // The displacement the dwell built is positive (it moves the window
+        // right, away from the left boundary); if it is carried across the work
+        // area it adds to the right edge's map instead of subtracting from it,
+        // and the window ends up inside the floor the map promised to keep.
+        let mut drag = DragController::new();
+        drag.begin_drag(0.0, 0.0, 0.0, 500.0, 0.0);
+        let mut frame = held_frame(0.0, 500.0, 0.0);
+        frame.bounds = DragBounds {
+            min_x: 0.0,
+            min_y: 0.0,
+            max_x: 1000.0,
+            max_y: 800.0,
+        };
+        frame.edge_work = Some(EdgeWork::all(1000.0, 800.0));
+        drag.advance(&frame);
+        let mut now = 0.0;
+        for _ in 0..40 {
+            now += FRAME_DT;
+            frame.now = now;
+            drag.advance(&frame);
+        }
+        let mut worst: f64 = 0.0;
+        for step in 1..=20 {
+            now += FRAME_DT;
+            frame.now = now;
+            frame.pointer_x = 1000.0 * (f64::from(step) / 20.0);
+            worst = worst.max(drag.advance(&frame).x);
+        }
+        let floor = 1000.0 - crate::edge::EDGE_DRAG_FLOOR;
+        assert!(
+            worst <= floor + 1e-9,
+            "the held window reached {worst}, past the {floor} floor at the far edge"
+        );
+    }
+
+    #[test]
+    fn an_implicit_regrab_starts_its_own_dwell() {
+        // A finished drag leaves the pointer where it stopped. A held frame that
+        // arrives without `begin_drag` must time its own dwell; inheriting the
+        // previous gesture's clock would start the return on the first frame.
+        let mut drag = DragController::new();
+        drag.begin_drag(0.0, 0.0, 0.0, 500.0, 0.0);
+        let mut frame = held_frame(0.0, 500.0, 0.0);
+        frame.bounds = DragBounds {
+            min_x: 0.0,
+            min_y: 0.0,
+            max_x: 1920.0,
+            max_y: 1080.0,
+        };
+        frame.edge_work = Some(EdgeWork::all(1920.0, 1080.0));
+        let mut now = 0.0;
+        for _ in 0..40 {
+            now += FRAME_DT;
+            frame.now = now;
+            drag.advance(&frame);
+        }
+        drag.end_drag(now);
+        frame.held = false;
+        for _ in 0..90 {
+            now += FRAME_DT;
+            frame.now = now;
+            drag.advance(&frame);
+        }
+        frame.held = true;
+        // Six frames is a tenth of a second, well inside the 0.16s dwell, and
+        // long enough that an inherited clock has already carried the window a
+        // visible distance toward the resting line.
+        let mut out = None;
+        for _ in 0..6 {
+            now += FRAME_DT;
+            frame.now = now;
+            out = Some(drag.advance(&frame));
+        }
+        let out = out.expect("six held frames");
+        let mapped = crate::edge::drag_point(0.0, 500.0, boxed(&frame), frame.edge_work).0;
+        assert!(
+            (out.x - mapped).abs() < 0.5,
+            "the regrab inherited the old dwell: {mapped} became {} after 0.1s",
+            out.x
+        );
+    }
+
+    #[test]
+    fn a_work_area_too_narrow_for_the_gaps_does_not_jump_between_edges() {
+        // Eight pixels of travel cannot hold two resting gaps. Picking the
+        // nearer edge there flips the window across the work area for a
+        // sub-pixel move, so the map has to fall back to the hard clamp.
+        let bounds = (0.0, 0.0, 8.0, 100.0);
+        let work = Some(EdgeWork::all(8.0, 100.0));
+        let left = crate::edge::drag_point(3.99, 50.0, bounds, work).0;
+        let right = crate::edge::drag_point(4.01, 50.0, bounds, work).0;
+        assert!(
+            (left - right).abs() < 0.5,
+            "a sub-pixel move jumped the window from {left} to {right}"
+        );
     }
 
     #[test]

@@ -3232,7 +3232,13 @@ describe("native gesture adapter contracts", () => {
       source.gtkPill,
       /drag_press_offset\.set\(x11::physical_grab_offset/,
     );
-    assert.match(source.gtkPill, /win_press\.scale_factor\(\)/);
+    // The press surface is `begin_press`'s own `window`, which the press closure
+    // hands to it: the grab offset has to come off the surface that was pressed,
+    // not off the monitor the pill is being dragged to.
+    assert.match(
+      source.gtkPill,
+      /fn begin_press\([\s\S]*?window: &gtk::Window[\s\S]*?physical_grab_offset\(\(x, y\), window\.scale_factor\(\)\)/,
+    );
     assert.equal(
       (source.gtkX11.match(/state\.drag_press_offset\.get\(\)/g) ?? []).length,
       2,
