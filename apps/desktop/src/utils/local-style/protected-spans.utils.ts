@@ -47,7 +47,7 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
   {
     kind: "file-path",
     pattern:
-      /\b[\w.-]+\.(?:ts|tsx|js|jsx|json|py|rs|go|java|c|cc|cpp|h|hpp|cs|rb|php|sh|md|txt|yml|yaml|toml|sql|html|css|scss)\b/gu,
+      /\b[\w.-]+\.(?:html|json|scss|toml|yaml|cpp|css|hpp|jsx|php|sql|tsx|txt|yml|cc|cs|go|js|md|py|rb|rs|sh|ts|c|h)\b/gu,
   },
   {
     kind: "number",

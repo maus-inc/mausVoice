@@ -162,6 +162,12 @@ describe("local style engine", () => {
     );
   });
 
+  it("preserves every protected file extension", () => {
+    for (const file of ["App.tsx", "tsconfig.json", "engine.js", "main.c"]) {
+      expect(run(`open ${file} now`)).toContain(file);
+    }
+  });
+
   it("does not turn a period inside a URL into a question mark", () => {
     expect(run("can you open https://example.com")).toBe(
       "Can you open https://example.com?",
