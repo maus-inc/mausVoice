@@ -145,18 +145,15 @@ fn paint_pill_attached(
     wh: f64,
     paint: impl FnOnce(&mut Gfx),
 ) {
-    let transform = pill_paint_transform(state);
-    if transform.deformed() {
-        let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
-        let (dcx, dcy) = (rx + pill_w / 2.0, ry + pill_h / 2.0);
-        gfx.save();
-        gfx.scale_around(dcx, dcy, transform.scale_x, transform.scale_y);
-    }
-
+    let _ = (state, ww, wh);
+    // No composed scale here. The window's influence is already in the body rect
+    // (`PillTransform::body_rect`), anchored per side so only the edge that met the
+    // window moves. Scaling the whole surface on top of that applied the same
+    // squeeze twice and, being centre-anchored, cancelled the asymmetry.
+    //
+    // The monitor-crossing deformation still scales, and still wants to: it is a
+    // whole-pill squish centred on the pill, which is exactly what a display seam is.
     paint(gfx);
-    if transform.deformed() {
-        gfx.restore();
-    }
 }
 
 /// The one paint-only transform for this frame.
@@ -188,17 +185,22 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         return;
     }
 
-    gfx.fill_rounded_rect(rx, ry, pill_w, pill_h, radius, [0.0, 0.0, 0.0, bg_alpha]);
-    // The window the pill is meeting lifts the border and adds an inner ring,
-    // both scaled by how far it has crossed that window's edge. At rest both are
-    // exactly the values this line drew before, so the resting pill is unchanged.
+    // The window the pill is meeting presses the side it met inward, lifts the
+    // border and adds an inner ring. At rest every term is exactly the value this
+    // code drew before, so an untouched pill keeps its outline to the pixel.
     let emphasis = pill_paint_transform(state);
+    let (bx, by, bw, bh) = emphasis.body_rect(rx, ry, pill_w, pill_h);
+    // The radius follows the body's shortest side, so the caps stay true capsules at
+    // any dent depth instead of pinching into a rounded rectangle.
+    let body_radius = radius.min(bw.min(bh) * 0.5);
+
+    gfx.fill_rounded_rect(bx, by, bw, bh, body_radius, [0.0, 0.0, 0.0, bg_alpha]);
     gfx.stroke_rounded_rect(
-        rx + 0.5,
-        ry + 0.5,
-        pill_w - 1.0,
-        pill_h - 1.0,
-        radius - 0.5,
+        bx + 0.5,
+        by + 0.5,
+        bw - 1.0,
+        bh - 1.0,
+        (body_radius - 0.5).max(0.0),
         [
             1.0,
             1.0,
@@ -208,20 +210,19 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         1.0,
     );
 
-    let ring = emphasis.contact_ring_px();
-    if ring > 0.0 {
+    // The ring's stroke width is constant and its alpha carries the depth: a width
+    // that grew with the contact read as a second border appearing, and 1.5px is
+    // half again as heavy as the 1px outline it sits inside.
+    let ring_alpha = CONTACT_RING_ALPHA * emphasis.contact;
+    if ring_alpha > 0.0 {
+        let ring = rust_pill_shared::boundary::WINDOW_CONTACT_RING_PX;
         gfx.stroke_rounded_rect(
-            rx + ring / 2.0 + 1.0,
-            ry + ring / 2.0 + 1.0,
-            pill_w - ring - 2.0,
-            pill_h - ring - 2.0,
-            radius - ring / 2.0 - 1.0,
-            [
-                1.0,
-                1.0,
-                1.0,
-                (CONTACT_RING_ALPHA * emphasis.contact).min(1.0),
-            ],
+            bx + ring / 2.0 + 1.0,
+            by + ring / 2.0 + 1.0,
+            (bw - ring - 2.0).max(1.0),
+            (bh - ring - 2.0).max(1.0),
+            (body_radius - ring / 2.0 - 1.0).max(0.0),
+            [1.0, 1.0, 1.0, ring_alpha.min(1.0)],
             ring,
         );
     }

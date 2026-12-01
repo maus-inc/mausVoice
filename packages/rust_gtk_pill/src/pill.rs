@@ -2157,6 +2157,14 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
             state.boundary.borrow_mut().set_target(contact);
         }
     }
+    // A pill that has been re-homed refuses the old window's shape: the boundary
+    // belonged to the place it used to be, and keeping it painted something the
+    // user is no longer touching.
+    if state.boundary.borrow().stale_for(cx, cy) {
+        state.boundary.borrow_mut().reset();
+        state.boundary.borrow_mut().invalidate();
+    }
+    state.boundary.borrow().note_origin(cx, cy);
     state
         .boundary
         .borrow_mut()
@@ -2541,6 +2549,12 @@ fn tick_long_press(state: &PillState, dt: f64) {
         // it and refused every later save, so a pill that once had a display pulled
         // out from under it silently stopped remembering its position at all.
         state.save_guard.borrow_mut().drag_started();
+        // Re-read the application window on the next frame. The query is polled on
+        // an interval, so without this the first frames of a drag would be shaped by
+        // a measurement up to half a second old -- the pill would arrive at a window
+        // edge either already pressed into it or still visibly round, at exactly the
+        // moment the user is watching it move.
+        state.boundary.borrow_mut().invalidate();
         // Confirm the arm with the expanding halo, on the exact frame it fires.
         state.ring.arm();
     }
@@ -2803,6 +2817,33 @@ mod painted_deformation_tests {
     /// include a 1-in-255 anti-aliased edge, high enough to exclude nothing at all.
     const COVERED: fn(u8) -> bool = |alpha| alpha > 4;
 
+    /// Total alpha painted anywhere on the surface.
+    ///
+    /// The silhouette cannot see the difference between a plain border and a
+    /// brightened one with a ring inside it: both sit inside the same outline, so
+    /// the bounding box is identical. This measures how much was laid down, which
+    /// is the only pixel-level way to tell an emphasised frame from a bare one.
+    fn painted_ink(state: &PillState) -> f64 {
+        let w = DICTATION_WINDOW_WIDTH;
+        let h = DICTATION_WINDOW_HEIGHT;
+        let mut surface =
+            cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).expect("surface");
+        {
+            let cr = cairo::Context::new(&surface).expect("ctx");
+            crate::draw::draw_all(&cr, state);
+            drop(cr);
+        }
+        let stride = surface.stride() as usize;
+        let data = surface.data().expect("pixels");
+        let mut total = 0.0;
+        for row in 0..h as usize {
+            for col in 0..w as usize {
+                total += f64::from(data[row * stride + col * 4 + 3]);
+            }
+        }
+        total / 255.0
+    }
+
     /// Writes one painted frame as a PNG beside the other captured evidence, so
     /// the deformation can be looked at without a compositor.
     ///
@@ -2845,19 +2886,13 @@ mod painted_deformation_tests {
         for (name, depth) in [("01-crossing-quarter", 0.25), ("02-crossing-full", 1.0)] {
             settle(
                 &state,
-                rust_pill_shared::boundary::WindowContact {
-                    depth_x: depth,
-                    depth_y: 0.0,
-                },
+                rust_pill_shared::boundary::WindowContact::on_axes(depth, 0.0),
             );
             dump(&state, name);
         }
         settle(
             &state,
-            rust_pill_shared::boundary::WindowContact {
-                depth_x: 1.0,
-                depth_y: 1.0,
-            },
+            rust_pill_shared::boundary::WindowContact::on_axes(1.0, 1.0),
         );
         dump(&state, "03-both-axes");
         settle(&state, rust_pill_shared::boundary::WindowContact::NONE);
@@ -2893,10 +2928,7 @@ mod painted_deformation_tests {
         state
             .boundary
             .borrow_mut()
-            .set_target(rust_pill_shared::boundary::WindowContact {
-                depth_x: 1.0,
-                depth_y: 0.0,
-            });
+            .set_target(rust_pill_shared::boundary::WindowContact::on_axes(1.0, 0.0));
         for _ in 0..30 {
             widths.push(step(&state));
         }
@@ -2966,9 +2998,8 @@ mod painted_deformation_tests {
             }
         };
 
-        let contact = |depth_x: f64, depth_y: f64| rust_pill_shared::boundary::WindowContact {
-            depth_x,
-            depth_y,
+        let contact = |depth_x: f64, depth_y: f64| {
+            rust_pill_shared::boundary::WindowContact::on_axes(depth_x, depth_y)
         };
         // Rest, so the recording opens on the shape the pill holds all day.
         state
@@ -3032,19 +3063,33 @@ mod painted_deformation_tests {
     }
 
     #[test]
+    fn probe_draw_path() {
+        use rust_pill_shared::boundary::WindowContact;
+        let state = recording_state();
+        settle(&state, WindowContact::on_axes(1.0, 0.0));
+        let t = draw::pill_paint_transform(&state);
+        let (rx, ry, pw, ph) =
+            draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
+        eprintln!(
+            "transform depth {},{} sides {},{} contact {}",
+            t.depth_x, t.depth_y, t.toward_x, t.toward_y, t.contact
+        );
+        eprintln!(
+            "rect {:?} from pill {:?}",
+            t.body_rect(rx, ry, pw, ph),
+            (rx, ry, pw, ph)
+        );
+        eprintln!("silhouette {:?}", painted_silhouette(&state));
+    }
+
+    #[test]
     fn meeting_a_window_edge_paints_a_squeeze_on_the_crossed_axis() {
         use rust_pill_shared::boundary::{WindowContact, WINDOW_SQUEEZE, WINDOW_STRETCH};
         let state = recording_state();
         let (rx, _, pw, ph) =
             draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
 
-        settle(
-            &state,
-            WindowContact {
-                depth_x: 1.0,
-                depth_y: 0.0,
-            },
-        );
+        settle(&state, WindowContact::on_axes(1.0, 0.0));
         let (x, _, w, h) = painted_silhouette(&state);
         assert!(
             (w - pw * (1.0 - WINDOW_SQUEEZE)).abs() <= 2.0,
@@ -3073,13 +3118,7 @@ mod painted_deformation_tests {
         let state = recording_state();
         let (_, _, pw, ph) =
             draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
-        settle(
-            &state,
-            WindowContact {
-                depth_x: 1.0,
-                depth_y: 1.0,
-            },
-        );
+        settle(&state, WindowContact::on_axes(1.0, 1.0));
         let (_, y, w, h) = painted_silhouette(&state);
         // Both axes engaged: each squeezes and each is stretched by the other.
         let expected = 1.0 - WINDOW_SQUEEZE + WINDOW_STRETCH;
@@ -3096,6 +3135,147 @@ mod painted_deformation_tests {
         let _ = y;
     }
 
+    /// The painted silhouette of a *contact*, not of a raw depth.
+    ///
+    /// The old tests drove `WindowContact { depth_x, depth_y }` directly, which is
+    /// only half of what a renderer sees: it skips the side the query reports and
+    /// therefore cannot notice a pinch drawn on the wrong end. This takes the whole
+    /// contact so the side is exercised too.
+    fn paint_contact(
+        state: &PillState,
+        contact: rust_pill_shared::boundary::WindowContact,
+    ) -> (f64, f64, f64, f64) {
+        state.boundary.borrow_mut().set_target(contact);
+        for _ in 0..600 {
+            state
+                .boundary
+                .borrow_mut()
+                .advance(200.0, 1.0 / 60.0, false);
+        }
+        painted_silhouette(state)
+    }
+
+    #[test]
+    fn the_press_lands_harder_on_the_side_that_met_the_window() {
+        // The property that makes the shape read as a dent. The silhouette width is
+        // nearly the same either way, so a test that only measured width would pass
+        // on a purely symmetric shape and prove nothing; what is measured here is how
+        // far each *edge* travelled.
+        let state = recording_state();
+        let (rest_x, _, rest_w, _) = painted_silhouette(&state);
+        let rest_right = rest_x + rest_w;
+
+        let right = paint_contact(
+            &state,
+            rust_pill_shared::boundary::WindowContact {
+                depth_x: 1.0,
+                depth_y: 0.0,
+                toward_x: rust_pill_shared::boundary::PRESS_RIGHT,
+                toward_y: 0,
+            },
+        );
+        let left = paint_contact(
+            &state,
+            rust_pill_shared::boundary::WindowContact {
+                depth_x: 1.0,
+                depth_y: 0.0,
+                toward_x: rust_pill_shared::boundary::PRESS_LEFT,
+                toward_y: 0,
+            },
+        );
+
+        // Meeting the right edge: the right edge moves in far more than the left.
+        let right_press = rest_right - (right.0 + right.2);
+        let right_yield = right.0 - rest_x;
+        assert!(
+            right_press > right_yield * 2.0,
+            "pressing right must favour the right edge: in {right_press}, gave {right_yield}"
+        );
+        // And the mirror image for the other side, which a side-agnostic shape
+        // cannot produce.
+        let left_press = left.0 - rest_x;
+        let left_yield = rest_right - (left.0 + left.2);
+        assert!(
+            left_press > left_yield * 2.0,
+            "pressing left must favour the left edge: in {left_press}, gave {left_yield}"
+        );
+        // Both sides still agree with each other, so neither direction is privileged.
+        assert!((right_press - left_press).abs() <= 1.5);
+    }
+
+    #[test]
+    fn the_contact_ring_carries_depth_by_alpha_not_by_width() {
+        // The ring used to fatten to 1.5px, half again as heavy as the pill's own
+        // 1px outline, which read as a second border appearing. Its width is now
+        // fixed and its opacity carries the depth, so a shallow contact is a faint
+        // ring rather than a thin one.
+        use rust_pill_shared::boundary::{PillTransform, PRESS_RIGHT, WINDOW_CONTACT_RING_PX};
+        let shallow = PillTransform {
+            scale_x: 1.0,
+            scale_y: 1.0,
+            lift: 0.2,
+            contact: 0.2,
+            toward_x: PRESS_RIGHT,
+            toward_y: 0,
+            depth_x: 0.2,
+            depth_y: 0.0,
+        };
+        // Deeper contact on both channels: `lift` drives the border and `contact`
+        // drives the ring, and leaving `lift` at the shallow value made the first
+        // version of this test compare two transforms that were meant to differ.
+        let deep = PillTransform {
+            lift: 1.0,
+            contact: 1.0,
+            ..shallow
+        };
+        assert_eq!(shallow.contact_ring_px(), WINDOW_CONTACT_RING_PX);
+        assert_eq!(deep.contact_ring_px(), shallow.contact_ring_px());
+        // ...while the depth it carries does grow.
+        assert!(deep.contact_ring_alpha() > shallow.contact_ring_alpha());
+        // The border multiplier travels the other way from the ring: it is the
+        // pill's existing border, brightened, so it is expressed as a factor above 1.
+        assert!(deep.border_lift() > shallow.border_lift());
+        assert!(shallow.border_lift() >= 1.0);
+        // At rest there is no ring at all, so an untouched pill cannot show one.
+        let rest = PillTransform {
+            contact: 0.0,
+            depth_x: 0.0,
+            ..shallow
+        };
+        assert_eq!(rest.contact_ring_px(), 0.0);
+    }
+
+    #[test]
+    fn reduced_motion_still_paints_the_contact_on_screen() {
+        // The regression this is here for: the rig used to reset itself under
+        // reduced motion, which threw the measurement away, so every renderer
+        // painted an untouched pill and the border/ring indication described in
+        // `WindowContact::calm` could never reach a single frame. This drives the
+        // real paint path -- `draw_all` -- and asks for pixels, not model values.
+        let state = recording_state();
+        let bare = painted_silhouette(&state);
+        let bare_ink = painted_ink(&state);
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact::on_axes(1.0, 1.0));
+        for _ in 0..600 {
+            state.boundary.borrow_mut().advance(200.0, 1.0 / 60.0, true);
+        }
+        assert!(state.boundary.borrow().reduced());
+        let calm = painted_silhouette(&state);
+        // Geometry is frozen...
+        assert!((calm.2 - bare.2).abs() <= 1.0 && (calm.3 - bare.3).abs() <= 1.0);
+        // ...and the frame is not. A brighter border and a ring inside the outline
+        // leave the silhouette alone but change the pixels, which is exactly the
+        // distinction a model-only test cannot make.
+        let ink = painted_ink(&state);
+        assert!(
+            ink > bare_ink + 2.0,
+            "the calm contact must paint more than the bare pill: {ink} vs {bare_ink}"
+        );
+    }
+
     #[test]
     fn reduced_motion_paints_the_undeformed_pill() {
         let state = recording_state();
@@ -3107,10 +3287,7 @@ mod painted_deformation_tests {
         state
             .boundary
             .borrow_mut()
-            .set_target(rust_pill_shared::boundary::WindowContact {
-                depth_x: 1.0,
-                depth_y: 1.0,
-            });
+            .set_target(rust_pill_shared::boundary::WindowContact::on_axes(1.0, 1.0));
         for _ in 0..600 {
             state.boundary.borrow_mut().advance(200.0, 1.0 / 60.0, true);
         }
