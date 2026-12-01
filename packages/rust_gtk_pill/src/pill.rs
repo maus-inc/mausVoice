@@ -3185,6 +3185,40 @@ mod painted_deformation_tests {
         state
     }
 
+    /// A press on one axis only must still deform.
+    ///
+    /// This is the assertion the screen-edge work was missing, and it caught a real
+    /// bug: `body_rect` decided whether to build any geometry by testing the
+    /// horizontal depth alone, so a pill pressed into the desk floor -- a vertical
+    /// press, and the single most likely one, since that is where the pill lives --
+    /// painted its resting 120x32, indistinguishable from no contact at all. The
+    /// corner case hid it, because a corner has a horizontal component.
+    #[test]
+    fn a_vertical_press_alone_deforms_the_body() {
+        use rust_pill_shared::boundary::{
+            compose_contact, EdgeContact, WindowContact, EDGE_PRESS_SPAN,
+        };
+        let state = recording_state();
+        let (rest_x, _, rest_w, rest_h) = painted_silhouette(&state);
+        // Exactly what the adapter composes for a pill pushed into the floor.
+        settle(
+            &state,
+            compose_contact(
+                WindowContact::NONE,
+                EdgeContact::of_pressure(0.0, 0.0, 0.0, EDGE_PRESS_SPAN),
+            ),
+        );
+        let (x, _, w, h) = painted_silhouette(&state);
+        assert!(
+            w > rest_w + 2.0,
+            "a floor press must push the pill out on the free axis: {w} vs {rest_w}"
+        );
+        assert!(h < rest_h, "and give on the pressed axis: {h} vs {rest_h}");
+        // The bottom edge is the one being pressed, so the pill must stay put at the
+        // bottom and grow upward.
+        assert!(x < rest_x, "it grows about the free axis: {x} vs {rest_x}");
+    }
+
     /// The screen edge has to be reachable, and by the right side.
     ///
     /// The shared tests prove the arithmetic and the flags prove the call exists,

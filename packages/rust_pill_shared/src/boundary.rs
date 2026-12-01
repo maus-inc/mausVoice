@@ -1053,7 +1053,12 @@ impl PillTransform {
         // contact, but it must not move the outline. `calm` is exactly the case where
         // the two scales are pinned at 1.0 with engagement left over, so the scales are
         // what decides whether there is geometry to build -- not the depths.
-        let deforming = self.depth_x > 0.0 && (self.scale_x != 1.0 || self.scale_y != 1.0);
+        // Either axis may be the pressing one -- the pill parked against the floor
+        // presses only Y -- and requiring X here silently discarded a floor press.
+        // Measured: a pill pressed into the desk floor painted its resting 120x32,
+        // identical to no contact at all.
+        let engaged = self.depth_x > 0.0 || self.depth_y > 0.0;
+        let deforming = engaged && (self.scale_x != 1.0 || self.scale_y != 1.0);
         let dx = if deforming {
             self.depth_x.clamp(0.0, 1.0)
         } else {
