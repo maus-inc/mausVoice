@@ -13067,13 +13067,23 @@ pub fn voice_activation_start(
 #[tauri::command]
 #[specta::specta]
 pub fn voice_activation_stop(
+    app: AppHandle,
     warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
     service: State<'_, crate::voice_activation::service::VoiceActivationState>,
 ) -> Result<(), String> {
     // Bump first so an in-flight start fails its replace_if_current check.
     service.bump_generation();
     warm.set_audio_tap(None);
+    // A take the worker started has no stop phrase detector once the worker is
+    // gone, so close it before detaching the tap.
+    let active = matches!(
+        service.status().as_str(),
+        "Dictating" | "Starting" | "WakeDetected"
+    );
     service.stop();
+    if active {
+        crate::voice_activation::worker::emit_stop(&app);
+    }
     Ok(())
 }
 

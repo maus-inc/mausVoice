@@ -735,8 +735,22 @@ mod cpal_impl {
             chunk: Option<Arc<ChunkEmitter>>,
             preroll: Option<Arc<Mutex<Preroll>>>,
         ) -> (Arc<Mutex<Vec<f32>>>, usize) {
+            self.start_recording_trimmed(level, chunk, preroll, None)
+        }
+
+        /// Starts a recording and applies a wake boundary to the warm seed
+        /// before the chunk callback sees it, so a streaming consumer never
+        /// receives the start phrase. The stored origin is the first kept
+        /// sample, which is what the recorder's timeline uses.
+        fn start_recording_trimmed(
+            &self,
+            level: Option<Arc<LevelEmitter>>,
+            chunk: Option<Arc<ChunkEmitter>>,
+            preroll: Option<Arc<Mutex<Preroll>>>,
+            keep_from_sample: Option<u64>,
+        ) -> (Arc<Mutex<Vec<f32>>>, usize) {
             let mut state = self.lock();
-            let seed = match &*state {
+            let mut seed = match &*state {
                 SinkMode::Warm {
                     preroll: warm_preroll,
                 } => warm_preroll
@@ -745,13 +759,22 @@ mod cpal_impl {
                     .drain(),
                 _ => Vec::new(),
             };
+            let seed_origin = self
+                .delivered_samples
+                .load(Ordering::Acquire)
+                .saturating_sub(seed.len() as u64);
+            let mut buffer_origin = seed_origin;
+            if let Some(keep_from) = keep_from_sample {
+                let drop = crate::voice_activation::boundary::leading_drop(seed_origin, keep_from)
+                    .min(seed.len());
+                if drop != 0 {
+                    seed.drain(..drop);
+                    buffer_origin = buffer_origin.saturating_add(drop as u64);
+                }
+            }
             let seed_len = seed.len();
-            self.recording_origin.store(
-                self.delivered_samples
-                    .load(Ordering::Acquire)
-                    .saturating_sub(seed_len as u64),
-                Ordering::Release,
-            );
+            self.recording_origin
+                .store(buffer_origin, Ordering::Release);
             let seed_queued = chunk
                 .as_ref()
                 .is_some_and(|chunk| chunk.buffer_samples(&seed));
@@ -2294,10 +2317,11 @@ mod cpal_impl {
             trace.mark(AudioStartupStage::StreamReused);
             trace.mark(AudioStartupStage::StreamStarted);
 
-            let (buffer, seed_len) = warm.sink.start_recording(
+            let (buffer, seed_len) = warm.sink.start_recording_trimmed(
                 level_emitter,
                 chunk_emitter,
                 Some(Arc::clone(&self.preroll)),
+                keep_from_sample,
             );
             if seed_len != 0 {
                 log::info!(
@@ -2305,32 +2329,17 @@ mod cpal_impl {
                     seed_len as f64 * 1000.0 / f64::from(warm.sample_rate.max(1))
                 );
             }
-            let mut kept_seed = seed_len;
-            let seed_origin = warm.sink.recording_origin();
-            let mut buffer_origin = seed_origin;
-            if let Some(keep_from) = keep_from_sample {
-                // The wake boundary is already in capture-rate samples on the
-                // sink's timeline, so it maps onto the buffer by subtracting the
-                // buffer origin, not by rescaling. The seed does not start at
-                // zero on a long-held stream, so the origin is the buffer's first
-                // sample, not the stream start.
-                let drop = crate::voice_activation::boundary::leading_drop(seed_origin, keep_from)
-                    .min(seed_len);
-                if drop != 0 {
-                    buffer
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .drain(..drop);
-                    kept_seed = seed_len - drop;
-                    buffer_origin = buffer_origin.saturating_add(drop as u64);
-                }
-            }
+            // The wake boundary is already in capture-rate samples on the
+            // sink's timeline. The sink applies it before the seed reaches the
+            // chunk callback, so a streaming consumer never receives the start
+            // phrase, and the stored origin is the buffer's first kept sample.
+            let buffer_origin = warm.sink.recording_origin();
 
             Some(ActiveRecording {
                 stream: Some(warm.stream),
                 sink: Some(warm.sink),
                 preroll_after_stop: warm_ring(&self.preroll, self.hold_after_stop()),
-                seed_samples: kept_seed,
+                seed_samples: seed_len,
                 buffer_origin,
                 start: Instant::now(),
                 buffer: Some(buffer),
@@ -5357,6 +5366,33 @@ mod cpal_impl {
                 vec![(vec![0.1, 0.2], 0), (vec![0.3], 2)]
             );
             assert_eq!(*buffer.lock().unwrap(), vec![0.1, 0.2, 0.3]);
+        }
+
+        #[test]
+        fn a_warm_transition_trims_the_seed_before_the_chunk_callback() {
+            let ring = Arc::new(Mutex::new(Preroll::new(8)));
+            let sink = StreamSink::new(SinkMode::Warm {
+                preroll: Arc::clone(&ring),
+            });
+            sink.deliver(&[0.1, 0.2, 0.3]);
+            let chunks = Arc::new(Mutex::new(Vec::new()));
+            let callback_chunks = Arc::clone(&chunks);
+            let emitter = ChunkEmitter::new(Arc::new(move |chunk, offset| {
+                callback_chunks.lock().unwrap().push((chunk, offset));
+            }));
+
+            let (buffer, count) =
+                sink.start_recording_trimmed(None, Some(Arc::clone(&emitter)), None, Some(2));
+            emitter.flush();
+
+            assert_eq!(count, 1, "the trimmed prefix is not part of the take");
+            assert_eq!(sink.recording_origin(), 2);
+            assert_eq!(
+                *chunks.lock().unwrap(),
+                vec![(vec![0.3], 2)],
+                "a streaming consumer never receives the start phrase"
+            );
+            assert_eq!(*buffer.lock().unwrap(), vec![0.3]);
         }
 
         #[test]

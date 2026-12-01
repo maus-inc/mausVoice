@@ -197,3 +197,34 @@ The settings surface was revised because the first version felt like a prototype
   sensitivity copy now says it can trigger on background noise. The docs were
   aligned with the real labels and the real phrase limit of two to 64
   characters.
+
+## 2026-12-01: Audio boundary and disable behaviour
+
+CodeAnt found three gaps in the voice activation path. Two are fixed here.
+
+- The warm seed is trimmed before the chunk callback receives it. The
+  previous code drained the seed from the recording buffer after
+  `start_recording` had queued it, so a streaming consumer could receive
+  the start phrase even though the sealed recording excluded it.
+  `StreamSink::start_recording_trimmed` applies the wake boundary first and
+  stores the kept origin. `a_warm_transition_trims_the_seed_before_the_chunk_callback`
+  pins the order.
+- Disabling the feature while a take is running now emits a stop event.
+  `voice_activation_stop` checks the machine state before it detaches the
+  worker. Without this, the recorder kept running with no worker left to
+  detect the stop phrase. The renderer already handles the event, so no
+  renderer change was needed.
+
+Still open. Audio spoken after the start phrase and before the recorder
+starts is only retained by the warm pre-roll, which defaults to 0.5s. A
+slow sidecar transcription can outlast it. The correct fix is to hand the
+worker's detected segment to the recorder as a seed. Widening the shared
+pre-roll would prepend more audio to every manual press, so it is not the
+fix. That change needs a protocol field, a recorder seed override, and a
+test that drives a same-breath phrase through the worker.
+
+Also still open. Live chunks captured after the stop phrase are forwarded
+to a streaming consumer before the seal applies the boundary. The final
+transcript is trimmed in TypeScript, so the text is correct, but the audio
+consumer can see the phrase. Buffering chunks until the stop boundary
+would add latency to every streaming take and needs a separate design.

@@ -352,6 +352,22 @@ fn reconcile_recording(
     }
 }
 
+/// Stops a voice take that the renderer owns when the worker is detached
+/// mid-take. Disabling the feature must not leave the recorder running without
+/// the worker that would detect the stop phrase.
+pub fn emit_stop(app: &AppHandle) {
+    let payload = ActivationEvent {
+        kind: "stop".to_owned(),
+        state: format!("{:?}", VaState::Disabled),
+        phrase_start_sample: 0,
+        phrase_end_sample: 0,
+        cue: Some("stop".to_owned()),
+    };
+    if let Err(error) = app.emit(ACTIVATION_EVENT, payload) {
+        log::error!("failed to emit voice activation stop: {error}");
+    }
+}
+
 fn publish(
     app: &AppHandle,
     state: &Arc<Mutex<VaState>>,

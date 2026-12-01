@@ -51,7 +51,7 @@ Turn on **Show a visual cue** to show the dictation pill when a phrase is recogn
 
 ## Turn it off
 
-Turn off **Hands-free voice activation**. The warm microphone stream stops and the app no longer listens for the phrases.
+Turn off **Hands-free voice activation**. The warm microphone stream stops and the app no longer listens for the phrases. If a voice-activated take is running, turning the feature off ends that take.
 
 ## Troubleshooting
 
