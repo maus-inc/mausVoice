@@ -9,9 +9,10 @@
   "captureFps": 60,
   "settleMs": 900,
   "tailMs": 900,
-  "name": "desktop-pill-loading-picker-dark",
-  "description": "Appearance settings, Pill loading indicator dropdown in dark mode: closed, open with five previews, Text only highlighted.",
-  "colorScheme": "dark",
+  "name": "desktop-pill-loading-picker-light-en",
+  "description": "Appearance settings, Pill loading indicator dropdown, light mode, en: closed, open with five live previews, then the widest label highlighted.",
+  "colorScheme": "light",
+  "locale": "en",
   "steps": [
     {
       "action": "badge",
@@ -19,7 +20,7 @@
     },
     {
       "action": "subtitle",
-      "text": "Appearance: Pill loading indicator, closed"
+      "text": "Appearance · Pill loading indicator"
     },
     {
       "action": "wait",
@@ -30,16 +31,16 @@
     },
     {
       "action": "move",
-      "selector": "[aria-label=\"Loading indicator\"]",
+      "selector": "[data-setting-select=\"pill_loading_indicator\"]",
       "ms": 500
     },
     {
       "action": "screenshot",
-      "label": "dark-closed"
+      "label": "light-closed"
     },
     {
       "action": "click",
-      "selector": "[aria-label=\"Loading indicator\"]",
+      "selector": "[data-setting-select=\"pill_loading_indicator\"]",
       "ms": 400
     },
     {
@@ -48,15 +49,15 @@
     },
     {
       "action": "subtitle",
-      "text": "Five options, each with its live preview"
+      "text": "Menu open: five options, each with its live preview"
     },
     {
       "action": "screenshot",
-      "label": "dark-menu-open"
+      "label": "light-menu-open"
     },
     {
       "action": "move",
-      "selector": "[role=\"option\"][aria-label=\"Text only\"]",
+      "selector": "[role=\"option\"][data-option-id=\"line-only\"]",
       "ms": 400
     },
     {
@@ -64,8 +65,12 @@
       "ms": 400
     },
     {
+      "action": "subtitle",
+      "text": "Moving line"
+    },
+    {
       "action": "screenshot",
-      "label": "dark-text-only-highlighted"
+      "label": "light-line-only-highlighted"
     }
   ]
 }

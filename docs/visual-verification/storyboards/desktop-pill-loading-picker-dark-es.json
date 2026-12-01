@@ -9,9 +9,10 @@
   "captureFps": 60,
   "settleMs": 900,
   "tailMs": 900,
-  "name": "desktop-pill-loading-picker-light",
-  "description": "Appearance settings, Pill loading indicator dropdown in light mode: closed, open with five previews, Text only highlighted.",
-  "colorScheme": "light",
+  "name": "desktop-pill-loading-picker-dark-es",
+  "description": "Appearance settings, Pill loading indicator dropdown, dark mode, es: closed, open with five live previews, then the widest label highlighted.",
+  "colorScheme": "dark",
+  "locale": "es",
   "steps": [
     {
       "action": "badge",
@@ -19,7 +20,7 @@
     },
     {
       "action": "subtitle",
-      "text": "Appearance: Pill loading indicator, closed"
+      "text": "Apariencia · Indicador de carga de la píldora"
     },
     {
       "action": "wait",
@@ -30,16 +31,16 @@
     },
     {
       "action": "move",
-      "selector": "[aria-label=\"Loading indicator\"]",
+      "selector": "[data-setting-select=\"pill_loading_indicator\"]",
       "ms": 500
     },
     {
       "action": "screenshot",
-      "label": "light-closed"
+      "label": "dark-closed"
     },
     {
       "action": "click",
-      "selector": "[aria-label=\"Loading indicator\"]",
+      "selector": "[data-setting-select=\"pill_loading_indicator\"]",
       "ms": 400
     },
     {
@@ -48,15 +49,15 @@
     },
     {
       "action": "subtitle",
-      "text": "Five options, each with its live preview"
+      "text": "Menú abierto: cinco opciones con vista previa"
     },
     {
       "action": "screenshot",
-      "label": "light-menu-open"
+      "label": "dark-menu-open"
     },
     {
       "action": "move",
-      "selector": "[role=\"option\"][aria-label=\"Text only\"]",
+      "selector": "[role=\"option\"][data-option-id=\"line-only\"]",
       "ms": 400
     },
     {
@@ -64,8 +65,12 @@
       "ms": 400
     },
     {
+      "action": "subtitle",
+      "text": "Línea en movimiento"
+    },
+    {
       "action": "screenshot",
-      "label": "light-text-only-highlighted"
+      "label": "dark-line-only-highlighted"
     }
   ]
 }

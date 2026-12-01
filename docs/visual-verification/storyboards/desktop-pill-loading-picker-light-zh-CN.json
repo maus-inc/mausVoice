@@ -1,0 +1,76 @@
+{
+  "url": "http://127.0.0.1:1420/dashboard/settings/appearance?previewPopup=hidden",
+  "viewport": {
+    "width": 1152,
+    "height": 720
+  },
+  "deviceScaleFactor": 1,
+  "fps": 30,
+  "captureFps": 60,
+  "settleMs": 900,
+  "tailMs": 900,
+  "name": "desktop-pill-loading-picker-light-zh-CN",
+  "description": "Appearance settings, Pill loading indicator dropdown, light mode, zh-CN: closed, open with five live previews, then the widest label highlighted.",
+  "colorScheme": "light",
+  "locale": "zh-CN",
+  "steps": [
+    {
+      "action": "badge",
+      "text": "pill-loading-picker"
+    },
+    {
+      "action": "subtitle",
+      "text": "外观 · 悬浮条加载指示器"
+    },
+    {
+      "action": "wait",
+      "ms": 900
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "move",
+      "selector": "[data-setting-select=\"pill_loading_indicator\"]",
+      "ms": 500
+    },
+    {
+      "action": "screenshot",
+      "label": "light-closed"
+    },
+    {
+      "action": "click",
+      "selector": "[data-setting-select=\"pill_loading_indicator\"]",
+      "ms": 400
+    },
+    {
+      "action": "wait",
+      "ms": 700
+    },
+    {
+      "action": "subtitle",
+      "text": "展开菜单：五个选项及实时预览"
+    },
+    {
+      "action": "screenshot",
+      "label": "light-menu-open"
+    },
+    {
+      "action": "move",
+      "selector": "[role=\"option\"][data-option-id=\"line-only\"]",
+      "ms": 400
+    },
+    {
+      "action": "wait",
+      "ms": 400
+    },
+    {
+      "action": "subtitle",
+      "text": "移动线条"
+    },
+    {
+      "action": "screenshot",
+      "label": "light-line-only-highlighted"
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "url": "http://127.0.0.1:1420/dashboard/settings/appearance?previewPopup=hidden",
+  "viewport": {
+    "width": 1152,
+    "height": 720
+  },
+  "deviceScaleFactor": 1,
+  "fps": 30,
+  "captureFps": 60,
+  "settleMs": 900,
+  "tailMs": 900,
+  "name": "desktop-pill-loading-picker-light-pt-BR",
+  "description": "Appearance settings, Pill loading indicator dropdown, light mode, pt-BR: closed, open with five live previews, then the widest label highlighted.",
+  "colorScheme": "light",
+  "locale": "pt-BR",
+  "steps": [
+    {
+      "action": "badge",
+      "text": "pill-loading-picker"
+    },
+    {
+      "action": "subtitle",
+      "text": "Aparência · Indicador de carregamento da pílula"
+    },
+    {
+      "action": "wait",
+      "ms": 900
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "move",
+      "selector": "[data-setting-select=\"pill_loading_indicator\"]",
+      "ms": 500
+    },
+    {
+      "action": "screenshot",
+      "label": "light-closed"
+    },
+    {
+      "action": "click",
+      "selector": "[data-setting-select=\"pill_loading_indicator\"]",
+      "ms": 400
+    },
+    {
+      "action": "wait",
+      "ms": 700
+    },
+    {
+      "action": "subtitle",
+      "text": "Menu aberto: cinco opções com prévia"
+    },
+    {
+      "action": "screenshot",
+      "label": "light-menu-open"
+    },
+    {
+      "action": "move",
+      "selector": "[role=\"option\"][data-option-id=\"line-only\"]",
+      "ms": 400
+    },
+    {
+      "action": "wait",
+      "ms": 400
+    },
+    {
+      "action": "subtitle",
+      "text": "Linha em movimento"
+    },
+    {
+      "action": "screenshot",
+      "label": "light-line-only-highlighted"
+    }
+  ]
+}
