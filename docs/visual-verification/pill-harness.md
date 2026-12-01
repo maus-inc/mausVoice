@@ -175,11 +175,7 @@ differ, and a reviewer should know them before reading a frame:
   the host feeds from the microphone. The waveform is the pill's own renderer;
   only the input numbers are generated, because there is no microphone.
 
-- **Stage text uses Pango, and the fonts are the system's.** The stage label is
-  laid out with Pango so that Chinese and Korean fall back to the system's Noto
-  CJK faces, as they would on a desktop. The sandbox has those faces under
-  `~/.local/share/fonts/cjk`, which fontconfig finds without an override. Cairo's
-  toy text API would not fall back, and the label would draw as empty boxes.
+The stage label is laid out with Pango, so Chinese and Korean stage text falls back to the system's Noto CJK faces, as it would on a desktop. Cairo's toy text API does not fall back, and the label draws as empty boxes. These faces are not vendored and `doctor` does not check for them, so a recording machine needs them installed: the `fonts-noto-cjk` package, or the same faces under `~/.local/share/fonts`. Before attaching a `zh-CN`, `zh-TW` or `ko` recording, open a frame of its stage text and check that the characters are real glyphs. Empty boxes mean the faces are missing, and the recording must be redone.
 
 ## The Appearance loading previews
 
