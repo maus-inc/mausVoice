@@ -813,6 +813,19 @@ const NewProfileButton = ({
   </ConditionalTooltip>
 );
 
+const profileFlags = (
+  config: LocalStyleProfilesConfig,
+  selectedToneId: string,
+  customDefinition: LocalStyleProfileDefinition | undefined,
+  profile: LocalStyleProfile,
+) => ({
+  atProfileLimit: config.custom.length >= LOCAL_PROFILE_LIMIT,
+  hasOverrides: customDefinition
+    ? Object.keys(customDefinition.overrides).length > 0
+    : Object.keys(config.builtIn[selectedToneId] ?? {}).length > 0,
+  showsListMarker: profile.format === "bullets" || profile.format === "notes",
+});
+
 export const LocalStyleProfilesSettings = () => {
   const {
     intl,
@@ -834,12 +847,12 @@ export const LocalStyleProfilesSettings = () => {
 
   if (!profile) return null;
 
-  const format = profile.format;
-  const atProfileLimit = config.custom.length >= LOCAL_PROFILE_LIMIT;
-  const hasOverrides = customDefinition
-    ? Object.keys(customDefinition.overrides).length > 0
-    : Object.keys(config.builtIn[selectedToneId] ?? {}).length > 0;
-  const showsListMarker = format === "bullets" || format === "notes";
+  const { atProfileLimit, hasOverrides, showsListMarker } = profileFlags(
+    config,
+    selectedToneId,
+    customDefinition,
+    profile,
+  );
 
   return (
     <Stack spacing={2} sx={{ width: "100%" }}>
@@ -858,7 +871,7 @@ export const LocalStyleProfilesSettings = () => {
       <LocalWritingGroup
         intl={intl}
         profile={profile}
-        format={format}
+        format={profile.format}
         showsListMarker={showsListMarker}
         updateProfile={updateProfile}
       />
