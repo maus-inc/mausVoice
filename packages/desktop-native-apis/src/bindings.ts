@@ -1822,12 +1822,12 @@ microphoneLingerMs?: number;
  * Opt-in: detect a start phrase while idle and a stop phrase while
  * dictating. Disabled by default because the microphone stays active.
  */
-voiceActivationEnabled?: boolean; voiceActivationStartPhrase?: string | null; voiceActivationStopPhrase?: string | null; voiceActivationSensitivity?: string; voiceActivationVisualFeedback?: boolean; voiceActivationAudibleFeedback?: boolean; voiceActivationRetainSamples?: boolean;
+voiceActivationEnabled?: boolean; voiceActivationStartPhrase?: string | null; voiceActivationStopPhrase?: string | null; voiceActivationSensitivity?: string; voiceActivationVisualFeedback?: boolean; voiceActivationAudibleFeedback?: boolean; voiceActivationRetainSamples?: boolean; 
 /**
  * JSON array of retained sample descriptors. Audio files live beside the
  * database; this column only describes them.
  */
-voiceActivationSamples?: string;
+voiceActivationSamples?: string; 
 /**
  * Which loading indicator the native pill draws: `verbatim` (the sweeping
  * bar and text), `circular`, `circular-only`, `text-only`, or `line-only`.
