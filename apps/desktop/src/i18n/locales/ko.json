@@ -434,7 +434,7 @@
   "enter_an_azure_region_to_use_this_provider": "이 공급자를 사용하려면 Azure 리전을 입력하세요.",
   "enter_inserts_shift_enter_for_a_new_line": "Enter로 삽입 · Shift+Enter로 새 줄 추가",
   "enter_your_email_and_we_ll_send_a_reset_link": "이메일을 입력하시면 재설정 링크를 보내드립니다.",
-  "every_local_style_appears_in_the_style_list_the_options_belo": "모든 로컬 스타일이 스타일 목록에 표시됩니다. 아래 옵션은 선택한 스타일이 받아쓰기를 서식하는 방식을 바꿉니다.",
+  "every_local_style_appears_in_the_style_list_the_options_belo": "모든 로컬 스타일이 스타일 목록에 표시됩니다. 아래 옵션은 받아쓰기를 서식하는 방식을 바꿉니다.",
   "every_local_style_runs_here_at_any_dictation_length_with_no": "모든 로컬 스타일은 길이에 관계없이 이 기기에서 실행되며 네트워크 호출이 없습니다. 사용자 지정 프롬프트 스타일은 여기서 실행할 수 없으므로 전사 내용이 그대로 유지되고 이유를 알려 주는 안내가 표시됩니다.",
   "exactly_what_you_said_with_no_editing_or_cleanup": "편집이나 정리 없이 정확히 말씀하신 대로.",
   "example_192_168_1_25_43123": "예시: 192.168.1.25:43123",

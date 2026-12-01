@@ -120,7 +120,7 @@ const LocalProfileIdentityGroup = ({
   <SettingGroup
     title={<FormattedMessage defaultMessage="Local styles" />}
     description={
-      <FormattedMessage defaultMessage="Every local style appears in the style list. The options below change how the selected style styles a dictation." />
+      <FormattedMessage defaultMessage="Every local style appears in the style list. The options below change how it formats a dictation." />
     }
   >
     <SettingRow

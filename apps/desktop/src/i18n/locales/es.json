@@ -434,7 +434,7 @@
   "enter_an_azure_region_to_use_this_provider": "Introduce una región de Azure para usar este proveedor.",
   "enter_inserts_shift_enter_for_a_new_line": "Enter inserta · Mayús+Enter para una línea nueva",
   "enter_your_email_and_we_ll_send_a_reset_link": "Ingresa tu correo y te enviaremos un enlace de restablecimiento.",
-  "every_local_style_appears_in_the_style_list_the_options_belo": "Cada estilo local aparece en la lista de estilos. Las opciones de abajo cambian cómo el estilo seleccionado da formato a un dictado.",
+  "every_local_style_appears_in_the_style_list_the_options_belo": "Cada estilo local aparece en la lista de estilos. Las opciones de abajo cambian cómo formatea un dictado.",
   "every_local_style_runs_here_at_any_dictation_length_with_no": "Cada estilo local se ejecuta aquí con cualquier longitud de dictado, sin llamada de red. Un estilo con prompt propio no puede ejecutarse aquí, así que la transcripción queda sin cambios y un aviso lo explica.",
   "exactly_what_you_said_with_no_editing_or_cleanup": "Exactamente lo que dijiste, sin editar ni limpiar.",
   "example_192_168_1_25_43123": "Ejemplo: 192.168.1.25:43123",

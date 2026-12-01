@@ -434,7 +434,7 @@
   "enter_an_azure_region_to_use_this_provider": "请输入 Azure 区域以使用此提供商。",
   "enter_inserts_shift_enter_for_a_new_line": "按 Enter 插入 · Shift+Enter 换行",
   "enter_your_email_and_we_ll_send_a_reset_link": "输入您的电子邮件，我们将发送重置链接。",
-  "every_local_style_appears_in_the_style_list_the_options_belo": "每种本地风格都会出现在风格列表中。下方选项会改变所选风格对听写内容的排版方式。",
+  "every_local_style_appears_in_the_style_list_the_options_belo": "每种本地风格都会出现在风格列表中。下方选项会改变它对听写内容的排版方式。",
   "every_local_style_runs_here_at_any_dictation_length_with_no": "所有本地风格都在本机运行，长度不限，且不发起网络请求。自定义提示词风格无法在此运行，因此转写内容会保持不变，并会显示原因提示。",
   "exactly_what_you_said_with_no_editing_or_cleanup": "正如您所说，未进行任何编辑或清理。",
   "example_192_168_1_25_43123": "示例：192.168.1.25:43123",

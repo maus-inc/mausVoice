@@ -434,7 +434,7 @@
   "enter_an_azure_region_to_use_this_provider": "請輸入 Azure 區域以使用此供應商。",
   "enter_inserts_shift_enter_for_a_new_line": "按 Enter 插入 · Shift+Enter 換行",
   "enter_your_email_and_we_ll_send_a_reset_link": "輸入您的電子郵件，我們將發送重設連結。",
-  "every_local_style_appears_in_the_style_list_the_options_belo": "每種本機風格都會出現在風格清單中。下方選項會改變所選風格對聽寫內容的排版方式。",
+  "every_local_style_appears_in_the_style_list_the_options_belo": "每種本機風格都會出現在風格清單中。下方選項會改變它對聽寫內容的排版方式。",
   "every_local_style_runs_here_at_any_dictation_length_with_no": "所有本機風格都在這台電腦上執行，長度不限，且不發出網路請求。自訂提示詞風格無法在此執行，因此轉錄內容會維持不變，並會顯示原因提示。",
   "exactly_what_you_said_with_no_editing_or_cleanup": "正如你所說，未經編輯或清理。",
   "example_192_168_1_25_43123": "範例：192.168.1.25:43123",
