@@ -3185,6 +3185,50 @@ mod painted_deformation_tests {
         state
     }
 
+    /// A recording of a pill pushed into the desk floor, which is the boundary the
+    /// screen-edge work exists for. Kept separate from the window recording so the
+    /// two boundaries each have their own evidence rather than one being inferred
+    /// from the other.
+    #[test]
+    fn record_the_screen_edge_press() {
+        if std::env::var_os("PILL_CAPTURE_DIR").is_none() {
+            return;
+        }
+        use rust_pill_shared::boundary::{
+            compose_contact, EdgeContact, WindowContact, EDGE_PRESS_SPAN,
+        };
+        let state = recording_state();
+        const FRAME_SECONDS: f64 = 1.0 / 60.0;
+        let mut frame = 0;
+        let mut hold = |state: &Rc<PillState>, frames: usize| {
+            for _ in 0..frames {
+                state
+                    .boundary
+                    .borrow_mut()
+                    .advance(200.0, FRAME_SECONDS, false);
+                dump(state, &format!("edge{frame:03}"));
+                frame += 1;
+            }
+        };
+        hold(&state, 6);
+        // The pointer pushes the pill into the floor: the clamp absorbs the travel
+        // and the shape reports the pressure instead.
+        state.boundary.borrow_mut().set_target(compose_contact(
+            WindowContact::NONE,
+            EdgeContact::of_pressure(0.0, 0.0, 0.0, EDGE_PRESS_SPAN),
+        ));
+        hold(&state, 26);
+        // Then into the corner, where the floor and a side wall both press.
+        state.boundary.borrow_mut().set_target(compose_contact(
+            WindowContact::NONE,
+            EdgeContact::of_pressure(EDGE_PRESS_SPAN, 0.0, 0.0, EDGE_PRESS_SPAN),
+        ));
+        hold(&state, 20);
+        // And released, back to rest.
+        state.boundary.borrow_mut().set_target(WindowContact::NONE);
+        hold(&state, 30);
+    }
+
     /// A press on one axis only must still deform.
     ///
     /// This is the assertion the screen-edge work was missing, and it caught a real
