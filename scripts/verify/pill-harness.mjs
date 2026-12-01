@@ -1110,7 +1110,7 @@ const holdFor = (step) => step.holdMs || (step.send?.length ? PAINT_MS : 0);
  * hand does, dwell on the boundary so the edge spring can take the pill onto the
  * line, then let go.
  */
-const runDrag = async (context, drag) => {
+const runDrag = async (drag) => {
   const xdo = tool("xdotool");
   if (!xdo) fail("a drag step needs xdotool; run doctor");
   const point = (value, label) => {
@@ -1173,7 +1173,7 @@ const runStep = async (context, step) => {
   const startMs = Date.now() - context.started;
   for (const message of step.send ?? []) send(context.pill, message);
   if (step.levelsMs) await sendLevels(context.pill, step.levelsMs);
-  if (step.drag) await runDrag(context, step.drag);
+  if (step.drag) await runDrag(step.drag);
   // A step that holds for nothing ends before the toolkit has drawn the state its
   // message asked for, and the next message can replace it unseen: the caption and
   // the still then show a phase this step never reached. One paint is the floor.
