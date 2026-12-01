@@ -1935,7 +1935,7 @@ fn enumerate_work_areas_with_identity() -> Option<Vec<MonitorRect>> {
     // the dock back inside the space this function promises to exclude, and a
     // saved work-area record stops matching the same display on the next launch.
     let mut areas = Vec::new();
-    enumerate_displays(true, &mut areas).then_some(areas)
+    enumerate_displays(true, true, &mut areas).then_some(areas)
 }
 
 /// Whether a gesture still owns the window, so its frame is not a saved position.
@@ -2635,16 +2635,20 @@ unsafe extern "system" fn collect_monitor_rect(
 }
 
 /// Run one enumeration into `out`, which keeps its allocation for the next one.
-/// `work_area` selects the rectangle. Returns false when the enumeration failed
-/// or found nothing, and leaves `out` empty in that case so a caller cannot read
-/// a partial list as an arrangement.
-fn enumerate_displays(work_area: bool, out: &mut Vec<MonitorRect>) -> bool {
+/// `work_area` selects the rectangle and `identities` attaches the display
+/// token, which costs a device-name string per monitor. Only the restore and
+/// reconcile paths need that token: seam detection compares rectangles, and
+/// `MonitorRect` equality ignores the token, so the per-frame drag enumeration
+/// asks for rectangles alone and allocates nothing. Returns false when the
+/// enumeration failed or found nothing, and leaves `out` empty in that case so a
+/// caller cannot read a partial list as an arrangement.
+fn enumerate_displays(work_area: bool, identities: bool, out: &mut Vec<MonitorRect>) -> bool {
     out.clear();
     let mut snapshot = MonitorEnumeration {
         monitors: out,
         failed: false,
         work_area,
-        identities: true,
+        identities,
     };
     let data = LPARAM(&mut snapshot as *mut _ as isize);
     // SAFETY: EnumDisplayMonitors completes callbacks synchronously, so `data`
@@ -2664,10 +2668,12 @@ fn enumerate_displays(work_area: bool, out: &mut Vec<MonitorRect>) -> bool {
 /// `false` asks for `rcMonitor`, not `rcWork`, because these rects feed drag
 /// seam detection and a seam is the shared edge of two monitor extents. Two
 /// work areas can be separated by a taskbar and never touch, which would erase
-/// the seam. Restore and reconcile are the callers that need `rcWork`, and
+/// the seam. It also asks for rectangles without display tokens: this runs on
+/// every held drag frame, and a token costs a device-name string per monitor.
+/// Restore and reconcile are the callers that need `rcWork` and the token, and
 /// `enumerate_work_areas_with_identity` is theirs.
 fn enumerate_monitor_topology(current: MonitorRect, scratch: &mut Vec<MonitorRect>) -> bool {
-    enumerate_displays(false, scratch) && scratch.contains(&current)
+    enumerate_displays(false, false, scratch) && scratch.contains(&current)
 }
 
 /// Refresh the cached arrangement from `scratch`, which the enumeration wrote
