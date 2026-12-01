@@ -164,6 +164,16 @@ pub fn notify_pill_placement(_app: &tauri::AppHandle, placement: &str) {
     log::debug!("Pill placement preference received: {placement}");
 }
 
+/// Sends the loading indicator choice to the in-process macOS pill. The pill
+/// applies it on its next frame, so a change needs no restart.
+pub fn notify_pill_loading_indicator(app: &tauri::AppHandle, style: &str) {
+    if let Some(pill) = app.try_state::<std::sync::Arc<MacosPill>>() {
+        pill.send_or_log(InMessage::LoadingIndicator {
+            style: style.to_string(),
+        });
+    }
+}
+
 /// Logs style info instead of forwarding it: the macOS pill is rendered by
 /// SwiftUI in-process and reads style state from the app store directly.
 pub fn notify_style_info(app: &tauri::AppHandle, count: u32, name: &str) {

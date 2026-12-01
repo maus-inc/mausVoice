@@ -281,6 +281,10 @@ pub(crate) struct PillState {
     // The long-press outline and the locate replay. Owned by the shared crate so
     // the field list and the tick exist once for all three platforms.
     pub(crate) ring: rust_pill_shared::RingState,
+    /// Scratch buffer for the Direct2D ring painter's stroked path. The painter
+    /// borrows it, so a fresh Vec is not allocated on every paint while the
+    /// pill is held or loading.
+    pub(crate) path_scratch: std::cell::RefCell<Vec<(f64, f64, f64)>>,
 
     // True from press until release, regardless of whether the long press or
     // drag survived. The move threshold cancels `long_press_active` before

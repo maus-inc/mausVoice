@@ -234,6 +234,63 @@ describe("pillPlacement preference", () => {
   });
 });
 
+describe("pillLoadingIndicator preference", () => {
+  it("defaults to verbatim when the local row omits the field", () => {
+    const { pillLoadingIndicator: _omitted, ...row } = toLocalPreferences(
+      createDefaultPreferences(),
+    );
+    const loaded = fromLocalPreferences(
+      row as Parameters<typeof fromLocalPreferences>[0],
+    );
+    expect(loaded.pillLoadingIndicator).toBe("verbatim");
+  });
+
+  it("preserves a circular indicator across a round-trip", () => {
+    const base = toLocalPreferences(createDefaultPreferences());
+    const loaded = fromLocalPreferences({
+      ...base,
+      pillLoadingIndicator: "circular",
+    });
+    expect(loaded.pillLoadingIndicator).toBe("circular");
+
+    const saved = toLocalPreferences(loaded);
+    expect(saved.pillLoadingIndicator).toBe("circular");
+  });
+
+  it("preserves the circular only indicator across a round-trip", () => {
+    const base = toLocalPreferences(createDefaultPreferences());
+    const loaded = fromLocalPreferences({
+      ...base,
+      pillLoadingIndicator: "circular-only",
+    });
+    expect(loaded.pillLoadingIndicator).toBe("circular-only");
+
+    const saved = toLocalPreferences(loaded);
+    expect(saved.pillLoadingIndicator).toBe("circular-only");
+  });
+
+  it("preserves the text only and line only indicators across a round-trip", () => {
+    const base = toLocalPreferences(createDefaultPreferences());
+    for (const style of ["text-only", "line-only"] as const) {
+      const loaded = fromLocalPreferences({
+        ...base,
+        pillLoadingIndicator: style,
+      });
+      expect(loaded.pillLoadingIndicator).toBe(style);
+      expect(toLocalPreferences(loaded).pillLoadingIndicator).toBe(style);
+    }
+  });
+
+  it("normalises an unknown indicator to verbatim", () => {
+    const base = toLocalPreferences(createDefaultPreferences());
+    const loaded = fromLocalPreferences({
+      ...base,
+      pillLoadingIndicator: "spinner" as unknown as Nullable<string>,
+    });
+    expect(loaded.pillLoadingIndicator).toBe("verbatim");
+  });
+});
+
 describe("updateChannel preference", () => {
   it("defaults to stable when the local row omits the field", () => {
     const loaded = fromLocalPreferences({

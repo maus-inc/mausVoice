@@ -427,8 +427,18 @@ fn refresh_warm_device(app_handle: &tauri::AppHandle) {
     let spawned = std::thread::Builder::new()
         .name("warm-refresh".to_string())
         .spawn(move || {
-            if warm.has_held_stream() {
-                warm.refresh_device();
+            // A panic here would otherwise unwind out of this detached thread and
+            // leave only a stderr line the app log never sees. Catch it so a driver
+            // fault while re-enumerating devices is recorded against the app.
+            let refreshed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if warm.has_held_stream() {
+                    warm.refresh_device();
+                }
+            }));
+            if refreshed.is_err() {
+                log::error!(
+                    "Refreshing the held microphone panicked; the next press opens a device"
+                );
             }
         });
     if let Err(err) = spawned {
@@ -1037,6 +1047,7 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
             crate::commands::set_phase,
             crate::commands::set_pill_visibility,
             crate::commands::set_pill_placement,
+            crate::commands::set_pill_loading_indicator,
             crate::commands::notify_pill_style_info,
             crate::commands::sync_native_pill_assistant,
             crate::commands::start_key_listener,

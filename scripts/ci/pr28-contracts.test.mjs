@@ -172,72 +172,76 @@ const balancedBlock = (text, openIndex) => {
 // assertion inside it then fails, or worse, a `doesNotMatch` passes for the wrong
 // reason. This finds the handler for a variant by its `fn on_*` name, then by the
 // arm that dispatches to it.
+// The arm that dispatches to `variant`, from its line to the next arm. Found by
+// its own line rather than by substring, so a mention in a comment is not one.
+const armText = (lines, variant) => {
+  const arm = new RegExp(`^ *InMessage::${variant}\\b`);
+  const start = lines.findIndex((line) => arm.test(line));
+  if (start === -1) return "";
+  const indent = /^ */.exec(lines[start])[0].length;
+  const next = new RegExp(`^ {0,${indent}}InMessage::[A-Z]`);
+  // The match closes before another arm appears when this one is last, and the
+  // text after that brace is not part of the arm. Without the stop, the arm ran
+  // to the end of the file and a handler defined below it read as a call.
+  const closes = new RegExp(`^ {0,${indent}}}`);
+  // The `=>` is found before the stop scan: a struct pattern can span lines and
+  // its closing brace sits at the arm's indent, so stopping at the first brace
+  // would cut the arm before the call that proves the handler is still used.
+  let end = start + 1;
+  while (end < lines.length && !lines[end].includes("=>")) {
+    if (next.test(lines[end]) || closes.test(lines[end])) break;
+    end += 1;
+  }
+  end += 1;
+  while (end < lines.length && !next.test(lines[end])) {
+    if (closes.test(lines[end])) break;
+    end += 1;
+  }
+  return lines.slice(start, end).join("\n");
+};
+
+// The text of `fn <name>(...) { ... }` whose name starts at `fnAt`, through its
+// matching closing brace. Braces inside Rust literals do not count.
+const fnText = (text, fnAt) => {
+  const fnStart = text.lastIndexOf("\n", fnAt) + 1;
+  let depth = 0;
+  for (let i = text.indexOf("{", fnAt); i < text.length; i += 1) {
+    const skip = skipRustLiteral(text, i, true);
+    if (skip > i) {
+      i = skip - 1;
+      continue;
+    }
+    if (text[i] === "{") depth += 1;
+    else if (text[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return collapse(text.slice(fnStart, i + 1));
+    }
+  }
+  return "";
+};
+
 const handlerBody = (path, variant) => {
   // Reads the file itself: `source` is collapsed, and on collapsed text a comment
   // that names a variant looks the same as the arm that matches it.
   const text = readRaw(path);
   const snake = variant.replace(/(?<!^)([A-Z])/g, "_$1").toLowerCase();
-  // The arm that dispatches to this variant, from its line to the next arm. Found
-  // by its own line rather than by substring, so a mention in a comment is not one.
-  const arm = new RegExp(`^ *InMessage::${variant}\\b`);
-  const lines = text.split("\n");
-  const start = lines.findIndex((line) => arm.test(line));
-  let armText = "";
-  if (start !== -1) {
-    const indent = /^ */.exec(lines[start])[0].length;
-    const next = new RegExp(`^ {0,${indent}}InMessage::[A-Z]`);
-    // The match closes before another arm appears when this one is last, and the
-    // text after that brace is not part of the arm. Without the stop, the arm ran
-    // to the end of the file and a handler defined below it read as a call.
-    const closes = new RegExp(`^ {0,${indent}}}`);
-    // The `=>` is found before the stop scan: a struct pattern can span lines and
-    // its closing brace sits at the arm's indent, so stopping at the first brace
-    // would cut the arm before the call that proves the handler is still used.
-    let end = start + 1;
-    while (end < lines.length && !lines[end].includes("=>")) {
-      if (next.test(lines[end]) || closes.test(lines[end])) break;
-      end += 1;
-    }
-    end += 1;
-    while (end < lines.length && !next.test(lines[end])) {
-      if (closes.test(lines[end])) break;
-      end += 1;
-    }
-    armText = lines.slice(start, end).join("\n");
-  }
+  const arm = armText(text.split("\n"), variant);
   const fnName = `on_${snake}`;
   const fnAt = text.indexOf(`fn ${fnName}(`);
-  if (fnAt !== -1) {
-    // A named handler only counts while an arm still calls it. A function left
-    // behind by a removed arm reads as a handler while the runtime ignores the
-    // message, so every guard built on it would pass over dead code.
-    // A call in a comment is not a call. An arm that stopped calling its handler
-    // but kept the old call in a `//` comment reads as a handler to `includes()`,
-    // and every guard built on the arm then passes over an arm that does nothing.
-    const executable = armText.replace(/\/\/[^\n]*/g, "");
-    // The arm may handle the message inline while a same-named helper exists for
-    // something else. Then the arm is the handler, and returning an empty string
-    // failed a correct file; the caller reads the arm instead.
-    if (!new RegExp(`(?<!fn )${fnName}\\(`).test(executable)) {
-      return collapse(armText);
-    }
-    const fnStart = text.lastIndexOf("\n", fnAt) + 1;
-    let depth = 0;
-    for (let i = text.indexOf("{", fnAt); i < text.length; i += 1) {
-      const skip = skipRustLiteral(text, i, true);
-      if (skip > i) {
-        i = skip - 1;
-        continue;
-      }
-      if (text[i] === "{") depth += 1;
-      else if (text[i] === "}") {
-        depth -= 1;
-        if (depth === 0) return collapse(text.slice(fnStart, i + 1));
-      }
-    }
-    return "";
-  }
-  return collapse(armText);
+  if (fnAt === -1) return collapse(arm);
+  // A named handler only counts while an arm still calls it. A function left
+  // behind by a removed arm reads as a handler while the runtime ignores the
+  // message, so every guard built on it would pass over dead code.
+  // A call in a comment is not a call. An arm that stopped calling its handler
+  // but kept the old call in a `//` comment reads as a handler to `includes()`,
+  // and every guard built on the arm then passes over an arm that does nothing.
+  const executable = arm.replace(/\/\/[^\n]*/g, "");
+  // The arm may handle the message inline while a same-named helper exists for
+  // something else. Then the arm is the handler, and returning an empty string
+  // failed a correct file; the caller reads the arm instead.
+  if (!new RegExp(`(?<!fn )${fnName}\\(`).test(executable))
+    return collapse(arm);
+  return fnText(text, fnAt);
 };
 
 const PATHS = [
@@ -4764,12 +4768,29 @@ describe("native pill loading animation behind stage text", () => {
       /pub const LOADING_DIMMED_INDICATOR_ALPHA: f64 = 0\.22;/,
     );
 
+    const sharedStageLabel = read(
+      "packages/rust_pill_shared/src/stage_label.rs",
+    );
+    assert.match(sharedStageLabel, /crate::loading_stage_text_budget\(/);
+    assert.match(sharedStageLabel, /crate::text_fit::elide_to_width\(/);
+    assert.match(sharedStageLabel, /crate::loading_stage_text_alpha\(/);
+
     for (const platform of ["gtk", "macos", "windows"]) {
       const rawDraw = readFileSync(
         resolve(repoRoot, `packages/rust_${platform}_pill/src/draw.rs`),
         "utf8",
       );
-      const rawFn = rawDraw.split("fn draw_loading(")[1].split("\n}\n")[0];
+      // The verbatim bar lives in draw_loading_bar. draw_loading only picks a
+      // style, and the dispatch assertion below pins that routing.
+      const rawFn = rawDraw.split("fn draw_loading_bar(")[1].split("\n}\n")[0];
+      const dispatch = rawDraw.split("fn draw_loading(")[1].split("\n}\n")[0];
+      // Match the else branch itself. A bare call anywhere in the dispatcher
+      // would still pass if the arc and bar branches were swapped.
+      assert.match(
+        dispatch,
+        /else\s*\{\s*draw_loading_bar\(/,
+        `${platform}: draw_loading must route the non-arc styles to draw_loading_bar in its else branch`,
+      );
       const body = rawFn
         .split("\n")
         .map((line) => line.replace(/\/\/.*$/, ""))
@@ -4799,8 +4820,18 @@ describe("native pill loading animation behind stage text", () => {
       );
       assert.match(
         body,
-        /rust_pill_shared::loading_stage_text_alpha\(/,
-        `${platform}: draw_loading must use shared loading_stage_text_alpha`,
+        /StageSlot::bar\(rx, pill_w, EXPANDED_PILL_WIDTH\)/,
+        `${platform}: draw_loading_bar must place the label in the shared bar slot`,
+      );
+      assert.match(
+        body,
+        /place_stage_label\(/,
+        `${platform}: draw_loading_bar must place the label through place_stage_label`,
+      );
+      assert.doesNotMatch(
+        body,
+        /loading_stage_text_alpha\(/,
+        `${platform}: alpha must come from the shared placement, not the bar body`,
       );
       assert.doesNotMatch(
         body,
@@ -4832,10 +4863,17 @@ describe("native pill loading animation behind stage text", () => {
         body.match(/\.restore\(\)/g)?.length,
         `${platform}: save() and restore() calls must be balanced in draw_loading`,
       );
-      assert.ok(
-        body.includes("rust_pill_shared::loading_stage_text_budget(") &&
-          body.includes("rust_pill_shared::text_fit::elide_to_width("),
-        `${platform}: draw_loading must fit stage_text via loading_stage_text_budget and elide_to_width`,
+      // Trimming and the budget live in the shared stage_label module, which
+      // every renderer calls through place_stage_label.
+      assert.doesNotMatch(
+        body,
+        /loading_stage_text_budget\(|elide_to_width\(/,
+        `${platform}: draw_loading_bar must not repeat the stage-label budget or elision`,
+      );
+      assert.match(
+        rawDraw,
+        /fn place_stage_label\(/,
+        `${platform}: draw.rs must define place_stage_label`,
       );
     }
   });
@@ -4889,10 +4927,14 @@ describe("native pill loading animation behind stage text", () => {
         routesPhase(text, owner, bannerOwner),
         `${label}: phase IPC must update this window's indicator and banner`,
       );
+      // Scope the check to this platform's `fn tick` body. A match anywhere in
+      // the file would still pass after `tick` stopped advancing the loading bar.
+      const tickBody = scopeOf(pathOf.get(path), "fn tick(");
+      assert.ok(tickBody.length > 0, `${label}: fn tick must be found`);
       assert.match(
-        text,
-        /rust_pill_shared::advance_loading_offset\(\s*state\.loading_offset\.get\(\),\s*LOADING_SPEED,\s*dt,\s*reduced_motion\(\),\s*\)/,
-        `${label}: tick must advance loading_offset via rust_pill_shared::advance_loading_offset with dt and reduced_motion()`,
+        tickBody,
+        /state\.advance_loading_frame\(\s*LOADING_SPEED,\s*dt,\s*reduced_motion\(\),?\s*\)/,
+        `${label}: tick must advance the loading bar and arc via DictationIndicator::advance_loading_frame with dt and reduced_motion()`,
       );
 
       const stageTextArm = handlerBody(
@@ -4921,13 +4963,18 @@ describe("native pill loading animation behind stage text", () => {
     );
     assert.match(
       source.sharedIndicator,
-      /if phase == P::LOADING && prev != P::LOADING \{\s*self\.loading_offset\.set\(if reduced_motion\(\) \{ 0\.5 \} else \{ 0\.0 \}\);\s*\}/,
+      /if phase == P::LOADING && prev != P::LOADING \{\s*self\.loading_offset\s*\.set\(if reduced_motion\(\) \{ 0\.5 \} else \{ 0\.0 \}\);/,
       "sharedIndicator: apply_phase must initialize loading_offset (respecting reduced_motion)",
     );
     assert.match(
       source.sharedIndicator,
       /if phase == P::IDLE && prev != P::IDLE \{[\s\S]*?self\.loading_offset\.set\(0\.0\);/,
       "sharedIndicator: apply_phase must reset loading_offset when returning to Phase::Idle",
+    );
+    assert.match(
+      source.sharedIndicator,
+      /pub fn advance_loading_frame\(&self, speed: f64, dt: f64, reduced_motion: bool\) \{\s*self\.loading_offset\s*\.set\(crate::advance_loading_offset\(\s*self\.loading_offset\.get\(\),\s*speed,\s*dt,\s*reduced_motion,\s*\)\);\s*self\.loading_turn\s*\.set\(crate::loading_arc::advance_circular_turn\(\s*self\.loading_turn\.get\(\),\s*dt,\s*reduced_motion,\s*\)\);\s*\}/,
+      "sharedIndicator: advance_loading_frame must step loading_offset then loading_turn",
     );
   });
 });

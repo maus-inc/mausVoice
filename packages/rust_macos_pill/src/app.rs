@@ -959,6 +959,9 @@ fn apply_message(ctx: &AppContext, msg: InMessage, dt: f64, now: f64) {
         // Only the Win32 pill anchors to a screen edge; the desktop broadcasts
         // the preference, so accept it and ignore it here.
         InMessage::PillPlacement { .. } => {}
+        InMessage::LoadingIndicator { style } => {
+            ctx.state.indicator.apply_loading_style(&style);
+        }
         InMessage::Quit => {
             ctx.quit.set(true);
         }
@@ -2024,6 +2027,11 @@ fn tick(state: &PillState, window: id, dt: f64) {
         frame_scale,
     );
 
+    // Loading offset
+    if phase == Phase::Loading {
+        state.advance_loading_frame(LOADING_SPEED, dt, reduced_motion());
+    }
+
     // Paused keeps the pill fully expanded (voice field stays open, not mini mode).
     let expand_target =
         if is_active || hovered || state.assistant_active.get() || phase == Phase::Paused {
@@ -2038,17 +2046,6 @@ fn tick(state: &PillState, window: id, dt: f64) {
         rust_pill_shared::PILL_EXPAND_STIFFNESS,
         dt,
     );
-
-    // Loading offset
-    if phase == Phase::Loading {
-        let next_offset = rust_pill_shared::advance_loading_offset(
-            state.loading_offset.get(),
-            LOADING_SPEED,
-            dt,
-            reduced_motion(),
-        );
-        state.loading_offset.set(next_offset);
-    }
 
     // Tooltip animation (spring)
     // Hover-revealed in every phase except Paused, so the chevrons stay
