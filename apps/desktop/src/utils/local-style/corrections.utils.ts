@@ -39,6 +39,8 @@ type PatternRule = {
   confidence: number;
   allowProtected?: boolean;
   replacement: (match: RegExpExecArray) => string | null;
+  /** Widen the edit backwards, for a rule that also removes the separator before it. */
+  extendStart?: (text: string, start: number) => number;
 };
 
 const escapeRegExp = (value: string): string =>
@@ -74,8 +76,10 @@ const collectPatternEdits = (
     ? rule.pattern
     : new RegExp(rule.pattern.source, `${rule.pattern.flags}g`);
   for (const match of text.matchAll(pattern)) {
-    const start = match.index;
-    const end = start + match[0].length;
+    const start = rule.extendStart
+      ? rule.extendStart(text, match.index)
+      : match.index;
+    const end = match.index + match[0].length;
     if (!rule.allowProtected && overlapsProtectedSpan(start, end, spans)) {
       continue;
     }
@@ -116,16 +120,26 @@ const applyRule = (
 // Speech cleanup
 // ---------------------------------------------------------------------------
 
+const SEPARATOR = /[,\s]/u;
+
+const eatSeparatorsBefore = (text: string, start: number): number => {
+  let index = start;
+  while (index > 0 && SEPARATOR.test(text[index - 1])) index -= 1;
+  return index;
+};
+
 const FILLER_RULES: ReadonlyArray<{
   ruleId: string;
   pattern: RegExp;
   leadingOnly: boolean;
+  extendStart?: (text: string, start: number) => number;
 }> = [
   { ruleId: "filler.hesitation", pattern: FILLER_RE, leadingOnly: false },
   {
     ruleId: "filler.you-know-what-i-mean",
-    pattern: /(?:[,\s]+)?\byou know what i mean\b[.!?]?/giu,
+    pattern: /\byou know what i mean\b[.!?]?/giu,
     leadingOnly: false,
+    extendStart: eatSeparatorsBefore,
   },
   {
     ruleId: "filler.you-know-leading",
@@ -161,7 +175,7 @@ const runFillerRules = (
   trace: string[],
 ): string => {
   let out = text;
-  for (const { ruleId, pattern, leadingOnly } of FILLER_RULES) {
+  for (const { ruleId, pattern, leadingOnly, extendStart } of FILLER_RULES) {
     if (leadingOnly && !startsSentence) continue;
     out = applyRule(
       out,
@@ -172,6 +186,7 @@ const runFillerRules = (
         priority: 60,
         confidence: 0.9,
         replacement: () => "",
+        extendStart,
       },
       dictionaryTerms,
       trace,

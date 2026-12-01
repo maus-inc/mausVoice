@@ -58,6 +58,31 @@ describe("local style engine", () => {
     expect(run("send it Monday no wait Tuesday")).toBe("Send it Tuesday.");
   });
 
+  it("removes the spoken aside with the separator before it", () => {
+    expect(run("so, you know what i mean, the build is green")).toBe(
+      "The build is green.",
+    );
+    expect(run("you know what i mean the build is green")).toBe(
+      "The build is green.",
+    );
+    expect(run("the build is green, you know what i mean")).toBe(
+      "The build is green.",
+    );
+  });
+
+  it("leaves a word that merely contains the aside untouched", () => {
+    expect(run("sayou know what i mean builds fine")).toBe(
+      "Sayou know what I mean builds fine.",
+    );
+  });
+
+  it("scans a long separator run in linear time", () => {
+    const input = `${" ".repeat(40000)}the build is green`;
+    const started = performance.now();
+    expect(run(input)).toBe("The build is green.");
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it("collapses a repeated word", () => {
     expect(run("we we need to ship")).toBe("We need to ship.");
   });
