@@ -779,7 +779,7 @@ const PUNCTUATION_RULES: ReadonlyArray<PatternRule> = [
   {
     ruleId: "punctuation.space-before-close",
     category: "punctuation",
-    pattern: /(?<![ \t])\s+(?=[)\]])/gu,
+    pattern: /(?<!\s)\s+(?=[)\]])/gu,
     priority: 30,
     confidence: 0.85,
     replacement: () => "",
@@ -912,7 +912,7 @@ const WH_AUXILIARIES =
   "is|are|was|were|do|does|did|can|could|would|will|should|has|have|had";
 
 const QUESTION_OPENER_RE = new RegExp(
-  `^(?:(?:${AUXILIARY_OPENERS})\\s+(?:${QUESTION_SUBJECTS})\\b|(?:${WH_OPENERS})\\s+(?:${WH_AUXILIARIES})\\b)`,
+  String.raw`^(?:(?:${AUXILIARY_OPENERS})\s+(?:${QUESTION_SUBJECTS})\b|(?:${WH_OPENERS})\s+(?:${WH_AUXILIARIES})\b)`,
   "iu",
 );
 
