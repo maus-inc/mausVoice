@@ -328,6 +328,14 @@ fn draw_edge_gradient(
     ctx.restore();
 }
 
+/// The parts to draw for the current style and stage label. A text-only pill
+/// with no label falls back to the bar, so the pill is never left blank.
+fn loading_presentation(state: &PillState) -> rust_pill_shared::loading_arc::LoadingPresentation {
+    let stage_ref = state.stage_text.borrow();
+    let has_stage_text = rust_pill_shared::active_stage_text(stage_ref.as_deref()).is_some();
+    state.loading_style.get().presentation_for(has_stage_text)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_loading(
     ctx: &Ctx,
@@ -339,7 +347,7 @@ fn draw_loading(
     expand_t: f64,
     state: &PillState,
 ) {
-    if state.loading_style.get().presentation().arc {
+    if loading_presentation(state).arc {
         draw_loading_circular(ctx, rx, ry, pill_w, pill_h, radius, expand_t, state);
     } else {
         draw_loading_bar(ctx, rx, ry, pill_w, pill_h, radius, expand_t, state);
@@ -360,7 +368,7 @@ fn draw_loading_bar(
 ) {
     // `TextOnly` draws the text with no line and `LineOnly` the line with no
     // text, so the presentation decides which of the two reaches the layout.
-    let presentation = state.loading_style.get().presentation();
+    let presentation = loading_presentation(state);
     ctx.save();
     gfx::rounded_rect(ctx, rx, ry, pill_w, pill_h, radius);
     ctx.clip();
@@ -417,7 +425,9 @@ fn draw_loading_bar(
 
     ctx.restore();
 
-    draw_edge_gradient(ctx, rx, ry, pill_w, pill_h, radius, expand_t);
+    if presentation.bar {
+        draw_edge_gradient(ctx, rx, ry, pill_w, pill_h, radius, expand_t);
+    }
 }
 
 /// Draws the circular loading indicator beside the stage text, or alone for
@@ -463,12 +473,9 @@ fn draw_loading_circular(
     if let Some(stage) = stage {
         ctx.select_font_face("Satoshi", false, false);
         ctx.set_font_size(12.0);
-        let budget = layout.text_budget();
-        let stage = rust_pill_shared::text_fit::elide_to_width(stage, budget, "…", |s| {
-            ctx.text_extents(s).width
-        });
+        let stage = layout.fit_stage_text(stage, |s| ctx.text_extents(s).width);
         let ext = ctx.text_extents(&stage);
-        let tx = layout.text_left + (budget - ext.width) / 2.0 - ext.x_bearing;
+        let tx = layout.stage_text_x(ext.width) - ext.x_bearing;
         let ty = ry + (pill_h - ext.height) / 2.0 - ext.y_bearing;
         ctx.set_source_rgba(
             1.0,
@@ -2144,7 +2151,7 @@ fn wrap_text(ctx: &Ctx, text: &str, max_width: f64) -> Vec<String> {
 /// Core Graphics adapter for the shared ring painter.
 struct CgRing<'a>(&'a Ctx);
 
-rust_pill_shared::impl_cairo_ring_painter!(CgRing<'_>, TAU);
+rust_pill_shared::impl_cairo_ring_painter!(CgRing<'_>, TAU, |ctx| ctx.set_line_cap_round());
 
 fn draw_long_press_ring(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     let (x, y, w, h) = pill_position(state, ww, wh);

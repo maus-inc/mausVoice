@@ -276,6 +276,8 @@ export const SETTING_ENTRIES: SettingEntry[] = [
       "circular",
       "circular only",
       "verbatim",
+      "text only",
+      "moving line",
       "progress",
       "activity",
       "transcribing",

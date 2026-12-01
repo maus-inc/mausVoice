@@ -74,6 +74,29 @@ impl LoadingIndicatorStyle {
         }
     }
 
+    /// The parts drawn when the stage label may be absent.
+    ///
+    /// `TextOnly` with no label would paint an empty pill, so it falls back to
+    /// the sweeping bar. Every other style already draws what it promises.
+    pub fn presentation_for(self, has_stage_text: bool) -> LoadingPresentation {
+        let base = self.presentation();
+        if !has_stage_text && base.stage_text && !base.bar && !base.arc {
+            return LoadingPresentation {
+                bar: true,
+                arc: false,
+                stage_text: false,
+            };
+        }
+        if has_stage_text {
+            base
+        } else {
+            LoadingPresentation {
+                stage_text: false,
+                ..base
+            }
+        }
+    }
+
     /// True for both circular presentations, which share the arc and differ
     /// only in whether the stage text is drawn beside it.
     pub fn is_circular(self) -> bool {
@@ -138,6 +161,22 @@ impl CircularLoadingLayout {
     /// Horizontal pixel budget for eliding the stage text.
     pub fn text_budget(&self) -> f64 {
         (self.text_right - self.text_left).max(0.0)
+    }
+
+    /// The stage text elided with an ellipsis to fit the text budget.
+    ///
+    /// Every renderer calls this, so the label is trimmed the same way on each
+    /// platform. Only the measurement differs, and the caller supplies it.
+    pub fn fit_stage_text<F>(&self, stage: &str, measure: F) -> String
+    where
+        F: Fn(&str) -> f64,
+    {
+        crate::text_fit::elide_to_width(stage, self.text_budget(), "…", measure)
+    }
+
+    /// Left edge for a run of `text_w` that is centred in the text region.
+    pub fn stage_text_x(&self, text_w: f64) -> f64 {
+        self.text_left + (self.text_budget() - text_w) / 2.0
     }
 }
 
@@ -250,7 +289,9 @@ impl Iterator for ArcSegments {
         self.next_index += 1;
         let a0 = self.tail + self.step * k as f64;
         let a1 = a0 + self.step;
-        let t_end = (k + 1) as f64 / CIRCULAR_ARC_SEGMENTS as f64;
+        // The first piece is fully transparent and the last is `arc_alpha`, so
+        // the tail really does fade out as the doc comment promises.
+        let t_end = k as f64 / (CIRCULAR_ARC_SEGMENTS - 1) as f64;
         Some(RingSegment {
             x1: self.cx + self.radius * a0.cos(),
             y1: self.cy + self.radius * a0.sin(),
@@ -279,6 +320,7 @@ pub fn paint_circular_loading<P: RingPainter>(
         return;
     }
 
+    painter.set_round_caps();
     painter.begin_stroke([rgb.0, rgb.1, rgb.2, track_alpha], CIRCULAR_STROKE);
     for i in 0..=CIRCULAR_TRACK_POINTS {
         // The track starts at the top, the same origin the arc head uses.
@@ -317,10 +359,13 @@ mod tests {
         strokes: Vec<[f64; 4]>,
         points: usize,
         segments: Vec<RingSegment>,
+        /// Ordered log of calls, so a test can check what came before what.
+        events: Vec<&'static str>,
     }
 
     impl RingPainter for Recorder {
         fn begin_stroke(&mut self, rgba: [f64; 4], _width: f64) {
+            self.events.push("begin_stroke");
             self.strokes.push(rgba);
         }
         fn move_to(&mut self, _x: f64, _y: f64) {
@@ -330,6 +375,9 @@ mod tests {
             self.points += 1;
         }
         fn stroke(&mut self) {}
+        fn set_round_caps(&mut self) {
+            self.events.push("set_round_caps");
+        }
         fn fill_circle(&mut self, _cx: f64, _cy: f64, _r: f64, _rgba: [f64; 4]) {}
         fn shaded_segments<I: Iterator<Item = RingSegment>>(&mut self, segments: I) {
             self.segments.extend(segments);
@@ -381,6 +429,26 @@ mod tests {
         assert_eq!(p(LoadingIndicatorStyle::CircularOnly), (false, true, false));
         assert_eq!(p(LoadingIndicatorStyle::TextOnly), (false, false, true));
         assert_eq!(p(LoadingIndicatorStyle::LineOnly), (true, false, false));
+    }
+
+    #[test]
+    fn text_only_without_a_label_falls_back_to_the_bar() {
+        let fallback = LoadingIndicatorStyle::TextOnly.presentation_for(false);
+        assert!(fallback.bar, "an empty text-only pill must still show loading");
+        assert!(!fallback.arc);
+        assert!(!fallback.stage_text);
+        let labelled = LoadingIndicatorStyle::TextOnly.presentation_for(true);
+        assert!(!labelled.bar && !labelled.arc && labelled.stage_text);
+    }
+
+    #[test]
+    fn styles_keep_their_shape_without_a_label() {
+        let verbatim = LoadingIndicatorStyle::Verbatim.presentation_for(false);
+        assert_eq!((verbatim.bar, verbatim.arc, verbatim.stage_text), (true, false, false));
+        let circular = LoadingIndicatorStyle::Circular.presentation_for(false);
+        assert!(circular.arc && !circular.stage_text);
+        let line_only = LoadingIndicatorStyle::LineOnly.presentation_for(false);
+        assert_eq!((line_only.bar, line_only.arc, line_only.stage_text), (true, false, false));
     }
 
     #[test]
@@ -497,6 +565,49 @@ mod tests {
     }
 
     #[test]
+    fn round_caps_are_requested_before_the_first_stroke() {
+        let layout = circular_loading_layout(0.0, 0.0, 120.0, 32.0, true);
+        let mut rec = Recorder::default();
+        paint_circular_loading(&mut rec, &layout, 0.25, 1.0, (1.0, 1.0, 1.0));
+        assert_eq!(rec.events.first(), Some(&"set_round_caps"), "{:?}", rec.events);
+        assert_eq!(
+            rec.events.iter().filter(|e| **e == "set_round_caps").count(),
+            1,
+            "{:?}",
+            rec.events
+        );
+    }
+
+    #[test]
+    fn stage_text_is_centred_in_the_text_region() {
+        let layout = circular_loading_layout(0.0, 0.0, 200.0, 32.0, true);
+        let budget = layout.text_budget();
+        assert!(budget > 0.0);
+        let text_w = 40.0;
+        let x = layout.stage_text_x(text_w);
+        assert!((x - (layout.text_left + (budget - text_w) / 2.0)).abs() < 1e-12);
+        assert!(x >= layout.text_left, "text must not start left of its region");
+        assert!(
+            x + text_w <= layout.text_left + budget + 1e-9,
+            "a centred run must stay inside the region"
+        );
+    }
+
+    #[test]
+    fn stage_text_is_elided_to_the_budget_before_placement() {
+        let layout = circular_loading_layout(0.0, 0.0, 200.0, 32.0, true);
+        let budget = layout.text_budget();
+        // A monospace-like measure: every char is 10px wide.
+        let measure = |s: &str| s.chars().count() as f64 * 10.0;
+        let long = "x".repeat(200);
+        let fitted = layout.fit_stage_text(&long, measure);
+        let fitted_w = measure(fitted.as_str());
+        assert!(fitted_w <= budget, "fitted width {fitted_w} over {budget}");
+        assert!(fitted.ends_with('…'), "elided text should end with an ellipsis");
+        assert_eq!(layout.fit_stage_text("Sending", measure), "Sending");
+    }
+
+    #[test]
     fn arc_brightens_toward_its_leading_end() {
         let layout = circular_loading_layout(0.0, 0.0, 120.0, 32.0, true);
         let mut rec = Recorder::default();
@@ -504,6 +615,7 @@ mod tests {
         assert_eq!(rec.segments.len(), CIRCULAR_ARC_SEGMENTS);
         let alphas: Vec<f64> = rec.segments.iter().map(|s| s.rgba[3]).collect();
         assert!(alphas.windows(2).all(|w| w[0] < w[1]), "alphas {alphas:?}");
+        assert_eq!(alphas[0], 0.0, "the tail must reach zero opacity");
         let last = *alphas.last().unwrap();
         assert!((last - CIRCULAR_ARC_ALPHA).abs() < 1e-12);
     }

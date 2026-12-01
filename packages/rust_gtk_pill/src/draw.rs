@@ -254,7 +254,11 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
 /// Cairo adapter for the shared ring painter.
 struct CairoRing<'a>(&'a cairo::Context);
 
-rust_pill_shared::impl_cairo_ring_painter!(CairoRing<'_>, 2.0 * PI);
+rust_pill_shared::impl_cairo_ring_painter!(
+    CairoRing<'_>,
+    2.0 * PI,
+    |cr| cr.set_line_cap(cairo::LineCap::Round)
+);
 
 fn draw_long_press_ring(
     cr: &cairo::Context,
@@ -417,6 +421,14 @@ fn draw_stage_scrim(cr: &cairo::Context, scrim: &rust_pill_shared::LoadingStageS
     let _ = cr.restore();
 }
 
+/// The parts to draw for the current style and stage label. A text-only pill
+/// with no label falls back to the bar, so the pill is never left blank.
+fn loading_presentation(state: &PillState) -> rust_pill_shared::loading_arc::LoadingPresentation {
+    let stage_ref = state.stage_text.borrow();
+    let has_stage_text = rust_pill_shared::active_stage_text(stage_ref.as_deref()).is_some();
+    state.loading_style.get().presentation_for(has_stage_text)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_loading(
     cr: &cairo::Context,
@@ -428,7 +440,7 @@ fn draw_loading(
     expand_t: f64,
     state: &PillState,
 ) {
-    if state.loading_style.get().presentation().arc {
+    if loading_presentation(state).arc {
         draw_loading_circular(cr, rx, ry, pill_w, pill_h, radius, expand_t, state);
     } else {
         draw_loading_bar(cr, rx, ry, pill_w, pill_h, radius, expand_t, state);
@@ -449,7 +461,7 @@ fn draw_loading_bar(
     expand_t: f64,
     state: &PillState,
 ) {
-    let presentation = state.loading_style.get().presentation();
+    let presentation = loading_presentation(state);
     cr.save().ok();
     rounded_rect(cr, rx, ry, pill_w, pill_h, radius);
     cr.clip();
@@ -579,8 +591,7 @@ fn draw_loading_circular(
             cairo::FontWeight::Normal,
         );
         cr.set_font_size(12.0);
-        let budget = layout.text_budget();
-        let stage = rust_pill_shared::text_fit::elide_to_width(stage, budget, "…", |s| {
+        let stage = layout.fit_stage_text(stage, |s| {
             cr.text_extents(s).map(|ext| ext.width()).unwrap_or(0.0)
         });
         // Same measurement rule as the verbatim label: skip the frame rather
@@ -593,7 +604,7 @@ fn draw_loading_circular(
                 rust_pill_shared::loading_stage_text_alpha(expand_t),
             );
             cr.move_to(
-                layout.text_left + (budget - ext.width()) / 2.0 - ext.x_bearing(),
+                layout.stage_text_x(ext.width()) - ext.x_bearing(),
                 ry + (pill_h - ext.height()) / 2.0 - ext.y_bearing(),
             );
             let _ = cr.show_text(&stage);

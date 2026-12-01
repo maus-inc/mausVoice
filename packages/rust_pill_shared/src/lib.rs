@@ -1233,6 +1233,9 @@ impl RingPaint {
 /// used to be reimplemented per platform and drifted; the loop now lives in
 /// [`paint_ring`] and each backend only supplies these primitives.
 pub trait RingPainter {
+    /// Use round line caps for every stroke that follows, so the arc and the
+    /// track end the same way on every platform.
+    fn set_round_caps(&mut self);
     /// Start a stroked path in `rgba` at `width`.
     fn begin_stroke(&mut self, rgba: [f64; 4], width: f64);
     fn move_to(&mut self, x: f64, y: f64);
@@ -1421,8 +1424,13 @@ pub fn pill_radius(pill_w: f64, pill_h: f64, inflate: f64) -> f64 {
 /// `0`; Cairo's `Result`-returning `stroke`/`fill` are discarded uniformly.
 #[macro_export]
 macro_rules! impl_cairo_ring_painter {
-    ($ty:ty, $tau:expr) => {
+    ($ty:ty, $tau:expr, |$cr:ident| $cap:expr) => {
         impl $crate::RingPainter for $ty {
+            fn set_round_caps(&mut self) {
+                let $cr = &self.0;
+                $cap;
+            }
+
             fn begin_stroke(&mut self, rgba: [f64; 4], width: f64) {
                 self.0.set_line_width(width);
                 self.0.set_source_rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
@@ -1994,10 +2002,6 @@ pub struct RingState {
     /// animate, and a locate is the one indication whose whole content is the
     /// outline, so it still shows, just without motion.
     locate_still: Cell<bool>,
-    /// Scratch buffer for the Windows Direct2D ring painter's stroked path. The
-    /// painter borrows it, so a fresh Vec is not allocated on every paint while
-    /// the pill is held or loading. The GTK and macOS painters do not use it.
-    path_scratch: RefCell<Vec<(f64, f64, f64)>>,
 }
 
 impl Default for RingState {
@@ -2013,7 +2017,6 @@ impl Default for RingState {
             locate_active: Cell::new(false),
             locate_elapsed: Cell::new(0.0),
             locate_still: Cell::new(false),
-            path_scratch: RefCell::new(Vec::new()),
         }
     }
 }
@@ -2025,11 +2028,6 @@ impl RingState {
 
     pub fn alpha(&self) -> f64 {
         self.alpha.get()
-    }
-
-    /// The reusable path buffer for stroking the ring and the loading arc.
-    pub fn path_scratch(&self) -> &RefCell<Vec<(f64, f64, f64)>> {
-        &self.path_scratch
     }
 
     pub fn release_progress(&self) -> f64 {
@@ -4904,7 +4902,30 @@ mod tests {
                 circular.contains("loading_stage_text_alpha("),
                 "{crate_dir}"
             );
-            assert!(circular.contains("layout.text_left"), "{crate_dir}");
+            // The text is elided to the budget, then drawn at the x position
+            // the layout gives it. Check the draw call's own x argument, not
+            // just that the name appears, so a text draw at the arc's edge
+            // fails here. Whitespace is ignored so formatting does not matter.
+            let squashed: String = circular.chars().filter(|c| !c.is_whitespace()).collect();
+            let x_arg = match crate_dir {
+                "rust_gtk_pill" => "cr.move_to(layout.stage_text_x(",
+                "rust_macos_pill" => "lettx=layout.stage_text_x(",
+                _ => "draw_text_top_left(&stage,layout.stage_text_x(",
+            };
+            assert!(
+                squashed.contains(x_arg),
+                "{crate_dir}: text x must come from stage_text_x"
+            );
+            assert!(
+                squashed.find("fit_stage_text(").unwrap() < squashed.find(x_arg).unwrap(),
+                "{crate_dir}: text must be fitted before it is placed"
+            );
+            if crate_dir == "rust_macos_pill" {
+                assert!(
+                    squashed.contains("ctx.move_to(tx,ty)"),
+                    "{crate_dir}: tx must be the draw x"
+                );
+            }
             assert!(
                 !circular.contains("loading_scrim_for_centered_text!("),
                 "{crate_dir}"

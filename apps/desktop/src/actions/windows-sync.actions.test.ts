@@ -120,35 +120,18 @@ describe("pushPillLoadingIndicatorToNative", () => {
     invokeMock.mockImplementation(() => Promise.resolve());
   });
 
-  it("pushes the verbatim style, including the default", async () => {
-    await pushPillLoadingIndicatorToNative("verbatim");
+  it.each([
+    "verbatim",
+    "circular",
+    "circular-only",
+    "text-only",
+    "line-only",
+  ] as const)("pushes the %s style in one invoke", async (style) => {
+    await pushPillLoadingIndicatorToNative(style);
     expect(invokeMock).toHaveBeenCalledTimes(1);
-    expect(invokeMock).toHaveBeenCalledWith("set_pill_loading_indicator", {
-      style: "verbatim",
+    expect(invokeMock).toHaveBeenLastCalledWith("set_pill_loading_indicator", {
+      style,
     });
-  });
-
-  it("pushes the circular style", async () => {
-    await pushPillLoadingIndicatorToNative("circular");
-    expect(invokeMock).toHaveBeenCalledWith("set_pill_loading_indicator", {
-      style: "circular",
-    });
-  });
-
-  it("pushes the circular only style", async () => {
-    await pushPillLoadingIndicatorToNative("circular-only");
-    expect(invokeMock).toHaveBeenCalledWith("set_pill_loading_indicator", {
-      style: "circular-only",
-    });
-  });
-
-  it("pushes the text only and line only styles", async () => {
-    for (const style of ["text-only", "line-only"] as const) {
-      await pushPillLoadingIndicatorToNative(style);
-      expect(invokeMock).toHaveBeenCalledWith("set_pill_loading_indicator", {
-        style,
-      });
-    }
   });
 
   it("propagates a native rejection so the caller can log it", async () => {

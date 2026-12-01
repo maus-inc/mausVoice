@@ -7,7 +7,8 @@ import { ensureUiHarness } from "../../test/helpers/jsdom-ui-harness";
 const mocks = vi.hoisted(() => ({
   prefs: { pillLoadingIndicator: "text-only" } as
     { pillLoadingIndicator: string } | undefined,
-  push: vi.fn(() => Promise.resolve()),
+  push: vi.fn((_style: string) => Promise.resolve()),
+  warning: vi.fn(),
 }));
 
 vi.mock("../actions/windows-sync.actions", () => ({
@@ -23,7 +24,7 @@ vi.mock("../utils/user.utils", () => ({
 }));
 
 vi.mock("../utils/log.utils", () => ({
-  getLogger: () => ({ warning: vi.fn() }),
+  getLogger: () => ({ warning: mocks.warning }),
 }));
 
 import { usePushPillLoadingIndicator } from "./pill-loading-indicator.hooks";
@@ -35,12 +36,17 @@ const Probe = ({ isMainWindow }: { isMainWindow: boolean }) => {
   return null;
 };
 
+/** Lets queued promise callbacks run. */
+const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
 describe("usePushPillLoadingIndicator", () => {
   let container: HTMLDivElement;
   let root: Root;
 
   beforeEach(() => {
-    mocks.push.mockClear();
+    mocks.push.mockReset();
+    mocks.push.mockImplementation(() => Promise.resolve());
+    mocks.warning.mockReset();
     mocks.prefs = { pillLoadingIndicator: "text-only" };
     container = document.createElement("div");
     document.body.append(container);
@@ -73,5 +79,81 @@ describe("usePushPillLoadingIndicator", () => {
       root.render(<Probe isMainWindow />);
     });
     expect(mocks.push).toHaveBeenCalledWith("verbatim");
+  });
+
+  it("pushes each live change once, and not again when nothing changed", async () => {
+    await act(async () => {
+      root.render(<Probe isMainWindow />);
+    });
+    expect(mocks.push).toHaveBeenCalledTimes(1);
+
+    mocks.prefs = { pillLoadingIndicator: "circular" };
+    await act(async () => {
+      root.render(<Probe isMainWindow />);
+    });
+    expect(mocks.push).toHaveBeenCalledTimes(2);
+    expect(mocks.push).toHaveBeenLastCalledWith("circular");
+
+    await act(async () => {
+      root.render(<Probe isMainWindow />);
+    });
+    expect(mocks.push).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends one push at a time and coalesces changes made while one is in flight", async () => {
+    const resolvers: Array<() => void> = [];
+    mocks.push.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    const sent = () => mocks.push.mock.calls.map(([style]) => style);
+
+    await act(async () => {
+      root.render(<Probe isMainWindow />);
+    });
+    mocks.prefs = { pillLoadingIndicator: "circular" };
+    await act(async () => {
+      root.render(<Probe isMainWindow />);
+    });
+    mocks.prefs = { pillLoadingIndicator: "line-only" };
+    await act(async () => {
+      root.render(<Probe isMainWindow />);
+    });
+
+    // Only the first push is in flight. The two later choices wait, and only
+    // the newest of them is kept.
+    expect(sent()).toEqual(["text-only"]);
+
+    resolvers[0]();
+    await flush();
+    expect(sent()).toEqual(["text-only", "line-only"]);
+
+    resolvers[1]();
+    await flush();
+    expect(sent()).toEqual(["text-only", "line-only"]);
+  });
+
+  it("logs once and keeps going when a native push fails", async () => {
+    mocks.push
+      .mockRejectedValueOnce(new Error("native pill unavailable"))
+      .mockResolvedValue(undefined);
+
+    await act(async () => {
+      root.render(<Probe isMainWindow />);
+    });
+    await flush();
+    expect(mocks.warning).toHaveBeenCalledTimes(1);
+    expect(mocks.warning.mock.calls[0][0]).toContain(
+      "Failed to push pill loading indicator to native pill",
+    );
+
+    mocks.prefs = { pillLoadingIndicator: "circular" };
+    await act(async () => {
+      root.render(<Probe isMainWindow />);
+    });
+    await flush();
+    expect(mocks.push).toHaveBeenLastCalledWith("circular");
   });
 });

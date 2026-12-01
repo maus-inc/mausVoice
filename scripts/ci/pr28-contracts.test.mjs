@@ -4762,10 +4762,12 @@ describe("native pill loading animation behind stage text", () => {
       // style, and the dispatch assertion below pins that routing.
       const rawFn = rawDraw.split("fn draw_loading_bar(")[1].split("\n}\n")[0];
       const dispatch = rawDraw.split("fn draw_loading(")[1].split("\n}\n")[0];
+      // Match the else branch itself. A bare call anywhere in the dispatcher
+      // would still pass if the arc and bar branches were swapped.
       assert.match(
         dispatch,
-        /\bdraw_loading_bar\(/,
-        `${platform}: draw_loading must route the verbatim style to draw_loading_bar`,
+        /else\s*\{\s*draw_loading_bar\(/,
+        `${platform}: draw_loading must route the non-arc styles to draw_loading_bar in its else branch`,
       );
       const body = rawFn
         .split("\n")

@@ -10,12 +10,18 @@ import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import { SettingGroup } from "./SettingRow";
 import { PillLoadingIndicatorSetting } from "./PillLoadingIndicatorSetting";
 
-const { setPillLoadingIndicatorMock } = vi.hoisted(() => ({
+const { setPillLoadingIndicatorMock, motion } = vi.hoisted(() => ({
   setPillLoadingIndicatorMock: vi.fn(() => Promise.resolve()),
+  motion: { reduce: false },
 }));
 
 vi.mock("../../actions/user.actions", () => ({
   setPillLoadingIndicator: setPillLoadingIndicatorMock,
+}));
+
+vi.mock("framer-motion", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("framer-motion")>()),
+  useReducedMotion: () => motion.reduce,
 }));
 
 vi.mock("react-intl", async (importOriginal) => {
@@ -32,6 +38,7 @@ let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   setPillLoadingIndicatorMock.mockClear();
+  motion.reduce = false;
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -112,6 +119,31 @@ it("shows a decorative placeholder beside every option in the menu", () => {
     expect(preview).not.toBeNull();
     expect(preview?.getAttribute("alt")).toBe("");
     expect(preview?.getAttribute("aria-hidden")).toBe("true");
+  }
+});
+
+it("shows the static poster beside every option when reduced motion is on", () => {
+  motion.reduce = true;
+  renderSetting();
+  openMenu();
+
+  const srcs = menuOptions().map((item) => item.querySelector("img")?.src);
+  expect(srcs).toHaveLength(5);
+  for (const src of srcs) {
+    expect(src).toMatch(/-still\.png/);
+    expect(src).not.toMatch(/\.webp/);
+  }
+});
+
+it("shows the looping preview beside every option when reduced motion is off", () => {
+  renderSetting();
+  openMenu();
+
+  const srcs = menuOptions().map((item) => item.querySelector("img")?.src);
+  expect(srcs).toHaveLength(5);
+  for (const src of srcs) {
+    expect(src).toMatch(/\.webp/);
+    expect(src).not.toMatch(/-still\.png/);
   }
 });
 

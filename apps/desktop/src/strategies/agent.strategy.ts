@@ -111,9 +111,13 @@ export class AgentStrategy extends BaseStrategy {
       getLogger().info(
         `Sending chat message (${sanitizedTranscript.length} chars)`,
       );
-      // A label, not null: the text-only loading style draws nothing without one.
+      // The label covers only the short window before the draft is saved.
+      // It is cleared at that point, so the rest of the agent run shows the
+      // loading bar rather than a stale "Sending".
       sendPillStageText(getIntl().formatMessage({ defaultMessage: "Sending" }));
-      await sendChatMessage(this.conversationId, sanitizedTranscript);
+      await sendChatMessage(this.conversationId, sanitizedTranscript, () =>
+        sendPillStageText(null),
+      );
 
       return {
         shouldContinue: true,

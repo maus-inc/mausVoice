@@ -7,7 +7,6 @@ import {
 } from "@maus-inc/types";
 import { getIntl } from "../i18n";
 import { getAppState } from "../store";
-import { getLogger } from "../utils/log.utils";
 import { normalizeDictationLimitMinutes } from "../utils/dictation-limit.utils";
 import { normalizeHandsFreeDelayMs } from "../utils/hands-free-delay.utils";
 import {
@@ -17,7 +16,6 @@ import {
 import { refreshUpdatesForChannelChange } from "./updater.actions";
 
 import { updateUserPreferences } from "./user-actions-core";
-import { pushPillLoadingIndicatorToNative } from "./windows-sync.actions";
 
 /**
  * Turns the held microphone on or off.
@@ -330,6 +328,8 @@ export const setPillLocateGestureModifier = async (
   );
 };
 
+// Saving the preference is the whole job here. The native push follows the
+// stored value in `usePushPillLoadingIndicator`, so each change is pushed once.
 export const setPillLoadingIndicator = async (
   style: PillLoadingIndicator,
 ): Promise<void> => {
@@ -342,13 +342,6 @@ export const setPillLoadingIndicator = async (
         "Failed to save pill loading indicator preference. Please try again.",
     }),
   );
-  try {
-    await pushPillLoadingIndicatorToNative(style);
-  } catch (error) {
-    getLogger().warning(
-      `Failed to push pill loading indicator to native pill: ${error}`,
-    );
-  }
 };
 
 export const setHallucinationFilterEnabled = async (

@@ -175,14 +175,15 @@ pub const PILL_LOADING_INDICATOR_VALUES: &[&str] = &[
 ];
 
 /// Maps a stored or received loading indicator value onto the accept-list.
+///
+/// Reads the accept-list itself rather than repeating it, so a sixth style
+/// added there is accepted here with no second edit.
 pub fn normalize_pill_loading_indicator(value: &str) -> &'static str {
-    match value {
-        "circular" => "circular",
-        "circular-only" => "circular-only",
-        "text-only" => "text-only",
-        "line-only" => "line-only",
-        _ => "verbatim",
-    }
+    PILL_LOADING_INDICATOR_VALUES
+        .iter()
+        .copied()
+        .find(|known| *known == value)
+        .unwrap_or("verbatim")
 }
 
 fn default_pill_loading_indicator() -> String {
@@ -305,5 +306,13 @@ mod pill_loading_indicator_tests {
     #[test]
     fn default_value_is_verbatim() {
         assert_eq!(default_pill_loading_indicator(), "verbatim");
+    }
+
+    #[test]
+    fn every_listed_value_is_accepted_as_itself() {
+        for value in PILL_LOADING_INDICATOR_VALUES {
+            assert_eq!(normalize_pill_loading_indicator(value), *value);
+        }
+        assert_eq!(PILL_LOADING_INDICATOR_VALUES.len(), 5);
     }
 }

@@ -97,8 +97,9 @@ is added as a third option, `Circular only` (wire value `circular-only`), placed
 
 In `Circular only` the arc uses the same geometry, timing, alphas and reduced-motion frame as
 `Circular`. The stage text is not drawn, and the arc is centred by the layout that already
-handles a pill without text. The renderers pick the mode with `LoadingIndicatorStyle::
-is_circular()` and suppress the text with `shows_stage_text()`.
+handles a pill without text. The renderers pick what to draw with
+`LoadingIndicatorStyle::presentation_for()` and suppress the text with
+`shows_stage_text()`.
 
 Consequences, which the Appearance control describes to the user:
 
@@ -123,4 +124,5 @@ Consequences:
 
 - `Moving line` shows no status text while loading. Like `Circular only`, the line alone does not say what the app is doing, so the control's description says so.
 - `Text only` has no moving element. The stage text changes as the transcription moves from Transcribing to Polishing to Inserting, and that change is the progress signal. The placeholder shows this switching in a loop. Under reduced motion the stage text still shows the current state.
+- `Text only` with no stage label falls back to the sweeping line, so the pill is never blank. `presentation_for()` applies that rule. The label is cleared once the chat draft is saved, so without the fallback an agent run would show an empty pill.
 - The placeholders are captured from the GTK pill with the background removed, as animated WebP at 30 fps with alpha, and a static poster for reduced motion. macOS and Windows draw the same presentations from the shared table, but their placeholders are the GTK captures, so they are not an on-device capture of those platforms.

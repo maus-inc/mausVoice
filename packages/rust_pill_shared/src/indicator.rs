@@ -215,6 +215,37 @@ mod tests {
     }
 
     #[test]
+    fn loading_turn_restarts_on_entry_holds_within_loading_and_clears_on_idle() {
+        let pill = DictationIndicator::<Wire>::default();
+        pill.loading_turn.set(0.6);
+        pill.apply_phase(Wire::Loading, 1, || false, || ());
+        assert_eq!(
+            pill.loading_turn.get(),
+            0.0,
+            "entering loading starts the arc at the top"
+        );
+
+        pill.loading_turn.set(0.4);
+        pill.apply_phase(Wire::Loading, 2, || false, || ());
+        assert_eq!(
+            pill.loading_turn.get(),
+            0.4,
+            "a repeated loading phase must not restart the arc"
+        );
+
+        pill.apply_phase(Wire::Idle, 3, || false, || ());
+        assert_eq!(pill.loading_turn.get(), 0.0, "idle clears the arc");
+
+        pill.loading_turn.set(0.3);
+        pill.apply_phase(Wire::Recording, 4, || false, || ());
+        assert_eq!(
+            pill.loading_turn.get(),
+            0.3,
+            "leaving loading for a new take does not touch the arc"
+        );
+    }
+
+    #[test]
     fn new_take_after_loading_sweeps_the_banner_and_stage_not_the_wave() {
         let pill = DictationIndicator::<Wire>::default();
         pill.apply_phase(Wire::Loading, 1, || false, || ());

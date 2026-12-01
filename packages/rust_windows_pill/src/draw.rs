@@ -316,6 +316,14 @@ fn draw_edge_gradient(
     gfx.restore();
 }
 
+/// The parts to draw for the current style and stage label. A text-only pill
+/// with no label falls back to the bar, so the pill is never left blank.
+fn loading_presentation(state: &PillState) -> rust_pill_shared::loading_arc::LoadingPresentation {
+    let stage_ref = state.stage_text.borrow();
+    let has_stage_text = rust_pill_shared::active_stage_text(stage_ref.as_deref()).is_some();
+    state.loading_style.get().presentation_for(has_stage_text)
+}
+
 fn draw_loading(
     gfx: &mut Gfx,
     rx: f64,
@@ -325,7 +333,7 @@ fn draw_loading(
     expand_t: f64,
     state: &PillState,
 ) {
-    if state.loading_style.get().presentation().arc {
+    if loading_presentation(state).arc {
         draw_loading_circular(gfx, rx, ry, pill_w, pill_h, expand_t, state);
     } else {
         draw_loading_bar(gfx, rx, ry, pill_w, pill_h, expand_t, state);
@@ -345,7 +353,7 @@ fn draw_loading_bar(
 ) {
     // `TextOnly` draws the text with no line and `LineOnly` the line with no
     // text, so the presentation decides which of the two reaches the layout.
-    let presentation = state.loading_style.get().presentation();
+    let presentation = loading_presentation(state);
     gfx.save();
     gfx.clip_rounded_rect(
         rx,
@@ -419,7 +427,9 @@ fn draw_loading_bar(
 
     gfx.restore();
 
-    draw_edge_gradient(gfx, rx, ry, pill_w, pill_h, expand_t, state);
+    if presentation.bar {
+        draw_edge_gradient(gfx, rx, ry, pill_w, pill_h, expand_t, state);
+    }
 }
 
 /// Draws the circular loading indicator beside the stage text, or alone for
@@ -458,7 +468,7 @@ fn draw_loading_circular(
         stage.is_some(),
     );
     rust_pill_shared::loading_arc::paint_circular_loading(
-        &mut D2DRing::new(gfx, state.ring.path_scratch().borrow_mut()),
+        &mut D2DRing::new(gfx, state.path_scratch.borrow_mut()),
         &layout,
         state.loading_turn.get(),
         expand_t,
@@ -466,15 +476,12 @@ fn draw_loading_circular(
     );
 
     if let Some(stage) = stage {
-        let budget = layout.text_budget();
-        let stage = rust_pill_shared::text_fit::elide_to_width(stage, budget, "…", |s| {
-            gfx.measure_text(s, 12.0, false).0
-        });
+        let stage = layout.fit_stage_text(stage, |s| gfx.measure_text(s, 12.0, false).0);
         let (text_w, text_h) = gfx.measure_text(&stage, 12.0, false);
         let text_alpha = rust_pill_shared::loading_stage_text_alpha(expand_t);
         gfx.draw_text_top_left(
             &stage,
-            layout.text_left + (budget - text_w) / 2.0,
+            layout.stage_text_x(text_w),
             ry + (pill_h - text_h) / 2.0,
             12.0,
             false,
@@ -2309,6 +2316,11 @@ impl<'a> D2DRing<'a> {
 }
 
 impl rust_pill_shared::RingPainter for D2DRing<'_> {
+    fn set_round_caps(&mut self) {
+        // Every Windows line draw already uses `round_stroke_style`, which is
+        // round-capped, so there is no per-stroke state to set.
+    }
+
     fn begin_stroke(&mut self, rgba: [f64; 4], width: f64) {
         self.rgba = rgba;
         self.width = width;
@@ -2341,7 +2353,7 @@ impl rust_pill_shared::RingPainter for D2DRing<'_> {
 fn draw_long_press_ring(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
     let (x, y, w, h) = pill_position(state, ww, wh);
     rust_pill_shared::paint_ring_frame(
-        &mut D2DRing::new(gfx, state.ring.path_scratch().borrow_mut()),
+        &mut D2DRing::new(gfx, state.path_scratch.borrow_mut()),
         state,
         rust_pill_shared::PillRect::new(x, y, w, h),
         LONG_PRESS_OUTLINE_COLOR,

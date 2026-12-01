@@ -44,8 +44,12 @@ export type PillLocateGestureModifier = "none" | "alt" | "shift" | "control";
 export type PillResetMonitorStrategy = "current" | "cursor";
 
 /**
- * Loading indicator the native pill draws: the sweeping bar, the circular arc
- * beside the stage text, or the circular arc alone.
+ * Loading indicator the native pill draws while a transcription runs:
+ * - `verbatim`: the sweeping bar behind the stage text (the default).
+ * - `circular`: the circular arc beside the stage text.
+ * - `circular-only`: the circular arc alone.
+ * - `text-only`: the stage text alone.
+ * - `line-only`: the sweeping bar alone (labelled "Moving line" in the UI).
  */
 export type PillLoadingIndicator =
   "verbatim" | "circular" | "circular-only" | "text-only" | "line-only";

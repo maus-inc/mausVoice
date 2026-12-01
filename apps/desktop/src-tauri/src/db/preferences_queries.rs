@@ -762,7 +762,8 @@ mod tests {
                 "updateChannel": "v54",
                 "keepMicrophoneReady": true,
                 "microphonePrerollSeconds": 37.25,
-                "microphoneLingerMs": 5000
+                "microphoneLingerMs": 5000,
+                "pillLoadingIndicator": "circular"
             }"#,
         )
         .expect("deserialize a fully populated preferences value");
