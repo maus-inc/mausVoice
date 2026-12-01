@@ -738,7 +738,11 @@ export const VoiceActivationSettingsSection = () => {
       <StartPhraseRow
         value={startDraft}
         onChange={setStartDraft}
-        onBlur={() => void setVoiceActivationStartPhrase(startDraft)}
+        onBlur={() => {
+          if (startDraft !== startPhrase) {
+            void setVoiceActivationStartPhrase(startDraft);
+          }
+        }}
         placeholder={intl.formatMessage({ defaultMessage: "Hey Maus" })}
         ariaLabel={intl.formatMessage({ defaultMessage: "Start phrase" })}
         invalid={invalid}
@@ -746,7 +750,11 @@ export const VoiceActivationSettingsSection = () => {
       <StopPhraseRow
         value={stopDraft}
         onChange={setStopDraft}
-        onBlur={() => void setVoiceActivationStopPhrase(stopDraft)}
+        onBlur={() => {
+          if (stopDraft !== stopPhrase) {
+            void setVoiceActivationStopPhrase(stopDraft);
+          }
+        }}
         placeholder={intl.formatMessage({ defaultMessage: "Stop listening" })}
         ariaLabel={intl.formatMessage({ defaultMessage: "Stop phrase" })}
         invalid={invalid}

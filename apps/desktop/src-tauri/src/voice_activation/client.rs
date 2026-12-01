@@ -24,7 +24,7 @@ impl HttpTranscriber {
             .map_err(|error| format!("invalid voice activation sidecar url: {error}"))?;
         let loopback_host = matches!(
             parsed.host_str(),
-            Some("127.0.0.1") | Some("localhost") | Some("::1") | Some("[::1]")
+            Some("127.0.0.1") | Some("localhost") | Some("::1")
         );
         if !matches!(parsed.scheme(), "http" | "https") || !loopback_host {
             return Err("the voice activation sidecar must be a loopback http URL".to_owned());
