@@ -332,30 +332,30 @@ const assertCaptureRate = (runDir, name) => {
 
 const assets = (only) => {
   const known = LOCALES.flatMap((locale) =>
-    STYLES.map((style) => runName(locale, style)),
+    STYLES.map((style) => ({ locale, style, name: runName(locale, style) })),
   );
-  if (only && !known.includes(only)) {
+  if (only && !known.some((run) => run.name === only)) {
     throw new Error(
-      `unknown run "${only}": expected one of ${known.join(", ")}`,
+      `unknown run "${only}": expected one of ${known.map((run) => run.name).join(", ")}`,
     );
   }
+  const selected = known.filter((run) => !only || run.name === only);
+  // Check every selected run before anything is deleted or written, so a
+  // rejected run cannot leave the asset folder with some locales missing.
+  for (const { name } of selected)
+    assertCaptureRate(join(WORK_DIR, "runs", name), name);
   if (!only) rmSync(ASSETS_DIR, { recursive: true, force: true });
-  for (const locale of LOCALES) {
+  for (const { locale, style, name } of selected) {
     const dir = join(ASSETS_DIR, locale);
     mkdirSync(dir, { recursive: true });
-    for (const style of STYLES) {
-      const name = runName(locale, style);
-      if (only && only !== name) continue;
-      const runDir = join(WORK_DIR, "runs", name);
-      assertCaptureRate(runDir, name);
-      const drawn = drawnFrames(decodeCrop(join(runDir, "frames-raw")));
-      const matted = matte(drawn, unionBox(drawn));
-      encode(matted, join(dir, `${style}.webp`), { still: false });
-      encode(matted, join(dir, `${style}-still.png`), { still: true });
-      console.log(
-        `[previews] ${locale} ${style}: ${matted.frames.length} frames, ${matted.width}x${matted.height}`,
-      );
-    }
+    const runDir = join(WORK_DIR, "runs", name);
+    const drawn = drawnFrames(decodeCrop(join(runDir, "frames-raw")));
+    const matted = matte(drawn, unionBox(drawn));
+    encode(matted, join(dir, `${style}.webp`), { still: false });
+    encode(matted, join(dir, `${style}-still.png`), { still: true });
+    console.log(
+      `[previews] ${locale} ${style}: ${matted.frames.length} frames, ${matted.width}x${matted.height}`,
+    );
   }
 };
 
