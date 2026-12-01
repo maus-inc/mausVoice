@@ -1,7 +1,7 @@
 # Voice activation: architecture and engine decision
 
 Date: 2026-11-29
-Status: foundation implemented, engine adapter pending
+Status: implemented, hardware validation pending
 Issue: #415
 
 ## Intent
@@ -64,9 +64,8 @@ The parts that do not depend on the engine choice are complete and unit-tested.
   stop detected, finalising, unavailable, recovering. It owns cooldowns,
   duplicate suppression, low-confidence rejection, and the rule that a stop can
   only fire while dictating.
-- `ring.rs` is a bounded rolling window on an absolute sample timeline. It
-  recovers the speech spoken while the detector was still processing the phrase.
-- `boundary.rs` converts a detected phrase span into the exact audio range that
+- `boundary.rs` keeps the bounded window on an absolute sample timeline and
+  converts a detected phrase span into the exact audio range that
   may reach transcription, with a silence guard and clamping to the recording.
 - `phrase.rs` normalises and validates phrases and maps the three user-facing
   sensitivity levels onto coherent engine thresholds.
@@ -200,7 +199,7 @@ The settings surface was revised because the first version felt like a prototype
 
 ## 2026-12-01: Audio boundary and disable behaviour
 
-CodeAnt found three gaps in the voice activation path. Two are fixed here.
+CodeAnt found four gaps in the voice activation path. Two are fixed here.
 
 - The warm seed is trimmed before the chunk callback receives it. The
   previous code drained the seed from the recording buffer after
