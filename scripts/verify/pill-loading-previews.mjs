@@ -313,6 +313,23 @@ const encode = ({ frames, width, height }, outFile, { still = false }) => {
 
 // With a run name (`zh-CN-circular`), only that run is matted and the rest of the
 // assets are left as they are. Without one, every asset is rebuilt.
+// The frames are played back at the encoder's rate, so a capture that arrived
+// at another rate plays too fast or too slow. A stall while another job runs
+// does this: the frames bunch up and the clip runs at several times the speed.
+// Such a run must be recorded again, not encoded.
+const CAPTURE_FPS_RANGE = [25, 35];
+const assertCaptureRate = (runDir, name) => {
+  const { captureFps } = JSON.parse(
+    readFileSync(join(runDir, "timeline.json"), "utf8"),
+  );
+  const [low, high] = CAPTURE_FPS_RANGE;
+  if (!(captureFps >= low && captureFps <= high)) {
+    throw new Error(
+      `${name}: captured at ${captureFps} fps, expected ${low}-${high}; record it again`,
+    );
+  }
+};
+
 const assets = (only) => {
   const known = LOCALES.flatMap((locale) =>
     STYLES.map((style) => runName(locale, style)),
@@ -330,6 +347,7 @@ const assets = (only) => {
       const name = runName(locale, style);
       if (only && only !== name) continue;
       const runDir = join(WORK_DIR, "runs", name);
+      assertCaptureRate(runDir, name);
       const drawn = drawnFrames(decodeCrop(join(runDir, "frames-raw")));
       const matted = matte(drawn, unionBox(drawn));
       encode(matted, join(dir, `${style}.webp`), { still: false });
