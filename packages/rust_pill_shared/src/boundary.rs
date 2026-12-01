@@ -305,6 +305,7 @@ impl Default for BoundaryInfluence {
 /// edge anyone meets; a fullscreen application is, and is just as large. Extent
 /// cannot separate them -- a fullscreen video and a desktop wallpaper are the same
 /// rectangle -- so the platform must say which it is.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WindowCover {
     /// The window's bounds, in the same space as the pill and monitor.
     pub rect: MonitorRect,
@@ -473,6 +474,147 @@ fn vertical_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, i8
 /// and its calm counterpart handle. Printing `NONE` here instead would take
 /// the indication away from the people who asked for less motion.
 pub fn window_contact(
+    pill: MonitorRect,
+    window: Option<WindowCover>,
+    monitor: MonitorRect,
+    _reduced_motion: bool,
+) -> WindowContact {
+    window_contact_with_edge(pill, window, monitor, None, _reduced_motion)
+}
+
+/// The monitor edge the pill is pressed against, in the pill's own coordinate
+/// space.
+///
+/// The pill cannot cross an exposed monitor edge: [`crate::edge::ease_axis`]
+/// clamps it to a resting line `gap` inside the edge, and a fast fling only gets
+/// closer, never past. So the depth a window edge reports -- how far the pill has
+/// travelled *past* the edge -- is structurally zero here, and reusing it would
+/// describe a contact that can never happen. What the clamp does produce is a
+/// pill sitting on that line with the pointer still pushing into it, and that
+/// pressure is the honest measure of an edge being pressed.
+///
+/// `exposed` names which monitor sides are desktop edges rather than seams
+/// between two screens. The distinction matters twice: a seam is something the
+/// pill may cross and a desk edge is not, and pressing a seam would fight the
+/// monitor-crossing deformation instead of composing with it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EdgeContact {
+    /// Depth of the `min` (top/left) and `max` (bottom/right) edges, 0..1. The
+    /// pill reports one line per axis, so only one of these can be non-zero.
+    pub depth_min_x: f64,
+    pub depth_max_x: f64,
+    pub depth_min_y: f64,
+    pub depth_max_y: f64,
+}
+
+impl EdgeContact {
+    pub const NONE: Self = Self {
+        depth_min_x: 0.0,
+        depth_max_x: 0.0,
+        depth_min_y: 0.0,
+        depth_max_y: 0.0,
+    };
+
+    /// Build from the signed distance of the pill *centre* from the resting line
+    /// on each side, plus the clamp `gap` and the band depth.
+    ///
+    /// `offset` is how far the centre already sits, in units of `gap`: 0 means the
+    /// pill is at its resting line with nothing pushing it, 1 means the pointer is
+    /// pulling it a full gap further into the edge. Anything the ease refuses to
+    /// give is exactly the pressure this reads.
+    pub fn of_pressure(
+        offset_min_x: f64,
+        offset_max_x: f64,
+        offset_min_y: f64,
+        offset_max_y: f64,
+    ) -> Self {
+        let depth = |o: f64| (o / EDGE_PRESS_SPAN).clamp(0.0, 1.0);
+        Self {
+            depth_min_x: depth(offset_min_x),
+            depth_max_x: depth(offset_max_x),
+            depth_min_y: depth(offset_min_y),
+            depth_max_y: depth(offset_max_y),
+        }
+    }
+
+    /// The dominant side on each axis as `(depth, side)`, matching
+    /// [`WindowContact`]'s convention: `+1` presses the far edge inward.
+    fn axes(self) -> ((f64, i8), (f64, i8)) {
+        let pick = |min: f64, max: f64| {
+            let (min, max) = (min.clamp(0.0, 1.0), max.clamp(0.0, 1.0));
+            if min > max {
+                (min, PRESS_LEFT)
+            } else if max > 0.0 {
+                (max, PRESS_RIGHT)
+            } else {
+                (0.0, 0)
+            }
+        };
+        (
+            pick(self.depth_min_x, self.depth_max_x),
+            pick(self.depth_min_y, self.depth_max_y),
+        )
+    }
+}
+
+/// How much further than the resting line the pointer must pull before the
+/// screen edge is at full contact. In units of the edge system's own resting
+/// gap, so the indication is a property of the edge rather than of the display.
+///
+/// One gap is deliberately not "a few pixels": the ease is clamped, so a real
+/// pull can travel a whole gap into the edge and still move the pill by nothing.
+pub const EDGE_PRESS_SPAN: f64 = 1.0;
+
+/// Combine an application-window contact with a monitor-edge one.
+///
+/// The two boundaries are one interaction, not two animations: the issue asks
+/// for "one understandable interaction model" and warns against two systems
+/// fighting over the shape. Whichever boundary is pressed harder on an axis owns
+/// that axis, and the two are never summed -- a sum would over-drive a pill
+/// caught between a window edge and a desk edge, which is the common case and the
+/// exact instability the brief calls out.
+pub fn compose_contact(window: WindowContact, edge: EdgeContact) -> WindowContact {
+    let (window_x, window_y) = (
+        (window.depth_x, window.toward_x),
+        (window.depth_y, window.toward_y),
+    );
+    let ((edge_x_depth, edge_x_side), (edge_y_depth, edge_y_side)) = edge.axes();
+    // Deeper wins; an exact tie keeps the window, because it is the boundary the
+    // user is looking at and the one that moves when they do.
+    let axis = |mine: (f64, i8), theirs: (f64, i8)| {
+        if theirs.0 > mine.0 + f64::EPSILON {
+            theirs
+        } else {
+            mine
+        }
+    };
+    let (depth_x, toward_x) = axis(window_x, (edge_x_depth, edge_x_side));
+    let (depth_y, toward_y) = axis(window_y, (edge_y_depth, edge_y_side));
+    WindowContact {
+        depth_x,
+        depth_y,
+        toward_x,
+        toward_y,
+    }
+}
+
+/// [`window_contact`] with the monitor edge composed in.
+pub fn window_contact_with_edge(
+    pill: MonitorRect,
+    window: Option<WindowCover>,
+    monitor: MonitorRect,
+    edge: Option<EdgeContact>,
+    reduced_motion: bool,
+) -> WindowContact {
+    let base = window_contact_only(pill, window, monitor, reduced_motion);
+    match edge {
+        Some(edge) => compose_contact(base, edge),
+        None => base,
+    }
+}
+
+/// The window half of [`window_contact`], without the monitor edge.
+fn window_contact_only(
     pill: MonitorRect,
     window: Option<WindowCover>,
     monitor: MonitorRect,
@@ -1066,6 +1208,100 @@ mod tests {
             "the press must narrow past the seam alone: {bw}"
         );
         assert!(bx > 46.0 || (bx - 46.0).abs() < 1e-9);
+    }
+
+    /// The monitor edge is a boundary the pill cannot cross, which is why it
+    /// needs its own measure rather than the window one.
+    #[test]
+    fn a_pressed_screen_edge_names_the_side_and_only_at_pressure() {
+        // Nothing pushing: the pill sits on its resting line and must be at rest.
+        let calm = EdgeContact::of_pressure(0.0, 0.0, 0.0, 0.0);
+        assert_eq!(calm, EdgeContact::NONE);
+        assert_eq!(calm.axes(), ((0.0, 0), (0.0, 0)));
+        // The pointer pulling the bottom edge a full gap into the clamp.
+        let floor = EdgeContact::of_pressure(0.0, 0.0, 0.0, EDGE_PRESS_SPAN);
+        let ((dx, sx), (dy, sy)) = floor.axes();
+        assert_eq!((dx, sx), (0.0, 0), "the horizontal axis is untouched");
+        assert_eq!((dy, sy), (1.0, PRESS_RIGHT));
+        // Halfway in gives half the press, so the indication builds instead of
+        // appearing.
+        let half = EdgeContact::of_pressure(0.0, 0.0, 0.0, EDGE_PRESS_SPAN / 2.0);
+        assert!((half.axes().1 .0 - 0.5).abs() < 1e-12);
+        // The top edge is the other sign on the same axis.
+        let ceiling = EdgeContact::of_pressure(0.0, 0.0, EDGE_PRESS_SPAN, 0.0);
+        assert_eq!(ceiling.axes().1, (1.0, PRESS_LEFT));
+    }
+
+    #[test]
+    fn pressure_beyond_one_span_is_capped_not_overdriven() {
+        let hard = EdgeContact::of_pressure(0.0, 4.0 * EDGE_PRESS_SPAN, 0.0, 0.0);
+        assert!((hard.axes().0 .0 - 1.0).abs() < 1e-12);
+        // A non-finite or negative pull must not read as contact.
+        let junk = EdgeContact::of_pressure(f64::NAN, -3.0, 0.0, 0.0);
+        assert_eq!(junk.axes(), ((0.0, 0), (0.0, 0)));
+    }
+
+    /// A pill caught between a window edge and a desk edge is the common case and
+    /// the one the brief calls out as needing a predictable answer.
+    #[test]
+    fn the_deeper_boundary_owns_the_axis_and_the_two_never_sum() {
+        let window = WindowContact {
+            depth_x: 0.4,
+            depth_y: 0.0,
+            toward_x: PRESS_LEFT,
+            toward_y: 0,
+        };
+        let edge = EdgeContact::of_pressure(0.0, EDGE_PRESS_SPAN, 0.0, 0.0);
+        let both = compose_contact(window, edge);
+        // The edge is deeper, so it owns the axis rather than adding to the window.
+        assert!((both.depth_x - 1.0).abs() < 1e-12, "got {}", both.depth_x);
+        assert_eq!(both.toward_x, PRESS_RIGHT);
+        // And a shallow edge loses to a deep window.
+        let shallow = EdgeContact::of_pressure(0.0, EDGE_PRESS_SPAN * 0.1, 0.0, 0.0);
+        let window_wins = compose_contact(window, shallow);
+        assert!((window_wins.depth_x - 0.4).abs() < 1e-12);
+        assert_eq!(window_wins.toward_x, PRESS_LEFT);
+        // An exact tie keeps the window, the boundary the user is looking at.
+        let tie = EdgeContact::of_pressure(0.0, EDGE_PRESS_SPAN * 0.4, 0.0, 0.0);
+        assert_eq!(compose_contact(window, tie).toward_x, PRESS_LEFT);
+        // Either way the composed depth never exceeds a single full contact.
+        assert!(both.depth_x <= 1.0 && window_wins.depth_x <= 1.0);
+    }
+
+    #[test]
+    fn a_window_and_a_screen_edge_on_different_axes_both_survive() {
+        let window = WindowContact {
+            depth_x: 1.0,
+            depth_y: 0.0,
+            toward_x: PRESS_RIGHT,
+            toward_y: 0,
+        };
+        let edge = EdgeContact::of_pressure(0.0, 0.0, 0.0, EDGE_PRESS_SPAN);
+        let both = compose_contact(window, edge);
+        assert_eq!(both.toward_x, PRESS_RIGHT);
+        assert_eq!(both.toward_y, PRESS_RIGHT);
+        assert!((both.depth_x - 1.0).abs() < 1e-12);
+        assert!((both.depth_y - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn without_a_screen_edge_the_window_answer_is_unchanged() {
+        let pill = MonitorRect::without_id(40.0, 100.0, 120.0, 32.0);
+        let window = WindowCover::of(MonitorRect::without_id(160.0, 0.0, 400.0, 600.0));
+        let monitor = MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
+        let plain = window_contact(pill, Some(window), monitor, false);
+        let composed = window_contact_with_edge(pill, Some(window), monitor, None, false);
+        assert_eq!(plain, composed);
+        // With no window at all, the edge alone is still reported: a pill pressed
+        // into the desktop floor must respond even over bare wallpaper.
+        let bare = window_contact_with_edge(
+            pill,
+            None,
+            monitor,
+            Some(EdgeContact::of_pressure(0.0, 0.0, 0.0, EDGE_PRESS_SPAN)),
+            false,
+        );
+        assert!(bare.depth_y > 0.0, "the desktop floor is a boundary too");
     }
 
     #[test]

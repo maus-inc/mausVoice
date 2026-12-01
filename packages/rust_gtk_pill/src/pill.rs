@@ -2154,6 +2154,14 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
         if let Some(contact) =
             application_window_contact(window, state, (mx, my, mw, mh), (cx, cy), rm)
         {
+            // One interaction, not two: the monitor edge the pill is pressed into
+            // composition is resolved in the shared crate, so a pill caught between
+            // a window edge and the desk edge gets one predictable answer instead of
+            // two animations fighting over the shape.
+            let contact = rust_pill_shared::boundary::compose_contact(
+                contact,
+                screen_edge_contact(window, state, (mx, my, mw, mh)),
+            );
             state.boundary.borrow_mut().set_target(contact);
         }
     }
@@ -2169,6 +2177,81 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
         .boundary
         .borrow_mut()
         .advance(SPRING_STIFFNESS, dt, rm);
+}
+
+/// How far the pill is pressed into an exposed monitor edge.
+///
+/// The drag clamp already stops the pill [`rust_pill_shared::edge::EDGE_REST_GAP`]
+/// inside an exposed edge and gives up nothing to a hard fling, so the pill never
+/// *crosses* one -- which is why the window measure cannot describe it. What the
+/// clamp does leave is the gap between where the pointer put the pill and where
+/// the edge allowed it, and that suppressed travel is the pressure.
+///
+/// The comparison is against the same work-area rectangle the clamp uses, offset
+/// by the resting gap, so the two can never disagree about where the edge is.
+/// Only exposed sides count: a seam between two screens is something the pill may
+/// cross, and pressing it would fight the monitor-crossing deformation.
+fn screen_edge_contact(
+    window: &gtk::Window,
+    state: &PillState,
+    work: (f64, f64, f64, f64),
+) -> rust_pill_shared::boundary::EdgeContact {
+    // Reduced motion removes the elastic shape, and the screen edge is elastic
+    // shape like any other. Its safe gap is already enforced by the drag clamp,
+    // which is not a preference, so nothing is lost by answering here.
+    if crate::pill::reduced_motion() {
+        return rust_pill_shared::boundary::EdgeContact::NONE;
+    }
+    let scale = x11::x11_root_scale(window);
+    if !scale.is_finite() || scale <= 0.0 {
+        return rust_pill_shared::boundary::EdgeContact::NONE;
+    }
+    let Some(live) = x11_pill_center(state, scale) else {
+        return rust_pill_shared::boundary::EdgeContact::NONE;
+    };
+    let (_, root_y) = match live.root {
+        Some(root) => root,
+        None => return rust_pill_shared::boundary::EdgeContact::NONE,
+    };
+    let pill_h = state.draw_height.get() * scale;
+    edge_pressure(root_y, pill_h, work.1, work.3, scale)
+}
+
+/// The pressure arithmetic, split from the window plumbing so it can be tested.
+///
+/// The pill centre is where the drag clamp acts, so the resting lines are measured
+/// to the centre: one gap plus half the pill inside each work-area edge. How much
+/// further than that line the pointer is pulling is the pressure, in units of the
+/// gap -- the clamp holds the pill still there, so this keeps growing while the
+/// drag continues.
+fn edge_pressure(
+    centre_y: f64,
+    pill_h: f64,
+    work_y: f64,
+    work_h: f64,
+    scale: f64,
+) -> rust_pill_shared::boundary::EdgeContact {
+    let gap = rust_pill_shared::edge::EDGE_REST_GAP * scale;
+    if !centre_y.is_finite()
+        || !work_y.is_finite()
+        || !work_h.is_finite()
+        || work_h <= 0.0
+        || !gap.is_finite()
+        || gap <= 0.0
+    {
+        return rust_pill_shared::boundary::EdgeContact::NONE;
+    }
+    let half = pill_h / 2.0;
+    let top_line = work_y + gap + half;
+    let bottom_line = work_y + work_h - gap - half;
+    let pushed_top = (top_line - centre_y) / gap;
+    let pushed_bottom = (centre_y - bottom_line) / gap;
+    rust_pill_shared::boundary::EdgeContact::of_pressure(
+        0.0,
+        0.0,
+        pushed_top.max(0.0),
+        pushed_bottom.max(0.0),
+    )
 }
 
 /// How much the application window under the pill is shaping it, per backend.
@@ -3112,6 +3195,49 @@ mod painted_deformation_tests {
         state.expand_t.set(1.0);
         state.current_level.set(0.6);
         state
+    }
+
+    /// The screen edge has to be reachable, and by the right side.
+    ///
+    /// The shared tests prove the arithmetic and the flags prove the call exists,
+    /// but neither would notice the sign inverted -- a pill dragged into the floor
+    /// pressing its ceiling -- so this drives the real measurement at real
+    /// geometry.
+    #[test]
+    fn a_pill_dragged_into_the_desk_floor_presses_the_bottom_edge() {
+        let scale = 1.0;
+        let (work_y, work_h) = (0.0, 1040.0);
+        let pill_h = 32.0;
+        let gap = rust_pill_shared::edge::EDGE_REST_GAP * scale;
+        let bottom_line = work_y + work_h - gap - pill_h / 2.0;
+        let top_line = work_y + gap + pill_h / 2.0;
+        // Sitting on its resting line: nothing is pushing it.
+        let resting = edge_pressure(bottom_line, pill_h, work_y, work_h, scale);
+        assert_eq!(resting, rust_pill_shared::boundary::EdgeContact::NONE);
+        // Dragged a full gap past the line, which is where the clamp holds it.
+        let floor = edge_pressure(bottom_line + gap, pill_h, work_y, work_h, scale);
+        assert_eq!(floor.depth_max_y, 1.0, "the floor must press: {floor:?}");
+        assert_eq!(floor.depth_min_y, 0.0, "the ceiling must not: {floor:?}");
+        assert_eq!(
+            (floor.depth_min_x, floor.depth_max_x),
+            (0.0, 0.0),
+            "the side walls must not: {floor:?}"
+        );
+        // And the mirror, so an inverted sign cannot pass.
+        let ceiling = edge_pressure(top_line - gap, pill_h, work_y, work_h, scale);
+        assert_eq!(ceiling.depth_min_y, 1.0, "the ceiling must press");
+        assert_eq!(ceiling.depth_max_y, 0.0);
+        // Halfway between the line and full pressure is half a press.
+        let half = edge_pressure(bottom_line + gap / 2.0, pill_h, work_y, work_h, scale);
+        assert!((half.depth_max_y - 0.5).abs() < 1e-12, "got {half:?}");
+        // Moving *away* from the floor is not a press on anything.
+        let away = edge_pressure(400.0, pill_h, work_y, work_h, scale);
+        assert_eq!(away, rust_pill_shared::boundary::EdgeContact::NONE);
+        // A work area with no height cannot say where its edges are.
+        assert_eq!(
+            edge_pressure(400.0, pill_h, 0.0, 0.0, scale),
+            rust_pill_shared::boundary::EdgeContact::NONE
+        );
     }
 
     fn settle(state: &PillState, contact: rust_pill_shared::boundary::WindowContact) {
