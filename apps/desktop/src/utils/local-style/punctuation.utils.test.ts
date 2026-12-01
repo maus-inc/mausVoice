@@ -136,6 +136,17 @@ describe("restorePunctuation", () => {
     ).toBe("the meeting is on monday. then we ship the release");
   });
 
+  it("keeps a dictated paragraph break and puts the mark before it", () => {
+    // Collapsing the blank line to a space merged two paragraphs the speaker
+    // had separated on purpose.
+    expect(restore("we shipped the build\n\nthen we checked the logs")).toBe(
+      "We shipped the build.\n\nThen we checked the logs",
+    );
+    expect(restore("we shipped the build then we checked the logs")).toBe(
+      "We shipped the build. Then we checked the logs",
+    );
+  });
+
   it("keeps an emoji whole when a list cue is dropped before it", () => {
     // The drop moves the new sentence's start onto the emoji, which is a
     // surrogate pair in UTF-16. Slicing it one unit wide emitted half a pair.

@@ -314,6 +314,12 @@ describe("local style engine", () => {
     );
   });
 
+  it("keeps a paragraph break the speaker dictated", () => {
+    expect(run("we shipped the build\n\nthen we checked the logs")).toBe(
+      "We shipped the build.\n\nThen we checked the logs.",
+    );
+  });
+
   it("leaves notes that already carry headings and list items intact", () => {
     const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
       [NOTES_TONE_ID]: { headings: true, listMarker: "bullet" },

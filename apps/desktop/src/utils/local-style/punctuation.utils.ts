@@ -879,7 +879,11 @@ const assemble = (
     // speaker dictated "Tuesday," and the next clause starts a sentence, so the
     // comma goes and the full stop takes its place, not "Tuesday,.".
     if (boundary.mark !== ",") out = out.replace(/[,;:]$/u, "");
-    out += `${boundary.mark} `;
+    // A dictated paragraph break is a pause the speaker made. Collapsing it to
+    // a space would merge two paragraphs, so the mark goes before the break.
+    const separator = text.slice(cut, boundary.textStart);
+    out += boundary.mark;
+    out += separator.includes("\n") ? separator : " ";
     // A boundary that lands inside quoted, code or dictionary text must not
     // change its case: the speaker's own words are what the span protects.
     const insideSpan = spans.some(
