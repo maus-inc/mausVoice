@@ -4471,11 +4471,6 @@ mod monitor_query_tests {
 #[cfg(test)]
 mod boundary_window_tests {
     use super::{is_boundary_window, is_desktop_class};
-    use windows::Win32::Foundation::HWND;
-
-    fn handle(raw: isize) -> HWND {
-        HWND(raw as *mut core::ffi::c_void)
-    }
 
     /// The regression three reviewers found, and the property the fix turns on.
     ///
