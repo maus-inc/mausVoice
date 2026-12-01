@@ -845,6 +845,15 @@ fn wire_events(wiring: Wiring) {
         state_motion.hover_probe_x.set(mx);
         state_motion.hover_probe_y.set(my);
 
+        // The input shape is padded past the body for hover, so the cursor is
+        // named from the pointer every time it moves rather than set once on
+        // the window: a hand in the padding would sit over transparent canvas.
+        if let Some(gdk_win) = win_motion.window() {
+            let dragging = state_motion.dragging.get();
+            let on_body = input::is_on_pill_at(&state_motion, mx, my);
+            input::set_drag_cursor(&gdk_win, on_body, dragging);
+        }
+
         cancel_long_press_if_moved(&state_motion, mx, my);
 
         // While dragging on Wayland, record the newest pointer sample; the frame
@@ -901,7 +910,7 @@ fn wire_events(wiring: Wiring) {
             state_press.drag_last_x.set(x);
             state_press.drag_last_y.set(y);
             if let Some(gdk_window) = win_press.window() {
-                input::set_drag_cursor(&gdk_window, true);
+                input::set_drag_cursor(&gdk_window, true, true);
             }
         }
         glib::Propagation::Proceed
@@ -951,7 +960,8 @@ fn wire_events(wiring: Wiring) {
         state_click.hover_probe_x.set(rx);
         state_click.hover_probe_y.set(ry);
         if let Some(gdk_window) = win_click.window() {
-            input::set_drag_cursor(&gdk_window, false);
+            let on_body = input::is_on_pill_at(&state_click, rx, ry);
+            input::set_drag_cursor(&gdk_window, on_body, false);
         }
         glib::Propagation::Proceed
     });
@@ -1331,15 +1341,6 @@ pub fn run(receiver: Receiver<InMessage>, restored_position: Option<ParkedWindow
             seed_layout_baseline(window, &state_realize);
         });
     }
-
-    // The body is a draggable surface, so the pointer says so before the first
-    // press: an open hand over the pill, closed while it is held. The window's
-    // input shape is the body itself, so this never shows over the canvas.
-    window.connect_realize(|window| {
-        if let Some(gdk_window) = window.window() {
-            input::set_drag_cursor(&gdk_window, false);
-        }
-    });
 
     let state_alloc = state.clone();
     window.connect_size_allocate(move |_, alloc| {

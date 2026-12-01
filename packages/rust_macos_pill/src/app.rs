@@ -633,7 +633,7 @@ extern "C" fn mouse_entered(_this: &Object, _sel: Sel, _event: id) {}
 extern "C" fn cursor_update(this: &Object, _sel: Sel, event: id) {
     with_ctx(|ctx| unsafe {
         let loc: NSPoint = msg_send![event, locationInWindow];
-        let view_loc = convert_point_to_view(this as *const _ as *mut _, loc);
+        let view_loc = convert_point_to_view((this as *const Object).cast_mut(), loc);
         let on_pill = input::is_on_pill_at(&ctx.state, view_loc.x, view_loc.y);
         let cursor: id = if ctx.state.pointer_down.get() && on_pill {
             msg_send![class!(NSCursor), closedHandCursor]
@@ -678,7 +678,7 @@ extern "C" fn mouse_up(_this: &Object, _sel: Sel, event: id) {
         if !was_dragging && !ctx.state.drag_cancelled.get() {
             unsafe {
                 let loc: NSPoint = msg_send![event, locationInWindow];
-                let view_loc = convert_point_to_view(_this as *const _ as *mut _, loc);
+                let view_loc = convert_point_to_view((_this as *const Object).cast_mut(), loc);
                 input::handle_click(&ctx.state, view_loc.x, view_loc.y);
             }
         }
@@ -687,7 +687,7 @@ extern "C" fn mouse_up(_this: &Object, _sel: Sel, event: id) {
         // body; the tracking area will not fire again while it stays inside.
         unsafe {
             let loc: NSPoint = msg_send![event, locationInWindow];
-            let view_loc = convert_point_to_view(_this as *const _ as *mut _, loc);
+            let view_loc = convert_point_to_view((_this as *const Object).cast_mut(), loc);
             let on_pill = input::is_on_pill_at(&ctx.state, view_loc.x, view_loc.y);
             let cursor: id = if on_pill {
                 msg_send![class!(NSCursor), openHandCursor]

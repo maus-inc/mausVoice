@@ -532,8 +532,23 @@ fn rest_axis_between_edges(pos: f64, min: f64, max: f64, rest_min: bool, rest_ma
     if !pos.is_finite() || !min.is_finite() || !max.is_finite() {
         return pos;
     }
-    let span = (max - min).max(0.0);
-    if rest_min && rest_max && span <= 2.0 * EDGE_REST_GAP {
+    // Reversed bounds are a work area narrower than the pill, which no clamp
+    // can satisfy and which `f64::clamp` panics on. Collapse to the near edge.
+    if max <= min {
+        return min;
+    }
+    // A line needs one gap of room per exposed side. Where there is room for
+    // none the line cannot exist, so the axis falls back to the hard clamp
+    // instead of pushing the pill past the far edge to honour it.
+    let mut needed = 0.0;
+    if rest_min {
+        needed += EDGE_REST_GAP;
+    }
+    if rest_max {
+        needed += EDGE_REST_GAP;
+    }
+    let span = max - min;
+    if span <= needed {
         return pos.clamp(min, max);
     }
     let mut out = pos;
@@ -1287,5 +1302,23 @@ mod tests {
             rest_point(4.0, 4.0, (MIN, MIN, MAX, MAX), Some(dead)),
             (4.0, 4.0)
         );
+    }
+
+    /// A work area narrower than the pill hands the resting map reversed
+    /// bounds. `f64::clamp` panics on those, so the axis has to collapse to
+    /// the near edge instead of asking it.
+    #[test]
+    fn reversed_bounds_collapse_instead_of_panicking() {
+        assert!(rest_axis(5.0, 100.0, 50.0).is_finite());
+        assert!(rest_axis(5.0, 100.0, 50.0) <= 100.0);
+    }
+
+    /// One exposed side in a work area with no room for the line still has to
+    /// come back finite and inside the work area, rather than pushing the pill
+    /// past the far edge to honour a line it cannot reach.
+    #[test]
+    fn one_exposed_side_in_a_narrow_work_area_stays_inside() {
+        let rested = rest_axis_between_edges(3.0, 0.0, 8.0, true, false);
+        assert!(rested >= 0.0 && rested <= 8.0, "the axis left the work area");
     }
 }

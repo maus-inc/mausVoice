@@ -177,10 +177,18 @@ pub struct DragFrame {
 /// Keeps a displacement on the side of zero that its target is on, so the
 /// spring can overshoot the resting line but never the drag map.
 fn hold_outside_the_map(value: f64, target: f64) -> f64 {
-    if target >= 0.0 {
+    if target > 0.0 {
         value.max(0.0)
-    } else {
+    } else if target < 0.0 {
         value.min(0.0)
+    } else if value.is_finite() {
+        // A zero target is the hand moving, not a side of the map. The
+        // displacement keeps the sign it already has and the spring carries it
+        // to zero from there, instead of snapping across on right and bottom
+        // edges, where the give is negative.
+        value
+    } else {
+        0.0
     }
 }
 
@@ -1585,6 +1593,17 @@ mod tests {
             after - before >= 0.25,
             "the release stopped the window dead: {before} -> {after}"
         );
+    }
+
+    /// The give on the right and bottom edges is negative, so a zero target
+    /// must not flip it to the other side of the map: that is a one-frame snap
+    /// instead of the spring easing the window back to the hand.
+    #[test]
+    fn a_moving_hand_does_not_snap_a_negative_give() {
+        assert!(hold_outside_the_map(-3.0, 0.0) < -2.9, "the give snapped to zero");
+        assert!(hold_outside_the_map(3.0, 0.0) > 2.9, "the give snapped to zero");
+        assert!(hold_outside_the_map(-3.0, 1.0) > -0.1, "the give crossed the map");
+        assert!(hold_outside_the_map(3.0, -1.0) < 0.1, "the give crossed the map");
     }
 
     /// Drags the pointer from `from` to `to` at about 4px a frame, then holds

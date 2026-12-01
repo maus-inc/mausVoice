@@ -80,14 +80,17 @@ release, because the settle then overshoots the resting line.
 
 ## Consequences
 
-The last twelve pixels of hand travel now move the window ten pixels, and a
-release or a dwell brings it back to the line. One rule describes every edge
-case, so the band depth, its cubic, and the 23.4px grab offset are gone from the
-code and the docs.
+The last twelve pixels of hand travel now move the window 8.34px, because the
+drag map reaches 3.66px on the boundary rather than the 2px floor, and a release
+or a dwell brings it back to the line. One rule describes every edge case, so the
+band depth, its cubic, and the 23.4px grab offset are gone from the code and the
+docs.
 
-The give is only 10px. That is deliberate: it is the space between the line and
-the boundary, and any larger give would either move the resting line outward or
-let the window cross the boundary. A future request for a longer magnetic
+The band is 10px wide — the distance between the resting line and the drag floor
+— and a hand on the boundary itself uses 8.34px of it. That is deliberate: the
+space between the line and the boundary is what a hand can give, and any larger
+give would either move the resting line outward or let the window cross the
+boundary. A future request for a longer magnetic
 approach has to move one of the two constants and say which.
 
 Ratio 0.9 is subcritical, so the displacement crosses its target by about 0.6px

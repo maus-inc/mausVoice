@@ -3250,6 +3250,19 @@ fn end_drag(hwnd: HWND, state: &PillState, persist_position: bool) -> bool {
         }
     }
 
+    // A release can land off the body, and no WM_MOUSEMOVE follows to replace
+    // the size-all cursor the held drag was showing. Hand the cursor back when
+    // the pointer is off the pill; over the body the next move re-arms it, so
+    // this only corrects the case that has no next move.
+    unsafe {
+        let mut point = POINT::default();
+        let _ = GetCursorPos(&mut point);
+        let (cx, cy) = state.pointer_to_canvas(point.x as f64, point.y as f64);
+        if !input::is_on_pill_at(state, cx, cy) {
+            SetCursor(LoadCursorW(None, IDC_ARROW).ok());
+        }
+    }
+
     was_dragging
 }
 

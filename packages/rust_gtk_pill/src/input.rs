@@ -96,10 +96,18 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
 }
 
 /// Names a cursor over the pill so the body reads as something to pick up:
-/// a hand that is open at rest and closes while the pill is held. The window's
-/// input shape is the pill body, so this never shows over the transparent part
-/// of the canvas.
-pub(crate) fn set_drag_cursor(gdk_window: &gdk::Window, grabbing: bool) {
+/// a hand that is open at rest and closes while the pill is held.
+///
+/// The window's input shape is the hover region, which is padded past the body
+/// so a dwell can start before the edge, so the cursor cannot be set on the
+/// window once and left there: the padding would show a hand over transparent
+/// canvas. Callers pass the pointer's own position, and the window gets a hand
+/// only over the painted body, or anywhere at all while the pill is held.
+pub(crate) fn set_drag_cursor(gdk_window: &gdk::Window, on_body: bool, grabbing: bool) {
+    if !on_body && !grabbing {
+        gdk_window.set_cursor(None);
+        return;
+    }
     let name = if grabbing { "grabbing" } else { "grab" };
     if let Some(cursor) = gdk::Cursor::from_name(&gdk_window.display(), name) {
         gdk_window.set_cursor(Some(&cursor));
