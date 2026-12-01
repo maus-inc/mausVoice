@@ -27,6 +27,11 @@ on:
       - "scripts/ci/verify-scripts-load.test.mjs"
       - "scripts/ci/install-chromium-cache.test.mjs"
       - "scripts/verify/install-chromium.mjs"
+      # The ui-capture overlay guard reads the skill's scripts, so a change to
+      # any of them is exactly the edit most likely to break it. Name both the
+      # suite and the skill it reads, or the guard only runs on unrelated edits.
+      - "scripts/ci/ui-capture-overlay.test.mjs"
+      - ".agents/skills/ui-capture/**"
       # The guard reads these, so a change to one of them is exactly the edit
       # most likely to break it and the one that would not start the job.
       - "scripts/verify/**"
@@ -334,6 +339,16 @@ jobs:
         # module-scope shadowing bug is invisible to a parser and to every other
         # gate here, so it gets its own.
         run: node --test scripts/ci/verify-scripts-load.test.mjs
+      - name: Test the ui-capture overlay click-position invariant
+        # The recording overlay draws the click ring/ripple. A scale keyframe on
+        # the same node that carried the positioning translate used to snap both
+        # indicators to the top-left corner for the whole animation. The fix put
+        # the translate on a marker wrapper and the scale on a child; this guard
+        # runs the real overlay in a DOM stub and asserts the indicator stays on
+        # the click point while it animates, and checks the centering margins the
+        # geometry model assumes. It failed 10 of its 13 behavioral checks on the
+        # pre-fix overlay, so it is a regression guard, not a tautology.
+        run: node --test scripts/ci/ui-capture-overlay.test.mjs
       - name: Test the Chromium installer's cache and staging logic
         # The installer decides "already installed" from a manifest and sweeps
         # leftover partial extractions. Both are easy to get subtly wrong in ways
