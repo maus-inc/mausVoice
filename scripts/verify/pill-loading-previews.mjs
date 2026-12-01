@@ -112,6 +112,9 @@ const writeScenarios = () => {
 };
 
 const record = () => {
+  // Recording reads the scenario files, so write them first. A clean checkout
+  // then records without a separate `scenarios` step.
+  writeScenarios();
   for (const locale of LOCALES) {
     for (const style of STYLES) {
       const name = runName(locale, style);
@@ -311,6 +314,14 @@ const encode = ({ frames, width, height }, outFile, { still = false }) => {
 // With a run name (`zh-CN-circular`), only that run is matted and the rest of the
 // assets are left as they are. Without one, every asset is rebuilt.
 const assets = (only) => {
+  const known = LOCALES.flatMap((locale) =>
+    STYLES.map((style) => runName(locale, style)),
+  );
+  if (only && !known.includes(only)) {
+    throw new Error(
+      `unknown run "${only}": expected one of ${known.join(", ")}`,
+    );
+  }
   if (!only) rmSync(ASSETS_DIR, { recursive: true, force: true });
   for (const locale of LOCALES) {
     const dir = join(ASSETS_DIR, locale);
