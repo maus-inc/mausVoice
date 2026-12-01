@@ -13096,6 +13096,13 @@ pub fn voice_activation_start(
         recorder.inner().clone(),
         app,
     )?;
+    // The tap only receives audio while the warm stream is open. Open and hold
+    // it here, because the feature promises the microphone stays active while
+    // it is on, and a tap on a closed stream hears nothing.
+    if let Err(error) = warm.warm_open(Duration::from_millis(200)) {
+        handle.stop();
+        return Err(format!("could not open the microphone: {error}"));
+    }
     // Install the tap under the same lock that replaces the worker, so a stale
     // start that loses the generation check never overwrites a newer tap.
     service.replace_if_current(handle, generation, || warm.set_audio_tap(Some(tap)));
@@ -13244,6 +13251,25 @@ fn delete_sample_file(app: &AppHandle, id: &str) -> Result<(), String> {
     }
 }
 
+async fn capture_and_match(
+    warm: Arc<dyn crate::platform::WarmCapture>,
+    sidecar_url: String,
+    model: String,
+    phrase: String,
+    duration_ms: u64,
+) -> Result<(Vec<f32>, String, bool), String> {
+    let duration = Duration::from_millis(duration_ms.clamp(1_500, 6_000));
+    tauri::async_runtime::spawn_blocking(move || {
+        let samples = capture_clip(warm.as_ref(), duration)?;
+        let transcriber =
+            crate::voice_activation::client::HttpTranscriber::new(&sidecar_url, &model)?;
+        let (heard, detected) = match_phrase(&transcriber, &samples, &phrase)?;
+        Ok::<(Vec<f32>, String, bool), String>((samples, heard, detected))
+    })
+    .await
+    .map_err(|error| format!("capture task failed: {error}"))?
+}
+
 /// Records a short clip from the warm microphone and runs the local matcher on
 /// it, so a user can confirm a phrase works with their voice before enabling.
 #[tauri::command]
@@ -13256,17 +13282,15 @@ pub async fn voice_activation_test_phrase(
     if service.status() != "Disabled" {
         return Err("Turn off voice activation before testing a phrase.".to_owned());
     }
-    let warm = Arc::clone(&warm);
-    let duration = Duration::from_millis(args.duration_ms.clamp(1_500, 6_000));
-    tauri::async_runtime::spawn_blocking(move || {
-        let samples = capture_clip(warm.as_ref(), duration)?;
-        let transcriber =
-            crate::voice_activation::client::HttpTranscriber::new(&args.sidecar_url, &args.model)?;
-        let (heard, detected) = match_phrase(&transcriber, &samples, &args.phrase)?;
-        Ok::<VoiceActivationTestResult, String>(VoiceActivationTestResult { heard, detected })
-    })
-    .await
-    .map_err(|error| format!("phrase test task failed: {error}"))?
+    let (_samples, heard, detected) = capture_and_match(
+        Arc::clone(&warm),
+        args.sidecar_url,
+        args.model,
+        args.phrase,
+        args.duration_ms,
+    )
+    .await?;
+    Ok(VoiceActivationTestResult { heard, detected })
 }
 
 #[derive(serde::Deserialize, specta::Type)]
@@ -13303,31 +13327,29 @@ pub async fn voice_activation_record_sample(
     if service.status() != "Disabled" {
         return Err("Turn off voice activation before recording a sample.".to_owned());
     }
-    let warm = Arc::clone(&warm);
-    let duration = Duration::from_millis(args.duration_ms.clamp(1_500, 6_000));
-    tauri::async_runtime::spawn_blocking(move || {
-        let samples = capture_clip(warm.as_ref(), duration)?;
-        let transcriber =
-            crate::voice_activation::client::HttpTranscriber::new(&args.sidecar_url, &args.model)?;
-        let (heard, detected) = match_phrase(&transcriber, &samples, &args.phrase)?;
-        let duration_ms = (samples.len() as u64) * 1_000 / 16_000;
-        let id = if args.retain && !samples.is_empty() {
-            let id = new_sample_id();
-            let wav = crate::voice_activation::sample::encode_wav(&samples, 16_000)?;
-            write_sample_file(&app, &id, &wav)?;
-            Some(id)
-        } else {
-            None
-        };
-        Ok::<VoiceActivationRecordSampleResult, String>(VoiceActivationRecordSampleResult {
-            id,
-            heard,
-            detected,
-            duration_ms,
-        })
+    let (samples, heard, detected) = capture_and_match(
+        Arc::clone(&warm),
+        args.sidecar_url,
+        args.model,
+        args.phrase,
+        args.duration_ms,
+    )
+    .await?;
+    let duration_ms = (samples.len() as u64) * 1_000 / 16_000;
+    let id = if args.retain && !samples.is_empty() {
+        let id = new_sample_id();
+        let wav = crate::voice_activation::sample::encode_wav(&samples, 16_000)?;
+        write_sample_file(&app, &id, &wav)?;
+        Some(id)
+    } else {
+        None
+    };
+    Ok(VoiceActivationRecordSampleResult {
+        id,
+        heard,
+        detected,
+        duration_ms,
     })
-    .await
-    .map_err(|error| format!("sample task failed: {error}"))?
 }
 
 /// Returns the stored WAV bytes so the renderer can replay a sample without the

@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
+  ChevronDown,
+  ChevronUp,
   Eye,
   Gauge,
   HardDrive,
@@ -16,6 +18,7 @@ import {
   Box,
   Button,
   Chip,
+  Collapse,
   Dialog,
   DialogActions,
   DialogContent,
@@ -272,6 +275,8 @@ type PhrasePracticeProps = {
   samples: VoiceActivationSample[];
   /** Saves the phrase the recording flow derived. */
   onPhrase: (phrase: string) => void;
+  /** Hides the label when the enclosing row already names the phrase. */
+  hideTitle?: boolean;
 };
 
 const MIN_PHRASE_SAMPLES = 3;
@@ -465,6 +470,7 @@ const PhrasePractice = ({
   enabled,
   samples,
   onPhrase,
+  hideTitle = false,
 }: PhrasePracticeProps) => {
   const intl = useIntl();
   const [running, setRunning] = useState(false);
@@ -521,9 +527,11 @@ const PhrasePractice = ({
         spacing={1.5}
         sx={{ alignItems: "center", minHeight: 40, flexWrap: "wrap" }}
       >
-        <Typography variant="body2" sx={{ minWidth: 88 }}>
-          {title}
-        </Typography>
+        {hideTitle ? null : (
+          <Typography variant="body2" sx={{ minWidth: 88 }}>
+            {title}
+          </Typography>
+        )}
         <Button
           size="small"
           variant="outlined"
@@ -551,7 +559,7 @@ const PhrasePractice = ({
       <Typography
         variant="caption"
         color={confirmed ? "success.main" : "text.secondary"}
-        sx={{ pl: 11 }}
+        sx={{ pl: hideTitle ? 0 : 11 }}
       >
         {confirmed ? (
           <FormattedMessage
@@ -621,6 +629,22 @@ type SavedRecordingRowProps = {
   onDelete: () => void;
 };
 
+const heardLabel = (sample: VoiceActivationSample) => {
+  if (sample.transcript) {
+    return (
+      <>
+        <FormattedMessage
+          defaultMessage="Heard: {text}"
+          values={{ text: sample.transcript }}
+        />
+        {" · "}
+      </>
+    );
+  }
+  if (sample.phrase) return `${sample.phrase} · `;
+  return null;
+};
+
 const SavedRecordingRow = ({
   sample,
   currentStart,
@@ -672,17 +696,7 @@ const SavedRecordingRow = ({
         </Typography>
       </Stack>
       <Typography variant="caption" color="text.secondary" sx={{ pl: 7 }}>
-        {sample.transcript ? (
-          <>
-            <FormattedMessage
-              defaultMessage="Heard: {text}"
-              values={{ text: sample.transcript }}
-            />
-            {" · "}
-          </>
-        ) : sample.phrase ? (
-          `${sample.phrase} · `
-        ) : null}
+        {heardLabel(sample)}
         {recordedAt}
         {sample.detected === false ? (
           <>
@@ -832,6 +846,9 @@ type PhraseRowProps = {
   placeholder: string;
   ariaLabel: string;
   invalid: boolean;
+  enabled: boolean;
+  samples: VoiceActivationSample[];
+  onPhrase: (phrase: string) => void;
 };
 
 const PhraseInput = ({
@@ -859,28 +876,78 @@ const PhraseInput = ({
   />
 );
 
+const PhraseActions = ({
+  kind,
+  phrase,
+  enabled,
+  samples,
+  onPhrase,
+}: {
+  kind: VoiceActivationSampleKind;
+  phrase: string;
+  enabled: boolean;
+  samples: VoiceActivationSample[];
+  onPhrase: (phrase: string) => void;
+}) => (
+  <Box
+    sx={(theme) => ({
+      display: "flex",
+      justifyContent: "flex-end",
+      pr: rowTextInset(theme),
+      pb: 1,
+    })}
+  >
+    <PhrasePractice
+      kind={kind}
+      phrase={phrase}
+      enabled={enabled}
+      samples={samples}
+      onPhrase={onPhrase}
+      hideTitle
+    />
+  </Box>
+);
+
 const StartPhraseRow = (props: PhraseRowProps) => (
-  <SettingRow
-    settingKey="voice_activation_start_phrase"
-    title={<FormattedMessage defaultMessage="Start phrase" />}
-    description={
-      <FormattedMessage defaultMessage="Say this to begin dictating." />
-    }
-    icon={<MessageSquare {...settingGlyphProps} />}
-    control={<PhraseInput {...props} />}
-  />
+  <Box>
+    <SettingRow
+      settingKey="voice_activation_start_phrase"
+      title={<FormattedMessage defaultMessage="Start phrase" />}
+      description={
+        <FormattedMessage defaultMessage="Say this to begin dictating." />
+      }
+      icon={<MessageSquare {...settingGlyphProps} />}
+      control={<PhraseInput {...props} />}
+    />
+    <PhraseActions
+      kind="start"
+      phrase={props.value}
+      enabled={props.enabled}
+      samples={props.samples}
+      onPhrase={props.onPhrase}
+    />
+  </Box>
 );
 
 const StopPhraseRow = (props: PhraseRowProps) => (
-  <SettingRow
-    settingKey="voice_activation_stop_phrase"
-    title={<FormattedMessage defaultMessage="Stop phrase" />}
-    description={
-      <FormattedMessage defaultMessage="Say this to finish dictating." />
-    }
-    icon={<Square {...settingGlyphProps} />}
-    control={<PhraseInput {...props} />}
-  />
+  <Box>
+    <SettingRow
+      settingKey="voice_activation_stop_phrase"
+      title={<FormattedMessage defaultMessage="Stop phrase" />}
+      description={
+        <FormattedMessage defaultMessage="Say this to finish dictating." />
+      }
+      icon={<Square {...settingGlyphProps} />}
+      control={<PhraseInput {...props} />}
+    />
+    <PhraseActions
+      kind="stop"
+      phrase={props.value}
+      enabled={props.enabled}
+      samples={props.samples}
+      onPhrase={props.onPhrase}
+    />
+  </Box>
 );
 
 const EnableAlerts = ({
@@ -936,57 +1003,26 @@ const sectionSx = (theme: Theme) => ({
   pt: 0.5,
 });
 
-const TryPhrasesSection = ({
-  startPhrase,
-  stopPhrase,
-  enabled,
-  samples,
-  onStartPhrase,
-  onStopPhrase,
-}: {
-  startPhrase: string;
-  stopPhrase: string;
-  enabled: boolean;
-  samples: VoiceActivationSample[];
-  onStartPhrase: (phrase: string) => void;
-  onStopPhrase: (phrase: string) => void;
-}) => (
+const PhraseSectionHeader = () => (
   <Box sx={sectionSx}>
     <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-      <FormattedMessage defaultMessage="Try your phrases" />
+      <FormattedMessage defaultMessage="Phrases" />
     </Typography>
     <Typography
       variant="caption"
       color="text.secondary"
-      sx={{ display: "block", mb: 1 }}
+      sx={{ display: "block", mb: 0.5 }}
     >
-      <FormattedMessage defaultMessage="Record a short clip and check that the phrase is recognised before you turn this on." />
+      <FormattedMessage defaultMessage="Edit a phrase, then test it. Record three samples to confirm the detector hears you. Phrases use 2 to 64 characters." />
     </Typography>
-    <Stack spacing={0.5}>
-      <PhrasePractice
-        kind="start"
-        phrase={startPhrase}
-        enabled={enabled}
-        samples={samples}
-        onPhrase={onStartPhrase}
-      />
-      <PhrasePractice
-        kind="stop"
-        phrase={stopPhrase}
-        enabled={enabled}
-        samples={samples}
-        onPhrase={onStopPhrase}
-      />
-    </Stack>
-    {enabled ? (
-      <Typography
-        variant="caption"
-        color="text.secondary"
-        sx={{ display: "block", mt: 0.5 }}
-      >
-        <FormattedMessage defaultMessage="Turn voice activation off to test phrases." />
-      </Typography>
-    ) : null}
+  </Box>
+);
+
+const BehaviorHeader = () => (
+  <Box sx={sectionSx}>
+    <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+      <FormattedMessage defaultMessage="Behavior" />
+    </Typography>
   </Box>
 );
 
@@ -1003,6 +1039,7 @@ const SavedRecordingsSection = ({
 }) => {
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearError, setClearError] = useState(false);
+  const [open, setOpen] = useState(false);
   return (
     <Box sx={(theme) => ({ ...sectionSx(theme), pb: 1.5 })}>
       <Stack
@@ -1011,12 +1048,25 @@ const SavedRecordingsSection = ({
           alignItems: "baseline",
           justifyContent: "space-between",
           gap: 1,
-          mb: 0.5,
         }}
       >
-        <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+        <Button
+          size="small"
+          color="inherit"
+          onClick={() => setOpen((current) => !current)}
+          aria-expanded={open}
+          endIcon={
+            open ? (
+              <ChevronUp {...settingGlyphProps} />
+            ) : (
+              <ChevronDown {...settingGlyphProps} />
+            )
+          }
+          sx={{ px: 0, textTransform: "none", fontWeight: 600 }}
+        >
           <FormattedMessage defaultMessage="Saved recordings" />
-        </Typography>
+          {samples.length > 0 ? ` (${samples.length})` : null}
+        </Button>
         {samples.length > 0 ? (
           <Button
             size="small"
@@ -1027,30 +1077,53 @@ const SavedRecordingsSection = ({
           </Button>
         ) : null}
       </Stack>
-      <Typography
-        variant="caption"
-        color="text.secondary"
-        sx={{ display: "block", mb: 1 }}
-      >
-        {retain ? (
-          <FormattedMessage
-            defaultMessage="Up to {max} clips are kept. Recording another removes the oldest."
-            values={{ max: MAX_VOICE_ACTIVATION_SAMPLES }}
+      <Collapse in={open}>
+        <Stack spacing={0.5} sx={{ pt: 0.5 }}>
+          <SettingToggleRow
+            settingKey="voice_activation_retain_samples"
+            title={
+              <FormattedMessage defaultMessage="Keep recordings on this device" />
+            }
+            description={
+              <FormattedMessage defaultMessage="Save the clips you test so you can replay them. Recordings never leave this device." />
+            }
+            checked={retain}
+            icon={<HardDrive {...settingGlyphProps} />}
+            onChange={(event) =>
+              void setVoiceActivationRetainSamples(event.target.checked)
+            }
           />
-        ) : (
-          <FormattedMessage defaultMessage="New test clips are not saved while keeping recordings is off. Existing recordings stay until you delete them." />
-        )}
-      </Typography>
-      <SavedRecordings
-        samples={samples}
-        currentStart={currentStart}
-        currentStop={currentStop}
-      />
-      {clearError ? (
-        <Typography variant="caption" color="error" role="alert">
-          <FormattedMessage defaultMessage="Could not delete every recording. Try again." />
-        </Typography>
-      ) : null}
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ display: "block", px: 2, pb: 1 }}
+          >
+            {retain ? (
+              <FormattedMessage
+                defaultMessage="Up to {max} clips are kept. Recording another removes the oldest."
+                values={{ max: MAX_VOICE_ACTIVATION_SAMPLES }}
+              />
+            ) : (
+              <FormattedMessage defaultMessage="New test clips are not saved while keeping recordings is off. Existing recordings stay until you delete them." />
+            )}
+          </Typography>
+          <SavedRecordings
+            samples={samples}
+            currentStart={currentStart}
+            currentStop={currentStop}
+          />
+          {clearError ? (
+            <Typography
+              variant="caption"
+              color="error"
+              role="alert"
+              sx={{ px: 2, pb: 1 }}
+            >
+              <FormattedMessage defaultMessage="Could not delete every recording. Try again." />
+            </Typography>
+          ) : null}
+        </Stack>
+      </Collapse>
       <ConfirmDialog
         isOpen={confirmClear}
         destructive
@@ -1086,21 +1159,6 @@ const PhraseFooter = ({
   onReset: () => void;
 }) => (
   <>
-    {!showError && !saveError ? (
-      <Typography
-        variant="caption"
-        color="text.secondary"
-        sx={{ display: "block", px: 2, pb: 1 }}
-      >
-        <FormattedMessage
-          defaultMessage="Use {min} to {max} characters."
-          values={{
-            min: MIN_VOICE_ACTIVATION_PHRASE_CHARS,
-            max: MAX_VOICE_ACTIVATION_PHRASE_CHARS,
-          }}
-        />
-      </Typography>
-    ) : null}
     {!canEnable && !showError ? (
       <Typography
         variant="caption"
@@ -1184,7 +1242,7 @@ export const VoiceActivationSettingsSection = () => {
           <FormattedMessage defaultMessage="Hands-free voice activation" />
         }
         description={
-          <FormattedMessage defaultMessage="Start dictating when you say the start phrase, and stop when you say the stop phrase. Detection runs on this device, and the microphone stays active while this is on." />
+          <FormattedMessage defaultMessage="Say a phrase to start and stop dictating. Detection runs on this device." />
         }
         checked={enabled}
         disabled={!canEnable && !enabled}
@@ -1196,15 +1254,7 @@ export const VoiceActivationSettingsSection = () => {
         enabled={enabled}
         status={status}
       />
-      {enabled ? (
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          sx={{ display: "block", px: 2, pb: 1 }}
-        >
-          <FormattedMessage defaultMessage="On a Bluetooth headset, holding the microphone switches it to its call profile, so playback sounds like a phone call and the battery drains faster." />
-        </Typography>
-      ) : null}
+      <PhraseSectionHeader />
       <StartPhraseRow
         value={startDraft}
         onChange={setStartDraft}
@@ -1216,6 +1266,12 @@ export const VoiceActivationSettingsSection = () => {
         placeholder={intl.formatMessage({ defaultMessage: "Hey Maus" })}
         ariaLabel={intl.formatMessage({ defaultMessage: "Start phrase" })}
         invalid={invalid}
+        enabled={enabled}
+        samples={samples}
+        onPhrase={(phrase) => {
+          setStartDraft(phrase);
+          savePhrase(() => setVoiceActivationStartPhrase(phrase));
+        }}
       />
       <StopPhraseRow
         value={stopDraft}
@@ -1228,6 +1284,12 @@ export const VoiceActivationSettingsSection = () => {
         placeholder={intl.formatMessage({ defaultMessage: "Stop listening" })}
         ariaLabel={intl.formatMessage({ defaultMessage: "Stop phrase" })}
         invalid={invalid}
+        enabled={enabled}
+        samples={samples}
+        onPhrase={(phrase) => {
+          setStopDraft(phrase);
+          savePhrase(() => setVoiceActivationStopPhrase(phrase));
+        }}
       />
       <PhraseErrorCaption error={showError ? error : null} />
       <PhraseFooter
@@ -1243,20 +1305,7 @@ export const VoiceActivationSettingsSection = () => {
           })
         }
       />
-      <TryPhrasesSection
-        startPhrase={startDraft}
-        stopPhrase={stopDraft}
-        enabled={enabled}
-        samples={samples}
-        onStartPhrase={(phrase) => {
-          setStartDraft(phrase);
-          savePhrase(() => setVoiceActivationStartPhrase(phrase));
-        }}
-        onStopPhrase={(phrase) => {
-          setStopDraft(phrase);
-          savePhrase(() => setVoiceActivationStopPhrase(phrase));
-        }}
-      />
+      <BehaviorHeader />
       <SettingRow
         settingKey="voice_activation_sensitivity"
         title={<FormattedMessage defaultMessage="Sensitivity" />}
@@ -1302,26 +1351,21 @@ export const VoiceActivationSettingsSection = () => {
           void setVoiceActivationAudibleFeedback(event.target.checked)
         }
       />
-      <SettingToggleRow
-        settingKey="voice_activation_retain_samples"
-        title={
-          <FormattedMessage defaultMessage="Keep recordings on this device" />
-        }
-        description={
-          <FormattedMessage defaultMessage="Save the clips you test so you can replay them. Recordings never leave this device." />
-        }
-        checked={retain}
-        icon={<HardDrive {...settingGlyphProps} />}
-        onChange={(event) =>
-          void setVoiceActivationRetainSamples(event.target.checked)
-        }
-      />
       <SavedRecordingsSection
         samples={samples}
         retain={retain}
         currentStart={startPhrase}
         currentStop={stopPhrase}
       />
+      {enabled ? (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ display: "block", px: 2, pt: 1, pb: 1.5 }}
+        >
+          <FormattedMessage defaultMessage="The microphone stays active while this is on. On a Bluetooth headset, holding it switches to the call profile, so playback sounds like a phone call and the battery drains faster." />
+        </Typography>
+      ) : null}
     </SettingGroup>
   );
 };

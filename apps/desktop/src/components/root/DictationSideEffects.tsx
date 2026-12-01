@@ -2507,6 +2507,14 @@ export const DictationSideEffects = () => {
     }
   };
 
+  const NO_VOICE_TAKE: {
+    activated: boolean;
+    keepFromSample: number | null;
+  } = {
+    activated: false,
+    keepFromSample: null,
+  };
+
   const startRecording = useCallback(
     async (
       {
@@ -2514,10 +2522,10 @@ export const DictationSideEffects = () => {
         language: requestedLanguage,
       }: { mode: RecordingMode; language?: string | null },
       claim: (operation: number) => void,
-      voiceTake: { activated: boolean; keepFromSample: number | null } = {
-        activated: false,
-        keepFromSample: null,
-      },
+      voiceTake: {
+        activated: boolean;
+        keepFromSample: number | null;
+      } = NO_VOICE_TAKE,
     ) => {
       const keepFromSample = voiceTake.keepFromSample;
       const voiceActivated = voiceTake.activated;

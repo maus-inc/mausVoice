@@ -150,131 +150,33 @@ fn run(
                 // wake or stop on its audio would toggle the user's own take.
                 // Reset the segmenter while it runs so a segment cannot span the
                 // manual take and fire once it stops.
-                let manual_recording = machine.state() == VaState::Armed && recorder.is_recording();
+                let manual_recording =
+                    machine.state() == VaState::Armed && recorder.is_recording();
                 let segments = if manual_recording {
                     segmenter.reset();
                     Vec::new()
                 } else {
                     segmenter.push(&samples, offset)
                 };
-                if !manual_recording {
-                    for segment in segments {
-                        if stop.load(Ordering::SeqCst) {
-                            break;
-                        }
-                        let segment_start = segment.start_sample;
-                        let voiced_start = segment.voiced_start;
-                        let voiced_len = (segment.samples.len() as u64)
-                            .saturating_sub(voiced_start)
-                            .saturating_sub(segment.trailing_silence);
-                        let audio = resample_linear(&segment.samples, sample_rate, TARGET_RATE);
-                        match transcriber.transcribe(&audio, TARGET_RATE) {
-                            Ok(text) => {
-                                // A stop landed while this transcription was in
-                                // flight; discard the result so a disable cannot
-                                // act on stale audio.
-                                if stop.load(Ordering::SeqCst) {
-                                    break;
-                                }
-                                // A success after a failure run means the sidecar is
-                                // back, so leave Unavailable instead of staying stuck
-                                // until the user toggles the feature.
-                                if machine.state() == VaState::Unavailable {
-                                    publish(&app, &state, &mut machine, VaEvent::Recover);
-                                    publish(&app, &state, &mut machine, VaEvent::Ready);
-                                }
-                                consecutive_failures = 0;
-                                let normalized = normalize_phrase(&text);
-                                if normalized.is_empty() {
-                                    continue;
-                                }
-                                let current = machine.state();
-                                if current == VaState::Armed
-                                    && phrase_detected(&normalized, &start_phrase)
-                                {
-                                    // End the wake boundary at the end of the start
-                                    // phrase, not the segment, so dictation spoken in
-                                    // the same breath as the wake phrase is kept.
-                                    let phrase_end =
-                                        phrase_span_fraction(&normalized, &start_phrase)
-                                            .map(|(_, end)| {
-                                                segment_start
-                                                    + voiced_start
-                                                    + (end * voiced_len as f64) as u64
-                                            })
-                                            .unwrap_or(segment_start + voiced_start + voiced_len);
-                                    let seed = wake_seed_samples(&segment, phrase_end);
-                                    if !seed.is_empty() {
-                                        recorder.set_wake_seed(phrase_end, seed);
-                                    }
-                                    publish(
-                                        &app,
-                                        &state,
-                                        &mut machine,
-                                        VaEvent::WakeDetected {
-                                            phrase_end_sample: phrase_end,
-                                            confidence: 1.0,
-                                        },
-                                    );
-                                    // The machine enters Dictating only once the
-                                    // recorder reports a real recording (see
-                                    // reconcile_recording), not on this emit.
-                                } else if current == VaState::Dictating
-                                    && phrase_detected(&normalized, &stop_phrase)
-                                {
-                                    // Cut at the start of the stop phrase, not the
-                                    // segment, so dictation before it in the same
-                                    // breath is kept. Record the boundary before the
-                                    // event reaches the renderer, so the recording is
-                                    // already told where to end by the time it stops.
-                                    let phrase_start =
-                                        phrase_span_fraction(&normalized, &stop_phrase)
-                                            .map(|(start, _)| {
-                                                segment_start
-                                                    + voiced_start
-                                                    + (start * voiced_len as f64) as u64
-                                            })
-                                            .unwrap_or(segment_start + voiced_start);
-                                    // Drop the silence margin and the stop phrase, and
-                                    // keep everything before it, so the phrase never
-                                    // reaches transcription.
-                                    let stop_boundary =
-                                        keep_before(phrase_start, guard_samples, 0, u64::MAX);
-                                    crate::platform::audio::set_pending_stop_boundary(
-                                        stop_boundary,
-                                    );
-                                    publish(
-                                        &app,
-                                        &state,
-                                        &mut machine,
-                                        VaEvent::StopDetected {
-                                            phrase_start_sample: stop_boundary,
-                                            confidence: 1.0,
-                                        },
-                                    );
-                                    // Finalised is published by reconcile_recording
-                                    // once the recorder has actually stopped, so the
-                                    // lifecycle and status do not advance on the emit.
-                                }
-                            }
-                            Err(error) => {
-                                consecutive_failures += 1;
-                                log::warn!(
-                                "voice activation transcription failed ({consecutive_failures}/{MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES}): {error}"
-                            );
-                                if consecutive_failures >= MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES
-                                    && machine.state() != VaState::Unavailable
-                                {
-                                    consecutive_failures = 0;
-                                    publish(
-                                        &app,
-                                        &state,
-                                        &mut machine,
-                                        VaEvent::Failed(UnavailableReason::Worker),
-                                    );
-                                }
-                            }
-                        }
+                for segment in segments {
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    if !process_segment(
+                        &app,
+                        &state,
+                        &mut machine,
+                        transcriber.as_ref(),
+                        recorder.as_ref(),
+                        &segment,
+                        sample_rate,
+                        &start_phrase,
+                        &stop_phrase,
+                        guard_samples,
+                        &mut consecutive_failures,
+                        &stop,
+                    ) {
+                        break;
                     }
                 }
             }
@@ -295,6 +197,168 @@ fn run(
     }
 
     publish(&app, &state, &mut machine, VaEvent::Disable);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn process_segment(
+    app: &AppHandle,
+    state: &Arc<Mutex<VaState>>,
+    machine: &mut VoiceActivationMachine,
+    transcriber: &dyn Transcriber,
+    recorder: &dyn crate::platform::Recorder,
+    segment: &SpeechSegment,
+    sample_rate: u32,
+    start_phrase: &str,
+    stop_phrase: &str,
+    guard_samples: u64,
+    consecutive_failures: &mut u32,
+    stop: &AtomicBool,
+) -> bool {
+    let segment_start = segment.start_sample;
+    let voiced_start = segment.voiced_start;
+    let voiced_len = (segment.samples.len() as u64)
+        .saturating_sub(voiced_start)
+        .saturating_sub(segment.trailing_silence);
+    let audio = resample_linear(&segment.samples, sample_rate, TARGET_RATE);
+    match transcriber.transcribe(&audio, TARGET_RATE) {
+        Ok(text) => {
+            // A stop landed while this transcription was in flight; discard the
+            // result so a disable cannot act on stale audio.
+            if stop.load(Ordering::SeqCst) {
+                return false;
+            }
+            // A success after a failure run means the sidecar is back, so leave
+            // Unavailable instead of staying stuck until the user toggles the
+            // feature.
+            if machine.state() == VaState::Unavailable {
+                publish(app, state, machine, VaEvent::Recover);
+                publish(app, state, machine, VaEvent::Ready);
+            }
+            *consecutive_failures = 0;
+            let normalized = normalize_phrase(&text);
+            if normalized.is_empty() {
+                return true;
+            }
+            match machine.state() {
+                VaState::Armed if phrase_detected(&normalized, start_phrase) => {
+                    handle_wake(
+                        app,
+                        state,
+                        machine,
+                        recorder,
+                        segment,
+                        voiced_start,
+                        voiced_len,
+                        &normalized,
+                        start_phrase,
+                    );
+                }
+                VaState::Dictating if phrase_detected(&normalized, stop_phrase) => {
+                    handle_stop(
+                        app,
+                        state,
+                        machine,
+                        segment_start,
+                        voiced_start,
+                        voiced_len,
+                        &normalized,
+                        stop_phrase,
+                        guard_samples,
+                    );
+                }
+                _ => {}
+            }
+            true
+        }
+        Err(error) => {
+            *consecutive_failures += 1;
+            log::warn!(
+                "voice activation transcription failed ({consecutive_failures}/{MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES}): {error}"
+            );
+            if *consecutive_failures >= MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES
+                && machine.state() != VaState::Unavailable
+            {
+                *consecutive_failures = 0;
+                publish(
+                    app,
+                    state,
+                    machine,
+                    VaEvent::Failed(UnavailableReason::Worker),
+                );
+            }
+            true
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_wake(
+    app: &AppHandle,
+    state: &Arc<Mutex<VaState>>,
+    machine: &mut VoiceActivationMachine,
+    recorder: &dyn crate::platform::Recorder,
+    segment: &SpeechSegment,
+    voiced_start: u64,
+    voiced_len: u64,
+    normalized: &str,
+    start_phrase: &str,
+) {
+    // End the wake boundary at the end of the start phrase, not the segment, so
+    // dictation spoken in the same breath as the wake phrase is kept.
+    let phrase_end = phrase_span_fraction(normalized, start_phrase)
+        .map(|(_, end)| segment.start_sample + voiced_start + (end * voiced_len as f64) as u64)
+        .unwrap_or(segment.start_sample + voiced_start + voiced_len);
+    let seed = wake_seed_samples(segment, phrase_end);
+    if !seed.is_empty() {
+        recorder.set_wake_seed(phrase_end, seed);
+    }
+    publish(
+        app,
+        state,
+        machine,
+        VaEvent::WakeDetected {
+            phrase_end_sample: phrase_end,
+            confidence: 1.0,
+        },
+    );
+    // The machine enters Dictating only once the recorder reports a real
+    // recording (see reconcile_recording), not on this emit.
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_stop(
+    app: &AppHandle,
+    state: &Arc<Mutex<VaState>>,
+    machine: &mut VoiceActivationMachine,
+    segment_start: u64,
+    voiced_start: u64,
+    voiced_len: u64,
+    normalized: &str,
+    stop_phrase: &str,
+    guard_samples: u64,
+) {
+    // Cut at the start of the stop phrase, not the segment, so dictation before
+    // it in the same breath is kept. Record the boundary before the event
+    // reaches the renderer, so the recording is already told where to end by the
+    // time it stops.
+    let phrase_start = phrase_span_fraction(normalized, stop_phrase)
+        .map(|(start, _)| segment_start + voiced_start + (start * voiced_len as f64) as u64)
+        .unwrap_or(segment_start + voiced_start);
+    // Drop the silence margin and the stop phrase, and keep everything before
+    // it, so the phrase never reaches transcription.
+    let stop_boundary = keep_before(phrase_start, guard_samples, 0, u64::MAX);
+    crate::platform::audio::set_pending_stop_boundary(stop_boundary);
+    publish(
+        app,
+        state,
+        machine,
+        VaEvent::StopDetected {
+            phrase_start_sample: stop_boundary,
+            confidence: 1.0,
+        },
+    );
+    // Finalised is published by reconcile_recording once the recorder has
+    // actually stopped, so the lifecycle and status do not advance on the emit.
 }
 
 /// How long the machine waits for a confirmed recording before giving up.

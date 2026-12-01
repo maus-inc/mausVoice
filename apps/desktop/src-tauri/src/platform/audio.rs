@@ -3700,7 +3700,7 @@ mod cpal_impl {
         }
 
         fn clear_wake_seed(&self) {
-            let _ = self.worker.call(|recorder| recorder.clear_wake_seed());
+            let _ = self.worker.call(LocalRecordingManager::clear_wake_seed);
         }
 
         fn stop(&self) -> Result<RecordingResult, Box<dyn std::error::Error>> {
@@ -3777,7 +3777,7 @@ mod cpal_impl {
     impl crate::platform::WarmCapture for RecordingManager {
         fn warm_sample_rate(&self) -> Option<u32> {
             self.worker
-                .call(|recorder| recorder.warm_sample_rate())
+                .call(LocalRecordingManager::warm_sample_rate)
                 .ok()
                 .flatten()
         }
@@ -3918,7 +3918,7 @@ mod cpal_impl {
         }
 
         fn clear_wake_seed(&self) {
-            if let Err(error) = self.worker.call(|recorder| recorder.clear_wake_seed()) {
+            if let Err(error) = self.worker.call(LocalRecordingManager::clear_wake_seed) {
                 log::error!("Failed to clear the voice activation wake seed: {error}");
             }
         }

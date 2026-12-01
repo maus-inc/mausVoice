@@ -209,10 +209,8 @@ async function startVoiceActivationInner(): Promise<boolean> {
   try {
     // Pin the sidecar before resolving its URL so it cannot idle-dispose
     // between prepare and start, leaving the worker on a dead port.
-    if (!activationLease) {
-      activationLease =
-        await getLocalTranscriptionSidecarManager().acquireActivationLease();
-    }
+    activationLease ??=
+      await getLocalTranscriptionSidecarManager().acquireActivationLease();
     const prepared = await prepareLocalModel();
     // A disable may land while the sidecar URL resolves, so re-check before
     // start to avoid recognition beginning after the user turned it off.
@@ -363,11 +361,13 @@ export const recordVoiceActivationSample = async (
         capped.keep,
       );
     }, saveError());
-    for (const stale of overflow) {
-      await invoke("voice_activation_delete_sample", { id: stale.id }).catch(
-        () => undefined,
-      );
-    }
+    await Promise.all(
+      overflow.map((stale) =>
+        invoke("voice_activation_delete_sample", { id: stale.id }).catch(
+          () => undefined,
+        ),
+      ),
+    );
   }
   return recorded;
 };
@@ -435,11 +435,13 @@ export const clearVoiceActivationSamples = async (): Promise<void> => {
   const samples = parseVoiceActivationSamples(
     voiceActivationPreferences()?.voiceActivationSamples,
   );
-  for (const sample of samples) {
-    await invoke("voice_activation_delete_sample", { id: sample.id }).catch(
-      () => undefined,
-    );
-  }
+  await Promise.all(
+    samples.map((sample) =>
+      invoke("voice_activation_delete_sample", { id: sample.id }).catch(
+        () => undefined,
+      ),
+    ),
+  );
   await updateUserPreferences((preferences) => {
     preferences.voiceActivationSamples = "[]";
   }, saveError());
