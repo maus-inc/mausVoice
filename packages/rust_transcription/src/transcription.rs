@@ -348,10 +348,14 @@ impl TranscriptionEngine {
         let device_elapsed = device_started.elapsed();
 
         let context_started = Instant::now();
-        let (context, cache_hit) = self.context_for_model(&input.model_path, &device)?;
+        let (context, cache_hit) =
+            self.context_for_model(&input.model_path, &device, Some(&deadline))?;
         let context_elapsed = context_started.elapsed();
 
         let state_started = Instant::now();
+        if let Some(reason) = deadline.abort_reason() {
+            return Err(abort_message(reason, self.inference_timeout));
+        }
         let mut state = context
             .create_state()
             .map_err(|err| format!("failed to create whisper state: {err}"))?;
@@ -487,7 +491,8 @@ impl TranscriptionEngine {
         // every readiness check loaded a second full context and dropped it, so
         // a recording loaded the model once to validate and again to infer, and
         // a settings refresh loaded every downloaded model at once.
-        self.context_for_model(model_path, &device).map(|_| true)
+        self.context_for_model(model_path, &device, None)
+            .map(|_| true)
     }
 
     /// Identity of the file on disk, so a replaced model cannot be validated or
@@ -508,6 +513,7 @@ impl TranscriptionEngine {
         &self,
         model_path: &Path,
         device: &ResolvedDevice,
+        deadline: Option<&InferenceDeadline>,
     ) -> Result<(Arc<WhisperContext>, bool), String> {
         let model_key = model_path
             .to_str()
@@ -532,6 +538,9 @@ impl TranscriptionEngine {
             .map_err(|_| "context creation lock poisoned".to_string())?;
         if let Some(existing) = self.cached_context(&key)? {
             return Ok((existing, true));
+        }
+        if let Some(reason) = deadline.and_then(|deadline| deadline.abort_reason()) {
+            return Err(abort_message(reason, self.inference_timeout));
         }
 
         let params = self.context_params(device)?;
@@ -1082,6 +1091,24 @@ mod inference_limit_tests {
         }
         let default = inference_threads_from_env(None);
         assert!((1..=MAX_INFERENCE_THREADS).contains(&default));
+    }
+
+    #[test]
+    fn a_cancelled_finalize_does_not_load_a_context() {
+        let engine = TranscriptionEngine::new(ComputeMode::Cpu);
+        let device = engine.resolve_device_blocking(None).unwrap();
+        let path =
+            std::env::temp_dir().join(format!("mausvoice-cancel-load-{}.bin", std::process::id()));
+        std::fs::write(&path, b"not a model").unwrap();
+        let cancel = InferenceCancel::default();
+        cancel.cancel();
+        let deadline = InferenceDeadline::new(cancel, Duration::from_secs(60));
+        let error = match engine.context_for_model(&path, &device, Some(&deadline)) {
+            Ok(_) => panic!("a cancelled finalize loaded a context"),
+            Err(error) => error,
+        };
+        let _ = std::fs::remove_file(&path);
+        assert!(error.contains("cancelled"), "{error}");
     }
 
     #[test]

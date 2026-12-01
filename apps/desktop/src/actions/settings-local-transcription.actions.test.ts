@@ -81,10 +81,12 @@ describe("selectValidLocalTranscriptionFallbackModel", () => {
       }),
     });
     manager.getModelStatus.mockImplementation(
-      async ({ model }: { model: LocalWhisperModel }) =>
-        model === "tiny"
-          ? status("tiny", true, false)
-          : status("base", true, true),
+      ({ model }: { model: LocalWhisperModel }) =>
+        Promise.resolve(
+          model === "tiny"
+            ? status("tiny", true, false)
+            : status("base", true, true),
+        ),
     );
 
     await selectValidLocalTranscriptionFallbackModel();
@@ -96,6 +98,31 @@ describe("selectValidLocalTranscriptionFallbackModel", () => {
     });
     expect(setPreferredModel).toHaveBeenCalledWith("base");
   });
+
+  it("does not overwrite a model the user selects during validation", async () => {
+    seedState({
+      modelSize: "tiny",
+      statuses: statusMap({
+        tiny: status("tiny", true, true),
+        base: status("base", true, true),
+      }),
+    });
+    manager.getModelStatus.mockImplementation(
+      ({ model }: { model: LocalWhisperModel }) => {
+        if (model === "tiny") {
+          produceAppState((draft) => {
+            draft.settings.aiTranscription.modelSize = "small";
+          });
+          return Promise.resolve(status("tiny", true, false));
+        }
+        return Promise.resolve(status("base", true, true));
+      },
+    );
+
+    await selectValidLocalTranscriptionFallbackModel();
+
+    expect(setPreferredModel).not.toHaveBeenCalled();
+  });
 });
 
 describe("refreshLocalTranscriptionModelStatuses", () => {
@@ -105,18 +132,20 @@ describe("refreshLocalTranscriptionModelStatuses", () => {
 
   it("validates a model selected while the list request is in flight", async () => {
     seedState({ modelSize: "tiny", statuses: statusMap({}) });
-    manager.listModelStatuses.mockImplementation(async () => {
+    manager.listModelStatuses.mockImplementation(() => {
       produceAppState((draft) => {
         draft.settings.aiTranscription.modelSize = "base";
       });
-      return statusMap({
-        tiny: status("tiny", true, true),
-        base: status("base", true, true),
-      });
+      return Promise.resolve(
+        statusMap({
+          tiny: status("tiny", true, true),
+          base: status("base", true, true),
+        }),
+      );
     });
     manager.getModelStatus.mockImplementation(
-      async ({ model }: { model: LocalWhisperModel }) =>
-        status(model, true, model === "base"),
+      ({ model }: { model: LocalWhisperModel }) =>
+        Promise.resolve(status(model, true, model === "base")),
     );
 
     await refreshLocalTranscriptionModelStatuses();

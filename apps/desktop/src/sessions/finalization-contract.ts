@@ -84,8 +84,7 @@ export const finalizeFailedWarning = (error: unknown): string => {
   const intl = getIntl();
   return intl.formatMessage(
     {
-      defaultMessage:
-        "Transcription failed: {reason}. The recording was kept so you can try again.",
+      defaultMessage: "Transcription failed: {reason}.",
     },
     {
       reason: capped || intl.formatMessage({ defaultMessage: "unknown error" }),

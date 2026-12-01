@@ -73,7 +73,7 @@ describe("finalizeTimeoutResult", () => {
 });
 
 describe("finalizeFailedResult", () => {
-  it("keeps the recording and names the failure", () => {
+  it("names the failure without claiming the audio was kept", () => {
     const result = finalizeFailedResult(
       new Error("inference timed out after 75000ms"),
     );
@@ -82,7 +82,10 @@ describe("finalizeFailedResult", () => {
     expect(result.warnings).toHaveLength(1);
     expect(result.warnings[0]).toContain("Transcription failed");
     expect(result.warnings[0]).toContain("inference timed out after 75000ms");
-    expect(result.warnings[0]).toContain("recording was kept");
+    // The row can be stored without audio when the write fails, so the stored
+    // warning must not promise that the recording was kept. The toast reports
+    // the save outcome.
+    expect(result.warnings[0]).not.toContain("recording was kept");
   });
 
   it("keeps one bounded line instead of a stack or a payload", () => {

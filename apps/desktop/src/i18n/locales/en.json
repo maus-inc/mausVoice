@@ -1217,7 +1217,7 @@
   "transcription_details": "Transcription Details",
   "transcription_did_not_finish_within_seconds_seconds_so_this": "Transcription did not finish within {seconds} seconds, so this transcript may be missing the last words.",
   "transcription_duration": "Transcription Duration",
-  "transcription_failed_reason_the_recording_was_kept_so_you_ca": "Transcription failed: {reason}. The recording was kept so you can try again.",
+  "transcription_failed_reason": "Transcription failed: {reason}.",
   "transcription_failed_the_recording_audio_was_not_saved": "Transcription failed. The recording audio was not saved.",
   "transcription_failed_your_recording_is_saved_so_you_can_retr": "Transcription failed. Your recording is saved so you can retry.",
   "transcription_model": "Transcription model",

@@ -321,28 +321,50 @@ export const deleteLocalTranscriptionModel = async (
  * damaged file reports `valid` until it is loaded. Validating here keeps a
  * damaged model from becoming the selected one.
  */
+const findFirstValidLocalModel = async ({
+  statuses,
+  sidecarManager,
+  preferGpu,
+}: {
+  statuses: LocalTranscriptionModelStatusMap;
+  sidecarManager: ReturnType<typeof getLocalTranscriptionSidecarManager>;
+  preferGpu: boolean;
+}): Promise<LocalWhisperModel | null> => {
+  for (const model of LOCAL_WHISPER_MODELS) {
+    if (!statuses[model]?.downloaded) {
+      continue;
+    }
+    const status = await sidecarManager.getModelStatus({
+      model,
+      preferGpu,
+      validate: true,
+    });
+    if (status.downloaded && status.valid) {
+      return model;
+    }
+  }
+  return null;
+};
+
 export const selectValidLocalTranscriptionFallbackModel =
   async (): Promise<void> => {
     const state = getAppState();
     if (getEffectiveTranscriptionMode(state) !== "local") {
       return;
     }
-    const sidecarManager = getLocalTranscriptionSidecarManager();
-    const preferGpu = getPreferGpu(state);
-    const statuses =
-      state.settings.aiTranscription.localModelManagement.modelStatuses;
-    for (const model of LOCAL_WHISPER_MODELS) {
-      if (!statuses[model]?.downloaded) {
-        continue;
-      }
-      const status = await sidecarManager.getModelStatus({
-        model,
-        preferGpu,
-        validate: true,
-      });
-      if (status.downloaded && status.valid) {
-        await setPreferredTranscriptionModelSize(model);
-        return;
-      }
+    const selectionAtStart = state.settings.aiTranscription.modelSize;
+    const model = await findFirstValidLocalModel({
+      statuses:
+        state.settings.aiTranscription.localModelManagement.modelStatuses,
+      sidecarManager: getLocalTranscriptionSidecarManager(),
+      preferGpu: getPreferGpu(state),
+    });
+    if (!model) {
+      return;
     }
+    // A user choice made while validation awaited must win over the fallback.
+    if (getAppState().settings.aiTranscription.modelSize !== selectionAtStart) {
+      return;
+    }
+    await setPreferredTranscriptionModelSize(model);
   };
