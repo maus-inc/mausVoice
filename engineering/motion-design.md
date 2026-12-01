@@ -143,14 +143,28 @@ wall nor a lag appears.
 `rest_point` is where a pill belongs: the resting line, 12px from every exposed edge.
 
 The return is the only spring in the held path, and it runs on a displacement between
-the two maps, never on the window position. Stiffness 700 with damping ratio 0.9 is
-Material 3's default-spatial spring. Its target is zero while the pointer moves, so the
-hand is never lagged; after 0.18s of stillness the target becomes the distance to the
-resting line and the window eases there in about 0.3s. Moving again zeroes the target
-and the displacement decays over about 0.15s rather than snapping. Ratio 0.9 crosses
-the target by roughly 0.6px, the smallest visible overshoot in the app and the only
-subcritical motion a user activates this often; the displacement is clamped at zero so
-it only ever moves the window away from the boundary.
+the two maps, never on the window position. Stiffness 300, critically damped, is
+Material 3's slow-spatial spring. Its target is zero while the pointer moves, so the
+hand is never lagged; after `EDGE_DWELL` 0.16s of stillness the target becomes the
+distance to the resting line and the window eases there in about 0.4s, never moving more
+than about a pixel in a frame. Moving again zeroes the target and the displacement
+decays over about 0.15s rather than snapping. Eight pixels is short enough that a
+stiffness chosen for a longer travel covers it before the eye can read it as motion, so
+the give is deliberately the slowest spring in the app; the displacement is clamped at
+zero so it only ever moves the window away from the boundary.
+
+Stillness is `EDGE_STILL_RADIUS`, a 1px disc around the point the pointer came to rest
+at, not a speed. A hand rattling by a pixel stays inside it, so the return runs once
+instead of toggling; a hand moving faster than about 6px/s leaves it in under two
+frames, so the return cannot start under a moving hand. A creep slower than that is
+counted as resting, which is why moving again hands the window straight back.
+
+A release uses the settle spring at `SETTLE_STIFFNESS` 220 and lands on `rest_point`,
+starting from the window's own velocity at that moment — the pointer's plus the
+displacement's — so a release in the middle of a return continues it rather than
+stopping the window and drawing the same travel again from rest.
+Reduced motion places both maps directly, with no spring in the held path and no glide
+on release.
 
 A release uses the settle spring at `SETTLE_STIFFNESS` 220 and lands on `rest_point`.
 Reduced motion places both maps directly, with no spring in the held path and no glide

@@ -207,32 +207,40 @@ const VELOCITY_WINDOW: f64 = 0.12;
 /// change can hand a huge `dt` to one frame; clamping keeps the spring (and
 /// the velocity estimate) from exploding on it.
 const MAX_DT: f64 = 0.05;
-/// Pointer speed, in logical pixels per second, below which the hand counts as
-/// still. Written as a speed rather than a distance per frame so the same
-/// gesture reads the same at 60 Hz and 144 Hz.
+/// How far the pointer may wander from the point where it stopped, in logical
+/// pixels, and still count as resting there.
 ///
-/// The number is low on purpose. Platforms send no move event at all while a
-/// hand rests on the pointer, so anything the platform reports is a real move
-/// and the dwell is timed from the last one. A threshold high enough to filter
-/// a 1px report would also swallow a slow, deliberate drag, and a pill that
-/// stops following that drag is the sticky failure this design exists to
-/// avoid; the cost of a low one is only that a pointer rattling in place
-/// postpones the return until it stops, and the release still puts the window
-/// back.
-const POINTER_STILL_SPEED: f64 = 8.0;
-/// How long the pointer has to stay that still before the window eases back to
-/// the resting line. Long enough to read as intent rather than lag, short
-/// enough that a drag parked against an edge settles before the hand lets go.
-const EDGE_DWELL: f64 = 0.18;
+/// Stillness is containment, not speed. A hand on a mouse rattles by a pixel
+/// when it is holding still, and a speed test has to choose between firing on
+/// that rattle and ignoring a slow deliberate creep. Either choice fails
+/// visibly: the first makes the window twitch back and forth while the hand is
+/// parked, the second takes the window away from a hand that is still moving.
+/// A disc is the thing a person would name, it needs no window of history, and
+/// it is frame-rate independent because it is a distance.
+///
+/// One pixel is the measured compromise. A hand rattling by a pixel stays
+/// inside the disc, so the return runs instead of toggling every frame. A
+/// deliberate move leaves it in a couple of frames, so the return cannot fire
+/// under a moving hand. A creep slower than about 6px/s cannot be told apart
+/// from a resting hand by any threshold, so it counts as resting; that is why
+/// the return is cancellable, and why moving again hands the window straight
+/// back to the drag map.
+const EDGE_STILL_RADIUS: f64 = 1.0;
+/// How long the pointer has to rest inside [`EDGE_STILL_RADIUS`] before the
+/// window eases back to the resting line. Long enough to read as intent rather
+/// than lag, short enough that a drag parked against an edge settles before
+/// the hand lets go.
+const EDGE_DWELL: f64 = 0.16;
 /// Stiffness of the spring that carries the edge displacement. It runs on the
 /// displacement, not on the window position, so free tracking stays exactly
-/// 1:1 and only the boundary has any give. 700 is the Material 3 expressive
-/// default-spatial spring.
-const EDGE_SPRING_STIFFNESS: f64 = 700.0;
-/// Damping ratio for that spring. 0.9 leaves a single, sub-pixel give past the
-/// resting line before it settles, which reads as a soft limit rather than a
-/// wall; at 1.0 the stop is dead and at 0.7 it wobbles.
-const EDGE_SPRING_DAMPING: f64 = 0.9;
+/// 1:1 and only the boundary has any give.
+///
+/// 300 is Material 3's slow-spatial spring, and it is the slowest thing in the
+/// pill on purpose. The travel is eight pixels, so a stiffer spring covers it
+/// in a few frames and reads as a correction rather than as motion; at 300 the
+/// return takes about 0.4s and no frame moves it more than a pixel, which is
+/// what makes it look eased instead of snapped.
+const EDGE_SPRING_STIFFNESS: f64 = 300.0;
 /// The displacement spring snaps once it is this close to its target with this
 /// little motion left, so it cannot ease asymptotically forever.
 const EDGE_SNAP_PX: f64 = 0.05;
@@ -293,11 +301,13 @@ pub struct DragController {
     edge_vy: f64,
     /// Frame time of the last pointer movement worth the name.
     last_move: f64,
-    /// True on a frame whose pointer moved further than the stillness floor.
-    pointer_moved: bool,
-    /// Previous frame's pointer, for that stillness test.
-    last_pointer_x: f64,
-    last_pointer_y: f64,
+    /// Where the pointer was resting, the centre of the stillness disc.
+    still_x: f64,
+    still_y: f64,
+    /// Launch velocity the release settle starts from: the pointer's velocity
+    /// plus whatever the displacement was doing at the moment of release.
+    launch_vx: f64,
+    launch_vy: f64,
 }
 
 fn bounded_launch_velocity(velocity: f64, displacement: f64) -> f64 {
@@ -350,9 +360,10 @@ impl DragController {
             edge_vx: 0.0,
             edge_vy: 0.0,
             last_move: 0.0,
-            pointer_moved: false,
-            last_pointer_x: 0.0,
-            last_pointer_y: 0.0,
+            still_x: 0.0,
+            still_y: 0.0,
+            launch_vx: 0.0,
+            launch_vy: 0.0,
         }
     }
 
@@ -427,6 +438,11 @@ impl DragController {
         self.edge_y = 0.0;
         self.edge_vx = 0.0;
         self.edge_vy = 0.0;
+        self.last_move = 0.0;
+        self.still_x = 0.0;
+        self.still_y = 0.0;
+        self.launch_vx = 0.0;
+        self.launch_vy = 0.0;
     }
 
     /// Arm a drag. The grab offset is the pointer position minus the window
@@ -468,7 +484,10 @@ impl DragController {
         self.edge_vx = 0.0;
         self.edge_vy = 0.0;
         self.last_move = if now.is_finite() { now } else { 0.0 };
-        self.pointer_moved = false;
+        self.still_x = pointer_x;
+        self.still_y = pointer_y;
+        self.launch_vx = 0.0;
+        self.launch_vy = 0.0;
     }
 
     /// Rebase the latched grab offset onto a new surface scale.
@@ -519,26 +538,34 @@ impl DragController {
         }
         self.seam_tracker.reset();
         let (vx, vy) = self.estimate_velocity(now);
+        // The window's velocity at release is the pointer's plus whatever the
+        // displacement was doing. A release that interrupts a return carries
+        // the return into the settle; taking only the pointer's velocity stops
+        // the window dead on the release frame and starts the same travel again
+        // from rest, which reads as a hiccup at the boundary.
+        let (launch_vx, launch_vy) = (vx + self.edge_vx, vy + self.edge_vy);
         self.release_anchor = Some(if self.sample_len > 0 {
             let sample = self.samples[self.sample_len - 1];
             (sample.x, sample.y)
         } else {
             (self.window_x + self.grab_dx, self.window_y + self.grab_dy)
         });
-        // The displacement spring is dropped here rather than folded into the
-        // release velocity. Its motion is already spent driving the window back
-        // toward the resting line, and adding it to the glide would launch the
-        // settle through the line the release is aiming at.
+        // The displacement itself is dropped, because the settle owns the window
+        // from here and keeping both would integrate the same travel twice. Its
+        // velocity survives as the settle's launch, above, while the glide below
+        // still measures the hand.
         self.edge_x = 0.0;
         self.edge_y = 0.0;
         self.edge_vx = 0.0;
         self.edge_vy = 0.0;
         self.release_vx = vx;
         self.release_vy = vy;
+        self.launch_vx = launch_vx;
+        self.launch_vy = launch_vy;
         self.settle_x = self.window_x;
         self.settle_y = self.window_y;
-        self.settle_vx = vx;
-        self.settle_vy = vy;
+        self.settle_vx = launch_vx;
+        self.settle_vy = launch_vy;
         self.settle_target = None;
         self.settle_elapsed = 0.0;
         self.phase = DragPhase::Settling;
@@ -563,17 +590,19 @@ impl DragController {
             0.0
         };
         self.push_sample(frame.pointer_x, frame.pointer_y, frame.now);
-        let still_step = POINTER_STILL_SPEED * dt.max(1.0 / 240.0);
-        self.pointer_moved = frame.held
+        // The hand is still while it stays inside the disc around the point it
+        // came to rest at. Anything further re-centres the disc and restarts
+        // the dwell, so the return is only ever timed from the last real move.
+        if frame.held
             && frame.pointer_x.is_finite()
             && frame.pointer_y.is_finite()
-            && (frame.pointer_x - self.last_pointer_x).hypot(frame.pointer_y - self.last_pointer_y)
-                > still_step;
-        if self.pointer_moved {
+            && (frame.pointer_x - self.still_x).hypot(frame.pointer_y - self.still_y)
+                > EDGE_STILL_RADIUS
+        {
+            self.still_x = frame.pointer_x;
+            self.still_y = frame.pointer_y;
             self.last_move = frame.now;
         }
-        self.last_pointer_x = frame.pointer_x;
-        self.last_pointer_y = frame.pointer_y;
 
         match self.phase {
             DragPhase::Idle => {
@@ -606,6 +635,11 @@ impl DragController {
                     self.grab_dy = frame.pointer_y - self.window_y;
                     self.phase = DragPhase::Held;
                     self.settle_target = None;
+                    // A fresh press is a fresh stillness clock, or the dwell
+                    // would already be expired on the first held frame.
+                    self.last_move = frame.now;
+                    self.still_x = frame.pointer_x;
+                    self.still_y = frame.pointer_y;
                     self.track_held(frame, dt)
                 } else {
                     self.track_settle(frame, dt)
@@ -674,20 +708,18 @@ impl DragController {
                 && self.edge_vx == 0.0
                 && self.edge_vy == 0.0)
             {
-                let (ex, evx) = crate::spring::spring_integrate_damped(
+                let (ex, evx) = crate::spring::spring_integrate(
                     self.edge_x,
                     self.edge_vx,
                     tx,
                     EDGE_SPRING_STIFFNESS,
-                    EDGE_SPRING_DAMPING,
                     dt,
                 );
-                let (ey, evy) = crate::spring::spring_integrate_damped(
+                let (ey, evy) = crate::spring::spring_integrate(
                     self.edge_y,
                     self.edge_vy,
                     ty,
                     EDGE_SPRING_STIFFNESS,
-                    EDGE_SPRING_DAMPING,
                     dt,
                 );
                 let close_x = (ex - tx).abs() < EDGE_SNAP_PX && evx.abs() < EDGE_SNAP_SPEED;
@@ -761,9 +793,9 @@ impl DragController {
                 // Critical damping alone cannot prevent overshoot when the
                 // launch velocity exceeds the distance remaining to the cap.
                 self.settle_vx =
-                    bounded_launch_velocity(self.release_vx, clamped.0 - self.settle_x);
+                    bounded_launch_velocity(self.launch_vx, clamped.0 - self.settle_x);
                 self.settle_vy =
-                    bounded_launch_velocity(self.release_vy, clamped.1 - self.settle_y);
+                    bounded_launch_velocity(self.launch_vy, clamped.1 - self.settle_y);
                 clamped
             }
         };
@@ -1432,6 +1464,132 @@ mod tests {
         assert!(
             (sixty - one_twenty).abs() < 0.5,
             "the same second of gesture landed at {sixty} and {one_twenty}"
+        );
+    }
+
+    #[test]
+    fn a_resting_hand_does_not_twitch_the_return() {
+        // A hand holding a mouse still rattles by a fraction of a pixel. Under a
+        // per-frame distance test that rattle crosses the threshold every other
+        // frame, the target flips between the drag map and the resting line, and
+        // the window twitches. Stillness is a disc now, so the return runs once
+        // and the rattle never leaves it.
+        let (mut drag, mut frame) = edge_controller();
+        let mut now = 0.0;
+        while frame.pointer_x > 0.0 {
+            now += FRAME_DT;
+            frame.now = now;
+            frame.pointer_x = (frame.pointer_x - 4.0).max(0.0);
+            drag.advance(&frame);
+        }
+        let mut xs = Vec::new();
+        for step in 0..180 {
+            now += FRAME_DT;
+            frame.now = now;
+            frame.pointer_x = if step % 2 == 0 { 0.4 } else { 0.0 };
+            xs.push(drag.advance(&frame).x);
+        }
+        let settled = &xs[60..];
+        let low = settled.iter().cloned().fold(f64::INFINITY, f64::min);
+        let high = settled.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            (high - crate::edge::EDGE_REST_GAP).abs() < 0.6,
+            "the rattle stopped the return: the window sat at {high}"
+        );
+        assert!(
+            high - low < 0.6,
+            "the window twitched between {low} and {high} under a hand that had not moved"
+        );
+    }
+
+    #[test]
+    fn a_hand_that_keeps_moving_keeps_the_window() {
+        // After a return has run, a hand that carries on moving takes the window
+        // back out to the drag map. It lags while the displacement decays, which
+        // is the magnetic catch-up, and it must end up with the grip rather than
+        // parked on the line.
+        let (mut drag, mut frame) = edge_controller();
+        let mut now = 0.0;
+        while frame.pointer_x > 0.0 {
+            now += FRAME_DT;
+            frame.now = now;
+            frame.pointer_x = (frame.pointer_x - 4.0).max(0.0);
+            drag.advance(&frame);
+        }
+        for _ in 0..40 {
+            now += FRAME_DT;
+            frame.now = now;
+            drag.advance(&frame);
+        }
+        let mut pointer = 0.0;
+        let mut out = drag.advance(&frame);
+        for _ in 0..30 {
+            now += FRAME_DT;
+            frame.now = now;
+            pointer += 20.0 * FRAME_DT;
+            frame.pointer_x = pointer;
+            out = drag.advance(&frame);
+        }
+        let bounds = (
+            frame.bounds.min_x,
+            frame.bounds.min_y,
+            frame.bounds.max_x,
+            frame.bounds.max_y,
+        );
+        let mapped = crate::edge::drag_point(
+            pointer,
+            frame.pointer_y,
+            bounds,
+            Some(EdgeWork::all(1920.0, 1080.0)),
+        )
+        .0;
+        assert!(
+            (out.x - mapped).abs() < 1.0,
+            "the window trailed the hand by {}px after half a second of movement",
+            (out.x - mapped).abs()
+        );
+    }
+
+    #[test]
+    fn a_release_that_interrupts_the_return_keeps_the_motion() {
+        // Releasing while the window is still easing home must continue that
+        // motion. The settle takes the pointer's velocity, but the window's
+        // velocity at that moment is the pointer plus the displacement, and
+        // dropping the displacement stopped the window dead for a frame before
+        // starting the same travel again from rest.
+        let (mut drag, mut frame) = edge_controller();
+        let mut now = 0.0;
+        while frame.pointer_x > 0.0 {
+            now += FRAME_DT;
+            frame.now = now;
+            frame.pointer_x = (frame.pointer_x - 4.0).max(0.0);
+            drag.advance(&frame);
+        }
+        let arrival = drag.advance(&frame).x;
+        let mut before = arrival;
+        for _ in 0..120 {
+            now += FRAME_DT;
+            frame.now = now;
+            before = drag.advance(&frame).x;
+            if before - arrival > 1.5 {
+                break;
+            }
+        }
+        assert!(
+            before - arrival > 1.5,
+            "the return never got under way, so there was nothing to interrupt"
+        );
+        now += FRAME_DT;
+        frame.now = now;
+        frame.held = false;
+        let after = drag.advance(&frame).x;
+        assert!(
+            after > before,
+            "the release reversed the return: {before} -> {after}"
+        );
+        assert!(
+            after - before >= 0.25,
+            "the release stopped the window dead: {before} -> {after}"
         );
     }
 

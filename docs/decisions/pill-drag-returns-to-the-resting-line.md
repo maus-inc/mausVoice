@@ -46,14 +46,29 @@ of every exposed edge. It is the settle target and the target of the return.
 
 The return is a spring on an additive displacement, not on the window position.
 `DragController` carries `edge_x`/`edge_y` between the drag map and the resting
-line, integrated by `spring_integrate_damped` at stiffness 700 and damping ratio
-0.9. The target is zero while the pointer moves, so the held path stays
-frame-exact and the displacement never lags the hand; after `EDGE_DWELL` 0.18s
-of stillness the target becomes the distance from the drag map to the resting
-line, and the window eases 3.66px to 12px in about 0.3s. Moving again returns
-the target to zero and the displacement decays over about 0.15s instead of
-snapping. The displacement is clamped at zero so it can only move the window
-away from the boundary: the map is the constraint and the spring is the give.
+line, integrated by the critically damped `spring_integrate` at stiffness 300,
+Material 3's slow-spatial spring: the travel is eight pixels, so a stiffer spring
+covers it in a few frames and reads as a correction rather than motion, while 300
+takes about 0.4s and never moves the window more than about a pixel in a frame at
+60Hz. The target is zero while the pointer moves, so the held path stays
+frame-exact and the displacement never lags the hand; after `EDGE_DWELL` 0.16s of
+stillness the target becomes the distance from the drag map to the resting line,
+and the window eases 3.66px to 12px without crossing. Moving again returns the
+target to zero and the displacement decays over about 0.15s instead of snapping.
+The displacement is clamped at zero so it can only move the window away from the
+boundary: the map is the constraint and the spring is the give.
+
+Stillness is `EDGE_STILL_RADIUS`, a 1px disc around the point the pointer came to
+rest at; leaving it re-centres the disc and restarts the dwell. A per-frame
+distance gate could not do this job: it is an effective speed, so with a hand
+rattling by 0.4px at 30Hz the target flipped 118 times in two seconds and the
+window twitched between 3.66px and 3.79px instead of returning, while raising the
+gate to swallow the rattle also swallowed a slow deliberate drag. A disc keeps
+the rattle inside and lets a hand moving faster than about 6px/s leave before the
+dwell expires. A release starts the settle from the window's own velocity — the
+pointer's plus the displacement's — so releasing during a return continues it
+rather than stopping the window for a frame and drawing the travel again from
+rest.
 
 Rejected: a spring on the window position, because a spring that tracks the
 pointer lags it by `2 * zeta * v / omega`, which at 800px/s is tens of pixels
