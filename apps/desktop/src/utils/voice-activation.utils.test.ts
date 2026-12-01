@@ -9,6 +9,7 @@ import {
   MAX_VOICE_ACTIVATION_SAMPLES,
   normalizePhrase,
   parseVoiceActivationSamples,
+  sampleMatchesPhrase,
   serializeVoiceActivationSamples,
   trimVoiceActivationPhrases,
   trimVoiceActivationTranscript,
@@ -139,6 +140,34 @@ describe("sample descriptors", () => {
     expect(parseVoiceActivationSamples("not json")).toEqual([]);
     expect(parseVoiceActivationSamples('{"id":"a"}')).toEqual([]);
     expect(parseVoiceActivationSamples(null)).toEqual([]);
+  });
+
+  it("keeps the phrase a clip was recorded for", () => {
+    const withPhrase = { ...sample("a", "start"), phrase: "Hey Maus" };
+    expect(
+      parseVoiceActivationSamples(
+        serializeVoiceActivationSamples([withPhrase]),
+      ),
+    ).toEqual([withPhrase]);
+  });
+
+  it("drops a clip whose phrase is not a string", () => {
+    const raw = JSON.stringify([{ ...sample("a", "start"), phrase: 7 }]);
+    expect(parseVoiceActivationSamples(raw)).toEqual([]);
+  });
+
+  it("matches a clip recorded for the current phrase", () => {
+    const clip = { ...sample("a", "start"), phrase: "Hey, Maus!" };
+    expect(sampleMatchesPhrase(clip, "hey maus")).toBe(true);
+  });
+
+  it("marks a clip recorded for a different phrase stale", () => {
+    const clip = { ...sample("a", "start"), phrase: "Hey Maus" };
+    expect(sampleMatchesPhrase(clip, "Hello Maus")).toBe(false);
+  });
+
+  it("treats a clip saved before the phrase field as current", () => {
+    expect(sampleMatchesPhrase(sample("a", "start"), "Hey Maus")).toBe(true);
   });
 });
 

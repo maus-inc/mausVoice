@@ -1,5 +1,5 @@
-const MIN_VOICE_ACTIVATION_PHRASE_CHARS = 2;
-const MAX_VOICE_ACTIVATION_PHRASE_CHARS = 64;
+export const MIN_VOICE_ACTIVATION_PHRASE_CHARS = 2;
+export const MAX_VOICE_ACTIVATION_PHRASE_CHARS = 64;
 
 /**
  * Retained sample cap. Each clip is a short WAV on disk, so this bounds both
@@ -202,6 +202,8 @@ export type VoiceActivationSample = {
   kind: VoiceActivationSampleKind;
   durationMs: number;
   createdAt: number;
+  /** The phrase the clip was recorded for. Absent on clips saved before this field existed. */
+  phrase?: string;
 };
 
 const isSample = (value: unknown): value is VoiceActivationSample => {
@@ -213,9 +215,22 @@ const isSample = (value: unknown): value is VoiceActivationSample => {
     typeof candidate.durationMs === "number" &&
     Number.isFinite(candidate.durationMs) &&
     typeof candidate.createdAt === "number" &&
-    Number.isFinite(candidate.createdAt)
+    Number.isFinite(candidate.createdAt) &&
+    (candidate.phrase === undefined || typeof candidate.phrase === "string")
   );
 };
+
+/**
+ * Whether a retained clip was recorded for the phrase now configured. Clips
+ * saved before the phrase was stored carry no phrase and match anything, so an
+ * upgrade does not mark existing recordings stale.
+ */
+export const sampleMatchesPhrase = (
+  sample: VoiceActivationSample,
+  phrase: string,
+): boolean =>
+  sample.phrase === undefined ||
+  normalizePhrase(sample.phrase) === normalizePhrase(phrase);
 
 /**
  * Reads the retained-sample descriptor list. A malformed row is treated as

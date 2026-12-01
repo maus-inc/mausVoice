@@ -283,7 +283,7 @@ ring is a larger change. Tracked in #433.
 An earlier review said the recordings are base64 in the preferences store. That
 is not the current shape. `voice_activation_record_sample` writes a WAV file to
 the app data directory and the preferences store holds only a descriptor with
-`id`, `kind`, `durationMs`, and `createdAt`.
+`id`, `kind`, `durationMs`, `createdAt`, and the phrase it was recorded for.
 
 - Cap. `MAX_VOICE_ACTIVATION_SAMPLES` is 10. `capVoiceActivationSamples` keeps
   the newest clips and reports the overflow, and `recordVoiceActivationSample`
@@ -297,3 +297,17 @@ the app data directory and the preferences store holds only a descriptor with
 - Debounce. Each sample is a user action that writes one descriptor, so a
   debounce would delay a one-off save with no benefit. The preference write is
   not on a hot path.
+
+## 2026-11-29 sample and settings polish
+
+- Each retained clip stores the phrase it was recorded for. The settings list
+  shows that phrase and the recording time, and marks a clip recorded for a
+  different phrase, so a stale clip is visible instead of silently replayed.
+  Clips saved before this field existed carry no phrase and are treated as
+  current.
+- Delete all asks for confirmation, and playback stops when the pane unmounts.
+- The enable switch explains why it is disabled while a phrase is missing, the
+  phrase fields cap input at the shared limit, and a reset action restores both
+  defaults in one preference write.
+- Concurrent starts coalesce, so two callers cannot each acquire a sidecar lease
+  and leak one.

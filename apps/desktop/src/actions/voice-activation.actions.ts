@@ -135,6 +135,20 @@ export const setVoiceActivationStopPhrase = async (
   await restartVoiceActivationIfEnabled();
 };
 
+/**
+ * Restores both phrases in one preference write, so a reset cannot leave the
+ * pair half updated or restart the worker twice.
+ */
+export const resetVoiceActivationPhrases = async (): Promise<void> => {
+  await updateUserPreferences((preferences) => {
+    preferences.voiceActivationStartPhrase =
+      DEFAULT_VOICE_ACTIVATION_START_PHRASE;
+    preferences.voiceActivationStopPhrase =
+      DEFAULT_VOICE_ACTIVATION_STOP_PHRASE;
+  }, saveError());
+  await restartVoiceActivationIfEnabled();
+};
+
 export const setVoiceActivationSensitivity = async (
   sensitivity: VoiceActivationSensitivity,
 ): Promise<void> => {
@@ -189,7 +203,7 @@ const prepareLocalModel = async (): Promise<PreparedModel | null> => {
   return { sidecarUrl, model: DEFAULT_LOCAL_WHISPER_MODEL };
 };
 
-async function startVoiceActivation(): Promise<boolean> {
+async function startVoiceActivationInner(): Promise<boolean> {
   const config = resolveActivationConfig();
   if (!config) return false;
   try {
@@ -221,6 +235,21 @@ async function startVoiceActivation(): Promise<boolean> {
     getLogger().error(`Voice activation could not start: ${error}`);
     return false;
   }
+}
+
+let startInFlight: Promise<boolean> | null = null;
+
+/**
+ * Coalesces concurrent starts. Two callers that both saw no lease could each
+ * acquire one and overwrite the slot, leaking the first, so a start already in
+ * flight is shared instead of duplicated.
+ */
+function startVoiceActivation(): Promise<boolean> {
+  if (startInFlight) return startInFlight;
+  startInFlight = startVoiceActivationInner().finally(() => {
+    startInFlight = null;
+  });
+  return startInFlight;
 }
 
 export type VoiceActivationTestResult = {
@@ -319,6 +348,7 @@ export const recordVoiceActivationSample = async (
       kind,
       durationMs: recorded.durationMs,
       createdAt: Date.now(),
+      phrase: trimmed,
     };
     let overflow: VoiceActivationSample[] = [];
     await updateUserPreferences((preferences) => {

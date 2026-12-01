@@ -29,6 +29,7 @@ import {
   deleteVoiceActivationSample,
   loadVoiceActivationSampleAudio,
   recordVoiceActivationSample,
+  resetVoiceActivationPhrases,
   setVoiceActivationAudibleFeedback,
   setVoiceActivationEnabled,
   setVoiceActivationRetainSamples,
@@ -42,10 +43,15 @@ import { useAppStore } from "../../store";
 import { getMyUserPreferences } from "../../utils/user.utils";
 import type { AppState } from "../../state/app.state";
 import {
+  DEFAULT_VOICE_ACTIVATION_START_PHRASE,
+  DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
   effectiveVoiceActivationStartPhrase,
   effectiveVoiceActivationStopPhrase,
+  MAX_VOICE_ACTIVATION_PHRASE_CHARS,
   MAX_VOICE_ACTIVATION_SAMPLES,
+  MIN_VOICE_ACTIVATION_PHRASE_CHARS,
   parseVoiceActivationSamples,
+  sampleMatchesPhrase,
   validateVoiceActivationPhrases,
   type VoiceActivationPhraseError,
   type VoiceActivationSample,
@@ -56,6 +62,7 @@ import {
   settingsRowLeadingSlotFloor,
   settingGlyphProps,
 } from "./setting-row-chassis";
+import { ConfirmDialog } from "../common/ConfirmDialog";
 import { SettingGroup, SettingRow, SettingToggleRow } from "./SettingRow";
 import { SettingSelect } from "./SettingRowControls";
 
@@ -185,9 +192,11 @@ const useSyncedDraft = (value: string): [string, (next: string) => void] => {
 
 const shouldShowPhraseError = (
   error: VoiceActivationPhraseError | null,
+  dirty: boolean,
   start: string,
   stop: string,
-): boolean => error !== null && start.length > 0 && stop.length > 0;
+): boolean =>
+  error !== null && (dirty || (start.length > 0 && stop.length > 0));
 
 const runPractice = (
   kind: VoiceActivationSampleKind,
@@ -340,18 +349,111 @@ const PhrasePractice = ({
 
 type SavedRecordingsProps = {
   samples: VoiceActivationSample[];
+  currentStart: string;
+  currentStop: string;
+};
+
+const sampleKindLabel = (
+  intl: IntlShape,
+  kind: VoiceActivationSampleKind,
+): string =>
+  kind === "start"
+    ? intl.formatMessage({ defaultMessage: "Start" })
+    : intl.formatMessage({ defaultMessage: "Stop" });
+
+const playLabel = (intl: IntlShape, kind: VoiceActivationSampleKind): string =>
+  kind === "start"
+    ? intl.formatMessage({ defaultMessage: "Play start recording" })
+    : intl.formatMessage({ defaultMessage: "Play stop recording" });
+
+const deleteLabel = (
+  intl: IntlShape,
+  kind: VoiceActivationSampleKind,
+): string =>
+  kind === "start"
+    ? intl.formatMessage({ defaultMessage: "Delete start recording" })
+    : intl.formatMessage({ defaultMessage: "Delete stop recording" });
+
+type SavedRecordingRowProps = {
+  sample: VoiceActivationSample;
+  currentStart: string;
+  currentStop: string;
+  onPlay: () => void;
+  onDelete: () => void;
+};
+
+const SavedRecordingRow = ({
+  sample,
+  currentStart,
+  currentStop,
+  onPlay,
+  onDelete,
+}: SavedRecordingRowProps) => {
+  const intl = useIntl();
+  const stale = !sampleMatchesPhrase(
+    sample,
+    sample.kind === "start" ? currentStart : currentStop,
+  );
+  const recordedAt = intl.formatDate(sample.createdAt, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  return (
+    <Stack spacing={0.25}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+        <Typography variant="body2" sx={{ minWidth: 48 }}>
+          {sampleKindLabel(intl, sample.kind)}
+        </Typography>
+        <IconButton
+          size="small"
+          aria-label={playLabel(intl, sample.kind)}
+          onClick={onPlay}
+        >
+          <Play {...settingGlyphProps} />
+        </IconButton>
+        <IconButton
+          size="small"
+          aria-label={deleteLabel(intl, sample.kind)}
+          onClick={onDelete}
+        >
+          <Trash2 {...settingGlyphProps} />
+        </IconButton>
+        <Typography variant="caption" color="text.secondary">
+          {(sample.durationMs / 1000).toFixed(1)}s
+        </Typography>
+      </Stack>
+      <Typography variant="caption" color="text.secondary" sx={{ pl: 7 }}>
+        {sample.phrase ? `${sample.phrase} · ` : null}
+        {recordedAt}
+        {stale ? (
+          <>
+            {" · "}
+            <FormattedMessage defaultMessage="Recorded for a different phrase" />
+          </>
+        ) : null}
+      </Typography>
+    </Stack>
+  );
 };
 
 /** Replays and deletes the clips saved by testing while retention is on. */
-const SavedRecordings = ({ samples }: SavedRecordingsProps) => {
-  const intl = useIntl();
+const SavedRecordings = ({
+  samples,
+  currentStart,
+  currentStop,
+}: SavedRecordingsProps) => {
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const urlRef = useRef<string | null>(null);
+  const playTokenRef = useRef(0);
 
   useEffect(
     () => () => {
+      // Stop the detached element and drop the object URL, so a clip cannot
+      // keep playing after the settings pane unmounts.
+      playTokenRef.current += 1;
+      audioRef.current?.pause();
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
     },
     [],
@@ -363,8 +465,11 @@ const SavedRecordings = ({ samples }: SavedRecordingsProps) => {
   };
 
   const play = async (id: string) => {
+    const token = ++playTokenRef.current;
     try {
       const blob = await loadVoiceActivationSampleAudio(id);
+      if (token !== playTokenRef.current) return;
+      audioRef.current?.pause();
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
       const url = URL.createObjectURL(blob);
       urlRef.current = url;
@@ -372,7 +477,7 @@ const SavedRecordings = ({ samples }: SavedRecordingsProps) => {
       audioRef.current.src = url;
       await audioRef.current.play();
     } catch (cause) {
-      report(errorText(cause), true);
+      if (token === playTokenRef.current) report(errorText(cause), true);
     }
   };
 
@@ -393,49 +498,16 @@ const SavedRecordings = ({ samples }: SavedRecordingsProps) => {
   }
 
   return (
-    <Stack spacing={0.5}>
+    <Stack spacing={1}>
       {samples.map((sample) => (
-        <Stack
+        <SavedRecordingRow
           key={sample.id}
-          direction="row"
-          spacing={1}
-          sx={{ alignItems: "center" }}
-        >
-          <Typography variant="body2" sx={{ minWidth: 48 }}>
-            {sample.kind === "start"
-              ? intl.formatMessage({ defaultMessage: "Start" })
-              : intl.formatMessage({ defaultMessage: "Stop" })}
-          </Typography>
-          <IconButton
-            size="small"
-            aria-label={
-              sample.kind === "start"
-                ? intl.formatMessage({ defaultMessage: "Play start recording" })
-                : intl.formatMessage({ defaultMessage: "Play stop recording" })
-            }
-            onClick={() => void play(sample.id)}
-          >
-            <Play {...settingGlyphProps} />
-          </IconButton>
-          <IconButton
-            size="small"
-            aria-label={
-              sample.kind === "start"
-                ? intl.formatMessage({
-                    defaultMessage: "Delete start recording",
-                  })
-                : intl.formatMessage({
-                    defaultMessage: "Delete stop recording",
-                  })
-            }
-            onClick={() => void remove(sample.id)}
-          >
-            <Trash2 {...settingGlyphProps} />
-          </IconButton>
-          <Typography variant="caption" color="text.secondary">
-            {(sample.durationMs / 1000).toFixed(1)}s
-          </Typography>
-        </Stack>
+          sample={sample}
+          currentStart={currentStart}
+          currentStop={currentStop}
+          onPlay={() => void play(sample.id)}
+          onDelete={() => void remove(sample.id)}
+        />
       ))}
       {message ? (
         <Typography
@@ -450,21 +522,24 @@ const SavedRecordings = ({ samples }: SavedRecordingsProps) => {
   );
 };
 
+const pick = <T,>(value: T | null | undefined, fallback: T): T =>
+  value ?? fallback;
+
 const selectVoiceActivationSettings = (state: AppState) => {
   const prefs = getMyUserPreferences(state);
   return {
-    enabled: prefs?.voiceActivationEnabled ?? false,
+    enabled: pick(prefs?.voiceActivationEnabled, false),
     startPhrase: effectiveVoiceActivationStartPhrase(
       prefs?.voiceActivationStartPhrase,
     ),
     stopPhrase: effectiveVoiceActivationStopPhrase(
       prefs?.voiceActivationStopPhrase,
     ),
-    sensitivity: prefs?.voiceActivationSensitivity ?? "balanced",
-    visual: prefs?.voiceActivationVisualFeedback ?? true,
-    audible: prefs?.voiceActivationAudibleFeedback ?? true,
-    retain: prefs?.voiceActivationRetainSamples ?? true,
-    samplesJson: prefs?.voiceActivationSamples ?? "[]",
+    sensitivity: pick(prefs?.voiceActivationSensitivity, "balanced" as const),
+    visual: pick(prefs?.voiceActivationVisualFeedback, true),
+    audible: pick(prefs?.voiceActivationAudibleFeedback, true),
+    retain: pick(prefs?.voiceActivationRetainSamples, true),
+    samplesJson: pick(prefs?.voiceActivationSamples, "[]"),
   };
 };
 
@@ -496,6 +571,7 @@ const PhraseInput = ({
         "aria-label": ariaLabel,
         "aria-invalid": invalid,
         "aria-describedby": invalid ? PHRASE_ERROR_ID : undefined,
+        maxLength: MAX_VOICE_ACTIVATION_PHRASE_CHARS,
       },
     }}
   />
@@ -629,49 +705,136 @@ const TryPhrasesSection = ({
 const SavedRecordingsSection = ({
   samples,
   retain,
+  currentStart,
+  currentStop,
 }: {
   samples: VoiceActivationSample[];
   retain: boolean;
-}) => (
-  <Box sx={(theme) => ({ ...sectionSx(theme), pb: 1.5 })}>
-    <Stack
-      direction="row"
-      sx={{
-        alignItems: "baseline",
-        justifyContent: "space-between",
-        gap: 1,
-        mb: 0.5,
-      }}
-    >
-      <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-        <FormattedMessage defaultMessage="Saved recordings" />
+  currentStart: string;
+  currentStop: string;
+}) => {
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearError, setClearError] = useState(false);
+  return (
+    <Box sx={(theme) => ({ ...sectionSx(theme), pb: 1.5 })}>
+      <Stack
+        direction="row"
+        sx={{
+          alignItems: "baseline",
+          justifyContent: "space-between",
+          gap: 1,
+          mb: 0.5,
+        }}
+      >
+        <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+          <FormattedMessage defaultMessage="Saved recordings" />
+        </Typography>
+        {samples.length > 0 ? (
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => setConfirmClear(true)}
+          >
+            <FormattedMessage defaultMessage="Delete all" />
+          </Button>
+        ) : null}
+      </Stack>
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{ display: "block", mb: 1 }}
+      >
+        {retain ? (
+          <FormattedMessage
+            defaultMessage="Up to {max} clips are kept. Recording another removes the oldest."
+            values={{ max: MAX_VOICE_ACTIVATION_SAMPLES }}
+          />
+        ) : (
+          <FormattedMessage defaultMessage="New test clips are not saved while keeping recordings is off. Existing recordings stay until you delete them." />
+        )}
       </Typography>
-      {samples.length > 0 ? (
-        <Button
-          size="small"
-          color="inherit"
-          onClick={() => void clearVoiceActivationSamples()}
-        >
-          <FormattedMessage defaultMessage="Delete all" />
-        </Button>
+      <SavedRecordings
+        samples={samples}
+        currentStart={currentStart}
+        currentStop={currentStop}
+      />
+      {clearError ? (
+        <Typography variant="caption" color="error" role="alert">
+          <FormattedMessage defaultMessage="Could not delete every recording. Try again." />
+        </Typography>
       ) : null}
-    </Stack>
-    <Typography
-      variant="caption"
-      color="text.secondary"
-      sx={{ display: "block", mb: 1 }}
-    >
-      {retain ? (
+      <ConfirmDialog
+        isOpen={confirmClear}
+        destructive
+        title={
+          <FormattedMessage defaultMessage="Delete all saved recordings?" />
+        }
+        content={
+          <FormattedMessage defaultMessage="The clips are removed from this device. Your phrases and settings stay." />
+        }
+        onCancel={() => setConfirmClear(false)}
+        onConfirm={() => {
+          setConfirmClear(false);
+          setClearError(false);
+          void clearVoiceActivationSamples().catch(() => setClearError(true));
+        }}
+        confirmLabel={<FormattedMessage defaultMessage="Delete recordings" />}
+      />
+    </Box>
+  );
+};
+
+const PhraseFooter = ({
+  canEnable,
+  showError,
+  saveError,
+  usingDefaults,
+  onReset,
+}: {
+  canEnable: boolean;
+  showError: boolean;
+  saveError: string | null;
+  usingDefaults: boolean;
+  onReset: () => void;
+}) => (
+  <>
+    {!showError && !saveError ? (
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{ display: "block", px: 2, pb: 1 }}
+      >
         <FormattedMessage
-          defaultMessage="Up to {max} clips are kept. Recording another removes the oldest."
-          values={{ max: MAX_VOICE_ACTIVATION_SAMPLES }}
+          defaultMessage="Use {min} to {max} characters."
+          values={{
+            min: MIN_VOICE_ACTIVATION_PHRASE_CHARS,
+            max: MAX_VOICE_ACTIVATION_PHRASE_CHARS,
+          }}
         />
-      ) : (
-        <FormattedMessage defaultMessage="New test clips are not saved while keeping recordings is off. Existing recordings stay until you delete them." />
-      )}
-    </Typography>
-    <SavedRecordings samples={samples} />
-  </Box>
+      </Typography>
+    ) : null}
+    {!canEnable && !showError ? (
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{ display: "block", px: 2, pb: 1 }}
+      >
+        <FormattedMessage defaultMessage="Set both phrases to turn voice activation on." />
+      </Typography>
+    ) : null}
+    {saveError ? (
+      <Alert severity="error" sx={{ mx: 2, mb: 1 }}>
+        {saveError}
+      </Alert>
+    ) : null}
+    {!usingDefaults ? (
+      <Box sx={{ px: 2, pb: 1 }}>
+        <Button size="small" color="inherit" onClick={onReset}>
+          <FormattedMessage defaultMessage="Use default phrases" />
+        </Button>
+      </Box>
+    ) : null}
+  </>
 );
 
 export const VoiceActivationSettingsSection = () => {
@@ -693,11 +856,21 @@ export const VoiceActivationSettingsSection = () => {
   const [startDraft, setStartDraft] = useSyncedDraft(startPhrase);
   const [stopDraft, setStopDraft] = useSyncedDraft(stopPhrase);
   const [enableError, setEnableError] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const error = validateVoiceActivationPhrases(startDraft, stopDraft);
   const canEnable = error === null;
-  const showError = shouldShowPhraseError(error, startDraft, stopDraft);
+  const dirty = startDraft !== startPhrase || stopDraft !== stopPhrase;
+  const showError = shouldShowPhraseError(error, dirty, startDraft, stopDraft);
   const invalid = showError && Boolean(error);
+  const usingDefaults =
+    startDraft === DEFAULT_VOICE_ACTIVATION_START_PHRASE &&
+    stopDraft === DEFAULT_VOICE_ACTIVATION_STOP_PHRASE;
+
+  const savePhrase = (save: () => Promise<void>) => {
+    setSaveError(null);
+    void save().catch((cause) => setSaveError(errorText(cause)));
+  };
 
   const sensitivityLabels = {
     low: intl.formatMessage({ defaultMessage: "Low" }),
@@ -740,7 +913,7 @@ export const VoiceActivationSettingsSection = () => {
         onChange={setStartDraft}
         onBlur={() => {
           if (startDraft !== startPhrase) {
-            void setVoiceActivationStartPhrase(startDraft);
+            savePhrase(() => setVoiceActivationStartPhrase(startDraft));
           }
         }}
         placeholder={intl.formatMessage({ defaultMessage: "Hey Maus" })}
@@ -752,7 +925,7 @@ export const VoiceActivationSettingsSection = () => {
         onChange={setStopDraft}
         onBlur={() => {
           if (stopDraft !== stopPhrase) {
-            void setVoiceActivationStopPhrase(stopDraft);
+            savePhrase(() => setVoiceActivationStopPhrase(stopDraft));
           }
         }}
         placeholder={intl.formatMessage({ defaultMessage: "Stop listening" })}
@@ -760,6 +933,19 @@ export const VoiceActivationSettingsSection = () => {
         invalid={invalid}
       />
       <PhraseErrorCaption error={showError ? error : null} />
+      <PhraseFooter
+        canEnable={canEnable}
+        showError={showError}
+        saveError={saveError}
+        usingDefaults={usingDefaults}
+        onReset={() =>
+          savePhrase(async () => {
+            await resetVoiceActivationPhrases();
+            setStartDraft(DEFAULT_VOICE_ACTIVATION_START_PHRASE);
+            setStopDraft(DEFAULT_VOICE_ACTIVATION_STOP_PHRASE);
+          })
+        }
+      />
       <TryPhrasesSection
         startPhrase={startDraft}
         stopPhrase={stopDraft}
@@ -825,7 +1011,12 @@ export const VoiceActivationSettingsSection = () => {
           void setVoiceActivationRetainSamples(event.target.checked)
         }
       />
-      <SavedRecordingsSection samples={samples} retain={retain} />
+      <SavedRecordingsSection
+        samples={samples}
+        retain={retain}
+        currentStart={startPhrase}
+        currentStop={stopPhrase}
+      />
     </SettingGroup>
   );
 };
