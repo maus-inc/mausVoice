@@ -1432,6 +1432,19 @@ describe("PR28 ring-alpha render-loop policy", () => {
     );
   });
 
+  it("installs the macOS tracking areas at launch instead of waiting for a layout", () => {
+    // AppKit calls `updateTrackingAreas` once the view has a window, and every
+    // macOS cursor comes from the areas it installs. Relying on that call means
+    // the cursor behaviour starts whenever the first layout pass happens to
+    // arrive, which is not a thing to leave to chance.
+    const launch = source.macApp.slice(source.macApp.indexOf("window.setContentView_(view)"));
+    assert.match(
+      launch.slice(0, 600),
+      /msg_send!\[view, updateTrackingAreas\]/,
+      "macOS: the tracking areas are left for AppKit to install on its own schedule",
+    );
+  });
+
   it("names the macOS cursor when the release event never arrives", () => {
     // `mouseUp:` can be lost to another process or a session lock, and the tick
     // backstop that clears `pointer_down` has no event to read a position from,
