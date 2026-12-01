@@ -108,3 +108,43 @@ test asserts the raw position never moves back out by more than 0.1px. This is
 the only place in the pill where a frequently activated motion is allowed
 subcritical damping; `engineering/motion-design.md` records the exception and
 the measured size.
+
+## What covers each claim
+
+The numbers above are asserted, not remembered, and the ones that could move
+with a later stiffness change are pinned by tests that loop over the conditions:
+
+- `edge_release_approaches_the_mapped_target_without_timeout_rebound` drives a
+  release at 30, 60 and 144Hz with the pointer still and moving, and with
+  reduced motion on and off, which is what says the edge return still snaps
+  rather than glides for a user who asked for reduced motion.
+- `reduced_motion_snaps_instead_of_gliding` pins the free settle: one frame,
+  parked exactly at the drop point.
+- `the_return_is_slow_enough_to_read` pins the frame-to-frame movement bound the
+  prose above quotes.
+
+None of these is a capture. `docs/visual-verification/pill-harness.md` records
+what a capture can and cannot settle, and the drop transient is the case that
+taught it: the frames hold a shape for up to a few hundred milliseconds while
+the pill paints new ones, so a sub-second shape claim needs the paint log or one
+of the tests above, not a clip.
+
+## Why the floor stays at 6px
+
+`EDGE_DRAG_FLOOR` was read from "keep it further out" and has not been changed
+since, so it is written down here as a decision rather than a leftover. Recorded
+with `docs/visual-verification/pill-scenarios/drag-to-edge.json` at 1280x800, a
+held pill at the floor puts its visible left edge 3px inside the boundary, and
+the release lands on the resting line 12px in.
+
+That 3px is the margin the floor buys, and it is the reason not to go lower: the
+grab inflate grows the pill about its centre, so the visible edge sits about half
+a growth out from the canvas, and a floor of 4 would leave roughly 1px. At a
+fractional scale factor — 1.25 and 1.5 are both common on Linux desktops — 1px
+rounds to zero on some frames and the pill's own edge touches the boundary, which
+is the one thing the floor exists to prevent. A floor of 8 is safe but spends the
+band: the release would have 4px to travel and would read as a snap rather than a
+return.
+
+So the choice is 6, and it is reversible in one constant plus one recording if
+someone wants to see another value against these frames.
