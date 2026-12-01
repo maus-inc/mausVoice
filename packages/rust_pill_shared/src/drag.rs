@@ -595,12 +595,13 @@ impl DragController {
         // The hand is still while it stays inside the disc around the point it
         // came to rest at. Anything further re-centres the disc and restarts
         // the dwell, so the return is only ever timed from the last real move.
-        let finite = frame.pointer_x.is_finite() && frame.pointer_y.is_finite();
-        let drift = (frame.pointer_x - self.still_x).hypot(frame.pointer_y - self.still_y);
-        if frame.held && finite && drift > EDGE_STILL_RADIUS {
-            self.still_x = frame.pointer_x;
-            self.still_y = frame.pointer_y;
-            self.last_move = frame.now;
+        if frame.held && frame.pointer_x.is_finite() && frame.pointer_y.is_finite() {
+            let drift = (frame.pointer_x - self.still_x).hypot(frame.pointer_y - self.still_y);
+            if drift > EDGE_STILL_RADIUS {
+                self.still_x = frame.pointer_x;
+                self.still_y = frame.pointer_y;
+                self.last_move = frame.now;
+            }
         }
 
         match self.phase {
@@ -791,10 +792,10 @@ impl DragController {
                 self.settle_target = Some(clamped);
                 // Critical damping alone cannot prevent overshoot when the
                 // launch velocity exceeds the distance remaining to the cap.
-                self.settle_vx =
-                    bounded_launch_velocity(self.launch_vx, clamped.0 - self.settle_x);
-                self.settle_vy =
-                    bounded_launch_velocity(self.launch_vy, clamped.1 - self.settle_y);
+                let room_x = clamped.0 - self.settle_x;
+                let room_y = clamped.1 - self.settle_y;
+                self.settle_vx = bounded_launch_velocity(self.launch_vx, room_x);
+                self.settle_vy = bounded_launch_velocity(self.launch_vy, room_y);
                 clamped
             }
         };
