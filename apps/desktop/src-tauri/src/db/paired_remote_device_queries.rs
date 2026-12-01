@@ -159,22 +159,11 @@ pub(crate) async fn delete_paired_remote_device_unlocked(
 #[cfg(test)]
 mod tests {
     use super::{fetch_paired_remote_device_by_id, fetch_paired_remote_devices};
-    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+    use crate::db::test_support::in_memory_pool;
     use sqlx::SqlitePool;
 
     async fn device_pool() -> SqlitePool {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            // `in_memory(true)`, NOT `.filename("sqlite::memory:")`: the latter takes the
-            // string as a literal path and SQLite answers code 14, "unable to open database
-            // file". `SqlitePoolOptions::connect` is what special-cases that value.
-            .connect_with(
-                SqliteConnectOptions::new()
-                    .in_memory(true)
-                    .foreign_keys(true),
-            )
-            .await
-            .expect("connect");
+        let pool = in_memory_pool().await;
         sqlx::query(
             "CREATE TABLE paired_remote_devices (
                 id TEXT PRIMARY KEY,
