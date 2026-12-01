@@ -335,22 +335,35 @@ for (const a of ambiguousSelectors) {
   warnings.push(`selector ${a.selector} matched ${a.matches} elements; the capture clicked the first`);
 }
 const clickChecks = Array.isArray(manifest?.clickChecks) ? manifest.clickChecks : [];
-if (manifest?.clickGeometryUnavailable) {
-  warnings.push("the overlay exposed no rects(); click position was not verified");
-}
+// Only the current driver sets this, and only when the overlay it drove exposes
+// no rects(). That is a broken harness, not an old capture: the clip could draw
+// every indicator at the origin and nothing would know, so it fails rather than
+// warns. Captures that never recorded the field do not enter this branch at all.
+const geometryUnavailable = Boolean(manifest?.clickGeometryUnavailable);
 const unverifiedClicks = Array.isArray(manifest?.unverifiedClicks) ? manifest.unverifiedClicks : [];
 for (const c of unverifiedClicks) {
+  // A click that navigated is legitimate app behavior, not a harness defect.
+  // It is disclosed per click rather than failed, so a real flow still records.
   warnings.push(`${c.action} at (${c.x}, ${c.y}) was not verified: ${c.reason}`);
 }
-if (clickChecks.length) {
+// One check for the whole click story, so partial availability cannot emit two
+// entries under the same id or let verified clicks mask an unverifiable one.
+if (clickChecks.length || geometryUnavailable) {
   const off = clickChecks.filter((c) => !c.ok);
-  clickPosition = { total: clickChecks.length, offTarget: off.length, checks: clickChecks };
+  clickPosition = {
+    total: clickChecks.length,
+    offTarget: off.length,
+    geometryUnavailable,
+    checks: clickChecks,
+  };
   checks.push({
     id: "click-position",
-    ok: off.length === 0,
-    detail: off.length === 0
-      ? `${clickChecks.length} click indicator(s) centered on the target`
-      : `${off.length} of ${clickChecks.length} click indicator(s) drew off target`,
+    ok: off.length === 0 && !geometryUnavailable,
+    detail: geometryUnavailable
+      ? `the overlay exposed no rects() for at least one click; ${clickChecks.length} verified, ${off.length} off target`
+      : off.length === 0
+        ? `${clickChecks.length} click indicator(s) centered on the target`
+        : `${off.length} of ${clickChecks.length} click indicator(s) drew off target`,
   });
   for (const c of off) {
     log(`  ! ${c.action} at (${c.x}, ${c.y}): ring ${c.ringOffset}px, ripple ${c.rippleOffset}px off target`);
