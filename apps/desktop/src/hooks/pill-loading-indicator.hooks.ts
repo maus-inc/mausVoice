@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import type { PillLoadingIndicator } from "@maus-inc/types";
 import { pushPillLoadingIndicatorToNative } from "../actions/windows-sync.actions";
 import { useAppStore } from "../store";
 import { getLogger } from "../utils/log.utils";
@@ -21,7 +22,7 @@ import { getMyUserPreferences } from "../utils/user.utils";
 // moves on to the newest choice.
 const PUSH_TIMEOUT_MS = 5000;
 
-let latestStyle: string | null = null;
+let latestStyle: PillLoadingIndicator | null = null;
 let draining: Promise<void> | null = null;
 
 const withTimeout = <T>(work: Promise<T>, ms: number): Promise<T> =>
@@ -60,7 +61,7 @@ const drain = async (): Promise<void> => {
   draining = null;
 };
 
-const requestPush = (style: string): void => {
+const requestPush = (style: PillLoadingIndicator): void => {
   latestStyle = style;
   draining ??= drain();
 };

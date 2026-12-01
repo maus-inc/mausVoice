@@ -434,7 +434,10 @@ mod tests {
     #[test]
     fn text_only_without_a_label_falls_back_to_the_bar() {
         let fallback = LoadingIndicatorStyle::TextOnly.presentation_for(false);
-        assert!(fallback.bar, "an empty text-only pill must still show loading");
+        assert!(
+            fallback.bar,
+            "an empty text-only pill must still show loading"
+        );
         assert!(!fallback.arc);
         assert!(!fallback.stage_text);
         let labelled = LoadingIndicatorStyle::TextOnly.presentation_for(true);
@@ -444,11 +447,17 @@ mod tests {
     #[test]
     fn styles_keep_their_shape_without_a_label() {
         let verbatim = LoadingIndicatorStyle::Verbatim.presentation_for(false);
-        assert_eq!((verbatim.bar, verbatim.arc, verbatim.stage_text), (true, false, false));
+        assert_eq!(
+            (verbatim.bar, verbatim.arc, verbatim.stage_text),
+            (true, false, false)
+        );
         let circular = LoadingIndicatorStyle::Circular.presentation_for(false);
         assert!(circular.arc && !circular.stage_text);
         let line_only = LoadingIndicatorStyle::LineOnly.presentation_for(false);
-        assert_eq!((line_only.bar, line_only.arc, line_only.stage_text), (true, false, false));
+        assert_eq!(
+            (line_only.bar, line_only.arc, line_only.stage_text),
+            (true, false, false)
+        );
     }
 
     #[test]
@@ -569,9 +578,17 @@ mod tests {
         let layout = circular_loading_layout(0.0, 0.0, 120.0, 32.0, true);
         let mut rec = Recorder::default();
         paint_circular_loading(&mut rec, &layout, 0.25, 1.0, (1.0, 1.0, 1.0));
-        assert_eq!(rec.events.first(), Some(&"set_round_caps"), "{:?}", rec.events);
         assert_eq!(
-            rec.events.iter().filter(|e| **e == "set_round_caps").count(),
+            rec.events.first(),
+            Some(&"set_round_caps"),
+            "{:?}",
+            rec.events
+        );
+        assert_eq!(
+            rec.events
+                .iter()
+                .filter(|e| **e == "set_round_caps")
+                .count(),
             1,
             "{:?}",
             rec.events
@@ -586,7 +603,10 @@ mod tests {
         let text_w = 40.0;
         let x = layout.stage_text_x(text_w);
         assert!((x - (layout.text_left + (budget - text_w) / 2.0)).abs() < 1e-12);
-        assert!(x >= layout.text_left, "text must not start left of its region");
+        assert!(
+            x >= layout.text_left,
+            "text must not start left of its region"
+        );
         assert!(
             x + text_w <= layout.text_left + budget + 1e-9,
             "a centred run must stay inside the region"
@@ -603,7 +623,10 @@ mod tests {
         let fitted = layout.fit_stage_text(&long, measure);
         let fitted_w = measure(fitted.as_str());
         assert!(fitted_w <= budget, "fitted width {fitted_w} over {budget}");
-        assert!(fitted.ends_with('…'), "elided text should end with an ellipsis");
+        assert!(
+            fitted.ends_with('…'),
+            "elided text should end with an ellipsis"
+        );
         assert_eq!(layout.fit_stage_text("Sending", measure), "Sending");
     }
 

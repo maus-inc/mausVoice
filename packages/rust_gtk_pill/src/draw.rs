@@ -254,11 +254,8 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
 /// Cairo adapter for the shared ring painter.
 struct CairoRing<'a>(&'a cairo::Context);
 
-rust_pill_shared::impl_cairo_ring_painter!(
-    CairoRing<'_>,
-    2.0 * PI,
-    |cr| cr.set_line_cap(cairo::LineCap::Round)
-);
+rust_pill_shared::impl_cairo_ring_painter!(CairoRing<'_>, 2.0 * PI, |cr| cr
+    .set_line_cap(cairo::LineCap::Round));
 
 fn draw_long_press_ring(
     cr: &cairo::Context,
