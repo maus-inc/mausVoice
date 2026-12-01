@@ -2698,6 +2698,20 @@ fn refresh_monitor_topology(
         .is_some_and(|snapshot| snapshot.contains(&current)));
 }
 
+/// The arrangement a drag may read seams from.
+///
+/// A drag outlives the arrangement it started in. A failed enumeration keeps
+/// the last complete snapshot, and that snapshot was written while the pill was
+/// on another display. A cache that does not contain the pill's own monitor
+/// describes an arrangement the drag is no longer part of, and one of its stale
+/// rectangles can still look adjacent, which opens a seam toward a display that
+/// is not there any more. Such a cache is ignored rather than read.
+fn usable_topology(known: Option<&[MonitorRect]>, current: MonitorRect) -> &[MonitorRect] {
+    known
+        .filter(|snapshot| snapshot.contains(&current))
+        .unwrap_or_default()
+}
+
 fn drag_placement(
     hwnd: HWND,
     state: &PillState,
@@ -2731,7 +2745,10 @@ fn drag_placement(
             }
             let known = state.last_monitor_topology.borrow();
             let mut buffer = state.drag_neighbors.borrow_mut();
-            let neighbors = buffer.refill(current_monitor, known.as_deref().unwrap_or(&[]));
+            let neighbors = buffer.refill(
+                current_monitor,
+                usable_topology(known.as_deref(), current_monitor),
+            );
             state.drag_motion.borrow_mut().resolve_drag_region(
                 current_monitor,
                 work_rect,
@@ -3014,7 +3031,14 @@ fn tick_long_press(state: &PillState, dt: f64) {
         state.long_press_elapsed.set(0.0);
         // Enter drag mode directly (skip balloon pop for snappy interaction).
         state.dragging.set(true);
-        *state.last_monitor_topology.borrow_mut() = None;
+        // Asked for a fresh arrangement without giving up the buffer: clearing
+        // in place keeps the allocation, and an empty snapshot opens no seam,
+        // which is what `usable_topology` already treats as "no arrangement".
+        state
+            .last_monitor_topology
+            .borrow_mut()
+            .get_or_insert_with(Vec::new)
+            .clear();
         state.drag_cancelled.set(false);
         // A save still owed from the previous gesture belongs to a drop the user
         // has already made. Left armed, the frame loop's retry would fire during
@@ -4051,6 +4075,102 @@ mod tests {
             buffer.refill(current, last_known.as_deref().unwrap_or(&[])),
             [neighbor, non_adjacent],
             "the reused buffer keeps the non-adjacent displays"
+        );
+    }
+
+    #[test]
+    fn a_cached_arrangement_without_the_pill_monitor_opens_no_seam() {
+        // The cache was written while the pill sat on the left display. The drag
+        // has since crossed to the right one and the enumeration failed there, so
+        // the left display still sits next to the pill in stale coordinates. Read
+        // as an arrangement, it would open a seam toward a display the drag is no
+        // longer on.
+        let left = MonitorRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+            id: None,
+        };
+        let right = MonitorRect {
+            x: 1920.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+            id: None,
+        };
+        let stale = [left];
+        let mut buffer = rust_pill_shared::edge::NeighborBuffer::default();
+
+        assert_eq!(
+            buffer.refill(right, usable_topology(Some(&stale), right)),
+            [] as [MonitorRect; 0],
+            "a cache without the pill's own monitor must not open a seam"
+        );
+    }
+
+    #[test]
+    fn a_cached_arrangement_with_the_pill_monitor_still_opens_its_seam() {
+        let left = MonitorRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+            id: None,
+        };
+        let right = MonitorRect {
+            x: 1920.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+            id: None,
+        };
+        let known = [left, right];
+        let mut buffer = rust_pill_shared::edge::NeighborBuffer::default();
+
+        assert_eq!(
+            buffer.refill(right, usable_topology(Some(&known), right)),
+            [left],
+            "an arrangement that still contains the pill keeps its seam"
+        );
+    }
+
+    #[test]
+    fn a_cache_cleared_for_a_new_drag_keeps_its_allocation() {
+        // Drag start asks for a fresh arrangement. Clearing the cached list in
+        // place costs nothing; dropping it would allocate again on the first
+        // successful frame of every drag.
+        let current = MonitorRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+            id: None,
+        };
+        let right = MonitorRect {
+            x: 1920.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 900.0,
+            id: None,
+        };
+        let mut last_known = Some(vec![current, right]);
+        let pointer = last_known.as_ref().map(|known| known.as_ptr());
+        last_known.as_mut().expect("a cache to clear").clear();
+
+        assert_eq!(
+            usable_topology(last_known.as_deref(), current),
+            [] as [MonitorRect; 0]
+        );
+
+        let scratch = vec![current, right];
+        refresh_monitor_topology(&mut last_known, current, &scratch, true);
+
+        assert_eq!(last_known, Some(vec![current, right]));
+        assert_eq!(
+            last_known.as_ref().map(|known| known.as_ptr()),
+            pointer,
+            "the cleared cache reuses its allocation"
         );
     }
 
