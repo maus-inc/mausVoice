@@ -1067,6 +1067,7 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         selector_placement: RefCell::new(rust_pill_shared::placement::SelectorPlacement::new()),
         crossing: RefCell::new(rust_pill_shared::deform::CrossingDeform::new()),
         boundary: RefCell::new(rust_pill_shared::boundary::BoundaryRig::new()),
+        boundary_window: std::cell::Cell::new(rust_pill_shared::boundary::WindowContact::NONE),
         hover_probed: Cell::new(false),
         hover_probe_x: Cell::new(0.0),
         hover_probe_y: Cell::new(0.0),
@@ -2154,17 +2155,26 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
         if let Some(contact) =
             application_window_contact(window, state, (mx, my, mw, mh), (cx, cy), rm)
         {
-            // One interaction, not two: the monitor edge the pill is pressed into
-            // composition is resolved in the shared crate, so a pill caught between
-            // a window edge and the desk edge gets one predictable answer instead of
-            // two animations fighting over the shape.
-            let contact = rust_pill_shared::boundary::compose_contact(
-                contact,
-                screen_edge_contact(window, state, (mx, my, mw, mh)),
-            );
-            state.boundary.borrow_mut().set_target(contact);
+            state.boundary_window.set(contact);
         }
     }
+    // The screen edge is read every frame, not on the poll. It is local arithmetic
+    // with no IPC behind it, and it depends on where the pill is *now*: during a
+    // drag the pill moves at frame rate, so a shape that only updated on the poll
+    // would stay frozen for up to half a second while the pill slid along the edge,
+    // and then jump. The window query stays gated because it really is a round trip
+    // through the window manager.
+    //
+    // One interaction, not two: the composition is resolved in the shared crate, so
+    // a pill caught between a window edge and the desk edge gets one predictable
+    // answer instead of two animations fighting over the shape.
+    state
+        .boundary
+        .borrow_mut()
+        .set_target(rust_pill_shared::boundary::compose_contact(
+            state.boundary_window.get(),
+            screen_edge_contact(window, state, (mx, my, mw, mh)),
+        ));
     // A pill that has been re-homed refuses the old window's shape: the boundary
     // belonged to the place it used to be, and keeping it painted something the
     // user is no longer touching.

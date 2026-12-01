@@ -245,6 +245,13 @@ pub(crate) struct PillState {
     /// only, and at rest (`scale_x == scale_y == 1.0`) whenever the platform
     /// cannot name a window or the user asked for reduced motion.
     pub(crate) boundary: RefCell<rust_pill_shared::boundary::BoundaryRig>,
+    /// The last answer from the application-window query, cached.
+    ///
+    /// That query is an IPC round-trip and is polled; the screen edge is local
+    /// arithmetic that has to be read every frame or the deformation freezes while
+    /// the pill moves. Holding the window answer here lets the two run at their own
+    /// rates instead of tieing the cheap one to the expensive one.
+    pub(crate) boundary_window: std::cell::Cell<rust_pill_shared::boundary::WindowContact>,
     // Latest hover probe (hit test plus pointer position). Motion, enter,
     // leave, and release handlers only record; the frame tick runs the probe
     // through the controller so bursts coalesce into one decision per frame.
