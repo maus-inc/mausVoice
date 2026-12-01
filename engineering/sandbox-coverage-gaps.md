@@ -34,6 +34,8 @@ Run compile, clippy, and test gates locally, and leave installer bundling and si
 
 Run `CHROMEDRIVER_SKIP_DOWNLOAD=true pnpm install --frozen-lockfile` (or `--ignore-scripts` when only `vitest` and `tsc` are needed, noting that `turbo run build` needs the `esbuild` and `sharp` postinstalls). When running `pnpm --filter desktop test:webdriver`, put `drivers/chromedriver-*` and `drivers/tauri-driver` from `vendor/sandbox-toolchain` on `PATH` instead of relying on the npm postinstall download.
 
+`node --test scripts/ci/*.test.mjs` needs two root devDependencies that a fresh checkout does not have: `smol-toml` for `scripts/ci/dev-surface-contracts.test.mjs` and the `fallow` binary for `scripts/ci/fallow.test.mjs`. `npm install --no-save --no-package-lock fallow@3.38.1 smol-toml` from the repository root writes only the gitignored `node_modules`, needs nothing but `registry.npmjs.org`, and makes the whole CI test directory pass without installing the workspace.
+
 ## Accepted environment limits
 
 These constraints belong to the sandbox runtime itself and cannot be closed by vendoring files. Report them explicitly when a change depends on them, and verify them on CI or a developer machine.
@@ -43,6 +45,20 @@ These constraints belong to the sandbox runtime itself and cannot be closed by v
 - **Native macOS and Windows linking and execution.** Cross-target `rust-std` in `vendor/sandbox-toolchain` supports `cargo check --target` for `x86_64-pc-windows-msvc` and `aarch64-apple-darwin`, but linking and executing platform-specific code (`#[cfg(windows)]`, `#[cfg(target_os = "macos")]`, `apps/windows-installer`, `packages/rust_macos_pill`, `packages/rust_windows_pill`) runs on CI runners (`windows-2022` and macOS).
 - **Container runtime.** The sandbox has no Docker daemon, so the `config/` compose stack cannot run inside it.
 - **Interactive desktop windowing.** Real compositor rendering and manual hardware interaction require a desktop session outside headless `xvfb` and preview harnesses.
+
+  `xvfb` itself starts here from the vendored sysroot, but only once it can exec an `xkbcomp`: point it at an overlay of `/usr` so the absolute path it uses resolves.
+
+  ```sh
+  mkdir -p /tmp/up/bin /tmp/up/share/X11 /tmp/wk /tmp/merged
+  cp /tmp/gtk-sysroot/usr/bin/xkbcomp /tmp/up/bin/
+  cp -a /tmp/gtk-sysroot/usr/share/X11/xkb /tmp/up/share/X11/xkb
+  unshare -r -m sh -c 'mount -t overlay overlay -o lowerdir=/usr,upperdir=/tmp/up,workdir=/tmp/wk /tmp/merged
+  mount --bind /tmp/merged /usr
+  exec /tmp/gtk-sysroot/usr/bin/Xvfb :97 -screen 0 1280x800x24 -ac -nolisten tcp -noreset'
+  ```
+
+  `XKB_CONFIG_ROOT` and `XLOCALEDIR` do not fix it and `Xvfb` has no `-xkbdir`. Under that server `import -window root` captures the screen, but `packages/rust_gtk_pill` maps no X window into it: `xdotool search --pid` returns nothing and the root capture is blank, so the pill's motion still cannot be recorded this way.
+
 - **Sandbox resource ceilings.** Memory limits require `CARGO_BUILD_JOBS=1` on `cargo test` to avoid linker OOM kills, and workspace snapshot caps require keeping fetched toolchains, `CARGO_HOME`, and `CARGO_TARGET_DIR` under `/tmp`.
 
 ## Closed gaps
