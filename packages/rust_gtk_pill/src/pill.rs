@@ -2864,6 +2864,138 @@ mod painted_deformation_tests {
         dump(&state, "04-recovered");
     }
 
+    /// The recording has to show motion, or it is a still with extra files.
+    ///
+    /// This is the check the delivery actually needs: the first version of the
+    /// recorder stepped the integrator to convergence before every frame, so all 96
+    /// frames carried the same settled shape and the sequence proved nothing. Reading
+    /// the extents back per frame is what catches that class of mistake, and it is
+    /// cheaper than looking at the GIF.
+    #[test]
+    fn the_recorded_sequence_moves_and_returns_to_rest() {
+        let state = recording_state();
+        let mut widths = Vec::new();
+        let step = |state: &Rc<PillState>| {
+            state
+                .boundary
+                .borrow_mut()
+                .advance(200.0, 1.0 / 60.0, false);
+            let (_, _, w, _) = painted_silhouette(state);
+            w
+        };
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact::NONE);
+        for _ in 0..8 {
+            widths.push(step(&state));
+        }
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact {
+                depth_x: 1.0,
+                depth_y: 0.0,
+            });
+        for _ in 0..30 {
+            widths.push(step(&state));
+        }
+        for _ in 0..40 {
+            widths.push(step(&state));
+        }
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact::NONE);
+        for _ in 0..40 {
+            widths.push(step(&state));
+        }
+
+        let narrowest = widths.iter().cloned().fold(f64::MAX, f64::min);
+        let widest = widths.iter().cloned().fold(f64::MIN, f64::max);
+        assert!(
+            widest - narrowest > 4.0,
+            "the silhouette must travel: {widest} .. {narrowest}"
+        );
+        // Travelling is not enough: jumping straight to the settled shape would also
+        // change the width. What makes the sequence a recording is the spring passing
+        // through intermediate shapes, so count how many distinct ones it visits.
+        let mut distinct: Vec<f64> = widths.clone();
+        distinct.sort_by(|a, b| a.partial_cmp(b).expect("finite"));
+        distinct.dedup();
+        assert!(
+            distinct.len() >= 4,
+            "the spring must travel through intermediate shapes, saw {}: {distinct:?}",
+            distinct.len()
+        );
+        assert_eq!(widths.first(), widths.last(), "back to the resting width");
+    }
+
+    /// Records the whole deformation as a frame sequence, which is the evidence a
+    /// still cannot give.
+    ///
+    /// A boundary deformation exists only between frames: the pill bows, holds while
+    /// it straddles the edge and springs back when the window leaves. Three stills
+    /// are three points and say nothing about the motion between them, so each frame
+    /// here is the real integrator's output at 60 Hz, written in order.
+    ///
+    /// The timeline is the interaction the design describes, in real time: the pill
+    /// meets a window edge, reaches full contact, is held against it, and the window
+    /// then leaves. `PILL_CAPTURE_DIR` selects the directory; unset, as in CI, the
+    /// test does nothing.
+    #[test]
+    fn record_the_deformation() {
+        // `dump` reads the variable itself and writes nothing when it is unset.
+        if std::env::var_os("PILL_CAPTURE_DIR").is_none() {
+            return;
+        }
+        let state = recording_state();
+        const FRAME_SECONDS: f64 = 1.0 / 60.0;
+        // One `advance` per frame, at the same dt a real frame uses. Stepping the
+        // integrator to convergence first would write a settled shape on every
+        // frame and record no motion at all.
+        let mut frame = 0;
+        let mut hold = |state: &Rc<PillState>, frames: usize| {
+            for _ in 0..frames {
+                state
+                    .boundary
+                    .borrow_mut()
+                    .advance(200.0, FRAME_SECONDS, false);
+                dump(state, &format!("{frame:03}"));
+                frame += 1;
+            }
+        };
+
+        let contact = |depth_x: f64, depth_y: f64| rust_pill_shared::boundary::WindowContact {
+            depth_x,
+            depth_y,
+        };
+        // Rest, so the recording opens on the shape the pill holds all day.
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact::NONE);
+        hold(&state, 8);
+
+        // The window's edge arrives under the pill: the target jumps to full
+        // contact on X and the spring does the rest, over about a third of a second.
+        state.boundary.borrow_mut().set_target(contact(1.0, 0.0));
+        hold(&state, 22);
+
+        // Held against the edge, then a second edge meets the perpendicular axis.
+        hold(&state, 10);
+        state.boundary.borrow_mut().set_target(contact(1.0, 1.0));
+        hold(&state, 22);
+
+        // The window leaves: everything springs back to rest, which the last frames
+        // have to show as the original shape, not as a near-miss.
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact::NONE);
+        hold(&state, 34);
+    }
+
     fn recording_state() -> Rc<PillState> {
         gtk::init().ok();
         crate::font::install_embedded_satoshi();
