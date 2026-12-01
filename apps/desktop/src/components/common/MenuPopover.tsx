@@ -12,7 +12,7 @@ import {
   type SxProps,
 } from "@mui/material";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { chromeMenuPaperSx, repositionChromeMenu } from "./chromeMenu";
+import { chromeMenuPaperSx } from "./chromeMenu";
 import { ListTile } from "./ListTile";
 import { keyboardMenuSx, useMenuNavigation } from "./use-menu-navigation";
 
@@ -166,7 +166,6 @@ function MenuPopoverSubMenuItem({
             onMouseLeave: closeSubmenu,
             sx: chromeMenuPaperSx,
           },
-          transition: { onEntered: repositionChromeMenu },
         }}
       >
         <Stack
@@ -306,7 +305,6 @@ export const MenuPopover = ({
       slotProps={{
         paper: { sx: chromeMenuPaperSx },
         transition: {
-          onEntered: repositionChromeMenu,
           onExited: () => {
             const action = afterClose.current;
             afterClose.current = null;

@@ -10,17 +10,6 @@ import { hairline, premiumSurface } from "../../styles/shadows";
  */
 const MENU_VIEWPORT_INSET = 96;
 
-/**
- * MUI places a menu against the height it has when it enters. Content that
- * grows afterwards (an image that decodes late, a row that wraps) then pushes
- * the bottom past the window, and nothing moves the menu back. Asking the
- * popover to reposition once the entry transition ends measures the settled
- * height. It reuses the `resize` listener MUI already has for the window.
- */
-export const repositionChromeMenu = (): void => {
-  window.dispatchEvent(new Event("resize"));
-};
-
 /** Watermelon dropdown paper: hairline + rest lift, not hover-stage chrome. */
 const chromeMenuPaperStyles = (theme: Theme): SystemStyleObject<Theme> => ({
   borderRadius: 1.5,
@@ -90,7 +79,6 @@ export const chromeSelectMenuProps = {
     paper: {
       sx: chromeMenuPaperSx,
     },
-    transition: { onEntered: repositionChromeMenu },
   },
 } as const;
 
@@ -99,7 +87,6 @@ export const chromeStyleSelectMenuProps = {
     paper: {
       sx: chromeStyleSelectMenuPaperSx,
     },
-    transition: { onEntered: repositionChromeMenu },
   },
 } as const;
 

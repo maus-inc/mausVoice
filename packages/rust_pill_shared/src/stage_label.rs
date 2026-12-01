@@ -147,8 +147,11 @@ mod tests {
     fn beside_arc_matches_the_circular_layout_origin() {
         let layout = crate::loading_arc::circular_loading_layout(0.0, 0.0, 240.0, 40.0, true);
         let slot = StageSlot::beside_arc(&layout);
+        // Compare against the formula itself, not against stage_text_x, which
+        // delegates to this same slot and so could never disagree with it.
         for w in [0.0, 30.0, 90.0] {
-            assert!((slot.origin_x(w) - layout.stage_text_x(w)).abs() < 1e-9);
+            let expected = layout.text_left + (layout.text_budget() - w) / 2.0;
+            assert!((slot.origin_x(w) - expected).abs() < 1e-9, "width {w}");
         }
     }
 
