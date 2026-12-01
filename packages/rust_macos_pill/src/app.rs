@@ -426,6 +426,10 @@ fn register_pill_view_class() -> &'static Class {
             mouse_entered as extern "C" fn(&Object, Sel, id),
         );
         decl.add_method(
+            sel!(mouseMoved:),
+            mouse_moved as extern "C" fn(&Object, Sel, id),
+        );
+        decl.add_method(
             sel!(cursorUpdate:),
             cursor_update as extern "C" fn(&Object, Sel, id),
         );
@@ -651,6 +655,21 @@ extern "C" fn cursor_update(this: &Object, _sel: Sel, event: id) {
     });
 }
 
+/// Names the cursor for interior motion.
+///
+/// `cursorUpdate:` is an entry notification, so it does not repeat while the
+/// pointer stays inside a large tracking area: a pointer that arrives in the
+/// transparent padding around the body and then moves onto the body would keep
+/// the arrow. The event carries the position, so interior motion asks the same
+/// question the entry path does.
+extern "C" fn mouse_moved(this: &Object, _sel: Sel, event: id) {
+    with_ctx(|ctx| unsafe {
+        let loc: NSPoint = msg_send![event, locationInWindow];
+        let view_loc = convert_point_to_view((this as *const Object).cast_mut(), loc);
+        set_drag_cursor(&ctx.state, view_loc.x, view_loc.y);
+    });
+}
+
 extern "C" fn mouse_exited(_this: &Object, _sel: Sel, _event: id) {
     with_ctx(|ctx| {
         // Dragging the pill drags its window, so the pointer routinely crosses
@@ -728,9 +747,12 @@ extern "C" fn update_tracking_areas(this: &Object, _sel: Sel) {
 
         // Add new tracking area for the full bounds
         let bounds: NSRect = msg_send![this, bounds];
-        let options: usize = 0x01 | 0x02 | 0x04 | 0x10 | 0x20;
         // NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
-        // NSTrackingCursorUpdate | NSTrackingActiveAlways | NSTrackingInVisibleRect
+        // NSTrackingCursorUpdate | NSTrackingActiveAlways | NSTrackingInVisibleRect.
+        // The active bits matter: 0x10 and 0x20 are the first-responder and
+        // key-window variants, and this panel refuses to become key, so an area
+        // built from those is never active and delivers nothing at all.
+        let options: usize = 0x01 | 0x02 | 0x04 | 0x80 | 0x200;
         let area: id = msg_send![class!(NSTrackingArea), alloc];
         let area: id = msg_send![area, initWithRect:bounds options:options owner:this userInfo:nil];
         let _: () = msg_send![this, addTrackingArea:area];
