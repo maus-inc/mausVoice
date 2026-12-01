@@ -990,7 +990,7 @@ const PhraseSectionHeader = () => (
     <Typography
       variant="caption"
       color="text.secondary"
-      sx={{ display: "block", maxWidth: "72ch", mt: 0.25 }}
+      sx={{ display: "block", maxWidth: "52ch", mt: 0.25 }}
     >
       <FormattedMessage defaultMessage="Edit a phrase, then test it. Record three samples to confirm the detector hears you. Phrases use 2 to 64 characters." />
     </Typography>
