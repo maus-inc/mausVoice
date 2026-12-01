@@ -1027,7 +1027,7 @@ const levelTriple = (frame) =>
 
 /* -------------------------------- capture ------------------------------- */
 
-const startCapture = (framesDir, width, height, fps) =>
+const startCapture = (framesDir, width, height, fps, cursor = false) =>
   track(
     spawn(
       tool("ffmpeg"),
@@ -1038,8 +1038,11 @@ const startCapture = (framesDir, width, height, fps) =>
         "-y",
         "-f",
         "x11grab",
+        // A gesture clip is about where the pointer went, so a scenario that
+        // drives one asks for the cursor. `import` cannot draw it at all: the
+        // cursor is not part of the root window, so only x11grab has it.
         "-draw_mouse",
-        "0",
+        cursor ? "1" : "0",
         "-framerate",
         String(fps),
         "-video_size",
@@ -1094,10 +1097,83 @@ const PAINT_MS = 250;
  */
 const holdFor = (step) => step.holdMs || (step.send?.length ? PAINT_MS : 0);
 
+/**
+ * The pointer half of a scenario.
+ *
+ * A step can send messages, but a drag is not a message: it is a press, a hold
+ * past the long press, a path across the screen and a release. `xdotool` drives
+ * all four on the display the capture is reading, so the frames show the pill
+ * answering a real pointer instead of a sequence of states.
+ *
+ * The defaults are the gesture the docs describe by hand: press the pill's body,
+ * hold past the 0.45s long press so the drag arms, travel at about the speed a
+ * hand does, dwell on the boundary so the edge spring can take the pill onto the
+ * line, then let go.
+ */
+const runDrag = async (context, drag) => {
+  const xdo = tool("xdotool");
+  if (!xdo) fail("a drag step needs xdotool; run doctor");
+  const point = (value, label) => {
+    if (
+      !Array.isArray(value) ||
+      value.length !== 2 ||
+      !value.every(Number.isFinite)
+    )
+      fail(`drag.${label} must be [x, y] in screen pixels`);
+    return value;
+  };
+  const from = point(drag.from, "from");
+  const to = point(drag.to, "to");
+  const pressHoldMs = Number(drag.pressHoldMs ?? 700);
+  const moveMs = Number(drag.moveMs ?? 300);
+  const dwellMs = Number(drag.dwellMs ?? 220);
+  const settleMs = Number(drag.settleMs ?? 900);
+  const segments = Math.max(1, Number(drag.steps ?? 12));
+  const run = (...args) => {
+    const result = spawnSync(xdo, args, {
+      env: xEnv({ DISPLAY }),
+      encoding: "utf8",
+    });
+    if (result.status !== 0)
+      fail(
+        `xdotool ${args[0]} failed: ${(result.stderr ?? "").slice(0, 200) || `exit ${result.status}`}`,
+      );
+  };
+  run("mousemove", String(from[0]), String(from[1]));
+  // The pill picks the pointer up on a motion event: a press delivered on a
+  // pointer that never moved shows no hover state and no press dip.
+  await sleep(120);
+  run("mousedown", "1");
+  try {
+    // Past the long press: the drag arms there, and a shorter press records a
+    // gesture that never became a drag.
+    await sleep(pressHoldMs);
+    for (let index = 1; index <= segments; index += 1) {
+      const t = index / segments;
+      run(
+        "mousemove",
+        String(Math.round(from[0] + (to[0] - from[0]) * t)),
+        String(Math.round(from[1] + (to[1] - from[1]) * t)),
+      );
+      await sleep(moveMs / segments);
+    }
+    // Still, on the boundary: the edge spring takes the pill onto the line only
+    // after the pointer has been quiet for the dwell, so the release has to land
+    // after it.
+    await sleep(dwellMs);
+  } finally {
+    // Released on the failure path too: a button left down turns every later run
+    // into a drag that never ends.
+    run("mouseup", "1");
+  }
+  await sleep(settleMs);
+};
+
 const runStep = async (context, step) => {
   const startMs = Date.now() - context.started;
   for (const message of step.send ?? []) send(context.pill, message);
   if (step.levelsMs) await sendLevels(context.pill, step.levelsMs);
+  if (step.drag) await runDrag(context, step.drag);
   // A step that holds for nothing ends before the toolkit has drawn the state its
   // message asked for, and the next message can replace it unseen: the caption and
   // the still then show a phase this step never reached. One paint is the floor.
@@ -1461,7 +1537,13 @@ const record = async () => {
   // already being written while ffmpeg settles, and a clock started afterwards
   // shifts every caption and every named still about 400ms early.
   const started = Date.now();
-  const capture = startCapture(framesRaw, screen.width, screen.height, fps);
+  const capture = startCapture(
+    framesRaw,
+    screen.width,
+    screen.height,
+    fps,
+    Boolean(scenario.cursor),
+  );
   let captureErr = "";
   // Assigned in the `finally` below, on the success path as well as the failure
   // path: an initial value here would never be read.

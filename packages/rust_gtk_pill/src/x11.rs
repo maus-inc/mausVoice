@@ -470,6 +470,24 @@ pub(crate) fn tick_drag_frame(window: &gtk::Window, state: &PillState, now: f64,
 /// about its centre, so a drop measured against the inflated rect parks it
 /// roughly half a growth further out than the resting line, and the pill then
 /// jumps inward as the inflate decays.
+///
+/// The rule is the GTK adapter's own, not a shared one. Here the toplevel is a
+/// fixed-size transparent canvas with the pill drawn inside it, so the grab
+/// inflate grows the pill within a canvas that does not grow with it, and the
+/// canvas under a held pill sits further out than the one the pill occupies once
+/// the hand is off. Neither other adapter can reach that state: the Windows pill
+/// moves its window with `SWP_NOSIZE` and resizes only for `WM_DPICHANGED`, and
+/// macOS parks a canvas several times the pill's size, moving it with
+/// `setFrameOrigin` and resolving the drop from the painted rect rather than the
+/// window. Both store a rect no inflate touches, and neither needs this choice.
+///
+/// Swapping the footprint in a single frame is also what the drop transient in
+/// the `drag-to-edge` recording comes from: the canvas is re-clamped for the
+/// deflated pill while the pill is still drawn inflated, so the visible left edge
+/// travels back out past the resting line before the inflate decay carries it in.
+/// Interpolating this footprint by the inflate that is on screen was measured and
+/// rejected: it removes the dip and parks the pill about eight pixels further in,
+/// because the bounds this feeds also encode where the pill comes to rest.
 fn placement_footprint(
     held: (f64, f64, f64, f64),
     rest: (f64, f64, f64, f64),

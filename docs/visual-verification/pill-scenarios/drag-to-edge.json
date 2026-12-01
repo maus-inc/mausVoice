@@ -1,0 +1,41 @@
+{
+  "name": "pill-drag-to-edge",
+  "description": "Drag the pill into the left edge and let go: the grab inflate, the dwell on the boundary, and the return to the resting line, with the cursor in frame.",
+  "screen": {
+    "width": 1280,
+    "height": 800
+  },
+  "cursor": true,
+  "fps": 60,
+  "tailMs": 900,
+  "steps": [
+    {
+      "caption": "Idle pill at the bottom centre",
+      "label": "01-idle",
+      "send": [
+        {
+          "type": "visibility",
+          "visibility": "persistent"
+        }
+      ],
+      "holdMs": 800
+    },
+    {
+      "caption": "Pressed and held, so the drag arms",
+      "label": "02-armed",
+      "drag": {
+        "from": [640, 775],
+        "to": [4, 775],
+        "pressHoldMs": 700,
+        "moveMs": 320,
+        "dwellMs": 260,
+        "settleMs": 1100
+      }
+    },
+    {
+      "caption": "Parked on the resting line",
+      "label": "03-resting",
+      "holdMs": 600
+    }
+  ]
+}

@@ -157,43 +157,71 @@ payloads with messages, streaming, and permissions.
 
 ## Recording a pointer gesture
 
-`record` drives the pill with stdin messages. A gesture the pointer has to make,
-such as dragging the pill into a screen edge, is not a message, and the harness
-has no pointer step yet, so it is driven by hand with the same binary and the
-same display:
+`record` drives the pill with stdin messages, and a gesture the pointer has to
+make, such as dragging the pill into a screen edge, is not a message. A step
+takes a `drag` object for that: the harness presses, holds past the long press,
+travels, dwells and releases, all with `xdotool` on the display it is capturing.
 
-```sh
-# 1. hold stdin open, or the pill reads EOF and quits before it maps anything
-mkfifo /tmp/pill.fifo && sleep 3600 > /tmp/pill.fifo &
-DISPLAY=:97 GDK_BACKEND=x11 /tmp/pill-target/debug/mausvoice-gtk-pill </tmp/pill.fifo &
-
-# 2. a `hidden` pill maps no window: the host says when it should be up
-printf '%s\n' '{"type":"visibility","visibility":"persistent"}' >/tmp/pill.fifo
-
-# 3. capture the root while the gesture runs, about 40fps with `import`
-mkdir -p /tmp/frames
-i=0; while :; do import -window root "/tmp/frames/$(printf %04d $i).png"; i=$((i+1)); done &
-
-# 4. the gesture: press the body, hold past the 0.45s long press, drag, release
-xdotool mousemove 640 775 mousedown 1; sleep 1
-for x in 600 480 360 240 120 0; do xdotool mousemove $x 775; sleep 0.06; done
-sleep 2; xdotool mouseup 1
+```json
+{
+  "caption": "Pressed and held, so the drag arms",
+  "drag": {
+    "from": [640, 775],
+    "to": [4, 775],
+    "pressHoldMs": 700,
+    "moveMs": 320,
+    "dwellMs": 260,
+    "settleMs": 1100
+  }
+}
 ```
 
-Stop the capture loop and assemble with the ImageMagick already on the host,
-cropping to the band the pill moves through:
+`from` and `to` are screen pixels, and the defaults for the four times are the
+gesture above. The hold has to clear the 0.45s long press or the press records a
+click that never becomes a drag, and the dwell has to clear the 0.16s edge
+settle or the release lands before the spring has taken the pill onto the line.
+The button is released on the failure path as well, so an aborted run cannot
+leave it down and turn the next one into a drag that never ends.
+
+A scenario that drives the pointer also wants `"cursor": true`. The capture is
+`x11grab`, whose `-draw_mouse` has to be on for the cursor to be in the frames at
+all: the cursor is not part of the root window, so `import -window root` cannot
+capture it however it is asked.
 
 ```sh
-for f in /tmp/frames/*.png; do
-  convert "$f" -crop 680x100+0+700 +repage -scale 200% /tmp/gif/$(basename "$f")
-done
-convert -delay 2 -loop 0 /tmp/gif/*.png -layers Optimize out.gif
+node scripts/verify/pill-harness.mjs record docs/visual-verification/pill-scenarios/drag-to-edge.json
 ```
 
-`import` grabs the root window, so the frames are wall-clock, not frame-locked:
-the delay above is an average, and a step that lasts 0.16s can land on three
-frames or on five. Say so when the clip is the evidence for a timing claim; the
-numbers themselves come from the controller's tests, not from the clip.
+The bundled `drag-to-edge` scenario is the one to copy: 1280x800, 60fps, the
+cursor on, a press at the pill's body, a drag to the left edge, and a still tail
+long enough to watch the return.
+
+### Reading the frames back
+
+A clip is for the eye; a claim about how far the pill moved is a measurement, and
+the frames carry it. The pill is the only bright thing on the display, so its
+column is found by threshold rather than by eye, on a row band above the cursor
+so the pointer cannot be mistaken for the pill's edge:
+
+```sh
+PYTHONPATH=... python3 - <<'EOF'
+from PIL import Image
+for frame in range(140, 260, 4):
+    px = Image.open(f"frames-raw/f{frame:06d}.png").convert("L")
+    data = px.load()
+    lefts = [x for y in range(742, 764) for x in range(1280) if data[x, y] > 40]
+    print(frame, min(lefts))
+EOF
+```
+
+Frame numbers are relative to the capture, which starts about 400ms before the
+first step, so a release at 2.2s of scenario time is around frame 156 at 60fps.
+
+Stills and clips are not the same instrument. `import` grabs the root window, so
+its frames are wall-clock rather than frame-locked, and a step that lasts 0.16s
+can land on three frames or on five. Say so when a clip is the evidence for a
+timing claim; the numbers themselves come from the controller's tests, not from
+the clip.
 
 ## What is exact, and what differs from a desktop
 
