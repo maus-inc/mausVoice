@@ -240,7 +240,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => on_wm_displaychange(hwnd),
         WM_DPICHANGED => on_wm_dpichanged(hwnd, lparam),
         WM_MOUSEMOVE => on_wm_mousemove(lparam),
-        WM_SETCURSOR => on_wm_setcursor(lparam),
+        WM_SETCURSOR => on_wm_setcursor(hwnd, lparam),
         WM_LBUTTONDOWN => on_wm_lbuttondown(hwnd, lparam),
         WM_LBUTTONUP => on_wm_lbuttonup(hwnd, lparam),
         WM_CAPTURECHANGED => on_wm_capturechanged(hwnd),
@@ -458,57 +458,82 @@ unsafe fn on_wm_dpichanged(hwnd: HWND, lparam: LPARAM) -> LRESULT {
     LRESULT(0)
 }
 
+/// The cursor the pill wants for a point given in client coordinates.
+///
+/// One rule, used by both the move handler and the set-cursor handler: an input
+/// field takes the beam, the body takes the four-way move cursor because it is
+/// the drag handle, a selector takes the hand, and everything else the arrow —
+/// except during a gesture, when the body is still what is being moved and the
+/// pointer routinely leaves it while the window follows.
+unsafe fn cursor_at(state: &PillState, client_x: f64, client_y: f64) -> PCWSTR {
+    let (raw_x, raw_y) = state.pointer_to_canvas(client_x, client_y);
+    let (ox, oy) = state.content_offset();
+    let x = raw_x - ox;
+    let y = raw_y - oy;
+    let regions = state.click_regions.borrow();
+    let hit = regions.iter().rev().find(|r| r.contains(x, y));
+    match hit {
+        Some(r) if matches!(r.action, ClickAction::InputField) => IDC_IBEAM,
+        // The body carries its own region, so it has to be matched before the
+        // generic arm or the four-way cursor never shows over the one surface
+        // that is a drag handle.
+        Some(r) if matches!(r.action, ClickAction::Pill) => IDC_SIZEALL,
+        Some(_) => IDC_HAND,
+        // The body is the drag handle. The four-way cursor is the platform's
+        // word for a surface you move, and without it the arm of the pill reads
+        // as static chrome until the first click.
+        None => {
+            if state.pointer_down.get() || input::is_on_pill_at(state, raw_x, raw_y) {
+                IDC_SIZEALL
+            } else {
+                IDC_ARROW
+            }
+        }
+    }
+}
+
 /// Handles `WM_MOUSEMOVE`.
 unsafe fn on_wm_mousemove(lparam: LPARAM) -> LRESULT {
-    let raw_x = (lparam.0 & 0xFFFF) as i16 as f64;
-    let raw_y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f64;
+    let client_x = (lparam.0 & 0xFFFF) as i16 as f64;
+    let client_y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f64;
     STATE.with(|s| {
         if let Some(ref state) = *s.borrow() {
-            let (raw_x, raw_y) = state.pointer_to_canvas(raw_x, raw_y);
+            let (raw_x, raw_y) = state.pointer_to_canvas(client_x, client_y);
             let (ox, oy) = state.content_offset();
-            let x = raw_x - ox;
-            let y = raw_y - oy;
-            state.mouse_x.set(x);
-            state.mouse_y.set(y);
-            let regions = state.click_regions.borrow();
-            let hit = regions.iter().rev().find(|r| r.contains(x, y));
-            let cursor_id = match hit {
-                Some(r) if matches!(r.action, ClickAction::InputField) => IDC_IBEAM,
-                // The body carries its own region, so it has to be matched
-                // before the generic arm or the four-way cursor never shows
-                // over the one surface that is a drag handle.
-                Some(r) if matches!(r.action, ClickAction::Pill) => IDC_SIZEALL,
-                Some(_) => IDC_HAND,
-                // The body is the drag handle. The four-way cursor is the
-                // platform's word for a surface you move, and without it the arm
-                // of the pill reads as static chrome until the first click. A
-                // held drag keeps it even once the pointer leaves the body,
-                // because the body is what is being moved.
-                None => {
-                    if state.pointer_down.get() || input::is_on_pill_at(state, raw_x, raw_y) {
-                        IDC_SIZEALL
-                    } else {
-                        IDC_ARROW
-                    }
-                }
-            };
-            unsafe {
-                SetCursor(LoadCursorW(None, cursor_id).ok());
-            }
+            state.mouse_x.set(raw_x - ox);
+            state.mouse_y.set(raw_y - oy);
+            let cursor_id = cursor_at(state, client_x, client_y);
+            SetCursor(LoadCursorW(None, cursor_id).ok());
         }
     });
     LRESULT(0)
 }
 
 /// Handles `WM_SETCURSOR`.
-unsafe fn on_wm_setcursor(lparam: LPARAM) -> LRESULT {
+///
+/// The class carries `IDC_ARROW` as its cursor, so `DefWindowProc` would put the
+/// arrow back on every set-cursor cycle. Eating the message is what stops that,
+/// and the cursor is named here as well as on the move so the first cycle after
+/// the pointer enters is already right: Windows sends `WM_SETCURSOR` before the
+/// `WM_MOUSEMOVE` that would otherwise be the first thing to name it.
+unsafe fn on_wm_setcursor(hwnd: HWND, lparam: LPARAM) -> LRESULT {
     let hit_test = (lparam.0 & 0xFFFF) as i16;
-    if hit_test == 1 {
-        // HTCLIENT
-        LRESULT(1)
-    } else {
-        LRESULT(0)
+    if hit_test != 1 {
+        // HTCLIENT is 1; everything else is a non-client area this window does
+        // not draw, so the default handling is right for it.
+        return LRESULT(0);
     }
+    let mut point = POINT::default();
+    let _ = GetCursorPos(&mut point);
+    // `GetCursorPos` answers in screen space, as it does on the release path.
+    let _ = ScreenToClient(hwnd, &mut point);
+    STATE.with(|s| {
+        if let Some(ref state) = *s.borrow() {
+            let cursor_id = cursor_at(state, point.x as f64, point.y as f64);
+            SetCursor(LoadCursorW(None, cursor_id).ok());
+        }
+    });
+    LRESULT(1)
 }
 
 /// Handles `WM_LBUTTONDOWN`.

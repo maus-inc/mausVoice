@@ -747,16 +747,29 @@ extern "C" fn update_tracking_areas(this: &Object, _sel: Sel) {
             let _: () = msg_send![this, removeTrackingArea:area];
         }
 
-        // Add new tracking area for the full bounds
+        // Two areas, because one set of bits cannot ask for both. Both cover
+        // the visible rect, so the rectangle argument is ignored.
         let bounds: NSRect = msg_send![this, bounds];
-        // NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
-        // NSTrackingCursorUpdate | NSTrackingActiveAlways | NSTrackingInVisibleRect.
-        // The active bits matter: 0x10 and 0x20 are the first-responder and
-        // key-window variants, and this panel refuses to become key, so an area
-        // built from those is never active and delivers nothing at all.
-        let options: usize = 0x01 | 0x02 | 0x04 | 0x80 | 0x200;
+
+        // Motion and hover: NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved
+        // | NSTrackingActiveAlways | NSTrackingInVisibleRect. Always-active is
+        // the point — 0x10 and 0x20 are the first-responder and key-window bits
+        // and this panel refuses to become key, so an area built from those is
+        // never active and delivers nothing at all.
+        let moves: usize = 0x01 | 0x02 | 0x80 | 0x200;
         let area: id = msg_send![class!(NSTrackingArea), alloc];
-        let area: id = msg_send![area, initWithRect:bounds options:options owner:this userInfo:nil];
+        let area: id = msg_send![area, initWithRect:bounds options:moves owner:this userInfo:nil];
+        let _: () = msg_send![this, addTrackingArea:area];
+
+        // Entry, for the cursor: NSTrackingCursorUpdate |
+        // NSTrackingActiveInActiveApp | NSTrackingInVisibleRect. It cannot ride
+        // on the area above, because NSTrackingArea.h says of
+        // NSTrackingActiveAlways: "Not supported for NSTrackingCursorUpdate."
+        // What this buys is the pointer resting still over the pill as the app
+        // becomes active, which no motion event reports.
+        let cursor: usize = 0x04 | 0x40 | 0x200;
+        let area: id = msg_send![class!(NSTrackingArea), alloc];
+        let area: id = msg_send![area, initWithRect:bounds options:cursor owner:this userInfo:nil];
         let _: () = msg_send![this, addTrackingArea:area];
 
         // Call super
@@ -1558,6 +1571,17 @@ fn release_pointer_if_button_up(state: &PillState, window: id) {
     }
     let now = drag_now();
     end_drag(state, window, now);
+    // Nothing has named the cursor since the press, and the release that would
+    // have done it never arrived, so ask the pointer where it is. Without this
+    // the hand stays closed until the next mouse event, and a pointer resting
+    // over the pill produces none.
+    unsafe {
+        let mouse_screen: NSPoint = msg_send![class!(NSEvent), mouseLocation];
+        let mouse_win: NSPoint = msg_send![window, convertPointFromScreen:mouse_screen];
+        let view: id = msg_send![window, contentView];
+        let mouse_view: NSPoint = msg_send![view, convertPoint:mouse_win fromView:nil];
+        set_drag_cursor(state, mouse_view.x, mouse_view.y);
+    }
 }
 
 fn update_hover(view: id, ctx: &AppContext) {

@@ -1363,22 +1363,39 @@ describe("PR28 ring-alpha render-loop policy", () => {
     );
   });
 
-  it("keeps the macOS tracking area active without key-window status", () => {
+  it("splits the macOS tracking areas so the cursor area is not always-active", () => {
     // The panel refuses key status, so an area built from the responder or
-    // key-window bits is never active and delivers nothing at all: no cursor
-    // update, and no enter or exit either. 0x80 and 0x200 are
-    // NSTrackingActiveAlways and NSTrackingInVisibleRect; 0x10 and 0x20 are the
-    // two that need a window this panel never becomes, and they were here once
-    // with a comment that called them by the wrong names.
-    const options = source.macApp.match(/let options: usize = ([^;]+);/);
-    assert.ok(options, "the macOS tracking-area options are not recognisable");
-    const bits = [...options[1].matchAll(/0x[0-9a-fA-F]+/g)]
-      .map((hit) => Number.parseInt(hit[0], 16))
-      .sort((a, b) => a - b);
+    // key-window bits is never active and delivers nothing at all. The motion
+    // area therefore asks for NSTrackingActiveAlways (0x80) -- and
+    // NSTrackingArea.h says of that bit: "Not supported for
+    // NSTrackingCursorUpdate." A single area asking for both gets no
+    // `cursorUpdate:` whatsoever, which is what this split exists to stop.
+    const areas = [...source.macApp.matchAll(/let (moves|cursor): usize = ([^;]+);/g)]
+      .map(([, name, expr]) => ({
+        name,
+        bits: [...expr.matchAll(/0x[0-9a-fA-F]+/g)]
+          .map((hit) => Number.parseInt(hit[0], 16))
+          .sort((a, b) => a - b),
+      }));
     assert.deepEqual(
-      bits,
-      [0x01, 0x02, 0x04, 0x80, 0x200],
-      "macOS: the tracking area lost its always-active or in-visible-rect bit, or regained a key-window one",
+      areas.map((area) => area.name),
+      ["moves", "cursor"],
+      "macOS: the tracking areas are not the two the header's rules require",
+    );
+    const [moves, cursor] = areas;
+    assert.deepEqual(
+      moves.bits,
+      [0x01, 0x02, 0x80, 0x200],
+      "macOS: the motion area lost its always-active or in-visible-rect bit, or kept a key-window one",
+    );
+    assert.deepEqual(
+      cursor.bits,
+      [0x04, 0x40, 0x200],
+      "macOS: the cursor area is not cursor-update plus active-in-active-app",
+    );
+    assert.ok(
+      !moves.bits.includes(0x04),
+      "macOS: NSTrackingCursorUpdate rides on an always-active area, which AppKit never delivers",
     );
   });
 
@@ -1396,6 +1413,35 @@ describe("PR28 ring-alpha render-loop policy", () => {
       /extern "C" fn mouse_moved\([^)]*\)\s*\{[\s\S]*?set_drag_cursor\(&ctx\.state/,
       "macOS: interior motion does not go through the cursor the entry path uses",
     );
+  });
+
+  it("names the Windows cursor on the set-cursor cycle, not only on the move", () => {
+    // `SetCursor` only holds while the thread owns mouse input, and Microsoft's
+    // own guidance puts the reliable call in `WM_SETCURSOR` with `TRUE` returned
+    // so `DefWindowProc` does not reapply the class cursor. The class cursor is
+    // `IDC_ARROW` here, so eating the message is load-bearing rather than tidy.
+    const setCursor = scope("windowsPill", "unsafe fn on_wm_setcursor(");
+    assert.match(setCursor, /ScreenToClient\(hwnd, &mut point\)/);
+    assert.match(setCursor, /cursor_at\(state, point\.x as f64, point\.y as f64\)/);
+    assert.match(setCursor, /SetCursor\(LoadCursorW\(None, cursor_id\)\.ok\(\)\)/);
+    assert.match(setCursor, /LRESULT\(1\)/);
+    assert.match(
+      source.windowsPill,
+      /hCursor: unsafe \{ LoadCursorW\(None, IDC_ARROW\)/,
+      "Windows: the class no longer carries the arrow cursor the eaten message protects against",
+    );
+  });
+
+  it("names the macOS cursor when the release event never arrives", () => {
+    // `mouseUp:` can be lost to another process or a session lock, and the tick
+    // backstop that clears `pointer_down` has no event to read a position from,
+    // so it asks the pointer. Without it the closed hand outlives the gesture
+    // until the next mouse event, and a resting pointer sends none.
+    const backstop = scope("macApp", "fn release_pointer_if_button_up(");
+    const clear = backstop.indexOf("end_drag(state, window, now)");
+    const name = backstop.indexOf("set_drag_cursor(state,");
+    assert.ok(clear > 0 && name > clear, "macOS: the backstop clears the press without naming the cursor");
+    assert.match(backstop, /msg_send!\[class!\(NSEvent\), mouseLocation\]/);
   });
 
   it("converts the Windows release point to client coordinates before hit-testing it", () => {
