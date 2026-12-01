@@ -2963,6 +2963,60 @@ mod painted_deformation_tests {
         assert_eq!(widths.first(), widths.last(), "back to the resting width");
     }
 
+    /// The recording must show the *press*, not just a widget getting narrower.
+    ///
+    /// The first version of this recording drove `on_axes`, which deliberately leaves
+    /// both sides unnamed, so every frame squeezed symmetrically about the centre.
+    /// That is the exact shape the feature was built to replace -- and it was being
+    /// published as the evidence for the feature. Width alone cannot tell the two
+    /// apart, so this asserts the edge that does not move.
+    #[test]
+    fn the_recorded_press_holds_the_far_edge() {
+        let state = recording_state();
+        let frame = |state: &Rc<PillState>| {
+            state
+                .boundary
+                .borrow_mut()
+                .advance(200.0, 1.0 / 60.0, false);
+            painted_silhouette(state)
+        };
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact::NONE);
+        for _ in 0..8 {
+            let _ = frame(&state);
+        }
+        let (rest_left, rest_right) = {
+            let (x, _, w, _) = painted_silhouette(&state);
+            (x, x + w)
+        };
+        // A1 meets a window's left edge: the pill's right side is the one in contact,
+        // so the left end is the far edge and must not move at all.
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact {
+                depth_x: 1.0,
+                depth_y: 0.0,
+                toward_x: rust_pill_shared::boundary::PRESS_RIGHT,
+                toward_y: 0,
+            });
+        for _ in 0..30 {
+            let _ = frame(&state);
+        }
+        let (x, _, w, _) = painted_silhouette(&state);
+        assert!(
+            (x - rest_left).abs() <= 1.0,
+            "the far edge must hold: left was {rest_left}, now {x}"
+        );
+        assert!(
+            rest_right - (x + w) > 3.0,
+            "the pressed end must travel in: right was {rest_right}, now {}",
+            x + w
+        );
+    }
+
     /// Records the whole deformation as a frame sequence, which is the evidence a
     /// still cannot give.
     ///
@@ -2998,9 +3052,22 @@ mod painted_deformation_tests {
             }
         };
 
-        let contact = |depth_x: f64, depth_y: f64| {
-            rust_pill_shared::boundary::WindowContact::on_axes(depth_x, depth_y)
-        };
+        // The recording has to name the side, or it records the symmetric squeeze
+        // and not the press: `on_axes` deliberately leaves both sides unnamed, and a
+        // centred squeeze is exactly the shape that failed to read as meeting
+        // something. This is the window's left edge, so the pill's right side is the
+        // one in contact and the far edge holds.
+        let against_a_left_edge =
+            |depth_x: f64, depth_y: f64| rust_pill_shared::boundary::WindowContact {
+                depth_x,
+                depth_y,
+                toward_x: rust_pill_shared::boundary::PRESS_RIGHT,
+                toward_y: if depth_y > 0.0 {
+                    rust_pill_shared::boundary::PRESS_BOTTOM
+                } else {
+                    0
+                },
+            };
         // Rest, so the recording opens on the shape the pill holds all day.
         state
             .boundary
@@ -3010,12 +3077,18 @@ mod painted_deformation_tests {
 
         // The window's edge arrives under the pill: the target jumps to full
         // contact on X and the spring does the rest, over about a third of a second.
-        state.boundary.borrow_mut().set_target(contact(1.0, 0.0));
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(against_a_left_edge(1.0, 0.0));
         hold(&state, 22);
 
         // Held against the edge, then a second edge meets the perpendicular axis.
         hold(&state, 10);
-        state.boundary.borrow_mut().set_target(contact(1.0, 1.0));
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(against_a_left_edge(1.0, 1.0));
         hold(&state, 22);
 
         // The window leaves: everything springs back to rest, which the last frames
