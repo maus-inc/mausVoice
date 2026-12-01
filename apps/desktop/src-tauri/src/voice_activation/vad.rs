@@ -6,9 +6,13 @@ const FRAME_MS: u32 = 20;
 pub struct SpeechSegment {
     pub start_sample: u64,
     pub samples: Vec<f32>,
+    /// Samples at the start of `samples` before the first voiced frame, the
+    /// leading pre-roll silence. The transcript starts after it, so a phrase
+    /// position maps over the voiced span.
+    pub voiced_start: u64,
     /// Samples at the end of `samples` that are the trailing silence which
     /// closed the segment. The transcript covers the voiced part only, so a
-    /// phrase position maps over `samples.len() - trailing_silence`.
+    /// phrase position maps over `samples.len() - voiced_start - trailing_silence`.
     pub trailing_silence: u64,
 }
 
@@ -32,6 +36,9 @@ pub struct Segmenter {
     silence_run: u32,
     segment: Vec<f32>,
     segment_start: u64,
+    /// Offset within `segment` of the first voiced frame, so a phrase position
+    /// maps over the spoken audio rather than the leading pre-roll silence.
+    voiced_start: usize,
     /// Absolute index the next delivered block must start at for the stream to
     /// stay contiguous. A block that starts anywhere else means audio was
     /// dropped upstream and the timeline now has a hole.
@@ -58,6 +65,7 @@ impl Segmenter {
             silence_run: 0,
             segment: Vec::new(),
             segment_start: 0,
+            voiced_start: 0,
             expected_next: 0,
             started: false,
         }
@@ -100,6 +108,7 @@ impl Segmenter {
         self.in_speech = false;
         self.speech_run = 0;
         self.silence_run = 0;
+        self.voiced_start = 0;
     }
 
     /// Drops every buffered sample and forgets the timeline, for a fresh start.
@@ -121,6 +130,13 @@ impl Segmenter {
                     self.segment_start = frame_start.saturating_sub(self.pre_roll.len() as u64);
                     self.segment = std::mem::take(&mut self.pre_roll);
                     self.segment.extend_from_slice(frame);
+                    // The frames counted by `speech_run` are the voiced run that
+                    // opened the gate; everything before them in the pre-roll is
+                    // leading silence the transcript will not cover.
+                    self.voiced_start = self
+                        .segment
+                        .len()
+                        .saturating_sub((self.speech_run as usize) * self.frame_len);
                 } else {
                     self.push_pre_roll(frame);
                 }
@@ -146,9 +162,12 @@ impl Segmenter {
             self.speech_run = 0;
             self.silence_run = 0;
             self.pre_roll.clear();
+            let voiced_start = self.voiced_start as u64;
+            self.voiced_start = 0;
             return Some(SpeechSegment {
                 start_sample: start,
                 samples: segment,
+                voiced_start,
                 trailing_silence,
             });
         }
@@ -246,6 +265,14 @@ mod tests {
         let segment = segments.into_iter().next().expect("speech must segment");
         assert!(segment.trailing_silence > 0, "closed by silence");
         assert!(segment.trailing_silence < segment.samples.len() as u64);
+        assert!(
+            segment.voiced_start > 0,
+            "pre-roll silence precedes the speech"
+        );
+        assert!(
+            segment.voiced_start + segment.trailing_silence < segment.samples.len() as u64,
+            "the voiced span must be non-empty"
+        );
     }
 
     #[test]

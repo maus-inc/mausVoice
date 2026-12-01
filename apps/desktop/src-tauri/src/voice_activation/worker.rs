@@ -55,12 +55,13 @@ impl WorkerHandle {
         *self.state.lock().unwrap()
     }
 
+    /// Stops the worker. The caller releases the audio tap first, so the
+    /// receiver disconnects. This sets the stop flag and detaches the join so a
+    /// disable never blocks on an in-flight transcription. The thread also checks
+    /// the flag every 200 ms, so it exits even if the tap is still attached, at
+    /// worst after one receive timeout plus any transcription already running.
     pub fn stop(mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        // Drop the join handle without joining. The audio tap is released before
-        // this is called, so the worker's receiver disconnects and the thread
-        // exits on its own. Joining would block the disable command for the
-        // length of an in-flight transcription.
         let _ = self.join.take();
     }
 }
@@ -151,8 +152,10 @@ fn run(
                 if machine.state() != VaState::Armed || !recorder.is_recording() {
                     for segment in segments {
                         let segment_start = segment.start_sample;
-                        let spoken_len =
-                            (segment.samples.len() as u64).saturating_sub(segment.trailing_silence);
+                        let voiced_start = segment.voiced_start;
+                        let voiced_len = (segment.samples.len() as u64)
+                            .saturating_sub(voiced_start)
+                            .saturating_sub(segment.trailing_silence);
                         let audio = resample_linear(&segment.samples, sample_rate, TARGET_RATE);
                         match transcriber.transcribe(&audio, TARGET_RATE) {
                             Ok(text) => {
@@ -178,9 +181,11 @@ fn run(
                                     let phrase_end =
                                         phrase_span_fraction(&normalized, &start_phrase)
                                             .map(|(_, end)| {
-                                                segment_start + (end * spoken_len as f64) as u64
+                                                segment_start
+                                                    + voiced_start
+                                                    + (end * voiced_len as f64) as u64
                                             })
-                                            .unwrap_or(segment_start + spoken_len);
+                                            .unwrap_or(segment_start + voiced_start + voiced_len);
                                     publish(
                                         &app,
                                         &state,
@@ -204,9 +209,11 @@ fn run(
                                     let phrase_start =
                                         phrase_span_fraction(&normalized, &stop_phrase)
                                             .map(|(start, _)| {
-                                                segment_start + (start * spoken_len as f64) as u64
+                                                segment_start
+                                                    + voiced_start
+                                                    + (start * voiced_len as f64) as u64
                                             })
-                                            .unwrap_or(segment_start);
+                                            .unwrap_or(segment_start + voiced_start);
                                     // Drop the silence margin and the stop phrase, and
                                     // keep everything before it, so the phrase never
                                     // reaches transcription.

@@ -18,9 +18,11 @@ pub struct HttpTranscriber {
 impl HttpTranscriber {
     pub fn new(base_url: &str, model: &str) -> Result<Self, String> {
         let client = reqwest::blocking::Client::builder()
-            // Bounded so a hung sidecar cannot hold the worker, and the disable
-            // command that releases its tap, for longer than this.
-            .timeout(Duration::from_secs(10))
+            // Generous enough for a slow sidecar on a long segment. This does not
+            // bound the disable path: the worker join is detached, so a stop
+            // returns immediately and this only caps how long a stuck
+            // transcription can hold the worker thread.
+            .timeout(Duration::from_secs(20))
             .build()
             .map_err(|error| format!("failed to build the activation client: {error}"))?;
         Ok(Self {
