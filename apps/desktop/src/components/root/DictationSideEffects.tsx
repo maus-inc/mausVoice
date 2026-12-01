@@ -444,6 +444,18 @@ const logFinalizedTranscript = (
   );
 };
 
+const trimVoiceActivatedResult = (
+  result: TranscriptionSessionResult | undefined,
+  preferences: ReturnType<typeof getMyUserPreferences>,
+): TranscriptionSessionResult | undefined => {
+  const transcript = result?.rawTranscript;
+  if (!transcript) return result;
+  const trimmed = trimVoiceActivationTranscript(transcript, preferences);
+  return trimmed === transcript
+    ? result
+    : { ...result, rawTranscript: trimmed };
+};
+
 type DictationToastOptions = {
   message: string;
   toastType: "info" | "error";
@@ -2074,20 +2086,13 @@ export const DictationSideEffects = () => {
       if (!pipelineTraceRef.current?.marks.transcribed) {
         markPipeline(pipelineTraceRef.current, "transcribed");
       }
-      const finalizedTranscript = finalizedResult?.rawTranscript;
-      const rawTranscript =
-        finalizedTranscript && takeVoiceActivatedRef.current
-          ? trimVoiceActivationTranscript(
-              finalizedTranscript,
-              getMyUserPreferences(getAppState()),
-            )
-          : finalizedTranscript;
-      const transcribeResult =
-        finalizedResult &&
-        rawTranscript != null &&
-        rawTranscript !== finalizedTranscript
-          ? { ...finalizedResult, rawTranscript }
-          : finalizedResult;
+      const transcribeResult = takeVoiceActivatedRef.current
+        ? trimVoiceActivatedResult(
+            finalizedResult,
+            getMyUserPreferences(getAppState()),
+          )
+        : finalizedResult;
+      const rawTranscript = transcribeResult?.rawTranscript;
       logFinalizedTranscript(rawTranscript, toneId, appTarget?.name);
 
       if (!rawTranscript || !transcribeResult) {
