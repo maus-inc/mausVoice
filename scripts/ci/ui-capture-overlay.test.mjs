@@ -206,6 +206,54 @@ test("the click ring and ripple each live in a positioned marker wrapper", () =>
   assert.ok(ripple.parent && ripple.parent._classes.has("marker"), "ripple should sit inside a .marker wrapper");
 });
 
+/**
+ * The geometry stub above centers each indicator on its anchor, which is only
+ * true because the CSS gives it a negative half-size margin. That is an
+ * assumption about `overlay.js`, not something the stub can observe, so assert
+ * the declarations themselves. Without this, deleting a centering margin would
+ * shift the real indicator by half its size while every geometry assertion here
+ * still passed.
+ */
+test("the CSS really centers each indicator on its marker, as the stub assumes", () => {
+  loadOverlay();
+  const style = allElements.find((el) => el.tagName === "style");
+  assert.ok(style, "overlay should install a style node");
+  const css = style.textContent;
+  const rule = (selector) => {
+    const block = css.match(new RegExp(`\\.${selector}\\s*{([\\s\\S]*?)}`));
+    assert.ok(block, `.${selector} rule should exist`);
+    return block[1];
+  };
+  const px = (decl, prop) => {
+    const found = decl.match(new RegExp(`${prop}\\s*:\\s*(-?[\\d.]+)px`));
+    assert.ok(found, `expected a px value for ${prop} in ${decl}`);
+    return Number(found[1]);
+  };
+
+  for (const [name, size] of [["ring", 34], ["ripple", 18]]) {
+    const decl = rule(name);
+    assert.equal(px(decl, "width"), size, `.${name} width changed; update the stub`);
+    assert.equal(px(decl, "height"), size, `.${name} height changed; update the stub`);
+    // margin: -half 0 0 -half pulls the box back so its center sits on the anchor.
+    const margin = decl.match(/margin\s*:\s*(-?[\d.]+)px\s+0\s+0\s+(-?[\d.]+)px/);
+    assert.ok(margin, `.${name} must keep a negative half-size top/left margin`);
+    assert.equal(Number(margin[1]), -size / 2, `.${name} top margin must be half its height`);
+    assert.equal(Number(margin[2]), -size / 2, `.${name} left margin must be half its width`);
+    // The child must be positioned against the marker, not the viewport.
+    assert.match(decl, /position\s*:\s*absolute/, `.${name} must be absolute inside its marker`);
+  }
+
+  // A zero-size fixed anchor is what makes the marker's translate the point.
+  // Zero is written without a unit, so accept both spellings here.
+  const marker = rule("marker");
+  assert.match(marker, /position\s*:\s*fixed/, ".marker must be fixed to the viewport");
+  for (const prop of ["width", "height"]) {
+    const found = marker.match(new RegExp(`${prop}\\s*:\\s*(-?[\\d.]+)(?:px)?\\s*;`));
+    assert.ok(found, `.marker must declare ${prop}`);
+    assert.equal(Number(found[1]), 0, `.marker must be zero ${prop}`);
+  }
+});
+
 test("the scale keyframes never carry a translate that could move the indicator", () => {
   loadOverlay();
   const style = allElements.find((el) => el.tagName === "style");

@@ -136,9 +136,9 @@
     cursor.style.transform = `translate(${x}px, ${y}px)`;
   };
   const paintMarkers = () => {
-    const t = `translate(${x}px, ${y}px)`;
-    ringMarker.style.transform = t;
-    rippleMarker.style.transform = t;
+    const translate = `translate(${x}px, ${y}px)`;
+    ringMarker.style.transform = translate;
+    rippleMarker.style.transform = translate;
   };
 
   const flash = (node, cls) => {
@@ -203,8 +203,13 @@
      */
     rects() {
       const center = (node) => {
-        const r = node.getBoundingClientRect();
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
+        const rect = node.getBoundingClientRect();
+        return {
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+          width: rect.width,
+          height: rect.height,
+        };
       };
       return { cursor: center(cursor), ring: center(ring), ripple: center(ripple) };
     },
