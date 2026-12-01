@@ -2698,6 +2698,16 @@ fn refresh_monitor_topology(
         .is_some_and(|snapshot| snapshot.contains(&current)));
 }
 
+/// Ask the drag for a fresh arrangement without giving up the buffer.
+///
+/// Clearing in place keeps the allocation that the first successful frame of the
+/// drag then fills. An empty snapshot opens no seam, which is what
+/// `usable_topology` already treats as "no arrangement", so a drag that starts
+/// and cannot enumerate behaves like one that has never seen a display.
+fn reset_monitor_topology(known: &mut Option<Vec<MonitorRect>>) {
+    known.get_or_insert_with(Vec::new).clear();
+}
+
 /// The arrangement a drag may read seams from.
 ///
 /// A drag outlives the arrangement it started in. A failed enumeration keeps
@@ -3031,14 +3041,7 @@ fn tick_long_press(state: &PillState, dt: f64) {
         state.long_press_elapsed.set(0.0);
         // Enter drag mode directly (skip balloon pop for snappy interaction).
         state.dragging.set(true);
-        // Asked for a fresh arrangement without giving up the buffer: clearing
-        // in place keeps the allocation, and an empty snapshot opens no seam,
-        // which is what `usable_topology` already treats as "no arrangement".
-        state
-            .last_monitor_topology
-            .borrow_mut()
-            .get_or_insert_with(Vec::new)
-            .clear();
+        reset_monitor_topology(&mut state.last_monitor_topology.borrow_mut());
         state.drag_cancelled.set(false);
         // A save still owed from the previous gesture belongs to a drop the user
         // has already made. Left armed, the frame loop's retry would fire during
@@ -4156,8 +4159,12 @@ mod tests {
         };
         let mut last_known = Some(vec![current, right]);
         let pointer = last_known.as_ref().map(|known| known.as_ptr());
-        last_known.as_mut().expect("a cache to clear").clear();
+        reset_monitor_topology(&mut last_known);
 
+        assert!(
+            last_known.as_ref().is_some_and(|known| known.is_empty()),
+            "the buffer is kept and emptied, not dropped"
+        );
         assert_eq!(
             usable_topology(last_known.as_deref(), current),
             [] as [MonitorRect; 0]
