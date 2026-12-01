@@ -46,18 +46,11 @@ These constraints belong to the sandbox runtime itself and cannot be closed by v
 - **Container runtime.** The sandbox has no Docker daemon, so the `config/` compose stack cannot run inside it.
 - **Interactive desktop windowing.** Real compositor rendering and manual hardware interaction require a desktop session outside headless `xvfb` and preview harnesses.
 
-  `xvfb` itself starts here from the vendored sysroot, but only once it can exec an `xkbcomp`: point it at an overlay of `/usr` so the absolute path it uses resolves.
+  The pill harness runs an `Xvfb` here. `node scripts/verify/pill-harness.mjs setup` vendors the sysroot under `/tmp/pill-vendor` and, with sudo, links `xkbcomp` and `xkeyboard-config` at the absolute paths the server looks for, which is the whole of what used to be documented here as an overlay of `/usr`; `doctor` checks the display pieces before anything is recorded, and `record` drives a scenario end to end on that display, pointer gestures and all.
 
-  ```sh
-  mkdir -p /tmp/up/bin /tmp/up/share/X11 /tmp/wk /tmp/merged
-  cp /tmp/gtk-sysroot/usr/bin/xkbcomp /tmp/up/bin/
-  cp -a /tmp/gtk-sysroot/usr/share/X11/xkb /tmp/up/share/X11/xkb
-  unshare -r -m sh -c 'mount -t overlay overlay -o lowerdir=/usr,upperdir=/tmp/up,workdir=/tmp/wk /tmp/merged
-  mount --bind /tmp/merged /usr
-  exec /tmp/gtk-sysroot/usr/bin/Xvfb :97 -screen 0 1280x800x24 -ac -nolisten tcp -noreset'
-  ```
+  Two launch facts are still easy to miss when the pill is run by hand instead of through the harness: it exits as soon as stdin reaches EOF, so it needs a pipe that stays open, and it starts `Visibility::Hidden`, so it maps nothing until it receives `{"type":"visibility","visibility":"persistent"}`. A pill launched with a closed stdin and no visibility message prints `ready` and then exits without mapping a window, which is what makes this look like an X server problem rather than a launch one.
 
-  `XKB_CONFIG_ROOT` and `XLOCALEDIR` do not fix it and `Xvfb` has no `-xkbdir`. Once the server is up, `packages/rust_gtk_pill` renders in it and `import -window root` captures real frames, but only after two things that are easy to miss: the pill exits the moment stdin reaches EOF, so it needs a pipe that stays open, and it starts `Visibility::Hidden`, so it maps nothing until it receives `{"type":"visibility","visibility":"persistent"}`. A pill launched with a closed stdin and no visibility message prints `ready` and then exits without ever mapping a window, which is what makes this look like an X server problem rather than a launch one. `docs/visual-verification/pill-harness.md` carries the working recipe for a pointer gesture.
+  What is genuinely out of reach here is the compositor. `Xvfb` presents without one, and a frame can hold a shape the pill has already stopped drawing, so a sub-second motion claim cannot be settled from a capture; `docs/visual-verification/pill-harness.md` has the measurement that shows it and what to use instead.
 
 - **Sandbox resource ceilings.** Memory limits require `CARGO_BUILD_JOBS=1` on `cargo test` to avoid linker OOM kills, and workspace snapshot caps require keeping fetched toolchains, `CARGO_HOME`, and `CARGO_TARGET_DIR` under `/tmp`.
 
