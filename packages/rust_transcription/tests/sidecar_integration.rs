@@ -723,7 +723,7 @@ async fn download_model_and_wait(
         .json::<ModelStatusResponse>()
         .await?;
 
-    assert!(status.downloaded, "expected {} to be downloaded", slug);
+    assert!(status.downloaded, "expected {slug} to be downloaded");
     assert!(
         status.valid,
         "expected {} to be valid: {:?}",
@@ -783,8 +783,7 @@ async fn run_model_end_to_end(
     assert_eq!(response.inference_device, "CPU");
     assert!(
         !response.text.trim().is_empty(),
-        "{} produced an empty transcript",
-        slug
+        "{slug} produced an empty transcript"
     );
     Ok(())
 }
