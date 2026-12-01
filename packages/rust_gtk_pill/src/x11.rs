@@ -145,6 +145,19 @@ const IS_VIEWABLE: c_int = 2;
 /// the pill round.
 const MAX_TOP_LEVEL_WINDOWS: c_uint = 64;
 
+/// The child indices the walk visits, frontmost first.
+///
+/// `XQueryTree` reports root children in bottom-to-top stacking order, so the
+/// *last* entries are the ones a user sees last drawn on top. The cap therefore has
+/// to keep the tail: taking `0..count.min(MAX)` kept the oldest windows in the
+/// session and, on a desktop with more than `MAX_TOP_LEVEL_WINDOWS` root children,
+/// searched a band the frontmost application window is never found in. Reversing
+/// after slicing gives front-to-back, which is the order the query needs to stop at
+/// the first hit.
+fn top_level_indices(count: c_uint) -> impl DoubleEndedIterator<Item = c_uint> {
+    (count.saturating_sub(MAX_TOP_LEVEL_WINDOWS)..count).rev()
+}
+
 /// Whether an `_NET_WM_WINDOW_TYPE` atom list names the desktop.
 ///
 /// Split out as a pure predicate over the atom ids the caller resolved, so the
@@ -296,7 +309,12 @@ pub(crate) fn application_window_at(
         }
         let mut found = None;
         // Back to front: the last child is drawn on top, so it is searched first.
-        for index in (0..count.min(MAX_TOP_LEVEL_WINDOWS)).rev() {
+        // The cap has to keep the *top* of the stack, which is the tail of the
+        // array -- `XQueryTree` reports children bottom-first. Taking
+        // `0..count.min(MAX)` kept the oldest windows instead and, on a desktop with
+        // more than `MAX` root children, searched a band the frontmost window is
+        // never in.
+        for index in top_level_indices(count) {
             let candidate = *children.add(index as usize);
             let mut attributes = XWindowAttributes::default();
             if XGetWindowAttributes(xdisplay, candidate, &mut attributes) == 0 {
@@ -1622,5 +1640,32 @@ mod xlib_layout_tests {
                 - offset_of!(XWindowAttributes, do_not_propagate_mask),
             8
         );
+    }
+}
+
+#[cfg(test)]
+mod top_level_indices_tests {
+    use super::{top_level_indices, MAX_TOP_LEVEL_WINDOWS};
+
+    /// The cap must drop the *bottom* of the stack, not the top. Written as an
+    /// explicit expectation because the wrong order still yields the right count,
+    /// so a length check would not have caught it.
+    #[test]
+    fn the_cap_keeps_the_top_of_the_stack() {
+        let count = MAX_TOP_LEVEL_WINDOWS + 10;
+        let visited: Vec<_> = top_level_indices(count).collect();
+        assert_eq!(visited.len(), MAX_TOP_LEVEL_WINDOWS as usize);
+        assert_eq!(*visited.first().unwrap(), count - 1, "frontmost is first");
+        assert_eq!(*visited.last().unwrap(), count - MAX_TOP_LEVEL_WINDOWS);
+        assert!(
+            !visited.contains(&0),
+            "the bottom of the stack is what gets dropped"
+        );
+    }
+
+    #[test]
+    fn a_small_desktop_is_walked_whole_and_front_to_back() {
+        assert_eq!(top_level_indices(3).collect::<Vec<_>>(), vec![2, 1, 0]);
+        assert_eq!(top_level_indices(0).count(), 0);
     }
 }

@@ -462,23 +462,41 @@ fn horizontal_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, 
     if !overlaps_vertically(pill, window) {
         return (0.0, 0);
     }
-    let across_left = if pill.x < window.x && pill.right() > window.x {
+    // The left arm measures what has crossed the line *behind* the pill's leading
+    // edge; the right arm measures the trailing side's overlap, which is a
+    // measurement of what has not yet left. They look like different quantities
+    // because they are, and both are the correct one for their situation -- see the
+    // comment below and `both_horizontal_edges_measure_the_same_way`.
+    let past_left_edge = if pill.x < window.x && pill.right() > window.x {
         pill.right() - window.x
     } else {
         0.0
     };
-    let across_right = if pill.right() > window.right() && pill.x < window.right() {
+    let past_right_edge = if pill.right() > window.right() && pill.x < window.right() {
         window.right() - pill.x
     } else {
         0.0
     };
     // The deeper crossing wins, and which edge it was sets the direction.
-    let (depth, side) = if across_left > across_right {
-        (normalised(across_left, band), PRESS_RIGHT)
-    } else if across_right > 0.0 {
-        (normalised(across_right, band), PRESS_LEFT)
+    //
+    // Why the larger of two such different measurements is the right one: each arm
+    // reads exactly 0.0 when the pill is crossing the *other* edge, so at most one
+    // of them is the quantity in question. Coming in through the left edge, the pill
+    // is wholly left of `window.right()`, so the second arm is 0 and the first is the
+    // penetration. Coming in through the right edge, or leaving through it, the pill
+    // is wholly right of `window.x`, so the first arm is 0 and the second is the
+    // trailing overlap. Both arms can only be positive together when the pill is
+    // wider than the window and covering it, where either answer is defensible and
+    // both are saturated.
+    //
+    // The asymmetry between the arms is therefore load-bearing, not a slip: the right
+    // arm deliberately measures the trailing overlap rather than
+    // `pill.right() - window.right()`, which would read the same as the first arm
+    // while the pill was still arriving and pin the contact at full on first touch.
+    let (depth, side) = if past_left_edge > past_right_edge {
+        (normalised(past_left_edge, band), PRESS_RIGHT)
     } else {
-        (0.0, 0)
+        (normalised(past_right_edge, band), PRESS_LEFT)
     };
     // A side is only named when there is engagement to press with. A pill parked
     // exactly on the edge line has crossed nothing, and naming a side there would
@@ -492,22 +510,22 @@ fn vertical_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, i8
     if !overlaps_horizontally(pill, window) {
         return (0.0, 0);
     }
-    let across_top = if pill.y < window.y && pill.bottom() > window.y {
+    // The same two quantities as [`horizontal_depth`]: penetration past the top
+    // line while arriving, trailing overlap past the bottom line while leaving.
+    let past_top_edge = if pill.y < window.y && pill.bottom() > window.y {
         pill.bottom() - window.y
     } else {
         0.0
     };
-    let across_bottom = if pill.bottom() > window.bottom() && pill.y < window.bottom() {
+    let past_bottom_edge = if pill.bottom() > window.bottom() && pill.y < window.bottom() {
         window.bottom() - pill.y
     } else {
         0.0
     };
-    let (depth, side) = if across_top > across_bottom {
-        (normalised(across_top, band), PRESS_BOTTOM)
-    } else if across_bottom > 0.0 {
-        (normalised(across_bottom, band), PRESS_TOP)
+    let (depth, side) = if past_top_edge > past_bottom_edge {
+        (normalised(past_top_edge, band), PRESS_BOTTOM)
     } else {
-        (0.0, 0)
+        (normalised(past_bottom_edge, band), PRESS_TOP)
     };
     (depth, if depth > 0.0 { side } else { 0 })
 }

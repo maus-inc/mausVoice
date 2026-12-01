@@ -1860,9 +1860,13 @@ unsafe fn number_at(dict: id, key: *const c_void) -> Option<i32> {
 /// * the pill's own process, which would otherwise always be the topmost window
 ///   under its own pointer.
 ///
-/// Screen-sized windows are not rejected here: the desktop shell is rejected by
-/// extent in the shared model, so all three platforms agree on it, and a maximised
-/// application window legitimately spans the monitor on one axis.
+/// Screen-sized windows are not rejected here. A maximised application window
+/// legitimately spans the monitor on one axis, and the desktop is identified by
+/// owner name -- see [`DESKTOP_OWNER_NAMES`] and [`is_desktop_owner_name`] -- and
+/// reported as [`WindowCover::shell`], which the shared model rejects through
+/// `is_shell` in [`WindowCover::meets`]. That rejection is by the flag, not by
+/// extent: a fullscreen video and a wallpaper are the same rectangle, so an extent
+/// test could never have told them apart.
 fn is_boundary_window(layer: i32, owner: i32, own_pid: i32) -> bool {
     layer == NORMAL_WINDOW_LAYER && owner > 0 && owner != own_pid
 }
