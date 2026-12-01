@@ -462,6 +462,47 @@ pub(crate) fn tick_drag_frame(window: &gtk::Window, state: &PillState, now: f64,
     }
 }
 
+/// The footprint a placement is measured against.
+///
+/// A held pill is measured as it is drawn, because that is the pill the hand
+/// is pushing against the edge. Once the hand is off, the footprint that decides
+/// where it comes to rest is the deflated one: the grab inflate grows the pill
+/// about its centre, so a drop measured against the inflated rect parks it
+/// roughly half a growth further out than the resting line, and the pill then
+/// jumps inward as the inflate decays.
+fn placement_footprint(
+    held: (f64, f64, f64, f64),
+    rest: (f64, f64, f64, f64),
+    dragging: bool,
+) -> (f64, f64, f64, f64) {
+    if dragging {
+        held
+    } else {
+        rest
+    }
+}
+
+/// Drag bounds that put the pill's visible footprint inside `area`.
+///
+/// `offset` is where the drawn pill starts inside the toplevel and `footprint`
+/// is the pill itself, both in physical pixels. At the minimum the pill's left
+/// edge sits exactly on the work area's left edge; the edge map then decides how
+/// far past that a held drag may travel and where it comes to rest.
+fn footprint_bounds(
+    area: (f64, f64, f64, f64),
+    offset: (f64, f64),
+    footprint: (f64, f64, f64, f64),
+) -> (f64, f64, f64, f64) {
+    let fx = offset.0 + footprint.0;
+    let fy = offset.1 + footprint.1;
+    (
+        area.0 - fx,
+        area.1 - fy,
+        area.0 + area.2 - fx - footprint.2,
+        area.1 + area.3 - fy - footprint.3,
+    )
+}
+
 /// A stable token for a monitor, or `None` when GDK cannot describe it.
 ///
 /// GDK's X11 backend exposes no output name and no EDID through this version of
@@ -994,28 +1035,22 @@ fn placement_on_monitor(
     let (min_x, min_y, max_x, max_y) = if state.effective_window_mode() == WindowMode::Dictation
         && !state.assistant_active.get()
     {
-        // A held pill is measured as it is drawn, because that is the pill the
-        // hand is pushing against the edge. Once the hand is off, the footprint
-        // that decides where it comes to rest is the deflated one: the grab
-        // inflate grows the pill about its centre, so a drop measured against
-        // the inflated rect parks it roughly half a growth further out than the
-        // resting line and then jumps inward as the inflate decays.
         let (dw, dh) = (state.draw_width.get(), state.draw_height.get());
-        let (px, py, pw, ph) = if seams_open {
-            crate::draw::pill_position(state, dw, dh)
-        } else {
-            crate::draw::pill_position_at_rest(state, dw, dh)
-        };
+        let footprint = placement_footprint(
+            crate::draw::pill_position(state, dw, dh),
+            crate::draw::pill_position_at_rest(state, dw, dh),
+            seams_open,
+        );
         let (cox, coy) = state.content_offset();
-        let fx = (cox + px) * scale;
-        let fy = (coy + py) * scale;
-        let fw = pw * scale;
-        let fh = ph * scale;
-        (
-            area.x - fx,
-            area.y - fy,
-            area.right() - fx - fw,
-            area.bottom() - fy - fh,
+        footprint_bounds(
+            (area.x, area.y, area.width, area.height),
+            (cox * scale, coy * scale),
+            (
+                footprint.0 * scale,
+                footprint.1 * scale,
+                footprint.2 * scale,
+                footprint.3 * scale,
+            ),
         )
     } else {
         (
@@ -1162,5 +1197,60 @@ mod press_scale_tests {
         });
         assert!((output.x - 420.0).abs() < 1e-6);
         assert!((output.y - 370.0).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    /// The geometry the recording measured, in draw-area pixels: a grabbed pill
+    /// is 141.6 wide and starts 29.2 in, and the same pill at rest is 120 wide
+    /// and starts 40 in. Both come from the frame trace of the drag in the pull
+    /// request, and the difference between the two left insets is the whole bug.
+    const HELD: (f64, f64, f64, f64) = (29.2, 45.1, 141.6, 37.8);
+    const REST: (f64, f64, f64, f64) = (40.0, 48.0, 120.0, 32.0);
+    const AREA: (f64, f64, f64, f64) = (0.0, 0.0, 1280.0, 800.0);
+    const OFFSET: (f64, f64) = (200.0, 268.0);
+
+    /// Where the pill's left edge ends up, on screen, for a given placement.
+    fn edge(bounds: (f64, f64, f64, f64), footprint: (f64, f64, f64, f64)) -> f64 {
+        bounds.0 + OFFSET.0 + footprint.0
+    }
+
+    #[test]
+    fn a_held_placement_measures_the_pill_the_hand_is_pushing() {
+        assert_eq!(placement_footprint(HELD, REST, true), HELD);
+    }
+
+    #[test]
+    fn a_drop_measures_the_pill_that_is_left_behind() {
+        assert_eq!(placement_footprint(HELD, REST, false), REST);
+    }
+
+    #[test]
+    fn the_boundary_placement_puts_the_measured_pill_exactly_on_the_area_edge() {
+        for footprint in [HELD, REST] {
+            let bounds = footprint_bounds(AREA, OFFSET, footprint);
+            let landed = edge(bounds, footprint);
+            assert!(
+                (landed - AREA.0).abs() < 1e-9,
+                "the boundary placement left the pill at {landed}, not on the area edge"
+            );
+        }
+    }
+
+    /// The defect this fixes, as geometry: a drop measured against the grabbed
+    /// pill leaves the deflated pill `rest - held` pixels inside the boundary,
+    /// which is the 9px the clip shows between the 12px line and the 21px drop.
+    #[test]
+    fn a_drop_measured_against_the_grabbed_pill_lands_off_the_line() {
+        let measured_with_the_grab = footprint_bounds(AREA, OFFSET, HELD);
+        let wrong = edge(measured_with_the_grab, REST);
+        let right = edge(footprint_bounds(AREA, OFFSET, REST), REST);
+        assert!(
+            wrong > right + 9.0 && wrong < right + 12.0,
+            "the grabbed footprint should leave the deflated pill about ten pixels out, got {wrong} against {right}"
+        );
     }
 }
