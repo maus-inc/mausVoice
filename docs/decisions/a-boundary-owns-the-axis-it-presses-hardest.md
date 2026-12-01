@@ -59,7 +59,14 @@ a blend. That is a deliberate simplification: a blend would need a rule for whic
 axis the blend belongs to, and there is no evidence in the interaction that a user
 can tell the difference.
 
-Only the vertical axis is read so far, because the pill is anchored to the bottom
-of the screen and that is the edge it can actually reach. The horizontal case needs
-the same adapter against the work area's left and right edges, and is a gap rather
-than a decision.
+Both axes are read, through `work_area_pressure` in the shared crate. The first
+version read only the vertical one, on the reasoning that the pill is anchored to
+the bottom of the screen -- but it can be dragged to any monitor, and a pill parked
+against a side wall is pressed into an edge just as much. Doing it in the shared
+crate rather than once per adapter also means the three platforms cannot disagree
+about where a resting line is, which is a difference nobody would notice until it
+was on one platform and not the others.
+
+The adapters still differ in one respect: each reads pressure from whatever
+geometry it already had in scope for its window query, so none of them queries
+anything extra. That is what keeps the composition free at frame rate.

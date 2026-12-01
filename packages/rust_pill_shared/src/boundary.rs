@@ -1279,6 +1279,51 @@ mod tests {
         assert_eq!(ceiling.axes().1, (1.0, PRESS_LEFT));
     }
 
+    /// The shared arithmetic both platforms pass through, on both axes.
+    #[test]
+    fn work_area_pressure_reads_each_axis_against_its_own_resting_line() {
+        let work = MonitorRect::without_id(0.0, 0.0, 1920.0, 1040.0);
+        let gap = crate::edge::EDGE_REST_GAP;
+        // A pill at the middle of the work area touches nothing.
+        let middle = work_area_pressure((960.0, 520.0), (60.0, 16.0), work, gap);
+        assert_eq!(middle, EdgeContact::NONE);
+        // Half extents differ per axis: a 120x32 pill has a much wider half-width,
+        // so its side lines are further from the edge than its floor line.
+        let half = (60.0, 16.0);
+        // The resting line already contains the gap, so sitting exactly on it is
+        // zero pressure: the line is the reference, not the raw work-area edge.
+        let on_the_line = work.x + gap + half.0;
+        let at_left_line = axis_pressure(on_the_line, half.0, work.x, work.width, gap);
+        assert!(at_left_line.0.abs() < 1e-12, "got {at_left_line:?}");
+        // One gap *beyond* the line is full pressure, which is the travel the drag
+        // clamp suppresses.
+        let beyond = axis_pressure(on_the_line - gap, half.0, work.x, work.width, gap);
+        assert!((beyond.0 - 1.0).abs() < 1e-12, "got {beyond:?}");
+        // One gap inside the line is full pressure.
+        let pressed = work_area_pressure((half.0, 520.0), half, work, gap);
+        assert_eq!(pressed.depth_min_x, 1.0, "got {pressed:?}");
+        assert_eq!(pressed.depth_max_x, 0.0);
+        // The floor, by the same measure but with the other half extent.
+        let floor = work_area_pressure((960.0, work.y + work.height - gap), half, work, gap);
+        assert_eq!(floor.depth_max_y, 1.0, "got {floor:?}");
+        assert_eq!(floor.depth_min_y, 0.0);
+        // The far corner presses both axes at once, which is what a pill wedged
+        // into a corner actually does.
+        let corner = work_area_pressure(
+            (work.x + work.width - gap, work.y + work.height - gap),
+            half,
+            work,
+            gap,
+        );
+        assert_eq!(corner.depth_max_x, 1.0);
+        assert_eq!(corner.depth_max_y, 1.0);
+        // Degenerate inputs answer nothing rather than dividing by zero.
+        assert_eq!(
+            work_area_pressure((960.0, 520.0), half, work, 0.0),
+            EdgeContact::NONE
+        );
+    }
+
     #[test]
     fn pressure_beyond_one_span_is_capped_not_overdriven() {
         let hard = EdgeContact::of_pressure(0.0, 4.0 * EDGE_PRESS_SPAN, 0.0, 0.0);
