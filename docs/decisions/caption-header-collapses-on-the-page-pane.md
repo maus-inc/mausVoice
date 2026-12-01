@@ -1,0 +1,96 @@
+# Every scrolling page keeps its caption in view, on a pane the page owns
+
+Date: 2026-12-01
+Status: accepted
+
+## Context
+
+The Dictionary, History, Styles and Apps pages have a caption title that
+shrinks and sticks to the top while the list scrolls under it. Home and
+Settings did not. On Home the greeting and the hotkey hint scrolled away
+entirely; on Settings the page name and its description did the same while
+the rail beside them stayed put, so a long page lost the name of the page it
+was.
+
+The mechanism lived inside `ScrollListPage`, which is a list: rows, an empty
+or loading state, a pager. Home is a dashboard of grids and sections and
+Settings is a persistent shell around routed pages. Neither is a list, so
+neither could adopt the component, and copying the collapse into each would
+have made three owners of one motion.
+
+Both pages also scrolled in the dashboard shell's `main`, not in a pane of
+their own. The band has to be the first child of the element that scrolls and
+the only sticky thing in it. `main` cannot host that for Settings: its two
+columns would need the band to cover one of them, and the shell resets
+`main` on settings page changes with a deep-link exception that the page
+would have to reproduce.
+
+`apps/desktop/DESIGN.md` already says each route owns the scroll.
+
+## Decision
+
+1. The collapse is a shell, `CollapsingHeaderPage`, and `ScrollListPage` is a
+   thin wrapper that feeds it rows. The scroll-to-progress module is renamed
+   `collapsingHeader.ts` with it, since nothing in it is about lists.
+2. The shell owns the pane: a `height: 100%` root, one scroller, the sticky
+   band as the scroller's first child, the caller's body after it, a spacer
+   that keeps `scrollHeight` constant through the collapse, and the two hidden
+   measure clones. Callers own the body's width and gutters, because the three
+   adopters differ: lists centre rows at `sm`, Settings has no gutter, Home
+   centres a 620px frame.
+3. The band's inner container takes `headerContainerProps`. The measure clones
+   share them, so a band measured is the band drawn. Home passes the frame's
+   own geometry (620px, 28px inset), which is what keeps the greeting over the
+   left edge of the cards in both collapse states.
+4. Settings opens the pane in its reading column. The frame and the split
+   stack are `height: 100%`; the column is `minHeight: 0` and stretches in the
+   wide layout. The heading and description move into the band as title and
+   subtitle; the search state names the results from the same band and drops
+   the description. A registry-less page, which is on its way to the entry
+   redirect, is named "Settings" for the one frame it exists.
+5. The pane returns to the top when `resetKey` changes to a non-null value.
+   Settings passes `hash ? null : pathname`: a new page starts at the top, and
+   an anchor keeps its own scroll destination. The dashboard shell keeps its
+   own reset on `main`; with the pane owning the scroll it is inert for
+   Settings and still the shell's contract for any other persistent route.
+6. The scroller's `scroll-padding-top` is the band's own height expression,
+   `calc(collapsed + distance * (1 - var(--p)))`. Chromium treats a focused
+   element inside the scroll-padding region as not visible and scrolls it
+   clear; without the inset a row under the band stays there on focus. The
+   same gap existed on every list page.
+7. The band drops its `pr: 2`. Padding on the centring box moved the header's
+   container 8px left of every row's container on all platforms; measured at
+   x 386.5 against 394.5 before, and equal after.
+
+## Consequences
+
+- `ScrollListPage`'s rendered rows are unchanged: one `Container` per row,
+  directly in the scroller. Its empty and loading view keeps a full,
+  non-collapsing header.
+- Settings' heading line box starts 8px lower than before, on the band's
+  `pt: 1`, which is the rhythm the list pages already use.
+- Home's greeting gains a real `h1`. It was an `h4` with no `h1` on the page.
+- Home's title-to-hint gap is the shell's 12px, where it was 4px. The gap
+  under the hint, to the cards, is unchanged at 28px.
+- Help is the last page that scrolls in `main`. It is an entry page like Home
+  and can adopt the shell in a small change of its own; it is left out here
+  to keep this change to the two surfaces asked for.
+- The list pages inherit the `scroll-padding-top` fix and the 8px alignment
+  fix without any change to their own code.
+
+## Failed approaches
+
+- Sticking the band to the dashboard shell's `main`. The band must span the
+  scroller, and Settings' rail is a sibling column that is itself sticky; two
+  sticky children of one scroller compete for the same top edge.
+- A numeric `maxWidth` on the band's `Container` for Home. MUI types
+  `maxWidth` as a breakpoint or `false`, and a breakpoint cannot express 620px
+  with a 28px inset. The shell takes container props and Home sets both in
+  `sx`.
+- Per-element `scroll-margin-top` on focusable rows instead of the pane's
+  `scroll-padding-top`. It has to be set on every focusable node the page
+  ever renders, and rows mount after the band measures. The pane-level inset
+  is one declaration that covers every descendant.
+- Moving the shell's settings scroll reset out of `DashboardPage`. Its test
+  pins the behaviour with a stand-in shell that owns no pane, so the reset
+  stays there and Settings adds its own on the pane it now owns.

@@ -1,0 +1,190 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
+import { requireElement } from "../../../test/helpers/dom";
+import { CollapsingHeaderPage } from "./CollapsingHeaderPage";
+
+ensureUiHarness();
+
+/**
+ * jsdom lays nothing out, so the clones measure as zero-height and the shell
+ * never emits a geometry rule. These heights stand in for a measured h4 title
+ * with a subtitle (122px expanded), its h5 collapse (48px), and the two title
+ * line boxes, which is the shape every adopter has.
+ */
+const stubHeaderGeometry = () =>
+  vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      const isContainer = this.classList.contains("MuiContainer-root");
+      const height = isContainer
+        ? this.querySelector(".MuiTypography-h4")
+          ? 122
+          : 48
+        : this.classList.contains("MuiTypography-h4")
+          ? 42
+          : 32;
+      return {
+        height,
+        width: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      } as DOMRect;
+    });
+
+const emittedRules = (): string[] =>
+  [...document.styleSheets]
+    .flatMap((sheet) => [...sheet.cssRules])
+    .flatMap((rule) =>
+      rule instanceof CSSMediaRule
+        ? [...rule.cssRules].map((inner) => inner.cssText)
+        : [rule.cssText],
+    )
+    .map((text) => text.replace(/\s+/g, ""));
+
+describe("CollapsingHeaderPage", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  const render = (props: Record<string, unknown> = {}) => {
+    act(() => {
+      root.render(
+        <CollapsingHeaderPage
+          title="Appearance"
+          subtitle="How the pill looks."
+          {...props}
+        >
+          <p>Page body</p>
+        </CollapsingHeaderPage>,
+      );
+    });
+  };
+
+  const scroller = () =>
+    requireElement(
+      container.querySelector("[data-collapsing-header-scroller]"),
+      "the pane scroller",
+    );
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it("gives the page one heading and keeps the measure clones out of the tree", () => {
+    render();
+
+    const headings = container.querySelectorAll("h1,h2,h3,h4,h5,h6");
+    expect(headings).toHaveLength(1);
+    const heading = requireElement(container.querySelector("h1"), "the title");
+    expect(heading.textContent).toBe("Appearance");
+    expect(heading.closest('[aria-hidden="true"]')).toBeNull();
+
+    // The clones render the title twice more at the two sizes it is measured
+    // at. They are spans, so a screen reader never hears the page named three
+    // times, and nothing in them can take a heading slot.
+    const cloneRoot = requireElement(
+      container.querySelector('[aria-hidden="true"]'),
+      "the measure clones",
+    );
+    expect(cloneRoot.querySelectorAll("h1,h2,h3,h4,h5,h6")).toHaveLength(0);
+    expect(cloneRoot.querySelectorAll(".MuiTypography-h4")).toHaveLength(1);
+    expect(cloneRoot.querySelectorAll(".MuiTypography-h5")).toHaveLength(1);
+    expect(
+      cloneRoot.querySelectorAll("[data-header-collapse-anim]"),
+    ).toHaveLength(0);
+    expect(scroller().contains(cloneRoot)).toBe(false);
+  });
+
+  it("passes root attributes through to the page root", () => {
+    render({ "data-scroll-list-page": "" });
+
+    const page = requireElement(
+      container.querySelector("[data-collapsing-header-page]"),
+      "the page root",
+    );
+    expect(page.hasAttribute("data-scroll-list-page")).toBe(true);
+    expect(page.contains(scroller())).toBe(true);
+  });
+
+  it("drives the band, the spacer and the scroll inset from the measured clones", () => {
+    stubHeaderGeometry();
+    render();
+
+    const rules = emittedRules();
+    const heightExpr = "calc(48px+74px*(1-var(--p,0)))";
+    expect(rules.some((rule) => rule.includes(`height:${heightExpr}`))).toBe(
+      true,
+    );
+    expect(
+      rules.some((rule) => rule.includes(`scroll-padding-top:${heightExpr}`)),
+    ).toBe(true);
+    expect(
+      rules.some((rule) => rule.includes("height:calc(74px*var(--p,0))")),
+    ).toBe(true);
+    expect(
+      rules.some((rule) =>
+        rule.includes("transform:scale(calc(1+0.3125*(1-var(--p,0))))"),
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps the title weight a caller asks for at every collapse state", () => {
+    render({ titleSx: { fontWeight: 500 } });
+
+    const weights = [
+      ...container.querySelectorAll(".MuiTypography-h5, .MuiTypography-h4"),
+    ]
+      .filter((element) => element.textContent === "Appearance")
+      .map((element) => getComputedStyle(element).fontWeight);
+    expect(weights).toHaveLength(3);
+    expect(new Set(weights)).toEqual(new Set(["500"]));
+  });
+
+  describe("resetKey", () => {
+    it("returns the pane to the top when the key changes", () => {
+      render({ resetKey: "appearance" });
+      scroller().scrollTop = 300;
+
+      render({ resetKey: "account" });
+
+      expect(scroller().scrollTop).toBe(0);
+    });
+
+    it("leaves the scroll alone while the key is null, then honours its return", () => {
+      render({ resetKey: "dictation" });
+      scroller().scrollTop = 300;
+
+      // The shape a shell with anchors produces: the pathname while a page is
+      // open, null for every anchor navigation on it, then the next page.
+      render({ resetKey: null });
+      expect(scroller().scrollTop).toBe(300);
+
+      render({ resetKey: null });
+      expect(scroller().scrollTop).toBe(300);
+
+      render({ resetKey: "account" });
+      expect(scroller().scrollTop).toBe(0);
+    });
+
+    it("does nothing on mount for a pane that already starts at the top", () => {
+      render({ resetKey: "appearance" });
+
+      expect(scroller().scrollTop).toBe(0);
+    });
+  });
+});

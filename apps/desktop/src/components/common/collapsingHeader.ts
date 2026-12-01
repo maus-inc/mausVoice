@@ -17,7 +17,7 @@ export const INITIAL_HEADER_METRICS: HeaderMetrics = {
 };
 
 export const COLLAPSING_ATTR = "data-collapsing";
-export const COLLAPSE_ANIM_ATTR = "data-scroll-list-collapse-anim";
+export const COLLAPSE_ANIM_ATTR = "data-header-collapse-anim";
 
 export type CollapseScroller = {
   scrollTop: number;
@@ -45,7 +45,7 @@ type ResizeObserverLike = {
 
 type ResizeObserverCtor = new (callback: () => void) => ResizeObserverLike;
 
-export type AttachScrollListCollapseOptions = {
+export type AttachCollapsingHeaderOptions = {
   scroller: CollapseScroller;
   measureElements: readonly (Element | null | undefined)[];
   readMetrics: () => HeaderMetrics;
@@ -58,7 +58,7 @@ export type AttachScrollListCollapseOptions = {
   cancelFrame?: (handle: number) => void;
 };
 
-export type ScrollListCollapseHandle = {
+export type CollapsingHeaderHandle = {
   disconnect: () => void;
   refresh: () => void;
   /** Increments on every measure so callers can skip a redundant refresh. */
@@ -206,7 +206,7 @@ function resolveResizeObserver(
  * `measureElements`) and never observes the scroller, so header-height changes
  * cannot re-enter the measure path.
  */
-export function attachScrollListCollapse({
+export function attachCollapsingHeader({
   scroller,
   measureElements,
   readMetrics,
@@ -216,7 +216,7 @@ export function attachScrollListCollapse({
   resizeObserver,
   requestFrame = globalThis.requestAnimationFrame.bind(globalThis),
   cancelFrame = globalThis.cancelAnimationFrame.bind(globalThis),
-}: AttachScrollListCollapseOptions): ScrollListCollapseHandle {
+}: AttachCollapsingHeaderOptions): CollapsingHeaderHandle {
   const mediaQuery = resolveMediaQuery(mediaQueryOption);
   const prefersReducedMotion =
     prefersReducedMotionOption ?? (() => mediaQuery?.matches ?? false);

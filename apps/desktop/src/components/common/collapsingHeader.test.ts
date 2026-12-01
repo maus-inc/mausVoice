@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   COLLAPSING_ATTR,
-  attachScrollListCollapse,
+  attachCollapsingHeader,
   collapseProgress,
   collapseSpacerExpr,
   collapseSpacerPx,
@@ -14,7 +14,7 @@ import {
   type CollapseMediaQuery,
   type CollapseScroller,
   type HeaderMetrics,
-} from "./scrollListCollapse";
+} from "./collapsingHeader";
 
 const SAMPLE_RECTS = {
   expandedHeader: 140,
@@ -234,7 +234,7 @@ const attach = ({
   prefersReducedMotion?: () => boolean;
   onMetrics?: (metrics: HeaderMetrics) => void;
 }) =>
-  attachScrollListCollapse({
+  attachCollapsingHeader({
     scroller,
     measureElements,
     readMetrics: () => metrics,
@@ -250,7 +250,7 @@ afterEach(() => {
   resetObservers();
 });
 
-describe("attachScrollListCollapse", () => {
+describe("attachCollapsingHeader", () => {
   it("writes a clamped --p from scrollTop and marks mid-transition as collapsing", () => {
     const scroller = createScroller(40);
     const cleanup = attach({ scroller });
@@ -325,7 +325,7 @@ describe("attachScrollListCollapse", () => {
       metrics = next;
     };
 
-    const first = attachScrollListCollapse({
+    const first = attachCollapsingHeader({
       scroller,
       measureElements: [],
       readMetrics: () => metrics,
@@ -340,7 +340,7 @@ describe("attachScrollListCollapse", () => {
     // Item-list mutation: same collapse geometry, new attach (what a careless
     // items.length effect would do). Progress must not reset or escape [0, 1].
     first.disconnect();
-    const second = attachScrollListCollapse({
+    const second = attachCollapsingHeader({
       scroller,
       measureElements: [],
       readMetrics: () => metrics,
@@ -382,7 +382,7 @@ describe("attachScrollListCollapse", () => {
     const scroller = createScroller(40);
     let metrics = sampleMetrics();
     const recorded: HeaderMetrics[] = [];
-    const session = attachScrollListCollapse({
+    const session = attachCollapsingHeader({
       scroller,
       measureElements: [],
       readMetrics: () => metrics,

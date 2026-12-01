@@ -1,12 +1,6 @@
 import { isComposingKey } from "../common/ime-keyboard";
 import { Search } from "lucide-react";
-import {
-  Box,
-  InputAdornment,
-  Stack,
-  TextField,
-  Typography,
-} from "@mui/material";
+import { Box, InputAdornment, Stack, TextField } from "@mui/material";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -25,6 +19,7 @@ import {
 } from "../../utils/settings-registry";
 import { visuallyHidden } from "../../styles/a11y";
 import { cssTransition } from "../../styles/motion";
+import { CollapsingHeaderPage } from "../common/CollapsingHeaderPage";
 import { useSettingsAvailability } from "./settings-availability";
 import { SETTINGS_PAGE_COPY } from "./settings-page-copy";
 import {
@@ -43,6 +38,17 @@ import { SettingsSearchResults } from "./SettingsSearchResults";
 import { settingSearchGlyphProps } from "./setting-row-chassis";
 
 const settingsWideLayoutQuery = "@container settings-layout (min-width: 680px)";
+
+/**
+ * The reading column is already inset by the split's padding, so the band
+ * carries no gutter of its own: a heading set in from the cards below it
+ * reads as belonging to something else.
+ */
+const settingsBandContainerProps = {
+  maxWidth: false,
+  disableGutters: true,
+} as const;
+const settingsDescriptionSx = { maxWidth: "72ch" };
 
 /**
  * Rail entry for one page. Links, not buttons: each page is a route, the
@@ -157,59 +163,6 @@ const useSettingsActivePage = () => {
   return SETTINGS_PAGES.find((page) => page.id === pageMatch?.params.page);
 };
 
-const SettingsContent = ({
-  searching,
-  hits,
-  openHit,
-  activePage,
-}: {
-  searching: boolean;
-  hits: SettingHit[];
-  openHit: (hit: SettingHit) => void;
-  activePage: ReturnType<typeof useSettingsActivePage>;
-}) => {
-  if (searching) {
-    return (
-      <>
-        <Box component="h1" sx={visuallyHidden}>
-          <FormattedMessage defaultMessage="Search settings" />
-        </Box>
-        <SettingsSearchResults hits={hits} onSelect={openHit} />
-      </>
-    );
-  }
-  // Every page starts on the same line. This block used to take `auto` margins
-  // so a short page centred in the window, which meant the heading sat at a
-  // different height on every page and Shortcuts, the shortest of them, floated
-  // halfway down the window while the long pages started at the top. A
-  // settings surface is a place you move around in, and a title that jumps
-  // between pages makes the same surface look like a different one.
-  //
-  // The heading and the page still travel as one block: the heading names the
-  // page below it, and a page that scrolled under a fixed heading would make
-  // the two read as unrelated. The gap after the header is wider than the gap
-  // between groups, so the header belongs to the whole page rather than to the
-  // first group.
-  return (
-    <Box sx={{ width: "100%" }}>
-      {activePage && (
-        <Box sx={{ mb: 5 }}>
-          <Typography variant="h4" component="h1" sx={{ fontWeight: 700 }}>
-            {SETTINGS_PAGE_COPY[activePage.id].title}
-          </Typography>
-          <Typography
-            variant="body1"
-            sx={{ color: "text.secondary", mt: 1, maxWidth: "72ch" }}
-          >
-            {SETTINGS_PAGE_COPY[activePage.id].description}
-          </Typography>
-        </Box>
-      )}
-      <Outlet />
-    </Box>
-  );
-};
-
 const handleSearchKeyDown = (
   event: React.KeyboardEvent,
   {
@@ -290,6 +243,20 @@ export const SettingsLayout = () => {
   };
 
   const searching = query.trim().length > 0;
+  // The band names what sits under it: the page, or the results while a query
+  // is open. A page name the registry does not know is on its way to the
+  // entry redirect, so the surface's own name stands in for that one frame.
+  const pageTitle = searching ? (
+    <FormattedMessage defaultMessage="Search settings" />
+  ) : activePage ? (
+    SETTINGS_PAGE_COPY[activePage.id].title
+  ) : (
+    <FormattedMessage defaultMessage="Settings" />
+  );
+  const pageDescription =
+    searching || !activePage
+      ? undefined
+      : SETTINGS_PAGE_COPY[activePage.id].description;
 
   return (
     <SettingsFocusContext.Provider value={focusSetting}>
@@ -299,6 +266,7 @@ export const SettingsLayout = () => {
           sx={{
             width: "100%",
             minWidth: 0,
+            height: "100%",
             containerName: "settings-layout",
             containerType: "inline-size",
           }}
@@ -317,6 +285,7 @@ export const SettingsLayout = () => {
               // The inset belongs here rather than to the shell, because the
               // shell is shared with every other route.
               p: { xs: 0, sm: 1.5 },
+              height: "100%",
               [settingsWideLayoutQuery]: {
                 flexDirection: "row",
                 gap: 4,
@@ -418,13 +387,38 @@ export const SettingsLayout = () => {
                 />
               )}
             </Box>
-            <Box sx={{ flexGrow: 1, minWidth: 0, width: "100%" }}>
-              <SettingsContent
-                searching={searching}
-                hits={hits}
-                openHit={openHit}
-                activePage={activePage}
-              />
+            <Box
+              sx={{
+                flexGrow: 1,
+                minWidth: 0,
+                width: "100%",
+                minHeight: 0,
+                [settingsWideLayoutQuery]: { alignSelf: "stretch" },
+              }}
+            >
+              {/* Every page starts on the same line. The heading used to take
+                  `auto` margins so a short page centred in the window, which
+                  meant the heading sat at a different height on every page and
+                  Shortcuts, the shortest of them, floated halfway down the
+                  window while the long pages started at the top. The heading
+                  still belongs to the page it names: it shrinks and sticks
+                  rather than scrolling away from it. */}
+              <CollapsingHeaderPage
+                title={pageTitle}
+                subtitle={pageDescription}
+                subtitleSx={settingsDescriptionSx}
+                headerContainerProps={settingsBandContainerProps}
+                // The shell stays mounted across pages, so a new page would
+                // otherwise open at the previous one's scroll position. An
+                // anchor owns its own scroll destination.
+                resetKey={location.hash ? null : location.pathname}
+              >
+                {searching ? (
+                  <SettingsSearchResults hits={hits} onSelect={openHit} />
+                ) : (
+                  <Outlet />
+                )}
+              </CollapsingHeaderPage>
             </Box>
           </Stack>
         </Box>

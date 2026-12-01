@@ -505,4 +505,104 @@ describe("SettingsLayout", () => {
     expect(searchInput()?.value).toBe("");
     expect(railCurrent()).toBe("Appearance");
   });
+
+  it("names the page from a caption band that sticks while the column scrolls", async () => {
+    await render("/dashboard/settings/appearance");
+
+    const pane = requireElement(
+      container.querySelector("[data-collapsing-header-page]"),
+      "the page pane",
+    );
+    const scroller = requireElement(
+      pane.querySelector("[data-collapsing-header-scroller]"),
+      "the pane scroller",
+    );
+    const band = requireElement(scroller.firstElementChild, "the caption band");
+    const heading = requireElement(
+      container.querySelector("h1"),
+      "the heading",
+    );
+    const rail = requireElement(
+      container.querySelector('nav[aria-label="Settings sections"]'),
+      "the rail",
+    );
+    const frame = requireElement(
+      container.querySelector(".settings-layout-frame"),
+      "the settings frame",
+    );
+
+    // The pane is the reading column: the band and the page scroll inside it,
+    // and the rail is not part of it.
+    expect(band.contains(heading)).toBe(true);
+    expect(band.textContent).toContain("How the pill, the menu bar icon");
+    expect(pane.contains(rail)).toBe(false);
+    expect(getComputedStyle(band).position).toBe("sticky");
+    expect(getComputedStyle(scroller).overflowY).toBe("auto");
+    // The frame has to be as tall as the window pane it is given, or the pane
+    // inside it would grow with its page and never scroll.
+    expect(getComputedStyle(frame).height).toBe("100%");
+    // The band's inset is the column's: a gutter of its own would set the
+    // heading in from the cards below it.
+    const bandContainer = requireElement(
+      heading.closest(".MuiContainer-root"),
+      "the band container",
+    );
+    expect(getComputedStyle(bandContainer).paddingLeft).toBe("0");
+  });
+
+  it("names search results from the band without a description, then restores the page", async () => {
+    await render("/dashboard/settings/appearance");
+
+    const band = () =>
+      requireElement(
+        container.querySelector("[data-collapsing-header-scroller]")
+          ?.firstElementChild,
+        "the caption band",
+      );
+    expect(band().querySelectorAll("[data-header-collapse-anim]")).toHaveLength(
+      2,
+    );
+
+    setQuery("incognito");
+    expect(band().querySelector("h1")?.textContent).toBe("Search settings");
+    expect(band().querySelectorAll("[data-header-collapse-anim]")).toHaveLength(
+      1,
+    );
+
+    setQuery("");
+    expect(band().querySelector("h1")?.textContent).toBe("Appearance");
+    expect(band().querySelectorAll("[data-header-collapse-anim]")).toHaveLength(
+      2,
+    );
+  });
+
+  it("returns the column to the top when the page changes, unless an anchor owns the scroll", async () => {
+    await render("/dashboard/settings/dictation");
+
+    const scroller = requireElement(
+      container.querySelector("[data-collapsing-header-scroller]"),
+      "the pane scroller",
+    );
+    expect(scroller.scrollTop).toBe(0);
+    scroller.scrollTop = 300;
+
+    const account = [...container.querySelectorAll("a")].find(
+      (link) => link.textContent === "Account",
+    );
+    act(() => {
+      requireElement(account, "the Account rail link").dispatchEvent(
+        new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+      );
+    });
+    expect(railCurrent()).toBe("Account");
+    expect(scroller.scrollTop).toBe(0);
+
+    // A search hit navigates to the row's anchor. The shell must leave that
+    // scroll to the anchor rather than snap the column to the top first.
+    scroller.scrollTop = 300;
+    setQuery("incognito");
+    press("Enter");
+    expect(railCurrent()).toBe("Privacy and data");
+    expect(scroller.scrollTop).toBe(300);
+  });
 });
