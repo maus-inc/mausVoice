@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  MIN_VOICE_ACTIVATION_SAMPLES,
-  hasEnoughVoiceActivationSamples,
+  DEFAULT_VOICE_ACTIVATION_START_PHRASE,
+  DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
+  effectiveVoiceActivationStartPhrase,
+  effectiveVoiceActivationStopPhrase,
   normalizePhrase,
   parseVoiceActivationSamples,
   serializeVoiceActivationSamples,
@@ -135,19 +137,32 @@ describe("sample descriptors", () => {
     expect(parseVoiceActivationSamples('{"id":"a"}')).toEqual([]);
     expect(parseVoiceActivationSamples(null)).toEqual([]);
   });
+});
 
-  it("requires the minimum number of samples per phrase", () => {
-    const startSamples = Array.from(
-      { length: MIN_VOICE_ACTIVATION_SAMPLES - 1 },
-      (_, index) => sample(`s${index}`, "start"),
+describe("default phrases", () => {
+  it("uses the stored phrase when it has content", () => {
+    expect(effectiveVoiceActivationStartPhrase("  Wake up  ")).toBe("Wake up");
+    expect(effectiveVoiceActivationStopPhrase("Enough")).toBe("Enough");
+  });
+
+  it("falls back to the default when the stored phrase is empty", () => {
+    expect(effectiveVoiceActivationStartPhrase(null)).toBe(
+      DEFAULT_VOICE_ACTIVATION_START_PHRASE,
     );
-    expect(hasEnoughVoiceActivationSamples(startSamples, "start")).toBe(false);
+    expect(effectiveVoiceActivationStartPhrase("   ")).toBe(
+      DEFAULT_VOICE_ACTIVATION_START_PHRASE,
+    );
+    expect(effectiveVoiceActivationStopPhrase(undefined)).toBe(
+      DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
+    );
+  });
+
+  it("ships defaults that validate against each other", () => {
     expect(
-      hasEnoughVoiceActivationSamples(
-        [...startSamples, sample("last", "start")],
-        "start",
+      validateVoiceActivationPhrases(
+        DEFAULT_VOICE_ACTIVATION_START_PHRASE,
+        DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
       ),
-    ).toBe(true);
-    expect(hasEnoughVoiceActivationSamples(startSamples, "stop")).toBe(false);
+    ).toBeNull();
   });
 });

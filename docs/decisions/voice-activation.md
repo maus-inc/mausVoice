@@ -176,3 +176,24 @@ Updated acceptance mapping:
 | Visual and audible feedback | Preferences and UI done, cue wiring pending |
 | Off by default with disclosure | Done |
 | Disabled means no recognition | Done. The tap is removed on stop |
+
+## 2026-12-01: settings polish after a first-use review
+
+The settings surface was revised because the first version felt like a prototype.
+
+- Default phrases. The card falls back to "Hey Maus" and "Stop listening" when
+  no phrase is stored, and enabling persists them. Before, the enable switch was
+  disabled on first run with empty fields and no explanation, so the feature
+  could not be turned on without guessing.
+- One test path. The separate "record sample" buttons and the "at least three
+  samples per phrase" requirement are gone. Each phrase has one Test action.
+  When "Keep recordings" is on the test clip is saved for replay; when off it is
+  transient. The matcher never trained on samples, so a required count was
+  friction with no effect.
+- Live state. The card heading shows a status chip (Listening, Dictating,
+  Unavailable, and the transitional states). An enable failure and a stopped
+  worker surface a warning instead of silently flipping the switch back.
+- Copy. "Flash the pill" was inaccurate, the cue reveals the pill. The
+  sensitivity copy now says it can trigger on background noise. The docs were
+  aligned with the real labels and the real phrase limit of two to 64
+  characters.

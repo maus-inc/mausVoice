@@ -8,6 +8,10 @@ import { DEFAULT_LOCAL_WHISPER_MODEL } from "../utils/local-transcription.utils"
 import { getLogger } from "../utils/log.utils";
 import { getMyUserPreferences } from "../utils/user.utils";
 import {
+  DEFAULT_VOICE_ACTIVATION_START_PHRASE,
+  DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
+  effectiveVoiceActivationStartPhrase,
+  effectiveVoiceActivationStopPhrase,
   parseVoiceActivationSamples,
   serializeVoiceActivationSamples,
   validateVoiceActivationPhrases,
@@ -52,8 +56,12 @@ type ActivationConfig = {
 const resolveActivationConfig = (): ActivationConfig | null => {
   if (!isVoiceActivationEnabled()) return null;
   const preferences = voiceActivationPreferences();
-  const startPhrase = preferences?.voiceActivationStartPhrase?.trim() ?? "";
-  const stopPhrase = preferences?.voiceActivationStopPhrase?.trim() ?? "";
+  const startPhrase = effectiveVoiceActivationStartPhrase(
+    preferences?.voiceActivationStartPhrase,
+  );
+  const stopPhrase = effectiveVoiceActivationStopPhrase(
+    preferences?.voiceActivationStopPhrase,
+  );
   if (validateVoiceActivationPhrases(startPhrase, stopPhrase)) return null;
   return {
     startPhrase,
@@ -76,13 +84,24 @@ const restartVoiceActivationIfEnabled = async (): Promise<void> => {
 
 export const setVoiceActivationEnabled = async (
   enabled: boolean,
-): Promise<void> => {
+): Promise<boolean> => {
   await updateUserPreferences((preferences) => {
     preferences.voiceActivationEnabled = enabled;
+    if (!enabled) return;
+    // Persist the defaults so the stored phrases match what the worker uses
+    // when the user enables the feature without editing the fields.
+    if (!preferences.voiceActivationStartPhrase?.trim()) {
+      preferences.voiceActivationStartPhrase =
+        DEFAULT_VOICE_ACTIVATION_START_PHRASE;
+    }
+    if (!preferences.voiceActivationStopPhrase?.trim()) {
+      preferences.voiceActivationStopPhrase =
+        DEFAULT_VOICE_ACTIVATION_STOP_PHRASE;
+    }
   }, saveError());
   if (!enabled) {
     await stopVoiceActivation();
-    return;
+    return true;
   }
   const started = await startVoiceActivation();
   if (!started) {
@@ -92,7 +111,9 @@ export const setVoiceActivationEnabled = async (
       preferences.voiceActivationEnabled = false;
     }, saveError());
     await stopVoiceActivation().catch(() => undefined);
+    return false;
   }
+  return true;
 };
 
 export const setVoiceActivationStartPhrase = async (
@@ -322,6 +343,25 @@ export const deleteVoiceActivationSample = async (
     preferences.voiceActivationSamples = serializeVoiceActivationSamples(
       samples.filter((sample) => sample.id !== id),
     );
+  }, saveError());
+};
+
+/**
+ * Deletes every saved clip and clears the descriptor list in one preference
+ * write. Deleting each clip through `deleteVoiceActivationSample` in parallel
+ * would race on the same list, so one write owns the clear.
+ */
+export const clearVoiceActivationSamples = async (): Promise<void> => {
+  const samples = parseVoiceActivationSamples(
+    voiceActivationPreferences()?.voiceActivationSamples,
+  );
+  for (const sample of samples) {
+    await invoke("voice_activation_delete_sample", { id: sample.id }).catch(
+      () => undefined,
+    );
+  }
+  await updateUserPreferences((preferences) => {
+    preferences.voiceActivationSamples = "[]";
   }, saveError());
 };
 

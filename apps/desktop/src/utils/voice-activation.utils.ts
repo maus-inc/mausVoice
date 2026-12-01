@@ -1,6 +1,22 @@
 const MIN_VOICE_ACTIVATION_PHRASE_CHARS = 2;
 const MAX_VOICE_ACTIVATION_PHRASE_CHARS = 64;
 
+/**
+ * Phrases used when none is stored, so the feature works on first run instead
+ * of showing an enable switch that is disabled with no explanation. "Hey Maus"
+ * is the product name, which a person is unlikely to say by accident.
+ */
+export const DEFAULT_VOICE_ACTIVATION_START_PHRASE = "Hey Maus";
+export const DEFAULT_VOICE_ACTIVATION_STOP_PHRASE = "Stop listening";
+
+export const effectiveVoiceActivationStartPhrase = (
+  value: string | null | undefined,
+): string => value?.trim() || DEFAULT_VOICE_ACTIVATION_START_PHRASE;
+
+export const effectiveVoiceActivationStopPhrase = (
+  value: string | null | undefined,
+): string => value?.trim() || DEFAULT_VOICE_ACTIVATION_STOP_PHRASE;
+
 /** Unicode letters, marks and digits, the characters a phrase keeps. */
 const WORD_CLASS = String.raw`\p{L}\p{M}\p{N}`;
 /**
@@ -173,13 +189,3 @@ export const parseVoiceActivationSamples = (
 export const serializeVoiceActivationSamples = (
   samples: VoiceActivationSample[],
 ): string => JSON.stringify(samples);
-
-/** Minimum number of samples per phrase before a phrase can be used. */
-export const MIN_VOICE_ACTIVATION_SAMPLES = 3;
-
-export const hasEnoughVoiceActivationSamples = (
-  samples: VoiceActivationSample[],
-  kind: VoiceActivationSampleKind,
-): boolean =>
-  samples.filter((sample) => sample.kind === kind).length >=
-  MIN_VOICE_ACTIVATION_SAMPLES;
