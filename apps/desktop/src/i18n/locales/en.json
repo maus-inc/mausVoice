@@ -1047,7 +1047,7 @@
   "sensevoice_adds_fast_multilingual_local_transcription_withou": "SenseVoice adds fast multilingual local transcription without punctuation, while the silence filter reduces fabricated text from quiet audio. You can also import recordings from your History page.",
   "sensevoice_multilingual": "SenseVoice (Multilingual)",
   "sent": "Sent",
-  "sentence_starts_standalone_i_spacing_and_question_marks": "Sentence starts, standalone I, spacing and question marks.",
+  "sentence_starts_standalone_i_spacing_and_question_marks_emai": "Sentence starts, standalone I, spacing and question marks. Email, Bullets and Notes keep sentence boundaries either way.",
   "set_hotkey": "Set hotkey",
   "set_preferred_providers_in_order_of_priority": "Set preferred providers in order of priority",
   "set_up_post_processing": "Set up post-processing",

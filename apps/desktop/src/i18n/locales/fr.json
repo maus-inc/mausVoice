@@ -1047,7 +1047,7 @@
   "sensevoice_adds_fast_multilingual_local_transcription_withou": "SenseVoice ajoute une transcription locale multilingue rapide sans ponctuation, et le filtre de silence réduit le texte inventé à partir d'un audio calme. Vous pouvez aussi importer des enregistrements depuis la page Historique.",
   "sensevoice_multilingual": "SenseVoice (multilingue)",
   "sent": "Envoyé",
-  "sentence_starts_standalone_i_spacing_and_question_marks": "Débuts de phrase, le I isolé, les espaces et les points d'interrogation.",
+  "sentence_starts_standalone_i_spacing_and_question_marks_emai": "Débuts de phrase, I majuscule, espaces et points d'interrogation. E-mail, Puces et Notes gardent les phrases dans tous les cas.",
   "set_hotkey": "Définir le raccourci",
   "set_preferred_providers_in_order_of_priority": "Définir les fournisseurs préférés par ordre de priorité",
   "set_up_post_processing": "Configurer le post-traitement",

@@ -1,4 +1,4 @@
-import { Button, Stack, TextField, Typography } from "@mui/material";
+import { Box, Button, Stack, TextField, Typography } from "@mui/material";
 import {
   Baseline,
   CircleCheck,
@@ -337,7 +337,7 @@ const LocalGrammarGroup = ({
         <FormattedMessage defaultMessage="Capitalization and punctuation" />
       }
       description={
-        <FormattedMessage defaultMessage="Sentence starts, standalone I, spacing and question marks." />
+        <FormattedMessage defaultMessage="Sentence starts, standalone I, spacing and question marks. Email, Bullets and Notes keep sentence boundaries either way." />
       }
       checked={profile.grammar.punctuation}
       onChange={(event) =>
@@ -755,11 +755,18 @@ const PREVIEW_SAMPLE =
  * The sample is editable because the sentence a person dictates is the one they
  * want to judge.
  */
+/** One full-width row of the preview card, inset like the rows beside it. */
+const previewRowSx = { px: 2, py: 1.5, width: "100%" };
+
 const LocalPreviewGroup = ({ profile }: { profile: LocalStyleProfile }) => {
+  const language = useAppStore((state) => state.dictationLanguageOverride);
   const [sample, setSample] = useState(PREVIEW_SAMPLE);
   const preview = useMemo(
-    () => applyLocalStyle(sample, profile).text,
-    [profile, sample],
+    () =>
+      applyLocalStyle(sample, profile, {
+        language: language ?? undefined,
+      }).text,
+    [language, profile, sample],
   );
   return (
     <SettingGroup
@@ -768,7 +775,7 @@ const LocalPreviewGroup = ({ profile }: { profile: LocalStyleProfile }) => {
         <FormattedMessage defaultMessage="Type a sentence and see what this style does to it. Nothing leaves this computer." />
       }
     >
-      <Stack spacing={1} sx={{ width: "100%" }}>
+      <Box sx={previewRowSx}>
         <TextField
           size="small"
           fullWidth
@@ -778,14 +785,28 @@ const LocalPreviewGroup = ({ profile }: { profile: LocalStyleProfile }) => {
           onChange={(event) => setSample(event.target.value)}
           label={<FormattedMessage defaultMessage="Sample dictation" />}
         />
+      </Box>
+      <Box sx={previewRowSx}>
         <Typography
-          component="pre"
-          variant="body2"
-          sx={{ whiteSpace: "pre-wrap", m: 0, fontFamily: "inherit" }}
+          variant="caption"
+          component="p"
+          sx={{ color: "text.secondary", mb: 0.5 }}
         >
-          {preview}
+          <FormattedMessage defaultMessage="Result" />
         </Typography>
-      </Stack>
+        <Typography
+          variant="body2"
+          sx={{
+            whiteSpace: "pre-wrap",
+            overflowWrap: "anywhere",
+            color: preview ? "text.primary" : "text.secondary",
+          }}
+        >
+          {preview || (
+            <FormattedMessage defaultMessage="Nothing to preview yet." />
+          )}
+        </Typography>
+      </Box>
     </SettingGroup>
   );
 };

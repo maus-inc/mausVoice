@@ -1047,7 +1047,7 @@
   "sensevoice_adds_fast_multilingual_local_transcription_withou": "SenseVoice aggiunge una trascrizione locale multilingue veloce senza punteggiatura, mentre il filtro del silenzio riduce il testo inventato da audio silenzioso. Puoi anche importare registrazioni dalla pagina Cronologia.",
   "sensevoice_multilingual": "SenseVoice (multilingue)",
   "sent": "Inviato",
-  "sentence_starts_standalone_i_spacing_and_question_marks": "Inizi di frase, la I isolata, spazi e punti interrogativi.",
+  "sentence_starts_standalone_i_spacing_and_question_marks_emai": "Inizi di frase, I maiuscola, spazi e punti interrogativi. Email, Elenchi e Note mantengono comunque le frasi.",
   "set_hotkey": "Imposta scorciatoia",
   "set_preferred_providers_in_order_of_priority": "Imposta i provider preferiti in ordine di priorità",
   "set_up_post_processing": "Configura post-elaborazione",

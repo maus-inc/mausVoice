@@ -1047,7 +1047,7 @@
   "sensevoice_adds_fast_multilingual_local_transcription_withou": "SenseVoice 提供快速的多语言本地转写（不含标点），静音过滤器可减少安静音频中的虚构文本。你还可以在「历史」页面导入录音。",
   "sensevoice_multilingual": "SenseVoice（多语言）",
   "sent": "已发送",
-  "sentence_starts_standalone_i_spacing_and_question_marks": "句首、独立的 I、空格和问号。",
+  "sentence_starts_standalone_i_spacing_and_question_marks_emai": "句子开头、独立的 I、空格和问号。即使关闭，邮件、列表和笔记仍保留句子边界。",
   "set_hotkey": "设置快捷键",
   "set_preferred_providers_in_order_of_priority": "按优先级设置首选提供商",
   "set_up_post_processing": "设置后处理",
