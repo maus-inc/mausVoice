@@ -444,6 +444,39 @@ type GenerativeConfigInput = {
   selectedApiKeyId: string | null;
 };
 
+const resolveApiGenerativePrefs = (
+  state: AppState,
+  config: GenerativeConfigInput,
+  context: GenerativeWarningContext,
+  warnings: string[],
+): ApiGenerativePrefs | null => {
+  const selectedApiKey = getRec(state.apiKeyById, config.selectedApiKeyId);
+  const apiKey = selectedApiKey?.keyFull;
+  const provider = selectedApiKey?.provider;
+  const noKeyRequired =
+    provider === "ollama" || provider === "openai-compatible";
+  const unusableWarning = getGenerativeUnusableKeyWarning(
+    selectedApiKey,
+    context,
+  );
+  if (unusableWarning) {
+    warnings.push(unusableWarning);
+    return null;
+  }
+  if (!apiKey && !noKeyRequired) {
+    warnings.push(`No API key configured for API ${context}.`);
+    return null;
+  }
+  return {
+    mode: "api",
+    provider: provider ?? "groq",
+    apiKeyId: config.selectedApiKeyId!,
+    apiKeyValue: apiKey ?? "",
+    postProcessingModel: selectedApiKey?.postProcessingModel ?? null,
+    warnings,
+  };
+};
+
 const getGenPrefsInternal = ({
   state,
   config,
@@ -454,39 +487,20 @@ const getGenPrefsInternal = ({
   context: GenerativeWarningContext;
 }): GenerativePrefs => {
   const mode = resolveMode(config.mode, "none");
-  const apiKey = getRec(state.apiKeyById, config.selectedApiKeyId)?.keyFull;
   const warnings: string[] = [];
 
   if (mode === "local") {
     return { mode: "local", warnings };
   }
-
-  if (mode === "api") {
-    const selectedApiKey = getRec(state.apiKeyById, config.selectedApiKeyId);
-    const provider = selectedApiKey?.provider;
-    const noKeyRequired =
-      provider === "ollama" || provider === "openai-compatible";
-    const unusableWarning = getGenerativeUnusableKeyWarning(
-      selectedApiKey,
-      context,
-    );
-    if (unusableWarning) {
-      warnings.push(unusableWarning);
-    } else if (apiKey || noKeyRequired) {
-      return {
-        mode: "api",
-        provider: provider ?? "groq",
-        apiKeyId: config.selectedApiKeyId!,
-        apiKeyValue: apiKey ?? "",
-        postProcessingModel: selectedApiKey?.postProcessingModel ?? null,
-        warnings,
-      };
-    } else {
-      warnings.push(`No API key configured for API ${context}.`);
-    }
+  if (mode !== "api") {
+    return { mode: "none", warnings };
   }
-
-  return { mode: "none", warnings };
+  return (
+    resolveApiGenerativePrefs(state, config, context, warnings) ?? {
+      mode: "none",
+      warnings,
+    }
+  );
 };
 
 export const getGenerativePrefs = (state: AppState): GenerativePrefs => {
