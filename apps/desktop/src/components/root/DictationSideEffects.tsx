@@ -70,6 +70,7 @@ import {
 import { FINALIZATION_BOUNDS } from "../../sessions/finalization-bounds";
 import {
   FINALIZE_TIMEOUT_LABEL,
+  finalizeFailedResult,
   finalizeTimeoutResult,
   isFinalizeTimeoutError,
 } from "../../sessions/finalize-timeout.utils";
@@ -1864,6 +1865,10 @@ export const DictationSideEffects = () => {
         sessionRef.current?.finalize(audio) ?? Promise.resolve(undefined),
         FINALIZE_TIMEOUT_MS,
         FINALIZE_TIMEOUT_LABEL,
+        // Rejecting the race alone leaves the provider request, and any native
+        // inference behind it, running with no owner. Cancelling the session
+        // aborts the request so the sidecar can stop the work.
+        () => sessionRef.current?.cancel?.(),
       ).catch((error: unknown): TranscriptionSessionResult | undefined => {
         // The outer bound exists so a hung provider cannot block the stop path
         // forever. Losing the result with it is not acceptable: the captured
@@ -1907,7 +1912,22 @@ export const DictationSideEffects = () => {
         liveSelectedToneId: getManuallySelectedToneId(getAppState()),
         appTargetToneId: appTarget?.toneId ?? null,
       });
-      const transcribeResult = await transcription;
+      let transcribeResult: TranscriptionSessionResult | undefined;
+      try {
+        transcribeResult = await transcription;
+      } catch (error) {
+        // A provider or sidecar failure is not a reason to lose a recording the
+        // user already made. Keep it with a row that names the failure, the same
+        // way the outer bound keeps it.
+        getLogger().error(
+          `stopRecordingRaw: transcription failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        const preservation = preserveFailedRecording(
+          finalizeFailedResult(error),
+        );
+        if (preservation) await preservation;
+        return { shouldContinue: false };
+      }
       markPipeline(pipelineTraceRef.current, "audioFinalized");
       if (!pipelineTraceRef.current?.marks.transcribed) {
         markPipeline(pipelineTraceRef.current, "transcribed");

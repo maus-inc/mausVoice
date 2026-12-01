@@ -71,3 +71,21 @@ export const finalizeTimedOutWarning = (timeoutMs: number): string =>
     },
     { seconds: Math.round(timeoutMs / 1000) },
   );
+
+/**
+ * The warning a row carries when finalization failed outright rather than
+ * running long. The reason is the sidecar's own message, kept to one line and a
+ * bounded length so an error payload cannot become the row's visible text.
+ */
+export const finalizeFailedWarning = (error: unknown): string => {
+  const raw = error instanceof Error ? error.message : String(error);
+  const reason = raw.split("\n")[0].trim();
+  const capped = reason.length > 240 ? `${reason.slice(0, 237)}...` : reason;
+  return getIntl().formatMessage(
+    {
+      defaultMessage:
+        "Transcription failed: {reason}. The recording was kept so you can try again.",
+    },
+    { reason: capped || "unknown error" },
+  );
+};

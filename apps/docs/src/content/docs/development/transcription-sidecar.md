@@ -18,6 +18,8 @@ Routes cover health, device enumeration, model download/job status/delete/valida
 
 Model IDs are the six whisper.cpp sizes (`tiny`, `base`, `small`, `medium`, `turbo`, `large`), the three ONNX Runtime models `parakeet-ctc-0.6b`, `parakeet-tdt-0.6b`, and `canary-1b`, and the sherpa-onnx **SenseVoice** model (`sense-voice`, aliases `sensevoice`, `sense_voice`). SenseVoice is a multilingual INT8 checkpoint (~226 MB, `model.int8.onnx` + `tokens.txt`) with automatic language detection and no punctuation. Whisper URLs default to the repositories recorded in `models.rs` and can be overridden with `RUST_TRANSCRIPTION_MODEL_URL_<ID>`. ONNX and SenseVoice artifact URLs are pinned to immutable revisions and verified where upstream SHA-256 digests are available; they intentionally cannot be overridden at runtime. Host, port, and model directory also have environment overrides. Never bind the desktop-managed service to a public interface.
 
+Each finalize request runs against a 75 second inference deadline (`RUST_TRANSCRIPTION_INFERENCE_TIMEOUT_MS`, clamped to 1 second through 10 minutes). When it fires, whisper's abort callback stops inference between graph steps and the route returns status 504 with code `inference_timeout`, which the desktop does not retry. Deleting a session that is already finalizing sets the same cancel flag, so a client that stops waiting does not leave native inference running. `RUST_TRANSCRIPTION_INFERENCE_THREADS` overrides the decoder thread count (1 through 4) for benchmarking older CPUs. Model validation reuses the inference context cache, and a successful inference logs `device_ms`, `context_ms`, `state_ms`, and `inference_ms` at info level.
+
 Run the binary-level integration suite with:
 
 ```bash

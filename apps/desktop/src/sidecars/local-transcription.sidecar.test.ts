@@ -75,6 +75,47 @@ describe("LocalTranscriptionSidecar abort handling", () => {
     expect(resetRuntime).not.toHaveBeenCalled();
   });
 
+  it("does not retry an inference timeout from finalize", async () => {
+    const sidecar = new LocalTranscriptionSidecar("cpu");
+    const internals = sidecar as unknown as SidecarInternals;
+    vi.spyOn(sidecar, "ensureStarted").mockResolvedValue({
+      baseUrl: "http://127.0.0.1:1",
+    } as Awaited<ReturnType<typeof sidecar.ensureStarted>>);
+    vi.spyOn(internals, "ensureModelReady").mockResolvedValue();
+
+    const calls: string[] = [];
+    secureFetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      const call = `${init?.method ?? "GET"} ${new URL(url).pathname}`;
+      calls.push(call);
+      if (call === "POST /v1/transcriptions/sessions") {
+        return Promise.resolve(json({ sessionId: "s1" }));
+      }
+      if (call.endsWith("/finalize")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error: {
+                code: "inference_timeout",
+                message: "inference timed out after 75000ms",
+              },
+            }),
+            { status: 504, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.resolve(json({}));
+    });
+
+    await expect(
+      sidecar.transcribe(transcribeInput(new AbortController().signal)),
+    ).rejects.toThrow("timed out");
+
+    // Retrying a timeout starts a second native inference while the first is
+    // still winding down. One attempt is the contract.
+    expect(calls.filter((call) => call.endsWith("/finalize"))).toHaveLength(1);
+    expect(calls).toContain("DELETE /v1/transcriptions/sessions/s1");
+  });
+
   it("stops uploading queued chunks once aborted", async () => {
     const sidecar = new LocalTranscriptionSidecar("cpu");
     const internals = sidecar as unknown as SidecarInternals;

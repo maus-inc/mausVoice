@@ -14,7 +14,9 @@ use crate::downloads::DownloadArtifact;
 use crate::errors::ApiError;
 use crate::models::WhisperModel;
 use crate::state::AppState;
-use crate::transcription::{ComputeDevice, TranscriptionInput, TranscriptionSegment};
+use crate::transcription::{
+    ComputeDevice, InferenceCancel, TranscriptionInput, TranscriptionSegment,
+};
 
 pub fn create_router(state: AppState) -> Router {
     Router::new()
@@ -483,17 +485,20 @@ async fn transcribe(
     let model_path = ensure_model_downloaded(&state, request.model).await?;
 
     let started = Instant::now();
-    let output = run_transcription_request(TranscriptionRequestParams {
-        state: &state,
-        model: request.model,
-        model_path,
-        samples: request.samples,
-        sample_rate: request.sample_rate,
-        language: request.language,
-        initial_prompt: request.initial_prompt,
-        device_id: request.device_id,
-        hallucination_filter_enabled: request.hallucination_filter_enabled,
-    })
+    let output = run_transcription_request(
+        TranscriptionRequestParams {
+            state: &state,
+            model: request.model,
+            model_path,
+            samples: request.samples,
+            sample_rate: request.sample_rate,
+            language: request.language,
+            initial_prompt: request.initial_prompt,
+            device_id: request.device_id,
+            hallucination_filter_enabled: request.hallucination_filter_enabled,
+        },
+        InferenceCancel::new(),
+    )
     .await?;
 
     Ok(Json(TranscribeResponse {
@@ -559,9 +564,9 @@ async fn finalize_transcription_session(
     Path(path): Path<TranscriptionSessionPath>,
 ) -> Result<Json<TranscribeResponse>, ApiError> {
     let session_id = parse_session_id(&path.session_id)?;
-    let session = state
+    let (session, cancel) = state
         .transcription_sessions
-        .take(session_id)
+        .take_for_finalize(session_id)
         .await
         .ok_or_else(|| {
             ApiError::not_found(
@@ -570,20 +575,39 @@ async fn finalize_transcription_session(
             )
         })?;
 
-    let model_path = ensure_model_downloaded(&state, session.model).await?;
+    let model_path = match ensure_model_downloaded(&state, session.model).await {
+        Ok(path) => path,
+        Err(error) => {
+            state
+                .transcription_sessions
+                .finish_inference(session_id)
+                .await;
+            return Err(error);
+        }
+    };
     let started = Instant::now();
-    let output = run_transcription_request(TranscriptionRequestParams {
-        state: &state,
-        model: session.model,
-        model_path,
-        samples: session.samples,
-        sample_rate: session.sample_rate,
-        language: session.language,
-        initial_prompt: session.initial_prompt,
-        device_id: session.device_id,
-        hallucination_filter_enabled: session.hallucination_filter_enabled,
-    })
-    .await?;
+    let output = run_transcription_request(
+        TranscriptionRequestParams {
+            state: &state,
+            model: session.model,
+            model_path,
+            samples: session.samples,
+            sample_rate: session.sample_rate,
+            language: session.language,
+            initial_prompt: session.initial_prompt,
+            device_id: session.device_id,
+            hallucination_filter_enabled: session.hallucination_filter_enabled,
+        },
+        cancel,
+    )
+    .await;
+    // Runs on both paths so a failed inference does not leave the cancel handle
+    // registered for a session that has already completed.
+    state
+        .transcription_sessions
+        .finish_inference(session_id)
+        .await;
+    let output = output?;
 
     Ok(Json(TranscribeResponse {
         text: output.text,
@@ -697,6 +721,7 @@ struct TranscriptionRequestParams<'a> {
 
 async fn run_transcription_request(
     params: TranscriptionRequestParams<'_>,
+    cancel: InferenceCancel,
 ) -> Result<crate::transcription::TranscriptionOutput, ApiError> {
     let TranscriptionRequestParams {
         state,
@@ -711,16 +736,19 @@ async fn run_transcription_request(
     } = params;
     state
         .transcriber
-        .transcribe(TranscriptionInput {
-            model,
-            model_path,
-            samples,
-            sample_rate,
-            language,
-            initial_prompt,
-            device_id,
-            hallucination_filter_enabled,
-        })
+        .transcribe(
+            TranscriptionInput {
+                model,
+                model_path,
+                samples,
+                sample_rate,
+                language,
+                initial_prompt,
+                device_id,
+                hallucination_filter_enabled,
+            },
+            cancel,
+        )
         .await
         .map_err(|error| map_transcription_error(model, error))
 }
@@ -889,6 +917,13 @@ async fn remove_partial_model_downloads(
 
 fn map_transcription_error(model: WhisperModel, error: String) -> ApiError {
     let lower = error.to_ascii_lowercase();
+
+    if lower.contains("timed out") {
+        return ApiError::gateway_timeout("inference_timeout", error);
+    }
+    if lower.contains("cancelled") {
+        return ApiError::client_closed("inference_cancelled", error);
+    }
 
     if lower.contains("sample")
         || lower.contains("language")

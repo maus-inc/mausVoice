@@ -6,6 +6,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::models::WhisperModel;
+use crate::transcription::InferenceCancel;
 
 /// A session that stops receiving chunks is almost certainly a crashed or
 /// disconnected client — it will never be finalized, so its audio buffer must
@@ -14,6 +15,11 @@ use crate::models::WhisperModel;
 const SESSION_IDLE_TTL: Duration = Duration::from_secs(10 * 60);
 #[cfg(test)]
 const SESSION_IDLE_TTL: Duration = Duration::from_millis(50);
+
+/// An in-flight inference whose handler was dropped still stops at its own
+/// deadline. This TTL only bounds the registry entry a dropped handler leaves
+/// behind, so a cancel arriving much later cannot resurrect it.
+const IN_FLIGHT_TTL: Duration = Duration::from_secs(10 * 60);
 
 /// How often the background sweeper evicts stale sessions. Runs independently
 /// of `finalize`/`remove` so dropped clients cannot leak buffered samples.
@@ -46,12 +52,21 @@ pub struct BufferedTranscriptionSessionInput {
 #[derive(Default)]
 struct SessionStore {
     sessions: HashMap<Uuid, BufferedTranscriptionSession>,
+    /// Finalize requests currently running native inference, keyed by the
+    /// session id the client still holds. A `DELETE` on that id signals the
+    /// abort flag so the native task stops instead of running unowned.
+    in_flight: HashMap<Uuid, InFlightInference>,
     /// Last time any eviction pass ran. The periodic sweeper owns cleanup;
     /// session creation only evicts opportunistically, and at most once per
     /// [`SWEEP_INTERVAL`] so a creation burst doesn't pay for a full map scan
     /// on every call while still capping how much abandoned state can pile up
     /// between sweeper ticks.
     last_eviction: Option<Instant>,
+}
+
+struct InFlightInference {
+    cancel: InferenceCancel,
+    started: Instant,
 }
 
 impl SessionStore {
@@ -61,6 +76,11 @@ impl SessionStore {
         self.sessions.retain(|_, session| {
             now.checked_duration_since(session.last_activity)
                 .map(|d| d < SESSION_IDLE_TTL)
+                .unwrap_or(true)
+        });
+        self.in_flight.retain(|_, inference| {
+            now.checked_duration_since(inference.started)
+                .map(|d| d < IN_FLIGHT_TTL)
                 .unwrap_or(true)
         });
         self.last_eviction = Some(now);
@@ -114,14 +134,49 @@ impl TranscriptionSessionRegistry {
         Some(session.samples.len())
     }
 
-    pub async fn take(&self, session_id: Uuid) -> Option<BufferedTranscriptionSession> {
+    /// Removes the session and registers its in-flight cancellation in one
+    /// critical section. A `DELETE` that lands after this call finds the token
+    /// and cancels; one that lands before it removes the session, so finalize
+    /// gets `None` instead of starting work for a client that already left.
+    pub async fn take_for_finalize(
+        &self,
+        session_id: Uuid,
+    ) -> Option<(BufferedTranscriptionSession, InferenceCancel)> {
         let mut store = self.inner.lock().await;
-        store.sessions.remove(&session_id)
+        let session = store.sessions.remove(&session_id)?;
+        let cancel = InferenceCancel::new();
+        store.in_flight.insert(
+            session_id,
+            InFlightInference {
+                cancel: cancel.clone(),
+                started: Instant::now(),
+            },
+        );
+        Some((session, cancel))
     }
 
+    /// Drops the in-flight entry after the handler finished on its own.
+    pub async fn finish_inference(&self, session_id: Uuid) {
+        let mut store = self.inner.lock().await;
+        store.in_flight.remove(&session_id);
+    }
+
+    /// Removes a buffered session or cancels its running inference.
+    ///
+    /// Returns true when either happened, so a `DELETE` that arrives while
+    /// finalize is already inferring reports success and stops the native task
+    /// instead of leaving it running with no owner.
     pub async fn remove(&self, session_id: Uuid) -> bool {
         let mut store = self.inner.lock().await;
-        store.sessions.remove(&session_id).is_some()
+        let removed_session = store.sessions.remove(&session_id).is_some();
+        let cancelled_inference = match store.in_flight.remove(&session_id) {
+            Some(inference) => {
+                inference.cancel.cancel();
+                true
+            }
+            None => false,
+        };
+        removed_session || cancelled_inference
     }
 
     /// Evict sessions that have been idle past [`SESSION_IDLE_TTL`], returning
@@ -179,8 +234,8 @@ mod tests {
         let fresh_id = registry.create(dummy_input()).await;
 
         assert_eq!(registry.sweep_stale().await, 1);
-        assert!(registry.take(fresh_id).await.is_some());
-        assert!(registry.take(stale_id).await.is_none());
+        assert!(registry.take_for_finalize(fresh_id).await.is_some());
+        assert!(registry.take_for_finalize(stale_id).await.is_none());
     }
 
     #[tokio::test]
@@ -198,6 +253,48 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(30)).await;
 
         assert_eq!(registry.sweep_stale().await, 0);
-        assert!(registry.take(session_id).await.is_some());
+        assert!(registry.take_for_finalize(session_id).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn delete_cancels_an_in_flight_finalize() {
+        let registry = TranscriptionSessionRegistry::default();
+        let session_id = registry.create(dummy_input()).await;
+
+        let (_, cancel) = registry
+            .take_for_finalize(session_id)
+            .await
+            .expect("session must exist");
+        assert!(!cancel.is_cancelled());
+
+        assert!(registry.remove(session_id).await);
+        assert!(cancel.is_cancelled());
+
+        // A second delete has nothing left to do and must not report success.
+        assert!(!registry.remove(session_id).await);
+    }
+
+    #[tokio::test]
+    async fn finishing_inference_drops_the_cancel_handle() {
+        let registry = TranscriptionSessionRegistry::default();
+        let session_id = registry.create(dummy_input()).await;
+
+        let (_, cancel) = registry
+            .take_for_finalize(session_id)
+            .await
+            .expect("session must exist");
+        registry.finish_inference(session_id).await;
+
+        assert!(!registry.remove(session_id).await);
+        assert!(!cancel.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn finalize_after_delete_does_not_start_inference() {
+        let registry = TranscriptionSessionRegistry::default();
+        let session_id = registry.create(dummy_input()).await;
+
+        assert!(registry.remove(session_id).await);
+        assert!(registry.take_for_finalize(session_id).await.is_none());
     }
 }

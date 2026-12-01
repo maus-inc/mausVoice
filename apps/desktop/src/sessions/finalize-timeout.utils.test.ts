@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { withTimeout } from "../utils/timeout.utils";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
+  finalizeFailedResult,
   finalizeTimeoutResult,
   isFinalizeTimeoutError,
 } from "./finalize-timeout.utils";
@@ -68,5 +69,35 @@ describe("finalizeTimeoutResult", () => {
     // warning-free empty result would be stored as a completed dictation.
     expect(result.warnings.length).toBeGreaterThan(0);
     expect(result.warnings[0]).toContain("may be missing the last words");
+  });
+});
+
+describe("finalizeFailedResult", () => {
+  it("keeps the recording and names the failure", () => {
+    const result = finalizeFailedResult(
+      new Error("inference timed out after 75000ms"),
+    );
+
+    expect(result.rawTranscript).toBeNull();
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain("Transcription failed");
+    expect(result.warnings[0]).toContain("inference timed out after 75000ms");
+    expect(result.warnings[0]).toContain("recording was kept");
+  });
+
+  it("keeps one bounded line instead of a stack or a payload", () => {
+    const result = finalizeFailedResult(
+      new Error(`first line\n${"x".repeat(500)}`),
+    );
+
+    expect(result.warnings[0]).not.toContain("\n");
+    expect(result.warnings[0].length).toBeLessThan(320);
+  });
+
+  it("handles a non-Error rejection", () => {
+    const result = finalizeFailedResult("sidecar exited");
+
+    expect(result.rawTranscript).toBeNull();
+    expect(result.warnings[0]).toContain("sidecar exited");
   });
 });

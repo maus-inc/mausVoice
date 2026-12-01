@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use std::ffi::CStr;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::compute::ComputeMode;
 use crate::models::WhisperModel;
@@ -14,6 +16,144 @@ use whisper_rs::{
 
 const SILENCE_RMS_THRESHOLD: f32 = 0.0025;
 const SILENCE_WINDOW_SECONDS: f64 = 0.3;
+
+/// Deadline for device resolution, state creation and native inference.
+///
+/// The desktop gives the whole finalize step 90 seconds
+/// (`FINALIZATION_BOUNDS.outerMs`). A sidecar that only ever returns after the
+/// native call finishes therefore loses that race by construction: the app stops
+/// waiting, the HTTP request is abandoned, and the blocking task keeps a core
+/// busy with no owner. Finishing below the outer bound lets the sidecar return a
+/// real error and stop the native work instead of leaving it running. Model
+/// validation runs before this deadline and now caches its context, so the load
+/// is not repeated inside the bound.
+pub const DEFAULT_INFERENCE_TIMEOUT: Duration = Duration::from_secs(75);
+pub const INFERENCE_TIMEOUT_ENV: &str = "RUST_TRANSCRIPTION_INFERENCE_TIMEOUT_MS";
+/// Overrides the decoder thread count. The issue benchmark asks for 1, 2 and 4.
+pub const INFERENCE_THREADS_ENV: &str = "RUST_TRANSCRIPTION_INFERENCE_THREADS";
+
+/// Keeps native contexts resident for the selected model and the previous one.
+/// Settings validation used to load every downloaded model and never reuse the
+/// context, so a 4 GB machine held several full models at once.
+const MAX_CACHED_CONTEXTS: usize = 2;
+/// whisper-rs defaults to `min(4, hardware_concurrency)`. Keep that ceiling and
+/// let the environment override it for the AVX-only benchmark.
+const MAX_INFERENCE_THREADS: i32 = 4;
+
+/// Cooperative cancellation shared with the whisper abort callback.
+///
+/// A `spawn_blocking` task cannot be aborted through its `JoinHandle` once it has
+/// started. The callback is the only thing that stops native inference, so the
+/// desktop's cancel path signals this flag and whisper checks it between graph
+/// computations.
+#[derive(Clone, Default)]
+pub struct InferenceCancel {
+    cancelled: Arc<AtomicBool>,
+}
+
+impl InferenceCancel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InferenceAbort {
+    Cancelled,
+    TimedOut,
+}
+
+/// The deadline plus the client cancel flag, sampled by the abort callback.
+#[derive(Clone)]
+struct InferenceDeadline {
+    started: Instant,
+    timeout: Duration,
+    cancel: InferenceCancel,
+}
+
+impl InferenceDeadline {
+    fn new(cancel: InferenceCancel, timeout: Duration) -> Self {
+        Self {
+            started: Instant::now(),
+            timeout,
+            cancel,
+        }
+    }
+
+    fn abort_reason(&self) -> Option<InferenceAbort> {
+        if self.cancel.is_cancelled() {
+            Some(InferenceAbort::Cancelled)
+        } else if self.started.elapsed() >= self.timeout {
+            Some(InferenceAbort::TimedOut)
+        } else {
+            None
+        }
+    }
+}
+
+fn abort_message(reason: InferenceAbort, timeout: Duration) -> String {
+    match reason {
+        InferenceAbort::Cancelled => "inference cancelled by the client".to_string(),
+        InferenceAbort::TimedOut => format!("inference timed out after {}ms", timeout.as_millis()),
+    }
+}
+
+/// Reads the deadline the inference is running against.
+///
+/// # Safety
+/// `user_data` must point at a live `InferenceDeadline` for the whole call.
+unsafe extern "C" fn abort_callback(user_data: *mut std::ffi::c_void) -> bool {
+    let deadline = &*(user_data as *const InferenceDeadline);
+    deadline.abort_reason().is_some()
+}
+
+/// Reports whisper.cpp progress in 25 percent buckets.
+///
+/// # Safety
+/// `user_data` must point at a live `AtomicU8` for the whole call.
+unsafe extern "C" fn progress_callback(
+    _context: *mut whisper_rs::whisper_rs_sys::whisper_context,
+    _state: *mut whisper_rs::whisper_rs_sys::whisper_state,
+    progress: i32,
+    user_data: *mut std::ffi::c_void,
+) {
+    let bucket = &*(user_data as *const AtomicU8);
+    let value = (progress.clamp(0, 100) / 25) as u8;
+    if bucket.swap(value, Ordering::Relaxed) < value {
+        tracing::info!(progress, "whisper inference progress");
+    }
+}
+
+/// Parses `RUST_TRANSCRIPTION_INFERENCE_TIMEOUT_MS`, clamped to 1 s..=10 min.
+pub(crate) fn inference_timeout_from_env(value: Option<&str>) -> Duration {
+    value
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(|ms| Duration::from_millis(ms.clamp(1_000, 10 * 60 * 1_000)))
+        .unwrap_or(DEFAULT_INFERENCE_TIMEOUT)
+}
+
+/// Parses `RUST_TRANSCRIPTION_INFERENCE_THREADS`, clamped to 1..=4.
+pub(crate) fn inference_threads_from_env(value: Option<&str>) -> i32 {
+    value
+        .and_then(|value| value.trim().parse::<i32>().ok())
+        .map(|threads| threads.clamp(1, MAX_INFERENCE_THREADS))
+        .unwrap_or_else(default_inference_threads)
+}
+
+fn default_inference_threads() -> i32 {
+    std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(1)
+        .min(MAX_INFERENCE_THREADS as usize) as i32
+}
 
 #[derive(Debug, Clone)]
 pub struct TranscriptionInput {
@@ -60,22 +200,51 @@ struct ResolvedDevice {
 pub struct TranscriptionEngine {
     mode: ComputeMode,
     context_cache: Arc<Mutex<HashMap<String, Arc<WhisperContext>>>>,
+    /// Serializes context creation so two requests for the same model do not
+    /// both load it while the first one is still building.
+    creation_lock: Arc<Mutex<()>>,
+    inference_timeout: Duration,
+    inference_threads: i32,
 }
 
 impl TranscriptionEngine {
     pub fn new(mode: ComputeMode) -> Self {
+        Self::with_limits(
+            mode,
+            inference_timeout_from_env(std::env::var(INFERENCE_TIMEOUT_ENV).ok().as_deref()),
+            inference_threads_from_env(std::env::var(INFERENCE_THREADS_ENV).ok().as_deref()),
+        )
+    }
+
+    pub fn with_limits(
+        mode: ComputeMode,
+        inference_timeout: Duration,
+        inference_threads: i32,
+    ) -> Self {
         Self {
             mode,
             context_cache: Arc::new(Mutex::new(HashMap::new())),
+            creation_lock: Arc::new(Mutex::new(())),
+            inference_timeout,
+            inference_threads: inference_threads.clamp(1, MAX_INFERENCE_THREADS),
         }
+    }
+
+    pub fn inference_timeout(&self) -> Duration {
+        self.inference_timeout
+    }
+
+    pub fn inference_threads(&self) -> i32 {
+        self.inference_threads
     }
 
     pub async fn transcribe(
         &self,
         input: TranscriptionInput,
+        cancel: InferenceCancel,
     ) -> Result<TranscriptionOutput, String> {
         let engine = self.clone();
-        tokio::task::spawn_blocking(move || engine.transcribe_blocking(input))
+        tokio::task::spawn_blocking(move || engine.transcribe_blocking(input, cancel))
             .await
             .map_err(|err| format!("transcription task failed: {err}"))?
     }
@@ -101,7 +270,9 @@ impl TranscriptionEngine {
     fn transcribe_blocking(
         &self,
         input: TranscriptionInput,
+        cancel: InferenceCancel,
     ) -> Result<TranscriptionOutput, String> {
+        let deadline = InferenceDeadline::new(cancel, self.inference_timeout);
         let sample_rate = NonZeroU32::new(input.sample_rate)
             .ok_or_else(|| "sampleRate must be greater than 0".to_string())?;
 
@@ -175,13 +346,22 @@ impl TranscriptionEngine {
             });
         }
 
+        let device_started = Instant::now();
         let device = self.resolve_device_blocking(input.device_id.as_deref())?;
-        let context = self.context_for_model(&input.model_path, &device)?;
+        let device_elapsed = device_started.elapsed();
+
+        let context_started = Instant::now();
+        let (context, cache_hit) = self.context_for_model(&input.model_path, &device)?;
+        let context_elapsed = context_started.elapsed();
+
+        let state_started = Instant::now();
         let mut state = context
             .create_state()
             .map_err(|err| format!("failed to create whisper state: {err}"))?;
+        let state_elapsed = state_started.elapsed();
 
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+        params.set_n_threads(self.inference_threads);
         params.set_translate(false);
         params.set_print_special(false);
         params.set_print_progress(false);
@@ -196,6 +376,29 @@ impl TranscriptionEngine {
         // and friends, which breaks dictated emails, times, URLs, and
         // quotes. whisper.cpp ships with it off for that reason.
         params.set_suppress_nst(false);
+
+        // The only interruption whisper.cpp honours. It is sampled before each
+        // graph computation, so a cancelled or timed-out request stops at the
+        // next encoder or decoder step instead of running to completion.
+        //
+        // `set_abort_callback_safe` in the pinned whisper-rs 0.15.1 installs a
+        // trampoline for the concrete closure type while storing a pointer to a
+        // boxed trait object, so it calls the wrong type and returns garbage.
+        // That aborted encoding on the first real request. The unsafe setters
+        // paired with stack-owned probes are the correct form, and they do not
+        // leak the box the safe setters abandon.
+        let abort_probe = deadline.clone();
+        let progress_bucket = AtomicU8::new(0);
+        unsafe {
+            params.set_abort_callback(Some(abort_callback));
+            params.set_abort_callback_user_data(
+                &abort_probe as *const InferenceDeadline as *mut std::ffi::c_void,
+            );
+            params.set_progress_callback(Some(progress_callback));
+            params.set_progress_callback_user_data(
+                &progress_bucket as *const AtomicU8 as *mut std::ffi::c_void,
+            );
+        }
 
         if let Some(language) = input
             .language
@@ -218,11 +421,44 @@ impl TranscriptionEngine {
             }
         }
 
-        state
-            .full(params, &processed)
-            .map_err(|err| format!("failed to run whisper inference: {err}"))?;
+        if let Some(reason) = deadline.abort_reason() {
+            return Err(abort_message(reason, self.inference_timeout));
+        }
+
+        let inference_started = Instant::now();
+        let inference_result = state.full(params, &processed);
+        let inference_elapsed = inference_started.elapsed();
+
+        if let Err(err) = inference_result {
+            if let Some(reason) = deadline.abort_reason() {
+                tracing::warn!(
+                    model = input.model.as_slug(),
+                    device = %device.name,
+                    inference_ms = inference_elapsed.as_millis() as u64,
+                    timeout_ms = self.inference_timeout().as_millis() as u64,
+                    "whisper inference aborted"
+                );
+                return Err(abort_message(reason, self.inference_timeout));
+            }
+            return Err(format!(
+                "failed to run whisper inference after {}ms: {err}",
+                inference_elapsed.as_millis()
+            ));
+        }
 
         let (text, segments) = collect_transcription(&state)?;
+        tracing::info!(
+            model = input.model.as_slug(),
+            device = %device.name,
+            threads = self.inference_threads(),
+            cache_hit,
+            audio_ms = (processed.len() as u64 * 1000) / 16_000,
+            device_ms = device_elapsed.as_millis() as u64,
+            context_ms = context_elapsed.as_millis() as u64,
+            state_ms = state_elapsed.as_millis() as u64,
+            inference_ms = inference_elapsed.as_millis() as u64,
+            "whisper inference finished"
+        );
         let inference_device = device.name.clone();
 
         Ok(TranscriptionOutput {
@@ -248,49 +484,70 @@ impl TranscriptionEngine {
             return crate::onnx_inference::validate_model(model, model_path);
         }
 
-        let model_path_str = model_path
-            .to_str()
-            .ok_or_else(|| "model path is not valid UTF-8".to_string())?;
-
         let device = self.resolve_device_blocking(None)?;
-        let params = self.context_params(&device)?;
-        WhisperContext::new_with_params(model_path_str, params)
-            .map(|_| true)
-            .map_err(|err| format!("failed to load model: {err}"))
+        // Route validation through the same cache inference uses. Before this,
+        // every readiness check loaded a second full context and dropped it, so
+        // a recording loaded the model once to validate and again to infer, and
+        // a settings refresh loaded every downloaded model at once.
+        self.context_for_model(model_path, &device).map(|_| true)
     }
 
     fn context_for_model(
         &self,
         model_path: &Path,
         device: &ResolvedDevice,
-    ) -> Result<Arc<WhisperContext>, String> {
+    ) -> Result<(Arc<WhisperContext>, bool), String> {
         let model_key = model_path
             .to_str()
             .ok_or_else(|| "model path is not valid UTF-8".to_string())?
             .to_string();
         let key = format!("{model_key}#{}", device.id);
 
-        if let Some(existing) = self
-            .context_cache
+        if let Some(existing) = self.cached_context(&key)? {
+            return Ok((existing, true));
+        }
+
+        // Two concurrent requests for the same model used to both load it, and
+        // the loser's context was then dropped. Serialize creation and re-check
+        // so the model is loaded once.
+        let _creation = self
+            .creation_lock
             .lock()
-            .map_err(|_| "context cache lock poisoned".to_string())?
-            .get(&key)
-            .cloned()
-        {
-            return Ok(existing);
+            .map_err(|_| "context creation lock poisoned".to_string())?;
+        if let Some(existing) = self.cached_context(&key)? {
+            return Ok((existing, true));
         }
 
         let params = self.context_params(device)?;
-        let context = WhisperContext::new_with_params(&model_key, params)
-            .map_err(|err| format!("failed to initialize whisper context: {err}"))?;
+        let context = Arc::new(
+            WhisperContext::new_with_params(&model_key, params)
+                .map_err(|err| format!("failed to initialize whisper context: {err}"))?,
+        );
+        self.store_context(key, context.clone())?;
+        Ok((context, false))
+    }
 
-        let context = Arc::new(context);
+    fn cached_context(&self, key: &str) -> Result<Option<Arc<WhisperContext>>, String> {
+        Ok(self
+            .context_cache
+            .lock()
+            .map_err(|_| "context cache lock poisoned".to_string())?
+            .get(key)
+            .cloned())
+    }
+
+    fn store_context(&self, key: String, context: Arc<WhisperContext>) -> Result<(), String> {
         let mut cache = self
             .context_cache
             .lock()
             .map_err(|_| "context cache lock poisoned".to_string())?;
-
-        Ok(cache.entry(key).or_insert_with(|| context.clone()).clone())
+        if !cache.contains_key(&key) && cache.len() >= MAX_CACHED_CONTEXTS {
+            if let Some(evicted) = cache.keys().next().cloned() {
+                cache.remove(&evicted);
+            }
+        }
+        cache.insert(key, context);
+        Ok(())
     }
 
     fn context_params(
@@ -620,7 +877,7 @@ mod filter_contract_tests {
         let engine = TranscriptionEngine::new(ComputeMode::Cpu);
         for model in [WhisperModel::Tiny, WhisperModel::ParakeetCtc06B] {
             let output = engine
-                .transcribe_blocking(quiet_input(model, true, 16_000))
+                .transcribe_blocking(quiet_input(model, true, 16_000), InferenceCancel::new())
                 .unwrap();
             assert!(output.text.is_empty());
             assert!(output.segments.is_empty());
@@ -632,7 +889,7 @@ mod filter_contract_tests {
         let engine = TranscriptionEngine::new(ComputeMode::Cpu);
         for model in [WhisperModel::Tiny, WhisperModel::ParakeetCtc06B] {
             let error = engine
-                .transcribe_blocking(quiet_input(model, false, 16_000))
+                .transcribe_blocking(quiet_input(model, false, 16_000), InferenceCancel::new())
                 .unwrap_err();
             // The invalid device stops this test before model loading, proving
             // the ordinary inference path was reached rather than silence-gated.
@@ -731,7 +988,10 @@ mod filter_contract_tests {
     fn zero_sample_rate_is_rejected_before_the_silence_gate() {
         let engine = TranscriptionEngine::new(ComputeMode::Cpu);
         let error = engine
-            .transcribe_blocking(quiet_input(WhisperModel::Tiny, true, 0))
+            .transcribe_blocking(
+                quiet_input(WhisperModel::Tiny, true, 0),
+                InferenceCancel::new(),
+            )
             .unwrap_err();
         assert!(
             error.contains("sampleRate must be greater than 0"),
@@ -746,11 +1006,97 @@ mod filter_contract_tests {
             for enabled in [true, false] {
                 for rate in [1, 7_999, 384_001, u32::MAX] {
                     let error = engine
-                        .transcribe_blocking(quiet_input(model, enabled, rate))
+                        .transcribe_blocking(
+                            quiet_input(model, enabled, rate),
+                            InferenceCancel::new(),
+                        )
                         .unwrap_err();
                     assert!(error.contains("unsupported sample rate"), "{error}");
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod inference_limit_tests {
+    use super::*;
+
+    #[test]
+    fn inference_timeout_defaults_below_the_desktop_outer_bound() {
+        // The desktop stops waiting at 90 s. A sidecar deadline at or above that
+        // can never return its own error first, which is the bug this guards.
+        assert!(DEFAULT_INFERENCE_TIMEOUT < Duration::from_secs(90));
+        assert_eq!(inference_timeout_from_env(None), DEFAULT_INFERENCE_TIMEOUT);
+    }
+
+    #[test]
+    fn inference_timeout_reads_and_clamps_the_environment() {
+        assert_eq!(
+            inference_timeout_from_env(Some("30000")),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            inference_timeout_from_env(Some(" 45000 ")),
+            Duration::from_secs(45)
+        );
+        // A zero or absurd value must not disable the deadline or exceed it.
+        assert_eq!(
+            inference_timeout_from_env(Some("0")),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            inference_timeout_from_env(Some("99999999")),
+            Duration::from_secs(600)
+        );
+        // Garbage falls back to the default rather than to no deadline.
+        assert_eq!(
+            inference_timeout_from_env(Some("soon")),
+            DEFAULT_INFERENCE_TIMEOUT
+        );
+    }
+
+    #[test]
+    fn inference_threads_reads_and_clamps_the_environment() {
+        for (value, expected) in [("1", 1), ("2", 2), ("4", 4), ("0", 1), ("99", 4)] {
+            assert_eq!(inference_threads_from_env(Some(value)), expected);
+        }
+        let default = inference_threads_from_env(None);
+        assert!((1..=MAX_INFERENCE_THREADS).contains(&default));
+    }
+
+    #[test]
+    fn cancel_flag_is_visible_to_the_abort_probe() {
+        let cancel = InferenceCancel::new();
+        let deadline = InferenceDeadline::new(cancel.clone(), Duration::from_secs(60));
+        assert_eq!(deadline.abort_reason(), None);
+        cancel.cancel();
+        assert_eq!(deadline.abort_reason(), Some(InferenceAbort::Cancelled));
+    }
+
+    #[test]
+    fn elapsed_deadline_reports_a_timeout() {
+        let deadline = InferenceDeadline::new(InferenceCancel::new(), Duration::ZERO);
+        assert_eq!(deadline.abort_reason(), Some(InferenceAbort::TimedOut));
+    }
+
+    #[test]
+    fn abort_messages_name_the_failure_and_the_bound() {
+        assert_eq!(
+            abort_message(InferenceAbort::TimedOut, Duration::from_secs(75)),
+            "inference timed out after 75000ms"
+        );
+        assert_eq!(
+            abort_message(InferenceAbort::Cancelled, Duration::from_secs(75)),
+            "inference cancelled by the client"
+        );
+    }
+
+    #[test]
+    fn engine_clamps_the_thread_count_it_reports() {
+        let engine =
+            TranscriptionEngine::with_limits(ComputeMode::Cpu, Duration::from_secs(75), 99);
+        assert_eq!(engine.inference_threads(), MAX_INFERENCE_THREADS);
+        assert_eq!(engine.inference_timeout(), Duration::from_secs(75));
     }
 }

@@ -14,6 +14,7 @@ import {
   isGpuPreferredTranscriptionDevice,
   LOCAL_WHISPER_MODELS,
   type LocalWhisperModel,
+  normalizeLocalWhisperModel,
   normalizeTranscriptionDevice,
 } from "../utils/local-transcription.utils";
 import { getEffectiveTranscriptionMode } from "../utils/user.utils";
@@ -107,10 +108,21 @@ export const refreshLocalTranscriptionModelStatuses = async ({
   });
 
   try {
+    // Validate only the model the user actually selected. Loading every
+    // downloaded model at once is what made a settings refresh compete with an
+    // active dictation for CPU and memory on a small machine.
+    const selectedModel = normalizeLocalWhisperModel(
+      state.settings.aiTranscription.modelSize,
+    );
     const statuses = await sidecarManager.listModelStatuses({
       preferGpu,
-      validate: true,
+      validate: false,
       models: LOCAL_WHISPER_MODELS,
+    });
+    statuses[selectedModel] = await sidecarManager.getModelStatus({
+      model: selectedModel,
+      preferGpu,
+      validate: true,
     });
 
     produceAppState((draft) => {

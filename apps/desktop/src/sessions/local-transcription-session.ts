@@ -231,6 +231,16 @@ export class LocalTranscriptionSession implements TranscriptionSession {
     }
   }
 
+  cancel(): void {
+    getLogger().info(
+      "[local-session] finalize cancelled by the outer bound; aborting the request",
+    );
+    // `finalize` owns teardown in its `finally`. Aborting the scope rejects the
+    // in-flight request, which triggers the sidecar session DELETE, which
+    // signals the native inference to stop.
+    this.abortScope.abort();
+  }
+
   cleanup(): void {
     this.abortScope.abort();
     getLogger().info(
@@ -383,14 +393,22 @@ export class LocalTranscriptionSession implements TranscriptionSession {
 
   /**
    * Mirrors the readiness check the sidecar performs before any request, so a
-   * missing model is downloaded while the user is still speaking.
+   * missing model is downloaded while the user is still speaking. The presence
+   * check skips validation on purpose: validating loads a full whisper context,
+   * and doing that on every recording start loaded the model once to validate
+   * and again to infer. The inference path validates once and now reuses that
+   * context.
    */
   private async warmModel(settings: SettingsTranscriptionState): Promise<void> {
     const manager = getLocalTranscriptionSidecarManager();
     const model = normalizeLocalWhisperModel(settings.modelSize);
     const preferGpu = isGpuPreferredTranscriptionDevice(settings.device);
-    const status = await manager.getModelStatus({ model, preferGpu });
-    if (!status.downloaded || !status.valid) {
+    const status = await manager.getModelStatus({
+      model,
+      preferGpu,
+      validate: false,
+    });
+    if (!status.downloaded) {
       await manager.downloadModel({ model, preferGpu });
     }
   }

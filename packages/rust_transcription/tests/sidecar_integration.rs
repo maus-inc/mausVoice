@@ -506,6 +506,42 @@ async fn cpu_sidecar_end_to_end_download_and_transcribe(
     run_model_end_to_end(&sidecar, "tiny").await
 }
 
+#[tokio::test]
+#[ignore = "downloads tiny model and forces the inference deadline"]
+async fn cpu_sidecar_inference_timeout_returns_504(
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let sidecar =
+        RunningSidecar::start_cpu_with_env(&[("RUST_TRANSCRIPTION_INFERENCE_TIMEOUT_MS", "1000")])
+            .await?;
+    download_model_and_wait(&sidecar, "tiny").await?;
+
+    let (clip, sample_rate) = load_wav_as_f32_mono(&audio_asset_path("test.wav")?, 10)?;
+    // Repeat the clip so the decoder cannot finish inside the one second
+    // deadline on a fast machine.
+    let samples: Vec<f32> = clip.iter().copied().cycle().take(clip.len() * 10).collect();
+
+    let response = sidecar
+        .client
+        .post(sidecar.url("/v1/transcriptions"))
+        .timeout(TRANSCRIPTION_TIMEOUT)
+        .json(&TranscribeRequest {
+            model: "tiny".to_string(),
+            samples,
+            sample_rate,
+            language: Some("en".to_string()),
+            initial_prompt: None,
+            device_id: None,
+        })
+        .send()
+        .await?;
+
+    assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+    let body = response.json::<ApiErrorEnvelope>().await?;
+    assert_eq!(body.error.code, "inference_timeout");
+    assert!(body.error.message.contains("timed out"));
+    Ok(())
+}
+
 /// Regression test for the fabricated-ONNX defect: synthetic bytes that are
 /// not a valid ONNX graph must be rejected by model validation (which now runs
 /// through ONNX Runtime). Previously any non-empty file was reported valid and
