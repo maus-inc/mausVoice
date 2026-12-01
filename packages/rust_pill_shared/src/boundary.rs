@@ -1283,8 +1283,16 @@ pub fn pill_transform(crossing: (f64, f64), window: BoundaryInfluence) -> PillTr
     // `clamp` passes NaN straight through, so a non-finite influence would reach
     // the renderer and poison every point it multiplies. Rest is the only safe
     // reading of "no measurement".
-    let lift = if window.lift.is_finite() { window.lift } else { 0.0 };
-    let contact = if window.contact.is_finite() { window.contact } else { 0.0 };
+    let lift = if window.lift.is_finite() {
+        window.lift
+    } else {
+        0.0
+    };
+    let contact = if window.contact.is_finite() {
+        window.contact
+    } else {
+        0.0
+    };
     PillTransform {
         // A renderer that scaled by zero would collapse the pill to a line and
         // never bring it back; the floor keeps a corrupted input survivable.
@@ -1514,10 +1522,7 @@ mod tests {
         let influence = boundary_influence(pill, None, MONITOR, false);
         assert_eq!(influence, BoundaryInfluence::at_rest());
         assert!(!influence.deformed());
-        assert_eq!(
-            window_contact(pill, None, MONITOR),
-            WindowContact::NONE
-        );
+        assert_eq!(window_contact(pill, None, MONITOR), WindowContact::NONE);
     }
 
     #[test]
@@ -1904,7 +1909,11 @@ mod tests {
         // Wholly inside the window: nothing to cross.
         let inside = rect(900.0, 700.0, 48.0, 24.0);
         for _ in 0..240 {
-            rig.set_target(window_contact(inside, Some(WindowCover::of(window)), MONITOR));
+            rig.set_target(window_contact(
+                inside,
+                Some(WindowCover::of(window)),
+                MONITOR,
+            ));
             rig.advance(200.0, 1.0 / 60.0, false);
         }
         assert_eq!(rig.influence(), BoundaryInfluence::at_rest());
@@ -2002,7 +2011,8 @@ mod tests {
                 assert_eq!(ls, PRESS_RIGHT, "crossing the left edge presses right");
                 assert_eq!(rs, PRESS_LEFT, "crossing the right edge presses left");
             } else {
-                assert_eq!((ls, rs), (0, 0), "nothing crossed, nothing pressed");
+                assert_eq!(ls, 0, "nothing crossed, nothing pressed");
+                assert_eq!(rs, 0, "nothing crossed, nothing pressed");
             }
         }
         // Both sides reach exactly zero once the pill is wholly inside the window,
@@ -2016,7 +2026,10 @@ mod tests {
         // Once its trailing side is past the edge, contact decays with what is left.
         let leaving = MonitorRect::without_id(window.right() - 10.0, 100.0, width, 32.0);
         let (depth, side) = horizontal_depth(leaving, window, band);
-        assert!((depth - 10.0 / band).abs() < 1e-12, "trailing overlap: {depth}");
+        assert!(
+            (depth - 10.0 / band).abs() < 1e-12,
+            "trailing overlap: {depth}"
+        );
         assert_eq!(side, PRESS_LEFT);
     }
 

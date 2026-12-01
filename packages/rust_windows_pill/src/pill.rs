@@ -3061,32 +3061,6 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
     }
 }
 
-/// The frontmost application window containing `point`, in the pill's own
-/// physical-pixel space, or `None` when there is none to report.
-///
-/// Deliberately conservative. Win32 hands back every top-level window on the
-/// desktop, so this asks `WindowFromPoint` for exactly one -- the window the
-/// point is over, in z-order -- and then rejects the ones that cannot be a
-/// boundary the user would recognise: our own pill, a window belonging to this
-/// process, an invisible or zero-sized window, the desktop itself, and anything
-/// not on the pill's monitor. A rejected point answers `None`, which
-/// [`rust_pill_shared::boundary::window_contact`] treats as "no boundary".
-///
-/// The rectangle is returned as-is. It is left unclipped by the monitor so the
-/// shared code can tell a window that merely touches the monitor edge from one
-/// that is genuinely off it, and the shared code is what decides that.
-/// Walk a point-clicked window up to the top-level window that owns it.
-///
-/// `WindowFromPoint` returns the deepest child under the pointer, which for
-/// Chrome, Electron, WPF, Qt and most toolkits is a render widget several levels
-/// inside the frame. Measuring that child gives the client area, offset from the
-/// visible frame by the title bar and borders, so the pill would deform against a
-/// rectangle the user cannot see. The boundary the user meets is the top-level
-/// window's.
-///
-/// Split out so the decision is testable with chosen handles rather than a live
-/// window tree. `GetAncestor` answers the same handle for a window that is already
-/// top-level, so this is idempotent.
 /// How far the pill is pressed into an exposed monitor edge.
 ///
 /// Shared shape with the GTK adapter: the drag clamp stops the pill one resting
@@ -3114,20 +3088,6 @@ fn edge_pressure_for(
         monitor,
         rust_pill_shared::edge::EDGE_REST_GAP,
     )
-}
-
-fn root_of(clicked: HWND, ancestor: impl FnOnce(HWND) -> HWND) -> HWND {
-    if clicked == HWND::default() {
-        return clicked;
-    }
-    let root = ancestor(clicked);
-    // A failed `GetAncestor` answers null; the clicked handle is still a better
-    // answer than nothing, and it was already validated by the caller.
-    if root == HWND::default() {
-        clicked
-    } else {
-        root
-    }
 }
 
 /// The window classes Windows uses for the desktop itself.
@@ -3200,6 +3160,15 @@ struct WindowProbe {
 /// Nested windows are covered by the walk itself: a top-level window's frame
 /// contains the point regardless of which child was clicked, so the child that
 /// `WindowFromPoint` used to climb out of never enters the answer.
+/// Deliberately conservative: every candidate is checked for the things that make
+/// it something other than a boundary the user would recognise -- our own window,
+/// an invisible one, a zero-sized one, the desktop itself -- and a point with
+/// nothing behind it answers `None`, which
+/// [`rust_pill_shared::boundary::window_contact`] treats as "no boundary".
+///
+/// The rectangle is returned as-is, unclipped by the monitor, so the shared code
+/// can tell a window that merely touches the monitor edge from one that is
+/// genuinely off it. The shared code is what decides that.
 unsafe fn foreground_window_at(x: f64, y: f64) -> Option<rust_pill_shared::boundary::WindowCover> {
     if !x.is_finite() || !y.is_finite() {
         return None;
@@ -3276,7 +3245,9 @@ unsafe extern "system" fn collect_foreground_candidate(window: HWND, data: LPARA
     unsafe {
         GetWindowThreadProcessId(window, Some(&mut owner));
     }
-    if !is_boundary_window(owner, probe.own_pid, unsafe { IsWindowVisible(window).as_bool() }) {
+    if !is_boundary_window(owner, probe.own_pid, unsafe {
+        IsWindowVisible(window).as_bool()
+    }) {
         return BOOL(1);
     }
     let mut rect = RECT::default();
@@ -4499,45 +4470,11 @@ mod monitor_query_tests {
 
 #[cfg(test)]
 mod boundary_window_tests {
-    use super::{is_boundary_window, is_desktop_class, root_of};
+    use super::{is_boundary_window, is_desktop_class};
     use windows::Win32::Foundation::HWND;
 
     fn handle(raw: isize) -> HWND {
         HWND(raw as *mut core::ffi::c_void)
-    }
-
-    #[test]
-    fn a_click_on_a_child_window_is_measured_at_its_top_level() {
-        // The regression: `WindowFromPoint` returns the render widget inside a
-        // Chrome or Electron window, and its rect is the client area -- offset from
-        // the visible frame by the title bar and borders.
-        let clicked = handle(0x11);
-        let top = handle(0x22);
-        assert_eq!(
-            root_of(clicked, |w| if w == clicked { top } else { w }),
-            top
-        );
-    }
-
-    #[test]
-    fn a_click_on_a_top_level_window_is_left_alone() {
-        // `GetAncestor(GA_ROOT)` answers the same handle for a top-level window,
-        // so the walk must be idempotent rather than climbing forever.
-        let top = handle(0x33);
-        assert_eq!(root_of(top, |w| w), top);
-    }
-
-    #[test]
-    fn a_failed_ancestor_lookup_falls_back_to_the_clicked_window() {
-        // `GetAncestor` answers null on failure. The clicked handle was already
-        // validated, so it is the better answer than dropping the boundary.
-        let clicked = handle(0x44);
-        assert_eq!(root_of(clicked, |_| HWND::default()), clicked);
-    }
-
-    #[test]
-    fn a_null_click_stays_null() {
-        assert_eq!(root_of(HWND::default(), |_| handle(0x55)), HWND::default());
     }
 
     /// The regression three reviewers found, and the property the fix turns on.
