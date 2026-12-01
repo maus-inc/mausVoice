@@ -162,54 +162,65 @@ const decodeCrop = (framesDir) => {
   return frames;
 };
 
-const luma = (frame, x, y) => {
-  const i = (y * CROP.w + x) * 3;
-  return Math.max(frame[i], frame[i + 1], frame[i + 2]);
+// One pass over a frame: how many of its pixels are pill, and their bounding box
+// in crop coordinates (inclusive start, exclusive end). The box is null when the
+// frame has no pill.
+const measureFrame = (frame) => {
+  let lit = 0;
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 0; y < CROP.h; y += 1) {
+    for (let x = 0; x < CROP.w; x += 1) {
+      const i = (y * CROP.w + x) * 3;
+      if (Math.max(frame[i], frame[i + 1], frame[i + 2]) < PILL_THRESHOLD) {
+        continue;
+      }
+      lit += 1;
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x);
+      y1 = Math.max(y1, y);
+    }
+  }
+  return {
+    lit,
+    box: lit === 0 ? null : { x0, y0, x1: x1 + 1, y1: y1 + 1 },
+  };
 };
 
 // Keeps the frames from the pill being fully drawn to the frame before it leaves.
 // The pill fades in over its first half second, with the outline before the stage
 // text, and empties at the end. A frame counts as drawn when it carries at least
 // 90% of the median pill coverage, which does not depend on the style having text.
-const trimToPill = (frames) => {
-  const coverage = frames.map((frame) => {
-    let lit = 0;
-    for (let y = 0; y < CROP.h; y += 1) {
-      for (let x = 0; x < CROP.w; x += 1) {
-        if (luma(frame, x, y) >= PILL_THRESHOLD) lit += 1;
-      }
-    }
-    return lit;
-  });
-  const sorted = coverage.filter((lit) => lit > 0).sort((a, b) => a - b);
-  if (sorted.length === 0) throw new Error("no pill pixels in any frame");
-  const full = sorted[Math.floor(sorted.length / 2)] * 0.9;
-  const first = coverage.findIndex((lit) => lit >= full);
-  let last = coverage.length - 1;
-  while (last > first && coverage[last] < full) last -= 1;
-  return frames.slice(first, last + 1);
+const drawnFrames = (frames) => {
+  const measured = frames.map(measureFrame);
+  const litCounts = measured
+    .map((m) => m.lit)
+    .filter((lit) => lit > 0)
+    .sort((a, b) => a - b);
+  if (litCounts.length === 0) throw new Error("no pill pixels in any frame");
+  const full = litCounts[Math.floor(litCounts.length / 2)] * 0.9;
+  const first = measured.findIndex((m) => m.lit >= full);
+  let last = measured.length - 1;
+  while (last > first && measured[last].lit < full) last -= 1;
+  return measured
+    .slice(first, last + 1)
+    .map((m, i) => ({ frame: frames[first + i], box: m.box }));
 };
 
-// The pill's bounding box across every frame, in crop coordinates, inclusive.
-const pillBox = (frames) => {
-  let x0 = Infinity;
-  let y0 = Infinity;
-  let x1 = -1;
-  let y1 = -1;
-  for (const frame of frames) {
-    for (let y = 0; y < CROP.h; y += 1) {
-      for (let x = 0; x < CROP.w; x += 1) {
-        if (luma(frame, x, y) >= PILL_THRESHOLD) {
-          if (x < x0) x0 = x;
-          if (x > x1) x1 = x;
-          if (y < y0) y0 = y;
-          if (y > y1) y1 = y;
-        }
-      }
-    }
-  }
-  return { x0, y0, x1: x1 + 1, y1: y1 + 1 };
-};
+// The union of every drawn frame's box: the canvas all frames share.
+const unionBox = (drawn) =>
+  drawn.reduce(
+    (union, { box }) => ({
+      x0: Math.min(union.x0, box.x0),
+      y0: Math.min(union.y0, box.y0),
+      x1: Math.max(union.x1, box.x1),
+      y1: Math.max(union.y1, box.y1),
+    }),
+    { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity },
+  );
 
 // Coverage of a stadium (fully rounded rectangle) at a pixel centre, 0 to 1.
 // Its height is the box height, its ends are half-circles of that radius.
@@ -224,44 +235,21 @@ const stadiumCoverage = (box, px, py) => {
   return Math.min(Math.max(0.5 - distance, 0), 1);
 };
 
-// The pill's bounding box within one frame, or null when the frame has no pill.
-// The pill resizes as its stage text changes, so each frame is matted to its own
-// box; only the canvas is the union of all of them.
-const frameBox = (frame) => {
-  let x0 = Infinity;
-  let y0 = Infinity;
-  let x1 = -1;
-  let y1 = -1;
-  for (let y = 0; y < CROP.h; y += 1) {
-    for (let x = 0; x < CROP.w; x += 1) {
-      if (luma(frame, x, y) >= PILL_THRESHOLD) {
-        if (x < x0) x0 = x;
-        if (x > x1) x1 = x;
-        if (y < y0) y0 = y;
-        if (y > y1) y1 = y;
-      }
-    }
-  }
-  return x1 < 0 ? null : { x0, y0, x1: x1 + 1, y1: y1 + 1 };
-};
-
-// Returns RGBA frames on the canvas `canvas`, each frame's pill matted to its own
-// box. Pixels outside the pill's stadium are transparent.
-const matte = (frames, canvas) => {
+// RGBA frames on the canvas, each frame's pill matted to its own box. Pixels
+// outside the pill's stadium are transparent.
+const matte = (drawn, canvas) => {
   const width = canvas.x1 - canvas.x0;
   const height = canvas.y1 - canvas.y0;
-  const out = frames.map((frame) => {
+  const frames = drawn.map(({ frame, box }) => {
     const rgba = Buffer.alloc(width * height * 4);
-    const box = frameBox(frame);
-    if (!box) return rgba;
     for (let y = 0; y < height; y += 1) {
       for (let x = 0; x < width; x += 1) {
         const sx = canvas.x0 + x;
         const sy = canvas.y0 + y;
-        const dst = (y * width + x) * 4;
         const alpha = stadiumCoverage(box, sx + 0.5, sy + 0.5);
         if (alpha <= 0) continue;
         const src = (sy * CROP.w + sx) * 3;
+        const dst = (y * width + x) * 4;
         rgba[dst] = frame[src];
         rgba[dst + 1] = frame[src + 1];
         rgba[dst + 2] = frame[src + 2];
@@ -270,7 +258,7 @@ const matte = (frames, canvas) => {
     }
     return rgba;
   });
-  return { frames: out, width, height };
+  return { frames, width, height };
 };
 
 const encode = ({ frames, width, height }, outFile, { still = false }) => {
@@ -331,9 +319,8 @@ const assets = (only) => {
       const name = runName(locale, style);
       if (only && only !== name) continue;
       const runDir = join(WORK_DIR, "runs", name);
-      const frames = trimToPill(decodeCrop(join(runDir, "frames-raw")));
-      const canvas = pillBox(frames);
-      const matted = matte(frames, canvas);
+      const drawn = drawnFrames(decodeCrop(join(runDir, "frames-raw")));
+      const matted = matte(drawn, unionBox(drawn));
       encode(matted, join(dir, `${style}.webp`), { still: false });
       encode(matted, join(dir, `${style}-still.png`), { still: true });
       console.log(

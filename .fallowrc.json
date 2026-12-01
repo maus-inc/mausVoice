@@ -29,9 +29,16 @@
     "scripts/verify/sweep-preview.mjs",
     "apps/desktop/webdriver/specs/contracts.spec.ts",
     "scripts/verify/ui-harness.mjs",
-    "scripts/verify/pill-harness.mjs"
+    "scripts/verify/pill-harness.mjs",
+    "scripts/verify/pill-loading-previews.mjs",
+    "scripts/verify/pill-picker-storyboards.mjs"
   ],
-  "usedClassMembers": ["setExpansionFlags", "setPhase", "validateAvailability"],
+  "usedClassMembers": [
+    "handleTranscript",
+    "setExpansionFlags",
+    "setPhase",
+    "validateAvailability"
+  ],
   "boundaries": {
     "zones": [
       {
