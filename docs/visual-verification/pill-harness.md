@@ -176,10 +176,14 @@ travels, dwells and releases, all with `xdotool` on the display it is capturing.
 }
 ```
 
-`from` and `to` are screen pixels, and the defaults for the four times are the
-gesture above. The hold has to clear the 0.45s long press or the press records a
-click that never becomes a drag, and the dwell has to clear the 0.16s edge
-settle or the release lands before the spring has taken the pill onto the line.
+`from` and `to` are screen pixels. The four times above are the ones
+`pill-scenarios/drag-to-edge.json` uses; `runDrag`'s own defaults, for a step that
+omits them, are `700`/`300`/`220`/`900`. The hold has to clear the 0.45s long press or
+the press records a click that never becomes a drag, and the dwell has to clear
+`EDGE_DWELL`, 0.16s of stillness, or the release lands before the return has even
+started. Clearing the dwell is not the same as finishing the return: the spring
+takes about 0.77s to carry the window the last 6px, so a still of the resting
+line needs roughly a second of stillness before the release.
 The button is released on the failure path as well, so an aborted run cannot
 leave it down and turn the next one into a drag that never ends.
 

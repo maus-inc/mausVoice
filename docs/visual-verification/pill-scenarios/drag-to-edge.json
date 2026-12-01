@@ -23,6 +23,7 @@
     {
       "caption": "Pressed and held, so the drag arms",
       "label": "02-armed",
+      "sampleAt": 0.25,
       "drag": {
         "from": [640, 775],
         "to": [4, 775],

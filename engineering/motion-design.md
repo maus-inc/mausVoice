@@ -172,10 +172,12 @@ A release uses the settle spring at `SETTLE_STIFFNESS` 220 and lands on `rest_po
 Reduced motion places both maps directly, with no spring in the held path and no glide
 on release.
 
-Verifying a drag needs a real screen: `docs/visual-verification/pill-harness.md` sends
-no pointer events. Pull into each edge and corner slowly and fast, hold still at the
-boundary, and watch for a jump on press, a lost grab offset, a return that starts while
-the hand is moving, or a return that snaps instead of easing.
+`node scripts/verify/pill-harness.mjs record docs/visual-verification/pill-scenarios/drag-to-edge.json`
+drives a drag with real pointer events on a headless display, which covers the single-display
+case. What it cannot do is change the display under the pill, so the rest still needs a real
+screen: pull into each edge and corner slowly and fast, hold still at the boundary, and watch
+for a jump on press, a lost grab offset, a return that starts while the hand is moving, or a
+return that snaps instead of easing.
 
 ## Review checklist
 
