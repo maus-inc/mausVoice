@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::platform::Recorder;
 
-/// Sample index in 16 kHz units at which a voice-triggered stop asked the
+/// Sample index in capture-rate units at which a voice-triggered stop asked the
 /// recording to end, or 0 when none is pending. The voice activation worker
 /// sets it the moment it detects the stop phrase, before it emits the event
 /// that makes the renderer stop, so the boundary is always in place when the
@@ -13,8 +13,8 @@ use crate::platform::Recorder;
 /// can never leak into another take.
 static PENDING_STOP_BOUNDARY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Records where a voice-triggered stop wants the recording to end, in 16 kHz
-/// sample units. Zero means no boundary.
+/// Records where a voice-triggered stop wants the recording to end, in
+/// capture-rate sample units. Zero means no boundary.
 pub fn set_pending_stop_boundary(sample: u64) {
     PENDING_STOP_BOUNDARY.store(sample, std::sync::atomic::Ordering::Release);
 }
@@ -2308,15 +2308,14 @@ mod cpal_impl {
             let mut kept_seed = seed_len;
             let seed_origin = warm.sink.recording_origin();
             let mut buffer_origin = seed_origin;
-            if let Some(keep) = keep_from_sample {
-                let rate = u64::from(warm.sample_rate.max(1));
-                // Drop only the seed samples that lie before the wake boundary.
-                // The seed does not start at zero on a long-held stream, so the
-                // boundary is made relative to the seed origin, not the stream.
-                let keep_capture = keep.saturating_mul(rate) / 16_000;
-                let drop = keep_capture
-                    .saturating_sub(seed_origin)
-                    .min(seed_len as u64) as usize;
+            if let Some(keep_from) = keep_from_sample {
+                // The wake boundary is already in capture-rate samples on the
+                // sink's timeline, so it maps onto the buffer by subtracting the
+                // buffer origin, not by rescaling. The seed does not start at
+                // zero on a long-held stream, so the origin is the buffer's first
+                // sample, not the stream start.
+                let drop = crate::voice_activation::boundary::leading_drop(seed_origin, keep_from)
+                    .min(seed_len);
                 if drop != 0 {
                     buffer
                         .lock()
@@ -3168,15 +3167,18 @@ mod cpal_impl {
             );
         }
 
-        // A voice-triggered stop records where the stop phrase began, in 16 kHz
-        // sample units. Map it onto the buffer by subtracting the buffer's
-        // absolute origin, then drop everything from there on, so the stop
-        // phrase itself never reaches transcription. A boundary at or before
-        // the buffer start is left alone: it cannot belong to this take.
+        // A voice-triggered stop records where the stop phrase began, in
+        // capture-rate sample units on the same timeline as the buffer. Map it
+        // onto the buffer by subtracting the buffer's absolute origin, then drop
+        // everything from there on, so the stop phrase itself never reaches
+        // transcription. A boundary at or before the buffer start is left alone:
+        // it cannot belong to this take.
         if let Some(keep_to) = keep_to_sample {
-            let keep_capture = keep_to.saturating_mul(u64::from(sample_rate)) / 16_000;
-            if keep_capture > recording.buffer_origin {
-                let index = (keep_capture - recording.buffer_origin) as usize;
+            if keep_to > recording.buffer_origin {
+                let index = crate::voice_activation::boundary::trailing_keep(
+                    recording.buffer_origin,
+                    keep_to,
+                );
                 if index < samples.len() {
                     samples.truncate(index);
                 }

@@ -6,6 +6,10 @@ const FRAME_MS: u32 = 20;
 pub struct SpeechSegment {
     pub start_sample: u64,
     pub samples: Vec<f32>,
+    /// Samples at the end of `samples` that are the trailing silence which
+    /// closed the segment. The transcript covers the voiced part only, so a
+    /// phrase position maps over `samples.len() - trailing_silence`.
+    pub trailing_silence: u64,
 }
 
 /// Splits a continuous stream into speech segments with a small pre-roll.
@@ -136,6 +140,8 @@ impl Segmenter {
         if self.silence_run >= self.end_silence_frames || self.segment.len() >= self.max_samples {
             let segment = std::mem::take(&mut self.segment);
             let start = self.segment_start;
+            let trailing_silence =
+                (u64::from(self.silence_run) * self.frame_len as u64).min(segment.len() as u64);
             self.in_speech = false;
             self.speech_run = 0;
             self.silence_run = 0;
@@ -143,6 +149,7 @@ impl Segmenter {
             return Some(SpeechSegment {
                 start_sample: start,
                 samples: segment,
+                trailing_silence,
             });
         }
         None
@@ -223,6 +230,22 @@ mod tests {
             .expect("speech must produce a segment");
         assert!(segment.samples.len() > 8 * FRAME);
         assert!(segment.start_sample < 10 * FRAME as u64);
+    }
+
+    #[test]
+    fn a_segment_reports_the_trailing_silence_that_closed_it() {
+        let mut segmenter = Segmenter::new(RATE, Sensitivity::Balanced);
+        let mut segments = Vec::new();
+        for index in 0..60 {
+            let amplitude = if (10..18).contains(&index) { 0.4 } else { 0.0 };
+            segments.extend(segmenter.push(&frame(amplitude), index * FRAME as u64));
+            if !segments.is_empty() {
+                break;
+            }
+        }
+        let segment = segments.into_iter().next().expect("speech must segment");
+        assert!(segment.trailing_silence > 0, "closed by silence");
+        assert!(segment.trailing_silence < segment.samples.len() as u64);
     }
 
     #[test]

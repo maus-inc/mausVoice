@@ -13040,9 +13040,12 @@ pub fn voice_activation_start(
         &args.sidecar_url,
         &args.model,
     )?);
-    let sample_rate = recorder
-        .current_sample_rate()
-        .or_else(|| warm.warm_sample_rate())
+    // The tap is attached to the warm stream, so the worker must segment and
+    // resample at that stream's rate. Prefer it over the recorder's last rate,
+    // which can be stale after a device change.
+    let sample_rate = warm
+        .warm_sample_rate()
+        .or_else(|| recorder.current_sample_rate())
         .unwrap_or(48_000);
     let (handle, tap) = crate::voice_activation::worker::spawn(
         crate::voice_activation::worker::WorkerConfig {
