@@ -994,8 +994,18 @@ fn placement_on_monitor(
     let (min_x, min_y, max_x, max_y) = if state.effective_window_mode() == WindowMode::Dictation
         && !state.assistant_active.get()
     {
-        let (px, py, pw, ph) =
-            crate::draw::pill_position(state, state.draw_width.get(), state.draw_height.get());
+        // A held pill is measured as it is drawn, because that is the pill the
+        // hand is pushing against the edge. Once the hand is off, the footprint
+        // that decides where it comes to rest is the deflated one: the grab
+        // inflate grows the pill about its centre, so a drop measured against
+        // the inflated rect parks it roughly half a growth further out than the
+        // resting line and then jumps inward as the inflate decays.
+        let (dw, dh) = (state.draw_width.get(), state.draw_height.get());
+        let (px, py, pw, ph) = if seams_open {
+            crate::draw::pill_position(state, dw, dh)
+        } else {
+            crate::draw::pill_position_at_rest(state, dw, dh)
+        };
         let (cox, coy) = state.content_offset();
         let fx = (cox + px) * scale;
         let fy = (coy + py) * scale;

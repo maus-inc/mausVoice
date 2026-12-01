@@ -87,6 +87,14 @@ or a dwell brings it back to the line. One rule describes every edge case, so th
 band depth, its cubic, and the 23.4px grab offset are gone from the code and the
 docs.
 
+The footprint that decides where a dropped pill lands is the deflated one. The
+grab inflate grows the pill about its centre while the toplevel stays put, so
+measuring a drop against the inflated rect parked it about nine pixels past the
+line and then let it jump inward as the inflate decayed; the GTK adapter now
+places with `pill_position_at_rest` once the hand is off, and the measured drop
+lands at 12.0px. A held drag still measures the pill it is drawing, because that
+is the pill the hand is pushing into the edge.
+
 The band is 6px wide — the distance between the resting line and the drag floor
 — and a hand on the boundary itself uses 5.78px of it. That is deliberate: the
 space between the line and the boundary is what a hand can give, and any larger
