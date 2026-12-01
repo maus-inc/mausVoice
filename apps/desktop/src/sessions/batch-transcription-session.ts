@@ -51,7 +51,12 @@ type PretranscriptionOptions = {
  */
 export const createActionPretranscriber = (
   sampleRate: number,
-  { config, hallucinationFilterEnabled, activationOrigin, selectText }: PretranscriptionOptions,
+  {
+    config,
+    hallucinationFilterEnabled,
+    activationOrigin,
+    selectText,
+  }: PretranscriptionOptions,
 ): PauseChunkedPretranscriber =>
   new PauseChunkedPretranscriber(
     sampleRate,
