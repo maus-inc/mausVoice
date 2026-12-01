@@ -43,8 +43,10 @@ For each captured flow, under an output directory:
 - `timeline.json`, `encode-report.json`, `review/validate-report.json` machine checks
 
 `timeline.json` also carries `clickChecks`, the rendered ring/ripple center read
-back after each click, and `ambiguous`, any selector that matched more than one
-element. `validate.mjs` turns those into a `click-position` check and warnings.
+back after each click, `ambiguous`, any selector that matched more than one
+element, and `unverifiedClicks`, clicks whose geometry could not be attributed
+because the page navigated. `validate.mjs` turns those into a `click-position`
+check and warnings.
 
 ## Toolchain
 
@@ -258,12 +260,14 @@ node .agents/skills/ui-capture/scripts/validate.mjs .qa-artifacts/capture
 The validator writes `review/inspect-sheet.png`, twelve frames spread across the
 whole clip and including the last one, `review/subtitle-strip.png`, and a
 `validate-report.json` with mechanical checks: the clip moves, the moving
-frames are at 30fps, the length is sane, the caption band is present, each click
-indicator stayed centered on its target (`click-position`), and, with
-`tesseract` installed, the caption text reads back as the storyboard text. Those
-checks prove the clip moves, is smooth, says the right words, and clicks where it
-claims. They cannot prove the pixels show the right screen. That part is a vision
-read, and it is required.
+frames are at 30fps, the length is sane, the caption band is present, and, with
+`tesseract` installed, the caption text reads back as the storyboard text. When
+the capture recorded click geometry, `click-position` also confirms each
+indicator stayed on its target; captures that record none, such as the pill
+harness, skip that check rather than pass it. Those checks prove the clip moves,
+is smooth and says the right words, and where geometry was recorded, that it
+clicks where it claims. They cannot prove the pixels show the right screen. That
+part is a vision read, and it is required.
 
 The sheet is a sample of twelve frames; the `screenshots/` stills are the named
 states you claim. Open both, and open the still for each state that matters.

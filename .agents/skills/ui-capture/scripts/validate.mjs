@@ -250,7 +250,14 @@ if (existsSync(manifestPath)) {
   try {
     manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   } catch {
-    warnings.push("timeline.json is not valid JSON; caption-text and click checks were skipped");
+    // A manifest that exists but cannot be read is not the same as one that was
+    // never written. Warning here would let a clip pass with its click data
+    // unread, which is the silent gate this check exists to prevent.
+    checks.push({
+      id: "capture-manifest",
+      ok: false,
+      detail: "timeline.json is not valid JSON; click position and caption text could not be verified",
+    });
   }
 }
 const haveTesseract = have("tesseract");
@@ -331,6 +338,10 @@ const clickChecks = Array.isArray(manifest?.clickChecks) ? manifest.clickChecks 
 if (manifest?.clickGeometryUnavailable) {
   warnings.push("the overlay exposed no rects(); click position was not verified");
 }
+const unverifiedClicks = Array.isArray(manifest?.unverifiedClicks) ? manifest.unverifiedClicks : [];
+for (const c of unverifiedClicks) {
+  warnings.push(`${c.action} at (${c.x}, ${c.y}) was not verified: ${c.reason}`);
+}
 if (clickChecks.length) {
   const off = clickChecks.filter((c) => !c.ok);
   clickPosition = { total: clickChecks.length, offTarget: off.length, checks: clickChecks };
@@ -363,6 +374,7 @@ const report = {
   captionText: captionCheck,
   clickPosition,
   ambiguousSelectors,
+  unverifiedClicks,
   checks,
   warnings,
   verdict: failed.length ? "FAIL" : warnings.length ? "PASS_WITH_WARNINGS" : "PASS",

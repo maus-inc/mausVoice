@@ -268,6 +268,9 @@ const main = async () => {
   // rather than skipping in silence: a check that quietly stops running is the
   // kind of failure this capture exists to catch.
   let clickGeometryUnavailable = false;
+  // A click whose geometry could not be attributed to the overlay we drove.
+  // Reported, never scored as off target, so a correct click is not condemned.
+  const unverifiedClicks = [];
 
   const stepToPoint = async (step) => {
     if (step.selector) {
@@ -293,12 +296,38 @@ const main = async () => {
   // is drawing somewhere else (the historical top-left bug). Tolerance covers
   // sub-pixel rounding only.
   const checkClickPosition = async (point, action) => {
-    const rects = await page.evaluate(() => window.__uicap?.rects?.() ?? null);
+    // Release and measure in one evaluate, so a navigation cannot slip between
+    // the paint and the read. Read the overlay's own point alongside the
+    // geometry: a click that triggers a full-document navigation re-runs
+    // addInitScript and mounts a fresh overlay at its initial point, and
+    // measuring that would condemn a click that landed correctly.
+    let state = null;
+    try {
+      state = await page.evaluate(() => {
+        const api = window.__uicap;
+        if (!api) return null;
+        api.up();
+        return { point: api.point, rects: api.rects?.() ?? null };
+      });
+    } catch {
+      // A click that navigates can destroy the execution context mid-evaluate.
+      // The clip is still useful; say the click went unverified rather than
+      // aborting the whole capture or scoring it against a page that is gone.
+      unverifiedClicks.push({ action, x: point.x, y: point.y, reason: "the page navigated during the click" });
+      log(`[capture] warning: ${action} at (${point.x}, ${point.y}) could not be verified; the page navigated`);
+      return;
+    }
+    const rects = state?.rects;
     if (!rects) {
       if (!clickGeometryUnavailable) {
         clickGeometryUnavailable = true;
         log("[capture] warning: the overlay exposes no rects(); click position cannot be verified");
       }
+      return;
+    }
+    if (state.point.x !== point.x || state.point.y !== point.y) {
+      unverifiedClicks.push({ action, x: point.x, y: point.y, reason: "the page navigated and the overlay remounted" });
+      log(`[capture] warning: ${action} at (${point.x}, ${point.y}) could not be verified; the overlay remounted`);
       return;
     }
     const offset = (c) => Math.hypot(c.x - point.x, c.y - point.y);
@@ -368,7 +397,6 @@ const main = async () => {
         await page.waitForTimeout(step.holdMs ?? 90);
         await page.mouse.down();
         await page.mouse.up();
-        await page.evaluate(() => window.__uicap?.up());
         await checkClickPosition(p, "click");
         if (step.button === "right") await page.mouse.click(p.x, p.y, { button: "right" });
         break;
@@ -378,7 +406,6 @@ const main = async () => {
         await glide(p, step.ms ?? 450, step.steps ?? 0);
         await page.evaluate(() => window.__uicap?.down());
         await page.mouse.dblclick(p.x, p.y);
-        await page.evaluate(() => window.__uicap?.up());
         await checkClickPosition(p, "dblclick");
         break;
       }
@@ -395,7 +422,6 @@ const main = async () => {
         await page.mouse.down();
         await glide(to, step.ms ?? 400, step.steps ?? 30);
         await page.mouse.up();
-        await page.evaluate(() => window.__uicap?.up());
         await checkClickPosition(to, "drag");
         break;
       }
@@ -487,6 +513,7 @@ const main = async () => {
     ambiguous,
     clickChecks,
     clickGeometryUnavailable,
+    unverifiedClicks,
     errors,
   };
   writeFileSync(join(outDir, "timeline.json"), JSON.stringify(manifest, null, 2));

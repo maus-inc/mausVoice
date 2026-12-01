@@ -168,9 +168,11 @@ Mechanical checks first, then the vision read, which nothing automates:
 
 1. Open `review/inspect-sheet.png`. Twelve frames including the last one, so the
    final state is in the image. Check that the caption names the screen under it,
-   and that the cursor is on the control it claims. The `click-position` check
-   already confirms the indicator centered on each click point; the vision read
-   confirms the click did what the flow claims.
+   and that the cursor is on the control it claims. When the capture recorded
+   click geometry, `click-position` already confirms the indicator centered on
+   each point; older captures and the pill harness record none, so that check is
+   absent and the vision read is the only confirmation. Either way the vision
+   read confirms the click did what the flow claims.
 2. Open `screenshots/*.png`, one per named state, at full size. The sheet is a
    sample; the stills are the states you claimed.
 3. Open `out.gif` and watch it once at speed. A clip that passes every check can
