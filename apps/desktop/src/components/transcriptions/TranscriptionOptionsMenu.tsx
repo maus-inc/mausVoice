@@ -146,11 +146,12 @@ const buildSendToReceiverItem = (args: {
     leading: <Send size={16} strokeWidth={1.9} aria-hidden />,
     onClick: ({ close }) => {
       close();
-      // The helpers self-report failures via showErrorSnackbar, so nothing is
-      // swallowed here: they never reject in practice. Sonar (S6544) still
-      // wants the promise terminated; .catch with an intentional no-op keeps
-      // the call typed as void without a lint suppression.
-      handleSendToReceiver().catch(() => undefined);
+      // The handler self-reports failures via showErrorSnackbar; this is the
+      // terminator that keeps rejections audible for anything unexpected
+      // (Sonar S6544 / Kilo). Not a silent swallow.
+      handleSendToReceiver().catch((error: unknown) => {
+        console.error("[mausvoice] send-to-receiver action failed", error);
+      });
     },
   };
 };
@@ -176,7 +177,9 @@ const buildOptionsItems = (args: OptionsItemsArgs): MenuPopoverItem[] => {
       leading: <Copy size={16} strokeWidth={1.9} aria-hidden />,
       onClick: ({ close }) => {
         close();
-        handleCopyTranscript().catch(() => undefined);
+        handleCopyTranscript().catch((error: unknown) => {
+          console.error("[mausvoice] copy transcript action failed", error);
+        });
       },
     },
     {
@@ -186,7 +189,9 @@ const buildOptionsItems = (args: OptionsItemsArgs): MenuPopoverItem[] => {
       leading: <Download size={16} strokeWidth={1.9} aria-hidden />,
       onClick: ({ close }) => {
         close();
-        handleExport().catch(() => undefined);
+        handleExport().catch((error: unknown) => {
+          console.error("[mausvoice] export action failed", error);
+        });
       },
     },
   ];
