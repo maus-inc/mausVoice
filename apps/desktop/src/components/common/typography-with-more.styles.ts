@@ -126,6 +126,13 @@ const resolveToggleMetrics = (
   };
 };
 
+const LEVEL_FALLBACKS = (theme: Theme): Record<OverlaySurface, string> => ({
+  level0: theme.palette.background.default,
+  level1: theme.palette.background.paper,
+  level2: theme.palette.action.hover,
+  level3: theme.palette.action.selected,
+});
+
 /**
  * The revealed state for the inline control, and for the out-of-flow chip.
  * Declared once each and reused by hover, keyboard focus and touch states so
@@ -141,19 +148,9 @@ const overlaySurfaceColor = (
   const candidate =
     fromVars?.[key] ??
     (theme.palette as unknown as Record<string, unknown>)[key];
-  if (typeof candidate === "string") {
-    return candidate;
-  }
-  switch (key) {
-    case "level0":
-      return theme.palette.background.default;
-    case "level1":
-      return theme.palette.background.paper;
-    case "level2":
-      return theme.palette.action.hover;
-    default:
-      return theme.palette.action.selected;
-  }
+  return typeof candidate === "string"
+    ? candidate
+    : LEVEL_FALLBACKS(theme)[key];
 };
 
 const inlineRevealStyles = (
@@ -221,8 +218,9 @@ const chipToggleStyles = (theme: Theme, textPrimary: string) => {
   const chipReveal = chipRevealStyles(theme, textPrimary);
   return {
     mt: 0.5,
-    display: "block",
-    ml: "auto",
+    display: "inline-block",
+    // Quiet chip on its own row, flush with the text column it reveals.
+    ml: 0,
     px: 1,
     py: 0.25,
     borderRadius: 0.75,

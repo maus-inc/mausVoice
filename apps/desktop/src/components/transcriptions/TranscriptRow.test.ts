@@ -112,7 +112,7 @@ const seedPairedReceiver = () => {
 
 const renderRow = async (container: HTMLElement) => {
   const root = createRoot(container);
-  await act(async () => {
+  await act(() => {
     root.render(
       createElement(
         StrictMode,
@@ -133,7 +133,7 @@ const openOptionsMenu = async (container: HTMLElement) => {
     'button[aria-haspopup="menu"]',
   );
   expect(trigger).not.toBeNull();
-  await act(async () => {
+  await act(() => {
     trigger?.focus();
     trigger?.click();
   });
@@ -219,7 +219,7 @@ describe("TranscriptionRow card composition", () => {
     root = await renderRow(container);
     expect(container.textContent).toContain("Remote");
     expect(container.textContent).not.toContain("Sent");
-    await act(async () => {
+    await act(() => {
       root?.unmount();
     });
     root = null;
@@ -279,7 +279,7 @@ describe("TranscriptionRow Options menu", () => {
     root = await renderRow(container);
     const { trigger, menu } = await openOptionsMenu(container);
 
-    await act(async () => {
+    await act(() => {
       menu.dispatchEvent(
         new KeyboardEvent("keydown", {
           key: "Escape",
@@ -337,7 +337,7 @@ describe("TranscriptionRow Options menu", () => {
     expect(item).not.toBeUndefined();
     expect(item?.getAttribute("aria-disabled")).toBe("true");
 
-    await act(async () => {
+    await act(() => {
       item?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     expect(mocks.openRetranscribeDialog).not.toHaveBeenCalled();
@@ -347,7 +347,7 @@ describe("TranscriptionRow Options menu", () => {
     root = await renderRow(container);
     const { menu } = await openOptionsMenu(container);
 
-    await act(async () => {
+    await act(() => {
       menuItem(menu, "Export")?.dispatchEvent(
         new MouseEvent("click", { bubbles: true }),
       );
@@ -364,7 +364,7 @@ describe("TranscriptionRow Options menu", () => {
     root = await renderRow(container);
     const { menu } = await openOptionsMenu(container);
 
-    await act(async () => {
+    await act(() => {
       menuItem(menu, "Transcription Details")?.dispatchEvent(
         new MouseEvent("click", { bubbles: true }),
       );
@@ -377,7 +377,7 @@ describe("TranscriptionRow Options menu", () => {
     root = await renderRow(container);
     const { menu } = await openOptionsMenu(container);
 
-    await act(async () => {
+    await act(() => {
       menuItem(menu, "Retranscribe")?.dispatchEvent(
         new MouseEvent("click", { bubbles: true }),
       );
@@ -390,7 +390,7 @@ describe("TranscriptionRow Options menu", () => {
     root = await renderRow(container);
     const { menu } = await openOptionsMenu(container);
 
-    await act(async () => {
+    await act(() => {
       menuItem(menu, "Delete")?.dispatchEvent(
         new MouseEvent("click", { bubbles: true }),
       );
@@ -475,6 +475,23 @@ describe("TranscriptionRow context menu", () => {
     expect(items[items.length - 1].textContent).toBe("Delete");
   });
 
+  it("disables Retranscribe in the context menu while the row is in flight", async () => {
+    produceAppState((draft) => {
+      draft.transcriptions.retranscribingIds.push("row-1");
+    });
+    const menu = await openMenu();
+    const item = Array.from(
+      menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [],
+    ).find((el) => el.textContent?.includes("Retranscribing"));
+    expect(item?.getAttribute("aria-disabled")).toBe("true");
+
+    await act(() => {
+      item?.click();
+    });
+
+    expect(mocks.openRetranscribeDialog).not.toHaveBeenCalled();
+  });
+
   it("omits Retranscribe for a row without stored audio", async () => {
     // Incognito import memory records and failure rows stored with audio
     // retention off have nothing to replay, and the retranscribe flow loads
@@ -502,7 +519,7 @@ describe("TranscriptionRow context menu", () => {
     ).find((el) => el.textContent === "Delete") as HTMLElement | undefined;
     expect(deleteItem).toBeTruthy();
 
-    await act(async () => {
+    await act(() => {
       deleteItem?.click();
     });
 
@@ -511,5 +528,88 @@ describe("TranscriptionRow context menu", () => {
       5000,
     );
     expect(document.querySelector('[role="menu"]')).toBeNull();
+  });
+});
+
+describe("TranscriptionRow footer expansion control", () => {
+  let scrollHeightDescriptor: PropertyDescriptor | undefined;
+
+  const stubOverflow = () => {
+    scrollHeightDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "scrollHeight",
+    );
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+      configurable: true,
+      value: 320,
+    });
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation(
+      (el: Element, pseudo?: string | null) => {
+        const styles = real(el, pseudo);
+        return new Proxy(styles, {
+          get: (target, prop) =>
+            prop === "lineHeight"
+              ? "20px"
+              : (target as unknown as Record<PropertyKey, unknown>)[
+                  prop as PropertyKey
+                ],
+        });
+      },
+    );
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (scrollHeightDescriptor) {
+      Object.defineProperty(
+        HTMLElement.prototype,
+        "scrollHeight",
+        scrollHeightDescriptor,
+      );
+    } else {
+      delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+    }
+  });
+
+  it("offers the expansion control only when the transcript clamps, and expands in place", async () => {
+    stubOverflow();
+    root = await renderRow(container);
+
+    const showMore = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((el) => /show more/i.test(el.textContent ?? ""));
+    expect(showMore).toBeDefined();
+
+    await act(() => {
+      showMore?.click();
+    });
+    expect(
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button")).some(
+        (el) => /show less/i.test(el.textContent ?? ""),
+      ),
+    ).toBe(true);
+
+    const showLess = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((el) => /show less/i.test(el.textContent ?? ""));
+    await act(() => {
+      showLess?.click();
+    });
+    expect(
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button")).some(
+        (el) => /show more/i.test(el.textContent ?? ""),
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps the footer free of the expansion control when nothing clamps", async () => {
+    root = await renderRow(container);
+
+    expect(
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button")).some(
+        (el) => /show (more|less)/i.test(el.textContent ?? ""),
+      ),
+    ).toBe(false);
   });
 });

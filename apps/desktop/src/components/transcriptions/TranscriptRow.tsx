@@ -1,8 +1,8 @@
-import { Box, Chip, Stack, Typography } from "@mui/material";
-import { Calendar } from "lucide-react";
-import { useCallback, useMemo } from "react";
+import { Box, Button, Chip, Stack, Typography } from "@mui/material";
+import { useCallback, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 import { isEditableTarget, useContextMenu } from "../common/ContextMenu";
+import { ink, onDark } from "../../styles/palette";
 import { useAppStore } from "../../store";
 import {
   selectIsRetranscribing,
@@ -21,6 +21,59 @@ export type TranscriptionRowProps = {
   id: string;
 };
 
+const resolveTimeAndDate = (
+  intl: ReturnType<typeof useIntl>,
+  createdAt: string | undefined,
+): { timeLabel: string; dateLabel: string } => {
+  if (!createdAt) return { timeLabel: "", dateLabel: "" };
+  const parsed = new Date(createdAt);
+  if (Number.isNaN(parsed.valueOf())) {
+    return { timeLabel: "", dateLabel: "" };
+  }
+  return {
+    timeLabel: formatShortTime(intl, createdAt),
+    dateLabel: intl.formatDate(parsed, { dateStyle: "medium" }),
+  };
+};
+
+const StatusChips = ({
+  isRemoteTranscript,
+  isSentToRemote,
+  intl,
+}: {
+  isRemoteTranscript: boolean;
+  isSentToRemote: boolean;
+  intl: ReturnType<typeof useIntl>;
+}) => {
+  const chips = [
+    ...(isRemoteTranscript
+      ? [intl.formatMessage({ defaultMessage: "Remote" })]
+      : []),
+    ...(isSentToRemote ? [intl.formatMessage({ defaultMessage: "Sent" })] : []),
+  ];
+  if (chips.length === 0) {
+    return null;
+  }
+  return (
+    <>
+      {chips.map((label) => (
+        <Chip
+          key={label}
+          size="small"
+          variant="outlined"
+          label={label}
+          sx={{
+            height: 24,
+            fontSize: 11.5,
+            fontWeight: 600,
+            letterSpacing: "0.02em",
+          }}
+        />
+      ))}
+    </>
+  );
+};
+
 export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
   const intl = useIntl();
   const transcription = useAppStore(selectTranscription(id));
@@ -32,19 +85,14 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
 
   const { optionsItems, contextMenuItems } = useTranscriptionMenuItems(id);
   const ctxMenu = useContextMenu();
+  const [transcriptExpanded, setTranscriptExpanded] = useState(false);
+  const [transcriptOverflowing, setTranscriptOverflowing] = useState(false);
 
   const createdAt = transcription?.createdAt;
-  const { timeLabel, dateLabel } = useMemo(() => {
-    if (!createdAt) return { timeLabel: "", dateLabel: "" };
-    const parsed = new Date(createdAt);
-    if (Number.isNaN(parsed.valueOf())) {
-      return { timeLabel: "", dateLabel: "" };
-    }
-    return {
-      timeLabel: formatShortTime(intl, createdAt),
-      dateLabel: intl.formatDate(parsed, { dateStyle: "medium" }),
-    };
-  }, [createdAt, intl]);
+  const { timeLabel, dateLabel } = useMemo(
+    () => resolveTimeAndDate(intl, createdAt),
+    [createdAt, intl],
+  );
   const hasDate = Boolean(timeLabel || dateLabel);
 
   const handleContextMenu = useCallback(
@@ -66,18 +114,24 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
       <Box sx={transcriptionCardSx}>
         <Stack
           direction="row"
-          spacing={1.25}
+          spacing={1.5}
           useFlexGap
           sx={{ alignItems: "center" }}
         >
           <Typography
-            variant="subtitle2"
             component="span"
-            sx={{
-              color: "text.secondary",
-              flexShrink: 0,
+            sx={(theme) => ({
+              fontSize: 12,
+              lineHeight: 1,
+              fontWeight: theme.typography.fontWeightMedium,
               fontFeatureSettings: '"tnum"',
-            }}
+              whiteSpace: "nowrap",
+              flexShrink: 0,
+              color: ink(0.6),
+              ...theme.applyStyles("dark", {
+                color: onDark(0.66),
+              }),
+            })}
           >
             {timeLabel}
           </Typography>
@@ -94,57 +148,94 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
           variant="body2"
           color="text.primary"
           maxLines={3}
-          overlaySurface="level1"
-          clampPaddingRight="104px"
-          inlineToggleRight="12px"
-          sx={{ mt: 1.25 }}
+          expanded={transcriptExpanded}
+          onExpandedChange={setTranscriptExpanded}
+          onOverflowChange={setTranscriptOverflowing}
+          hideToggle
+          sx={{ mt: 1, lineHeight: 1.36 }}
         >
           {transcription?.transcript}
         </TypographyWithMore>
         <Stack
           direction="row"
-          spacing={1}
           sx={{
             alignItems: "center",
-            mt: 1.25,
+            mt: 1,
             flexWrap: "wrap",
             rowGap: 0.5,
+            columnGap: 1.5,
           }}
         >
           {hasDate ? (
-            <Stack
-              direction="row"
-              spacing={0.5}
-              sx={{
-                alignItems: "center",
-                minWidth: 0,
-                color: "text.secondary",
-              }}
+            <Typography
+              component="span"
+              sx={(theme) => ({
+                fontSize: 12,
+                lineHeight: 1.4,
+                whiteSpace: "nowrap",
+                color: ink(0.48),
+                ...theme.applyStyles("dark", {
+                  color: onDark(0.54),
+                }),
+              })}
             >
-              <Calendar size={14} strokeWidth={1.9} aria-hidden />
-              <Typography
-                variant="caption"
-                component="span"
-                sx={{ whiteSpace: "nowrap" }}
+              {dateLabel}
+            </Typography>
+          ) : null}
+          <Stack
+            direction="row"
+            spacing={0.75}
+            sx={{ alignItems: "center", marginLeft: "auto" }}
+          >
+            <StatusChips
+              isRemoteTranscript={isRemoteTranscript}
+              isSentToRemote={isSentToRemote}
+              intl={intl}
+            />
+            {transcriptOverflowing ? (
+              <Button
+                variant="text"
+                size="small"
+                onClick={() => setTranscriptExpanded((value) => !value)}
+                sx={(theme) => ({
+                  textTransform: "none",
+                  minWidth: 0,
+                  minHeight: 24,
+                  px: 0.5,
+                  fontSize: 12,
+                  fontWeight: theme.typography.fontWeightMedium,
+                  color: ink(0.55),
+                  textDecoration: "underline",
+                  textDecorationColor: "transparent",
+                  textUnderlineOffset: 3,
+                  transition:
+                    "color 150ms ease, text-decoration-color 150ms ease, transform 100ms ease",
+                  "&:hover": {
+                    color: ink(0.9),
+                    textDecorationColor: "currentColor",
+                  },
+                  "&:active": {
+                    transform: "scale(0.97)",
+                  },
+                  "&.Mui-focusVisible": {
+                    outline: "2px solid",
+                    outlineColor: theme.vars?.palette.chrome,
+                    outlineOffset: "2px",
+                  },
+                  ...theme.applyStyles("dark", {
+                    color: onDark(0.6),
+                    "&:hover": {
+                      color: onDark(0.95),
+                    },
+                  }),
+                })}
               >
-                {dateLabel}
-              </Typography>
-            </Stack>
-          ) : null}
-          {isRemoteTranscript ? (
-            <Chip
-              size="small"
-              variant="outlined"
-              label={intl.formatMessage({ defaultMessage: "Remote" })}
-            />
-          ) : null}
-          {isSentToRemote ? (
-            <Chip
-              size="small"
-              variant="outlined"
-              label={intl.formatMessage({ defaultMessage: "Sent" })}
-            />
-          ) : null}
+                {transcriptExpanded
+                  ? intl.formatMessage({ defaultMessage: "Show less" })
+                  : intl.formatMessage({ defaultMessage: "Show more" })}
+              </Button>
+            ) : null}
+          </Stack>
         </Stack>
       </Box>
       {ctxMenu.renderMenu()}

@@ -9,11 +9,12 @@ import { hairline } from "../../styles/shadows";
  * does not pop.
  */
 export const transcriptionCardSx: SxProps<Theme> = (theme) => ({
-  p: 1.5,
+  px: 2,
+  py: 1.5,
   borderRadius: `${theme.shape.borderRadius}px`,
-  border: hairline.light(),
+  border: hairline.light(0.08),
   bgcolor: theme.vars?.palette.level1 ?? theme.palette.background.paper,
   ...theme.applyStyles("dark", {
-    border: hairline.dark(),
+    border: hairline.dark(0.08),
   }),
 });

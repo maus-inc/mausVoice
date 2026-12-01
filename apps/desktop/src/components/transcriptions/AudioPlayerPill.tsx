@@ -8,6 +8,7 @@ import {
   WAVEFORM_BAR_GAP,
 } from "../../utils/audio-playback.utils";
 import { transcriptionAudioCache } from "../../utils/transcription-audio-cache";
+import { ink, onDark } from "../../styles/palette";
 import { AudioPlaybackButton } from "./AudioPlaybackButton";
 import { AudioWaveformBars } from "./AudioWaveformBars";
 import { useWaveformLayout } from "./audio-pill-geometry";
@@ -75,19 +76,18 @@ export const AudioPlayerPill = ({
     <Box
       {...warmup}
       aria-busy={playback.isLoading}
-      sx={{
+      sx={(theme) => ({
         display: "flex",
         alignItems: "center",
         borderRadius: 999,
-        border: (theme) => `1px solid ${theme.palette.divider}`,
-        backgroundColor: (theme) => theme.vars?.palette.level1,
-        px: 1,
-        py: 0.25,
-        gap: 1,
+        backgroundColor: theme.vars?.palette.level2,
+        height: 26,
+        pl: 0.5,
+        pr: 1.5,
+        gap: 0.5,
         flex: "1 1 0",
         minWidth: 0,
-        maxWidth: 350,
-      }}
+      })}
     >
       <AudioPlaybackButton
         isPlaying={playback.isPlaying}
@@ -95,16 +95,6 @@ export const AudioPlayerPill = ({
         disabled={disabled}
         onClick={playback.togglePlayback}
       />
-      <Typography
-        variant="body2"
-        sx={{
-          color: "text.secondary",
-          minWidth: 42,
-          fontFeatureSettings: '"tnum"',
-        }}
-      >
-        {formatDuration(durationMs)}
-      </Typography>
       <Box
         ref={waveformContainerRef}
         role="slider"
@@ -143,6 +133,21 @@ export const AudioPlayerPill = ({
           progressPercent={progressPercent}
         />
       </Box>
+      <Typography
+        component="span"
+        sx={(theme) => ({
+          fontSize: 12,
+          lineHeight: 1,
+          fontFeatureSettings: '"tnum"',
+          minWidth: 28,
+          color: ink(0.6),
+          ...theme.applyStyles("dark", {
+            color: onDark(0.66),
+          }),
+        })}
+      >
+        {formatDuration(durationMs)}
+      </Typography>
     </Box>
   );
 };

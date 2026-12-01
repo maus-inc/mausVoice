@@ -1,9 +1,10 @@
 import { Box, Button, CircularProgress } from "@mui/material";
+import { accent, ink, onDark } from "../../styles/palette";
 import {
   CheckCircle,
+  ChevronDown,
   Copy,
   Download,
-  Ellipsis,
   Hourglass,
   Info,
   RotateCcw,
@@ -97,23 +98,68 @@ type OptionsItemsArgs = {
   handleDeleteTranscript: () => void;
 };
 
+const buildRetranscribeItem = (args: {
+  id: string;
+  retranscribeLabel: string;
+  isRetranscribing: boolean;
+  prefersReducedMotion: boolean;
+  didRetranscribe: boolean;
+}): MenuPopoverItem => {
+  const {
+    id,
+    retranscribeLabel,
+    isRetranscribing,
+    prefersReducedMotion,
+    didRetranscribe,
+  } = args;
+  return {
+    id: "retranscribe",
+    kind: "listItem",
+    title: retranscribeLabel,
+    leading: retranscribeLeadingIcon({
+      isRetranscribing,
+      prefersReducedMotion,
+      didRetranscribe,
+    }),
+    disabled: isRetranscribing,
+    onClick: ({ close }) => {
+      close();
+      openRetranscribeDialog(id);
+    },
+  };
+};
+
+const buildSendToReceiverItem = (args: {
+  intl: IntlShape;
+  receiverName?: string;
+  handleSendToReceiver: () => Promise<void>;
+}): MenuPopoverItem => {
+  const { intl, receiverName, handleSendToReceiver } = args;
+  return {
+    id: "send",
+    kind: "listItem",
+    title: intl.formatMessage(
+      { defaultMessage: "Send to {name}" },
+      { name: receiverName ?? "" },
+    ),
+    leading: <Send size={16} strokeWidth={1.9} aria-hidden />,
+    onClick: ({ close }) => {
+      close();
+      handleSendToReceiver();
+    },
+  };
+};
+
 const buildOptionsItems = (args: OptionsItemsArgs): MenuPopoverItem[] => {
   const {
     intl,
-    id,
     copyTextLabel,
     detailsLabel,
     deleteLabel,
-    retranscribeLabel,
     hasAudio,
     canSendToReceiver,
-    receiverName,
-    isRetranscribing,
-    didRetranscribe,
-    prefersReducedMotion,
     handleCopyTranscript,
     handleExport,
-    handleSendToReceiver,
     handleDetailsOpen,
     handleDeleteTranscript,
   } = args;
@@ -125,7 +171,7 @@ const buildOptionsItems = (args: OptionsItemsArgs): MenuPopoverItem[] => {
       leading: <Copy size={16} strokeWidth={1.9} aria-hidden />,
       onClick: ({ close }) => {
         close();
-        void handleCopyTranscript();
+        handleCopyTranscript();
       },
     },
     {
@@ -135,41 +181,15 @@ const buildOptionsItems = (args: OptionsItemsArgs): MenuPopoverItem[] => {
       leading: <Download size={16} strokeWidth={1.9} aria-hidden />,
       onClick: ({ close }) => {
         close();
-        void handleExport();
+        handleExport();
       },
     },
   ];
   if (hasAudio) {
-    items.push({
-      id: "retranscribe",
-      kind: "listItem",
-      title: retranscribeLabel,
-      leading: retranscribeLeadingIcon({
-        isRetranscribing,
-        prefersReducedMotion,
-        didRetranscribe,
-      }),
-      disabled: isRetranscribing,
-      onClick: ({ close }) => {
-        close();
-        openRetranscribeDialog(id);
-      },
-    });
+    items.push(buildRetranscribeItem(args));
   }
   if (canSendToReceiver) {
-    items.push({
-      id: "send",
-      kind: "listItem",
-      title: intl.formatMessage(
-        { defaultMessage: "Send to {name}" },
-        { name: receiverName ?? "" },
-      ),
-      leading: <Send size={16} strokeWidth={1.9} aria-hidden />,
-      onClick: ({ close }) => {
-        close();
-        void handleSendToReceiver();
-      },
-    });
+    items.push(buildSendToReceiverItem(args));
   }
   items.push(
     {
@@ -241,11 +261,11 @@ const buildContextMenuItems = (
   const items: ContextMenuItem[] = [
     {
       label: copyTextLabel,
-      onClick: () => void handleCopyTranscript(),
+      onClick: () => handleCopyTranscript(),
     },
     {
       label: intl.formatMessage({ defaultMessage: "Copy ID" }),
-      onClick: () => void handleCopyId(),
+      onClick: () => handleCopyId(),
     },
     {
       label: detailsLabel,
@@ -257,6 +277,7 @@ const buildContextMenuItems = (
       label: isRetranscribing
         ? intl.formatMessage({ defaultMessage: "Retranscribing audio clip" })
         : intl.formatMessage({ defaultMessage: "Retranscribe" }),
+      disabled: isRetranscribing,
       onClick: () => openRetranscribeDialog(id),
     });
   }
@@ -538,7 +559,7 @@ export const TranscriptionOptionsMenu = ({
       {({ ref, open, isOpen, close }) => (
         <Button
           ref={ref}
-          variant="outlined"
+          variant="text"
           size="small"
           aria-haspopup="menu"
           aria-expanded={isOpen}
@@ -552,15 +573,58 @@ export const TranscriptionOptionsMenu = ({
               open(event);
             }
           }}
-          startIcon={<Ellipsis size={16} strokeWidth={1.9} aria-hidden />}
-          sx={{
+          sx={(theme) => ({
             textTransform: "none",
             borderRadius: 999,
             flexShrink: 0,
             ml: "auto",
-          }}
+            height: 26,
+            minWidth: 0,
+            px: 1.25,
+            gap: 0.5,
+            fontSize: 12,
+            fontWeight: theme.typography.fontWeightMedium,
+            color: ink(0.78),
+            backgroundColor: theme.vars?.palette.level2,
+            transition:
+              "background-color 150ms ease, color 150ms ease, transform 100ms ease",
+            "&:hover": {
+              backgroundColor: theme.vars?.palette.level3,
+              color: ink(1),
+            },
+            "&:active": {
+              transform: "scale(0.97)",
+            },
+            "&.Mui-focusVisible": {
+              outline: "2px solid",
+              outlineColor: accent.light.main,
+              outlineOffset: "2px",
+            },
+            ...theme.applyStyles("dark", {
+              color: onDark(0.85),
+              "&:hover": {
+                color: onDark(1),
+              },
+              "&.Mui-focusVisible": {
+                outlineColor: accent.dark.main,
+              },
+            }),
+          })}
         >
           {intl.formatMessage({ defaultMessage: "Options" })}
+          <Box
+            aria-hidden
+            component="span"
+            sx={(theme) => ({
+              width: "1px",
+              height: 12,
+              backgroundColor: ink(0.18),
+              ...theme.applyStyles("dark", {
+                backgroundColor: onDark(0.2),
+              }),
+            })}
+          />
+          <ChevronDown size={13} strokeWidth={1.7} aria-hidden />
         </Button>
       )}
     </MenuPopoverBuilder>

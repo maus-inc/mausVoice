@@ -39,40 +39,43 @@ export const HistoryListSkeleton = ({ rows = 3 }: HistoryListSkeletonProps) => {
       {visibleRows.map(([firstLine, secondLine]) => (
         <Box key={`${firstLine}-${secondLine}`} sx={{ mb: 1.5 }}>
           <Box sx={transcriptionCardSx}>
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
-              <Box sx={{ ...barSx, width: 56, height: 13 }} />
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+              <Box sx={{ ...barSx, width: 48, height: 12 }} />
               <Box
                 sx={{
                   ...barSx,
                   flex: "1 1 0",
                   minWidth: 0,
-                  maxWidth: 350,
-                  height: 30,
+                  height: 26,
                   borderRadius: 999,
                 }}
               />
               <Box
                 sx={{
                   ...barSx,
-                  width: 74,
+                  width: 80,
                   height: 26,
                   borderRadius: 999,
                   flexShrink: 0,
-                  ml: "auto",
                 }}
               />
             </Box>
-            <Stack spacing={0.75} sx={{ mt: 1.25 }}>
-              <Box sx={{ ...barSx, width: firstLine, height: 14 }} />
-              <Box sx={{ ...barSx, width: secondLine, height: 14 }} />
+            <Stack spacing={0.75} sx={{ mt: 1 }}>
+              <Box sx={{ ...barSx, width: firstLine, height: 15 }} />
+              <Box sx={{ ...barSx, width: secondLine, height: 15 }} />
             </Stack>
             <Box
-              sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: 1.25 }}
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                mt: 1,
+                justifyContent: "space-between",
+              }}
             >
+              <Box sx={{ ...barSx, width: 96, height: 12 }} />
               <Box
-                sx={{ ...barSx, width: 14, height: 14, borderRadius: 999 }}
+                sx={{ ...barSx, width: 72, height: 24, borderRadius: 999 }}
               />
-              <Box sx={{ ...barSx, width: 96, height: 11 }} />
             </Box>
           </Box>
         </Box>
