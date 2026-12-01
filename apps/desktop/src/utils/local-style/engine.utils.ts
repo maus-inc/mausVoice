@@ -22,6 +22,23 @@ import {
   emptyLocalStyleProfilesConfig,
   resolveLocalStyleProfileForTone,
 } from "./profiles.utils";
+import { findProtectedSpans } from "./protected-spans.utils";
+
+const capitalizeCalendarWordsOutsideProtected = (
+  text: string,
+  dictionaryTerms: readonly string[],
+): string => {
+  const spans = findProtectedSpans(text, dictionaryTerms);
+  if (spans.length === 0) return capitalizeCalendarWords(text);
+  let out = "";
+  let cursor = 0;
+  for (const span of spans) {
+    out += capitalizeCalendarWords(text.slice(cursor, span.start));
+    out += text.slice(span.start, span.end);
+    cursor = span.end;
+  }
+  return out + capitalizeCalendarWords(text.slice(cursor));
+};
 
 const FORMAT_TO_TONE: Readonly<Record<LocalStyleFormat, string>> = {
   prose: POLISHED_TONE_ID,
@@ -139,7 +156,10 @@ export const applyLocalStyle = (
     formatted = applyParagraphMode(formatted, profile.paragraphs);
   }
 
-  const withCalendar = capitalizeCalendarWords(formatted);
+  const withCalendar = capitalizeCalendarWordsOutsideProtected(
+    formatted,
+    dictionaryTerms,
+  );
   const withDictionary = applyDictionaryCasing(withCalendar, dictionaryTerms);
   return { text: withDictionary, ruleIds };
 };

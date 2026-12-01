@@ -162,6 +162,18 @@ describe("local style engine", () => {
     );
   });
 
+  it("does not turn a period inside a URL into a question mark", () => {
+    expect(run("can you open https://example.com")).toBe(
+      "Can you open https://example.com?",
+    );
+  });
+
+  it("leaves a calendar word inside a code span alone", () => {
+    expect(run("run `echo monday` before the meeting")).toBe(
+      "Run `echo monday` before the meeting.",
+    );
+  });
+
   it("leaves a dictionary term that looks like a spoken time alone", () => {
     expect(run("the two pm meeting moved")).toContain("2 PM");
     const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {});

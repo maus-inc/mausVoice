@@ -894,7 +894,7 @@ const isShortEnoughToLift = (
  * chunk's end. Both silently re-order sentences the speaker said in a
  * different order, which is the same class of defect as dropping them.
  */
-export const splitEmailSections = (
+const splitEmailSections = (
   sentences: string[],
   {
     liftGreeting,
@@ -932,7 +932,7 @@ export const splitEmailSections = (
   return { greeting, body, closing };
 };
 
-export const joinEmailBlocks = (blocks: string[]): string =>
+const joinEmailBlocks = (blocks: string[]): string =>
   blocks
     .filter(Boolean)
     .join("\n\n")
@@ -1029,7 +1029,7 @@ export const INFORMAL_REWRITES: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bnope\b/gi, "no"],
 ];
 
-export const rewriteInformalRegister = (text: string): string => {
+const rewriteInformalRegister = (text: string): string => {
   let out = text;
   for (const [pattern, replacement] of INFORMAL_REWRITES) {
     out = out.replace(pattern, replacement);
@@ -1037,7 +1037,7 @@ export const rewriteInformalRegister = (text: string): string => {
   return out;
 };
 
-export const expandContractions = (text: string): string => {
+const expandContractions = (text: string): string => {
   let out = text;
   for (const [re, expansion] of CONTRACTION_RES) {
     out = out.replace(re, (match: string) => {
@@ -1184,7 +1184,7 @@ const ACTION_SENTENCE_RE =
   /\b(?:need to|should|must|will|todo|action|next step|follow up|decide|decision)\b/i;
 
 /** What one chunk's sentences are: the ordinary ones, and the ones that name an action. */
-export type NoteBuckets = { notes: string[]; actions: string[] };
+type NoteBuckets = { notes: string[]; actions: string[] };
 
 /**
  * Split ONE chunk's sentences into the two buckets, without emitting either.
@@ -1194,7 +1194,7 @@ export type NoteBuckets = { notes: string[]; actions: string[] };
  * chunk, and the RESULT is accumulated across all of them before anything is written -- see
  * `applyFastStyle`.
  */
-export const classifyForNotes = (
+const classifyForNotes = (
   raw: string,
   startsSentence = true,
   prepared = false,
@@ -1226,7 +1226,7 @@ const mergeNoteBuckets = (
  * One call for the WHOLE dictation rather than one per chunk, which is the whole point --
  * see `applyFastStyle`.
  */
-export const renderNotes = (buckets: NoteBuckets): string => {
+const renderNotes = (buckets: NoteBuckets): string => {
   const { notes, actions } = buckets;
   const parts: string[] = [];
   if (notes.length > 0) {

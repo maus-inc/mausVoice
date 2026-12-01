@@ -87,22 +87,3 @@ export const applyLocalEdits = (
 
   return { text: out, applied: accepted };
 };
-
-/**
- * Build one edit from a regex match. Rules use this so every edit carries the
- * same rule identity, category, priority and confidence instead of each rule
- * inventing its own shape.
- */
-export const editFromMatch = (
-  match: RegExpMatchArray,
-  replacement: string,
-  meta: Omit<LocalEdit, "start" | "end" | "replacement">,
-): LocalEdit | null => {
-  if (match.index === undefined) return null;
-  return {
-    start: match.index,
-    end: match.index + match[0].length,
-    replacement,
-    ...meta,
-  };
-};

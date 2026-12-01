@@ -12,7 +12,7 @@ import {
  * app mode can select it exactly like a built-in style. It carries no prompt:
  * the engine reads the profile from preferences by `localProfileId`.
  */
-export const localProfileToTone = (
+const localProfileToTone = (
   definition: LocalStyleProfileDefinition,
   index: number,
 ): Tone => ({

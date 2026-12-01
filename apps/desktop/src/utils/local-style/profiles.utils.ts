@@ -137,7 +137,7 @@ const grammarSchema = z
  * and an invalid field invalidates its override, which keeps a stale snapshot
  * from changing how the engine reads its options.
  */
-export const localStyleProfileOverridesSchema = z.object({
+const localStyleProfileOverridesSchema = z.object({
   format: formatSchema.optional(),
   register: registerSchema.optional(),
   cleanup: cleanupSchema.optional(),
@@ -150,13 +150,13 @@ export const localStyleProfileOverridesSchema = z.object({
   headings: z.boolean().optional(),
 });
 
-export const hasBuiltInLocalProfile = (toneId: string | null): boolean =>
+const hasBuiltInLocalProfile = (toneId: string | null): boolean =>
   Boolean(toneId && Object.hasOwn(BUILT_IN_PROFILES, toneId));
 
 export const getBuiltInLocalProfileToneIds = (): string[] =>
   Object.keys(BUILT_IN_PROFILES);
 
-export const applyProfileOverrides = (
+const applyProfileOverrides = (
   base: LocalStyleProfile,
   overrides: LocalStyleProfileOverrides,
 ): LocalStyleProfile => ({
@@ -180,14 +180,7 @@ export const resolveLocalStyleProfile = (
   return applyProfileOverrides(base, overrides?.[toneId] ?? {});
 };
 
-export const normalizeLocalStyleProfileOverrides = (
-  value: unknown,
-): LocalStyleProfileOverrides => {
-  const parsed = localStyleProfileOverridesSchema.safeParse(value);
-  return parsed.success ? parsed.data : {};
-};
-
-export const normalizeLocalStyleProfileOverridesByTone = (
+const normalizeLocalStyleProfileOverridesByTone = (
   value: unknown,
 ): LocalStyleProfileOverridesByTone => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
@@ -200,11 +193,7 @@ export const normalizeLocalStyleProfileOverridesByTone = (
   return normalized;
 };
 
-export {
-  LOCAL_PROFILE_TONE_PREFIX,
-  localProfileToneId,
-  parseLocalProfileToneId,
-} from "./local-style.ids";
+export { localProfileToneId, parseLocalProfileToneId } from "./local-style.ids";
 
 const localStyleProfileDefinitionSchema = z.object({
   id: z

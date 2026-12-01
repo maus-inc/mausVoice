@@ -855,11 +855,20 @@ const tokenBeforeTerminator = (
  * every multi-sentence format folded it into one. Abbreviations are left alone
  * because "e.g. this" is not a new sentence.
  */
-const sentenceCapitalizationEdits = (text: string): LocalEdit[] => {
+const isProtectedIndex = (
+  spans: readonly ProtectedSpan[],
+  index: number,
+): boolean => spans.some((span) => index >= span.start && index < span.end);
+
+const sentenceCapitalizationEdits = (
+  text: string,
+  spans: readonly ProtectedSpan[] = [],
+): LocalEdit[] => {
   const edits: LocalEdit[] = [];
   const first = /^(\s*)([a-z])/u.exec(text);
   if (first) {
     const start = first[1].length;
+    if (isProtectedIndex(spans, start)) return edits;
     edits.push({
       start,
       end: start + 1,
@@ -872,9 +881,11 @@ const sentenceCapitalizationEdits = (text: string): LocalEdit[] => {
   }
   for (const match of text.matchAll(/([.!?…。！？])(\s+)([a-z])/gu)) {
     const terminatorIndex = match.index;
+    if (isProtectedIndex(spans, terminatorIndex)) continue;
     const token = tokenBeforeTerminator(text, terminatorIndex);
     if (SENTENCE_ABBREVIATIONS.has(token)) continue;
     const start = terminatorIndex + 1 + match[2].length;
+    if (isProtectedIndex(spans, start)) continue;
     edits.push({
       start,
       end: start + 1,
@@ -895,10 +906,14 @@ const QUESTION_OPENER_RE =
 
 type SentenceSpan = { start: number; end: number };
 
-const sentenceSpans = (text: string): SentenceSpan[] => {
+const sentenceSpans = (
+  text: string,
+  protectedSpans: readonly ProtectedSpan[] = [],
+): SentenceSpan[] => {
   const spans: SentenceSpan[] = [];
   let start = 0;
   for (const match of text.matchAll(/[.!?…。！？]/gu)) {
+    if (isProtectedIndex(protectedSpans, match.index)) continue;
     const end = match.index + 1;
     spans.push({ start, end });
     start = end;
@@ -908,47 +923,64 @@ const sentenceSpans = (text: string): SentenceSpan[] => {
   return spans;
 };
 
+const QUESTION_MARK_EDIT = {
+  ruleId: "punctuation.question-mark",
+  category: "punctuation",
+  priority: 33,
+  confidence: 0.8,
+} as const;
+
+const isQuestionSentence = (raw: string): boolean => {
+  const withoutGreeting = raw.replace(LEADING_GREETING_RE, "");
+  return QUESTION_OPENER_RE.test(withoutGreeting);
+};
+
+const questionMarkEditForSpan = (
+  text: string,
+  span: SentenceSpan,
+  protectedSpans: readonly ProtectedSpan[],
+): LocalEdit | null => {
+  const raw = text.slice(span.start, span.end).trim();
+  if (!raw || raw.endsWith("?")) return null;
+  if (!isQuestionSentence(raw)) return null;
+
+  const terminator = /[.!?…。！？]$/u.exec(raw)?.[0];
+  if (terminator === ".") {
+    const index =
+      span.start + text.slice(span.start, span.end).lastIndexOf(".");
+    if (isProtectedIndex(protectedSpans, index)) return null;
+    return {
+      start: index,
+      end: index + 1,
+      replacement: "?",
+      ...QUESTION_MARK_EDIT,
+    };
+  }
+  if (terminator || span.end <= span.start) return null;
+  // Appending keeps the character under the caret, so a sentence that ends on
+  // a protected span (a URL, a code fence) gains its mark without losing it.
+  const lastIndex = span.end - 1;
+  return {
+    start: lastIndex,
+    end: span.end,
+    replacement: `${text[lastIndex] ?? ""}?`,
+    ...QUESTION_MARK_EDIT,
+  };
+};
+
 /**
  * Turn a spoken question into a question mark. Only a sentence that opens with
  * an auxiliary and a subject, or a wh-word and an auxiliary, is converted, so
  * "What I need is a break." keeps its full stop. A greeting before the question
  * is ignored because chat and dictation commonly open with "hey".
  */
-const questionMarkEdits = (text: string): LocalEdit[] => {
-  const edits: LocalEdit[] = [];
-  for (const span of sentenceSpans(text)) {
-    const raw = text.slice(span.start, span.end).trim();
-    if (!raw || raw.endsWith("?")) continue;
-    const withoutGreeting = raw.replace(LEADING_GREETING_RE, "");
-    if (!QUESTION_OPENER_RE.test(withoutGreeting)) continue;
-    const terminator = /[.!?…。！？]$/u.exec(raw)?.[0];
-    if (terminator === ".") {
-      const index =
-        span.start + text.slice(span.start, span.end).lastIndexOf(".");
-      edits.push({
-        start: index,
-        end: index + 1,
-        replacement: "?",
-        ruleId: "punctuation.question-mark",
-        category: "punctuation",
-        priority: 33,
-        confidence: 0.8,
-      });
-    } else if (!terminator && span.end > span.start) {
-      const lastIndex = span.end - 1;
-      edits.push({
-        start: lastIndex,
-        end: span.end,
-        replacement: `${text[lastIndex] ?? ""}?`,
-        ruleId: "punctuation.question-mark",
-        category: "punctuation",
-        priority: 33,
-        confidence: 0.8,
-      });
-    }
-  }
-  return edits;
-};
+const questionMarkEdits = (
+  text: string,
+  protectedSpans: readonly ProtectedSpan[] = [],
+): LocalEdit[] =>
+  sentenceSpans(text, protectedSpans)
+    .map((span) => questionMarkEditForSpan(text, span, protectedSpans))
+    .filter((edit): edit is LocalEdit => edit !== null);
 
 const CONCISION_RULES: ReadonlyArray<PatternRule> = [
   {
@@ -1198,6 +1230,143 @@ const applySpokenFormsOutsideProtected = (
   return out + normalizeSpokenForms(text.slice(cursor));
 };
 
+const applyCleanupRules = (
+  out: string,
+  profile: LocalStyleProfile,
+  dictionaryTerms: readonly string[],
+  startsSentence: boolean,
+  trace: string[],
+): string => {
+  let text = out;
+  if (profile.cleanup.selfCorrections) {
+    text = runSelfCorrectionRules(text, dictionaryTerms, trace);
+  }
+  if (profile.cleanup.stutters) {
+    text = applyRule(text, STUTTER_RULE, dictionaryTerms, trace);
+  }
+  if (profile.cleanup.fillers) {
+    text = runFillerRules(text, dictionaryTerms, startsSentence, trace);
+  }
+  if (profile.cleanup.spokenPunctuation) {
+    text = applyRule(text, SPOKEN_PUNCTUATION_RULE, dictionaryTerms, trace);
+  }
+  if (profile.cleanup.spokenForms) {
+    text = applySpokenFormsOutsideProtected(text, dictionaryTerms);
+  }
+  return text;
+};
+
+const applyPunctuationPasses = (
+  text: string,
+  dictionaryTerms: readonly string[],
+  trace: string[],
+): string => {
+  const capitalization = applyLocalEdits(
+    text,
+    sentenceCapitalizationEdits(
+      text,
+      findProtectedSpans(text, dictionaryTerms),
+    ),
+  );
+  if (capitalization.applied.length > 0) {
+    trace.push("punctuation.sentence-capital");
+  }
+  const questions = applyLocalEdits(
+    capitalization.text,
+    questionMarkEdits(
+      capitalization.text,
+      findProtectedSpans(capitalization.text, dictionaryTerms),
+    ),
+  );
+  if (questions.applied.length > 0) {
+    trace.push("punctuation.question-mark");
+  }
+  return questions.text;
+};
+
+const applyGrammarRules = (
+  out: string,
+  profile: LocalStyleProfile,
+  dictionaryTerms: readonly string[],
+  trace: string[],
+): string => {
+  let text = out;
+  if (profile.grammar.spelling) {
+    text = applyRule(text, SPELLING_RULE, dictionaryTerms, trace);
+  }
+  if (profile.grammar.wordConfusion) {
+    text = runRules(text, WORD_CONFUSION_RULES, dictionaryTerms, trace);
+  }
+  if (profile.grammar.agreement) {
+    text = runRules(text, AGREEMENT_RULES, dictionaryTerms, trace);
+  }
+  if (profile.grammar.articles) {
+    text = applyRule(text, ARTICLE_RULE, dictionaryTerms, trace);
+  }
+  if (profile.grammar.punctuation) {
+    text = runRules(text, PUNCTUATION_RULES, dictionaryTerms, trace);
+    text = applyPunctuationPasses(text, dictionaryTerms, trace);
+  }
+  return text;
+};
+
+const applyConcisionRules = (
+  out: string,
+  profile: LocalStyleProfile,
+  dictionaryTerms: readonly string[],
+  trace: string[],
+): string => {
+  if (profile.concision === "off") return out;
+  const text = runRules(out, CONCISION_RULES, dictionaryTerms, trace);
+  if (profile.concision !== "strong") return text;
+  return runRules(text, STRONG_CONCISION_RULES, dictionaryTerms, trace);
+};
+
+// An explicit Expand or Contract wins. Keep defers to the register, so a
+// formal profile expands and a casual one contracts without a second setting.
+const resolveContractions = (
+  profile: LocalStyleProfile,
+): "keep" | "expand" | "contract" => {
+  if (profile.contractions !== "keep") return profile.contractions;
+  if (profile.register === "formal") return "expand";
+  if (profile.register === "casual") return "contract";
+  return "keep";
+};
+
+const applyRegisterAndContractionRules = (
+  out: string,
+  profile: LocalStyleProfile,
+  dictionaryTerms: readonly string[],
+  trace: string[],
+): string => {
+  let text = out;
+  const contractions = resolveContractions(profile);
+  if (contractions === "expand") {
+    text = runRules(text, CONTRACTION_EXPANSION_RULES, dictionaryTerms, trace);
+  } else if (contractions === "contract") {
+    text = applyRule(text, CASUAL_CONTRACTION_RULE, dictionaryTerms, trace);
+  }
+  if (profile.register === "formal") {
+    text = runRules(text, INFORMAL_REGISTER_RULES, dictionaryTerms, trace);
+  }
+  return text;
+};
+
+const applySpellingVariantRules = (
+  out: string,
+  profile: LocalStyleProfile,
+  dictionaryTerms: readonly string[],
+  trace: string[],
+): string => {
+  if (profile.spellingVariant === "american") {
+    return applyRule(out, AMERICAN_SPELLING_RULE, dictionaryTerms, trace);
+  }
+  if (profile.spellingVariant === "british") {
+    return applyRule(out, BRITISH_SPELLING_RULE, dictionaryTerms, trace);
+  }
+  return out;
+};
+
 const correctChunk = (
   text: string,
   startsSentence: boolean,
@@ -1205,90 +1374,29 @@ const correctChunk = (
   dictionaryTerms: readonly string[],
   trace: string[],
 ): string => {
-  let out = text;
-
-  if (profile.cleanup.selfCorrections) {
-    out = runSelfCorrectionRules(out, dictionaryTerms, trace);
-  }
-  if (profile.cleanup.stutters) {
-    out = applyRule(out, STUTTER_RULE, dictionaryTerms, trace);
-  }
-  if (profile.cleanup.fillers) {
-    out = runFillerRules(out, dictionaryTerms, startsSentence, trace);
-  }
-  if (profile.cleanup.spokenPunctuation) {
-    out = applyRule(out, SPOKEN_PUNCTUATION_RULE, dictionaryTerms, trace);
-  }
-  if (profile.cleanup.spokenForms) {
-    out = applySpokenFormsOutsideProtected(out, dictionaryTerms);
-  }
-
-  if (profile.grammar.spelling) {
-    out = applyRule(out, SPELLING_RULE, dictionaryTerms, trace);
-  }
-  if (profile.grammar.wordConfusion) {
-    out = runRules(out, WORD_CONFUSION_RULES, dictionaryTerms, trace);
-  }
-  if (profile.grammar.agreement) {
-    out = runRules(out, AGREEMENT_RULES, dictionaryTerms, trace);
-  }
-  if (profile.grammar.articles) {
-    out = applyRule(out, ARTICLE_RULE, dictionaryTerms, trace);
-  }
-  if (profile.grammar.punctuation) {
-    out = runRules(out, PUNCTUATION_RULES, dictionaryTerms, trace);
-    const capitalization = applyLocalEdits(
-      out,
-      sentenceCapitalizationEdits(out),
-    );
-    if (capitalization.applied.length > 0) {
-      trace.push("punctuation.sentence-capital");
-    }
-    out = capitalization.text;
-    const questions = applyLocalEdits(out, questionMarkEdits(out));
-    if (questions.applied.length > 0) {
-      trace.push("punctuation.question-mark");
-    }
-    out = questions.text;
-  }
-
-  if (profile.concision !== "off") {
-    out = runRules(out, CONCISION_RULES, dictionaryTerms, trace);
-    if (profile.concision === "strong") {
-      out = runRules(out, STRONG_CONCISION_RULES, dictionaryTerms, trace);
-    }
-  }
-
-  // An explicit Expand or Contract wins. Keep defers to the register, so a
-  // formal profile expands and a casual one contracts without a second setting.
-  const contractions =
-    profile.contractions === "keep"
-      ? profile.register === "formal"
-        ? "expand"
-        : profile.register === "casual"
-          ? "contract"
-          : "keep"
-      : profile.contractions;
-  if (contractions === "expand") {
-    out = runRules(out, CONTRACTION_EXPANSION_RULES, dictionaryTerms, trace);
-  } else if (contractions === "contract") {
-    out = applyRule(out, CASUAL_CONTRACTION_RULE, dictionaryTerms, trace);
-  }
-  if (profile.register === "formal") {
-    out = runRules(out, INFORMAL_REGISTER_RULES, dictionaryTerms, trace);
-  }
-
-  if (profile.spellingVariant === "american") {
-    out = applyRule(out, AMERICAN_SPELLING_RULE, dictionaryTerms, trace);
-  } else if (profile.spellingVariant === "british") {
-    out = applyRule(out, BRITISH_SPELLING_RULE, dictionaryTerms, trace);
-  }
+  let out = applyCleanupRules(
+    text,
+    profile,
+    dictionaryTerms,
+    startsSentence,
+    trace,
+  );
+  out = applyGrammarRules(out, profile, dictionaryTerms, trace);
+  out = applyConcisionRules(out, profile, dictionaryTerms, trace);
+  out = applyRegisterAndContractionRules(out, profile, dictionaryTerms, trace);
+  out = applySpellingVariantRules(out, profile, dictionaryTerms, trace);
 
   // A rule that removed a sentence opener, such as a leading hedge, leaves the
   // next word lowercase. Re-run the sentence-start pass last so the output is
   // cased correctly without a second punctuation transform in the formatter.
   if (profile.grammar.punctuation) {
-    out = applyLocalEdits(out, sentenceCapitalizationEdits(out)).text;
+    out = applyLocalEdits(
+      out,
+      sentenceCapitalizationEdits(
+        out,
+        findProtectedSpans(out, dictionaryTerms),
+      ),
+    ).text;
   }
 
   return out;
