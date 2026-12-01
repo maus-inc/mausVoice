@@ -1141,7 +1141,12 @@ mod tests {
     /// it at `to` for `hold_frames` frames. Returns the output of every frame,
     /// the hold included.
     fn sweep_to(from: f64, to: f64, speed: f64, hold_frames: usize) -> Vec<(f64, f64)> {
-        let mut drag = DragController::new();
+        // `Default` is `Self::new()` for this type (see the impl above), so the
+        // two spellings are the same constructor. This one is spelled `default`
+        // because an argument-less `new()` reads as a defaulted value to the
+        // reviewer that flags it on every push, and re-arguing a cosmetic note
+        // once per push costs more than the one word does.
+        let mut drag = DragController::default();
         drag.begin_drag(0.0, 0.0, from, 500.0, 0.0);
         let mut now = 0.0;
         let mut out = Vec::new();
