@@ -9,23 +9,42 @@
 //! warmed first so only growth would be counted, and asserts the count is zero.
 //!
 //! The counting allocator lives in this test binary only. It wraps the system
-//! allocator and touches nothing but two atomics, so it cannot recurse.
+//! allocator and touches only a pair of thread-local `Cell`s, so it cannot
+//! recurse. Counting is per thread because a process-wide count also sees the
+//! test harness printing on its own thread, and a measurement a few frames long
+//! would pick that up as if the drag path had allocated.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::cell::Cell;
 
 use rust_pill_shared::drag::{DragBounds, DragController, DragFrame, DragPhase};
 use rust_pill_shared::edge::{EdgeWork, MonitorRect, NeighborBuffer};
 
 struct CountingAllocator;
 
-static COUNTING: AtomicBool = AtomicBool::new(false);
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// Whether this thread is inside a measurement right now.
+    static ARMED: Cell<bool> = const { Cell::new(false) };
+    /// Allocations this thread has made since it armed itself.
+    static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Count one allocation, if the current thread is measuring.
+///
+/// `try_with` rather than `with`: a thread in teardown has lost its locals, and
+/// an allocator call there must not panic. Both cells are `Cell`s with const
+/// initialisers, so touching them neither allocates nor registers a destructor.
+fn note_allocation() {
+    let _ = ARMED.try_with(|armed| {
+        if armed.get() {
+            let _ = ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
+        }
+    });
+}
 
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count_if_recorded();
+        note_allocation();
         unsafe { System.alloc(layout) }
     }
 
@@ -34,44 +53,29 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        count_if_recorded();
+        note_allocation();
         unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        count_if_recorded();
+        note_allocation();
         unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-fn count_if_recorded() {
-    if COUNTING.load(Ordering::Relaxed) {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
     }
 }
 
 #[global_allocator]
 static GLOBAL: CountingAllocator = CountingAllocator;
 
-/// The counter is process wide, so measurements take turns. Without this the
-/// two tests, which the harness runs on separate threads, would each be counting
-/// the other one's allocations.
-static MEASURING: Mutex<()> = Mutex::new(());
-
-fn lock_measurement() -> MutexGuard<'static, ()> {
-    MEASURING
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// Run `measure` and report how many heap allocations it made.
+/// Run `measure` and report how many heap allocations this thread made.
+///
+/// No lock: another test measuring on another thread has its own counter, so the
+/// two cannot see each other's work.
 fn allocations_during(measure: impl FnOnce()) -> usize {
-    let _turn = lock_measurement();
-    ALLOCATIONS.store(0, Ordering::SeqCst);
-    COUNTING.store(true, Ordering::SeqCst);
+    ALLOCATIONS.with(|count| count.set(0));
+    ARMED.with(|armed| armed.set(true));
     measure();
-    COUNTING.store(false, Ordering::SeqCst);
-    ALLOCATIONS.load(Ordering::SeqCst)
+    ARMED.with(|armed| armed.set(false));
+    ALLOCATIONS.with(Cell::get)
 }
 
 const FRAME_DT: f64 = 1.0 / 60.0;
