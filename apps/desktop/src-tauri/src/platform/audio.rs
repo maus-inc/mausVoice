@@ -5389,7 +5389,7 @@ mod cpal_impl {
             assert_eq!(sink.recording_origin(), 2);
             assert_eq!(
                 *chunks.lock().unwrap(),
-                vec![(vec![0.3], 2)],
+                vec![(vec![0.3], 0)],
                 "a streaming consumer never receives the start phrase"
             );
             assert_eq!(*buffer.lock().unwrap(), vec![0.3]);
