@@ -349,6 +349,8 @@ export const recordVoiceActivationSample = async (
       durationMs: recorded.durationMs,
       createdAt: Date.now(),
       phrase: trimmed,
+      detected: recorded.detected,
+      transcript: recorded.heard,
     };
     let overflow: VoiceActivationSample[] = [];
     await updateUserPreferences((preferences) => {
@@ -382,6 +384,21 @@ export const deleteVoiceActivationSample = async (
       samples.filter((sample) => sample.id !== id),
     );
   }, saveError());
+};
+
+/**
+ * Records a fresh clip for a phrase and removes the clip it replaces. A failed
+ * delete is ignored because the cap may already have dropped the old file.
+ */
+export const replaceVoiceActivationSample = async (
+  kind: VoiceActivationSampleKind,
+  phrase: string,
+  previousId: string,
+  durationMs = 4_000,
+): Promise<RecordedVoiceSample> => {
+  const recorded = await recordVoiceActivationSample(kind, phrase, durationMs);
+  await deleteVoiceActivationSample(previousId).catch(() => undefined);
+  return recorded;
 };
 
 /**

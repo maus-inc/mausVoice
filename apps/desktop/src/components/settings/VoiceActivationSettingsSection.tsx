@@ -6,6 +6,7 @@ import {
   MessageSquare,
   Mic,
   Play,
+  RefreshCw,
   Square,
   Trash2,
   Volume2,
@@ -29,6 +30,7 @@ import {
   deleteVoiceActivationSample,
   loadVoiceActivationSampleAudio,
   recordVoiceActivationSample,
+  replaceVoiceActivationSample,
   resetVoiceActivationPhrases,
   setVoiceActivationAudibleFeedback,
   setVoiceActivationEnabled,
@@ -198,15 +200,6 @@ const shouldShowPhraseError = (
 ): boolean =>
   error !== null && (dirty || (start.length > 0 && stop.length > 0));
 
-const runPractice = (
-  kind: VoiceActivationSampleKind,
-  phrase: string,
-  retain: boolean,
-) =>
-  retain
-    ? recordVoiceActivationSample(kind, phrase)
-    : testVoiceActivationPhrase(phrase);
-
 const errorText = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause);
 
@@ -269,24 +262,28 @@ type PhrasePracticeProps = {
   phrase: string;
   /** True while voice activation is on: the worker owns the microphone then. */
   enabled: boolean;
-  /** When on, a practice clip is saved for replay; when off it is transient. */
+  /** When on, a recorded sample is saved so it can be replayed and counted. */
   retain: boolean;
+  /** Saved clips, used to count the samples recorded for this phrase. */
+  samples: VoiceActivationSample[];
 };
 
+const MIN_PHRASE_SAMPLES = 3;
+
 /**
- * Records a short clip and reports whether the phrase was recognised, so the
- * user can confirm it works with their voice and accent before enabling. This
- * is the one place a phrase is tested; saving the clip is the only difference
- * between the retained and transient paths.
+ * Tests a phrase and records pronunciation samples. A test clip is transient.
+ * A recorded sample is kept when retention is on, so three of them confirm the
+ * phrase works with this voice, and the saved list can replay or delete each.
  */
 const PhrasePractice = ({
   kind,
   phrase,
   enabled,
   retain,
+  samples,
 }: PhrasePracticeProps) => {
   const intl = useIntl();
-  const [busy, setBusy] = useState(false);
+  const [running, setRunning] = useState<"test" | "record" | null>(null);
   const [outcome, setOutcome] = useState<{
     detected: boolean;
     heard: string;
@@ -300,17 +297,27 @@ const PhrasePractice = ({
     setError(null);
   }, [phrase]);
 
-  const run = async () => {
-    setBusy(true);
+  const detectedCount = samples.filter(
+    (sample) =>
+      sample.kind === kind &&
+      sampleMatchesPhrase(sample, phrase) &&
+      sample.detected !== false,
+  ).length;
+
+  const run = async (mode: "test" | "record") => {
+    setRunning(mode);
     setError(null);
     setOutcome(null);
     try {
-      const result = await runPractice(kind, phrase, retain);
+      const result =
+        mode === "record"
+          ? await recordVoiceActivationSample(kind, phrase)
+          : await testVoiceActivationPhrase(phrase);
       setOutcome({ detected: result.detected, heard: result.heard });
     } catch (cause) {
       setError(errorText(cause));
     } finally {
-      setBusy(false);
+      setRunning(null);
     }
   };
 
@@ -318,31 +325,69 @@ const PhrasePractice = ({
     kind === "start"
       ? intl.formatMessage({ defaultMessage: "Start phrase" })
       : intl.formatMessage({ defaultMessage: "Stop phrase" });
+  const disabled = isPracticeDisabled(enabled, running !== null, phrase);
+  const confirmed = detectedCount >= MIN_PHRASE_SAMPLES;
 
   return (
-    <Stack
-      direction="row"
-      spacing={1.5}
-      sx={{ alignItems: "center", minHeight: 40, flexWrap: "wrap" }}
-    >
-      <Typography variant="body2" sx={{ minWidth: 88 }}>
-        {title}
-      </Typography>
-      <Button
-        size="small"
-        variant="outlined"
-        onClick={() => void run()}
-        disabled={isPracticeDisabled(enabled, busy, phrase)}
+    <Stack spacing={0.5}>
+      <Stack
+        direction="row"
+        spacing={1.5}
+        sx={{ alignItems: "center", minHeight: 40, flexWrap: "wrap" }}
       >
-        {practiceButtonLabel(intl, busy)}
-      </Button>
-      {outcome ? (
-        <PracticeResult
-          text={practiceOutcomeText(intl, outcome)}
-          detected={outcome.detected}
-        />
+        <Typography variant="body2" sx={{ minWidth: 88 }}>
+          {title}
+        </Typography>
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={() => void run("test")}
+          disabled={disabled}
+        >
+          {practiceButtonLabel(intl, running === "test")}
+        </Button>
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={() => void run("record")}
+          disabled={disabled || !retain}
+        >
+          {running === "record" ? (
+            <FormattedMessage defaultMessage="Recording..." />
+          ) : (
+            <FormattedMessage defaultMessage="Record sample" />
+          )}
+        </Button>
+        {outcome ? (
+          <PracticeResult
+            text={practiceOutcomeText(intl, outcome)}
+            detected={outcome.detected}
+          />
+        ) : null}
+        <PracticeError message={error} />
+      </Stack>
+      <Typography
+        variant="caption"
+        color={confirmed ? "success.main" : "text.secondary"}
+        sx={{ pl: 11 }}
+      >
+        {confirmed ? (
+          <FormattedMessage
+            defaultMessage="Confirmed with {count} samples."
+            values={{ count: detectedCount }}
+          />
+        ) : (
+          <FormattedMessage
+            defaultMessage="Recorded {count} of {min} samples."
+            values={{ count: detectedCount, min: MIN_PHRASE_SAMPLES }}
+          />
+        )}
+      </Typography>
+      {!retain ? (
+        <Typography variant="caption" color="text.secondary" sx={{ pl: 11 }}>
+          <FormattedMessage defaultMessage="Turn on Keep recordings to save samples for the three-sample check." />
+        </Typography>
       ) : null}
-      <PracticeError message={error} />
     </Stack>
   );
 };
@@ -374,11 +419,21 @@ const deleteLabel = (
     ? intl.formatMessage({ defaultMessage: "Delete start recording" })
     : intl.formatMessage({ defaultMessage: "Delete stop recording" });
 
+const replaceLabel = (
+  intl: IntlShape,
+  kind: VoiceActivationSampleKind,
+): string =>
+  kind === "start"
+    ? intl.formatMessage({ defaultMessage: "Record a new start sample" })
+    : intl.formatMessage({ defaultMessage: "Record a new stop sample" });
+
 type SavedRecordingRowProps = {
   sample: VoiceActivationSample;
   currentStart: string;
   currentStop: string;
+  replacing: boolean;
   onPlay: () => void;
+  onReplace: () => void;
   onDelete: () => void;
 };
 
@@ -386,7 +441,9 @@ const SavedRecordingRow = ({
   sample,
   currentStart,
   currentStop,
+  replacing,
   onPlay,
+  onReplace,
   onDelete,
 }: SavedRecordingRowProps) => {
   const intl = useIntl();
@@ -413,6 +470,14 @@ const SavedRecordingRow = ({
         </IconButton>
         <IconButton
           size="small"
+          aria-label={replaceLabel(intl, sample.kind)}
+          onClick={onReplace}
+          disabled={replacing}
+        >
+          <RefreshCw {...settingGlyphProps} />
+        </IconButton>
+        <IconButton
+          size="small"
           aria-label={deleteLabel(intl, sample.kind)}
           onClick={onDelete}
         >
@@ -423,8 +488,24 @@ const SavedRecordingRow = ({
         </Typography>
       </Stack>
       <Typography variant="caption" color="text.secondary" sx={{ pl: 7 }}>
-        {sample.phrase ? `${sample.phrase} · ` : null}
+        {sample.transcript ? (
+          <>
+            <FormattedMessage
+              defaultMessage="Heard: {text}"
+              values={{ text: sample.transcript }}
+            />
+            {" · "}
+          </>
+        ) : sample.phrase ? (
+          `${sample.phrase} · `
+        ) : null}
         {recordedAt}
+        {sample.detected === false ? (
+          <>
+            {" · "}
+            <FormattedMessage defaultMessage="Not detected" />
+          </>
+        ) : null}
         {stale ? (
           <>
             {" · "}
@@ -444,6 +525,7 @@ const SavedRecordings = ({
 }: SavedRecordingsProps) => {
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
+  const [replacingId, setReplacingId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const urlRef = useRef<string | null>(null);
   const playTokenRef = useRef(0);
@@ -489,6 +571,20 @@ const SavedRecordings = ({
     }
   };
 
+  const replace = async (sample: VoiceActivationSample) => {
+    // Record against the phrase configured now, not the one the old clip was
+    // saved for, so replacing a stale clip clears the stale marker.
+    const phrase = sample.kind === "start" ? currentStart : currentStop;
+    setReplacingId(sample.id);
+    try {
+      await replaceVoiceActivationSample(sample.kind, phrase, sample.id);
+    } catch (cause) {
+      report(errorText(cause), true);
+    } finally {
+      setReplacingId(null);
+    }
+  };
+
   if (samples.length === 0) {
     return (
       <Typography variant="caption" color="text.secondary">
@@ -505,7 +601,9 @@ const SavedRecordings = ({
           sample={sample}
           currentStart={currentStart}
           currentStop={currentStop}
+          replacing={replacingId === sample.id}
           onPlay={() => void play(sample.id)}
+          onReplace={() => void replace(sample)}
           onDelete={() => void remove(sample.id)}
         />
       ))}
@@ -659,11 +757,13 @@ const TryPhrasesSection = ({
   stopPhrase,
   enabled,
   retain,
+  samples,
 }: {
   startPhrase: string;
   stopPhrase: string;
   enabled: boolean;
   retain: boolean;
+  samples: VoiceActivationSample[];
 }) => (
   <Box sx={sectionSx}>
     <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
@@ -682,12 +782,14 @@ const TryPhrasesSection = ({
         phrase={startPhrase}
         enabled={enabled}
         retain={retain}
+        samples={samples}
       />
       <PhrasePractice
         kind="stop"
         phrase={stopPhrase}
         enabled={enabled}
         retain={retain}
+        samples={samples}
       />
     </Stack>
     {enabled ? (
@@ -908,6 +1010,15 @@ export const VoiceActivationSettingsSection = () => {
         enabled={enabled}
         status={status}
       />
+      {enabled ? (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ display: "block", px: 2, pb: 1 }}
+        >
+          <FormattedMessage defaultMessage="On a Bluetooth headset, holding the microphone switches it to its call profile, so playback sounds like a phone call and the battery drains faster." />
+        </Typography>
+      ) : null}
       <StartPhraseRow
         value={startDraft}
         onChange={setStartDraft}
@@ -951,6 +1062,7 @@ export const VoiceActivationSettingsSection = () => {
         stopPhrase={stopDraft}
         enabled={enabled}
         retain={retain}
+        samples={samples}
       />
       <SettingRow
         settingKey="voice_activation_sensitivity"

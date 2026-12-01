@@ -260,3 +260,34 @@ describe("capVoiceActivationSamples", () => {
     expect(overflow.map((entry) => entry.id)).toEqual(["0", "1"]);
   });
 });
+
+describe("sample detection fields", () => {
+  it("round-trips detected and transcript", () => {
+    const withDetection: VoiceActivationSample = {
+      ...sample("a", "start"),
+      phrase: "hey maus",
+      detected: true,
+      transcript: "hey mouse",
+    };
+    expect(
+      parseVoiceActivationSamples(
+        serializeVoiceActivationSamples([withDetection]),
+      ),
+    ).toEqual([withDetection]);
+  });
+
+  it("drops a sample whose detected flag is not a boolean", () => {
+    const parsed = parseVoiceActivationSamples(
+      JSON.stringify([
+        {
+          id: "a",
+          kind: "start",
+          durationMs: 900,
+          createdAt: 1,
+          detected: "yes",
+        },
+      ]),
+    );
+    expect(parsed).toEqual([]);
+  });
+});

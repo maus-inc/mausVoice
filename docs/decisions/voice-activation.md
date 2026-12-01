@@ -311,3 +311,14 @@ the app data directory and the preferences store holds only a descriptor with
   defaults in one preference write.
 - Concurrent starts coalesce, so two callers cannot each acquire a sidecar lease
   and leak one.
+
+## 2026-11-29 recording-based phrase confirmation
+
+- The recording flow does not train the model. The phrase text stays the source
+  of truth, and the recordings confirm that the local transcription model hears
+  the phrase in the user's voice. Three recognised samples mark the phrase as
+  confirmed; unrecognised samples are kept but do not count.
+- Each sample stores `detected` and `transcript`, so the settings can show what
+  the model heard and mark an unrecognised clip.
+- A replacement is recorded against the current phrase, so replacing a stale
+  clip clears its stale marker.

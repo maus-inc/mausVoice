@@ -204,6 +204,10 @@ export type VoiceActivationSample = {
   createdAt: number;
   /** The phrase the clip was recorded for. Absent on clips saved before this field existed. */
   phrase?: string;
+  /** Whether the clip was recognised as the phrase when it was recorded. */
+  detected?: boolean;
+  /** What the local model heard in the clip. */
+  transcript?: string;
 };
 
 const isSample = (value: unknown): value is VoiceActivationSample => {
@@ -216,7 +220,11 @@ const isSample = (value: unknown): value is VoiceActivationSample => {
     Number.isFinite(candidate.durationMs) &&
     typeof candidate.createdAt === "number" &&
     Number.isFinite(candidate.createdAt) &&
-    (candidate.phrase === undefined || typeof candidate.phrase === "string")
+    (candidate.phrase === undefined || typeof candidate.phrase === "string") &&
+    (candidate.detected === undefined ||
+      typeof candidate.detected === "boolean") &&
+    (candidate.transcript === undefined ||
+      typeof candidate.transcript === "string")
   );
 };
 
