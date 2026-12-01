@@ -1046,6 +1046,52 @@ async voiceActivationStop() : Promise<Result<null, string>> {
 async voiceActivationStatus() : Promise<string> {
     return await TAURI_INVOKE("voice_activation_status");
 },
+/**
+ * Records a short clip from the warm microphone and runs the local matcher on
+ * it, so a user can confirm a phrase works with their voice before enabling.
+ */
+async voiceActivationTestPhrase(args: VoiceActivationTestArgs) : Promise<Result<VoiceActivationTestResult, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_activation_test_phrase", { args }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Records a pronunciation sample, runs the matcher on it, and keeps the clip on
+ * disk when the user asked to retain samples. The descriptor list lives in the
+ * preferences row, so the renderer owns it and only the audio file is written
+ * here.
+ */
+async voiceActivationRecordSample(args: VoiceActivationRecordSampleArgs) : Promise<Result<VoiceActivationRecordSampleResult, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_activation_record_sample", { args }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Returns the stored WAV bytes so the renderer can replay a sample without the
+ * asset protocol or a second device open.
+ */
+async voiceActivationSampleAudio(id: string) : Promise<Result<number[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_activation_sample_audio", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceActivationDeleteSample(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_activation_delete_sample", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async stopKeyListener() : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("stop_key_listener") };
@@ -1772,7 +1818,11 @@ voiceActivationSamples?: string }
 export type UserPreferencesCompareSetExpansionFlagsArgs = { expected: string; flags: string }
 export type UserPreferencesGetArgs = { userId: string }
 export type UserPreferencesSetExpansionFlagsArgs = { flags: string }
+export type VoiceActivationRecordSampleArgs = { sidecarUrl: string; model: string; phrase: string; durationMs: number; retain: boolean }
+export type VoiceActivationRecordSampleResult = { id: string | null; heard: string; detected: boolean; durationMs: number }
 export type VoiceActivationStartArgs = { sidecarUrl: string; model: string; startPhrase: string; stopPhrase: string; sensitivity: Sensitivity }
+export type VoiceActivationTestArgs = { sidecarUrl: string; model: string; phrase: string; durationMs: number }
+export type VoiceActivationTestResult = { heard: string; detected: boolean }
 export type VoquillMigrationActionItem = { kind: string; targetSection: string; count: number; providers: string[] }
 export type VoquillMigrationCounts = { hasProfile: boolean; hasPreferences: boolean; transcriptions: number; dictionaryTerms: number; hotkeys: number; tones: number; appTargets: number; providerEntries: number; providersNeedingAttention: number; localModelsMigrated: number; audioFilesMigrated: number; storageFilesMigrated: number }
 export type VoquillMigrationIssue = { category: string; code: string; detail: string }

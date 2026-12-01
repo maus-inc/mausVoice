@@ -294,10 +294,10 @@ export const deleteVoiceActivationSample = async (
 export const loadVoiceActivationSampleAudio = async (
   id: string,
 ): Promise<Blob> => {
-  const buffer = await invoke<ArrayBuffer>("voice_activation_sample_audio", {
+  const bytes = await invoke<number[]>("voice_activation_sample_audio", {
     id,
   });
-  return new Blob([buffer], { type: "audio/wav" });
+  return new Blob([new Uint8Array(bytes)], { type: "audio/wav" });
 };
 
 const stopVoiceActivation = async (): Promise<void> => {

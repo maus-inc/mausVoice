@@ -13282,14 +13282,9 @@ pub async fn voice_activation_record_sample(
 /// asset protocol or a second device open.
 #[tauri::command]
 #[specta::specta]
-pub fn voice_activation_sample_audio(
-    app: AppHandle,
-    id: String,
-) -> Result<tauri::ipc::Response, String> {
+pub fn voice_activation_sample_audio(app: AppHandle, id: String) -> Result<Vec<u8>, String> {
     let path = sample_path(&app, &id)?;
-    let bytes =
-        std::fs::read(&path).map_err(|error| format!("failed to read the sample: {error}"))?;
-    Ok(tauri::ipc::Response::new(bytes))
+    std::fs::read(&path).map_err(|error| format!("failed to read the sample: {error}"))
 }
 
 #[tauri::command]
