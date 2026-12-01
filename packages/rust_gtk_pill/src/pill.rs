@@ -2144,12 +2144,10 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
     // screen with a panel or a Dock, the pill can never reach `rcMonitor` on that
     // side, so pressing toward it read as no press at all -- silent on exactly the
     // edge a user pushes hardest.
-    let work = pill_monitor(window, state)
-        .map(|monitor| {
-            let area = x11::work_area_rect(&monitor, x11::x11_root_scale(window));
-            (area.x, area.y, area.width, area.height)
-        })
-        .unwrap_or((mx, my, mw, mh));
+    let work = pill_monitor(window, state).map_or((mx, my, mw, mh), |monitor| {
+        let area = x11::work_area_rect(&monitor, x11::x11_root_scale(window));
+        (area.x, area.y, area.width, area.height)
+    });
     let rm = reduced_motion();
     let out = state
         .crossing
@@ -2178,8 +2176,7 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
     let now = drag_clock_now();
     if state.boundary.borrow().is_due(now) {
         state.boundary.borrow().note_poll(now);
-        if let Some(contact) =
-            application_window_contact(window, state, (mx, my, mw, mh), (cx, cy), rm)
+        if let Some(contact) = application_window_contact(window, state, (mx, my, mw, mh), (cx, cy))
         {
             state.boundary_window.set(contact);
             // This measurement belongs to where the pill is now, and the re-home
@@ -2227,11 +2224,16 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
 
 /// How far the pill is pressed into an exposed monitor edge.
 ///
-/// The drag clamp already stops the pill [`rust_pill_shared::edge::EDGE_REST_GAP`]
-/// inside an exposed edge and gives up nothing to a hard fling, so the pill never
-/// *crosses* one -- which is why the window measure cannot describe it. What the
-/// clamp does leave is the gap between where the pointer put the pill and where
-/// the edge allowed it, and that suppressed travel is the pressure.
+/// While edge easing is active the drag clamp stops the pill
+/// [`rust_pill_shared::edge::EDGE_REST_GAP`] inside an exposed edge and gives up
+/// nothing to a hard fling, so the pill never *crosses* one -- which is why the
+/// window measure cannot describe it. That is not unconditional: `edge::ease_axis`
+/// returns the clamped position unchanged when the work area is too small for the
+/// easing band, and there the pill can reach the edge itself.
+///
+/// What the clamp leaves, while it is easing, is the gap between where the pointer
+/// put the pill and where the edge allowed it, and that suppressed travel is the
+/// pressure.
 ///
 /// The comparison is against the same work-area rectangle the clamp uses, offset
 /// by the resting gap, so the two can never disagree about where the edge is.
@@ -2249,12 +2251,14 @@ fn screen_edge_contact(
     state: &PillState,
     work: (f64, f64, f64, f64),
 ) -> rust_pill_shared::boundary::EdgeContact {
-    // Reduced motion removes the elastic shape, and the screen edge is elastic
-    // shape like any other. Its safe gap is already enforced by the drag clamp,
-    // which is not a preference, so nothing is lost by answering here.
-    if crate::pill::reduced_motion() {
-        return rust_pill_shared::boundary::EdgeContact::NONE;
-    }
+    // Reduced motion is deliberately not consulted here. It removes the elastic
+    // *shape* and keeps the indication: `BoundaryInfluence::calm` pins both scales
+    // at 1.0 and still reports `lift` and `contact`, so the border lift and the
+    // contact ring survive the preference. Returning `NONE` here discarded the
+    // press before the shared crate could spend it that way, which left the screen
+    // edge silent under reduced motion while window edges still reported.
+    //
+    // Its safe gap is enforced by the drag clamp, which is not a preference.
     let scale = x11::x11_root_scale(window);
     if !scale.is_finite() || scale <= 0.0 {
         return rust_pill_shared::boundary::EdgeContact::NONE;
@@ -2312,9 +2316,14 @@ fn application_window_contact(
     state: &PillState,
     monitor: (f64, f64, f64, f64),
     centre: (f64, f64),
-    rm: bool,
 ) -> Option<rust_pill_shared::boundary::WindowContact> {
-    if rm || state.backend.get() != Backend::X11 {
+    // Reduced motion is deliberately not consulted here. It removes the elastic
+    // *shape*, and `BoundaryInfluence::calm` does that -- it pins both scales at
+    // 1.0 and keeps `lift` and `contact`, so the border lift and the contact ring
+    // still say the pill has met a window. Answering `NONE` under the preference
+    // disabled window detection entirely on this platform, which meant a GTK user
+    // who asked for less motion got no indication at all from a window edge.
+    if state.backend.get() != Backend::X11 {
         return Some(rust_pill_shared::boundary::WindowContact::NONE);
     }
     let scale = x11::x11_root_scale(window);
@@ -2898,11 +2907,16 @@ mod painted_deformation_tests {
     /// go wrong that no unit test on `boundary.rs` can see: a renderer that
     /// forgets to push it, and a renderer that pushes it twice. Both leave the
     /// model's own numbers correct.
-    fn painted_silhouette(state: &PillState) -> (f64, f64, f64, f64) {
+    /// One painted frame, rendered the way the overlay renders it.
+    ///
+    /// The three readers below -- the silhouette, the ink total and the PNG dump --
+    /// all need exactly this, and keeping three copies of it let the capture path and
+    /// the assertion path drift apart. The ratio of frames to code is the reason the
+    /// setup lives here once.
+    fn render_pill(state: &PillState) -> cairo::ImageSurface {
         let w = DICTATION_WINDOW_WIDTH;
         let h = DICTATION_WINDOW_HEIGHT;
-        let mut surface =
-            cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).expect("surface");
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).expect("surface");
         {
             let cr = cairo::Context::new(&surface).expect("ctx");
             // No backdrop: the overlay clears itself to transparent with
@@ -2913,6 +2927,13 @@ mod painted_deformation_tests {
             // shared surface, so it has to be gone before the pixels are read.
             drop(cr);
         }
+        surface
+    }
+
+    fn painted_silhouette(state: &PillState) -> (f64, f64, f64, f64) {
+        let w = DICTATION_WINDOW_WIDTH;
+        let h = DICTATION_WINDOW_HEIGHT;
+        let mut surface = render_pill(state);
         let stride = surface.stride() as usize;
         let data = surface.data().expect("pixels");
         let (mut x0, mut y0, mut x1, mut y1) = (w as f64, h as f64, -1.0_f64, -1.0_f64);
@@ -2946,13 +2967,7 @@ mod painted_deformation_tests {
     fn painted_ink(state: &PillState) -> f64 {
         let w = DICTATION_WINDOW_WIDTH;
         let h = DICTATION_WINDOW_HEIGHT;
-        let mut surface =
-            cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).expect("surface");
-        {
-            let cr = cairo::Context::new(&surface).expect("ctx");
-            crate::draw::draw_all(&cr, state);
-            drop(cr);
-        }
+        let mut surface = render_pill(state);
         let stride = surface.stride() as usize;
         let data = surface.data().expect("pixels");
         let mut total = 0.0;
@@ -2976,13 +2991,7 @@ mod painted_deformation_tests {
         };
         let w = DICTATION_WINDOW_WIDTH;
         let h = DICTATION_WINDOW_HEIGHT;
-        let mut surface =
-            cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).expect("surface");
-        {
-            let cr = cairo::Context::new(&surface).expect("ctx");
-            crate::draw::draw_all(&cr, state);
-            drop(cr);
-        }
+        let mut surface = render_pill(state);
         let stride = surface.stride() as usize;
         let data = surface.data().expect("pixels");
         let mut raw = Vec::with_capacity(stride * h as usize);
@@ -3151,22 +3160,28 @@ mod painted_deformation_tests {
     /// test does nothing.
     #[test]
     fn record_the_deformation() {
-        // `dump` reads the variable itself and writes nothing when it is unset.
-        if std::env::var_os("PILL_CAPTURE_DIR").is_none() {
-            return;
-        }
+        // This runs whether or not a capture directory is set: `dump` writes nothing
+        // when `PILL_CAPTURE_DIR` is unset, but the timeline and its assertions are
+        // the gate. An earlier version returned early here, so CI validated nothing
+        // about the recorder and a timeline that wrote settled or missing frames
+        // would still have passed.
         let state = recording_state();
         const FRAME_SECONDS: f64 = 1.0 / 60.0;
         // One `advance` per frame, at the same dt a real frame uses. Stepping the
         // integrator to convergence first would write a settled shape on every
         // frame and record no motion at all.
         let mut frame = 0;
+        // Every frame's painted silhouette, so the timeline is asserted rather than
+        // only drawn: `dump` is skipped in CI, and an assertion that never runs is
+        // not evidence.
+        let mut painted: Vec<(f64, f64, f64, f64)> = Vec::new();
         let mut hold = |state: &Rc<PillState>, frames: usize| {
             for _ in 0..frames {
                 state
                     .boundary
                     .borrow_mut()
                     .advance(200.0, FRAME_SECONDS, false);
+                painted.push(painted_silhouette(state));
                 dump(state, &format!("{frame:03}"));
                 frame += 1;
             }
@@ -3218,6 +3233,24 @@ mod painted_deformation_tests {
             .borrow_mut()
             .set_target(rust_pill_shared::boundary::WindowContact::NONE);
         hold(&state, 34);
+
+        // What the recording has to show, asserted from the same frames it writes.
+        // The widths are enough: a window's left edge squeezes the pill on x and
+        // bulges it on y, so a timeline that never moves is a recorder that recorded
+        // nothing, and the two ends are the resting shape to the pixel.
+        let widths: Vec<f64> = painted.iter().map(|(_, _, w, _)| *w).collect();
+        let narrowest = widths.iter().cloned().fold(f64::MAX, f64::min);
+        let widest = widths.iter().cloned().fold(f64::MIN, f64::max);
+        assert!(
+            widest - narrowest > 2.0,
+            "the recording must show a shape change, got {narrowest}..{widest}"
+        );
+        let rest = painted.first().copied().expect("a first frame");
+        let settled = painted.last().copied().expect("a last frame");
+        assert!(
+            (rest.2 - settled.2).abs() <= 1.0 && (rest.3 - settled.3).abs() <= 1.0,
+            "the recording must end at the resting size, started {rest:?} ended {settled:?}"
+        );
     }
 
     fn recording_state() -> Rc<PillState> {
@@ -3445,13 +3478,9 @@ mod painted_deformation_tests {
         state: &PillState,
         contact: rust_pill_shared::boundary::WindowContact,
     ) -> (f64, f64, f64, f64) {
-        state.boundary.borrow_mut().set_target(contact);
-        for _ in 0..600 {
-            state
-                .boundary
-                .borrow_mut()
-                .advance(200.0, 1.0 / 60.0, false);
-        }
+        // Shares `settle` rather than repeating the 600-step loop, so a change to the
+        // spring setup reaches every caller instead of the ones someone remembered.
+        settle(state, contact);
         painted_silhouette(state)
     }
 

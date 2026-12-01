@@ -19,11 +19,18 @@ and keeps `lift` and `contact` intact, so the pill paints its border lift and co
 ring and its outline does not move.
 
 The branch lives in `BoundaryRig::influence`, which is the only way a renderer reads the
-rig. That placement is the decision, not an implementation detail: an earlier version put
-the same `calm` behind `boundary_influence` and then had `BoundaryRig::advance` reset
-itself under the preference, so the measurement was discarded and no renderer ever
-painted the indication this file describes. One accessor that cannot be bypassed is
-worth more than three draw passes each remembering the rule.
+rig for paint. That placement is the decision, not an implementation detail: an earlier
+version put the same `calm` behind `boundary_influence` and then had
+`BoundaryRig::advance` reset itself under the preference, so the measurement was
+discarded and no renderer ever painted the indication this file describes. One accessor
+that cannot be bypassed is worth more than three draw passes each remembering the rule.
+
+Two things sit beside that accessor and are not paint reads, which is why they do not
+contradict it. `boundary_influence` (the free function) still dispatches to `calm()` for
+callers that want the influence for one stateless measurement, and `BoundaryRig::reduced`
+exists so a caller can ask whether the preference is in force. A renderer that painted
+from either instead of from `influence()` would be wrong, but neither is a path the three
+draw passes actually take.
 
 `calm()` is deliberately not `at_rest()`: rest means "no window here", calm means "a
 window is here and this is how we say so".

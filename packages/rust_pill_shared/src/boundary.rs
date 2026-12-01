@@ -134,21 +134,28 @@ pub const CONTACT_RING_ALPHA: f64 = 0.62;
 pub struct WindowContact {
     pub depth_x: f64,
     pub depth_y: f64,
-    /// Which of the window's left/right edges the pill is meeting: `-1` for the
-    /// left edge, `+1` for the right, `0` for none. Meeting the left edge presses
-    /// the pill to the right, into the window.
+    /// The direction the pill is pressed *toward*, as an axis sign: `+1` means
+    /// "toward larger x", `-1` "toward smaller x", `0` none.
+    ///
+    /// It names the push, not the edge, and that is the distinction an earlier
+    /// version of this comment got wrong: it called `-1` "the left edge", while
+    /// `PRESS_LEFT` is the *right* edge -- meeting a window's right edge presses the
+    /// pill leftwards. `horizontal_depth` and `EdgeContact::axes` both assign by
+    /// direction, so anything reading this field must too.
     pub toward_x: i8,
-    /// The same for the window's top/bottom edges: `-1` top, `+1` bottom.
+    /// The same for the vertical axis: `+1` presses down, `-1` presses up.
     pub toward_y: i8,
 }
 
-/// The sign for "this edge presses toward larger x": the window's left edge.
+/// The sign for "pressed toward larger x". This is the window's *left* edge (it
+/// pushes the pill rightwards) and a screen's *left* edge, where the clamp refuses
+/// further travel to the left.
 pub const PRESS_RIGHT: i8 = 1;
-/// The window's right edge, which presses toward smaller x.
+/// Pressed toward smaller x: the window's right edge, or a screen's right edge.
 pub const PRESS_LEFT: i8 = -1;
-/// The window's top edge, which presses downward.
+/// Pressed downward (toward larger y): the window's top edge.
 pub const PRESS_BOTTOM: i8 = 1;
-/// The window's bottom edge, which presses upward.
+/// Pressed upward (toward smaller y): the window's bottom edge.
 pub const PRESS_TOP: i8 = -1;
 
 impl WindowContact {
@@ -424,10 +431,13 @@ fn overlaps_horizontally(pill: MonitorRect, window: MonitorRect) -> bool {
 /// axis so full engagement is reachable at all.
 fn band(window: MonitorRect, pill_extent: f64) -> f64 {
     let reference = window.width.min(window.height);
+    // Order matters: the floor comes first and the pill's own extent caps it after,
+    // so a pill smaller than `WINDOW_MIN_BAND` still gets a band it fits inside.
+    // `clamp` cannot express that -- it panics when the floor exceeds the ceiling --
+    // which is why this stays a max-then-min.
     (reference * WINDOW_BAND_FRACTION)
         .max(WINDOW_MIN_BAND)
-        .min(pill_extent)
-        .max(0.0)
+        .min(pill_extent.max(0.0))
 }
 
 /// How far the pill has crossed one edge, normalised to 0..1.
@@ -652,6 +662,29 @@ pub fn work_area_pressure(
     EdgeContact::of_pressure(px_min, px_max, py_min, py_max)
 }
 
+/// The screen-edge pressure for a pill rectangle against a work area.
+///
+/// This is the whole of what the adapters did around `work_area_pressure`: take a
+/// rectangle, take the pill's centre and half-extents from it, and measure against
+/// the edge system's own resting gap. Windows and macOS had these three lines each,
+/// which is exactly the shape of duplication that lets one platform quietly stop
+/// agreeing with the other. GTK keeps its own path because it measures from the
+/// pointer's *request* rather than from where the pill ended up -- that difference is
+/// load-bearing for the screen edge and is documented there.
+///
+/// Reduced motion is not a parameter. The preference removes the elastic shape and
+/// keeps the indication (`BoundaryInfluence::calm`), so an adapter that answered
+/// `EdgeContact::NONE` under it silently dropped the press; every platform did that
+/// until this became the shared entry point.
+pub fn screen_edge_pressure(pill: MonitorRect, work: MonitorRect) -> EdgeContact {
+    work_area_pressure(
+        (pill.x + pill.width / 2.0, pill.y + pill.height / 2.0),
+        (pill.width / 2.0, pill.height / 2.0),
+        work,
+        crate::edge::EDGE_REST_GAP,
+    )
+}
+
 /// How much further than the resting line the pointer must pull before the
 /// screen edge is at full contact. In units of the edge system's own resting
 /// gap, so the indication is a property of the edge rather than of the display.
@@ -790,29 +823,37 @@ pub struct BoundaryRig {
     painted: Cell<BoundaryInfluence>,
 }
 
+/// The resting rig: no engagement, nothing painted, never polled.
+///
+/// This is the single definition of the resting state; `new()` delegates here.
 impl Default for BoundaryRig {
     fn default() -> Self {
-        Self::new()
+        Self {
+            target: Cell::new(WindowContact::NONE),
+            depth_x: Cell::new(0.0),
+            depth_y: Cell::new(0.0),
+            depth_x_vel: Cell::new(0.0),
+            depth_y_vel: Cell::new(0.0),
+            last_seen: Cell::new(WindowContact::NONE),
+            reduced: Cell::new(false),
+            polled_at: Cell::new(f64::NEG_INFINITY),
+            origin: Cell::new((f64::NAN, f64::NAN)),
+            measured_at: Cell::new((f64::NAN, f64::NAN)),
+            // `at_rest()` is the painted sentinel, not a claim that the pill is at
+            // rest: nothing has been drawn yet, so the first frame must paint
+            // whatever the shape is, including a plain rounded pill.
+            painted: Cell::new(BoundaryInfluence::at_rest()),
+        }
     }
 }
 
 impl BoundaryRig {
+    /// A rig that has measured nothing and drawn nothing.
+    ///
+    /// Delegates to `Default`, so the resting state is written once and a field
+    /// added to the rig cannot end up initialised twice, differently.
     pub fn new() -> Self {
-        Self {
-            depth_x: Cell::new(0.0),
-            depth_x_vel: Cell::new(0.0),
-            depth_y: Cell::new(0.0),
-            depth_y_vel: Cell::new(0.0),
-            reduced: Cell::new(false),
-            target: Cell::new(WindowContact::NONE),
-            last_seen: Cell::new(WindowContact::NONE),
-            polled_at: Cell::new(f64::NEG_INFINITY),
-            origin: Cell::new((f64::NAN, f64::NAN)),
-            measured_at: Cell::new((f64::NAN, f64::NAN)),
-            // Not rest: nothing has been drawn yet, so the first frame must paint
-            // whatever the shape is, including a rounded pill.
-            painted: Cell::new(BoundaryInfluence::at_rest()),
-        }
+        Self::default()
     }
 
     /// Whether the current shape differs from the last one handed to
@@ -1073,12 +1114,14 @@ impl BoundaryRig {
 
 /// The paint-only transform a renderer applies around the pill body.
 ///
-/// Two deformation sources share one transform rather than nesting two, because
-/// nesting multiplies them: a pill crossing a monitor seam while it straddles an
-/// application window edge would be squeezed twice, and the second squeeze would
-/// compound the first's stretch back out. Multiplying the scales and keeping the
-/// larger lift and contact is what makes the two effects compose into one shape
-/// instead of two shapes overlaid.
+/// Two deformation sources share one transform rather than nesting two. The scales
+/// do multiply (`cx * sx`), which is what nesting would do too -- the difference is
+/// that this is one transform, applied once around one body, instead of two nested
+/// ones with two origins to keep in agreement.
+///
+/// The emphasis channels do not compose at all: `lift` and `contact` exist only on
+/// the window influence, and are copied through here. The monitor crossing is a
+/// scale and nothing else, so there is no second candidate to compare against.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PillTransform {
     /// The combined paint scale about the pill centre on each axis.
@@ -1181,8 +1224,8 @@ impl PillTransform {
         let squeeze_y = WINDOW_SQUEEZE * dy;
         let bulge_x = WINDOW_STRETCH * dy * f64::from(u8::from(dx == 0.0));
         let bulge_y = WINDOW_STRETCH * dx * f64::from(u8::from(dy == 0.0));
-        let bw = (w * (1.0 - squeeze_x + bulge_x)).min(w * 1.25).max(1.0);
-        let bh = (h * (1.0 - squeeze_y + bulge_y)).min(h * 1.25).max(1.0);
+        let bw = (w * (1.0 - squeeze_x + bulge_x)).clamp(1.0, w * 1.25);
+        let bh = (h * (1.0 - squeeze_y + bulge_y)).clamp(1.0, h * 1.25);
         // A named side keeps the far end where the layout put it; an unnamed axis
         // grows about the centre, which is symmetric by nature.
         let x = match self.toward_x {
@@ -1398,6 +1441,39 @@ mod tests {
         // The top edge is the other sign on the same axis.
         let ceiling = EdgeContact::of_pressure(0.0, 0.0, EDGE_PRESS_SPAN, 0.0);
         assert_eq!(ceiling.axes().1, (1.0, PRESS_LEFT));
+    }
+
+    #[test]
+    fn screen_edge_pressure_is_the_adapters_arithmetic_without_the_preference() {
+        // The entry point Windows and macOS call. Three properties, each one a bug
+        // that existed before it was shared:
+        //
+        // 1. It measures from the pill's centre and half-extent, not from its
+        //    origin, so a pill parked at the resting line on the left reads zero.
+        // 2. It takes no reduced-motion parameter: the preference belongs to
+        //    `calm()`, and passing it here is what silently dropped the press.
+        // 3. It answers the same thing `work_area_pressure` does for the same inputs.
+        let work = MonitorRect::without_id(0.0, 0.0, 1920.0, 1040.0);
+        let gap = crate::edge::EDGE_REST_GAP;
+        let pill = MonitorRect::without_id(gap, 500.0, 120.0, 32.0);
+        assert_eq!(screen_edge_pressure(pill, work), EdgeContact::NONE);
+
+        let pushed = MonitorRect::without_id(gap - gap, 500.0, 120.0, 32.0);
+        let measured = screen_edge_pressure(pushed, work);
+        assert!(measured.depth_min_x > 0.0, "got {measured:?}");
+
+        assert_eq!(
+            measured,
+            work_area_pressure(
+                (
+                    pushed.x + pushed.width / 2.0,
+                    pushed.y + pushed.height / 2.0
+                ),
+                (pushed.width / 2.0, pushed.height / 2.0),
+                work,
+                gap
+            )
+        );
     }
 
     /// The shared arithmetic both platforms pass through, on both axes.
@@ -1873,7 +1949,7 @@ mod tests {
     fn the_rig_eases_toward_its_target_and_settles() {
         let (pill, window) = crossing_left_edge(24.0);
         let target = window_contact(pill, Some(WindowCover::of(window)), MONITOR);
-        let mut rig = BoundaryRig::new();
+        let mut rig = BoundaryRig::default();
         assert_eq!(rig.influence(), BoundaryInfluence::at_rest());
 
         // One frame cannot reach the target from rest.
@@ -1900,7 +1976,7 @@ mod tests {
     #[test]
     fn the_rig_returns_to_rest_when_the_pill_leaves_the_edge() {
         let (pill, window) = crossing_left_edge(24.0);
-        let mut rig = BoundaryRig::new();
+        let mut rig = BoundaryRig::default();
         for _ in 0..60 {
             rig.set_target(window_contact(pill, Some(WindowCover::of(window)), MONITOR));
             rig.advance(200.0, 1.0 / 60.0, false);
@@ -1927,7 +2003,7 @@ mod tests {
         // and must reach them in one frame, because there is no motion to ease through.
         let (pill, window) = crossing_left_edge(24.0);
         let target = window_contact(pill, Some(WindowCover::of(window)), MONITOR);
-        let mut rig = BoundaryRig::new();
+        let mut rig = BoundaryRig::default();
         rig.set_target(target);
         for _ in 0..30 {
             rig.advance(200.0, 1.0 / 60.0, false);
@@ -1948,11 +2024,52 @@ mod tests {
     }
 
     #[test]
+    fn reduced_motion_still_reports_a_pressed_screen_edge() {
+        // The renderers answer the screen-edge pressure without consulting the
+        // preference, and this is the test that holds them to it. Each of the three
+        // used to return `EdgeContact::NONE` when reduced motion was on, which threw
+        // the press away before `calm()` could spend it on the border lift and the
+        // contact ring -- so a user who asked for less motion got no indication at
+        // all from a desk edge, while window edges still reported.
+        //
+        // The composition is the contract: a pressed edge produces an influence whose
+        // scales are exactly 1.0 and whose emphasis channels are not.
+        let work = MonitorRect::without_id(0.0, 0.0, 1920.0, 1040.0);
+        let gap = crate::edge::EDGE_REST_GAP;
+        let half = (60.0, 16.0);
+        // The pointer has pulled the pill a full span past the resting line.
+        let pressed = work_area_pressure(
+            (work.x + gap + half.0 - gap, work.y + work.height / 2.0),
+            half,
+            work,
+            gap,
+        );
+        assert_ne!(pressed, EdgeContact::NONE, "a pressed edge must report");
+
+        let composed = compose_contact(WindowContact::NONE, pressed);
+        assert!(composed.depth_x > 0.0);
+
+        let calm = composed.calm();
+        assert_eq!(
+            (calm.scale_x, calm.scale_y),
+            (1.0, 1.0),
+            "reduced motion must not move the silhouette"
+        );
+        assert!(calm.lift > 0.0, "the border must still lift: {calm:?}");
+        assert!(
+            calm.contact > 0.0,
+            "the contact ring must still appear: {calm:?}"
+        );
+        assert!(calm.emphasised());
+        assert!(!calm.deformed(), "the geometry must be untouched: {calm:?}");
+    }
+
+    #[test]
     fn reduced_motion_reports_nothing_when_there_is_no_window() {
         // The other half of the same contract: no window, no indication. A calm
         // influence that outlived its window would leave the pill permanently
         // outlined against nothing.
-        let mut rig = BoundaryRig::new();
+        let mut rig = BoundaryRig::default();
         rig.set_target(WindowContact::NONE);
         assert_eq!(
             rig.advance(200.0, 1.0 / 60.0, true),
@@ -2237,7 +2354,7 @@ mod tests {
 
     #[test]
     fn a_re_home_forgets_the_window_but_jitter_does_not() {
-        let rig = BoundaryRig::new();
+        let rig = BoundaryRig::default();
         assert!(
             !rig.stale_for(10.0, 10.0),
             "the first frame is never a move"
@@ -2259,7 +2376,7 @@ mod tests {
     fn a_moving_pill_is_re_read_sooner_than_a_parked_one() {
         // The query is the expensive half of the feature, so there are two clocks:
         // slow for a pill sitting still, fast while its shape is still easing.
-        let mut rig = BoundaryRig::new();
+        let mut rig = BoundaryRig::default();
         let (pill, window) = crossing_left_edge(24.0);
         rig.note_poll(0.0);
         assert!(!rig.is_due(WINDOW_POLL_SECONDS * 0.5));
@@ -2279,7 +2396,7 @@ mod tests {
 
     #[test]
     fn an_armed_gesture_reads_at_once_and_only_once() {
-        let rig = BoundaryRig::new();
+        let rig = BoundaryRig::default();
         rig.note_poll(100.0);
         assert!(!rig.is_due(100.01));
         rig.invalidate();
@@ -2293,7 +2410,7 @@ mod tests {
 
     #[test]
     fn the_rig_ignores_a_garbage_contact_instead_of_diverging() {
-        let mut rig = BoundaryRig::new();
+        let mut rig = BoundaryRig::default();
         let garbage = WindowContact {
             depth_x: f64::NAN,
             depth_y: f64::INFINITY,
@@ -2406,14 +2523,14 @@ mod tests {
 
     #[test]
     fn the_first_frame_is_due_so_a_launch_queries_at_once() {
-        let rig = BoundaryRig::new();
+        let rig = BoundaryRig::default();
         assert!(rig.is_due(0.0));
         assert!(rig.is_due(1_000.0));
     }
 
     #[test]
     fn the_poll_gate_holds_for_the_interval_and_then_reopens() {
-        let rig = BoundaryRig::new();
+        let rig = BoundaryRig::default();
         rig.note_poll(10.0);
         assert!(!rig.is_due(10.0));
         assert!(!rig.is_due(10.0 + WINDOW_POLL_SECONDS * 0.99));
@@ -2424,7 +2541,7 @@ mod tests {
 
     #[test]
     fn a_garbage_clock_neither_opens_the_gate_nor_moves_it() {
-        let rig = BoundaryRig::new();
+        let rig = BoundaryRig::default();
         rig.note_poll(f64::NAN);
         assert!(rig.is_due(0.0), "a NaN read must not close the gate");
         rig.note_poll(5.0);
@@ -2437,7 +2554,7 @@ mod tests {
         // The drag case: without this the first frame of a drag reads a
         // measurement from up to half a second ago, because the interval that
         // protects the window server does not know a gesture just began.
-        let rig = BoundaryRig::new();
+        let rig = BoundaryRig::default();
         rig.note_poll(10.0);
         assert!(!rig.is_due(10.1), "inside the interval");
         rig.invalidate();
@@ -2448,7 +2565,7 @@ mod tests {
 
     #[test]
     fn forgetting_the_window_does_not_rearm_the_poll() {
-        let mut rig = BoundaryRig::new();
+        let mut rig = BoundaryRig::default();
         rig.note_poll(20.0);
         rig.reset();
         assert!(!rig.is_due(20.1), "a reset must not become a query");
@@ -2457,7 +2574,7 @@ mod tests {
     #[test]
     fn reset_forgets_a_deformation_that_is_still_moving() {
         let (pill, window) = crossing_left_edge(24.0);
-        let mut rig = BoundaryRig::new();
+        let mut rig = BoundaryRig::default();
         rig.set_target(window_contact(pill, Some(WindowCover::of(window)), MONITOR));
         rig.advance(200.0, 1.0 / 60.0, false);
         assert!(rig.animating());

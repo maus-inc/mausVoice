@@ -180,10 +180,19 @@ differ, and a reviewer should know them before reading a frame:
   query against the window server, so no message can simulate it, and a clip here
   shows the undeflected pill whatever the scenario says. That path is evidenced
   instead by the raster of the draw pass in
-  `docs/assets/pill-window-boundary-deformation.png`, produced by
-  `painted_deformation_tests` in `packages/rust_gtk_pill`, which records one frame
-  per integrator step and asserts the measured silhouette of each. State the
-  limitation in the pull request rather than captioning such a clip as the feature.
+  `docs/assets/pill-window-boundary-deformation.png`.
+
+  Its provenance, stated so it can be reproduced rather than assumed: the test
+  `painted_deformation_tests` in `packages/rust_gtk_pill` renders each frame with
+  `crate::draw::draw_all` onto a Cairo ARGB32 surface and asserts its measured
+  silhouette. With `PILL_CAPTURE_DIR` set it also writes each frame as raw
+  little-endian BGRA (`<name>.bgra`, `DICTATION_WINDOW_WIDTH` x
+  `DICTATION_WINDOW_HEIGHT`). Nothing in the repository converts that to a PNG:
+  the PNG is a labelled contact sheet assembled from those frames by hand, one
+  silhouette per state, and no script in this tree regenerates it. Treat the PNG
+  as evidence of what the draw pass produced, and treat `PILL_CAPTURE_DIR` plus
+  the asserted silhouette as the reproducible part. State the limitation in the
+  pull request rather than captioning such a clip as the feature.
 
 Stage text is laid out with Pango, so Chinese and Korean fall back to the Noto CJK
 faces, as on a desktop. Those faces are not vendored and `doctor` does not check them: a

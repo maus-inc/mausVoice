@@ -198,11 +198,13 @@ fn paint_pill_attached(
 
 /// The one paint-only transform for this frame.
 ///
-/// Both deformation sources are composed here rather than nested, so a pill that
-/// is crossing a monitor seam while it straddles an application window edge
-/// carries one shape instead of two multiplied ones. Nothing here moves the
-/// pill: the transform is pushed around the body and popped again, which is why
-/// hit regions and saved positions are unaffected (issue #428).
+/// Both deformation sources are composed into one transform here rather than
+/// applied as two nested ones, so a pill crossing a monitor seam while it
+/// straddles an application window edge gets one push/pop around one body instead
+/// of two, with two origins to keep in agreement. The scales do multiply, by
+/// design: that is what `pill_transform` is for. Nothing here moves the pill --
+/// the transform is pushed around the body and popped again -- which is why hit
+/// regions and saved positions are unaffected (issue #428).
 pub(crate) fn pill_paint_transform(state: &PillState) -> rust_pill_shared::boundary::PillTransform {
     rust_pill_shared::boundary::pill_transform(
         state.crossing.borrow().scales(),

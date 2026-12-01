@@ -1578,32 +1578,6 @@ fn crossing_identity(
 /// Pure and separate from the query so the flip can be tested: on a display above
 /// the primary the flip is a translation as well as a reflection, and a rect that
 /// skips it lands in the wrong band of whatever window it is compared against.
-/// How far the pill is pressed into an exposed display edge.
-///
-/// Shared shape with the GTK and Windows adapters: the drag clamp stops the pill
-/// one resting gap inside an exposed edge and gives nothing to a hard flick, so
-/// the pill never crosses one and the window measure cannot describe it. The
-/// suppressed travel -- how much further than the resting line the pointer is
-/// pulling -- is the pressure, in units of the gap.
-fn edge_pressure_for(
-    pill: rust_pill_shared::edge::MonitorRect,
-    monitor: rust_pill_shared::edge::MonitorRect,
-    reduced_motion: bool,
-) -> rust_pill_shared::boundary::EdgeContact {
-    if reduced_motion {
-        return rust_pill_shared::boundary::EdgeContact::NONE;
-    }
-    // Both axes from the shared crate: a pill pressed into the left edge behaves
-    // like one pressed into the Dock, and the arithmetic cannot drift between the
-    // three platforms.
-    rust_pill_shared::boundary::work_area_pressure(
-        (pill.x + pill.width / 2.0, pill.y + pill.height / 2.0),
-        (pill.width / 2.0, pill.height / 2.0),
-        monitor,
-        rust_pill_shared::edge::EDGE_REST_GAP,
-    )
-}
-
 fn pill_screen_rect(
     frame: NSRect,
     content_offset: (f64, f64),
@@ -1622,6 +1596,64 @@ fn pill_screen_rect(
         ),
         primary_top,
     )
+}
+
+/// How far the pill is pressed into an exposed display edge.
+///
+/// Shared shape with the GTK and Windows adapters: the drag clamp stops the pill
+/// one resting gap inside an exposed edge and gives nothing to a hard flick, so
+/// the pill never crosses one and the window measure cannot describe it. The
+/// suppressed travel -- how much further than the resting line the pointer is
+/// pulling -- is the pressure, in units of the gap.
+fn edge_pressure_for(
+    pill: rust_pill_shared::edge::MonitorRect,
+    monitor: rust_pill_shared::edge::MonitorRect,
+) -> rust_pill_shared::boundary::EdgeContact {
+    // No reduced-motion branch here, on purpose. The preference removes the elastic
+    // shape and keeps the indication: `BoundaryInfluence::calm` pins both scales at
+    // 1.0 and still reports `lift` and `contact`, so the border lift and contact
+    // ring survive it. Returning `NONE` here lost the screen-edge press entirely
+    // under the preference while window edges still reported, which is the one
+    // thing the two channels exist to avoid.
+    //
+    // Both axes from the shared crate: a pill pressed into the left edge behaves
+    // like one pressed into the Dock, and the arithmetic cannot drift between the
+    // three platforms. The centre and half-extent arithmetic that used to live here
+    // is `screen_edge_pressure` now, shared with the Windows adapter.
+    rust_pill_shared::boundary::screen_edge_pressure(pill, monitor)
+}
+
+/// The visible frame of the screen the pill's centre is on, in the published
+/// top-down space, or `None` when no screen contains it.
+///
+/// The drag clamp holds the pill inside this rectangle, not inside `frame`: Dock and
+/// menu-bar space is not somewhere the pill may rest. Measuring edge pressure against
+/// the full `frame` therefore made the Dock side of a display silent, because the pill
+/// can never get near `frame`'s edge there, and the press a user aims at the Dock read
+/// as zero. The window half still uses the full frame, because a window reaching under
+/// the menu bar is still a window the pill can meet.
+unsafe fn worked_area_at(cx_up: f64, cy_up: f64) -> Option<Rect> {
+    let screens = screens();
+    let count: usize = msg_send![screens, count];
+    let primary: id = if count > 0 {
+        msg_send![screens, objectAtIndex:0usize]
+    } else {
+        return None;
+    };
+    let pf: NSRect = msg_send![primary, frame];
+    let primary_top = pf.origin.y + pf.size.height;
+    for i in 0..count {
+        let screen: id = msg_send![screens, objectAtIndex:i];
+        let frame: NSRect = msg_send![screen, frame];
+        if cx_up >= frame.origin.x
+            && cx_up < frame.origin.x + frame.size.width
+            && cy_up >= frame.origin.y
+            && cy_up < frame.origin.y + frame.size.height
+        {
+            return Some(to_top_down(screen_visible_frame(screen), primary_top));
+        }
+    }
+    None
 }
 
 /// Full bounds of the screen containing the pill center, plus the center
@@ -1693,10 +1725,15 @@ extern "C" {
     /// be these constants: `CFDictionaryGetValue` compares the key by identity
     /// or content depending on the dictionary's callbacks, and a C string
     /// literal is not a `CFString` at all.
-    static kCGWindowOwnerPID: id;
-    static kCGWindowLayer: id;
-    static kCGWindowBounds: id;
-    static kCGWindowOwnerName: id;
+    ///
+    /// `CFStringRef` is an opaque pointer, so these are declared `*const c_void`
+    /// rather than `id`. Typed as `id` they needed an `as *const c_void` on
+    /// every use, and that cast is exactly what a real type error hides behind:
+    /// an `id` that was not a `CFString` would have compiled just as silently.
+    static kCGWindowOwnerPID: *const c_void;
+    static kCGWindowLayer: *const c_void;
+    static kCGWindowBounds: *const c_void;
+    static kCGWindowOwnerName: *const c_void;
 }
 
 /// `CGRect` from `CoreGraphics`. Declared here rather than imported so the
@@ -1713,17 +1750,26 @@ struct CGRect {
 /// centre, in the top-down screen space the window list reports, or `None` when
 /// there is none to report.
 ///
-/// `point` is the pill's painted centre in window-local top-down points, which
-/// is the same point the display lookups use: the host window is a transparent
-/// canvas several times the pill's size, so a point taken from the window alone
-/// would name a window the pill is not over.
+/// `point` is the pill's painted centre in top-down *screen* points, the space
+/// `CGWindowListCopyWindowInfo` reports its bounds in. It is already converted:
+/// the caller builds it from `pill_screen_rect`, which adds the window frame and
+/// applies the primary-display flip. Do not add the window frame back in here --
+/// the point is not window-local, and the host window is a transparent canvas
+/// several times the pill's size, so a point taken from the frame alone would name
+/// a window the pill is not over.
 ///
 /// The list is ordered front to back, so the first ordinary window containing
 /// the point is the one on top. Everything that cannot be a boundary is skipped
 /// rather than guessed at: windows in a non-zero layer, any window of this
-/// process, and entries whose bounds cannot be read. The desktop shell is left
-/// to the shared code, which rejects it by extent so all three platforms agree
-/// on what counts.
+/// process, and entries whose bounds cannot be read.
+///
+/// The desktop is handled in two layers, and an earlier comment here described
+/// neither of them. `WINDOW_LIST_EXCLUDE_DESKTOP` is a first pass that keeps the
+/// wallpaper and its elements out of the list at the API. What survives that is
+/// still identified here, by owner name, and reported as
+/// [`WindowCover::shell`]; the shared crate then rejects it through `is_shell` in
+/// `WindowCover::meets` -- by the flag, not by extent. Extent could not do it: a
+/// fullscreen video and a wallpaper are the same rectangle.
 unsafe fn foreground_window_at(
     point: (f64, f64),
 ) -> Option<rust_pill_shared::boundary::WindowCover> {
@@ -1792,8 +1838,8 @@ unsafe fn foreground_window_at(
 /// The number stored under an exported `CFStringRef` key, or a value that
 /// matches no window. `CFNumber` is toll-free bridged to `NSNumber`, so
 /// `intValue` reads it without a separate `CFNumberGetValue` call.
-unsafe fn number_at(dict: id, key: id) -> Option<i32> {
-    let value = unsafe { CFDictionaryGetValue(dict, key as *const c_void) } as id;
+unsafe fn number_at(dict: id, key: *const c_void) -> Option<i32> {
+    let value = unsafe { CFDictionaryGetValue(dict, key) } as id;
     if value.is_null() {
         return None;
     }
@@ -1853,7 +1899,7 @@ fn is_desktop_owner_name(name: &str) -> bool {
 
 /// The window's owner name, or an empty string when the entry carries none.
 unsafe fn window_owner_name(dict: id) -> String {
-    let value = unsafe { CFDictionaryGetValue(dict, kCGWindowOwnerName as *const c_void) } as id;
+    let value = unsafe { CFDictionaryGetValue(dict, kCGWindowOwnerName) } as id;
     if value.is_null() {
         return String::new();
     }
@@ -1881,7 +1927,7 @@ unsafe fn window_owner(dict: id) -> i32 {
 /// read. A sheet, a window being torn down and an entry from another user
 /// session can arrive without usable bounds.
 unsafe fn window_bounds(dict: id) -> Option<CGRect> {
-    let value = unsafe { CFDictionaryGetValue(dict, kCGWindowBounds as *const c_void) } as id;
+    let value = unsafe { CFDictionaryGetValue(dict, kCGWindowBounds) } as id;
     if value.is_null() {
         return None;
     }
@@ -1957,13 +2003,31 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
                 pill.width,
                 pill.height,
             );
+            // The screen-edge half is measured against the *visible* frame, which is
+            // the rectangle the drag clamp actually holds the pill inside, so a press
+            // aimed at the Dock or the menu bar reports at its real resting line. The
+            // window half keeps the full frame above, because a window that reaches
+            // under the menu bar is still a window the pill can meet.
+            //
+            // Under reduced motion the window half is discarded by `calm()` anyway --
+            // it reports no geometry -- so the walk over every on-screen window is
+            // skipped rather than paid for and thrown away. The screen-edge half is
+            // still measured: that is the half `calm()` keeps, as a border lift and a
+            // contact ring.
+            let work = worked_area_at(point.0, point.1).map_or(monitor, |w| {
+                rust_pill_shared::edge::MonitorRect::without_id(w.x, w.y, w.width, w.height)
+            });
             rust_pill_shared::boundary::compose_contact(
                 rust_pill_shared::boundary::window_contact(
                     pill_rect,
-                    foreground_window_at(point),
+                    if rm {
+                        None
+                    } else {
+                        foreground_window_at(point)
+                    },
                     monitor,
                 ),
-                edge_pressure_for(pill_rect, monitor, rm),
+                edge_pressure_for(pill_rect, work),
             )
         };
         state.boundary.borrow_mut().set_target(contact);

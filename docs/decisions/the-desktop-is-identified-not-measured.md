@@ -37,9 +37,13 @@ special-casing fullscreen (it needs two rules where one tag does the work).
 
 ## Consequences
 
-The two cases are now separable on every platform, and a newly discovered shell --
-a different compositor's desktop window, a screensaver -- is fixed by naming it rather
-than by retuning a number.
+The two cases are now separable on every platform that queries windows at all --
+Windows, macOS and X11. Wayland is the exception and not a gap in this rule: a client
+is not told where its own surface is, let alone another application's, so it returns no
+contact and the shell-versus-application question never arises there.
+
+A newly discovered shell -- a different compositor's desktop window, a screensaver -- is
+fixed by naming it rather than by retuning a number.
 
 `Finder` is deliberately *not* named as the shell. It was, briefly, on the theory
 that some sessions attribute the desktop to it -- but Finder owns every Finder

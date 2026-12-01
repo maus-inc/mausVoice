@@ -3041,7 +3041,7 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
         let work_rect = monitor_work_area_at(cx, cy).unwrap_or(monitor_rect);
         let contact = rust_pill_shared::boundary::compose_contact(
             rust_pill_shared::boundary::window_contact(pill_rect, window_rect, monitor_rect),
-            edge_pressure_for(pill_rect, work_rect, rm),
+            edge_pressure_for(pill_rect, work_rect),
         );
         state.boundary.borrow_mut().set_target(contact);
     }
@@ -3061,31 +3061,38 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
 
 /// How far the pill is pressed into an exposed monitor edge.
 ///
-/// Shared shape with the GTK adapter: the drag clamp stops the pill one resting
-/// gap inside an exposed edge and gives nothing to a hard fling, so the pill never
-/// crosses one and the window measure cannot describe it. The suppressed travel --
+/// Shared shape with the GTK adapter: *while edge easing is active* the drag clamp
+/// stops the pill one resting gap inside an exposed edge and gives nothing to a
+/// hard fling, so the pill never crosses one and the window measure cannot describe
+/// it. Easing is not universal: `edge::ease_axis` returns the clamped position
+/// unchanged when the work area is too small for the band, and in that fallback the
+/// pill can reach the edge itself. The pressure read here stays correct either way,
+/// because it compares against the same work rectangle the clamp uses. The
+/// suppressed travel --
 /// how much further than the resting line the pointer is pulling -- is the
 /// pressure, read in units of the gap so it is a property of the edge rather than
 /// of the display.
 fn edge_pressure_for(
     pill: rust_pill_shared::edge::MonitorRect,
     monitor: rust_pill_shared::edge::MonitorRect,
-    reduced_motion: bool,
 ) -> rust_pill_shared::boundary::EdgeContact {
+    // Reduced motion is not consulted here, and that is deliberate. The preference
+    // removes the elastic *shape*, not the indication: `BoundaryInfluence::calm`
+    // keeps `lift` and `contact` and pins both scales at 1.0, so a user who asked
+    // for less motion still gets the border lift and the contact ring when the pill
+    // meets the desk edge. Answering `NONE` here threw the press away before the
+    // shared crate could spend it that way, which left the screen edge silent under
+    // the preference while window edges still reported.
+    //
     // The safe gap is enforced by the drag clamp, which is not a preference, so
-    // reduced motion only removes the elastic shape.
-    if reduced_motion {
-        return rust_pill_shared::boundary::EdgeContact::NONE;
-    }
+    // nothing here depends on the preference either.
+    //
     // Both axes come from the shared crate, so a pill pressed into the left edge
     // behaves like one pressed into the taskbar and the three platforms cannot
-    // drift apart on the resting-line arithmetic.
-    rust_pill_shared::boundary::work_area_pressure(
-        (pill.x + pill.width / 2.0, pill.y + pill.height / 2.0),
-        (pill.width / 2.0, pill.height / 2.0),
-        monitor,
-        rust_pill_shared::edge::EDGE_REST_GAP,
-    )
+    // drift apart on the resting-line arithmetic. The centre and half-extent
+    // arithmetic that used to live here is `screen_edge_pressure` now, shared with
+    // the macOS adapter.
+    rust_pill_shared::boundary::screen_edge_pressure(pill, monitor)
 }
 
 /// The window classes Windows uses for the desktop itself.
@@ -3119,9 +3126,12 @@ fn is_desktop_class(class: &str) -> bool {
 ///   and would otherwise always be the window under its own pointer;
 /// * an invisible window, which occupies no screen the user can see.
 ///
-/// Screen-sized windows are not rejected here: the desktop shell is rejected by
-/// extent in the shared model, so all three platforms agree on it, and a
-/// maximised application window legitimately spans the monitor on one axis.
+/// Screen-sized windows are not rejected here. A maximised application window
+/// legitimately spans the monitor, and the desktop is named by its window class
+/// (`DESKTOP_CLASSES`) and reported as `WindowCover::shell`, which the shared
+/// model rejects through `is_shell` in `WindowCover::meets`. That rejection is by
+/// the flag, not by extent: a fullscreen video and a wallpaper are the same
+/// rectangle, so an extent test could not tell them apart.
 fn is_boundary_window(owner: u32, own_pid: u32, visible: bool) -> bool {
     owner != 0 && owner != own_pid && visible
 }

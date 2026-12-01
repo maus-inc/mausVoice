@@ -16,14 +16,22 @@ requires no platform query, and it "just works" for anything visible.
 
 ## Decision
 
-Each layer rejects on a property the window server states, and nothing reads pixels:
+Each layer rejects on a property the window server states, and nothing reads pixels.
+The properties differ per platform, and the list below is X11's, because those are the
+names in that layer:
 
-- the pill's own toplevel, by handle;
-- unmapped or unviewable windows, by `map_state`;
-- zero-extent windows, by the extent;
-- override-redirect popups, by `override_redirect`;
+- the pill's own toplevel, by handle (every platform);
+- unmapped or unviewable windows, by `map_state` (X11);
+- zero-extent windows, by the extent (every platform, through `usable`);
+- override-redirect popups, by `override_redirect` (X11);
 - the desktop shell, by identity (see
   `the-desktop-is-identified-not-measured.md`).
+
+Windows has no `map_state` or `override_redirect` to read: it rejects by owner
+(`GetWindowThreadProcessId` for the pill's own pid, zero for a stale handle) and by
+`IsWindowVisible`. macOS rejects by layer (anything but `kCGWindowLayer == 0`) and by
+the owner pid the list reports. Each platform states what it has, and all three hand the
+shared crate a rectangle and, where they can name it, the shell tag.
 
 Rejected: pixel inspection. It cannot tell the pill's own rendering from an
 application's, it cannot run without a composited frame, it puts image analysis on the

@@ -18,8 +18,12 @@ combine and no answer to the question. Adding the monitor edge made it urgent.
 There is also a measurement problem underneath it. An applied window edge is
 measured as *depth crossed*: how far the pill has travelled past the edge line. An
 exposed monitor edge cannot be measured that way at all, because the pill is never
-allowed to cross it. `edge::ease_axis` clamps the pill one `EDGE_REST_GAP` inside,
-and a hard fling still gets no closer. Depth crossed is therefore structurally zero
+allowed to cross it. `edge::ease_axis` pulls the pill one `EDGE_REST_GAP` inside and a
+hard fling gets no closer. This is a property of the easing path, not a guarantee: a work
+area too small to fit `EDGE_REST_GAP` on both sides of the pill takes the hard-clamp
+fallback instead, and there the pill can reach the edge. The pressure arithmetic reads the
+same work rectangle either way, so its answer stays correct in that case even though the
+resting gap does not hold. Depth crossed is therefore structurally zero
 against every exposed edge, and reusing the window measure would describe a contact
 that cannot happen -- the deformation would never fire on the screen edge no matter
 how hard the user dragged into it.

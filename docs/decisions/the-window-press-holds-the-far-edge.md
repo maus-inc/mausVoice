@@ -32,6 +32,12 @@ was met: the pressed side moves inward and the far edge stays exactly where the 
 it, while the perpendicular axis grows about the centre. It is a rectangle, not a
 transform, because keeping one edge still is not something a scale about a point can do.
 
+The growth is conditional on the perpendicular axis *not* being pressed itself. With one
+axis engaged the free axis bulges; in a corner both axes are engaged, so both compress and
+the pill shrinks on both, which `body_rect` expresses by gating each bulge on the other
+axis's depth being zero. A corner is the one place the pill should look most squeezed, and
+it did grow by 1% until that gate was added.
+
 The monitor seam keeps its centred scale, because that is what a display edge is: half
 the pill is over the seam, so a squish about the pill's own centre is the honest shape.
 `PillTransform` carries it as `crossing_x`/`crossing_y` separately from the combined
