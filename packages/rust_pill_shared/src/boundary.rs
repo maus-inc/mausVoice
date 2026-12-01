@@ -52,9 +52,17 @@ pub const WINDOW_MIN_BAND: f64 = 24.0;
 /// pill straddles the edge, so the same peak would read as a much bigger event.
 pub const WINDOW_SQUEEZE: f64 = 0.06;
 
-/// Peak stretch on the perpendicular axis. Same relationship to
-/// [`crate::deform::CROSS_STRETCH`] as the squeeze above.
-pub const WINDOW_STRETCH: f64 = 0.04;
+/// Peak stretch on the perpendicular axis.
+///
+/// Same relationship to [`crate::deform::CROSS_STRETCH`] as the squeeze above,
+/// with one correction measured on the pixels: at 0.04 the perpendicular axis
+/// grew less than the pressed axis lost (0.06 x 32 against 0.04 x 120), so the
+/// pill got *smaller* overall the harder it pressed. Total painted ink at full
+/// contact came out below rest -- the resting pill was the loudest state -- which
+/// is the opposite of what a press should say. At 0.07 the bulge on the short axis
+/// pays for the squeeze on the long one and the press reads as the pill being
+/// pushed rather than eaten.
+pub const WINDOW_STRETCH: f64 = 0.07;
 
 /// How often a renderer re-reads the application window.
 ///
@@ -867,13 +875,15 @@ impl PillTransform {
         } else {
             0.0
         };
-        // The symmetric model first: each axis squeezes by its own depth and bulges by
-        // the other's. That is the shape a contact with no side named gets, and it is
-        // what a renderer draws when it only knows the depths.
+        // Each axis squeezes by its own depth. An axis bulges only when the *other*
+        // axis is pressed and it is not, because that is the only case where there is
+        // room to give: a pill wedged into a corner has no free axis to bulge into, so
+        // it compresses on both. Bulging both when both are pressed made the pill grow
+        // by 1% in a corner, which is the one place it should look most squeezed.
         let squeeze_x = WINDOW_SQUEEZE * dx;
         let squeeze_y = WINDOW_SQUEEZE * dy;
-        let bulge_x = WINDOW_STRETCH * dy;
-        let bulge_y = WINDOW_STRETCH * dx;
+        let bulge_x = WINDOW_STRETCH * dy * f64::from(u8::from(dx == 0.0));
+        let bulge_y = WINDOW_STRETCH * dx * f64::from(u8::from(dy == 0.0));
         let bw = (w * (1.0 - squeeze_x + bulge_x)).min(w * 1.25).max(1.0);
         let bh = (h * (1.0 - squeeze_y + bulge_y)).min(h * 1.25).max(1.0);
         // A named side keeps the far end where the layout put it; an unnamed axis

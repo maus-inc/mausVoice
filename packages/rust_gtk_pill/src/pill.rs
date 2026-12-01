@@ -3186,26 +3186,35 @@ mod painted_deformation_tests {
     }
 
     #[test]
-    fn meeting_both_axes_paints_the_composed_scale_and_the_contact_ring() {
-        use rust_pill_shared::boundary::{WindowContact, WINDOW_SQUEEZE, WINDOW_STRETCH};
+    fn a_pill_in_a_corner_compresses_on_both_axes() {
+        use rust_pill_shared::boundary::{WindowContact, WINDOW_SQUEEZE};
         let state = recording_state();
         let (_, _, pw, ph) =
             draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
         settle(&state, WindowContact::on_axes(1.0, 1.0));
-        let (_, y, w, h) = painted_silhouette(&state);
-        // Both axes engaged: each squeezes and each is stretched by the other.
-        let expected = 1.0 - WINDOW_SQUEEZE + WINDOW_STRETCH;
+        let (_, _, w, h) = painted_silhouette(&state);
+        // Both axes engaged: neither has a free axis to bulge into, so the pill gets
+        // smaller on both. It used to grow by 1% here, because each axis was still
+        // being stretched by the other -- the one place the pill should look most
+        // squeezed was the place it looked least.
+        let expected = 1.0 - WINDOW_SQUEEZE;
         assert!(
             (w - pw * expected).abs() <= 2.0,
-            "composed width {w} vs {}",
+            "corner width {w} vs {}",
             pw * expected
         );
         assert!(
             (h - ph * expected).abs() <= 2.0,
-            "composed height {h} vs {}",
+            "corner height {h} vs {}",
             ph * expected
         );
-        let _ = y;
+        // The width is the assertion that discriminates: the contact ring is stroked
+        // inside the body but its width is fixed, so on the 32px axis the ring's
+        // outward edge lands where the squeezed body's edge would have been and the
+        // height reads unchanged. The old "grows in a corner" bug showed up as a
+        // *wider* pill, so width is where it is caught.
+        assert!(w < pw, "a corner press must narrow: {w} vs {pw}");
+        assert!(h <= ph, "a corner press must never grow: {h} vs {ph}");
     }
 
     /// The painted silhouette of a *contact*, not of a raw depth.
@@ -3360,6 +3369,35 @@ mod painted_deformation_tests {
         );
         assert!(calm.contact_ring_px() > 0.0, "and still show the ring");
         assert!(full.scale_x < 1.0, "and the elastic path must still deform");
+    }
+
+    /// A press must gain emphasis, not lose it.
+    ///
+    /// Every part of this was individually defensible and the sum was wrong: the
+    /// body shrinks by 6% when it meets a window, the border brightens, and the
+    /// ring was dimmer than the border it sat inside. Measured on the pixels, full
+    /// contact painted *less* ink than rest, so the resting pill was the loudest
+    /// state and the press was the quiet one. Total ink is the right measure here
+    /// because it is what the eye integrates over the whole glyph.
+    #[test]
+    fn a_press_paints_more_ink_than_rest() {
+        let state = recording_state();
+        let rest = painted_ink(&state);
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact::on_axes(1.0, 0.0));
+        for _ in 0..30 {
+            state
+                .boundary
+                .borrow_mut()
+                .advance(200.0, 1.0 / 60.0, false);
+        }
+        let pressed = painted_ink(&state);
+        assert!(
+            pressed > rest,
+            "a press must be more visible than rest: {pressed} vs {rest}"
+        );
     }
 
     #[test]
