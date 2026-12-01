@@ -302,6 +302,9 @@ const SPOKEN_PUNCTUATION_ENTRIES: ReadonlyArray<SpokenPunctuationEntry> = [
   { phrase: "euro sign", replacement: "€" },
   { phrase: "pound sign", replacement: "£" },
   { phrase: "percent sign", replacement: "%" },
+  { phrase: "open quote", replacement: '"' },
+  { phrase: "close quote", replacement: '"' },
+  { phrase: "end quote", replacement: '"' },
   { phrase: "semi colon", replacement: ";" },
   { phrase: "semicolon", replacement: ";" },
   { phrase: "comma", replacement: ",", ambiguous: true },
@@ -883,6 +886,21 @@ const sentenceCapitalizationEdits = (
       confidence: 0.9,
     });
   }
+  // A dictated paragraph break starts a sentence and carries no terminator.
+  // The newline is required, so "9 a.m." keeps its lower case m.
+  for (const match of text.matchAll(/\n[ \t]*\n?[ \t]*([a-z])/gu)) {
+    const start = (match.index ?? 0) + match[0].length - 1;
+    if (isProtectedIndex(spans, start)) continue;
+    edits.push({
+      start,
+      end: start + 1,
+      replacement: match[1].toUpperCase(),
+      ruleId: "punctuation.sentence-capital",
+      category: "punctuation",
+      priority: 32,
+      confidence: 0.9,
+    });
+  }
   return edits;
 };
 
@@ -1235,6 +1253,12 @@ const applyCleanupRules = (
   trace: string[],
 ): string => {
   let text = out;
+  // Spoken punctuation converts first. "new line" is a command, and once it is
+  // a newline the stutter pass below no longer reads the word before it and the
+  // word after it as a repeat to collapse.
+  if (profile.cleanup.spokenPunctuation) {
+    text = applyRule(text, SPOKEN_PUNCTUATION_RULE, dictionaryTerms, trace);
+  }
   if (profile.cleanup.selfCorrections) {
     text = runSelfCorrectionRules(text, dictionaryTerms, trace);
   }
@@ -1248,9 +1272,6 @@ const applyCleanupRules = (
   }
   if (profile.cleanup.fillers) {
     text = runFillerRules(text, dictionaryTerms, startsSentence, trace);
-  }
-  if (profile.cleanup.spokenPunctuation) {
-    text = applyRule(text, SPOKEN_PUNCTUATION_RULE, dictionaryTerms, trace);
   }
   if (profile.cleanup.spokenForms) {
     text = applySpokenFormsOutsideProtected(text, dictionaryTerms);
@@ -1286,10 +1307,48 @@ const applyPunctuationPasses = (
   return questions.text;
 };
 
+/** Facts about the dictation that the rules need but the profile cannot hold. */
+type CorrectionContext = {
+  /** The dictation language. Every punctuation cue here is English. */
+  language?: string;
+};
+
+/**
+ * Restores boundaries when the user kept punctuation on, and always for the
+ * structured formats.
+ *
+ * Email, bullets and notes read sentences to find the greeting, the paragraphs
+ * and the list items. With the toggle off they used to collapse into one
+ * run-on line, which is not a preference the user could have wanted, it is a
+ * broken format. Prose follows the toggle exactly and is left alone here.
+ */
+const restoreBoundaries = (
+  text: string,
+  profile: LocalStyleProfile,
+  dictionaryTerms: readonly string[],
+  context: CorrectionContext,
+  trace: string[],
+): string => {
+  const structured = profile.format !== "prose";
+  if (!profile.grammar.punctuation && !structured) return text;
+  const restored = restorePunctuation(text, dictionaryTerms, {
+    listMode: profile.format === "bullets" || profile.format === "notes",
+    // The formatter finds a sentence by its capital, so a structured format
+    // capitalises the starts of the sentences it inserts even with the toggle
+    // off. Without that the bullets stay one run-on line, which is the defect
+    // this pass exists to prevent. Prose keeps the speaker's case.
+    capitalize: true,
+    language: context.language,
+  });
+  trace.push(...restored.ruleIds);
+  return restored.text;
+};
+
 const applyGrammarRules = (
   out: string,
   profile: LocalStyleProfile,
   dictionaryTerms: readonly string[],
+  context: CorrectionContext,
   trace: string[],
 ): string => {
   let text = out;
@@ -1305,12 +1364,12 @@ const applyGrammarRules = (
   if (profile.grammar.articles) {
     text = applyRule(text, ARTICLE_RULE, dictionaryTerms, trace);
   }
-  if (profile.grammar.punctuation) {
-    const restored = restorePunctuation(text, dictionaryTerms, {
-      listMode: profile.format === "bullets" || profile.format === "notes",
-    });
-    trace.push(...restored.ruleIds);
-    text = applyRule(restored.text, QUARTER_RULE, dictionaryTerms, trace);
+  text = restoreBoundaries(text, profile, dictionaryTerms, context, trace);
+  // A structured format finishes the sentences it restored: the formatter
+  // splits on the capital after a terminator, so leaving the speaker's case
+  // alone here would hand it one run-on block.
+  if (profile.grammar.punctuation || profile.format !== "prose") {
+    text = applyRule(text, QUARTER_RULE, dictionaryTerms, trace);
     text = runRules(text, PUNCTUATION_RULES, dictionaryTerms, trace);
     text = applyPunctuationPasses(text, dictionaryTerms, trace);
   }
@@ -1379,6 +1438,7 @@ const correctChunk = (
   startsSentence: boolean,
   profile: LocalStyleProfile,
   dictionaryTerms: readonly string[],
+  context: CorrectionContext,
   trace: string[],
 ): string => {
   let out = applyCleanupRules(
@@ -1388,7 +1448,7 @@ const correctChunk = (
     startsSentence,
     trace,
   );
-  out = applyGrammarRules(out, profile, dictionaryTerms, trace);
+  out = applyGrammarRules(out, profile, dictionaryTerms, context, trace);
   out = applyConcisionRules(out, profile, dictionaryTerms, trace);
   out = applyRegisterAndContractionRules(out, profile, dictionaryTerms, trace);
   out = applySpellingVariantRules(out, profile, dictionaryTerms, trace);
@@ -1421,6 +1481,7 @@ export const runLocalCorrections = (
   raw: string,
   profile: LocalStyleProfile,
   dictionaryTerms: readonly string[] = [],
+  context: CorrectionContext = {},
 ): { text: string; ruleIds: string[] } => {
   const ruleIds: string[] = [];
   const joined = splitIntoChunks(raw)
@@ -1431,13 +1492,14 @@ export const runLocalCorrections = (
         chunk.startsSentence,
         profile,
         dictionaryTerms,
+        context,
         trace,
       );
       ruleIds.push(...trace);
       return corrected;
     })
     .join("");
-  if (!profile.grammar.punctuation) {
+  if (!profile.grammar.punctuation && profile.format === "prose") {
     return { text: joined, ruleIds: [...new Set(ruleIds)] };
   }
   const text = ensureSentencePunctuation(joined, true);

@@ -51,6 +51,12 @@ const FORMAT_TO_TONE: Readonly<Record<LocalStyleFormat, string>> = {
 
 export type LocalStyleOptions = {
   dictionaryTerms?: readonly string[];
+  /**
+   * The dictation language. The punctuation cues are English-only, so a
+   * non-English dictation skips that pass instead of having English sentence
+   * boundaries written into it.
+   */
+  language?: string;
 };
 
 export type LocalStyleResult = {
@@ -144,6 +150,7 @@ export const applyLocalStyle = (
     trimmed,
     profile,
     dictionaryTerms,
+    { language: options.language },
   );
   if (!corrected.trim()) return { text: corrected, ruleIds };
 

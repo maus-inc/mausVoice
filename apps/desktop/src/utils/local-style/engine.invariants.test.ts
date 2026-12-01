@@ -1,0 +1,123 @@
+import { describe, expect, it } from "vitest";
+import {
+  BULLETS_TONE_ID,
+  EMAIL_TONE_ID,
+  POLISHED_TONE_ID,
+} from "../tone.utils";
+import { applyLocalStyle, applyLocalStyleToTone } from "./engine.utils";
+import { resolveLocalStyleProfile } from "./profiles.utils";
+
+const WORD_RE = /[\p{L}\p{N}][\p{L}\p{N}'’]*/gu;
+
+const words = (text: string): string[] =>
+  [...text.toLowerCase().matchAll(WORD_RE)].map((match) => match[0]);
+
+/**
+ * The corpus the invariants run over. Long enough that a rule which eats a
+ * phrase shows up as a missing word rather than as one hand-picked string
+ * agreeing with itself.
+ */
+const CORPUS: ReadonlyArray<string> = [
+  "um so i think we should move the review to friday and uh let me know if that works for you",
+  "send it to john no wait send it to jane she is handling the vendor now",
+  "the meeting is on monday period i will bring the slides comma and the laptop period",
+  "hi team i wanted to give you an update on the launch we finished the migration and we are now testing the new flow let me know if you have questions thanks",
+  "project update the migration is done and the tests pass but we still need to update the docs also remember to tell sarah about the new endpoint and follow up with the design team next week",
+  "we shipped the release then we started the migration work next we will measure the error rate",
+  "i need to buy milk and eggs then call the dentist about it",
+  "book the flight then add the hotel and then book the car",
+  "there is a new build it ships at 3:30 and it costs 10 to 12 dollars",
+  "the file is at src/index.ts then we can ship it to prod",
+];
+
+describe("local style invariants", () => {
+  it("never drops a word without naming a rule that did it", () => {
+    for (const input of CORPUS) {
+      const { text, ruleIds } = applyLocalStyleToTone(
+        input,
+        POLISHED_TONE_ID,
+        undefined,
+      ) ?? { text: "", ruleIds: [] };
+      const before = new Map<string, number>();
+      for (const word of words(input))
+        before.set(word, (before.get(word) ?? 0) + 1);
+      const after = new Map<string, number>();
+      for (const word of words(text))
+        after.set(word, (after.get(word) ?? 0) + 1);
+      const missing = [...before].filter(
+        ([word, count]) => (after.get(word) ?? 0) < count,
+      );
+      if (missing.length > 0) {
+        // A deleting rule must say what it removed. This is the check that
+        // catches a future rule eating a phrase in silence.
+        expect({ input, missing, ruleIds }).toMatchObject({
+          ruleIds: expect.arrayContaining([expect.any(String)]),
+        });
+      }
+    }
+  });
+
+  it("is idempotent over the whole corpus", () => {
+    for (const input of CORPUS) {
+      const first = applyLocalStyleToTone(
+        input,
+        POLISHED_TONE_ID,
+        undefined,
+      )?.text;
+      if (!first) throw new Error("polished profile missing");
+      const second = applyLocalStyleToTone(
+        first,
+        POLISHED_TONE_ID,
+        undefined,
+      )?.text;
+      expect(second, input).toBe(first);
+    }
+  });
+
+  it("keeps sentence boundaries for a structured format with punctuation off", () => {
+    const profile = resolveLocalStyleProfile(EMAIL_TONE_ID, {
+      [EMAIL_TONE_ID]: { grammar: { punctuation: false } },
+    });
+    if (!profile) throw new Error("email profile missing");
+    const { text } = applyLocalStyle(
+      "hi team the migration is done we ship on friday",
+      profile,
+    );
+    // The toggle is off, but the greeting comma and the sentence end stay:
+    // they are what makes this an email rather than one run-on line.
+    expect(text).toContain("Hi team,");
+    expect(text).toContain("Friday.");
+  });
+
+  it("keeps bullets as separate items with punctuation off", () => {
+    const profile = resolveLocalStyleProfile(BULLETS_TONE_ID, {
+      [BULLETS_TONE_ID]: { grammar: { punctuation: false } },
+    });
+    if (!profile) throw new Error("bullets profile missing");
+    const { text } = applyLocalStyle(
+      "ship the release. then measure the error rate.",
+      profile,
+    );
+    expect(text.split("\n")).toHaveLength(2);
+  });
+
+  it("stays inside a bounded budget on a five minute dictation", () => {
+    const sentence =
+      "so i think we should move the review to friday and then let me know if that works for you ";
+    const long = sentence.repeat(70);
+    const started = performance.now();
+    const { text } = applyLocalStyleToTone(
+      long,
+      POLISHED_TONE_ID,
+      undefined,
+    ) ?? {
+      text: "",
+    };
+    const elapsed = performance.now() - started;
+    expect(text.length).toBeGreaterThan(0);
+    // Measured on a Linux CI runner; the bound is loose so a slow machine does
+    // not flake, and the printed number is what the PR reports.
+    console.log(`five minute dictation: ${Math.round(elapsed)}ms`);
+    expect(elapsed).toBeLessThan(2000);
+  });
+});

@@ -1,3 +1,4 @@
+import { isEnglishSanitizeLanguage } from "../sanitize-language.utils";
 import type { ProtectedSpan } from "./protected-spans.utils";
 import {
   findProtectedSpans,
@@ -229,9 +230,55 @@ const SUBJECT_VERBS: ReadonlySet<string> = new Set([
   "would",
 ]);
 
-/** Words a pronoun never starts a sentence after, because they subordinate it. */
+/**
+ * Words a pronoun never starts a sentence after, because they take the clause
+ * that follows as their complement.
+ */
 const SUBORDINATORS: ReadonlySet<string> = new Set([
   "and",
+  "assume",
+  "assumed",
+  "believe",
+  "believed",
+  "bet",
+  "expect",
+  "expected",
+  "feel",
+  "felt",
+  "forget",
+  "forgot",
+  "guess",
+  "guessed",
+  "hear",
+  "heard",
+  "hope",
+  "hoped",
+  "know",
+  "knew",
+  "mean",
+  "meant",
+  "notice",
+  "noticed",
+  "realise",
+  "realised",
+  "realize",
+  "realized",
+  "reckon",
+  "remember",
+  "remembered",
+  "say",
+  "said",
+  "see",
+  "saw",
+  "suppose",
+  "tell",
+  "told",
+  "think",
+  "thought",
+  "wish",
+  "Wished",
+  "wonder",
+  "wondered",
   "as",
   "at",
   "because",
@@ -336,16 +383,20 @@ const DEGREE_WORDS: ReadonlySet<string> = new Set([
   "soon",
 ]);
 
+/**
+ * Adverbs that take a comma when they open a sentence.
+ *
+ * Sequencers ("then", "next", "finally") are deliberately absent: modern style
+ * guides omit the comma after them, and "Then, we started" reads as an older
+ * house style than the rest of the app. Adverbs of attitude still take one,
+ * because without it the reader attaches them to the previous clause.
+ */
 const LEADING_ADVERBIALS: ReadonlySet<string> = new Set([
   "actually",
   "admittedly",
-  "also",
-  "anyway",
   "basically",
   "clearly",
   "essentially",
-  "finally",
-  "first",
   "fortunately",
   "frankly",
   "generally",
@@ -354,18 +405,12 @@ const LEADING_ADVERBIALS: ReadonlySet<string> = new Set([
   "ideally",
   "importantly",
   "interestingly",
-  "meanwhile",
-  "next",
   "obviously",
   "otherwise",
-  "plus",
-  "second",
   "simply",
   "still",
   "surprisingly",
-  "then",
   "therefore",
-  "third",
   "unfortunately",
   "usually",
 ]);
@@ -375,6 +420,27 @@ const GREETING_HEADS: ReadonlySet<string> = new Set([
   "hey",
   "hello",
   "dear",
+]);
+
+/**
+ * Collectives after a greeting are not names, so they keep the speaker's case
+ * down: "Hi team," is the register, "Hi Team," is a title.
+ */
+const GREETING_COLLECTIVES: ReadonlySet<string> = new Set([
+  "all",
+  "customers",
+  "engineering",
+  "everybody",
+  "everyone",
+  "folks",
+  "guys",
+  "leadership",
+  "marketing",
+  "ops",
+  "sales",
+  "support",
+  "team",
+  "there",
 ]);
 
 /** A word after a greeting that starts the sentence rather than name a person. */
@@ -557,6 +623,12 @@ const cueBoundary = (
   const start = tokens[index].start;
   if (overlapsProtectedSpan(start, start + cue.length, spans)) return null;
   const cut = absorbConjunction(tokens, index, lastBoundary);
+  // Dictation often already carries the comma, and a second pass over the
+  // engine's own output must not stack another one.
+  const alreadyMarked = /[.,;:!?]$/u.test(
+    text.slice(0, tokens[cut].start).trimEnd(),
+  );
+  if (alreadyMarked && !cue.split) return null;
   const sentenceStart = sentenceStartOf(text, tokens, lastBoundary, cut);
   const mark: Boundary["mark"] = cue.split
     ? opensQuestion(tokens, sentenceStart, cut)
@@ -569,12 +641,30 @@ const cueBoundary = (
     .join(" ");
   const afterCue = tokens[index + cue.length]?.start ?? start;
   // Only a cue the list never needs is dropped. An absorbed conjunction before
-  // the cue is skipped, but the cue itself stays.
-  const textStart = listMode && DROPPED_IN_LIST.has(phrase) ? afterCue : start;
+  // the cue is skipped, but the cue itself stays. Whatever the cue's own words
+  // do not cover, such as an emoji typed after it, is kept: dropping the gap
+  // wholesale deleted it.
+  const cueEnd = tokens[index + cue.length - 1]?.end ?? afterCue;
+  const gap = text.slice(cueEnd, afterCue);
+  const keptStart = cueEnd + (gap.length - gap.trimStart().length);
+  const textStart =
+    listMode && DROPPED_IN_LIST.has(phrase)
+      ? keptStart < afterCue
+        ? keptStart
+        : afterCue
+      : start;
   return { index: cut, mark, textStart };
 };
 
-/** A pronoun that opens a long clause starts a sentence of its own. */
+/**
+ * A pronoun that opens a clause with a verb starts a sentence of its own.
+ *
+ * "Send it to jane she is handling the vendor" is two sentences, and "she is"
+ * is the signal. Two shapes block the split. A reporting verb takes the
+ * clause as its complement, so "I think he is right" stays one sentence. An
+ * infinitive before the pronoun closes the sentence first, so "in order to
+ * ship we need tests" stays one too.
+ */
 const pronounBoundary = (
   tokens: readonly Token[],
   index: number,
@@ -583,8 +673,14 @@ const pronounBoundary = (
   const opensClause =
     SENTENCE_SUBJECTS.has(tokens[index].lower) &&
     SUBJECT_VERBS.has(tokens[index + 1]?.lower ?? "") &&
-    !SUBORDINATORS.has(tokens[index - 1]?.lower ?? "");
-  if (sinceBoundary < 7 || !opensClause) return null;
+    !SUBORDINATORS.has(tokens[index - 1]?.lower ?? "") &&
+    // "in order to ship we need tests" is one clause, and the infinitive
+    // before the pronoun is what closes the sentence, not the pronoun.
+    !(
+      tokens[index - 2]?.lower === "to" &&
+      IMPERATIVE_OPENERS.has(tokens[index - 1]?.lower ?? "")
+    );
+  if (sinceBoundary < MIN_WORDS_BEFORE_SPLIT || !opensClause) return null;
   return { index, mark: ".", textStart: tokens[index].start };
 };
 
@@ -677,10 +773,23 @@ const capitalizeAt = (text: string, index: number): string => {
   return `${text.slice(0, index)}${head.toUpperCase()}${text.slice(index + 1)}`;
 };
 
+/**
+ * The width of one character, in UTF-16 units.
+ *
+ * A sentence that opens with an emoji starts inside a surrogate pair, and
+ * slicing it one unit wide emits half a pair, which renders as a replacement
+ * glyph. Every other character is one unit.
+ */
+const firstCharLength = (text: string, index: number): number => {
+  const codePoint = text.codePointAt(index);
+  return codePoint !== undefined && codePoint > 0xffff ? 2 : 1;
+};
+
 const assemble = (
   text: string,
   tokens: readonly Token[],
   boundaries: readonly Boundary[],
+  capitalize: boolean,
 ): string => {
   if (boundaries.length === 0) return text;
   let out = "";
@@ -689,12 +798,18 @@ const assemble = (
     let cut = tokens[boundary.index].start;
     while (cut > cursor && /\s/u.test(text.charAt(cut - 1))) cut -= 1;
     out += text.slice(cursor, cut);
+    // A boundary replaces a weak trailing mark rather than stacking on it. The
+    // speaker dictated "Tuesday," and the next clause starts a sentence, so the
+    // comma goes and the full stop takes its place, not "Tuesday,.".
+    if (boundary.mark !== ",") out = out.replace(/[,;:]$/u, "");
     out += `${boundary.mark} `;
-    out +=
-      boundary.mark === ","
-        ? text.charAt(boundary.textStart)
-        : capitalizeAt(text, boundary.textStart).charAt(boundary.textStart);
-    cursor = boundary.textStart + 1;
+    const head =
+      capitalize && boundary.mark !== ","
+        ? capitalizeAt(text, boundary.textStart)
+        : text;
+    const width = firstCharLength(text, boundary.textStart);
+    out += head.slice(boundary.textStart, boundary.textStart + width);
+    cursor = boundary.textStart + width;
   }
   return out + text.slice(cursor);
 };
@@ -710,7 +825,7 @@ const withTrailingMark = (sentence: string, mark: string): string => {
 const capitalizeWord = (word: string): string =>
   word.length === 0 ? word : word[0].toUpperCase() + word.slice(1);
 
-const addGreetingComma = (sentence: string): string => {
+const addGreetingComma = (sentence: string, capitalize: boolean): string => {
   const tokens = tokenize(sentence);
   if (tokens.length < 3) return sentence;
   if (!GREETING_HEADS.has(tokens[0].lower)) return sentence;
@@ -719,8 +834,12 @@ const addGreetingComma = (sentence: string): string => {
   const after = sentence.slice(target.end);
   if (/^\s*,/u.test(after)) return sentence;
   const head = sentence.slice(0, target.start);
-  const name = capitalizeWord(sentence.slice(target.start, target.end));
-  return `${head}${name},${after}`;
+  const word = sentence.slice(target.start, target.end);
+  const keepsCase =
+    !capitalize ||
+    GREETING_COLLECTIVES.has(word.toLowerCase()) ||
+    /\p{Lu}/u.test(word);
+  return `${head}${keepsCase ? word : capitalizeWord(word)},${after}`;
 };
 
 const addLeadingAdverbialComma = (sentence: string): string => {
@@ -754,12 +873,15 @@ const sentenceSpans = (text: string): Array<{ start: number; end: number }> => {
 
 const withSentenceCommas = (
   text: string,
+  capitalize: boolean,
 ): { text: string; changed: boolean } => {
   let changed = false;
   const rebuilt = sentenceSpans(text)
     .map((span) => {
       const original = text.slice(span.start, span.end);
-      const next = addLeadingAdverbialComma(addGreetingComma(original));
+      const next = addLeadingAdverbialComma(
+        addGreetingComma(original, capitalize),
+      );
       if (next !== original) changed = true;
       return next;
     })
@@ -781,10 +903,25 @@ const withSentenceCommas = (
 export const restorePunctuation = (
   text: string,
   dictionaryTerms: readonly string[] = [],
-  options: { listMode?: boolean } = {},
+  options: {
+    listMode?: boolean;
+    /**
+     * False leaves the speaker's casing alone. Structured formats call this
+     * pass with the user's capitalization setting off, because the sentence
+     * boundaries are what make an email or a list a format rather than one
+     * run-on line.
+     */
+    capitalize?: boolean;
+    /** The dictation language. Every cue in this pass is English. */
+    language?: string;
+  } = {},
 ): { text: string; ruleIds: string[] } => {
   const trimmed = text.trim();
   if (!trimmed) return { text: trimmed, ruleIds: [] };
+  if (!isEnglishSanitizeLanguage(options.language)) {
+    return { text: trimmed, ruleIds: [] };
+  }
+  const capitalize = options.capitalize ?? true;
   const tokens = tokenize(trimmed);
   const spans = findProtectedSpans(trimmed, dictionaryTerms);
   const boundaries = findBoundaries(
@@ -793,8 +930,10 @@ export const restorePunctuation = (
     spans,
     options.listMode ?? false,
   );
-  const assembled = capitalizeAt(assemble(trimmed, tokens, boundaries), 0);
-  const sentences = withSentenceCommas(assembled);
+  const assembled = capitalize
+    ? capitalizeAt(assemble(trimmed, tokens, boundaries, capitalize), 0)
+    : assemble(trimmed, tokens, boundaries, capitalize);
+  const sentences = withSentenceCommas(assembled, capitalize);
   const spansAfter = sentenceSpans(sentences.text);
   const lastSpan = spansAfter.at(-1);
   const tail = lastSpan

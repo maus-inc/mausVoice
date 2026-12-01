@@ -278,6 +278,20 @@ const DICTATION_CASES: ReadonlyArray<{
   expected: string;
 }> = [
   {
+    name: "keeps a dictated comma inside the sentence, not at its end",
+    toneId: POLISHED_TONE_ID,
+    input:
+      "so um we we need to ship the build on monday no wait tuesday comma and then i will send an update to the team question mark",
+    expected:
+      "We need to ship the build on Tuesday. Then I will send an update to the team?",
+  },
+  {
+    name: "keeps a dictated paragraph break between two paragraphs",
+    toneId: POLISHED_TONE_ID,
+    input: "the migration is done new paragraph we ship on friday",
+    expected: "The migration is done\n\nWe ship on Friday.",
+  },
+  {
     name: "restores the boundaries of a spoken update",
     toneId: POLISHED_TONE_ID,
     input:
@@ -298,7 +312,9 @@ const DICTATION_CASES: ReadonlyArray<{
     toneId: POLISHED_TONE_ID,
     input:
       "send it to john no wait send it to jane she is handling the vendor now",
-    expected: "Send it to jane she is handling the vendor now.",
+    // "she is" opens a second sentence, so the name that follows the
+    // self-correction is not glued to it.
+    expected: "Send it to jane. She is handling the vendor now.",
   },
   {
     name: "honours dictated punctuation words",
@@ -314,7 +330,7 @@ const DICTATION_CASES: ReadonlyArray<{
     input:
       "hi team i wanted to give you an update on the launch we finished the migration and we are now testing the new flow let me know if you have questions thanks",
     expected:
-      "Hi Team, I wanted to give you an update on the launch. We finished the migration and we are now testing the new flow.\n\nLet me know if you have questions.\n\nThanks.",
+      "Hi team, I wanted to give you an update on the launch. We finished the migration and we are now testing the new flow.\n\nLet me know if you have questions.\n\nThanks.",
   },
   {
     name: "asks a chat question with the right mark",
@@ -333,12 +349,18 @@ const DICTATION_CASES: ReadonlyArray<{
       "- I need to buy milk eggs and bread\n- Call the dentist\n- Finish the quarterly report before Friday",
   },
   {
-    name: "files an action from a status update",
+    name: "files a request as an action even when it opens with a status",
     toneId: NOTES_TONE_ID,
     input:
       "project update the migration is done and the tests pass but we still need to update the docs also remember to tell sarah about the new endpoint and follow up with the design team next week",
     expected:
-      "Actions\n- [ ] Project update the migration is done and the tests pass, but we still need to update the docs\n- [ ] Also, remember to tell sarah about the new endpoint\n- [ ] Follow up with the design team next week",
+      "Actions\n- [ ] Project update the migration is done and the tests pass, but we still need to update the docs\n- [ ] Also remember to tell sarah about the new endpoint\n- [ ] Follow up with the design team next week",
+  },
+  {
+    name: "files a status note as a note",
+    toneId: NOTES_TONE_ID,
+    input: "project update the migration is done",
+    expected: "Notes\n- Project update the migration is done",
   },
 ];
 

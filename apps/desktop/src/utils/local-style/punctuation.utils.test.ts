@@ -3,10 +3,17 @@ import { restorePunctuation } from "./punctuation.utils";
 
 const restore = (
   text: string,
-  options: { listMode?: boolean; terms?: readonly string[] } = {},
+  options: {
+    listMode?: boolean;
+    terms?: readonly string[];
+    capitalize?: boolean;
+    language?: string;
+  } = {},
 ): string =>
   restorePunctuation(text, options.terms ?? [], {
     listMode: options.listMode ?? false,
+    capitalize: options.capitalize,
+    language: options.language,
   }).text;
 
 describe("restorePunctuation", () => {
@@ -31,7 +38,7 @@ describe("restorePunctuation", () => {
   it("splits a clause the speaker opened with then", () => {
     expect(
       restore("i need to buy milk and eggs then call the dentist about it"),
-    ).toBe("I need to buy milk and eggs. Then, call the dentist about it");
+    ).toBe("I need to buy milk and eggs. Then call the dentist about it");
   });
 
   it("splits a request that follows a statement", () => {
@@ -45,7 +52,7 @@ describe("restorePunctuation", () => {
   it("takes the conjunction with the clause it introduces", () => {
     expect(
       restore("we shipped the release and then we started the migration work"),
-    ).toBe("We shipped the release. Then, we started the migration work");
+    ).toBe("We shipped the release. Then we started the migration work");
   });
 
   it("puts a comma before but when a clause follows", () => {
@@ -98,7 +105,57 @@ describe("restorePunctuation", () => {
   it("never rewrites a protected span", () => {
     expect(
       restore("the file is at src/index.ts then we can ship it to prod"),
-    ).toBe("The file is at src/index.ts. Then, we can ship it to prod");
+    ).toBe("The file is at src/index.ts. Then we can ship it to prod");
+  });
+
+  it("leaves a dictation in another language alone", () => {
+    const german = "ich denke wir sollten das meeting auf freitag verschieben";
+    expect(restore(german, { language: "de" })).toBe(german);
+    expect(restore(german, { language: "en-US" })).not.toBe(german);
+  });
+
+  it("keeps the speaker's casing when capitalization is off", () => {
+    expect(
+      restorePunctuation(
+        "the meeting is on monday then we ship the release",
+        [],
+        { capitalize: false },
+      ).text,
+    ).toBe("the meeting is on monday. then we ship the release");
+  });
+
+  it("keeps an emoji whole when a list cue is dropped before it", () => {
+    // The drop moves the new sentence's start onto the emoji, which is a
+    // surrogate pair in UTF-16. Slicing it one unit wide emitted half a pair.
+    const out = restore("book the flight then \u{1F44D} add the hotel", {
+      listMode: true,
+    });
+    expect(out).toContain("\u{1F44D}");
+    expect(out).not.toContain("\uFFFD");
+  });
+
+  it("keeps numbers, times, versions and money intact", () => {
+    expect(
+      restore(
+        "the build is 3.5 seconds the version is v1.2 and the call is at 3:30 it costs 10 to 12 dollars",
+      ),
+    ).toBe(
+      "The build is 3.5 seconds the version is v1.2 and the call is at 3:30 it costs 10 to 12 dollars",
+    );
+  });
+
+  it("returns empty and whitespace-only input unchanged", () => {
+    expect(restore("")).toBe("");
+    expect(restore("   \n\t ")).toBe("");
+  });
+
+  it("leaves a single word alone", () => {
+    expect(restore("thanks")).toBe("Thanks");
+  });
+
+  it("leaves CJK input untouched", () => {
+    const cjk = "\u4f1a\u8bae\u5b89\u6392\u5728\u5468\u4e94";
+    expect(restore(cjk)).toBe(cjk);
   });
 
   it("is idempotent", () => {

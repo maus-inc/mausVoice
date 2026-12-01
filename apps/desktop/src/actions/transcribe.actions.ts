@@ -670,6 +670,7 @@ const applyEngineStyle = (
   state: AppState,
   dictionaryTerms: readonly string[] | undefined,
   reason: string,
+  language: string,
 ): { styled: string | null; failed: boolean } => {
   try {
     return {
@@ -678,7 +679,7 @@ const applyEngineStyle = (
           rawTranscript,
           toneId,
           state.settings.localStyleProfiles,
-          { dictionaryTerms },
+          { dictionaryTerms, language },
           customProfileId,
         )?.text ?? null,
       failed: false,
@@ -727,6 +728,7 @@ const resolveStyledText = (
   state: AppState,
   dictionaryTerms: readonly string[] | undefined,
   reason: string,
+  language: string,
 ): { styled: string | null; failed: boolean } => {
   const engine = applyEngineStyle(
     rawTranscript,
@@ -735,6 +737,7 @@ const resolveStyledText = (
     state,
     dictionaryTerms,
     reason,
+    language,
   );
   if (engine.styled !== null || reason === "local-mode") return engine;
   return {
@@ -793,6 +796,7 @@ const buildFastLocalStyle = ({
   metadata,
   dictionaryTerms,
   reason,
+  language,
 }: LocalStyleRequest): { styled: string; fastDurationMs: number } | null => {
   const state = getAppState();
   const tone = getToneById(state, toneId);
@@ -807,6 +811,7 @@ const buildFastLocalStyle = ({
     state,
     dictionaryTerms,
     reason,
+    language,
   );
 
   if (styled === null) {

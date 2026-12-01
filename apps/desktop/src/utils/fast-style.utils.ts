@@ -561,7 +561,11 @@ export const ensureSentencePunctuation = (
   const trimmed = sentence.trim();
   if (!trimmed) return "";
   if (ENDS_SENTENCE_RE.test(trimmed)) return trimmed;
-  return isFinal ? `${trimmed}.` : trimmed;
+  if (!isFinal) return trimmed;
+  // A dictation that ends on a dictated ", " or ";" has no sentence end yet,
+  // and appending a full stop after it produced "Tuesday,.". The mark that is
+  // already there is the one to replace.
+  return `${trimmed.replace(/[,;:]$/u, "")}.`;
 };
 
 export const splitIntoSentences = (text: string): string[] => {
@@ -852,6 +856,18 @@ const toPolished = (
   startsSentence = true,
   prepared = false,
 ): string => {
+  // A dictated paragraph break is the speaker's own structure, so it survives
+  // the clean-up that flattens every other run of whitespace. Each block is
+  // polished on its own and the blocks rejoin with the break intact.
+  const paragraphs = raw.split(/\n{2,}/u);
+  if (paragraphs.length > 1) {
+    return paragraphs
+      .map((paragraph) =>
+        toPolished(paragraph, isFinal, startsSentence, prepared),
+      )
+      .filter(Boolean)
+      .join("\n\n");
+  }
   let text = prepared
     ? assertWithinChunkSize(raw).trim()
     : cleanDictation(raw, startsSentence);
@@ -1181,58 +1197,73 @@ const toConcise = (
 };
 
 const ACTION_OPENERS: ReadonlyArray<string> = [
-  "remember to",
-  "don't forget to",
-  "make sure to",
-  "follow up",
-  "send",
-  "call",
-  "email",
-  "ping",
-  "ask",
-  "book",
-  "schedule",
-  "prepare",
-  "draft",
-  "share",
-  "review",
-  "update",
-  "fix",
-  "check",
-  "reply",
-  "confirm",
-  "remind",
-  "tell",
-  "write",
-  "pay",
-  "order",
-  "file",
-  "submit",
-  "deploy",
-  "ship",
-  "merge",
-  "test",
-  "plan",
-  "set up",
-  "clean",
+  "also ",
+  "and ",
+  "but ",
+  "finally ",
+  "next ",
+  "okay ",
+  "ok ",
+  "plus ",
+  "so ",
+  "then ",
 ];
 
-const ACTION_VERBS: ReadonlyArray<string> = [
-  "need to",
-  "should",
-  "must",
-  "todo",
+/**
+ * Verbs that make a sentence an action only at its opening, and phrases that
+ * make it one anywhere.
+ *
+ * The verbs used to match anywhere, which read a status note such as "project
+ * update the migration is done" as an action because it contains "update". A
+ * verb states an action when it is the sentence's own imperative; a modal
+ * obligation states one wherever it sits ("we need to ship today").
+ */
+const ACTION_VERBS_ANYWHERE: ReadonlyArray<string> = [
   "action item",
+  "must",
+  "need to",
   "next step",
-  "decide",
-  "decision",
+  "should",
+];
+
+const ACTION_IMPERATIVES: ReadonlyArray<string> = [
+  "ask",
+  "book",
+  "call",
+  "check",
+  "clean",
+  "confirm",
+  "deploy",
+  "draft",
+  "email",
+  "file",
+  "fix",
+  "follow up",
+  "make sure to",
+  "merge",
+  "order",
+  "pay",
+  "ping",
+  "plan",
+  "prepare",
+  "remember to",
+  "reply",
+  "review",
+  "schedule",
+  "send",
+  "set up",
+  "share",
+  "ship",
+  "submit",
+  "test",
+  "update",
+  "write",
 ];
 
 const ACTION_SENTENCE_RE = new RegExp(
-  `^(?:(?:also|and|but|finally|next|okay|ok|plus|so|then),?\\s+)?(?:${ACTION_OPENERS.join("|")})\\b|\\b(?:${ACTION_VERBS.join("|")})\\b`,
+  `^(?:${ACTION_OPENERS.map((word) => `(?:${word.trim()}),?\\s+`).join("|")})?(?:${ACTION_IMPERATIVES.join("|")})\\b|^(?:i|we)(?:'ll|'d| will| would| need to| should| must)\\b|\\b(?:${ACTION_VERBS_ANYWHERE.join("|")})\\b`,
   "i",
 );
-
 /** What one chunk's sentences are: the ordinary ones, and the ones that name an action. */
 type NoteBuckets = { notes: string[]; actions: string[] };
 
