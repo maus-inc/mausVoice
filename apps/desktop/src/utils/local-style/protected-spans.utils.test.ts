@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+
+import { findProtectedSpans } from "./protected-spans.utils";
+
+const spanAt = (text: string, start: number, end: number, terms: string[]) =>
+  findProtectedSpans(text, terms).find(
+    (span) => span.start === start && span.end === end,
+  );
+
+describe("findProtectedSpans", () => {
+  it("keeps a dictionary kind when the term sits inside an identifier", () => {
+    const text = "ship it to API_v2 today";
+
+    const span = spanAt(text, 11, 17, ["API_v2"]);
+
+    expect(span?.kinds).toEqual(["identifier", "dictionary"]);
+  });
+
+  it("keeps a dictionary kind when the term covers an identifier partly", () => {
+    const text = "call build_v2 now";
+
+    const span = spanAt(text, 5, 13, ["build_v2"]);
+
+    expect(span?.kinds).toEqual(["identifier", "dictionary"]);
+  });
+
+  it("returns sorted ranges that never overlap, so a caller can slice", () => {
+    const spans = findProtectedSpans("mail me@a.com or read /tmp/x.json", []);
+
+    for (const [index, span] of spans.entries()) {
+      if (index > 0)
+        expect(span.start).toBeGreaterThanOrEqual(spans[index - 1].end);
+    }
+    expect(spans.map((span) => span.kinds[0])).toEqual(["email", "file-path"]);
+  });
+
+  it("gives a plain match its single kind", () => {
+    const spans = findProtectedSpans("read /tmp/x.json", []);
+
+    expect(spans).toHaveLength(1);
+    expect(spans[0].kinds).toEqual(["file-path"]);
+  });
+});

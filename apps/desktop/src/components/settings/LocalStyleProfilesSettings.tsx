@@ -28,7 +28,7 @@ import {
   setLocalStyleProfileOverrides,
   setLocalStyleProfiles,
 } from "../../actions/user.actions";
-import { useAppStore } from "../../store";
+import { getAppState, useAppStore } from "../../store";
 import { applyLocalStyle } from "../../utils/local-style/engine.utils";
 import { getLogger } from "../../utils/log.utils";
 import { ConditionalTooltip } from "../common/ConditionalTooltip";
@@ -49,6 +49,10 @@ import {
 } from "../../utils/local-style/profiles.utils";
 import { createId } from "../../utils/id.utils";
 import { POLISHED_TONE_ID } from "../../utils/tone.utils";
+import {
+  getMyDictationLanguage,
+  loadMyEffectiveDictationLanguage,
+} from "../../utils/user.utils";
 import { SettingGroup, SettingRow, SettingToggleRow } from "./SettingRow";
 import { SettingSelect } from "./SettingRowControls";
 import { settingGlyphProps } from "./setting-row-chassis";
@@ -814,13 +818,24 @@ const PREVIEW_SAMPLE =
 const previewRowSx = { px: 2, py: 1.5, width: "100%" };
 
 const LocalPreviewGroup = ({ profile }: { profile: LocalStyleProfile }) => {
-  const language = useAppStore((state) => state.dictationLanguageOverride);
+  // The preview has to read the same language a dictation would, including the
+  // saved one and the keyboard layout, or it shows English punctuation to a
+  // speaker whose dictations never get it.
+  const dictationLanguage = useAppStore(getMyDictationLanguage);
+  const [language, setLanguage] = useState<string>(dictationLanguage);
+  useEffect(() => {
+    let live = true;
+    setLanguage(dictationLanguage);
+    loadMyEffectiveDictationLanguage(getAppState()).then((resolved) => {
+      if (live) setLanguage(resolved);
+    });
+    return () => {
+      live = false;
+    };
+  }, [dictationLanguage]);
   const [sample, setSample] = useState(PREVIEW_SAMPLE);
   const preview = useMemo(
-    () =>
-      applyLocalStyle(sample, profile, {
-        language: language ?? undefined,
-      }).text,
+    () => applyLocalStyle(sample, profile, { language }).text,
     [language, profile, sample],
   );
   return (

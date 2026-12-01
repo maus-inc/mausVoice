@@ -27,7 +27,7 @@ import { applyLocalEdits } from "./edits.utils";
 import { localStyleConfidenceFloor } from "./profiles.utils";
 import { restorePunctuation } from "./punctuation.utils";
 import type { LocalStyleProfile } from "./local-style.types";
-import type { ProtectedSpan } from "./protected-spans.utils";
+import type { ProtectedSpan, ProtectedSpanKind } from "./protected-spans.utils";
 import {
   findProtectedSpans,
   overlapsProtectedSpan,
@@ -62,10 +62,13 @@ const overlapsKind = (
   start: number,
   end: number,
   spans: readonly ProtectedSpan[],
-  kinds: ReadonlySet<ProtectedSpan["kind"]>,
+  kinds: ReadonlySet<ProtectedSpanKind>,
 ): boolean =>
   spans.some(
-    (span) => span.start < end && span.end > start && kinds.has(span.kind),
+    (span) =>
+      span.start < end &&
+      span.end > start &&
+      span.kinds.some((kind) => kinds.has(kind)),
   );
 
 const collectPatternEdits = (
@@ -317,8 +320,9 @@ const SELF_CORRECTION_RULES: ReadonlyArray<PatternRule> = [
   },
 ];
 
-const SELF_CORRECTION_PROTECTED_KINDS: ReadonlySet<ProtectedSpan["kind"]> =
-  new Set(["quoted", "code", "dictionary"]);
+const SELF_CORRECTION_PROTECTED_KINDS: ReadonlySet<ProtectedSpanKind> = new Set(
+  ["quoted", "code", "dictionary"],
+);
 
 const runSelfCorrectionRules = (
   text: string,

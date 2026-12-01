@@ -262,6 +262,19 @@ describe("local style engine", () => {
     ).toContain("Two PM");
   });
 
+  it("keeps a dictionary term that a self correction would delete with it", () => {
+    // The term sits inside an identifier, so the merged span used to lose its
+    // dictionary kind and the abandoned half of the correction took the term
+    // with it.
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {});
+    if (!profile) throw new Error("polished profile missing");
+    expect(
+      applyLocalStyle("ship it to API_v2, no, API_v3", profile, {
+        dictionaryTerms: ["API_v2"],
+      }).text,
+    ).toContain("API_v2");
+  });
+
   it("keeps a filler when the Fillers setting is off, even for Prompt", () => {
     // The Prompt formatter deleted a leading filler as politeness framing, so
     // the setting was ignored for that style alone.

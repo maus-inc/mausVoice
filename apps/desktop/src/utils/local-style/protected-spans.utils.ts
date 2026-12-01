@@ -22,7 +22,12 @@ export type ProtectedSpanKind =
 export type ProtectedSpan = {
   start: number;
   end: number;
-  kind: ProtectedSpanKind;
+  /**
+   * Every kind that covers the range. Overlapping matches merge into one range,
+   * so a dictionary term inside an identifier keeps its own kind instead of
+   * being relabelled by whichever match happened to sort first.
+   */
+  kinds: ProtectedSpanKind[];
 };
 
 type ProtectedPattern = {
@@ -122,7 +127,7 @@ const dictionaryTermSpans = (
       spans.push({
         start: match.index,
         end: match.index + match[0].length,
-        kind: "dictionary",
+        kinds: ["dictionary"],
       });
     }
   }
@@ -140,6 +145,7 @@ const mergeSpans = (spans: ProtectedSpan[]): ProtectedSpan[] => {
     if (!last) break;
     if (span.start <= last.end) {
       last.end = Math.max(last.end, span.end);
+      last.kinds = [...new Set([...last.kinds, ...span.kinds])];
       continue;
     }
     merged.push({ ...span });
@@ -166,7 +172,7 @@ export const findProtectedSpans = (
       spans.push({
         start: match.index,
         end: match.index + match[0].length,
-        kind,
+        kinds: [kind],
       });
     }
   }
