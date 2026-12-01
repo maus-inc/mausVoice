@@ -17,7 +17,18 @@ export const INITIAL_HEADER_METRICS: HeaderMetrics = {
 };
 
 export const COLLAPSING_ATTR = "data-collapsing";
+/**
+ * Set once the subtitle has faded out, at half the collapse. Anything in the
+ * subtitle must leave the tab order and the pointer by then, since it is
+ * clipped and invisible but still in the tree.
+ */
+export const SUBTITLE_HIDDEN_ATTR = "data-subtitle-hidden";
+/** The collapse progress at which the subtitle's `clamp(0, 1 - 2p, 1)` reaches zero. */
+const SUBTITLE_HIDDEN_AT = 0.5;
 export const COLLAPSE_ANIM_ATTR = "data-header-collapse-anim";
+
+/** The least the engine needs of the subtitle it takes out of reach. */
+export type InertTarget = { inert: boolean };
 
 export type CollapseScroller = {
   scrollTop: number;
@@ -47,6 +58,11 @@ type ResizeObserverCtor = new (callback: () => void) => ResizeObserverLike;
 
 export type AttachCollapsingHeaderOptions = {
   scroller: CollapseScroller;
+  /**
+   * The visible subtitle. It is marked `inert` once it has faded out, so a
+   * control inside it never stays a tab stop while it is clipped and invisible.
+   */
+  subtitle?: InertTarget | null;
   measureElements: readonly (Element | null | undefined)[];
   readMetrics: () => HeaderMetrics;
   onMetrics: (metrics: HeaderMetrics) => void;
@@ -208,6 +224,7 @@ function resolveResizeObserver(
  */
 export function attachCollapsingHeader({
   scroller,
+  subtitle,
   measureElements,
   readMetrics,
   onMetrics,
@@ -224,6 +241,7 @@ export function attachCollapsingHeader({
   let collapseDistance = 0;
   let lastProgress: number | null = null;
   let lastCollapsing: boolean | null = null;
+  let lastSubtitleHidden: boolean | null = null;
   let scrollFrame = 0;
   let measureFrame = 0;
   let hasScrollFrame = false;
@@ -247,6 +265,21 @@ export function attachCollapsingHeader({
         scroller.setAttribute(COLLAPSING_ATTR, "true");
       } else {
         scroller.removeAttribute(COLLAPSING_ATTR);
+      }
+    }
+    // The subtitle's opacity is clamp(0, 1 - 2p, 1), so it is fully gone at
+    // the midpoint. The same threshold that fades it out takes it out of
+    // reach, so nothing invisible is ever a tab stop.
+    const subtitleHidden = progress >= SUBTITLE_HIDDEN_AT;
+    if (lastSubtitleHidden !== subtitleHidden) {
+      lastSubtitleHidden = subtitleHidden;
+      if (subtitleHidden) {
+        scroller.setAttribute(SUBTITLE_HIDDEN_ATTR, "true");
+      } else {
+        scroller.removeAttribute(SUBTITLE_HIDDEN_ATTR);
+      }
+      if (subtitle) {
+        subtitle.inert = subtitleHidden;
       }
     }
   };

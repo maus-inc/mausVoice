@@ -220,8 +220,19 @@ export const SettingsLayout = () => {
   );
 
   const clearQuery = useCallback(() => setQuery(""), []);
-  const { highlight, focusSetting, requestFocus, cancelPendingFocus } =
-    useSettingsAnchor(location.hash, activePage?.id, availability, clearQuery);
+  const {
+    highlight,
+    paneResetKey,
+    focusSetting,
+    requestFocus,
+    cancelPendingFocus,
+  } = useSettingsAnchor(
+    location.hash,
+    activePage?.id,
+    availability,
+    clearQuery,
+    location.pathname,
+  );
   useRememberLastSettingsPage(activePage);
   useSearchShortcut(searchInput);
 
@@ -325,9 +336,10 @@ export const SettingsLayout = () => {
                 subtitleSx={settingsDescriptionSx}
                 headerContainerProps={settingsBandContainerProps}
                 // The shell stays mounted across pages, so a new page would
-                // otherwise open at the previous one's scroll position. An
-                // anchor owns its own scroll destination.
-                resetKey={location.hash ? null : location.pathname}
+                // otherwise open at the previous one's scroll position. The
+                // anchor hook says who owns the scroll: a live anchor, or the
+                // page when there is none or the link is stale.
+                resetKey={paneResetKey}
               >
                 {searching ? (
                   <SettingsSearchResults hits={hits} onSelect={openHit} />

@@ -13,6 +13,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   COLLAPSE_ANIM_ATTR,
   COLLAPSING_ATTR,
+  SUBTITLE_HIDDEN_ATTR,
   INITIAL_HEADER_METRICS,
   attachCollapsingHeader,
   collapseSpacerExpr,
@@ -41,6 +42,13 @@ export type CollapsingHeaderPageProps = Omit<
    * is measured with whatever it is given, and an empty node still counts.
    */
   subtitle?: ReactNode;
+  /**
+   * What the hidden measure clone renders in the subtitle's place. Defaults to
+   * `subtitle`. Pass a stand-in of the same height when the subtitle carries
+   * expensive or interactive children: the clone only needs its line box, and
+   * it mounts whatever it is given a second time.
+   */
+  subtitleMeasure?: ReactNode;
   /** A control on the title row that stays put while the header collapses. */
   action?: ReactNode;
   /** Typography for the title at every collapse state, such as its weight. */
@@ -113,6 +121,7 @@ const collapsedBandPadding: SystemStyleObject<Theme> = { pt: 1, pb: 1 };
  */
 const useCollapsingHeader = (resetKey: string | null | undefined) => {
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const subtitleRef = useRef<HTMLDivElement>(null);
   const expandedHeaderMeasureRef = useRef<HTMLDivElement>(null);
   const collapsedHeaderMeasureRef = useRef<HTMLDivElement>(null);
   const expandedTitleMeasureRef = useRef<HTMLSpanElement>(null);
@@ -143,6 +152,7 @@ const useCollapsingHeader = (resetKey: string | null | undefined) => {
 
     const handle = attachCollapsingHeader({
       scroller,
+      subtitle: subtitleRef.current,
       measureElements: [
         expandedHeader,
         collapsedHeader,
@@ -202,6 +212,7 @@ const useCollapsingHeader = (resetKey: string | null | undefined) => {
   return {
     refs: {
       scroller: scrollerRef,
+      subtitle: subtitleRef,
       expandedHeader: expandedHeaderMeasureRef,
       collapsedHeader: collapsedHeaderMeasureRef,
       expandedTitle: expandedTitleMeasureRef,
@@ -214,6 +225,7 @@ const useCollapsingHeader = (resetKey: string | null | undefined) => {
 export function CollapsingHeaderPage({
   title,
   subtitle,
+  subtitleMeasure,
   action,
   titleSx,
   subtitleSx,
@@ -268,6 +280,15 @@ export function CollapsingHeaderPage({
           [`&[${COLLAPSING_ATTR}] [${COLLAPSE_ANIM_ATTR}]`]: {
             willChange: "transform, opacity",
           },
+          // Clipped and transparent is not the same as gone: the engine marks
+          // the subtitle inert at the same threshold, and this takes it out
+          // of the pointer, so nothing invisible can be clicked. The
+          // descendant combinator survives only in the universal form here.
+          [`&[${SUBTITLE_HIDDEN_ATTR}] *`]: {
+            [`&[data-subtitle], &[data-subtitle] *`]: {
+              pointerEvents: "none",
+            },
+          },
         }}
       >
         <Box
@@ -308,6 +329,8 @@ export function CollapsingHeaderPage({
               </Stack>
               {subtitle ? (
                 <Typography
+                  ref={refs.subtitle}
+                  data-subtitle=""
                   variant="subtitle1"
                   component="div"
                   {...{ [COLLAPSE_ANIM_ATTR]: "" }}
@@ -366,7 +389,7 @@ export function CollapsingHeaderPage({
                 component="div"
                 sx={{ color: "text.secondary", ...subtitleSx }}
               >
-                {subtitle}
+                {subtitleMeasure ?? subtitle}
               </Typography>
             ) : null}
           </Stack>

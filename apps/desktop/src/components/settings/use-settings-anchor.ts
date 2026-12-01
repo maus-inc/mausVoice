@@ -18,14 +18,54 @@ const focusSettingRow = (row: HTMLElement, key: string): void => {
 };
 
 /** Scroll and highlight only once the requested row has actually mounted. */
+/**
+ * Whether the hash in the address owns the pane's scroll, and so the key the
+ * pane resets on. A hash owns the scroll unless the lookup run for that very
+ * hash finds no row: a stale deep link owns nothing, and the page must open
+ * at its top like any other page change instead of inheriting the last one's
+ * offset. A hash not yet judged, or judged under a different address, is given
+ * the benefit of the doubt, which is what every valid deep link had before.
+ */
+const useAnchorScrollOwner = (hash: string, pagePath?: string) => {
+  // The hash the last lookup judged, and whether it found its row. Kept as
+  // one value so a report can never be read against a different hash.
+  const [judged, setJudged] = useState<{ hash: string; found: boolean } | null>(
+    null,
+  );
+  // Stable, so a caller that memoises on it never holds a stale closure. The
+  // hash travels with the report, so a lookup is always filed against the
+  // address it ran for, never the one on screen when it lands.
+  const reportAnchorLookup = useCallback(
+    (judgedHash: string, found: boolean) =>
+      setJudged({ hash: judgedHash, found }),
+    [],
+  );
+  const anchorFound = judged?.hash === hash ? judged.found : true;
+  return {
+    reportAnchorLookup,
+    paneResetKey: pagePath && !(anchorFound && hash) ? pagePath : null,
+  };
+};
+
 export const useSettingsAnchor = (
   hash: string,
   page: string | undefined,
   availability: unknown,
   clearQuery: () => void,
+  /**
+   * What identifies "this page" to the pane: its path, not its registry id,
+   * so two unknown page names never share a key. Omitted, the pane is never
+   * reset by this hook, which suits a caller that owns no pane.
+   */
+  pagePath?: string,
 ) => {
   const [highlight, setHighlight] = useState<string | null>(null);
+  const { reportAnchorLookup, paneResetKey } = useAnchorScrollOwner(
+    hash,
+    pagePath,
+  );
   const pending = useRef<string | null>(null);
+  const anchorHash = useRef("");
   const requestedFocus = useRef<{ key: string; origin: Element | null } | null>(
     null,
   );
@@ -40,7 +80,12 @@ export const useSettingsAnchor = (
       frame.current = requestAnimationFrame(() => {
         frame.current = null;
         const row = document.getElementById(settingAnchorId(key));
-        if (!row || pending.current !== key) return;
+        if (pending.current !== key) return;
+        // No row after the page has committed: the link is stale. The request
+        // stays pending so a row that mounts when its provider keys load can
+        // still claim it, and that claim reports the hit below.
+        reportAnchorLookup(anchorHash.current, row !== null);
+        if (!row) return;
         pending.current = null;
         const request = requestedFocus.current;
         const active = document.activeElement;
@@ -95,6 +140,7 @@ export const useSettingsAnchor = (
     if (timer.current !== null) window.clearTimeout(timer.current);
     setHighlight(null);
     const anchor = hash.startsWith("#") ? hash.slice(1) : hash;
+    anchorHash.current = hash;
     if (
       requestedFocus.current &&
       settingAnchorId(requestedFocus.current.key) !== anchor
@@ -118,5 +164,11 @@ export const useSettingsAnchor = (
     [],
   );
 
-  return { highlight, focusSetting, requestFocus, cancelPendingFocus };
+  return {
+    highlight,
+    paneResetKey,
+    focusSetting,
+    requestFocus,
+    cancelPendingFocus,
+  };
 };

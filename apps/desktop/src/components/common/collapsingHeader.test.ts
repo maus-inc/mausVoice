@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   COLLAPSING_ATTR,
+  SUBTITLE_HIDDEN_ATTR,
   attachCollapsingHeader,
   collapseProgress,
   collapseSpacerExpr,
@@ -13,6 +14,7 @@ import {
   titleScaleRange,
   type CollapseMediaQuery,
   type CollapseScroller,
+  type InertTarget,
   type HeaderMetrics,
 } from "./collapsingHeader";
 
@@ -221,6 +223,7 @@ const syncFrame = (callback: FrameRequestCallback) => {
 
 const attach = ({
   scroller,
+  subtitle,
   metrics = sampleMetrics(),
   measureElements = [{}, {}] as unknown as Element[],
   mediaQuery = null,
@@ -228,6 +231,7 @@ const attach = ({
   onMetrics = () => undefined,
 }: {
   scroller: CollapseScroller;
+  subtitle?: InertTarget;
   metrics?: HeaderMetrics;
   measureElements?: Element[];
   mediaQuery?: CollapseMediaQuery | null;
@@ -236,6 +240,7 @@ const attach = ({
 }) =>
   attachCollapsingHeader({
     scroller,
+    subtitle,
     measureElements,
     readMetrics: () => metrics,
     onMetrics,
@@ -251,6 +256,48 @@ afterEach(() => {
 });
 
 describe("attachCollapsingHeader", () => {
+  it("marks the subtitle hidden once its fade has finished, and only then", () => {
+    const scroller = createScroller(0);
+    attach({ scroller });
+
+    // The fade is clamp(0, 1 - 2p, 1): at a quarter of the collapse the
+    // subtitle is still half visible, so nothing in it may be taken away yet.
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBeUndefined();
+    scroller.scrollTop = 20;
+    scroller.emitScroll();
+    expect(scroller.getProperty("--p")).toBe("0.25");
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBeUndefined();
+
+    scroller.scrollTop = 40;
+    scroller.emitScroll();
+    expect(scroller.getProperty("--p")).toBe("0.5");
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBe("true");
+
+    // Past the collapse the band is static, and the subtitle stays hidden.
+    scroller.scrollTop = 400;
+    scroller.emitScroll();
+    expect(scroller.getAttribute(COLLAPSING_ATTR)).toBeUndefined();
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBe("true");
+
+    scroller.scrollTop = 30;
+    scroller.emitScroll();
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBeUndefined();
+  });
+
+  it("marks the visible subtitle inert in step with the hidden attribute", () => {
+    const scroller = createScroller(0);
+    const subtitle: InertTarget = { inert: false };
+    attach({ scroller, subtitle });
+
+    expect(subtitle.inert).toBe(false);
+    scroller.scrollTop = 40;
+    scroller.emitScroll();
+    expect(subtitle.inert).toBe(true);
+    scroller.scrollTop = 0;
+    scroller.emitScroll();
+    expect(subtitle.inert).toBe(false);
+  });
+
   it("writes a clamped --p from scrollTop and marks mid-transition as collapsing", () => {
     const scroller = createScroller(40);
     const cleanup = attach({ scroller });

@@ -3,7 +3,7 @@ import { createTheme } from "@mui/material";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { IntlProvider } from "react-intl";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // jsdom has no Tauri platform, and the surface reads it to decide which rows
@@ -97,6 +97,62 @@ describe("SettingsLayout", () => {
   };
 
   const searchInput = () => container.querySelector<HTMLInputElement>("input");
+
+  const nextFrame = () =>
+    new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+
+  // The same tree as `render`, with the router kept in a ref so a test can
+  // navigate without remounting the shell, which is what the app does.
+  const renderInPlace = async (path: string) => {
+    const controls: { navigate: (to: string) => void } = {
+      navigate: () => undefined,
+    };
+    const Probe = () => {
+      controls.navigate = useNavigate();
+      return null;
+    };
+    await act(async () => {
+      root.render(
+        createElement(
+          IntlProvider,
+          { locale: "en", messages: en },
+          createElement(
+            MemoryRouter,
+            { initialEntries: [path] },
+            // Beside the routes rather than as one, so it renders on every
+            // path and its navigator is live before the first navigation.
+            createElement(Probe),
+            createElement(
+              Routes,
+              null,
+              createElement(
+                Route,
+                {
+                  path: "/dashboard/settings",
+                  element: createElement(SettingsLayout),
+                },
+                createElement(Route, {
+                  index: true,
+                  element: createElement(SettingsEntryRedirect),
+                }),
+                createElement(Route, {
+                  path: ":page",
+                  // A page with one real row, so a deep link to it has
+                  // something to find where a stale one has nothing.
+                  element: createElement("div", {
+                    id: "setting-dictation_hotkey",
+                  }),
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
+    return controls;
+  };
 
   const setQuery = (value: string) => {
     const input = searchInput();
@@ -603,6 +659,45 @@ describe("SettingsLayout", () => {
     setQuery("incognito");
     press("Enter");
     expect(railCurrent()).toBe("Privacy and data");
+    expect(scroller.scrollTop).toBe(300);
+  });
+
+  it("returns the column to the top for a link to a row the page does not have", async () => {
+    // The shell stays mounted across pages, so this drives the router in
+    // place: scroll Dictation, then follow a stale deep link to Shortcuts.
+    const controls = await renderInPlace("/dashboard/settings/dictation");
+    const scroller = requireElement(
+      container.querySelector("[data-collapsing-header-scroller]"),
+      "the pane scroller",
+    );
+    scroller.scrollTop = 300;
+    await act(async () => {
+      controls.navigate(
+        "/dashboard/settings/shortcuts#setting-not_on_this_page",
+      );
+    });
+    // One frame for the hash effect's lookup, one for its report to commit.
+    await act(async () => {
+      await nextFrame();
+      await nextFrame();
+    });
+    expect(railCurrent()).toBe("Shortcuts");
+    expect(
+      container.querySelector("[data-collapsing-header-scroller] h1")
+        ?.textContent,
+    ).toBe("Shortcuts");
+    // Nothing on the page owns the scroll, so the previous page's offset must
+    // not survive into this one.
+    expect(scroller.scrollTop).toBe(0);
+
+    // A link to a row that is on the page keeps its own scroll destination.
+    scroller.scrollTop = 300;
+    await act(async () => {
+      controls.navigate(
+        "/dashboard/settings/dictation#setting-dictation_hotkey",
+      );
+      await nextFrame();
+    });
     expect(scroller.scrollTop).toBe(300);
   });
 });

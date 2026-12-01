@@ -61,6 +61,18 @@ would have to reproduce.
 7. The band drops its `pr: 2`. Padding on the centring box moved the header's
    container 8px left of every row's container on all platforms; measured at
    x 386.5 against 394.5 before, and equal after.
+8. A subtitle that has faded out leaves the tab order and the pointer. Its
+   opacity is `clamp(0, 1 - 2p, 1)`, so it is gone at half the collapse; the
+   engine sets one attribute at that threshold and marks the subtitle `inert`
+   with it, and the scroller's one rule takes the subtree out of the pointer.
+   Home's subtitle carries a button, and without this a keyboard user could tab
+   to a control that was clipped and invisible.
+9. The pane resets on the page unless a live anchor owns the scroll. Settings
+   asks its anchor hook, which judges each hash by a lookup run for that
+   hash: a row on the page keeps its own scroll destination, a stale deep
+   link to a row that is not there resets the page to its top like any other
+   page change. The verdict is filed against the hash it ran for, so a late
+   lookup can never be read against the next address.
 
 ## Consequences
 

@@ -143,6 +143,42 @@ describe("CollapsingHeaderPage", () => {
     ).toBe(true);
   });
 
+  it("takes the subtitle out of the pointer once it has faded", () => {
+    render();
+
+    // Clipped and transparent leaves a control in the subtitle clickable, so
+    // the scroller carries one rule keyed on the engine's hidden attribute.
+    // Its selector targets the subtitle alone: the title and the action stay
+    // live at every collapse state.
+    // A descendant combinator written as a space in one sx key is dropped on
+    // the way through emotion, which would leave a compound match on the
+    // scroller that never fires. The rule is checked in its serialised form.
+    const rule = emittedRules().find(
+      (text) =>
+        text.includes("pointer-events:none") &&
+        text.includes("[data-subtitle]"),
+    );
+    expect(rule).toBeDefined();
+    expect(rule).toMatch(/\[data-subtitle-hidden\]\*\[data-subtitle\]/);
+  });
+
+  it("renders the measure stand-in in the clone and the subtitle in the band", () => {
+    render({ subtitleMeasure: <span>stand-in</span> });
+
+    const cloneRoot = requireElement(
+      container.querySelector('[aria-hidden="true"]'),
+      "the measure clones",
+    );
+    const band = requireElement(
+      scroller().firstElementChild,
+      "the caption band",
+    );
+    expect(cloneRoot.textContent).toContain("stand-in");
+    expect(cloneRoot.textContent).not.toContain("How the pill looks.");
+    expect(band.textContent).toContain("How the pill looks.");
+    expect(band.textContent).not.toContain("stand-in");
+  });
+
   it("keeps the title weight a caller asks for at every collapse state", () => {
     render({ titleSx: { fontWeight: 500 } });
 
