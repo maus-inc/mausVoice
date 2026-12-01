@@ -113,7 +113,8 @@ impl LoadingIndicatorStyle {
 ///
 /// Starting benchmark from issue #412. Ding and Kyung (2026) place moderate
 /// animation speeds at 2,000 to 2,500 ms per rotation, so this sits at the low
-/// edge of that band. It is validated in the app before it is treated as final.
+/// edge of that band. It is a starting point, not a measured optimum for this
+/// 16 px arc; see `docs/decisions/pill-circular-loading-arc.md`.
 pub const CIRCULAR_REVOLUTION_MS: f64 = 2000.0;
 /// Outer diameter of the indicator in logical px. The pill is 32 px tall when
 /// expanded, which leaves room above and below.

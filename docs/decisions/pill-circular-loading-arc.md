@@ -17,7 +17,7 @@ Evidence read before choosing the shape and speed:
   rotation) gave the shortest perceived wait, against static, slow (over 10,000 ms) and fast
   (400 to 500 ms) animations. The moderate and fast difference was small (partial eta squared
   0.007). The 2,000 ms benchmark in #412 sits at the lower edge of the moderate band, so it is
-  a starting point, not a measured optimum for a 14 px arc.
+  a starting point, not a measured optimum for a 16 px arc.
 - Luo, Guo, Wang, Zhao and Lou, Frontiers in Psychology 17, 2026, doi
   10.3389/fpsyg.2026.1977311. No significant difference between bar and circle indicators on
   time perception. Circular contours gave shorter duration estimates and higher emotion
