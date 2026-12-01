@@ -4753,6 +4753,11 @@ describe("native pill loading animation behind stage text", () => {
       /pub const LOADING_DIMMED_INDICATOR_ALPHA: f64 = 0\.22;/,
     );
 
+    const sharedStageLabel = read("packages/rust_pill_shared/src/stage_label.rs");
+    assert.match(sharedStageLabel, /crate::loading_stage_text_budget\(/);
+    assert.match(sharedStageLabel, /crate::text_fit::elide_to_width\(/);
+    assert.match(sharedStageLabel, /crate::loading_stage_text_alpha\(/);
+
     for (const platform of ["gtk", "macos", "windows"]) {
       const rawDraw = readFileSync(
         resolve(repoRoot, `packages/rust_${platform}_pill/src/draw.rs`),
@@ -4798,8 +4803,18 @@ describe("native pill loading animation behind stage text", () => {
       );
       assert.match(
         body,
-        /rust_pill_shared::loading_stage_text_alpha\(/,
-        `${platform}: draw_loading must use shared loading_stage_text_alpha`,
+        /StageSlot::bar\(rx, pill_w, EXPANDED_PILL_WIDTH\)/,
+        `${platform}: draw_loading_bar must place the label in the shared bar slot`,
+      );
+      assert.match(
+        body,
+        /place_stage_label\(/,
+        `${platform}: draw_loading_bar must place the label through place_stage_label`,
+      );
+      assert.doesNotMatch(
+        body,
+        /loading_stage_text_alpha\(/,
+        `${platform}: alpha must come from the shared placement, not the bar body`,
       );
       assert.doesNotMatch(
         body,
@@ -4831,10 +4846,17 @@ describe("native pill loading animation behind stage text", () => {
         body.match(/\.restore\(\)/g)?.length,
         `${platform}: save() and restore() calls must be balanced in draw_loading`,
       );
-      assert.ok(
-        body.includes("rust_pill_shared::loading_stage_text_budget(") &&
-          body.includes("rust_pill_shared::text_fit::elide_to_width("),
-        `${platform}: draw_loading must fit stage_text via loading_stage_text_budget and elide_to_width`,
+      // Trimming and the budget live in the shared stage_label module, which
+      // every renderer calls through place_stage_label.
+      assert.doesNotMatch(
+        body,
+        /loading_stage_text_budget\(|elide_to_width\(/,
+        `${platform}: draw_loading_bar must not repeat the stage-label budget or elision`,
+      );
+      assert.match(
+        rawDraw,
+        /fn place_stage_label\(/,
+        `${platform}: draw.rs must define place_stage_label`,
       );
     }
   });

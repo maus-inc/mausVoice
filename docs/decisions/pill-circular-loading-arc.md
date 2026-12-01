@@ -60,6 +60,11 @@ own slot beside the stage text. The text is centred in the space that remains an
 animated. All three renderers draw it through the shared `RingPainter` primitive, so one
 geometry function serves them.
 
+The stage label is placed in one shared function, `rust_pill_shared::stage_label::place`, for both
+the verbatim bar and the arc. It trims the text to its slot, centres it, and sets its opacity.
+Each renderer supplies only its font measurement and its paint call, so the three platforms
+cannot disagree on where the text goes.
+
 Rejected alternatives:
 
 - Conventional spinner. A uniform ring with no falloff is the conventional baseline. The arc

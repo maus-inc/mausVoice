@@ -7,6 +7,7 @@ use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 use crate::constants::*;
 use crate::state::{rect_contains, ClickAction, ClickRegion, PillState, RocketPhase};
 use rust_pill_shared::flash_banner::BannerButton;
+use rust_pill_shared::stage_label::{self, LabelMetrics, StageLabel, StageSlot};
 use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
 // Cairo retains paint errors on the context; the draw callback reports them.
@@ -426,6 +427,45 @@ fn loading_presentation(state: &PillState) -> rust_pill_shared::loading_arc::Loa
     state.loading_style.get().presentation_for(has_stage_text)
 }
 
+/// Measures and places the stage label in `slot` with Cairo, or `None` when
+/// there is nothing to draw or Cairo cannot measure it.
+///
+/// Cairo only fails to measure when its font backend is already in an error
+/// state, so there is no origin worth guessing and the frame is skipped. That
+/// keeps the failure inside the draw callback, where unwinding out of the
+/// signal trampoline aborts the process rather than skipping the frame.
+fn place_stage_label(
+    cr: &cairo::Context,
+    stage: &str,
+    slot: StageSlot,
+    pill_y: f64,
+    pill_h: f64,
+    expand_t: f64,
+) -> Option<StageLabel> {
+    cr.select_font_face(
+        "Satoshi",
+        cairo::FontSlant::Normal,
+        cairo::FontWeight::Normal,
+    );
+    cr.set_font_size(12.0);
+    stage_label::place(stage, slot, pill_y, pill_h, expand_t, |s| {
+        cr.text_extents(s).ok().map(|ext| LabelMetrics {
+            width: ext.width(),
+            height: ext.height(),
+            x_bearing: ext.x_bearing(),
+            y_bearing: ext.y_bearing(),
+        })
+    })
+}
+
+/// Paints a placed stage label. Cairo positions text by its baseline.
+fn paint_stage_label(cr: &cairo::Context, label: &StageLabel) {
+    let (x, y) = label.baseline();
+    cr.set_source_rgba(1.0, 1.0, 1.0, label.alpha);
+    cr.move_to(x, y);
+    let _ = cr.show_text(&label.text);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_loading(
     cr: &cairo::Context,
@@ -490,46 +530,23 @@ fn draw_loading_bar(
     }
 
     if let Some(stage) = stage {
-        cr.select_font_face(
-            "Satoshi",
-            cairo::FontSlant::Normal,
-            cairo::FontWeight::Normal,
-        );
-        cr.set_font_size(12.0);
-        let max_w = rust_pill_shared::loading_stage_text_budget(pill_w, EXPANDED_PILL_WIDTH);
-        let stage = rust_pill_shared::text_fit::elide_to_width(stage, max_w, "…", |s| {
-            cr.text_extents(s).map(|ext| ext.width()).unwrap_or(0.0)
-        });
-        // Cairo only fails to measure when the font backend is already in an
-        // error state, so there is no origin worth falling back to: the Ok arm
-        // below hands move_to a left edge and a baseline, not a centre point,
-        // and the pill centre would draw the label from the middle of the word
-        // on the pill's mid-line. Skip the label for this frame instead. This
-        // also keeps the failure inside the drawing area's draw callback, where
-        // unwinding out of the signal trampoline aborts the process rather than
-        // just skipping the frame.
-        if let Ok(ext) = cr.text_extents(&stage) {
+        let slot = StageSlot::bar(rx, pill_w, EXPANDED_PILL_WIDTH);
+        if let Some(label) = place_stage_label(cr, stage, slot, ry, pill_h, expand_t) {
             // Feathered scrim behind the rendered bounds, below the text.
             if let Some(scrim) = rust_pill_shared::loading_scrim_for_centered_text!(
                 rx,
                 ry,
                 pill_w,
                 pill_h,
-                ext.width(),
-                ext.height(),
+                label.metrics.width,
+                label.metrics.height,
                 expand_t
             )
             .filter(|_| presentation.bar)
             {
                 draw_stage_scrim(cr, &scrim);
             }
-            let text_alpha = rust_pill_shared::loading_stage_text_alpha(expand_t);
-            cr.set_source_rgba(1.0, 1.0, 1.0, text_alpha);
-            cr.move_to(
-                rx + (pill_w - ext.width()) / 2.0 - ext.x_bearing(),
-                ry + (pill_h - ext.height()) / 2.0 - ext.y_bearing(),
-            );
-            let _ = cr.show_text(&stage);
+            paint_stage_label(cr, &label);
         }
     }
 
@@ -582,29 +599,9 @@ fn draw_loading_circular(
     );
 
     if let Some(stage) = stage {
-        cr.select_font_face(
-            "Satoshi",
-            cairo::FontSlant::Normal,
-            cairo::FontWeight::Normal,
-        );
-        cr.set_font_size(12.0);
-        let stage = layout.fit_stage_text(stage, |s| {
-            cr.text_extents(s).map(|ext| ext.width()).unwrap_or(0.0)
-        });
-        // Same measurement rule as the verbatim label: skip the frame rather
-        // than guess an origin when the font backend cannot measure.
-        if let Ok(ext) = cr.text_extents(&stage) {
-            cr.set_source_rgba(
-                1.0,
-                1.0,
-                1.0,
-                rust_pill_shared::loading_stage_text_alpha(expand_t),
-            );
-            cr.move_to(
-                layout.stage_text_x(ext.width()) - ext.x_bearing(),
-                ry + (pill_h - ext.height()) / 2.0 - ext.y_bearing(),
-            );
-            let _ = cr.show_text(&stage);
+        let slot = StageSlot::beside_arc(&layout);
+        if let Some(label) = place_stage_label(cr, stage, slot, ry, pill_h, expand_t) {
+            paint_stage_label(cr, &label);
         }
     }
 

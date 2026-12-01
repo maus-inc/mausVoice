@@ -24,6 +24,7 @@ pub mod placement;
 pub mod restore;
 pub mod review_key;
 pub mod spring;
+pub mod stage_label;
 pub mod text_fit;
 
 use std::cell::{Cell, RefCell};
@@ -4895,44 +4896,24 @@ mod tests {
             );
 
             // The circular indicator never paints a scrim behind text and
-            // draws the arc before the text and the edge gradient.
+            // draws the arc before the label. The label is placed in the slot
+            // beside the arc and painted by the shared helpers, so the
+            // placement cannot drift between renderers.
             let circular = function_body("draw_loading_circular");
             assert!(circular.contains("paint_circular_loading("), "{crate_dir}");
             assert!(
-                circular.contains("loading_stage_text_alpha("),
-                "{crate_dir}"
+                circular.contains("StageSlot::beside_arc(&layout)"),
+                "{crate_dir}: the label must sit in the slot beside the arc"
             );
-            // The text is elided to the budget, then drawn at the x position
-            // the layout gives it. Check the draw call's own x argument, not
-            // just that the name appears, so a text draw at the arc's edge
-            // fails here. Whitespace is ignored so formatting does not matter.
-            let squashed: String = circular.chars().filter(|c| !c.is_whitespace()).collect();
-            let x_arg = match crate_dir {
-                "rust_gtk_pill" => "cr.move_to(layout.stage_text_x(",
-                "rust_macos_pill" => "lettx=layout.stage_text_x(",
-                _ => "draw_text_top_left(&stage,layout.stage_text_x(",
-            };
-            assert!(
-                squashed.contains(x_arg),
-                "{crate_dir}: text x must come from stage_text_x"
-            );
-            assert!(
-                squashed.find("fit_stage_text(").unwrap() < squashed.find(x_arg).unwrap(),
-                "{crate_dir}: text must be fitted before it is placed"
-            );
-            if crate_dir == "rust_macos_pill" {
-                assert!(
-                    squashed.contains("ctx.move_to(tx,ty)"),
-                    "{crate_dir}: tx must be the draw x"
-                );
-            }
+            assert!(circular.contains("place_stage_label("), "{crate_dir}");
+            assert!(circular.contains("paint_stage_label("), "{crate_dir}");
             assert!(
                 !circular.contains("loading_scrim_for_centered_text!("),
                 "{crate_dir}"
             );
             assert!(
                 circular.find("paint_circular_loading(").unwrap()
-                    < circular.find("loading_stage_text_alpha(").unwrap(),
+                    < circular.find("paint_stage_label(").unwrap(),
                 "{crate_dir}: arc must be painted before the text"
             );
             assert_eq!(
@@ -4951,10 +4932,27 @@ mod tests {
             assert!(!body.contains("return;"));
             assert!(body.contains("rust_pill_shared::active_stage_text("));
             assert!(body.contains("bar.track_alpha") && body.contains("bar.indicator_alpha"));
-            assert!(body.contains("rust_pill_shared::loading_stage_text_alpha("));
-            assert!(body.contains("rust_pill_shared::loading_stage_text_budget("));
+            assert!(body.contains("StageSlot::bar(rx, pill_w, EXPANDED_PILL_WIDTH)"));
+            assert!(body.contains("place_stage_label("));
+            assert!(body.contains("paint_stage_label("));
             assert!(body.contains("rust_pill_shared::loading_scrim_for_centered_text!("));
-            assert!(body.contains("rust_pill_shared::text_fit::elide_to_width("));
+            // Trimming, alpha and the centring budget are shared, so neither
+            // loading body repeats them.
+            for body_name in ["draw_loading_bar", "draw_loading_circular"] {
+                let text = function_body(body_name);
+                for shared_only in [
+                    "elide_to_width(",
+                    "loading_stage_text_budget(",
+                    "loading_stage_text_alpha(",
+                ] {
+                    assert!(
+                        !text.contains(shared_only),
+                        "{crate_dir}: {body_name} must not repeat {shared_only}"
+                    );
+                }
+            }
+            assert!(src.contains("fn place_stage_label("), "{crate_dir}");
+            assert!(src.contains("fn paint_stage_label("), "{crate_dir}");
             let bar_pos = body.find("rust_pill_shared::loading_bar_layout(").unwrap();
             let stage_pos = body.find("if let Some(stage) = stage").unwrap();
             let scrim_pos = body

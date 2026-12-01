@@ -4,6 +4,7 @@ use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 use crate::constants::*;
 use crate::state::{ClickAction, ClickRegion, PillState, RocketPhase};
 use rust_pill_shared::flash_banner::BannerButton;
+use rust_pill_shared::stage_label::{self, LabelMetrics, StageLabel, StageSlot};
 use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
 /// Paints the whole pill window: clears, scales for the UI scale factor, then
@@ -354,6 +355,37 @@ fn draw_loading(
     }
 }
 
+/// Measures and places the stage label in `slot` with CoreGraphics. Every
+/// measurement succeeds, so the label is only skipped when there is no text.
+fn place_stage_label(
+    ctx: &Ctx,
+    stage: &str,
+    slot: StageSlot,
+    pill_y: f64,
+    pill_h: f64,
+    expand_t: f64,
+) -> Option<StageLabel> {
+    ctx.select_font_face("Satoshi", false, false);
+    ctx.set_font_size(12.0);
+    stage_label::place(stage, slot, pill_y, pill_h, expand_t, |s| {
+        let ext = ctx.text_extents(s);
+        Some(LabelMetrics {
+            width: ext.width,
+            height: ext.height,
+            x_bearing: ext.x_bearing,
+            y_bearing: ext.y_bearing,
+        })
+    })
+}
+
+/// Paints a placed stage label. CoreGraphics positions text by its baseline.
+fn paint_stage_label(ctx: &Ctx, label: &StageLabel) {
+    let (x, y) = label.baseline();
+    ctx.set_source_rgba(1.0, 1.0, 1.0, label.alpha);
+    ctx.move_to(x, y);
+    ctx.show_text(&label.text);
+}
+
 /// Draws the verbatim loading bar and the stage text it sits behind.
 #[allow(clippy::too_many_arguments)]
 fn draw_loading_bar(
@@ -400,27 +432,24 @@ fn draw_loading_bar(
     }
 
     if let Some(stage) = stage {
-        ctx.select_font_face("Satoshi", false, false);
-        ctx.set_font_size(12.0);
-        let max_w = rust_pill_shared::loading_stage_text_budget(pill_w, EXPANDED_PILL_WIDTH);
-        let stage = rust_pill_shared::text_fit::elide_to_width(stage, max_w, "…", |s| {
-            ctx.text_extents(s).width
-        });
-        let ext = ctx.text_extents(&stage);
-        let tx = rx + (pill_w - ext.width) / 2.0 - ext.x_bearing;
-        let ty = ry + (pill_h - ext.height) / 2.0 - ext.y_bearing;
-        // Feathered scrim behind the rendered bounds, below the text.
-        if let Some(scrim) = rust_pill_shared::loading_scrim_for_centered_text!(
-            rx, ry, pill_w, pill_h, ext.width, ext.height, expand_t
-        )
-        .filter(|_| presentation.bar)
-        {
-            ctx.draw_loading_scrim(&scrim);
+        let slot = StageSlot::bar(rx, pill_w, EXPANDED_PILL_WIDTH);
+        if let Some(label) = place_stage_label(ctx, stage, slot, ry, pill_h, expand_t) {
+            // Feathered scrim behind the rendered bounds, below the text.
+            if let Some(scrim) = rust_pill_shared::loading_scrim_for_centered_text!(
+                rx,
+                ry,
+                pill_w,
+                pill_h,
+                label.metrics.width,
+                label.metrics.height,
+                expand_t
+            )
+            .filter(|_| presentation.bar)
+            {
+                ctx.draw_loading_scrim(&scrim);
+            }
+            paint_stage_label(ctx, &label);
         }
-        let text_alpha = rust_pill_shared::loading_stage_text_alpha(expand_t);
-        ctx.set_source_rgba(1.0, 1.0, 1.0, text_alpha);
-        ctx.move_to(tx, ty);
-        ctx.show_text(&stage);
     }
 
     ctx.restore();
@@ -471,20 +500,10 @@ fn draw_loading_circular(
     );
 
     if let Some(stage) = stage {
-        ctx.select_font_face("Satoshi", false, false);
-        ctx.set_font_size(12.0);
-        let stage = layout.fit_stage_text(stage, |s| ctx.text_extents(s).width);
-        let ext = ctx.text_extents(&stage);
-        let tx = layout.stage_text_x(ext.width) - ext.x_bearing;
-        let ty = ry + (pill_h - ext.height) / 2.0 - ext.y_bearing;
-        ctx.set_source_rgba(
-            1.0,
-            1.0,
-            1.0,
-            rust_pill_shared::loading_stage_text_alpha(expand_t),
-        );
-        ctx.move_to(tx, ty);
-        ctx.show_text(&stage);
+        let slot = StageSlot::beside_arc(&layout);
+        if let Some(label) = place_stage_label(ctx, stage, slot, ry, pill_h, expand_t) {
+            paint_stage_label(ctx, &label);
+        }
     }
 
     ctx.restore();

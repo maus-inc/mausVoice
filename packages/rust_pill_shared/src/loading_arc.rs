@@ -165,18 +165,18 @@ impl CircularLoadingLayout {
 
     /// The stage text elided with an ellipsis to fit the text budget.
     ///
-    /// Every renderer calls this, so the label is trimmed the same way on each
-    /// platform. Only the measurement differs, and the caller supplies it.
+    /// Delegates to [`crate::stage_label::StageSlot`], so the trimming is the
+    /// same as the verbatim bar's on every platform.
     pub fn fit_stage_text<F>(&self, stage: &str, measure: F) -> String
     where
         F: Fn(&str) -> f64,
     {
-        crate::text_fit::elide_to_width(stage, self.text_budget(), "…", measure)
+        crate::stage_label::StageSlot::beside_arc(self).fit(stage, measure)
     }
 
     /// Left edge for a run of `text_w` that is centred in the text region.
     pub fn stage_text_x(&self, text_w: f64) -> f64 {
-        self.text_left + (self.text_budget() - text_w) / 2.0
+        crate::stage_label::StageSlot::beside_arc(self).origin_x(text_w)
     }
 }
 

@@ -46,7 +46,15 @@ const PillLoadingPreview = ({ style }: { style: PillLoadingIndicator }) => {
       src={reduceMotion ? preview.still : preview.animated}
       alt=""
       aria-hidden="true"
-      sx={{ display: "block", width: "100%", maxWidth: 104, height: "auto" }}
+      // The artwork is 240 by 64. A fixed box reserves its height before the
+      // animated file decodes, so the menu is measured at its final size.
+      sx={{
+        display: "block",
+        flexShrink: 0,
+        width: 104,
+        height: 28,
+        objectFit: "contain",
+      }}
     />
   );
 };
