@@ -12,6 +12,13 @@
  * Every function below is exposed on window.__uicap. The driver in capture.mjs
  * calls window.__uicap.move / click / drag / setSubtitle / hide / destroy via
  * page.evaluate. Nothing here runs on its own except the initial mount.
+ *
+ * Position and animation live on separate nodes on purpose. A CSS animation
+ * replaces the whole transform of the node it runs on, so a scale keyframe on
+ * the node carrying the positioning translate drops that translate and snaps
+ * the indicator to the top-left corner. Each indicator is therefore a 0x0
+ * `.marker` translated to the pointer point, wrapping a child that only scales.
+ * Do not merge the two nodes.
  */
 (() => {
   if (window.__uicap) return;
@@ -37,8 +44,13 @@
       transition: none; will-change: transform;
     }
     .cursor svg { display: block; width: 22px; height: 22px; }
+    /* Position anchor. See the header note before moving the translate. */
+    .marker {
+      position: fixed; top: 0; left: 0; width: 0; height: 0;
+      pointer-events: none; will-change: transform;
+    }
     .ring {
-      position: fixed; top: 0; left: 0; width: 34px; height: 34px;
+      position: absolute; left: 0; top: 0; width: 34px; height: 34px;
       margin: -17px 0 0 -17px; border-radius: 50%;
       border: 2px solid rgba(96,165,250,.9);
       opacity: 0; pointer-events: none; will-change: transform, opacity;
@@ -49,7 +61,7 @@
       100% { opacity: 0;   transform: scale(1.6); }
     }
     .ripple {
-      position: fixed; top: 0; left: 0; width: 18px; height: 18px;
+      position: absolute; left: 0; top: 0; width: 18px; height: 18px;
       margin: -9px 0 0 -9px; border-radius: 50%;
       background: radial-gradient(circle, rgba(96,165,250,.75) 0%, rgba(96,165,250,0) 70%);
       opacity: 0; pointer-events: none; will-change: transform, opacity;
@@ -90,14 +102,20 @@
 
   const ring = document.createElement("div");
   ring.className = "ring";
+  const ringMarker = document.createElement("div");
+  ringMarker.className = "marker";
+  ringMarker.appendChild(ring);
   const ripple = document.createElement("div");
   ripple.className = "ripple";
+  const rippleMarker = document.createElement("div");
+  rippleMarker.className = "marker";
+  rippleMarker.appendChild(ripple);
   const subtitle = document.createElement("div");
   subtitle.className = "subtitle";
   const badge = document.createElement("div");
   badge.className = "badge";
 
-  shadow.append(style, ripple, ring, cursor, subtitle, badge);
+  shadow.append(style, rippleMarker, ringMarker, cursor, subtitle, badge);
 
   // addInitScript runs before the parser has built <html>, so documentElement
   // can still be null here. Mount now if it exists, otherwise on the first
@@ -117,8 +135,10 @@
   const paintCursor = () => {
     cursor.style.transform = `translate(${x}px, ${y}px)`;
   };
-  const paintRing = () => {
-    ring.style.transform = `translate(${x}px, ${y}px)`;
+  const paintMarkers = () => {
+    const t = `translate(${x}px, ${y}px)`;
+    ringMarker.style.transform = t;
+    rippleMarker.style.transform = t;
   };
 
   const flash = (node, cls) => {
@@ -133,23 +153,25 @@
     set(xx, yy) {
       x = xx; y = yy;
       cursor.style.transition = "none";
-      paintCursor(); paintRing();
+      paintCursor(); paintMarkers();
     },
     /** Move the cursor, optionally animating over `ms` via a CSS transition. */
     move(xx, yy, ms = 0) {
       x = xx; y = yy;
       cursor.style.transition = ms > 0 ? `transform ${ms}ms cubic-bezier(.33,.0,.2,1)` : "none";
-      paintCursor(); paintRing();
+      paintCursor(); paintMarkers();
     },
     /** Show the press ring at the current point; pair with up(). */
     down() {
       pressed = true;
+      paintMarkers();
       flash(ring, "pulse");
     },
     /** Release and burst a click ripple. */
     up() {
       if (!pressed) flash(ring, "pulse");
       pressed = false;
+      paintMarkers();
       flash(ripple, "burst");
     },
     /** Bottom caption bar. Empty string hides it. */
@@ -164,8 +186,8 @@
     },
     hide() {
       cursor.style.display = "none";
-      ring.style.display = "none";
-      ripple.style.display = "none";
+      ringMarker.style.display = "none";
+      rippleMarker.style.display = "none";
     },
     destroy() {
       host.remove();
@@ -174,9 +196,21 @@
     get point() {
       return { x, y };
     },
+    /**
+     * Rendered centers of the cursor and both indicators, in viewport pixels.
+     * getBoundingClientRect reflects the animated transform, so the driver can
+     * confirm a click indicator drew on its target rather than at the origin.
+     */
+    rects() {
+      const center = (node) => {
+        const r = node.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
+      };
+      return { cursor: center(cursor), ring: center(ring), ripple: center(ripple) };
+    },
   };
 
   paintCursor();
-  paintRing();
+  paintMarkers();
   window.__uicap = api;
 })();
