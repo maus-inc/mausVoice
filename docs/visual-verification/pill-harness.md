@@ -174,6 +174,16 @@ differ, and a reviewer should know them before reading a frame:
 - **Synthetic microphone levels.** `levelsMs` emits the same shape of amplitudes
   the host feeds from the microphone. The waveform is the pill's own renderer;
   only the input numbers are generated, because there is no microphone.
+- **No other application windows.** The display has the pill and nothing else, so a
+  scenario can drive every state the *host* sends but cannot put a foreign
+  application window under the pill. The window-boundary deformation is driven by a
+  query against the window server, so no message can simulate it, and a clip here
+  shows the undeflected pill whatever the scenario says. That path is evidenced
+  instead by the raster of the draw pass in
+  `docs/assets/pill-window-boundary-deformation.png`, produced by
+  `painted_deformation_tests` in `packages/rust_gtk_pill`, which records one frame
+  per integrator step and asserts the measured silhouette of each. State the
+  limitation in the pull request rather than captioning such a clip as the feature.
 
 ## What goes wrong, and the fix
 
