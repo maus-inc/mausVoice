@@ -561,6 +561,9 @@ export const ensureSentencePunctuation = (
   const trimmed = sentence.trim();
   if (!trimmed) return "";
   if (ENDS_SENTENCE_RE.test(trimmed)) return trimmed;
+  // A list item is a fragment, so it keeps the shape the speaker dictated.
+  const lastLine = trimmed.slice(trimmed.lastIndexOf("\n") + 1).trim();
+  if (/^(?:[-*•]|\d+\.)\s+/u.test(lastLine)) return trimmed;
   if (!isFinal) return trimmed;
   // A dictation that ends on a dictated ", " or ";" has no sentence end yet,
   // and appending a full stop after it produced "Tuesday,.". The mark that is

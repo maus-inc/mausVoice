@@ -66,18 +66,27 @@ export type LocalStyleResult = {
 };
 
 const LIST_LINE_RE = /^(?:[-*•]|\d+\.)\s+/u;
+const NOTE_HEADING_RE = /^(?:Notes|Actions)$/u;
+
+const bodyLines = (text: string, skipHeadings: boolean): string[] =>
+  text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .filter((line) => !skipHeadings || !NOTE_HEADING_RE.test(line));
 
 /**
  * Whether the text is already a list. A second run must not re-bullet a list,
  * because the sentence splitter reads "1. Buy milk" as prose and would fold
  * every item into one. Preserving a list is also the correct behaviour for a
- * speaker who dictated one.
+ * speaker who dictated one. Notes also carry `Notes` and `Actions` headings, so
+ * those lines are not list items to be re-bulleted.
  */
-const isAlreadyStructuredList = (text: string): boolean => {
-  const lines = text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
+const isAlreadyStructuredList = (
+  text: string,
+  skipHeadings = false,
+): boolean => {
+  const lines = bodyLines(text, skipHeadings);
   return lines.length > 0 && lines.every((line) => LIST_LINE_RE.test(line));
 };
 
@@ -155,15 +164,19 @@ export const applyLocalStyle = (
   if (!corrected.trim()) return { text: corrected, ruleIds };
 
   const structured = profile.format === "bullets" || profile.format === "notes";
-  let formatted =
-    structured && isAlreadyStructuredList(corrected)
-      ? corrected
-      : applyFastStyleFormatting(corrected, FORMAT_TO_TONE[profile.format]);
+  const noteHeadings = profile.format === "notes" && profile.headings;
+  const alreadyStructured =
+    structured && isAlreadyStructuredList(corrected, noteHeadings);
+  let formatted = alreadyStructured
+    ? corrected
+    : applyFastStyleFormatting(corrected, FORMAT_TO_TONE[profile.format]);
 
   if (profile.format === "bullets") {
     formatted = applyListMarker(formatted, profile.listMarker);
   } else if (profile.format === "notes") {
-    if (profile.headings) formatted = applyNoteHeadings(formatted);
+    if (noteHeadings && !alreadyStructured) {
+      formatted = applyNoteHeadings(formatted);
+    }
     formatted = applyListMarker(formatted, profile.listMarker);
   } else if (profile.format === "prose") {
     formatted = applyParagraphMode(formatted, profile.paragraphs);

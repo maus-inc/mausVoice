@@ -827,7 +827,18 @@ const findBoundaries = (
       lastBoundary,
       listMode,
     );
-    if (boundary) push(boundary);
+    // A mark placed inside quoted, code or dictionary text splits the speaker's
+    // own words, so the boundary waits for the span to end.
+    if (
+      boundary &&
+      !overlapsProtectedSpan(
+        tokens[boundary.index].start,
+        tokens[boundary.index].end,
+        spans,
+      )
+    ) {
+      push(boundary);
+    }
   }
   return boundaries;
 };
@@ -897,12 +908,19 @@ const withTrailingMark = (sentence: string, mark: string): string => {
 const capitalizeWord = (word: string): string =>
   word.length === 0 ? word : word[0].toUpperCase() + word.slice(1);
 
-const addGreetingComma = (sentence: string, capitalize: boolean): string => {
+type Protected = (start: number, end: number) => boolean;
+
+const addGreetingComma = (
+  sentence: string,
+  capitalize: boolean,
+  isProtected: Protected,
+): string => {
   const tokens = tokenize(sentence);
   if (tokens.length < 3) return sentence;
   if (!GREETING_HEADS.has(tokens[0].lower)) return sentence;
   const vocative = !GREETING_NON_VOCATIVE.has(tokens[1].lower);
   const target = vocative ? tokens[1] : tokens[0];
+  if (isProtected(target.start, target.end)) return sentence;
   const after = sentence.slice(target.end);
   if (/^\s*,/u.test(after)) return sentence;
   const head = sentence.slice(0, target.start);
@@ -914,11 +932,15 @@ const addGreetingComma = (sentence: string, capitalize: boolean): string => {
   return `${head}${keepsCase ? word : capitalizeWord(word)},${after}`;
 };
 
-const addLeadingAdverbialComma = (sentence: string): string => {
+const addLeadingAdverbialComma = (
+  sentence: string,
+  isProtected: Protected,
+): string => {
   const tokens = tokenize(sentence);
   if (tokens.length < 4) return sentence;
   if (!LEADING_ADVERBIALS.has(tokens[0].lower)) return sentence;
   if (tokens[1].lower === "that") return sentence;
+  if (isProtected(tokens[0].start, tokens[0].end)) return sentence;
   const after = sentence.slice(tokens[0].end);
   if (/^\s*,/u.test(after)) return sentence;
   return `${sentence.slice(0, tokens[0].end)},${after}`;
@@ -946,13 +968,20 @@ const sentenceSpans = (text: string): Array<{ start: number; end: number }> => {
 const withSentenceCommas = (
   text: string,
   capitalize: boolean,
+  spans: readonly ProtectedSpan[],
 ): { text: string; changed: boolean } => {
   let changed = false;
   const rebuilt = sentenceSpans(text)
     .map((span) => {
       const original = text.slice(span.start, span.end);
+      // A comma that lands on quoted, code or dictionary text would rewrite the
+      // speaker's own words, so the sentence keeps the punctuation it arrived
+      // with.
+      const isProtected = (start: number, end: number): boolean =>
+        overlapsProtectedSpan(span.start + start, span.start + end, spans);
       const next = addLeadingAdverbialComma(
-        addGreetingComma(original, capitalize),
+        addGreetingComma(original, capitalize, isProtected),
+        isProtected,
       );
       if (next !== original) changed = true;
       return next;
@@ -1005,7 +1034,11 @@ export const restorePunctuation = (
   const assembled = capitalize
     ? capitalizeAt(assemble(trimmed, tokens, boundaries, capitalize, spans), 0)
     : assemble(trimmed, tokens, boundaries, capitalize, spans);
-  const sentences = withSentenceCommas(assembled, capitalize);
+  const sentences = withSentenceCommas(
+    assembled,
+    capitalize,
+    findProtectedSpans(assembled, dictionaryTerms),
+  );
   const spansAfter = sentenceSpans(sentences.text);
   const lastSpan = spansAfter.at(-1);
   const tail = lastSpan

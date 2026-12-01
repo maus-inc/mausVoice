@@ -24,6 +24,16 @@ describe("findProtectedSpans", () => {
     expect(span?.kinds).toEqual(["identifier", "dictionary"]);
   });
 
+  it("protects a filename that carries a non-ASCII letter", () => {
+    const text = "rename recieve-é.ts before the standup";
+
+    const spans = findProtectedSpans(text, []);
+
+    expect(spans.map((span) => text.slice(span.start, span.end))).toContain(
+      "recieve-é.ts",
+    );
+  });
+
   it("returns sorted ranges that never overlap, so a caller can slice", () => {
     const spans = findProtectedSpans("mail me@a.com or read /tmp/x.json", []);
 

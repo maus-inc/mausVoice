@@ -314,6 +314,17 @@ describe("local style engine", () => {
     );
   });
 
+  it("leaves notes that already carry headings and list items intact", () => {
+    const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
+      [NOTES_TONE_ID]: { headings: true, listMarker: "bullet" },
+    });
+    if (!profile) throw new Error("notes profile missing");
+    const dictated =
+      "Notes\n- The budget is approved\n\nActions\n- [ ] Call mom";
+
+    expect(applyLocalStyle(dictated, profile).text).toBe(dictated);
+  });
+
   it("formats bullets", () => {
     const result = applyLocalStyleToTone(
       "buy milk. call mom. send the invoice.",

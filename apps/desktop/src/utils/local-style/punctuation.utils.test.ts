@@ -102,6 +102,18 @@ describe("restorePunctuation", () => {
     expect(restore("ship it")).toBe("Ship it");
   });
 
+  it("skips the greeting comma when the name is a protected term", () => {
+    expect(
+      restore("hey acmecorp can you send the deck", { terms: ["AcmeCorp"] }),
+    ).toBe("Hey acmecorp can you send the deck");
+  });
+
+  it("skips the greeting comma inside a quoted span", () => {
+    expect(restore('he said "hello team we shipped it" and left')).toBe(
+      'He said "hello team we shipped it" and left',
+    );
+  });
+
   it("never rewrites a protected span", () => {
     expect(
       restore("the file is at src/index.ts then we can ship it to prod"),

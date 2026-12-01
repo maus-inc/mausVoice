@@ -90,7 +90,7 @@ export const PostProcessingGroup = ({
             <FormattedMessage defaultMessage="Fast styling for short dictations" />
           }
           description={
-            <FormattedMessage defaultMessage="Style a word, a sentence, or about two sentences on your device instead of waiting for the post-processing provider. Longer dictations always use the provider." />
+            <FormattedMessage defaultMessage="Style a word, a sentence, or about two sentences on your device instead of waiting for the post-processing provider. Longer dictations use the provider, and a local style always runs on this device." />
           }
           icon={<Zap {...settingGlyphProps} />}
           checked={fastStyleShortDictationsEnabled}

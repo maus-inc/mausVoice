@@ -65,8 +65,12 @@ const FILE_EXTENSIONS = [
   "h",
 ];
 
+// Unicode letters and digits, so a name like `recieve-é.ts` is protected too.
+const NAME_CHAR = String.raw`\p{L}\p{N}_.-`;
+const NOT_NAME_CHAR_BEFORE = String.raw`(?<![${NAME_CHAR}])`;
+
 const FILENAME_RE = new RegExp(
-  String.raw`\b[\w.-]+\.(?:${FILE_EXTENSIONS.join("|")})\b`,
+  `${NOT_NAME_CHAR_BEFORE}[${NAME_CHAR}]+\\.(?:${FILE_EXTENSIONS.join("|")})(?![${NAME_CHAR}])`,
   "gu",
 );
 
@@ -82,7 +86,10 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
   { kind: "quoted", pattern: /“[^”\n]{1,500}”/gu },
   {
     kind: "file-path",
-    pattern: /(?:[A-Za-z]:\\[^\s"'`]+|\/(?:[\w.-]+\/)+[\w.-]+)/gu,
+    pattern: new RegExp(
+      String.raw`(?:[\p{L}]:\\[^\s"'\x60]+|/(?:[${NAME_CHAR}]+/)+[${NAME_CHAR}]+)`,
+      "gu",
+    ),
   },
   { kind: "file-path", pattern: FILENAME_RE },
   {
