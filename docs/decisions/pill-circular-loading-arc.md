@@ -98,8 +98,9 @@ is added as a third option, `Circular only` (wire value `circular-only`), placed
 In `Circular only` the arc uses the same geometry, timing, alphas and reduced-motion frame as
 `Circular`. The stage text is not drawn, and the arc is centred by the layout that already
 handles a pill without text. The renderers pick what to draw with
-`LoadingIndicatorStyle::presentation_for()` and suppress the text with
-`shows_stage_text()`.
+`LoadingIndicatorStyle::presentation_for()`, which reads the same table
+as `presentation()`. The stage text is suppressed when `presentation()` reports
+`stage_text` off.
 
 Consequences, which the Appearance control describes to the user:
 
