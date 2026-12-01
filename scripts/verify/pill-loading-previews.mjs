@@ -15,13 +15,7 @@
 // frame give one bounding box, and the pill is a stadium (fully rounded ends) inside
 // it, which is what the native pill draws.
 import { spawnSync } from "node:child_process";
-import {
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -320,7 +314,9 @@ const encode = ({ frames, width, height }, outFile, { still = false }) => {
   }
   const result = spawnSync(ffmpegBin, args, { input, maxBuffer: 1 << 30 });
   if (result.status !== 0) {
-    throw new Error(`encode ${outFile} failed: ${result.error ?? result.stderr}`);
+    throw new Error(
+      `encode ${outFile} failed: ${result.error ?? result.stderr}`,
+    );
   }
 };
 
@@ -361,4 +357,3 @@ if (command === "all") {
 } else {
   throw new Error(`unknown command: ${command}`);
 }
-
