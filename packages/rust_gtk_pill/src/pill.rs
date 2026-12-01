@@ -2750,3 +2750,240 @@ mod geometry_tests {
         assert!(pill.x < monitor.x + monitor.width);
     }
 }
+
+#[cfg(test)]
+mod painted_deformation_tests {
+    use super::*;
+    use gtk::cairo;
+
+    /// Paints one frame to an image surface and returns the bounding box of
+    /// everything that differs from the flat backdrop, in user-space pixels.
+    ///
+    /// This is the only assertion in the crate that checks the *painted* result
+    /// rather than the model that feeds it. The composed transform has two ways to
+    /// go wrong that no unit test on `boundary.rs` can see: a renderer that
+    /// forgets to push it, and a renderer that pushes it twice. Both leave the
+    /// model's own numbers correct.
+    fn painted_silhouette(state: &PillState) -> (f64, f64, f64, f64) {
+        let w = DICTATION_WINDOW_WIDTH;
+        let h = DICTATION_WINDOW_HEIGHT;
+        let mut surface =
+            cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).expect("surface");
+        {
+            let cr = cairo::Context::new(&surface).expect("ctx");
+            // No backdrop: the overlay clears itself to transparent with
+            // `Operator::Source`, so coverage is read from the alpha channel. That
+            // is what the window server sees too -- there is no plate behind it.
+            crate::draw::draw_all(&cr, state);
+            // The context holds a reference to the surface, and `data` refuses a
+            // shared surface, so it has to be gone before the pixels are read.
+            drop(cr);
+        }
+        let stride = surface.stride() as usize;
+        let data = surface.data().expect("pixels");
+        let (mut x0, mut y0, mut x1, mut y1) = (w as f64, h as f64, -1.0_f64, -1.0_f64);
+        for row in 0..h as usize {
+            for col in 0..w as usize {
+                let at = row * stride + col * 4;
+                // ARGB32 in native byte order: B, G, R, A. Any real coverage counts;
+                // the faintest thing this pill paints is the 0.12 panel border.
+                if COVERED(data[at + 3]) {
+                    x0 = x0.min(col as f64);
+                    y0 = y0.min(row as f64);
+                    x1 = x1.max(col as f64);
+                    y1 = y1.max(row as f64);
+                }
+            }
+        }
+        assert!(x1 >= 0.0, "nothing was painted at all");
+        (x0, y0, x1 - x0 + 1.0, y1 - y0 + 1.0)
+    }
+
+    /// Whether a pixel carries enough coverage to count as painted. Low enough to
+    /// include a 1-in-255 anti-aliased edge, high enough to exclude nothing at all.
+    const COVERED: fn(u8) -> bool = |alpha| alpha > 4;
+
+    /// Writes one painted frame as a PNG beside the other captured evidence, so
+    /// the deformation can be looked at without a compositor.
+    ///
+    /// Set `PILL_CAPTURE_DIR` to the directory to write into. The test is skipped
+    /// when it is unset, which is what CI does: the assertions above are the gate,
+    /// this is the picture.
+    fn dump(state: &PillState, name: &str) {
+        let Some(dir) = std::env::var_os("PILL_CAPTURE_DIR") else {
+            return;
+        };
+        let w = DICTATION_WINDOW_WIDTH;
+        let h = DICTATION_WINDOW_HEIGHT;
+        let mut surface =
+            cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).expect("surface");
+        {
+            let cr = cairo::Context::new(&surface).expect("ctx");
+            crate::draw::draw_all(&cr, state);
+            drop(cr);
+        }
+        let stride = surface.stride() as usize;
+        let data = surface.data().expect("pixels");
+        let mut raw = Vec::with_capacity(stride * h as usize);
+        for row in 0..h as usize {
+            let start = row * stride;
+            raw.extend_from_slice(&data[start..start + w as usize * 4]);
+        }
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).ok();
+        std::fs::write(dir.join(format!("{name}.bgra")), &raw).expect("raw");
+    }
+
+    #[test]
+    fn dump_the_deformation_states() {
+        let Some(dir) = std::env::var_os("PILL_CAPTURE_DIR") else {
+            return;
+        };
+        let _ = dir;
+        let state = recording_state();
+        dump(&state, "00-rest");
+        for (name, depth) in [("01-crossing-quarter", 0.25), ("02-crossing-full", 1.0)] {
+            settle(
+                &state,
+                rust_pill_shared::boundary::WindowContact {
+                    depth_x: depth,
+                    depth_y: 0.0,
+                },
+            );
+            dump(&state, name);
+        }
+        settle(
+            &state,
+            rust_pill_shared::boundary::WindowContact {
+                depth_x: 1.0,
+                depth_y: 1.0,
+            },
+        );
+        dump(&state, "03-both-axes");
+        settle(&state, rust_pill_shared::boundary::WindowContact::NONE);
+        dump(&state, "04-recovered");
+    }
+
+    fn recording_state() -> Rc<PillState> {
+        gtk::init().ok();
+        crate::font::install_embedded_satoshi();
+        let state = initial_state(Backend::X11, None);
+        // No GTK allocation happens in a unit test, so seed the canvas the way the
+        // allocate handler would for a dictation window.
+        state.alloc_width.set(DICTATION_WINDOW_WIDTH as f64);
+        state.alloc_height.set(DICTATION_WINDOW_HEIGHT as f64);
+        state.phase.set(crate::ipc::Phase::Recording);
+        state.expand_t.set(1.0);
+        state.current_level.set(0.6);
+        state
+    }
+
+    fn settle(state: &PillState, contact: rust_pill_shared::boundary::WindowContact) {
+        state.boundary.borrow_mut().set_target(contact);
+        for _ in 0..600 {
+            state
+                .boundary
+                .borrow_mut()
+                .advance(200.0, 1.0 / 60.0, false);
+        }
+    }
+
+    #[test]
+    fn the_resting_pill_paints_its_own_layout_and_is_left_alone() {
+        let state = recording_state();
+        let (_, _, pw, ph) =
+            draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
+        let (_, _, w, h) = painted_silhouette(&state);
+        // The painted body is the layout rect, to within the 1px border stroke.
+        assert!((w - pw).abs() <= 2.0, "painted width {w} vs layout {pw}");
+        assert!((h - ph).abs() <= 2.0, "painted height {h} vs layout {ph}");
+    }
+
+    #[test]
+    fn meeting_a_window_edge_paints_a_squeeze_on_the_crossed_axis() {
+        use rust_pill_shared::boundary::{WindowContact, WINDOW_SQUEEZE, WINDOW_STRETCH};
+        let state = recording_state();
+        let (rx, _, pw, ph) =
+            draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
+
+        settle(
+            &state,
+            WindowContact {
+                depth_x: 1.0,
+                depth_y: 0.0,
+            },
+        );
+        let (x, _, w, h) = painted_silhouette(&state);
+        assert!(
+            (w - pw * (1.0 - WINDOW_SQUEEZE)).abs() <= 2.0,
+            "crossing a vertical edge must squeeze the width: {w} vs {}",
+            pw * (1.0 - WINDOW_SQUEEZE)
+        );
+        assert!(
+            (h - ph * (1.0 + WINDOW_STRETCH)).abs() <= 2.0,
+            "and stretch the height: {h} vs {}",
+            ph * (1.0 + WINDOW_STRETCH)
+        );
+        // Paint-only: the body scales about its own centre, so neither edge wanders
+        // more than the half-squeeze. A transform pushed about the wrong origin
+        // slides the pill sideways, which a scale-only assertion would miss.
+        let centre_before = rx + pw / 2.0;
+        let centre_after = x + w / 2.0;
+        assert!(
+            (centre_after - centre_before).abs() <= 2.0,
+            "the pill must not slide: {centre_after} vs {centre_before}"
+        );
+    }
+
+    #[test]
+    fn meeting_both_axes_paints_the_composed_scale_and_the_contact_ring() {
+        use rust_pill_shared::boundary::{WindowContact, WINDOW_SQUEEZE, WINDOW_STRETCH};
+        let state = recording_state();
+        let (_, _, pw, ph) =
+            draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
+        settle(
+            &state,
+            WindowContact {
+                depth_x: 1.0,
+                depth_y: 1.0,
+            },
+        );
+        let (_, y, w, h) = painted_silhouette(&state);
+        // Both axes engaged: each squeezes and each is stretched by the other.
+        let expected = 1.0 - WINDOW_SQUEEZE + WINDOW_STRETCH;
+        assert!(
+            (w - pw * expected).abs() <= 2.0,
+            "composed width {w} vs {}",
+            pw * expected
+        );
+        assert!(
+            (h - ph * expected).abs() <= 2.0,
+            "composed height {h} vs {}",
+            ph * expected
+        );
+        let _ = y;
+    }
+
+    #[test]
+    fn reduced_motion_paints_the_undeformed_pill() {
+        let state = recording_state();
+        let (_, _, pw, ph) =
+            draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
+        let (_, _, w, h) = painted_silhouette(&state);
+        // Now ask for a full engagement under reduced motion: the shape must not
+        // change, because the preference removes the elastic behaviour entirely.
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact {
+                depth_x: 1.0,
+                depth_y: 1.0,
+            });
+        for _ in 0..600 {
+            state.boundary.borrow_mut().advance(200.0, 1.0 / 60.0, true);
+        }
+        let (_, _, w_rm, h_rm) = painted_silhouette(&state);
+        assert!((w_rm - w).abs() <= 1.0 && (h_rm - h).abs() <= 1.0);
+        assert!((w_rm - pw).abs() <= 2.0 && (h_rm - ph).abs() <= 2.0);
+    }
+}

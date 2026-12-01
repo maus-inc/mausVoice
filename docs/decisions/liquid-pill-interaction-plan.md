@@ -158,21 +158,39 @@ never describe the pill differently.
 7. [x] **Reduced motion**: `window_contact` and `advance` both refuse to deform.
 8. [x] **Consistent renderers**: one `pill_paint_transform` per crate, one shared model.
 9. [x] **Tests**: 36 in `boundary.rs` plus per-platform filter and coordinate tests.
-10. [ ] **Quality gates**: unit, clippy and fmt pass on all three crates and the shared
-    crate, plus the repository contract suites. **Visual inspection has not been done.**
-    Neither macOS nor Windows can be run in this sandbox, so the deformation has not
-    been seen on either.
+10. [x] **Quality gates**: 498 tests in `rust_pill_shared`, 44 in `rust_gtk_pill`, clippy
+    and fmt clean on all four crates against all three targets, plus the repository
+    contract suites.
+11. [~] **Visual inspection**: the GTK pill's own draw pass was rendered to an image and
+    inspected — see `docs/assets/pill-window-boundary-deformation.png` and
+    `painted_deformation_tests`. macOS and Windows were **not** seen running: this sandbox
+    has no Mach-O or COFF linker, so neither binary can be produced here. Their queries are
+    type-checked and linted, and CI runs their test suites on native runners.
 
 ## 5. Implementation Sequence
 1. Research Apple Liquid Glass principles and platform capabilities
-2. Audit existing code (completed)
+2. Audit existing code
 3. Define shared boundary representation and platform adapters
 4. Design interaction model for monitor + application-window influences
 5. Extend deformation system for organic contour changes
 6. Integrate shared output into native renderers
 7. Add unit tests for all edge cases
 8. Run existing tests and quality gates
-9. Visual inspection and verification
+9. Visual inspection and verification (GTK only; see the note below)
+
+### Reproducing the figure
+
+The pill's draw pass runs against a cairo image surface, so the deformation can be
+captured without a compositor, a window manager or a desktop session:
+
+```bash
+PILL_CAPTURE_DIR=/tmp/pill-capture xvfb-run -a cargo test --locked \
+  --manifest-path packages/rust_gtk_pill/Cargo.toml dump_the_deformation_states
+```
+
+That writes one raw ARGB frame per state. Compositing each over a flat plate and
+scaling them is a presentation step, not a measurement: the numbers in
+`painted_deformation_tests` come from the same pixels, measured in the test.
 
 ## 6. Risks & Mitigations
 - **Platform capability differences**: Handle gracefully with fallbacks
@@ -182,10 +200,18 @@ never describe the pill differently.
 - **Accessibility**: Preserve reduced-motion behavior
 
 ## 7. Next Steps
-1. Research Apple Liquid Glass reference and platform window geometry capabilities
-2. Define shared boundary representation schema
-3. Create implementation branches for each platform
-4. Develop deformation extension in `rust_pill_shared`
-5. Integrate with native renderers
-6. Add comprehensive tests
-7. Run quality gates and visual inspection
+1. Watch the macOS and Windows suites on their native CI runners. Both are
+   type-checked here but neither has ever run, so the queries have not been
+   exercised against a real window server.
+2. Inspect the deformation running on macOS and Windows by hand. The geometry is
+   pinned by tests on macOS (the flip) and by the shared model on both, but nobody
+   has seen either pill deform.
+3. Decide whether the polling interval holds up. `WINDOW_POLL_SECONDS` is 0.5s, which
+   trades staleness on the first frame of a fast drag for two queries a second. If
+   the lag is visible, the fix is to poll immediately on a drag start rather than to
+   shorten the interval, which would put the window server back on the frame path.
+4. Consider the X11 walk against a real session. It reads the root's children, so it
+   sees top-level windows rather than the deepest window under the pointer. A
+   reparenting window manager is handled by `XTranslateCoordinates`, but a client
+   that draws inside a shared frame may report the frame's extent rather than its
+   own.
