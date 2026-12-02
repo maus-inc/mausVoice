@@ -9,6 +9,7 @@ import {
   type Theme,
 } from "@mui/material";
 import type { SystemStyleObject } from "@mui/system";
+import { collapsingHeaderDisabledQuery } from "../../styles/motion";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   COLLAPSE_ANIM_ATTR,
@@ -92,6 +93,15 @@ const measureRootSx: SxProps<Theme> = {
 
 const expandedBandPadding: SystemStyleObject<Theme> = { pt: 1, pb: 4 };
 const collapsedBandPadding: SystemStyleObject<Theme> = { pt: 1, pb: 1 };
+/**
+ * A clone's line height in px, so a wrapped title can be read per line. A
+ * computed line height is px in every engine that draws the band; anything
+ * else, such as `normal` or a bare multiplier, is not a length to divide by.
+ */
+const lineHeightOf = (element: HTMLElement): number | undefined => {
+  const lineHeight = getComputedStyle(element).lineHeight;
+  return lineHeight.endsWith("px") ? Number.parseFloat(lineHeight) : undefined;
+};
 
 /**
  * A page whose caption title shrinks and sticks to the top as the page
@@ -165,6 +175,8 @@ const useCollapsingHeader = (resetKey: string | null | undefined) => {
           collapsedHeader: collapsedHeader.getBoundingClientRect().height,
           expandedTitle: expandedTitle.getBoundingClientRect().height,
           collapsedTitle: collapsedTitle.getBoundingClientRect().height,
+          expandedTitleLineHeight: lineHeightOf(expandedTitle),
+          collapsedTitleLineHeight: lineHeightOf(collapsedTitle),
         }),
       onMetrics: (next) => {
         setHeaderMetrics((current) =>
@@ -261,7 +273,7 @@ export function CollapsingHeaderPage({
           // A tall expanded header can cover every focused row in a short
           // window. In that case, let it scroll away instead of shrinking
           // and sticking over the page.
-          "@media (max-height: 420px)": {
+          [`@media ${collapsingHeaderDisabledQuery}`]: {
             "--p": "0 !important",
             scrollPaddingTop: 0,
             // A fixed inset can exceed the scrollport when a tip is shown.
@@ -298,7 +310,9 @@ export function CollapsingHeaderPage({
             backgroundColor:
               theme.vars?.palette.level0 ?? theme.palette.background.default,
             position: "sticky",
-            "@media (max-height: 420px)": { position: "relative" },
+            [`@media ${collapsingHeaderDisabledQuery}`]: {
+              position: "relative",
+            },
             top: 0,
             zIndex: theme.zIndex.appBar,
             height: headerHeight,

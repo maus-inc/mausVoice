@@ -117,6 +117,15 @@ It assumes hover when the environment cannot answer the query, which is the safe
 default: a caller that only reveals on hover then keeps its resting state rather than
 hiding a control entirely.
 
+## Short windows
+
+`collapsingHeaderDisabledQuery` is `(max-height: 420px)`. Under it a collapsing caption
+band scrolls away with the page instead of sticking, because an expanded band would
+cover every focusable row. The engine and the page shell both read that one string:
+the engine writes no progress under it, and the shell keys its layout rule on it. A
+query that only suppresses the drawing of a scroll-driven state leaves the state itself
+in place, which is how a visible subtitle once went `inert` while it was still on screen.
+
 ## Input, frequency and interruption
 
 - Repeated action gets less motion, not more. A row in a list the user scans dozens of

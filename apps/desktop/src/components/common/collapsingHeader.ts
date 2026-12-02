@@ -1,4 +1,7 @@
-import { reducedMotionQuery } from "../../styles/motion";
+import {
+  collapsingHeaderDisabledQuery,
+  reducedMotionQuery,
+} from "../../styles/motion";
 
 export type HeaderMetrics = {
   collapsedHeight: number;
@@ -68,6 +71,12 @@ export type AttachCollapsingHeaderOptions = {
   onMetrics: (metrics: HeaderMetrics) => void;
   prefersReducedMotion?: () => boolean;
   mediaQuery?: CollapseMediaQuery | null;
+  /**
+   * The window query under which the band must not collapse at all. Matches
+   * the page shell's rule for the same breakpoint; the engine writes no
+   * progress and no subtitle state while it matches.
+   */
+  disabledQuery?: CollapseMediaQuery | null;
   /** Pass `null` to skip ResizeObserver (tests / no-RO fallback). */
   resizeObserver?: ResizeObserverCtor | null;
   requestFrame?: (callback: FrameRequestCallback) => number;
@@ -102,27 +111,69 @@ export function collapseProgress(
   return Math.min(scrollTop / collapseDistance, 1);
 }
 
+/**
+ * How many lines a title of `height` takes up at `lineHeight` each. Without a
+ * usable line height the title counts as one line, which leaves the plain
+ * height-for-height comparison.
+ */
+const lineCount = (height: number, lineHeight: number | undefined): number => {
+  if (
+    height <= 0 ||
+    lineHeight === undefined ||
+    !Number.isFinite(lineHeight) ||
+    lineHeight <= 0
+  ) {
+    return 1;
+  }
+  return Math.max(1, Math.round(height / lineHeight));
+};
+
 export function measureHeaderMetrics(rects: {
   expandedHeader: number;
   collapsedHeader: number;
   expandedTitle: number;
   collapsedTitle: number;
+  /** Each title clone's computed line height, when the caller can read it. */
+  expandedTitleLineHeight?: number;
+  collapsedTitleLineHeight?: number;
 }): HeaderMetrics {
   const collapsedHeight = Math.max(rects.collapsedHeader, 0);
-  const collapseDistance = Math.max(
-    rects.expandedHeader - rects.collapsedHeader,
-    0,
-  );
   const collapsedTitleHeight = Math.max(rects.collapsedTitle, 0);
-  const titleHeightDelta = Math.max(
-    rects.expandedTitle - rects.collapsedTitle,
+  // The visible title is the collapsed size laid out at the band's full
+  // width, so it wraps exactly as the collapsed clone does. The expanded
+  // clone is wider per glyph and can wrap where the visible title will not.
+  // That is another line, not a bigger size: both titles are compared per
+  // line, and the expanded band leaves out the lines only the clone took, or
+  // the scale paints a one-line title past the band and the band keeps a gap
+  // for a line that never shows.
+  const expandedLines = lineCount(
+    rects.expandedTitle,
+    rects.expandedTitleLineHeight,
+  );
+  const collapsedLines = lineCount(
+    rects.collapsedTitle,
+    rects.collapsedTitleLineHeight,
+  );
+  const expandedLineHeight = Math.max(rects.expandedTitle, 0) / expandedLines;
+  const collapsedLineHeight = collapsedTitleHeight / collapsedLines;
+  const spareLines = Math.max(expandedLines - collapsedLines, 0);
+  const collapseDistance = Math.max(
+    rects.expandedHeader -
+      spareLines * expandedLineHeight -
+      rects.collapsedHeader,
     0,
   );
   // Visible title is the collapsed (h5) size and scales UP to the expanded
   // (h4) size, so the ratio is expanded/collapsed — not the inverse.
   const rawScale =
-    collapsedTitleHeight > 0 ? rects.expandedTitle / collapsedTitleHeight : 1;
+    collapsedLineHeight > 0 ? expandedLineHeight / collapsedLineHeight : 1;
   const titleScale = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1;
+  // What the visible title grows by when it is painted at the expanded size:
+  // as many lines as it wraps to, each at the expanded line height.
+  const titleHeightDelta = Math.max(
+    expandedLineHeight * collapsedLines - collapsedTitleHeight,
+    0,
+  );
 
   return {
     collapsedHeight,
@@ -192,6 +243,7 @@ export function collapseSpacerExpr(
 
 function resolveMediaQuery(
   provided: CollapseMediaQuery | null | undefined,
+  query: string,
 ): CollapseMediaQuery | null {
   if (provided !== undefined) {
     return provided;
@@ -199,7 +251,7 @@ function resolveMediaQuery(
   if (typeof globalThis.matchMedia !== "function") {
     return null;
   }
-  return globalThis.matchMedia(reducedMotionQuery);
+  return globalThis.matchMedia(query);
 }
 
 function resolveResizeObserver(
@@ -230,11 +282,16 @@ export function attachCollapsingHeader({
   onMetrics,
   prefersReducedMotion: prefersReducedMotionOption,
   mediaQuery: mediaQueryOption,
+  disabledQuery: disabledQueryOption,
   resizeObserver,
   requestFrame = globalThis.requestAnimationFrame.bind(globalThis),
   cancelFrame = globalThis.cancelAnimationFrame.bind(globalThis),
 }: AttachCollapsingHeaderOptions): CollapsingHeaderHandle {
-  const mediaQuery = resolveMediaQuery(mediaQueryOption);
+  const mediaQuery = resolveMediaQuery(mediaQueryOption, reducedMotionQuery);
+  const disabledQuery = resolveMediaQuery(
+    disabledQueryOption,
+    collapsingHeaderDisabledQuery,
+  );
   const prefersReducedMotion =
     prefersReducedMotionOption ?? (() => mediaQuery?.matches ?? false);
 
@@ -249,11 +306,15 @@ export function attachCollapsingHeader({
   let generation = 0;
 
   const writeProgress = () => {
-    const progress = collapseProgress(
-      scroller.scrollTop,
-      collapseDistance,
-      prefersReducedMotion(),
-    );
+    // A band that must not collapse has no progress to report, whatever the
+    // scroll position is: the subtitle stays visible, so it must stay live.
+    const progress = disabledQuery?.matches
+      ? 0
+      : collapseProgress(
+          scroller.scrollTop,
+          collapseDistance,
+          prefersReducedMotion(),
+        );
     const collapsing = progress > 0 && progress < 1;
     if (lastProgress !== progress) {
       lastProgress = progress;
@@ -314,7 +375,7 @@ export function attachCollapsingHeader({
     });
   };
 
-  const handleMotionChange = () => {
+  const handleQueryChange = () => {
     lastProgress = null;
     writeProgress();
   };
@@ -322,7 +383,8 @@ export function attachCollapsingHeader({
   measure();
 
   scroller.addEventListener("scroll", handleScroll, { passive: true });
-  mediaQuery?.addEventListener("change", handleMotionChange);
+  mediaQuery?.addEventListener("change", handleQueryChange);
+  disabledQuery?.addEventListener("change", handleQueryChange);
 
   const ResizeObserverImpl = resolveResizeObserver(resizeObserver);
 
@@ -352,7 +414,8 @@ export function attachCollapsingHeader({
     },
     disconnect: () => {
       scroller.removeEventListener("scroll", handleScroll);
-      mediaQuery?.removeEventListener("change", handleMotionChange);
+      mediaQuery?.removeEventListener("change", handleQueryChange);
+      disabledQuery?.removeEventListener("change", handleQueryChange);
       observer?.disconnect();
       removeWindowResize?.();
       if (hasScrollFrame) {

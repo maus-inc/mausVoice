@@ -144,9 +144,14 @@ describe("HomePage caption band", () => {
       .flatMap((sheet) => [...sheet.cssRules])
       .map((rule) => rule.cssText.replace(/\s+/g, ""));
 
-    // Both boxes are 620px wide and centred, and the band's 28px inset is the
-    // one the frame's sections use, so the greeting sits over the left edge of
-    // the cards whether the band is expanded or collapsed.
+    // The frame is a 620px column inside the body container's default
+    // gutters, which are 24px at every width the window can reach: its
+    // minimum is 800px and the gutters step up at 600px. The band is that
+    // same column in those same gutters: its box is the frame plus a gutter
+    // each side and its padding is the gutter, so the greeting sits over the
+    // left edge of the cards at every width, whether the band is expanded or
+    // collapsed. jsdom cannot evaluate the 600px query, so the body's gutter
+    // is stated here rather than read from it.
     const classRule = (element: Element, property: string) =>
       rules
         .find((rule) =>
@@ -154,7 +159,8 @@ describe("HomePage caption band", () => {
         )
         ?.includes(property);
     expect(classRule(frame, "max-width:620px")).toBe(true);
-    expect(classRule(bandContainer, "max-width:620px")).toBe(true);
-    expect(getComputedStyle(bandContainer).paddingLeft).toBe("28px");
+    expect(classRule(bandContainer, "max-width:668px")).toBe(true);
+    expect(getComputedStyle(bandContainer).paddingLeft).toBe("24px");
+    expect(getComputedStyle(bandContainer).paddingRight).toBe("24px");
   });
 });

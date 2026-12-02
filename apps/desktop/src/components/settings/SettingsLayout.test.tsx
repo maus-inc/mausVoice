@@ -700,4 +700,33 @@ describe("SettingsLayout", () => {
     });
     expect(scroller.scrollTop).toBe(300);
   });
+
+  it("returns the column to the top for a hash that names no setting row", async () => {
+    // A hash that is not a setting anchor is never looked up, so it can never
+    // be found: it must not hold the previous page's scroll offset in place.
+    const controls = await renderInPlace("/dashboard/settings/dictation");
+    const scroller = requireElement(
+      container.querySelector("[data-collapsing-header-scroller]"),
+      "the pane scroller",
+    );
+    scroller.scrollTop = 300;
+    act(() => {
+      controls.navigate("/dashboard/settings/appearance#removed-section");
+    });
+    await act(async () => {
+      await nextFrame();
+      await nextFrame();
+    });
+    expect(railCurrent()).toBe("Appearance");
+    expect(scroller.scrollTop).toBe(0);
+
+    // The same hash on the page already on screen resets nothing it does not
+    // own: the reader's position is kept, as for any other page change.
+    scroller.scrollTop = 200;
+    await act(async () => {
+      controls.navigate("/dashboard/settings/appearance#removed-section");
+      await nextFrame();
+    });
+    expect(scroller.scrollTop).toBe(200);
+  });
 });

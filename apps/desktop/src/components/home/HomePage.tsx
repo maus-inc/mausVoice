@@ -21,16 +21,26 @@ import { HomeSideEffects } from "./HomeSideEffects";
 import { useHomeMetricDisplay } from "./useHomeMetricDisplay";
 
 /**
- * The page is one centred column. The caption band and the frame share this
- * geometry, so the greeting stays over the left edge of the cards it sits
- * above, expanded or collapsed.
+ * The page is one centred column. The body is a 620px frame inside the
+ * Container's default gutters, and the caption band is that same frame in
+ * those same gutters, so the greeting stays over the left edge of the cards
+ * it sits above at every width, expanded or collapsed. The banner, the
+ * getting-started list and the recent transcriptions step a further inset in.
  */
-const homeColumn = { maxWidth: 620, inset: 3.5 } as const;
+const homeColumn = {
+  maxWidth: 620,
+  // The body Container's default gutters, `theme.spacing(3)`.
+  gutter: 24,
+  inset: 3.5,
+} as const;
 const homeTitleSx = { fontWeight: 500 };
 const homeBandContainerProps = {
   maxWidth: false,
   disableGutters: true,
-  sx: { maxWidth: homeColumn.maxWidth, px: homeColumn.inset },
+  sx: {
+    maxWidth: homeColumn.maxWidth + homeColumn.gutter * 2,
+    px: `${homeColumn.gutter}px`,
+  },
 } as const;
 
 export default function HomePage() {

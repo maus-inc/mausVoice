@@ -143,6 +143,65 @@ describe("CollapsingHeaderPage", () => {
     ).toBe(true);
   });
 
+  it("reads a wrapped expanded title per line, from the clones' line heights", () => {
+    // Home in a narrow pane with a long greeting: the h4 clone wraps to two
+    // lines of 42px where the h5 fits on one of 32px, and the expanded band
+    // is 175px for it. jsdom reports a unitless line-height, so the px read
+    // the engine relies on stands in for the engine's computed value.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const isContainer = this.classList.contains("MuiContainer-root");
+        const height = isContainer
+          ? this.querySelector(".MuiTypography-h4")
+            ? 175
+            : 48
+          : this.classList.contains("MuiTypography-h4")
+            ? 84
+            : 32;
+        return {
+          height,
+          width: 0,
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      },
+    );
+    const computed = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element) => {
+      const style = computed(element);
+      Object.defineProperty(style, "lineHeight", {
+        value: element.classList.contains("MuiTypography-h4") ? "42px" : "32px",
+        configurable: true,
+      });
+      return style;
+    });
+    render();
+
+    const rules = emittedRules();
+    // The scale is the line ratio, not two lines over one, and the band's
+    // expanded height leaves out the line only the clone wrapped to.
+    expect(
+      rules.some((rule) =>
+        rule.includes("transform:scale(calc(1+0.3125*(1-var(--p,0))))"),
+      ),
+    ).toBe(true);
+    expect(
+      rules.some((rule) =>
+        rule.includes("height:calc(48px+85px*(1-var(--p,0)))"),
+      ),
+    ).toBe(true);
+    expect(
+      rules.some((rule) =>
+        rule.includes("height:calc(32px+10px*(1-var(--p,0)))"),
+      ),
+    ).toBe(true);
+  });
+
   it("takes the subtitle out of the pointer once it has faded", () => {
     render();
 

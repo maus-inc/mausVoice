@@ -40,8 +40,10 @@ would have to reproduce.
    centres a 620px frame.
 3. The band's inner container takes `headerContainerProps`. The measure clones
    share them, so a band measured is the band drawn. Home passes the frame's
-   own geometry (620px, 28px inset), which is what keeps the greeting over the
-   left edge of the cards in both collapse states.
+   own geometry, the 620px column inside the body container's 24px gutters,
+   which is what keeps the greeting over the left edge of the cards at every
+   width in both collapse states. Only the banner, the getting-started list
+   and the recent transcriptions step a further 28px in.
 4. Settings opens the pane in its reading column. The frame and the split
    stack are `height: 100%`; the column is `minHeight: 0` and stretches in the
    wide layout. The heading and description move into the band as title and
@@ -72,7 +74,20 @@ would have to reproduce.
    hash: a row on the page keeps its own scroll destination, a stale deep
    link to a row that is not there resets the page to its top like any other
    page change. The verdict is filed against the hash it ran for, so a late
-   lookup can never be read against the next address.
+   lookup can never be read against the next address. A hash in any other
+   form is never looked up, so it owns nothing and the page resets.
+10. Below a 420px window height the band does not collapse. The query is one
+   named constant that the engine and the shell both read: the engine writes
+   no progress there, so the subtitle stays live, and the shell's rule that
+   lets the band scroll away is keyed on the same string.
+11. The two title sizes are compared per line. The visible title is the
+   collapsed size laid out at the band's full width, so it wraps as the
+   collapsed clone does and never as the expanded clone, which is wider per
+   glyph. Each clone's computed line height is read with its height, so an
+   expanded clone that wraps counts as another line, not a bigger size.
+   Before, Home in German at the 800px minimum painted the greeting at 2.6
+   times, past the band. The expanded band also leaves out the lines only the
+   clone took, so no gap is kept for a line that never shows.
 
 ## Consequences
 
@@ -84,6 +99,13 @@ would have to reproduce.
 - Home's greeting gains a real `h1`. It was an `h4` with no `h1` on the page.
 - Home's title-to-hint gap is the shell's 12px, where it was 4px. The gap
   under the hint, to the cards, is unchanged at 28px.
+- A title that nearly fills its column at the collapsed size is painted at
+  the expanded line height, which is about seven percent narrower than the
+  `h4` glyphs, so it still fits where the `h4` clone wrapped. A greeting that
+  runs past the column needs a first name of thirteen characters or more in
+  German, Spanish or Portuguese at the 800px minimum window. It is left
+  clipped at the band's edge rather than truncated: headings wrap everywhere
+  else in the app, and the greeting carries the person's name.
 - Help is the last page that scrolls in `main`. It is an entry page like Home
   and can adopt the shell in a small change of its own; it is left out here
   to keep this change to the two surfaces asked for.
@@ -96,9 +118,13 @@ would have to reproduce.
   scroller, and Settings' rail is a sibling column that is itself sticky; two
   sticky children of one scroller compete for the same top edge.
 - A numeric `maxWidth` on the band's `Container` for Home. MUI types
-  `maxWidth` as a breakpoint or `false`, and a breakpoint cannot express 620px
-  with a 28px inset. The shell takes container props and Home sets both in
-  `sx`.
+  `maxWidth` as a breakpoint or `false`, and a breakpoint cannot express a
+  668px column with 24px gutters. The shell takes container props and Home
+  sets both in `sx`.
+- A band inset of its own for Home. The first cut gave the band the 28px
+  inset the banner and the lists use, which put the greeting 28px inside the
+  cards' edge on a 668px canvas and wider, and 4px inside below it, because
+  the band centred in the canvas while the frame centred in the body's gutters.
 - Per-element `scroll-margin-top` on focusable rows instead of the pane's
   `scroll-padding-top`. It has to be set on every focusable node the page
   ever renders, and rows mount after the band measures. The pane-level inset

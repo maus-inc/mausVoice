@@ -17,14 +17,18 @@ const focusSettingRow = (row: HTMLElement, key: string): void => {
   row.focus({ preventScroll: true });
 };
 
-/** Scroll and highlight only once the requested row has actually mounted. */
+/** The anchor id a hash names, with or without a setting anchor's `#`. */
+const anchorIdOf = (hash: string) =>
+  hash.startsWith("#") ? hash.slice(1) : hash;
+
 /**
  * Whether the hash in the address owns the pane's scroll, and so the key the
  * pane resets on. A hash owns the scroll unless the lookup run for that very
  * hash finds no row: a stale deep link owns nothing, and the page must open
  * at its top like any other page change instead of inheriting the last one's
- * offset. A hash not yet judged, or judged under a different address, is given
- * the benefit of the doubt, which is what every valid deep link had before.
+ * offset. A setting hash not yet judged, or judged under a different address,
+ * is given the benefit of the doubt, which is what every valid deep link had
+ * before. A hash in any other form is never looked up and never owns the scroll.
  */
 const useAnchorScrollOwner = (hash: string, pagePath?: string) => {
   // The hash the last lookup judged, and whether it found its row. Kept as
@@ -40,13 +44,19 @@ const useAnchorScrollOwner = (hash: string, pagePath?: string) => {
       setJudged({ hash: judgedHash, found }),
     [],
   );
+  // Only a setting anchor can own the scroll, and it does until its own
+  // lookup says the row is not there. Any other hash is never looked up, so
+  // it must not read as a pending anchor: it owns nothing.
+  const isSettingAnchor = anchorIdOf(hash).startsWith("setting-");
   const anchorFound = judged?.hash === hash ? judged.found : true;
+  const owns = isSettingAnchor && anchorFound;
   return {
     reportAnchorLookup,
-    paneResetKey: pagePath && !(anchorFound && hash) ? pagePath : null,
+    paneResetKey: pagePath && !owns ? pagePath : null,
   };
 };
 
+/** Scroll and highlight only once the requested row has actually mounted. */
 export const useSettingsAnchor = (
   hash: string,
   page: string | undefined,
@@ -139,7 +149,7 @@ export const useSettingsAnchor = (
     if (frame.current !== null) cancelAnimationFrame(frame.current);
     if (timer.current !== null) window.clearTimeout(timer.current);
     setHighlight(null);
-    const anchor = hash.startsWith("#") ? hash.slice(1) : hash;
+    const anchor = anchorIdOf(hash);
     anchorHash.current = hash;
     if (
       requestedFocus.current &&

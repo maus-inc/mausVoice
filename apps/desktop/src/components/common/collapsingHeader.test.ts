@@ -61,6 +61,62 @@ describe("header geometry", () => {
     expect(titleScaleRange(metrics.titleScale)).toBeCloseTo(40 / 28 - 1);
   });
 
+  // Home in a narrow pane with a long greeting: the h4 clone wraps to two
+  // lines where the h5 fits on one. Measured in the app: 84 and 32.
+  const wrappedExpanded = {
+    expandedHeader: 175,
+    collapsedHeader: 48,
+    expandedTitle: 84,
+    collapsedTitle: 32,
+    expandedTitleLineHeight: 42,
+    collapsedTitleLineHeight: 32,
+  };
+
+  it("reads a wrapped expanded title as another line, not a bigger size", () => {
+    const metrics = measureHeaderMetrics(wrappedExpanded);
+    // The visible title is the h5, which fits on one line here: it must be
+    // painted at the h4 line height, not at two of them.
+    expect(metrics.titleScale).toBe(1.3125);
+    expect(metrics.titleHeightDelta).toBe(10);
+    // The band's expanded height is the one it has when the title fits: no
+    // gap is kept for a line the visible title never shows.
+    expect(metrics.collapseDistance).toBe(85);
+    expect(headerHeightPx(metrics, 0)).toBe(133);
+    expect(titleHeightExpr(metrics)).toBe(
+      "calc(32px + 10px * (1 - var(--p, 0)))",
+    );
+  });
+
+  it("keeps the lines the collapsed title itself wraps to", () => {
+    const metrics = measureHeaderMetrics({
+      ...wrappedExpanded,
+      expandedHeader: 217,
+      collapsedHeader: 80,
+      expandedTitle: 126,
+      collapsedTitle: 64,
+    });
+    expect(metrics.titleScale).toBe(1.3125);
+    expect(metrics.collapsedTitleHeight).toBe(64);
+    expect(metrics.titleHeightDelta).toBe(20);
+    expect(metrics.collapseDistance).toBe(95);
+  });
+
+  it("compares plain heights when no line height is given", () => {
+    const {
+      expandedTitleLineHeight: _e,
+      collapsedTitleLineHeight: _c,
+      ...rects
+    } = wrappedExpanded;
+    expect(measureHeaderMetrics(rects).titleScale).toBe(84 / 32);
+    expect(
+      measureHeaderMetrics({
+        ...wrappedExpanded,
+        expandedTitleLineHeight: Number.NaN,
+        collapsedTitleLineHeight: 0,
+      }).titleScale,
+    ).toBe(84 / 32);
+  });
+
   it("clamps inverted or degenerate title scales", () => {
     expect(
       measureHeaderMetrics({
@@ -227,6 +283,7 @@ const attach = ({
   metrics = sampleMetrics(),
   measureElements = [{}, {}] as unknown as Element[],
   mediaQuery = null,
+  disabledQuery = null,
   prefersReducedMotion,
   onMetrics = () => undefined,
 }: {
@@ -235,6 +292,7 @@ const attach = ({
   metrics?: HeaderMetrics;
   measureElements?: Element[];
   mediaQuery?: CollapseMediaQuery | null;
+  disabledQuery?: CollapseMediaQuery | null;
   prefersReducedMotion?: () => boolean;
   onMetrics?: (metrics: HeaderMetrics) => void;
 }) =>
@@ -245,6 +303,7 @@ const attach = ({
     readMetrics: () => metrics,
     onMetrics,
     mediaQuery,
+    disabledQuery,
     prefersReducedMotion,
     resizeObserver: MockResizeObserver,
     requestFrame: syncFrame,
@@ -324,13 +383,20 @@ describe("attachCollapsingHeader", () => {
     const scroller = createScroller(0);
     const measureElements = [{ id: "a" }, { id: "b" }] as unknown as Element[];
     const mediaQuery = createMediaQuery();
-    const cleanup = attach({ scroller, measureElements, mediaQuery });
+    const disabledQuery = createMediaQuery();
+    const cleanup = attach({
+      scroller,
+      measureElements,
+      mediaQuery,
+      disabledQuery,
+    });
 
     expect(MockResizeObserver.instances).toHaveLength(1);
     const [observer] = MockResizeObserver.instances;
     expect([...observer.observed]).toEqual(measureElements);
     expect(scroller.listenerCount()).toBe(1);
     expect(mediaQuery.listenerCount()).toBe(1);
+    expect(disabledQuery.listenerCount()).toBe(1);
 
     cleanup.disconnect();
 
@@ -338,6 +404,7 @@ describe("attachCollapsingHeader", () => {
     expect(MockResizeObserver.live).toBe(0);
     expect(scroller.listenerCount()).toBe(0);
     expect(mediaQuery.listenerCount()).toBe(0);
+    expect(disabledQuery.listenerCount()).toBe(0);
   });
 
   it("does not grow observers or listeners across remount and item-refresh cycles", () => {
@@ -422,6 +489,49 @@ describe("attachCollapsingHeader", () => {
     expect(scroller.getProperty("--p")).toBe("1");
     mediaQuery.setMatches(false);
     expect(scroller.getProperty("--p")).toBe("0.5");
+    cleanup.disconnect();
+  });
+
+  it("keeps the band expanded and the subtitle live while the short-window query matches", () => {
+    const scroller = createScroller(40);
+    const subtitle: InertTarget = { inert: false };
+    const disabledQuery = createMediaQuery(true);
+    const cleanup = attach({ scroller, subtitle, disabledQuery });
+
+    expect(scroller.getProperty("--p")).toBe("0");
+    expect(scroller.getAttribute(COLLAPSING_ATTR)).toBeUndefined();
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBeUndefined();
+    expect(subtitle.inert).toBe(false);
+
+    scroller.scrollTop = 200;
+    scroller.emitScroll();
+
+    expect(scroller.getProperty("--p")).toBe("0");
+    expect(scroller.getAttribute(COLLAPSING_ATTR)).toBeUndefined();
+    expect(subtitle.inert).toBe(false);
+
+    disabledQuery.setMatches(false);
+    expect(scroller.getProperty("--p")).toBe("1");
+    expect(subtitle.inert).toBe(true);
+    cleanup.disconnect();
+  });
+
+  it("clears a finished collapse when the short-window query starts matching", () => {
+    const scroller = createScroller(80);
+    const subtitle: InertTarget = { inert: false };
+    const disabledQuery = createMediaQuery(false);
+    const cleanup = attach({ scroller, subtitle, disabledQuery });
+
+    expect(scroller.getProperty("--p")).toBe("1");
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBe("true");
+    expect(subtitle.inert).toBe(true);
+
+    disabledQuery.setMatches(true);
+
+    expect(scroller.getProperty("--p")).toBe("0");
+    expect(scroller.getAttribute(COLLAPSING_ATTR)).toBeUndefined();
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBeUndefined();
+    expect(subtitle.inert).toBe(false);
     cleanup.disconnect();
   });
 

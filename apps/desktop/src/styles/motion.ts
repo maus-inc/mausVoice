@@ -152,6 +152,12 @@ export const emphasisTransition: Transition = {
 };
 
 export const reducedMotionQuery = "(prefers-reduced-motion: reduce)";
+/**
+ * Below this window height an expanded caption band would cover every
+ * focusable row, so the band scrolls away instead of collapsing. The engine
+ * and the page shell both read this one string.
+ */
+export const collapsingHeaderDisabledQuery = "(max-height: 420px)";
 
 /**
  * Matches a pointer that cannot hover, which on every current platform means a
