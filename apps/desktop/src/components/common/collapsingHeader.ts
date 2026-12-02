@@ -111,10 +111,7 @@ export function collapseProgress(
   if (reducedMotion) {
     return scrollTop > 0 ? 1 : 0;
   }
-  if (scrollTop <= 0) {
-    return 0;
-  }
-  return Math.min(scrollTop / collapseDistance, 1);
+  return Math.min(Math.max(scrollTop, 0) / collapseDistance, 1);
 }
 
 /**
