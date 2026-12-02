@@ -244,9 +244,14 @@ impl TranscriptionEngine {
         cancel: InferenceCancel,
     ) -> Result<TranscriptionOutput, String> {
         let engine = self.clone();
-        tokio::task::spawn_blocking(move || engine.transcribe_blocking(input, cancel))
-            .await
-            .map_err(|err| format!("transcription task failed: {err}"))?
+        // Start the deadline before the blocking task is queued, so a saturated
+        // pool cannot spend the caller's bound before inference even starts.
+        let deadline = InferenceDeadline::new(cancel, self.inference_timeout);
+        tokio::task::spawn_blocking(move || {
+            engine.transcribe_blocking_with_deadline(input, deadline)
+        })
+        .await
+        .map_err(|err| format!("transcription task failed: {err}"))?
     }
 
     pub async fn list_devices(&self) -> Result<Vec<ComputeDevice>, String> {
@@ -278,12 +283,21 @@ impl TranscriptionEngine {
         }
     }
 
+    #[cfg(test)]
     fn transcribe_blocking(
         &self,
         input: TranscriptionInput,
         cancel: InferenceCancel,
     ) -> Result<TranscriptionOutput, String> {
         let deadline = InferenceDeadline::new(cancel, self.inference_timeout);
+        self.transcribe_blocking_with_deadline(input, deadline)
+    }
+
+    fn transcribe_blocking_with_deadline(
+        &self,
+        input: TranscriptionInput,
+        deadline: InferenceDeadline,
+    ) -> Result<TranscriptionOutput, String> {
         let sample_rate = NonZeroU32::new(input.sample_rate)
             .ok_or_else(|| "sampleRate must be greater than 0".to_string())?;
 
@@ -584,7 +598,7 @@ impl TranscriptionEngine {
             WhisperContext::new_with_params(&model_key, params)
                 .map_err(|err| format!("failed to initialize whisper context: {err}"))?,
         );
-        self.store_context(key, context.clone())?;
+        self.store_context(key, model_path, context.clone())?;
         Ok((context, false))
     }
 
@@ -607,11 +621,21 @@ impl TranscriptionEngine {
         }
     }
 
-    fn store_context(&self, key: String, context: Arc<WhisperContext>) -> Result<(), String> {
+    fn store_context(
+        &self,
+        key: String,
+        model_path: &Path,
+        context: Arc<WhisperContext>,
+    ) -> Result<(), String> {
         let mut cache = self
             .context_cache
             .lock()
             .map_err(|_| "context cache lock poisoned".to_string())?;
+        // A delete can remove the file while this context loads. Check under
+        // the same lock eviction takes, so a deleted model is never re-cached.
+        if !model_path.exists() {
+            return Ok(());
+        }
         if !cache.contains_key(&key) && cache.len() >= MAX_CACHED_CONTEXTS {
             if let Some(evicted) = cache.keys().next().cloned() {
                 cache.remove(&evicted);

@@ -190,4 +190,34 @@ describe("refreshLocalTranscriptionModelStatuses", () => {
       getAppState().settings.aiTranscription.localModelManagement.modelStatuses;
     expect(statuses.small).toMatchObject({ downloaded: true, valid: true });
   });
+
+  it("keeps the newest result when an older refresh resolves last", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+    let resolveFirst:
+      ((value: LocalTranscriptionModelStatusMap) => void) | undefined;
+    let listCalls = 0;
+    manager.listModelStatuses.mockImplementation(() => {
+      listCalls += 1;
+      if (listCalls === 1) {
+        return new Promise<LocalTranscriptionModelStatusMap>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      return Promise.resolve(statusMap({ tiny: status("tiny", false, false) }));
+    });
+    manager.getModelStatus.mockImplementation(
+      ({ model }: { model: LocalWhisperModel }) =>
+        Promise.resolve(status(model, false, false)),
+    );
+
+    const first = refreshLocalTranscriptionModelStatuses();
+    const second = refreshLocalTranscriptionModelStatuses();
+    await second;
+    resolveFirst?.(statusMap({ tiny: status("tiny", true, true) }));
+    await first;
+
+    const statuses =
+      getAppState().settings.aiTranscription.localModelManagement.modelStatuses;
+    expect(statuses.tiny).toMatchObject({ downloaded: false, valid: false });
+  });
 });

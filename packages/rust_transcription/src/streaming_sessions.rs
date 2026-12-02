@@ -19,7 +19,9 @@ const SESSION_IDLE_TTL: Duration = Duration::from_millis(50);
 /// An in-flight inference whose handler was dropped still stops at its own
 /// deadline. This TTL only bounds the registry entry a dropped handler leaves
 /// behind, so a cancel arriving much later cannot resurrect it.
-const IN_FLIGHT_TTL: Duration = Duration::from_secs(10 * 60);
+/// Longer than the 10 minute maximum inference timeout so a cancel handle is
+/// still reachable while the engine's own deadline is expiring.
+const IN_FLIGHT_TTL: Duration = Duration::from_secs(12 * 60);
 
 /// How often the background sweeper evicts stale sessions. Runs independently
 /// of `finalize`/`remove` so dropped clients cannot leak buffered samples.

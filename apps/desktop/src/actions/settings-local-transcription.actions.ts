@@ -93,11 +93,14 @@ export const refreshLocalTranscriptionDevices = async ({
   }
 };
 
+let modelStatusRefreshGeneration = 0;
+
 export const refreshLocalTranscriptionModelStatuses = async ({
   showErrors = true,
 }: {
   showErrors?: boolean;
 } = {}): Promise<LocalTranscriptionModelStatusMap | null> => {
+  const refreshGeneration = (modelStatusRefreshGeneration += 1);
   const state = getAppState();
   if (getEffectiveTranscriptionMode(state) !== "local") {
     return null;
@@ -146,6 +149,9 @@ export const refreshLocalTranscriptionModelStatuses = async ({
       modelToValidate = nextModel;
     }
 
+    if (refreshGeneration !== modelStatusRefreshGeneration) {
+      return null;
+    }
     produceAppState((draft) => {
       draft.settings.aiTranscription.localModelManagement.modelStatuses =
         statuses;
@@ -154,20 +160,24 @@ export const refreshLocalTranscriptionModelStatuses = async ({
 
     return statuses;
   } catch (error) {
-    produceAppState((draft) => {
-      draft.settings.aiTranscription.localModelManagement.modelStatuses =
-        createEmptyLocalTranscriptionModelStatusMap();
-      draft.settings.aiTranscription.localModelManagement.modelStatusesLoaded = false;
-    });
+    if (refreshGeneration === modelStatusRefreshGeneration) {
+      produceAppState((draft) => {
+        draft.settings.aiTranscription.localModelManagement.modelStatuses =
+          createEmptyLocalTranscriptionModelStatusMap();
+        draft.settings.aiTranscription.localModelManagement.modelStatusesLoaded = false;
+      });
 
-    if (showErrors) {
-      showErrorSnackbar(`Unable to load local model status: ${error}`);
+      if (showErrors) {
+        showErrorSnackbar(`Unable to load local model status: ${error}`);
+      }
     }
     return null;
   } finally {
-    produceAppState((draft) => {
-      draft.settings.aiTranscription.localModelManagement.modelStatusesLoading = false;
-    });
+    if (refreshGeneration === modelStatusRefreshGeneration) {
+      produceAppState((draft) => {
+        draft.settings.aiTranscription.localModelManagement.modelStatusesLoading = false;
+      });
+    }
   }
 };
 
