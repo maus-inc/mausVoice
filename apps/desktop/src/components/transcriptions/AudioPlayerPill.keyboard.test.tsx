@@ -37,7 +37,10 @@ it("supports slider keyboard navigation and clamps its position", () => {
       ),
     );
     const slider = host.querySelector<HTMLElement>('[role="slider"]')!;
-    const pillRoot = slider.parentElement!;
+    const pillRoot = slider.parentElement;
+    if (!pillRoot) {
+      throw new Error("expected pill root element");
+    }
     const pillStyle = getComputedStyle(pillRoot);
     expect(pillStyle.maxWidth).toBe("236px");
     expect(pillStyle.flexGrow).toBe("0");

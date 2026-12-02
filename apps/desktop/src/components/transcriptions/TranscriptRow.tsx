@@ -190,6 +190,77 @@ const TranscriptFooter = ({
   </Stack>
 );
 
+const TranscriptHeader = ({
+  id,
+  timeLabel,
+  hasAudio,
+  durationMs,
+  isRetranscribing,
+  optionsItems,
+  quickActions,
+  onOpenChange,
+}: {
+  id: string;
+  timeLabel: string;
+  hasAudio: boolean;
+  durationMs?: number | null;
+  isRetranscribing: boolean;
+  optionsItems: ReturnType<typeof useTranscriptionMenuItems>["optionsItems"];
+  quickActions: ReturnType<typeof useTranscriptionMenuItems>["quickActions"];
+  onOpenChange: (isOpen: boolean) => void;
+}) => (
+  <Stack direction="row" spacing={1.5} useFlexGap sx={{ alignItems: "center" }}>
+    <Box
+      sx={{
+        flex: "1 1 0px",
+        minWidth: "max-content",
+        display: "flex",
+        alignItems: "center",
+      }}
+    >
+      <Typography
+        component="span"
+        sx={(theme) => ({
+          fontSize: 12,
+          lineHeight: 1,
+          fontWeight: theme.typography.fontWeightMedium,
+          fontFeatureSettings: '"tnum"',
+          whiteSpace: "nowrap",
+          flexShrink: 0,
+          color: ink(0.6),
+          ...theme.applyStyles("dark", {
+            color: onDark(0.66),
+          }),
+        })}
+      >
+        {timeLabel}
+      </Typography>
+    </Box>
+    {hasAudio ? (
+      <AudioPlayerPill
+        transcriptionId={id}
+        durationMs={durationMs}
+        disabled={isRetranscribing}
+      />
+    ) : null}
+    <Box
+      sx={{
+        flex: "1 1 0px",
+        minWidth: "max-content",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "flex-end",
+      }}
+    >
+      <TranscriptionOptionsMenu
+        items={optionsItems}
+        quickActions={quickActions}
+        onOpenChange={onOpenChange}
+      />
+    </Box>
+  </Stack>
+);
+
 export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
   const intl = useIntl();
   const transcription = useAppStore(selectTranscription(id));
@@ -235,61 +306,16 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
         data-menu-open={menuOpen ? "true" : undefined}
         sx={transcriptionCardSx}
       >
-        <Stack
-          direction="row"
-          spacing={1.5}
-          useFlexGap
-          sx={{ alignItems: "center" }}
-        >
-          <Box
-            sx={{
-              flex: "1 1 0px",
-              minWidth: "max-content",
-              display: "flex",
-              alignItems: "center",
-            }}
-          >
-            <Typography
-              component="span"
-              sx={(theme) => ({
-                fontSize: 12,
-                lineHeight: 1,
-                fontWeight: theme.typography.fontWeightMedium,
-                fontFeatureSettings: '"tnum"',
-                whiteSpace: "nowrap",
-                flexShrink: 0,
-                color: ink(0.6),
-                ...theme.applyStyles("dark", {
-                  color: onDark(0.66),
-                }),
-              })}
-            >
-              {timeLabel}
-            </Typography>
-          </Box>
-          {audioSnapshot ? (
-            <AudioPlayerPill
-              transcriptionId={id}
-              durationMs={audioSnapshot.durationMs}
-              disabled={isRetranscribing}
-            />
-          ) : null}
-          <Box
-            sx={{
-              flex: "1 1 0px",
-              minWidth: "max-content",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "flex-end",
-            }}
-          >
-            <TranscriptionOptionsMenu
-              items={optionsItems}
-              quickActions={quickActions}
-              onOpenChange={setMenuOpen}
-            />
-          </Box>
-        </Stack>
+        <TranscriptHeader
+          id={id}
+          timeLabel={timeLabel}
+          hasAudio={Boolean(audioSnapshot)}
+          durationMs={audioSnapshot?.durationMs}
+          isRetranscribing={isRetranscribing}
+          optionsItems={optionsItems}
+          quickActions={quickActions}
+          onOpenChange={setMenuOpen}
+        />
         <TypographyWithMore
           variant="body2"
           color="text.primary"

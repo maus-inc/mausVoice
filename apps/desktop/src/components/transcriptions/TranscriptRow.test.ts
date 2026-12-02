@@ -243,10 +243,13 @@ describe("TranscriptionRow card composition", () => {
     // Chevron trigger matches the right half-semicircle section rather than a full circle.
     const copyButton = container.querySelector<HTMLElement>(
       'button[aria-label="Copy text"]',
-    )!;
+    );
     const chevronButton = container.querySelector<HTMLElement>(
       'button[aria-haspopup="menu"]',
-    )!;
+    );
+    if (!copyButton || !chevronButton) {
+      throw new Error("expected quick copy and chevron buttons");
+    }
     expect(getComputedStyle(copyButton).borderRadius).toContain("999");
     const chevronStyle = getComputedStyle(chevronButton);
     expect(chevronStyle.height).toBe("26px");

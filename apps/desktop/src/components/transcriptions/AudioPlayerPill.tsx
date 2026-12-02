@@ -86,7 +86,6 @@ export const AudioPlayerPill = ({
         pr: 1.5,
         gap: 0.5,
         flex: "0 1 236px",
-        width: "100%",
         maxWidth: 236,
         minWidth: 0,
       })}

@@ -54,7 +54,6 @@ export const HistoryListSkeleton = ({ rows = 3 }: HistoryListSkeletonProps) => {
                 sx={{
                   ...barSx,
                   flex: "0 1 236px",
-                  width: "100%",
                   maxWidth: 236,
                   minWidth: 0,
                   height: 26,

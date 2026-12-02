@@ -764,7 +764,6 @@ export const TranscriptionOptionsMenu = ({
         display: "inline-flex",
         alignItems: "center",
         flexShrink: 0,
-        ml: "auto",
         height: 26,
         pl: "1px",
         pr: 0,
