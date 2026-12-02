@@ -127,6 +127,10 @@ const lineHeightOf = (element: HTMLElement): number | undefined => {
  * See `collapsingHeader.ts` for the scroll-to-progress mapping.
  */
 
+/** Whether a ReactNode renders an element, which is what the engine can mark. */
+const rendersContent = (node: ReactNode): boolean =>
+  node !== undefined && node !== null && node !== false;
+
 /**
  * Attaches the collapse engine to the scroller and keeps the measured band
  * sizes in state. `resetKey` returns the pane to its top when it changes;
@@ -267,8 +271,7 @@ export function CollapsingHeaderPage({
 }: CollapsingHeaderPageProps) {
   const { refs, metrics } = useCollapsingHeader({
     resetKey,
-    hasSubtitle:
-      subtitle !== undefined && subtitle !== null && subtitle !== false,
+    hasSubtitle: rendersContent(subtitle),
   });
 
   const scaleRange = titleScaleRange(metrics.titleScale);

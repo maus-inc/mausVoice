@@ -193,6 +193,7 @@ type MockScroller = CollapseScroller & {
   getProperty: (name: string) => string | undefined;
   getAttribute: (name: string) => string | undefined;
   listenerCount: () => number;
+  propertyWrites: () => number;
   isCollapsing: () => boolean;
 };
 
@@ -200,11 +201,13 @@ const createScroller = (scrollTop = 0): MockScroller => {
   const listeners = new Set<() => void>();
   const props = new Map<string, string>();
   const attrs = new Map<string, string>();
+  let writes = 0;
 
   return {
     scrollTop,
     style: {
       setProperty: (name, value) => {
+        writes += 1;
         props.set(name, value);
       },
     },
@@ -226,6 +229,7 @@ const createScroller = (scrollTop = 0): MockScroller => {
       }
     },
     getProperty: (name) => props.get(name),
+    propertyWrites: () => writes,
     getAttribute: (name) => attrs.get(name),
     listenerCount: () => listeners.size,
     isCollapsing: () => attrs.get(COLLAPSING_ATTR) === "true",
@@ -550,6 +554,26 @@ describe("attachCollapsingHeader", () => {
     expect(scroller.getProperty("--p")).toBe("1");
     mediaQuery.setMatches(false);
     expect(scroller.getProperty("--p")).toBe("0.5");
+    cleanup.disconnect();
+  });
+
+  it("writes --p once per value, and again when a query flips at the same value", () => {
+    const scroller = createScroller(0);
+    const mediaQuery = createMediaQuery(false);
+    const cleanup = attach({ scroller, mediaQuery });
+
+    expect(scroller.getProperty("--p")).toBe("0");
+    const afterMeasure = scroller.propertyWrites();
+
+    // Parked at the top, a scroll event has nothing new to write.
+    scroller.emitScroll();
+    expect(scroller.propertyWrites()).toBe(afterMeasure);
+
+    // The same progress means a different band under a new query, so the
+    // property is written again even though its value has not moved.
+    mediaQuery.setMatches(true);
+    expect(scroller.getProperty("--p")).toBe("0");
+    expect(scroller.propertyWrites()).toBe(afterMeasure + 1);
     cleanup.disconnect();
   });
 

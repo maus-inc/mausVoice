@@ -266,6 +266,30 @@ function resolveMediaQuery(
   return globalThis.matchMedia(query);
 }
 
+/**
+ * Holds one value the engine writes to the DOM, and writes it only when it
+ * changes. `invalidate` forces the next `set` to write, for a case where the
+ * same value means something new.
+ */
+const lastWritten = <T>(write: (value: T) => void) => {
+  let last: { value: T } | null = null;
+  return {
+    get current(): T | null {
+      return last?.value ?? null;
+    },
+    set(value: T) {
+      if (last?.value === value) {
+        return;
+      }
+      last = { value };
+      write(value);
+    },
+    invalidate() {
+      last = null;
+    },
+  };
+};
+
 function resolveResizeObserver(
   provided: ResizeObserverCtor | null | undefined,
 ): ResizeObserverCtor | undefined {
@@ -308,9 +332,23 @@ export function attachCollapsingHeader({
     prefersReducedMotionOption ?? (() => mediaQuery?.matches ?? false);
 
   let collapseDistance = 0;
-  let lastProgress: number | null = null;
-  let lastCollapsing: boolean | null = null;
-  let lastSubtitleHidden: boolean | null = null;
+  const progress = lastWritten<number>((value) => {
+    scroller.style.setProperty("--p", `${value}`);
+  });
+  const collapsing = lastWritten<boolean>((value) => {
+    if (value) {
+      scroller.setAttribute(COLLAPSING_ATTR, "true");
+    } else {
+      scroller.removeAttribute(COLLAPSING_ATTR);
+    }
+  });
+  const subtitleHidden = lastWritten<boolean>((value) => {
+    if (value) {
+      scroller.setAttribute(SUBTITLE_HIDDEN_ATTR, "true");
+    } else {
+      scroller.removeAttribute(SUBTITLE_HIDDEN_ATTR);
+    }
+  });
   let lastSubtitle: InertTarget | null = null;
   let scrollFrame = 0;
   let measureFrame = 0;
@@ -330,42 +368,23 @@ export function attachCollapsingHeader({
       lastSubtitle = currentSubtitle;
     }
     if (currentSubtitle) {
-      currentSubtitle.inert = lastSubtitleHidden === true;
+      currentSubtitle.inert = subtitleHidden.current === true;
     }
   };
 
   const writeProgress = () => {
-    const progress = collapseProgress(
+    const next = collapseProgress(
       scroller.scrollTop,
       collapseDistance,
       prefersReducedMotion(),
       disabledQuery?.matches === true,
     );
-    const collapsing = progress > 0 && progress < 1;
-    if (lastProgress !== progress) {
-      lastProgress = progress;
-      scroller.style.setProperty("--p", `${progress}`);
-    }
-    if (lastCollapsing !== collapsing) {
-      lastCollapsing = collapsing;
-      if (collapsing) {
-        scroller.setAttribute(COLLAPSING_ATTR, "true");
-      } else {
-        scroller.removeAttribute(COLLAPSING_ATTR);
-      }
-    }
+    progress.set(next);
+    collapsing.set(next > 0 && next < 1);
     // The subtitle's opacity is clamp(0, 1 - 2p, 1), so it is fully gone at
     // the midpoint. The same threshold that fades it out takes it out of
     // reach, so nothing invisible is ever a tab stop.
-    const subtitleHidden = progress >= SUBTITLE_HIDDEN_AT;
-    if (lastSubtitleHidden !== subtitleHidden) {
-      lastSubtitleHidden = subtitleHidden;
-      if (subtitleHidden) {
-        scroller.setAttribute(SUBTITLE_HIDDEN_ATTR, "true");
-      } else {
-        scroller.removeAttribute(SUBTITLE_HIDDEN_ATTR);
-      }
-    }
+    subtitleHidden.set(next >= SUBTITLE_HIDDEN_AT);
     syncSubtitle();
   };
 
@@ -400,7 +419,9 @@ export function attachCollapsingHeader({
   };
 
   const handleQueryChange = () => {
-    lastProgress = null;
+    // The same progress can mean a different band under a new query, so the
+    // custom property is written again even if the value has not moved.
+    progress.invalidate();
     writeProgress();
   };
 

@@ -261,7 +261,7 @@ describe("CollapsingHeaderPage", () => {
         await nextFrame();
       });
     };
-    const rerenderWith = (next: string | undefined) => {
+    const rerenderWith = (next?: string) => {
       act(() => {
         root.render(
           <CollapsingHeaderPage title="Appearance" subtitle={next}>
@@ -279,7 +279,7 @@ describe("CollapsingHeaderPage", () => {
     // Settings drops its description for the results view and mounts a new
     // one when the query clears, which can happen with the band collapsed and
     // no scroll to follow. The fresh node enters a state already written.
-    rerenderWith(undefined);
+    rerenderWith();
     expect(subtitle()).toBeNull();
     rerenderWith("A new description.");
     const second = requireElement(subtitle(), "the replacement subtitle");
