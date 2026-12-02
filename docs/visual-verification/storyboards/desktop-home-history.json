@@ -42,8 +42,11 @@
     { "action": "dismiss" },
 
     { "action": "subtitle", "text": "Open a transcript's details" },
-    { "action": "move", "selector": "main button[aria-label=\"View transcription details\"]", "ms": 400 },
-    { "action": "click", "selector": "main button[aria-label=\"View transcription details\"]", "ms": 0 },
+    { "action": "move", "selector": "[data-transcription-row='transcription-email'] button[aria-haspopup='menu']", "ms": 400 },
+    { "action": "click", "selector": "[data-transcription-row='transcription-email'] button[aria-haspopup='menu']", "ms": 0 },
+    { "action": "wait", "ms": 350 },
+    { "action": "move", "selector": "[role='menu'] [role='menuitem']:has-text('Transcription Details')", "ms": 300 },
+    { "action": "click", "selector": "[role='menu'] [role='menuitem']:has-text('Transcription Details')", "ms": 0 },
     { "action": "wait", "ms": 1500 },
     { "action": "screenshot", "label": "transcript-details" }
   ]
