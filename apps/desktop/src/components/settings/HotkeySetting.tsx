@@ -66,7 +66,7 @@ const HotkeyControlsFooter = ({
           variant="caption"
           sx={{
             color: "warning.main",
-            maxWidth: 220,
+            maxWidth: "min(220px, 100%)",
             textAlign: "right",
           }}
         >
@@ -212,8 +212,11 @@ const AdditionalHotkeyRow = ({
   <Stack
     direction="row"
     spacing={1}
+    useFlexGap
     sx={{
       alignItems: "center",
+      flexWrap: "wrap",
+      maxWidth: "100%",
     }}
   >
     <span id={`${labelPrefix}-${index}`} hidden>
@@ -283,13 +286,18 @@ const HotkeyControls = ({
       spacing={1}
       sx={{
         alignItems: "flex-end",
+        minWidth: 0,
+        maxWidth: "100%",
       }}
     >
       <Stack
         direction="row"
         spacing={1}
+        useFlexGap
         sx={{
           alignItems: "center",
+          flexWrap: "wrap",
+          maxWidth: "100%",
         }}
       >
         <span id={`${labelPrefix}-primary`} hidden>
@@ -517,21 +525,27 @@ export const HotkeySetting = ({
     <Stack
       direction="row"
       spacing={2}
+      useFlexGap
       sx={{
         alignItems: "flex-start",
+        flexWrap: "wrap",
       }}
     >
       <Stack
         spacing={1}
         sx={{
-          flex: 1,
+          flex: "1 1 240px",
+          minWidth: "min(240px, 100%)",
+          overflowWrap: "anywhere",
         }}
       >
         <Stack
           direction="row"
           spacing={1}
+          useFlexGap
           sx={{
             alignItems: "center",
+            flexWrap: "wrap",
           }}
         >
           <Typography
