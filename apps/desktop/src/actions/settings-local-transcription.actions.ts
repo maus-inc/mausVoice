@@ -131,9 +131,11 @@ export const refreshLocalTranscriptionModelStatuses = async ({
     };
     // The selection can change while a validation is in flight, and each
     // change must not be replaced by the unchecked entry the list returned.
-    // Follow the selection until it settles, bounded by the model count.
+    // Follow the selection until it settles or repeats a checked model.
+    const checked = new Set<LocalWhisperModel>();
     let modelToValidate = selectedModel;
-    for (let attempt = 0; attempt < LOCAL_WHISPER_MODELS.length; attempt += 1) {
+    while (!checked.has(modelToValidate)) {
+      checked.add(modelToValidate);
       await validateModel(modelToValidate);
       const nextModel = normalizeLocalWhisperModel(
         getAppState().settings.aiTranscription.modelSize,

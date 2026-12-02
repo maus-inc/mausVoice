@@ -589,7 +589,7 @@ export const AITranscriptionConfiguration = ({
         return;
       }
 
-      void (async () => {
+      (async () => {
         const statuses = await deleteLocalTranscriptionModel(model);
         const currentModel = normalizeLocalWhisperModel(
           useAppStore.getState().settings.aiTranscription.modelSize,
@@ -599,7 +599,9 @@ export const AITranscriptionConfiguration = ({
         }
 
         await selectValidLocalTranscriptionFallbackModel();
-      })();
+      })().catch((error) => {
+        console.error("Local transcription model delete failed", error);
+      });
     },
     [localTranscriptionConfig.modelDeletes],
   );
