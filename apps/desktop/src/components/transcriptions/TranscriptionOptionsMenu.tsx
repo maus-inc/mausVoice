@@ -591,6 +591,53 @@ const stopMouseDown = (event: React.MouseEvent<HTMLElement>) => {
   event.stopPropagation();
 };
 
+const clearCopyTimer = (
+  timerRef: React.RefObject<ReturnType<typeof setTimeout> | null>,
+) => {
+  if (timerRef.current !== null) {
+    clearTimeout(timerRef.current);
+    timerRef.current = null;
+  }
+};
+
+const CopyActionIcon = ({
+  copied,
+  prefersReducedMotion,
+}: {
+  copied: boolean;
+  prefersReducedMotion: boolean;
+}) => (
+  <AnimatePresence mode="popLayout" initial={false}>
+    <motion.span
+      key={copied ? "check" : "copy"}
+      initial={
+        prefersReducedMotion
+          ? false
+          : { opacity: 0, scale: 0.25, filter: "blur(4px)" }
+      }
+      animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
+      exit={
+        prefersReducedMotion
+          ? undefined
+          : { opacity: 0, scale: 0.25, filter: "blur(4px)" }
+      }
+      transition={springPop}
+      style={{ display: "inline-flex" }}
+    >
+      {copied ? (
+        <Check
+          size={14}
+          strokeWidth={1.9}
+          color="var(--app-palette-success-main)"
+          aria-hidden
+        />
+      ) : (
+        <Copy size={14} strokeWidth={1.9} aria-hidden />
+      )}
+    </motion.span>
+  </AnimatePresence>
+);
+
 const CopyActionButton = ({
   copyTextLabel,
   copiedLabel,
@@ -604,18 +651,18 @@ const CopyActionButton = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const mountedRef = useRef(true);
-  const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      clearTimeout(timerRef.current);
+      clearCopyTimer(timerRef);
     };
   }, []);
 
   const handleClick = () => {
-    clearTimeout(timerRef.current);
+    clearCopyTimer(timerRef);
     onCopy()
       .then((ok) => {
         if (!mountedRef.current || !ok) return;
@@ -638,35 +685,10 @@ const CopyActionButton = ({
         onClick={handleClick}
         sx={pillActionButtonSx}
       >
-        <AnimatePresence mode="popLayout" initial={false}>
-          <motion.span
-            key={copied ? "check" : "copy"}
-            initial={
-              prefersReducedMotion
-                ? false
-                : { opacity: 0, scale: 0.25, filter: "blur(4px)" }
-            }
-            animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
-            exit={
-              prefersReducedMotion
-                ? undefined
-                : { opacity: 0, scale: 0.25, filter: "blur(4px)" }
-            }
-            transition={springPop}
-            style={{ display: "inline-flex" }}
-          >
-            {copied ? (
-              <Check
-                size={14}
-                strokeWidth={1.9}
-                color="var(--app-palette-success-main)"
-                aria-hidden
-              />
-            ) : (
-              <Copy size={14} strokeWidth={1.9} aria-hidden />
-            )}
-          </motion.span>
-        </AnimatePresence>
+        <CopyActionIcon
+          copied={copied}
+          prefersReducedMotion={prefersReducedMotion}
+        />
       </IconButton>
     </Tooltip>
   );

@@ -1,4 +1,5 @@
 import { Box, Button, Chip, Divider, Stack, Typography } from "@mui/material";
+import type { Theme } from "@mui/material/styles";
 import { useCallback, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 import { isEditableTarget, useContextMenu } from "../common/ContextMenu";
@@ -87,6 +88,108 @@ const StatusChips = ({
   );
 };
 
+const footerExpandSx = (theme: Theme) => ({
+  textTransform: "none",
+  minWidth: 0,
+  minHeight: 20,
+  py: 0,
+  px: 0.5,
+  fontSize: 12,
+  fontWeight: theme.typography.fontWeightMedium,
+  color: ink(0.55),
+  textDecoration: "underline",
+  textDecorationColor: "transparent",
+  textUnderlineOffset: 3,
+  transition: `${cssTransition("color")}, ${cssTransition("text-decoration-color")}, ${cssTransition("transform", duration.instant)}`,
+  "&:hover": {
+    color: ink(0.9),
+    textDecorationColor: "currentColor",
+  },
+  "&:active": {
+    transform: "scale(0.97)",
+  },
+  "&.Mui-focusVisible": {
+    outline: "2px solid",
+    outlineColor: theme.vars?.palette.chrome,
+    outlineOffset: "2px",
+  },
+  ...theme.applyStyles("dark", {
+    color: onDark(0.6),
+    "&:hover": {
+      color: onDark(0.95),
+    },
+  }),
+});
+
+const TranscriptFooter = ({
+  dateLabel,
+  isRemoteTranscript,
+  isSentToRemote,
+  transcriptOverflowing,
+  transcriptExpanded,
+  onToggleExpanded,
+  intl,
+}: {
+  dateLabel: string;
+  isRemoteTranscript: boolean;
+  isSentToRemote: boolean;
+  transcriptOverflowing: boolean;
+  transcriptExpanded: boolean;
+  onToggleExpanded: () => void;
+  intl: ReturnType<typeof useIntl>;
+}) => (
+  <Stack
+    direction="row"
+    sx={{
+      alignItems: "center",
+      mt: 0.75,
+      flexWrap: "wrap",
+      rowGap: 0.5,
+      columnGap: 1.5,
+    }}
+  >
+    {dateLabel ? (
+      <Typography
+        component="span"
+        sx={(theme) => ({
+          fontSize: 12,
+          lineHeight: 1.4,
+          whiteSpace: "nowrap",
+          color: ink(0.48),
+          ...theme.applyStyles("dark", {
+            color: onDark(0.54),
+          }),
+        })}
+      >
+        {dateLabel}
+      </Typography>
+    ) : null}
+    <Stack
+      direction="row"
+      spacing={0.75}
+      sx={{ alignItems: "center", marginLeft: "auto" }}
+    >
+      <StatusChips
+        isRemoteTranscript={isRemoteTranscript}
+        isSentToRemote={isSentToRemote}
+        intl={intl}
+      />
+      {transcriptOverflowing ? (
+        <Button
+          variant="text"
+          size="small"
+          onClick={onToggleExpanded}
+          sx={footerExpandSx}
+        >
+          {transcriptExpanded
+            ? intl.formatMessage({ defaultMessage: "Show less" })
+            : intl.formatMessage({ defaultMessage: "Show more" })}
+        </Button>
+      ) : null}
+    </Stack>
+  </Stack>
+);
+
 export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
   const intl = useIntl();
   const transcription = useAppStore(selectTranscription(id));
@@ -108,7 +211,6 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
     () => resolveTimeAndDate(intl, createdAt),
     [createdAt, intl],
   );
-  const hasDate = Boolean(timeLabel || dateLabel);
 
   const handleContextMenu = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
@@ -118,6 +220,10 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
     },
     [ctxMenu, contextMenuItems],
   );
+
+  const handleToggleExpanded = useCallback(() => {
+    setTranscriptExpanded((value) => !value);
+  }, []);
 
   return (
     <Box
@@ -177,87 +283,15 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
         >
           {transcription?.transcript}
         </TypographyWithMore>
-        <Stack
-          direction="row"
-          sx={{
-            alignItems: "center",
-            mt: 0.75,
-            flexWrap: "wrap",
-            rowGap: 0.5,
-            columnGap: 1.5,
-          }}
-        >
-          {hasDate ? (
-            <Typography
-              component="span"
-              sx={(theme) => ({
-                fontSize: 12,
-                lineHeight: 1.4,
-                whiteSpace: "nowrap",
-                color: ink(0.48),
-                ...theme.applyStyles("dark", {
-                  color: onDark(0.54),
-                }),
-              })}
-            >
-              {dateLabel}
-            </Typography>
-          ) : null}
-          <Stack
-            direction="row"
-            spacing={0.75}
-            sx={{ alignItems: "center", marginLeft: "auto" }}
-          >
-            <StatusChips
-              isRemoteTranscript={isRemoteTranscript}
-              isSentToRemote={isSentToRemote}
-              intl={intl}
-            />
-            {transcriptOverflowing ? (
-              <Button
-                variant="text"
-                size="small"
-                onClick={() => setTranscriptExpanded((value) => !value)}
-                sx={(theme) => ({
-                  textTransform: "none",
-                  minWidth: 0,
-                  minHeight: 20,
-                  py: 0,
-                  px: 0.5,
-                  fontSize: 12,
-                  fontWeight: theme.typography.fontWeightMedium,
-                  color: ink(0.55),
-                  textDecoration: "underline",
-                  textDecorationColor: "transparent",
-                  textUnderlineOffset: 3,
-                  transition: `${cssTransition("color")}, ${cssTransition("text-decoration-color")}, ${cssTransition("transform", duration.instant)}`,
-                  "&:hover": {
-                    color: ink(0.9),
-                    textDecorationColor: "currentColor",
-                  },
-                  "&:active": {
-                    transform: "scale(0.97)",
-                  },
-                  "&.Mui-focusVisible": {
-                    outline: "2px solid",
-                    outlineColor: theme.vars?.palette.chrome,
-                    outlineOffset: "2px",
-                  },
-                  ...theme.applyStyles("dark", {
-                    color: onDark(0.6),
-                    "&:hover": {
-                      color: onDark(0.95),
-                    },
-                  }),
-                })}
-              >
-                {transcriptExpanded
-                  ? intl.formatMessage({ defaultMessage: "Show less" })
-                  : intl.formatMessage({ defaultMessage: "Show more" })}
-              </Button>
-            ) : null}
-          </Stack>
-        </Stack>
+        <TranscriptFooter
+          dateLabel={dateLabel}
+          isRemoteTranscript={isRemoteTranscript}
+          isSentToRemote={isSentToRemote}
+          transcriptOverflowing={transcriptOverflowing}
+          transcriptExpanded={transcriptExpanded}
+          onToggleExpanded={handleToggleExpanded}
+          intl={intl}
+        />
       </Box>
       <Divider sx={{ my: 0.5 }} />
       {ctxMenu.renderMenu()}

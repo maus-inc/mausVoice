@@ -173,7 +173,7 @@ beforeEach(() => {
   mocks.invoke.mockClear();
   mocks.invoke.mockResolvedValue(true);
   mocks.writeText.mockClear();
-  mocks.writeText.mockResolvedValue(undefined);
+  mocks.writeText.mockImplementation(() => Promise.resolve());
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
     value: { writeText: mocks.writeText },
