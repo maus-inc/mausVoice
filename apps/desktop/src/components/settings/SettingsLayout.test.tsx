@@ -368,6 +368,13 @@ describe("SettingsLayout", () => {
     expect(container.querySelector("h1")?.textContent).toBe("Account");
   });
 
+  it("names the surface itself while a page the registry does not know resolves", async () => {
+    await render("/dashboard/settings/no-such-page-xyz");
+
+    expect(container.querySelectorAll("h1")).toHaveLength(1);
+    expect(container.querySelector("h1")?.textContent).toBe("Settings");
+  });
+
   it("announces search results and clears the status when search ends", async () => {
     await render("/dashboard/settings/account");
     const status = requireElement(

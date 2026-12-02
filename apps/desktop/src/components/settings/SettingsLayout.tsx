@@ -324,14 +324,15 @@ const SettingsBandTitle = ({
 }: {
   searching: boolean;
   pageId: SettingsPageId | undefined;
-}) =>
-  searching ? (
-    <FormattedMessage defaultMessage="Search settings" />
-  ) : pageId ? (
-    SETTINGS_PAGE_COPY[pageId].title
-  ) : (
-    <FormattedMessage defaultMessage="Settings" />
-  );
+}) => {
+  if (searching) {
+    return <FormattedMessage defaultMessage="Search settings" />;
+  }
+  if (!pageId) {
+    return <FormattedMessage defaultMessage="Settings" />;
+  }
+  return SETTINGS_PAGE_COPY[pageId].title;
+};
 
 /** The page's description, which the results view has no use for. */
 const settingsBandDescription = (
