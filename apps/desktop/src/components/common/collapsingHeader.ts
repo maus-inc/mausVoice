@@ -93,12 +93,18 @@ export type CollapsingHeaderHandle = {
 /**
  * Maps scroll position to collapse progress in [0, 1].
  * Reduced-motion users snap: expanded only while parked at the top.
+ * A band that must not collapse has no progress at any scroll position: it
+ * scrolls away expanded instead, so its subtitle stays visible and live.
  */
 export function collapseProgress(
   scrollTop: number,
   collapseDistance: number,
   reducedMotion = false,
+  disabled = false,
 ): number {
+  if (disabled) {
+    return 0;
+  }
   if (collapseDistance <= 0) {
     return 1;
   }
@@ -306,15 +312,12 @@ export function attachCollapsingHeader({
   let generation = 0;
 
   const writeProgress = () => {
-    // A band that must not collapse has no progress to report, whatever the
-    // scroll position is: the subtitle stays visible, so it must stay live.
-    const progress = disabledQuery?.matches
-      ? 0
-      : collapseProgress(
-          scroller.scrollTop,
-          collapseDistance,
-          prefersReducedMotion(),
-        );
+    const progress = collapseProgress(
+      scroller.scrollTop,
+      collapseDistance,
+      prefersReducedMotion(),
+      disabledQuery?.matches === true,
+    );
     const collapsing = progress > 0 && progress < 1;
     if (lastProgress !== progress) {
       lastProgress = progress;

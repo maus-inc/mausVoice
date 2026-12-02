@@ -43,6 +43,15 @@ describe("collapseProgress", () => {
     expect(collapseProgress(240, 80)).toBe(1);
   });
 
+  it("is 0 at any scroll position while the band must not collapse", () => {
+    expect(collapseProgress(0, 80, false, true)).toBe(0);
+    expect(collapseProgress(40, 80, false, true)).toBe(0);
+    expect(collapseProgress(80, 80, false, true)).toBe(0);
+    expect(collapseProgress(80, 80, true, true)).toBe(0);
+    // Even with nothing to collapse, which otherwise reads as fully collapsed.
+    expect(collapseProgress(40, 0, false, true)).toBe(0);
+  });
+
   it("snaps for prefers-reduced-motion", () => {
     expect(collapseProgress(0, 80, true)).toBe(0);
     expect(collapseProgress(1, 80, true)).toBe(1);
