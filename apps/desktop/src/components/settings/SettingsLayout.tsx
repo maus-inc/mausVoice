@@ -206,155 +206,6 @@ const handleSearchKeyDown = (
   }
 };
 
-export const SettingsLayout = () => {
-  const intl = useIntl();
-  const location = useLocation();
-  const navigate = useNavigate();
-  const activePage = useSettingsActivePage();
-  const [query, setQuery] = useState("");
-  const searchInput = useRef<HTMLInputElement | null>(null);
-  const availability = useSettingsAvailability();
-  const hits = useMemo(
-    () => searchSettings(query, { availability, messages: intl.messages }),
-    [query, availability, intl.messages],
-  );
-
-  const clearQuery = useCallback(() => setQuery(""), []);
-  const {
-    highlight,
-    paneResetKey,
-    focusSetting,
-    requestFocus,
-    cancelPendingFocus,
-  } = useSettingsAnchor(
-    location.hash,
-    activePage?.id,
-    availability,
-    clearQuery,
-    location.pathname,
-  );
-  useRememberLastSettingsPage(activePage);
-  useSearchShortcut(searchInput);
-
-  // A query belongs to the page it was typed on. Without this, picking a page
-  // from the rail while a search is open leaves the results panel standing in
-  // for the page that was just chosen, because the rail only changes the route.
-  useEffect(() => {
-    setQuery("");
-  }, [location.pathname]);
-
-  const openHit = (hit: SettingHit) => {
-    requestFocus(hit.entry.key);
-    setQuery("");
-    const target = `${settingsPagePath(hit.entry.page)}#${settingAnchorId(
-      hit.entry.key,
-    )}`;
-    // A hit for a row on the page already open, with that row already in the
-    // address, is a navigation to where we are: the router would change
-    // nothing, the hash effect below would not run, and the row the person
-    // picked would neither light up nor scroll into view. So the one case the
-    // effect cannot see is handled here, with the same call it makes.
-    if (`${location.pathname}${location.hash}` === target) {
-      focusSetting(hit.entry.key);
-      return;
-    }
-    navigate(target);
-  };
-
-  const searching = query.trim().length > 0;
-  return (
-    <SettingsFocusContext.Provider value={focusSetting}>
-      <SettingsHighlightContext.Provider value={highlight}>
-        <Box
-          className="settings-layout-frame"
-          sx={{
-            width: "100%",
-            minWidth: 0,
-            height: "100%",
-            containerName: "settings-layout",
-            containerType: "inline-size",
-          }}
-        >
-          <Stack
-            className="settings-layout-split"
-            direction="column"
-            spacing={2}
-            useFlexGap
-            sx={{
-              alignItems: "flex-start",
-              // The window's own content pane already insets this surface a
-              // little. A settings page spends the whole width it is given, so
-              // without its own inset the cards run almost to the window frame
-              // and the page reads as a document someone printed to the edge.
-              // The inset belongs here rather than to the shell, because the
-              // shell is shared with every other route.
-              p: { xs: 0, sm: 1.5 },
-              height: "100%",
-              [settingsWideLayoutQuery]: {
-                flexDirection: "row",
-                gap: 4,
-              },
-            }}
-          >
-            <SettingsRail
-              query={query}
-              activePageId={activePage?.id}
-              searchInput={searchInput}
-              onQueryChange={(next) => {
-                cancelPendingFocus();
-                setQuery(next);
-              }}
-              onSearchKeyDown={(event) =>
-                handleSearchKeyDown(event, { hits, setQuery, openHit })
-              }
-            />
-            <SearchStatus searching={searching} count={hits.length} />
-            <Box
-              sx={{
-                flexGrow: 1,
-                minWidth: 0,
-                width: "100%",
-                minHeight: 0,
-                [settingsWideLayoutQuery]: { alignSelf: "stretch" },
-              }}
-            >
-              {/* Every page starts on the same line. The heading used to take
-                  `auto` margins so a short page centred in the window, which
-                  meant the heading sat at a different height on every page and
-                  Shortcuts, the shortest of them, floated halfway down the
-                  window while the long pages started at the top. The heading
-                  still belongs to the page it names: it shrinks and sticks
-                  rather than scrolling away from it. */}
-              <CollapsingHeaderPage
-                title={
-                  <SettingsBandTitle
-                    searching={searching}
-                    pageId={activePage?.id}
-                  />
-                }
-                subtitle={settingsBandDescription(searching, activePage?.id)}
-                subtitleSx={settingsDescriptionSx}
-                headerContainerProps={settingsBandContainerProps}
-                // The shell stays mounted across pages, so a new page would
-                // otherwise open at the previous one's scroll position. The
-                // anchor hook says who owns the scroll: a live anchor, or the
-                // page when there is none or the link is stale.
-                resetKey={paneResetKey}
-              >
-                {searching ? (
-                  <SettingsSearchResults hits={hits} onSelect={openHit} />
-                ) : (
-                  <Outlet />
-                )}
-              </CollapsingHeaderPage>
-            </Box>
-          </Stack>
-        </Box>
-      </SettingsHighlightContext.Provider>
-    </SettingsFocusContext.Provider>
-  );
-};
-
 type SettingsRailProps = {
   query: string;
   activePageId: string | undefined;
@@ -506,6 +357,155 @@ const SearchStatus = ({
     )}
   </Box>
 );
+
+export const SettingsLayout = () => {
+  const intl = useIntl();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const activePage = useSettingsActivePage();
+  const [query, setQuery] = useState("");
+  const searchInput = useRef<HTMLInputElement | null>(null);
+  const availability = useSettingsAvailability();
+  const hits = useMemo(
+    () => searchSettings(query, { availability, messages: intl.messages }),
+    [query, availability, intl.messages],
+  );
+
+  const clearQuery = useCallback(() => setQuery(""), []);
+  const {
+    highlight,
+    paneResetKey,
+    focusSetting,
+    requestFocus,
+    cancelPendingFocus,
+  } = useSettingsAnchor(
+    location.hash,
+    activePage?.id,
+    availability,
+    clearQuery,
+    location.pathname,
+  );
+  useRememberLastSettingsPage(activePage);
+  useSearchShortcut(searchInput);
+
+  // A query belongs to the page it was typed on. Without this, picking a page
+  // from the rail while a search is open leaves the results panel standing in
+  // for the page that was just chosen, because the rail only changes the route.
+  useEffect(() => {
+    setQuery("");
+  }, [location.pathname]);
+
+  const openHit = (hit: SettingHit) => {
+    requestFocus(hit.entry.key);
+    setQuery("");
+    const target = `${settingsPagePath(hit.entry.page)}#${settingAnchorId(
+      hit.entry.key,
+    )}`;
+    // A hit for a row on the page already open, with that row already in the
+    // address, is a navigation to where we are: the router would change
+    // nothing, the hash effect below would not run, and the row the person
+    // picked would neither light up nor scroll into view. So the one case the
+    // effect cannot see is handled here, with the same call it makes.
+    if (`${location.pathname}${location.hash}` === target) {
+      focusSetting(hit.entry.key);
+      return;
+    }
+    navigate(target);
+  };
+
+  const searching = query.trim().length > 0;
+  return (
+    <SettingsFocusContext.Provider value={focusSetting}>
+      <SettingsHighlightContext.Provider value={highlight}>
+        <Box
+          className="settings-layout-frame"
+          sx={{
+            width: "100%",
+            minWidth: 0,
+            height: "100%",
+            containerName: "settings-layout",
+            containerType: "inline-size",
+          }}
+        >
+          <Stack
+            className="settings-layout-split"
+            direction="column"
+            spacing={2}
+            useFlexGap
+            sx={{
+              alignItems: "flex-start",
+              // The window's own content pane already insets this surface a
+              // little. A settings page spends the whole width it is given, so
+              // without its own inset the cards run almost to the window frame
+              // and the page reads as a document someone printed to the edge.
+              // The inset belongs here rather than to the shell, because the
+              // shell is shared with every other route.
+              p: { xs: 0, sm: 1.5 },
+              height: "100%",
+              [settingsWideLayoutQuery]: {
+                flexDirection: "row",
+                gap: 4,
+              },
+            }}
+          >
+            <SettingsRail
+              query={query}
+              activePageId={activePage?.id}
+              searchInput={searchInput}
+              onQueryChange={(next) => {
+                cancelPendingFocus();
+                setQuery(next);
+              }}
+              onSearchKeyDown={(event) =>
+                handleSearchKeyDown(event, { hits, setQuery, openHit })
+              }
+            />
+            <SearchStatus searching={searching} count={hits.length} />
+            <Box
+              sx={{
+                flexGrow: 1,
+                minWidth: 0,
+                width: "100%",
+                minHeight: 0,
+                [settingsWideLayoutQuery]: { alignSelf: "stretch" },
+              }}
+            >
+              {/* Every page starts on the same line. The heading used to take
+                  `auto` margins so a short page centred in the window, which
+                  meant the heading sat at a different height on every page and
+                  Shortcuts, the shortest of them, floated halfway down the
+                  window while the long pages started at the top. The heading
+                  still belongs to the page it names: it shrinks and sticks
+                  rather than scrolling away from it. */}
+              <CollapsingHeaderPage
+                title={
+                  <SettingsBandTitle
+                    searching={searching}
+                    pageId={activePage?.id}
+                  />
+                }
+                subtitle={settingsBandDescription(searching, activePage?.id)}
+                subtitleSx={settingsDescriptionSx}
+                headerContainerProps={settingsBandContainerProps}
+                // The shell stays mounted across pages, so a new page would
+                // otherwise open at the previous one's scroll position. The
+                // anchor hook says who owns the scroll: a live anchor, or the
+                // page when there is none or the link is stale.
+                resetKey={paneResetKey}
+              >
+                {searching ? (
+                  <SettingsSearchResults hits={hits} onSelect={openHit} />
+                ) : (
+                  <Outlet />
+                )}
+              </CollapsingHeaderPage>
+            </Box>
+          </Stack>
+        </Box>
+      </SettingsHighlightContext.Provider>
+    </SettingsFocusContext.Provider>
+  );
+};
 
 /**
  * `/dashboard/settings` on its own, plus any unknown page name under it.
