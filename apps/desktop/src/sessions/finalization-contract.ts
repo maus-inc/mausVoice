@@ -34,6 +34,7 @@ export const unconfirmedFinalizationWarning = (
   if (settlement === "not_open") {
     return intl.formatMessage(
       {
+        id: "provider_was_no_longer_connected_when_the_recording_stopped",
         defaultMessage:
           "{provider} was no longer connected when the recording stopped, so the end of the recording could not be confirmed and the transcript may be missing the last words.",
       },
@@ -43,6 +44,7 @@ export const unconfirmedFinalizationWarning = (
   if (settlement === "socket_closed") {
     return intl.formatMessage(
       {
+        id: "provider_disconnected_before_reporting_the_end_of_the_record",
         defaultMessage:
           "{provider} disconnected before reporting the end of the recording, so the transcript may be missing the last words.",
       },
@@ -51,6 +53,7 @@ export const unconfirmedFinalizationWarning = (
   }
   return intl.formatMessage(
     {
+      id: "provider_did_not_report_the_end_of_the_recording_before_this",
       defaultMessage:
         "{provider} did not report the end of the recording before this app stopped waiting, so the transcript may be missing the last words.",
     },
@@ -66,6 +69,7 @@ export const unconfirmedFinalizationWarning = (
 export const finalizeTimedOutWarning = (timeoutMs: number): string =>
   getIntl().formatMessage(
     {
+      id: "transcription_did_not_finish_within_seconds_seconds_so_this",
       defaultMessage:
         "Transcription did not finish within {seconds} seconds, so this transcript may be missing the last words.",
     },
@@ -84,6 +88,7 @@ export const finalizeFailedWarning = (error: unknown): string => {
   const intl = getIntl();
   return intl.formatMessage(
     {
+      id: "transcription_failed_reason",
       defaultMessage: "Transcription failed: {reason}.",
     },
     {

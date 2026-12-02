@@ -95,6 +95,21 @@ export const refreshLocalTranscriptionDevices = async ({
 
 let modelStatusRefreshGeneration = 0;
 
+const applyModelStatusRefresh = (
+  generation: number,
+  update: (
+    management: AppState["settings"]["aiTranscription"]["localModelManagement"],
+  ) => void,
+): boolean => {
+  if (generation !== modelStatusRefreshGeneration) {
+    return false;
+  }
+  produceAppState((draft) =>
+    update(draft.settings.aiTranscription.localModelManagement),
+  );
+  return true;
+};
+
 export const refreshLocalTranscriptionModelStatuses = async ({
   showErrors = true,
 }: {
@@ -149,35 +164,29 @@ export const refreshLocalTranscriptionModelStatuses = async ({
       modelToValidate = nextModel;
     }
 
-    if (refreshGeneration !== modelStatusRefreshGeneration) {
+    if (
+      !applyModelStatusRefresh(refreshGeneration, (management) => {
+        management.modelStatuses = statuses;
+        management.modelStatusesLoaded = true;
+      })
+    ) {
       return null;
     }
-    produceAppState((draft) => {
-      draft.settings.aiTranscription.localModelManagement.modelStatuses =
-        statuses;
-      draft.settings.aiTranscription.localModelManagement.modelStatusesLoaded = true;
-    });
 
     return statuses;
   } catch (error) {
-    if (refreshGeneration === modelStatusRefreshGeneration) {
-      produceAppState((draft) => {
-        draft.settings.aiTranscription.localModelManagement.modelStatuses =
-          createEmptyLocalTranscriptionModelStatusMap();
-        draft.settings.aiTranscription.localModelManagement.modelStatusesLoaded = false;
-      });
-
-      if (showErrors) {
-        showErrorSnackbar(`Unable to load local model status: ${error}`);
-      }
+    const current = applyModelStatusRefresh(refreshGeneration, (management) => {
+      management.modelStatuses = createEmptyLocalTranscriptionModelStatusMap();
+      management.modelStatusesLoaded = false;
+    });
+    if (current && showErrors) {
+      showErrorSnackbar(`Unable to load local model status: ${error}`);
     }
     return null;
   } finally {
-    if (refreshGeneration === modelStatusRefreshGeneration) {
-      produceAppState((draft) => {
-        draft.settings.aiTranscription.localModelManagement.modelStatusesLoading = false;
-      });
-    }
+    applyModelStatusRefresh(refreshGeneration, (management) => {
+      management.modelStatusesLoading = false;
+    });
   }
 };
 

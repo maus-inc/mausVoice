@@ -333,6 +333,11 @@ impl TranscriptionEngine {
             // unresolvable device_id must not turn a should-be-empty result
             // into a hard error. The non-silent paths below still resolve the
             // device strictly and reject invalid IDs before real inference.
+            // A cancelled finalize must not report success just because the
+            // audio was silent enough to skip inference.
+            if let Some(reason) = deadline.abort_reason() {
+                return Err(abort_message(reason, self.inference_timeout));
+            }
             let inference_device = if input.model.is_onnx() {
                 "CPU".to_string()
             } else {
