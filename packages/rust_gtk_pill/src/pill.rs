@@ -752,20 +752,74 @@ fn clear_pin_if_released(state: &Rc<PillState>, window: &gtk::Window, mask: gdk:
     }
 }
 
-/// A long press becomes a drag once the pointer travels far enough; past that
-/// threshold the gesture is cancelled and the cancel flash marks it.
-fn cancel_long_press_if_moved(state: &Rc<PillState>, mx: f64, my: f64) {
+/// Whether the pill can be dragged out of the press it is holding: only from
+/// the idle body. Typing, a transcript under review and assistant mode all own
+/// the surface, and a drag would pull it out from under whatever is waiting for
+/// an answer.
+fn drag_available(state: &PillState) -> bool {
+    state.phase.get() == Phase::Idle && !state.assistant_active.get()
+}
+
+/// Turn the held press into a drag.
+///
+/// Both ways in come through here: the still hand that completes the hold, and
+/// the pushing hand that crosses the drag slop on the first motion event. One
+/// function means the two cannot disagree about what arming a drag does.
+fn arm_drag(state: &PillState) {
+    state.long_press_active.set(false);
+    state.long_press_elapsed.set(0.0);
+    state.dragging.set(true);
+    // A press that was refused and then armed later must not carry the refusal
+    // into the gesture: the release would read as a cancelled click. macOS and
+    // Windows clear it here too.
+    state.drag_cancelled.set(false);
+    state.x11_release_persisted.set(false);
+    // A save still owed from the previous gesture belongs to a drop the user
+    // has already made. Left armed, the frame loop's retry would fire during
+    // this drag and store the window while it is moving -- a position nobody
+    // chose. The owed drop was for a gesture that is over, and this one will
+    // produce its own.
+    state.drag_save_due.set(None);
+    // Every drag starts by clearing the "a layout change interrupted this"
+    // latch. Without this the latch set during one interrupted drag outlived
+    // it and refused every later save, so a pill that once had a display pulled
+    // out from under it silently stopped remembering its position at all.
+    state.save_guard.borrow_mut().drag_started();
+    // Confirm the arm with the expanding halo, on the exact frame it fires.
+    state.ring.arm();
+}
+
+/// A press that travels past the drag slop becomes a drag where it stands.
+///
+/// The hand that pushes the pill is asking to move it; making it wait out the
+/// hold first meant the plain press-and-drag gesture never dragged at all, it
+/// only flashed the cancel ring. Movement is the other way into `arm_drag`,
+/// not a way out of it.
+fn arm_drag_if_moved(state: &Rc<PillState>, mx: f64, my: f64) {
     if !state.long_press_active.get() {
         return;
     }
-    let dx = mx - state.long_press_start_x.get();
-    let dy = my - state.long_press_start_y.get();
-    if (dx * dx + dy * dy) > LONG_PRESS_MOVE_THRESHOLD * LONG_PRESS_MOVE_THRESHOLD {
-        state.long_press_active.set(false);
-        state.long_press_elapsed.set(0.0);
-        state.drag_cancelled.set(true);
-        state.cancel_flash.set(CANCEL_FLASH_DURATION);
+    if !rust_pill_shared::moved_past_drag_slop(
+        (
+            state.long_press_start_x.get(),
+            state.long_press_start_y.get(),
+        ),
+        (mx, my),
+    ) {
+        return;
     }
+    if drag_available(state) {
+        arm_drag(state);
+        return;
+    }
+    // The press cannot become a drag right now: a transcript landed under it,
+    // or the pill is typing. Say so with the cancel ring rather than ignoring a
+    // hand that is already pushing the pill, and keep the release from reading
+    // as a click on the body. This is the only cancel left in the gesture.
+    state.long_press_active.set(false);
+    state.long_press_elapsed.set(0.0);
+    state.drag_cancelled.set(true);
+    state.cancel_flash.set(CANCEL_FLASH_DURATION);
 }
 
 /// While dragging on Wayland, record the newest pointer sample; the frame tick
@@ -936,7 +990,7 @@ fn wire_events(wiring: Wiring) {
             input::refresh_drag_cursor(&gdk_win, &state_motion, mx, my);
         }
 
-        cancel_long_press_if_moved(&state_motion, mx, my);
+        arm_drag_if_moved(&state_motion, mx, my);
 
         // While dragging on Wayland, record the newest pointer sample; the frame
         // tick applies it through the shared controller (newest wins, so a
@@ -2502,7 +2556,7 @@ fn tick_long_press(state: &PillState, dt: f64) {
         return;
     }
 
-    if state.phase.get() != Phase::Idle || state.assistant_active.get() {
+    if !drag_available(state) {
         state.long_press_active.set(false);
         state.long_press_elapsed.set(0.0);
         return;
@@ -2511,23 +2565,7 @@ fn tick_long_press(state: &PillState, dt: f64) {
     let elapsed = state.long_press_elapsed.get() + dt;
     state.long_press_elapsed.set(elapsed);
     if elapsed >= LONG_PRESS_DURATION {
-        state.long_press_active.set(false);
-        state.long_press_elapsed.set(0.0);
-        state.dragging.set(true);
-        state.x11_release_persisted.set(false);
-        // A save still owed from the previous gesture belongs to a drop the user
-        // has already made. Left armed, the frame loop's retry would fire during
-        // this drag and store the window while it is moving -- a position nobody
-        // chose. The owed drop was for a gesture that is over, and this one will
-        // produce its own.
-        state.drag_save_due.set(None);
-        // Every drag starts by clearing the "a layout change interrupted this"
-        // latch. Without this the latch set during one interrupted drag outlived
-        // it and refused every later save, so a pill that once had a display pulled
-        // out from under it silently stopped remembering its position at all.
-        state.save_guard.borrow_mut().drag_started();
-        // Confirm the arm with the expanding halo, on the exact frame it fires.
-        state.ring.arm();
+        arm_drag(state);
     }
 }
 

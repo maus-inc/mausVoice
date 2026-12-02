@@ -1001,7 +1001,7 @@ describe("PR28 ring-alpha render-loop policy", () => {
     for (const marker of [
       "fn on_reset_position(",
       "fn on_forget_position(",
-      "fn tick_long_press(",
+      "fn arm_drag(",
     ]) {
       assert.match(
         scope("macApp", marker),
@@ -1071,12 +1071,7 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // A drop the guard refused leaves `drop_record` recorded for the frame loop's
     // retry. Left behind when a new drag starts, a destroy before this gesture
     // settles would store the place the user moved away from.
-    const arm = source.windowsPill.slice(
-      source.windowsPill.indexOf("elapsed >= LONG_PRESS_DURATION"),
-      source.windowsPill.indexOf(
-        "arm_pulse.set(rust_pill_shared::pulse_armed())",
-      ),
-    );
+    const arm = scope("windowsPill", "fn arm_drag(");
     assert.match(
       arm,
       /state\.drop_record\.set\(None\)/,
@@ -1370,13 +1365,14 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // NSTrackingArea.h says of that bit: "Not supported for
     // NSTrackingCursorUpdate." A single area asking for both gets no
     // `cursorUpdate:` whatsoever, which is what this split exists to stop.
-    const areas = [...source.macApp.matchAll(/let (moves|cursor): usize = ([^;]+);/g)]
-      .map(([, name, expr]) => ({
-        name,
-        bits: [...expr.matchAll(/0x[0-9a-fA-F]+/g)]
-          .map((hit) => Number.parseInt(hit[0], 16))
-          .sort((a, b) => a - b),
-      }));
+    const areas = [
+      ...source.macApp.matchAll(/let (moves|cursor): usize = ([^;]+);/g),
+    ].map(([, name, expr]) => ({
+      name,
+      bits: [...expr.matchAll(/0x[0-9a-fA-F]+/g)]
+        .map((hit) => Number.parseInt(hit[0], 16))
+        .sort((a, b) => a - b),
+    }));
     assert.deepEqual(
       areas.map((area) => area.name),
       ["moves", "cursor"],
@@ -1422,8 +1418,14 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // `IDC_ARROW` here, so eating the message is load-bearing rather than tidy.
     const setCursor = scope("windowsPill", "unsafe fn on_wm_setcursor(");
     assert.match(setCursor, /ScreenToClient\(hwnd, &mut point\)/);
-    assert.match(setCursor, /cursor_at\(state, point\.x as f64, point\.y as f64\)/);
-    assert.match(setCursor, /SetCursor\(LoadCursorW\(None, cursor_id\)\.ok\(\)\)/);
+    assert.match(
+      setCursor,
+      /cursor_at\(state, point\.x as f64, point\.y as f64\)/,
+    );
+    assert.match(
+      setCursor,
+      /SetCursor\(LoadCursorW\(None, cursor_id\)\.ok\(\)\)/,
+    );
     assert.match(setCursor, /LRESULT\(1\)/);
     assert.match(
       source.windowsPill,
@@ -1437,7 +1439,9 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // macOS cursor comes from the areas it installs. Relying on that call means
     // the cursor behaviour starts whenever the first layout pass happens to
     // arrive, which is not a thing to leave to chance.
-    const launch = source.macApp.slice(source.macApp.indexOf("window.setContentView_(view)"));
+    const launch = source.macApp.slice(
+      source.macApp.indexOf("window.setContentView_(view)"),
+    );
     assert.match(
       launch.slice(0, 600),
       /msg_send!\[view, updateTrackingAreas\]/,
@@ -1453,7 +1457,10 @@ describe("PR28 ring-alpha render-loop policy", () => {
     const backstop = scope("macApp", "fn release_pointer_if_button_up(");
     const clear = backstop.indexOf("end_drag(state, window, now)");
     const name = backstop.indexOf("set_drag_cursor(state,");
-    assert.ok(clear > 0 && name > clear, "macOS: the backstop clears the press without naming the cursor");
+    assert.ok(
+      clear > 0 && name > clear,
+      "macOS: the backstop clears the press without naming the cursor",
+    );
     assert.match(backstop, /msg_send!\[class!\(NSEvent\), mouseLocation\]/);
   });
 
@@ -1928,33 +1935,84 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // loop to retry. That retry belongs to the gesture the user already finished.
     // If it survives into the next drag it fires mid-move and stores the window
     // wherever it happens to be, which is a position nobody chose -- so each
-    // backend disarms it at the moment drag begins. The one place they can all
-    // agree on is the long-press arm, which is the only way into a drag.
+    // backend disarms it at the moment drag begins. Both ways into a drag (the
+    // hold completing and the hand moving) go through one arm function, so the
+    // disarm is written once per crate rather than once per entry point.
     for (const name of ["gtkPill", "macPill", "windowsPill"]) {
-      const pill = source[name];
-      // Anchor on the arm branch and the pulse that confirms it: both are inside
-      // `elapsed >= LONG_PRESS_DURATION`, so the slice is exactly the transition
-      // into drag. Nothing earlier in the file can satisfy the search.
-      const from = pill.indexOf("elapsed >= LONG_PRESS_DURATION");
-      // The arm confirmation moved behind `RingState::arm`, which sets the
-      // same pulse the inline call used to, so the slice ends at either.
-      const armCall = /\.ring\.arm\(\)/gu;
-      armCall.lastIndex = Math.max(0, from);
-      const armed = armCall.exec(pill);
-      const to = armed
-        ? armed.index
-        : pill.indexOf("arm_pulse.set(rust_pill_shared::pulse_armed())", from);
-      assert.ok(
-        from >= 0 && to > from,
-        `${name}: the arm branch is not recognisable`,
-      );
-      const arm = pill.slice(from, to);
+      const arm = scope(name, "fn arm_drag(");
+      assert.ok(arm.startsWith("fn arm_drag("), `${name}: no single arm`);
       assert.match(
         arm,
         /drag_save_due\.set\(None\)/,
         `${name}: an owed save from the previous drag survives into this one`,
       );
+      // Nothing may reach the drag state without passing through it.
+      assert.match(
+        scope(name, "fn tick_long_press("),
+        /\barm_drag\(/,
+        `${name}: the hold arms the drag without going through arm_drag`,
+      );
     }
+  });
+
+  it("starts the drag when the hand moves, not only when it waits", () => {
+    // Pressing the pill and pushing it is the everyday way to move it: the hand
+    // lands and leaves in one motion, and nobody waits out a 450ms hold before
+    // pushing. Reading that movement as a cancel meant the plain press-and-push
+    // gesture never dragged at all -- the hold was dropped, the cancel ring
+    // flashed, and the pill sat still while the pointer crossed the screen. On
+    // the pill harness the pill never left the bottom centre for the whole
+    // travel. The hold is what makes the gesture forgiving (a still hand, then
+    // a drag), not a gate in front of it, so movement past the slop arms the
+    // drag there and then, and the two triggers share one arm function.
+    //
+    // The slop is what a click's tremor stays inside; past it the press is a
+    // drag. Eight pixels is the threshold GTK itself uses to tell a click from
+    // its own drags.
+    assert.match(source.sharedPill, /pub const DRAG_SLOP: f64 = 8\.0;/);
+    assert.match(source.sharedPill, /pub fn moved_past_drag_slop\(/);
+    for (const name of ["gtkPill", "macPill", "windowsPill"]) {
+      assert.match(
+        source[name],
+        /rust_pill_shared::moved_past_drag_slop\(/,
+        `${name}: a press that moves never becomes a drag`,
+      );
+      // The arm can never be a cancellation: a cancel here is what made the
+      // gesture disappear, and the arm function is the one place that decides.
+      const arm = scope(name, "fn arm_drag(");
+      assert.match(arm, /\.ring\.arm\(\)/, `${name}: the arm is unconfirmed`);
+      assert.doesNotMatch(
+        arm,
+        /drag_cancelled\.set\(true\)/,
+        `${name}: the arm cancels the gesture it just started`,
+      );
+      assert.match(
+        arm,
+        /drag_started\(\)/,
+        `${name}: the arm does not tell the save guard a drag is in flight`,
+      );
+    }
+    // GTK reaches the arm from the motion event rather than the frame clock, so
+    // its entry point is its own; it must arm through the shared function.
+    assert.match(scope("gtkPill", "fn arm_drag_if_moved("), /\barm_drag\(/);
+  });
+
+  it("says no with the ring when a press cannot become a drag", () => {
+    // A press that lands while the pill is typing, reviewing a transcript or
+    // talking to the assistant cannot become a drag. Movement there has to say
+    // so: the cancel ring is that answer, and the gesture must not read as a
+    // click on release. It is the only cancel left in the gesture, which is why
+    // the ring still has one.
+    const moved = scope("gtkPill", "fn arm_drag_if_moved(");
+    assert.match(moved, /drag_available\(/);
+    assert.match(moved, /cancel_flash\.set\(/);
+    assert.match(moved, /drag_cancelled\.set\(true\)/);
+    // The tick clears the hold silently when the pill leaves the idle body, so
+    // the flash belongs to the hand, not to every phase change.
+    assert.doesNotMatch(
+      scope("gtkPill", "fn tick_long_press("),
+      /cancel_flash\.set\(/,
+    );
   });
 
   it("confirms the arm with a pulse that survives the ring's own alpha", () => {

@@ -2036,65 +2036,75 @@ fn tick_long_press(state: &PillState, window: id, dt: f64) {
         return;
     }
 
-    // Cancel if mouse moved too far from start position (all coords in screen space).
-    unsafe {
-        let mouse = mouse_location();
-        let origin = window_frame(window).origin;
-        let start_screen_x = origin.x + state.long_press_start_x.get();
-        let start_screen_y = origin.y + state.long_press_start_y.get();
-        let dx = mouse.x - start_screen_x;
-        let dy = mouse.y - start_screen_y;
-        if (dx * dx + dy * dy) > LONG_PRESS_MOVE_THRESHOLD * LONG_PRESS_MOVE_THRESHOLD {
-            state.long_press_active.set(false);
-            state.long_press_elapsed.set(0.0);
-            return;
-        }
-    }
-
     let elapsed = state.long_press_elapsed.get() + dt;
     state.long_press_elapsed.set(elapsed);
 
-    if elapsed >= LONG_PRESS_DURATION {
-        state.long_press_active.set(false);
-        state.long_press_elapsed.set(0.0);
-        // Enter drag mode directly (skip balloon pop for snappy interaction).
-        state.dragging.set(true);
-        state.drag_cancelled.set(false);
-        // A drag is in flight from here, so a display change from now on makes the
-        // drop suspect. This also discards the previous gesture's deadline, which
-        // belongs to a drop this drag supersedes.
-        state.save_guard.borrow_mut().drag_started();
-        // A save still owed from the previous gesture belongs to a drop the user
-        // has already made. Left armed, the frame loop's retry would fire during
-        // this drag and store the window while it is moving -- a position nobody
-        // chose. This gesture will produce its own drop.
-        state.drag_save_due.set(None);
-        // A drop still recorded belongs to the gesture that just ended. Left behind,
-        // it would be written in place of the next one.
-        state.drop_frame.set(None);
-        // Confirm the arm with the expanding halo, on the exact frame it fires.
-        state.ring.arm();
+    // Two ways to arm, and movement is one of them. The hand that pushes the
+    // pill before the hold completes is asking to move it, so the press is a
+    // drag from the moment it crosses the slop -- waiting out the hold first
+    // meant a press-and-drag never dragged at all.
+    let moved = unsafe {
+        let mouse = mouse_location();
+        let origin = window_frame(window).origin;
+        rust_pill_shared::moved_past_drag_slop(
+            (
+                state.long_press_start_x.get(),
+                state.long_press_start_y.get(),
+            ),
+            (mouse.x - origin.x, mouse.y - origin.y),
+        )
+    };
 
-        // Anchor the drag to the point the user grabbed so the pill tracks the
-        // cursor 1:1 instead of jumping to centre itself under the pointer.
-        unsafe {
-            let mouse = mouse_location();
-            let origin = window_frame(window).origin;
-            // Arm the shared controller with the grab point, and seed it
-            // with the arm sample so a quick release still has velocity data.
-            let now = drag_now();
-            state.drag_motion.borrow_mut().begin_drag(
-                mouse.x - origin.x,
-                mouse.y - origin.y,
-                origin.x,
-                origin.y,
-                now,
-            );
-            state
-                .drag_motion
-                .borrow_mut()
-                .push_sample(mouse.x, mouse.y, now);
-        }
+    if moved || elapsed >= LONG_PRESS_DURATION {
+        arm_drag(state, window);
+    }
+}
+
+/// Turn the held press into a drag.
+///
+/// Both ways in come through here: the still hand that completes the hold, and
+/// the pushing hand that crosses the drag slop. One function means the two
+/// cannot disagree about what arming a drag does.
+fn arm_drag(state: &PillState, window: id) {
+    state.long_press_active.set(false);
+    state.long_press_elapsed.set(0.0);
+    // Enter drag mode directly (skip balloon pop for snappy interaction).
+    state.dragging.set(true);
+    state.drag_cancelled.set(false);
+    // A drag is in flight from here, so a display change from now on makes the
+    // drop suspect. This also discards the previous gesture's deadline, which
+    // belongs to a drop this drag supersedes.
+    state.save_guard.borrow_mut().drag_started();
+    // A save still owed from the previous gesture belongs to a drop the user
+    // has already made. Left armed, the frame loop's retry would fire during
+    // this drag and store the window while it is moving -- a position nobody
+    // chose. This gesture will produce its own drop.
+    state.drag_save_due.set(None);
+    // A drop still recorded belongs to the gesture that just ended. Left behind,
+    // it would be written in place of the next one.
+    state.drop_frame.set(None);
+    // Confirm the arm with the expanding halo, on the exact frame it fires.
+    state.ring.arm();
+
+    // Anchor the drag to the point the user grabbed so the pill tracks the
+    // cursor 1:1 instead of jumping to centre itself under the pointer.
+    unsafe {
+        let mouse = mouse_location();
+        let origin = window_frame(window).origin;
+        // Arm the shared controller with the grab point, and seed it
+        // with the arm sample so a quick release still has velocity data.
+        let now = drag_now();
+        state.drag_motion.borrow_mut().begin_drag(
+            mouse.x - origin.x,
+            mouse.y - origin.y,
+            origin.x,
+            origin.y,
+            now,
+        );
+        state
+            .drag_motion
+            .borrow_mut()
+            .push_sample(mouse.x, mouse.y, now);
     }
 }
 

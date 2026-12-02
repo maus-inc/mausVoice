@@ -213,6 +213,12 @@ The bundled `drag-to-edge` scenario is the one to copy: 1280x800, 60fps, the
 cursor on, a press at the pill's body, a drag to the left edge, and a still tail
 long enough to watch the return.
 
+`pill-scenarios/drag-without-hold.json` is the same gesture with `pressHoldMs: 0`.
+It is the clip that shows the drag arms on movement rather than on the hold, and
+it is the one to record after touching anything on the way into a drag: with the
+press driving the pointer in the same motion, a rule that waits out the hold
+leaves the pill at rest for the whole travel.
+
 ### Reading the frames back
 
 A clip is for the eye; a claim about how far the pill moved is a measurement, and

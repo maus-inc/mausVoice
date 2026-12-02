@@ -3058,82 +3058,95 @@ fn tick_long_press(state: &PillState, dt: f64) {
         return;
     }
 
-    // Cancel if mouse moved too far from start position (screen coords)
-    unsafe {
-        let mut cursor = POINT::default();
-        let _ = GetCursorPos(&mut cursor);
-        // Compare in screen coords — convert start position to screen coords
-        // The start position is in window-relative coords, so get window origin
-        let mut rect = RECT::default();
-        let _ = GetWindowRect(HWND_CELL.with(Cell::get), &mut rect);
-        let start_screen_x = rect.left as f64 + state.long_press_start_x.get();
-        let start_screen_y = rect.top as f64 + state.long_press_start_y.get();
-        let dx = cursor.x as f64 - start_screen_x;
-        let dy = cursor.y as f64 - start_screen_y;
-        if (dx * dx + dy * dy) > LONG_PRESS_MOVE_THRESHOLD * LONG_PRESS_MOVE_THRESHOLD {
-            state.long_press_active.set(false);
-            state.long_press_elapsed.set(0.0);
-            return;
-        }
-    }
-
     let elapsed = state.long_press_elapsed.get() + dt;
     state.long_press_elapsed.set(elapsed);
 
-    if elapsed >= LONG_PRESS_DURATION {
-        state.long_press_active.set(false);
-        state.long_press_elapsed.set(0.0);
-        // Enter drag mode directly (skip balloon pop for snappy interaction).
-        state.dragging.set(true);
-        reset_monitor_topology(&mut state.last_monitor_topology.borrow_mut());
-        state.drag_cancelled.set(false);
-        // A save still owed from the previous gesture belongs to a drop the user
-        // has already made. Left armed, the frame loop's retry would fire during
-        // this drag and store the window while it is moving -- a position nobody
-        // chose. This gesture will produce its own drop.
-        state.drag_save_due.set(None);
-        // The previous gesture's recorded drop goes with its deadline. Left behind,
-        // a destroy before this drag settles would have `write_drag_position` consume
-        // it and store the place the user moved away from, not where they are.
-        state.drop_record.set(None);
-        // A display change while this drag is held makes the drop suspect, so the
-        // guard has to know a drag is in flight before the change arrives.
-        state.save_guard.borrow_mut().drag_started();
-        state.drag_started_at.set(Some(drag_now()));
-        // Confirm the arm with the expanding halo, on the exact frame it fires.
-        state.ring.arm();
-        unsafe {
-            let mut cursor = POINT::default();
-            let _ = GetCursorPos(&mut cursor);
-            state.drag_cursor_x.set(cursor.x as f64);
-            state.drag_cursor_y.set(cursor.y as f64);
-
-            // Anchor the drag to the point the user grabbed so the pill does
-            // not jump to have its centre snap under the cursor.
-            let hwnd = HWND_CELL.with(Cell::get);
-            let mut rect = RECT::default();
-            let _ = GetWindowRect(hwnd, &mut rect);
-
-            // Arm the shared controller with the grab point, and seed it
-            // with the arm sample so a quick release still has velocity data.
-            let now = drag_now();
-            state.drag_motion.borrow_mut().begin_drag(
+    let hwnd = HWND_CELL.with(Cell::get);
+    // Two ways to arm, and movement is one of them. The hand that pushes the
+    // pill before the hold completes is asking to move it, so the press is also
+    // a drag from the moment it crosses the slop: waiting out the hold first
+    // meant a press-and-drag never dragged at all, it only reset the hold.
+    let moved = unsafe {
+        let mut cursor = POINT::default();
+        let _ = GetCursorPos(&mut cursor);
+        // The start position is in window-relative coordinates, so the window
+        // origin is added to put both points in the same space.
+        let mut rect = RECT::default();
+        let _ = GetWindowRect(hwnd, &mut rect);
+        rust_pill_shared::moved_past_drag_slop(
+            (
+                state.long_press_start_x.get(),
+                state.long_press_start_y.get(),
+            ),
+            (
                 cursor.x as f64 - rect.left as f64,
                 cursor.y as f64 - rect.top as f64,
-                rect.left as f64,
-                rect.top as f64,
-                now,
-            );
-            state
-                .drag_motion
-                .borrow_mut()
-                .push_sample(cursor.x as f64, cursor.y as f64, now);
+            ),
+        )
+    };
 
-            // Take an OS-level pointer capture so we keep receiving mouse
-            // input (and, critically, the button release) even when the
-            // pointer travels outside the pill window while dragging.
-            let _ = SetCapture(hwnd);
-        }
+    if moved || elapsed >= LONG_PRESS_DURATION {
+        arm_drag(hwnd, state);
+    }
+}
+
+/// Turn the held press into a drag.
+///
+/// Both ways in come through here: the still hand that completes the hold, and
+/// the pushing hand that crosses the drag slop. One function means the two
+/// cannot disagree about what arming a drag does.
+fn arm_drag(hwnd: HWND, state: &PillState) {
+    state.long_press_active.set(false);
+    state.long_press_elapsed.set(0.0);
+    // Enter drag mode directly (skip balloon pop for snappy interaction).
+    state.dragging.set(true);
+    reset_monitor_topology(&mut state.last_monitor_topology.borrow_mut());
+    state.drag_cancelled.set(false);
+    // A save still owed from the previous gesture belongs to a drop the user
+    // has already made. Left armed, the frame loop's retry would fire during
+    // this drag and store the window while it is moving -- a position nobody
+    // chose. This gesture will produce its own drop.
+    state.drag_save_due.set(None);
+    // The previous gesture's recorded drop goes with its deadline. Left behind,
+    // a destroy before this drag settles would have `write_drag_position` consume
+    // it and store the place the user moved away from, not where they are.
+    state.drop_record.set(None);
+    // A display change while this drag is held makes the drop suspect, so the
+    // guard has to know a drag is in flight before the change arrives.
+    state.save_guard.borrow_mut().drag_started();
+    state.drag_started_at.set(Some(drag_now()));
+    // Confirm the arm with the expanding halo, on the exact frame it fires.
+    state.ring.arm();
+    unsafe {
+        let mut cursor = POINT::default();
+        let _ = GetCursorPos(&mut cursor);
+        state.drag_cursor_x.set(cursor.x as f64);
+        state.drag_cursor_y.set(cursor.y as f64);
+
+        // Anchor the drag to the point the user grabbed so the pill does
+        // not jump to have its centre snap under the cursor.
+        let mut rect = RECT::default();
+        let _ = GetWindowRect(hwnd, &mut rect);
+
+        // Arm the shared controller with the grab point, and seed it
+        // with the arm sample so a quick release still has velocity data.
+        let now = drag_now();
+        state.drag_motion.borrow_mut().begin_drag(
+            cursor.x as f64 - rect.left as f64,
+            cursor.y as f64 - rect.top as f64,
+            rect.left as f64,
+            rect.top as f64,
+            now,
+        );
+        state
+            .drag_motion
+            .borrow_mut()
+            .push_sample(cursor.x as f64, cursor.y as f64, now);
+
+        // Take an OS-level pointer capture so we keep receiving mouse
+        // input (and, critically, the button release) even when the
+        // pointer travels outside the pill window while dragging.
+        let _ = SetCapture(hwnd);
     }
 }
 
