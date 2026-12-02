@@ -86,7 +86,11 @@ const measureRootSx: SxProps<Theme> = {
   top: 0,
   left: 0,
   width: "100%",
+  // Visibility keeps the clones out of the tab order and hit testing, but a
+  // descendant may set itself visible again, as the 3D keycap legend does.
+  // Opacity groups the whole subtree at nothing, so nothing in here paints.
   visibility: "hidden",
+  opacity: 0,
   pointerEvents: "none",
   overflow: "hidden",
 };

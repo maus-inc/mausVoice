@@ -238,6 +238,21 @@ describe("CollapsingHeaderPage", () => {
     expect(band.textContent).not.toContain("stand-in");
   });
 
+  it("keeps the clones from painting even when a descendant sets itself visible", () => {
+    render();
+
+    const cloneRoot = requireElement(
+      container.querySelector('[aria-hidden="true"]'),
+      "the measure clones",
+    );
+    // Visibility is inherited, so a descendant can undo it: the 3D keycap
+    // legend does, and it showed through the clone under a collapsed Home
+    // band. Opacity groups the subtree, and nothing inside can lift that.
+    expect(getComputedStyle(cloneRoot).visibility).toBe("hidden");
+    expect(getComputedStyle(cloneRoot).opacity).toBe("0");
+    expect(getComputedStyle(cloneRoot).pointerEvents).toBe("none");
+  });
+
   it("keeps the title weight a caller asks for at every collapse state", () => {
     render({ titleSx: { fontWeight: 500 } });
 

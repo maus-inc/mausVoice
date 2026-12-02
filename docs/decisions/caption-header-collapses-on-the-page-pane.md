@@ -35,9 +35,13 @@ would have to reproduce.
 2. The shell owns the pane: a `height: 100%` root, one scroller, the sticky
    band as the scroller's first child, the caller's body after it, a spacer
    that keeps `scrollHeight` constant through the collapse, and the two hidden
-   measure clones. Callers own the body's width and gutters, because the three
-   adopters differ: lists centre rows at `sm`, Settings has no gutter, Home
-   centres a 620px frame.
+   measure clones. The clones are `visibility: hidden` for the tab order and
+   `opacity: 0` for the paint: visibility is inherited and a descendant can
+   set itself visible again, which the 3D keycap legend does, and under a
+   collapsed Home band its keycaps showed through the clone over the list.
+   Callers own the body's width and gutters, because the three adopters
+   differ: lists centre rows at `sm`, Settings has no gutter, Home centres a
+   620px frame.
 3. The band's inner container takes `headerContainerProps`. The measure clones
    share them, so a band measured is the band drawn. Home passes the frame's
    own geometry, the 620px column inside the body container's 24px gutters,
