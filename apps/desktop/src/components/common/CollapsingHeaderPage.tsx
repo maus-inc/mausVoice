@@ -285,7 +285,7 @@ export function CollapsingHeaderPage({
           // of the pointer, so nothing invisible can be clicked. The
           // descendant combinator survives only in the universal form here.
           [`&[${SUBTITLE_HIDDEN_ATTR}] *`]: {
-            [`&[data-subtitle], &[data-subtitle] *`]: {
+            "&[data-subtitle], &[data-subtitle] *": {
               pointerEvents: "none",
             },
           },

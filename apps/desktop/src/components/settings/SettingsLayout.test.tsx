@@ -113,7 +113,7 @@ describe("SettingsLayout", () => {
       controls.navigate = useNavigate();
       return null;
     };
-    await act(async () => {
+    act(() => {
       root.render(
         createElement(
           IntlProvider,
@@ -671,7 +671,7 @@ describe("SettingsLayout", () => {
       "the pane scroller",
     );
     scroller.scrollTop = 300;
-    await act(async () => {
+    act(() => {
       controls.navigate(
         "/dashboard/settings/shortcuts#setting-not_on_this_page",
       );
