@@ -347,14 +347,28 @@ impl TranscriptionEngine {
                 return Err(abort_message(reason, self.inference_timeout));
             }
             let _requested_device = self.resolve_device_blocking(input.device_id.as_deref())?;
-            let text = crate::onnx_inference::transcribe(
+            let text = match crate::onnx_inference::transcribe(
                 input.model,
                 &input.model_path,
                 &processed,
                 input.language.as_deref(),
-            )?;
-            // ONNX Runtime inference is not interruptible, so a cancellation or
-            // timeout that lands during it can only be reported once it returns.
+                Some(&|| {
+                    deadline
+                        .abort_reason()
+                        .map(|reason| abort_message(reason, self.inference_timeout))
+                }),
+            ) {
+                Ok(text) => text,
+                Err(err) => {
+                    // ONNX Runtime inference is not interruptible, so a cancel
+                    // or timeout that lands during it can only be reported once
+                    // it returns, and it must win over the native error.
+                    if let Some(reason) = deadline.abort_reason() {
+                        return Err(abort_message(reason, self.inference_timeout));
+                    }
+                    return Err(err);
+                }
+            };
             if let Some(reason) = deadline.abort_reason() {
                 return Err(abort_message(reason, self.inference_timeout));
             }
@@ -1163,6 +1177,19 @@ mod inference_limit_tests {
             Err(error) => error,
         };
         assert!(error.contains("cancelled"), "{error}");
+    }
+
+    #[test]
+    fn onnx_cancel_after_the_runtime_lock_returns_before_inference() {
+        let model_path = std::env::temp_dir().join("mausvoice-missing-onnx-model.onnx");
+        let result = crate::onnx_inference::transcribe(
+            WhisperModel::ParakeetCtc06B,
+            &model_path,
+            &[0.5f32; 16_000],
+            None,
+            Some(&|| Some("inference cancelled by the client".to_string())),
+        );
+        assert_eq!(result.unwrap_err(), "inference cancelled by the client");
     }
 
     #[test]

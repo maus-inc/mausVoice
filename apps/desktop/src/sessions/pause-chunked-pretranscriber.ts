@@ -264,7 +264,7 @@ export class PauseChunkedPretranscriber {
       timedOut = true;
       return null;
     });
-    if (timedOut) return null;
+    if (timedOut) return this.doom();
     if (!chunks || this.failed || this.disposed) return this.doom();
 
     return this.buildResult(chunks);
