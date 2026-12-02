@@ -110,6 +110,12 @@ const applyModelStatusRefresh = (
   return true;
 };
 
+const notifyModelStatusError = (error: unknown, showErrors: boolean): void => {
+  if (showErrors) {
+    showErrorSnackbar(`Unable to load local model status: ${error}`);
+  }
+};
+
 const followSelectedModelValidation = async (
   selectedModel: LocalWhisperModel,
   validateModel: (model: LocalWhisperModel) => Promise<void>,
@@ -186,8 +192,8 @@ export const refreshLocalTranscriptionModelStatuses = async ({
       management.modelStatuses = createEmptyLocalTranscriptionModelStatusMap();
       management.modelStatusesLoaded = false;
     });
-    if (current && showErrors) {
-      showErrorSnackbar(`Unable to load local model status: ${error}`);
+    if (current) {
+      notifyModelStatusError(error, showErrors);
     }
     return null;
   } finally {
