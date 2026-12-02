@@ -159,13 +159,26 @@ fn set_drag_cursor(gdk_window: &gdk::Window, on_body: bool, held: bool) {
     if DRAG_CURSOR.with(Cell::get) == wanted {
         return;
     }
-    DRAG_CURSOR.with(|state| state.set(wanted));
     let Some(name) = wanted.name() else {
         gdk_window.set_cursor(None);
+        DRAG_CURSOR.with(|state| state.set(wanted));
         return;
     };
-    if let Some(cursor) = gdk::Cursor::from_name(&gdk_window.display(), name) {
-        gdk_window.set_cursor(Some(&cursor));
+    match gdk::Cursor::from_name(&gdk_window.display(), name) {
+        Some(cursor) => {
+            gdk_window.set_cursor(Some(&cursor));
+            // Recorded only once the window has it. A theme without the name
+            // returns no cursor, and recording it anyway would leave the
+            // previous cursor on the window while every later update returned
+            // early on the cache.
+            DRAG_CURSOR.with(|state| state.set(wanted));
+        }
+        None => {
+            // No such cursor in this theme: show the default rather than the
+            // last one, and leave the cache alone so a later theme can still
+            // supply the name rather than being skipped as already applied.
+            gdk_window.set_cursor(None);
+        }
     }
 }
 

@@ -178,11 +178,13 @@ releases with `xdotool` on the display it is capturing.
 
 `from` and `to` are screen pixels. The times above are the ones
 `pill-scenarios/drag-to-edge.json` uses; `runDrag`'s defaults are
-`700`/`300`/`220`/`900`. `pressHoldMs` has to clear the 0.45s long press or the
-press records a click that never becomes a drag, and `dwellMs` has to clear
-`EDGE_DWELL`, 0.16s of stillness, or the release lands before the return starts.
-The button is released on the failure path too, so an aborted run cannot leave it
-down.
+`700`/`300`/`220`/`900`. A press becomes a drag on movement past `DRAG_SLOP` as
+well as on the hold, so `pressHoldMs` only has to clear the 0.45s long press when
+the step is testing hold-based arming: a step that travels further than 8px arms
+the drag on its own, which is what `pressHoldMs: 0` relies on. `dwellMs` has to
+clear `EDGE_DWELL`, 0.16s of stillness, or the release lands before the return
+starts. The button is released on the failure path too, so an aborted run cannot
+leave it down.
 
 A scenario that drives the pointer also wants `"cursor": true`. The capture is
 `x11grab`, whose `-draw_mouse` has to be on for the cursor to be in the frames at

@@ -1106,9 +1106,11 @@ const holdFor = (step) => step.holdMs || (step.send?.length ? PAINT_MS : 0);
  * answering a real pointer instead of a sequence of states.
  *
  * The defaults are the gesture the docs describe by hand: press the pill's body,
- * hold past the 0.45s long press so the drag arms, travel at about the speed a
- * hand does, dwell on the boundary so the edge spring can take the pill onto the
- * line, then let go.
+ * hold past the 0.45s long press so the drag arms by the hold, travel at about
+ * the speed a hand does, dwell on the boundary so the edge spring can take the
+ * pill onto the line, then let go. A `pressHoldMs` below the long press is not a
+ * click on its own: the first travel step crosses `DRAG_SLOP`, which arms the
+ * drag too.
  */
 const runDrag = async (drag) => {
   const xdo = tool("xdotool");
@@ -1170,8 +1172,8 @@ const runDrag = async (drag) => {
   buttonDown = true;
   let gestureError = null;
   try {
-    // Past the long press: the drag arms there, and a shorter press records a
-    // gesture that never became a drag.
+    // Either way in arms the drag: this hold, if it is long enough, and the
+    // first travel step below, which crosses `DRAG_SLOP` whatever the hold was.
     await sleep(pressHoldMs);
     for (let index = 1; index <= segments; index += 1) {
       const t = index / segments;

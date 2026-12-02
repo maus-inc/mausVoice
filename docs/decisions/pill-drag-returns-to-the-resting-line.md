@@ -72,11 +72,6 @@ fractional scale factor of 1.25 or 1.5, a floor of 4 rounds to zero on some
 frames and the pill's own edge touches the boundary. A floor of 8 is safe but
 spends the band, leaving the release 4px to travel, which reads as a snap.
 
-Ratio 0.9 is subcritical, so the displacement crosses its target by about 0.6px
-before settling; the clamp at zero hides it against the boundary. This is the
-only place in the pill where a frequently activated motion is allowed subcritical
-damping.
-
 ## What covers each claim
 
 `edge_release_approaches_the_mapped_target_without_timeout_rebound` drives a

@@ -606,8 +606,14 @@ extern "C" fn mouse_down(_this: &Object, _sel: Sel, event: id) {
                 ctx.state.pointer_down.set(true);
                 ctx.state.long_press_active.set(true);
                 ctx.state.long_press_elapsed.set(0.0);
-                ctx.state.long_press_start_x.set(view_loc.x);
-                ctx.state.long_press_start_y.set(view_loc.y);
+                // The drag slop is a distance in the window, measured against
+                // `tick_long_press`, which subtracts the window's origin from
+                // the global pointer. `view_loc` is the flipped view's space,
+                // where y runs the other way and differs from the window's by
+                // most of the height, so a press anywhere but the middle would
+                // arm the drag on the first tick without the pointer moving.
+                ctx.state.long_press_start_x.set(loc.x);
+                ctx.state.long_press_start_y.set(loc.y);
                 // Through `set_drag_cursor` rather than a closed hand written
                 // here, so the press, the entry and the interior motion all name
                 // the cursor from one rule and cannot drift apart.
@@ -686,6 +692,14 @@ extern "C" fn mouse_exited(_this: &Object, _sel: Sel, _event: id) {
         // collapse the pill under the user's own drag.
         if ctx.state.pointer_down.get() {
             return;
+        }
+        // The hand has to open as the pointer leaves. The motion area reports
+        // entry and interior motion, and nothing reports an exit, so a pointer
+        // that leaves an unpressed pill would keep the open hand over whatever
+        // it moved onto until that target sets a cursor of its own.
+        unsafe {
+            let arrow: id = msg_send![class!(NSCursor), arrowCursor];
+            let _: () = msg_send![arrow, set];
         }
         // Leaving the tracking area is decisive: exit now instead of waiting
         // out the grace, and reset the controller so it cannot disagree.

@@ -540,15 +540,17 @@ fn rest_axis_between_edges(pos: f64, min: f64, max: f64, rest_min: bool, rest_ma
         return min;
     }
     // A line needs one gap of room per exposed side. Where there is room for
-    // none the line cannot exist, so the axis falls back to the hard clamp
-    // instead of pushing the pill past the far edge to honour it.
+    // less than that the line cannot exist, so the axis falls back to the hard
+    // clamp instead of pushing the pill past the far edge to honour it. A span
+    // that fits the gaps exactly does have room: two lines meet in the middle,
+    // and one exposed side has its gap all the way along.
     let needed = match (rest_min, rest_max) {
         (true, true) => 2.0 * EDGE_REST_GAP,
         (true, false) | (false, true) => EDGE_REST_GAP,
         (false, false) => 0.0,
     };
     let span = max - min;
-    if span <= needed {
+    if span < needed {
         return pos.clamp(min, max);
     }
     let mut out = pos;
@@ -1244,24 +1246,21 @@ mod tests {
     #[test]
     fn the_resting_line_holds_at_every_size() {
         for width in [24.0, 25.0, 300.0, 1080.0, 1920.0, 4320.0] {
-            // A width that cannot hold two lines keeps the hard clamp.
-            let expected_at_edge = if width <= 2.0 * EDGE_REST_GAP {
-                0.0
-            } else {
-                EDGE_REST_GAP
-            };
+            // A width too narrow to hold two lines keeps the hard clamp. A
+            // width that fits them exactly has room, and both lines meet at the
+            // middle, so the pill rests there whatever it is dragged to.
+            let fits = width >= 2.0 * EDGE_REST_GAP;
+            let expected_at_edge = if fits { EDGE_REST_GAP } else { 0.0 };
             assert_eq!(
                 rest_axis(0.0, 0.0, width),
                 expected_at_edge,
                 "width {width}"
             );
-            assert_eq!(rest_axis(width, 0.0, width), {
-                if width <= 2.0 * EDGE_REST_GAP {
-                    width
-                } else {
-                    width - EDGE_REST_GAP
-                }
-            });
+            assert_eq!(
+                rest_axis(width, 0.0, width),
+                if fits { width - EDGE_REST_GAP } else { width },
+                "width {width}"
+            );
             assert_eq!(
                 rest_axis(width * 0.5, 0.0, width),
                 width * 0.5,

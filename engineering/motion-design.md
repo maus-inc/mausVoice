@@ -149,8 +149,10 @@ target, so the displacement decays instead of snapping. A stiffer spring covers 
 same distance in fewer frames and reads as a correction rather than motion.
 
 Stillness is `EDGE_STILL_RADIUS`, a 1px disc around the point the pointer came to rest
-at, not a speed: a rattling hand stays inside it and the return runs once, while a hand
-moving at about 6px/s leaves it and the return never starts. A release uses the settle
+at, not a speed: a rattling hand stays inside it and the return runs once. Movement
+stops the return only when it leaves the disc before `EDGE_DWELL` expires, so a hand at
+about 6px/s is out of it inside two frames and one slower than that is treated as resting
+until it moves. A release uses the settle
 spring at `SETTLE_STIFFNESS` 220 and lands on `rest_point` from the window's own
 velocity, so a release mid-return continues it. Reduced motion places both maps
 directly, with no spring in the held path and no glide on release.

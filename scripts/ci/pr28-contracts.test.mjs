@@ -1411,6 +1411,34 @@ describe("PR28 ring-alpha render-loop policy", () => {
     );
   });
 
+  it("measures the macOS drag slop in the window's own space", () => {
+    // `mouse_down` converts the press into the flipped view for the hit test,
+    // and the tick subtracts the window's origin from the global pointer. Storing
+    // the view point and comparing it with the window point puts the two a
+    // window's height apart, so the slop is "exceeded" before the pointer moves
+    // and every press on the body becomes a drag.
+    const down = scope("macApp", 'extern "C" fn mouse_down(');
+    assert.match(down, /long_press_start_x\.set\(loc\.x\)/);
+    assert.match(down, /long_press_start_y\.set\(loc\.y\)/);
+    assert.doesNotMatch(down, /long_press_start_[xy]\.set\(view_loc\.[xy]\)/);
+    const tick = scope("macApp", "fn tick_long_press(");
+    assert.match(tick, /mouse\.y - origin\.y/);
+    assert.match(tick, /mouse\.x - origin\.x/);
+  });
+
+  it("opens the hand when the pointer leaves an unpressed pill", () => {
+    // The motion area reports entry and interior motion and reports no exit, so
+    // nothing else puts the arrow back: the open hand would follow the pointer
+    // onto the desktop and stay there until the next target sets a cursor.
+    const exited = scope("macApp", 'extern "C" fn mouse_exited(');
+    const arrow = exited.indexOf("arrowCursor");
+    assert.ok(arrow > 0, "macOS: leaving the pill leaves the open hand behind");
+    assert.ok(
+      arrow < exited.indexOf("hover_intent"),
+      "macOS: the arrow is named after the hover state is torn down",
+    );
+  });
+
   it("names the Windows cursor on the set-cursor cycle, not only on the move", () => {
     // `SetCursor` only holds while the thread owns mouse input, and Microsoft's
     // own guidance puts the reliable call in `WM_SETCURSOR` with `TRUE` returned
@@ -3196,9 +3224,8 @@ describe("native gesture adapter contracts", () => {
   });
 
   it("recovers invalid spring state without propagating it through integration", () => {
-    // The guard lives in the damped step, which the critically damped entry
-    // point delegates to, so both ratios recover the same way.
-    const pure = scope("sharedSpring", "pub fn spring_integrate_damped(");
+    // The guard lives in the pure step that every cell-based spring delegates to.
+    const pure = scope("sharedSpring", "pub fn spring_integrate(");
     assert.match(
       pure,
       /if !value\.is_finite\(\) \{\s*return \(target, 0\.0\);/,
