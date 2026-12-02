@@ -328,6 +328,14 @@ impl TranscriptionEngine {
         // fabricated sentence. sherpa-onnx also exposes VAD, but this gate is
         // deterministic and applies before any model-specific runtime is
         // loaded.
+
+        // A cancelled or expired finalize must not run the silence analysis or
+        // report success just because the audio was silent enough to skip
+        // inference.
+        if let Some(reason) = deadline.abort_reason() {
+            return Err(abort_message(reason, self.inference_timeout));
+        }
+
         if input.hallucination_filter_enabled
             && is_near_silent(&filtered_samples, sample_rate, SILENCE_RMS_THRESHOLD)
         {
@@ -337,11 +345,6 @@ impl TranscriptionEngine {
             // unresolvable device_id must not turn a should-be-empty result
             // into a hard error. The non-silent paths below still resolve the
             // device strictly and reject invalid IDs before real inference.
-            // A cancelled finalize must not report success just because the
-            // audio was silent enough to skip inference.
-            if let Some(reason) = deadline.abort_reason() {
-                return Err(abort_message(reason, self.inference_timeout));
-            }
             let inference_device = if input.model.is_onnx() {
                 "CPU".to_string()
             } else {
@@ -489,22 +492,33 @@ impl TranscriptionEngine {
         let inference_started = Instant::now();
         let inference_result = state.full(params, &processed);
         let inference_elapsed = inference_started.elapsed();
+        let aborted = |reason: InferenceAbort| {
+            tracing::warn!(
+                model = input.model.as_slug(),
+                device = %device.name,
+                inference_ms = inference_elapsed.as_millis() as u64,
+                timeout_ms = self.inference_timeout().as_millis() as u64,
+                "whisper inference aborted"
+            );
+            abort_message(reason, self.inference_timeout)
+        };
 
         if let Err(err) = inference_result {
             if let Some(reason) = deadline.abort_reason() {
-                tracing::warn!(
-                    model = input.model.as_slug(),
-                    device = %device.name,
-                    inference_ms = inference_elapsed.as_millis() as u64,
-                    timeout_ms = self.inference_timeout().as_millis() as u64,
-                    "whisper inference aborted"
-                );
-                return Err(abort_message(reason, self.inference_timeout));
+                return Err(aborted(reason));
             }
             return Err(format!(
                 "failed to run whisper inference after {}ms: {err}",
                 inference_elapsed.as_millis()
             ));
+        }
+
+        // The abort callback is sampled only between graph steps, so a cancel
+        // or deadline that lands after the last sample can still see a
+        // successful decode. Do not return a transcript for a request that was
+        // already abandoned.
+        if let Some(reason) = deadline.abort_reason() {
+            return Err(aborted(reason));
         }
 
         let (text, segments) = collect_transcription(&state)?;

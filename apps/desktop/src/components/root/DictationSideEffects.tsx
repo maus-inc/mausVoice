@@ -1861,14 +1861,15 @@ export const DictationSideEffects = () => {
       const languageCode = getAppState().dictationLanguageOverride;
       // Transcription needs only the audio, so it starts before the focus
       // context and style persistence below instead of queueing behind them.
+      const finalizeSession = sessionRef.current;
       const transcription = withTimeout(
-        sessionRef.current?.finalize(audio) ?? Promise.resolve(undefined),
+        finalizeSession?.finalize(audio) ?? Promise.resolve(undefined),
         FINALIZE_TIMEOUT_MS,
         FINALIZE_TIMEOUT_LABEL,
         // Rejecting the race alone leaves the provider request, and any native
         // inference behind it, running with no owner. Cancelling the session
         // aborts the request so the sidecar can stop the work.
-        () => sessionRef.current?.cancel?.(),
+        () => finalizeSession?.cancel?.(),
       )
         .catch((error: unknown): TranscriptionSessionResult | undefined => {
           // The outer bound exists so a hung provider cannot block the stop path

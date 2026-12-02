@@ -119,15 +119,24 @@ const notifyModelStatusError = (error: unknown, showErrors: boolean): void => {
 const followSelectedModelValidation = async (
   selectedModel: LocalWhisperModel,
   validateModel: (model: LocalWhisperModel) => Promise<void>,
+  generation: number,
 ): Promise<void> => {
   // The selection can change while a validation is in flight, and each change
   // must not be replaced by the unchecked entry the list returned. Follow the
-  // selection until it settles or repeats a checked model.
+  // selection until it settles or repeats a checked model. A newer refresh
+  // owns the selection once it starts, so a superseded refresh stops instead
+  // of validating the same model a second time.
   const checked = new Set<LocalWhisperModel>();
   let modelToValidate = selectedModel;
-  while (!checked.has(modelToValidate)) {
+  while (
+    generation === modelStatusRefreshGeneration &&
+    !checked.has(modelToValidate)
+  ) {
     checked.add(modelToValidate);
     await validateModel(modelToValidate);
+    if (generation !== modelStatusRefreshGeneration) {
+      break;
+    }
     const nextModel = normalizeLocalWhisperModel(
       getAppState().settings.aiTranscription.modelSize,
     );
@@ -175,7 +184,11 @@ export const refreshLocalTranscriptionModelStatuses = async ({
         validate: true,
       });
     };
-    await followSelectedModelValidation(selectedModel, validateModel);
+    await followSelectedModelValidation(
+      selectedModel,
+      validateModel,
+      refreshGeneration,
+    );
 
     if (
       !applyModelStatusRefresh(refreshGeneration, (management) => {

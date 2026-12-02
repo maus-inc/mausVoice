@@ -192,6 +192,45 @@ describe("refreshLocalTranscriptionModelStatuses", () => {
     expect(statuses.small).toMatchObject({ downloaded: true, valid: true });
   });
 
+  it("stops a superseded refresh from validating the new selection", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+    manager.listModelStatuses.mockImplementation(() =>
+      Promise.resolve(
+        statusMap({
+          tiny: status("tiny", true, true),
+          base: status("base", true, true),
+        }),
+      ),
+    );
+    let resolveTiny: ((value: ReturnType<typeof status>) => void) | undefined;
+    manager.getModelStatus.mockImplementation(
+      ({ model }: { model: LocalWhisperModel }) => {
+        if (model === "tiny" && !resolveTiny) {
+          return new Promise<ReturnType<typeof status>>((resolve) => {
+            resolveTiny = resolve;
+          });
+        }
+        return Promise.resolve(status(model, true, true));
+      },
+    );
+
+    const first = refreshLocalTranscriptionModelStatuses();
+    await vi.waitFor(() =>
+      expect(manager.getModelStatus).toHaveBeenCalledTimes(1),
+    );
+    produceAppState((draft) => {
+      draft.settings.aiTranscription.modelSize = "base";
+    });
+    const second = refreshLocalTranscriptionModelStatuses();
+    await second;
+    resolveTiny?.(status("tiny", true, true));
+    await first;
+
+    expect(
+      manager.getModelStatus.mock.calls.map(([args]) => args.model),
+    ).toEqual(["tiny", "base"]);
+  });
+
   it("keeps the newest result when an older refresh resolves last", async () => {
     seedState({ modelSize: "tiny", statuses: statusMap({}) });
     let resolveFirst:
