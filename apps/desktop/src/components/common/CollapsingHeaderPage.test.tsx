@@ -291,6 +291,32 @@ describe("CollapsingHeaderPage", () => {
     expect(scroller().hasAttribute("data-subtitle-hidden")).toBe(false);
   });
 
+  it("counts an empty subtitle as none, so text arriving later is synced", async () => {
+    stubHeaderGeometry();
+    render({ subtitle: "" });
+
+    const subtitle = () =>
+      scroller().querySelector<HTMLElement>("[data-subtitle]");
+    expect(subtitle()).toBeNull();
+    await act(async () => {
+      scroller().scrollTop = 80;
+      scroller().dispatchEvent(new window.Event("scroll"));
+      await nextFrame();
+    });
+    expect(scroller().hasAttribute("data-subtitle-hidden")).toBe(true);
+
+    // The empty string rendered nothing, so this is a mount, not a change,
+    // and the hook must see it the same way the JSX does.
+    act(() => {
+      root.render(
+        <CollapsingHeaderPage title="Appearance" subtitle="Now there is one.">
+          <p>Page body</p>
+        </CollapsingHeaderPage>,
+      );
+    });
+    expect(requireElement(subtitle(), "the late subtitle").inert).toBe(true);
+  });
+
   it("renders the measure stand-in in the clone and the subtitle in the band", () => {
     render({ subtitleMeasure: <span>stand-in</span> });
 

@@ -127,10 +127,6 @@ const lineHeightOf = (element: HTMLElement): number | undefined => {
  * See `collapsingHeader.ts` for the scroll-to-progress mapping.
  */
 
-/** Whether a ReactNode renders an element, which is what the engine can mark. */
-const rendersContent = (node: ReactNode): boolean =>
-  node !== undefined && node !== null && node !== false;
-
 /**
  * Attaches the collapse engine to the scroller and keeps the measured band
  * sizes in state. `resetKey` returns the pane to its top when it changes;
@@ -269,10 +265,10 @@ export function CollapsingHeaderPage({
   children,
   ...rootProps
 }: CollapsingHeaderPageProps) {
-  const { refs, metrics } = useCollapsingHeader({
-    resetKey,
-    hasSubtitle: rendersContent(subtitle),
-  });
+  // One rule for whether a subtitle is mounted, read by the hook that syncs
+  // it and by the two places that render it, so they can never disagree.
+  const hasSubtitle = Boolean(subtitle);
+  const { refs, metrics } = useCollapsingHeader({ resetKey, hasSubtitle });
 
   const scaleRange = titleScaleRange(metrics.titleScale);
   const headerHeight = headerHeightExpr(metrics);
@@ -367,7 +363,7 @@ export function CollapsingHeaderPage({
                 </Box>
                 {action}
               </Stack>
-              {subtitle ? (
+              {hasSubtitle ? (
                 <Typography
                   ref={refs.subtitle}
                   data-subtitle=""
@@ -423,7 +419,7 @@ export function CollapsingHeaderPage({
               </Typography>
               {action}
             </Stack>
-            {subtitle ? (
+            {hasSubtitle ? (
               <Typography
                 variant="subtitle1"
                 component="div"
