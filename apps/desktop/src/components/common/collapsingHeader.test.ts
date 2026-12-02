@@ -110,6 +110,20 @@ describe("header geometry", () => {
     expect(metrics.collapseDistance).toBe(95);
   });
 
+  it("counts a line box taller than its line height as one line", () => {
+    // Home's greeting sets the name in the display font, which lifts the h4
+    // line box to 43.6px against a 42px line height: measured in the app.
+    // Rounding reads that as the one line it is; a ceiling would halve the
+    // scale and shrink the title as the band expands.
+    const metrics = measureHeaderMetrics({
+      ...wrappedExpanded,
+      expandedHeader: 176.6,
+      expandedTitle: 43.6,
+    });
+    expect(metrics.titleScale).toBeCloseTo(43.6 / 32);
+    expect(metrics.titleHeightDelta).toBeCloseTo(11.6);
+  });
+
   it("compares plain heights when no line height is given", () => {
     const {
       expandedTitleLineHeight: _e,
