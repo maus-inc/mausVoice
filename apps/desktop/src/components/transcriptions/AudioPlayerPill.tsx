@@ -141,7 +141,7 @@ export const AudioPlayerPill = ({
           lineHeight: 1,
           fontFeatureSettings: '"tnum"',
           minWidth: 28,
-          color: ink(0.6),
+          color: ink(0.62),
           ...theme.applyStyles("dark", {
             color: onDark(0.66),
           }),

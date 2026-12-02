@@ -99,7 +99,7 @@ const footerExpandSx = (theme: Theme) => ({
   px: 0.5,
   fontSize: 12,
   fontWeight: theme.typography.fontWeightMedium,
-  color: ink(0.55),
+  color: ink(0.62),
   textDecoration: "underline",
   textDecorationColor: "transparent",
   textUnderlineOffset: 3,
@@ -158,7 +158,7 @@ const TranscriptFooter = ({
           fontSize: 12,
           lineHeight: 1.4,
           whiteSpace: "nowrap",
-          color: ink(0.48),
+          color: ink(0.62),
           ...theme.applyStyles("dark", {
             color: onDark(0.54),
           }),
@@ -230,7 +230,7 @@ const TranscriptHeader = ({
           fontFeatureSettings: '"tnum"',
           whiteSpace: "nowrap",
           flexShrink: 0,
-          color: ink(0.6),
+          color: ink(0.62),
           ...theme.applyStyles("dark", {
             color: onDark(0.66),
           }),

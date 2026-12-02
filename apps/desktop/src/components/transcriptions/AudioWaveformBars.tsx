@@ -42,11 +42,11 @@ export const AudioWaveformBars = ({
               height: `${Math.round(28 + value * 56)}%`,
               backgroundColor: played
                 ? theme.vars?.palette.primary.main
-                : ink(0.28),
+                : ink(0.5),
               ...theme.applyStyles("dark", {
                 backgroundColor: played
                   ? theme.vars?.palette.primary.main
-                  : onDark(0.32),
+                  : onDark(0.38),
               }),
             })}
           />
