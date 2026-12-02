@@ -97,7 +97,7 @@ export const YourModelsCard = () => {
     return [
       getEffectiveTranscriptionMode(state),
       model,
-      Boolean(status?.downloaded && status?.valid),
+      Boolean(status?.downloaded && status?.checked && status?.valid),
       config.localModelManagement.modelStatusesLoaded,
       apiKeyOf(state, config.selectedApiKeyId),
       // What the app would actually dispatch with, which is not the same thing

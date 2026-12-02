@@ -96,6 +96,10 @@ impl InferenceDeadline {
             None
         }
     }
+
+    fn remaining(&self) -> Duration {
+        self.timeout.saturating_sub(self.started.elapsed())
+    }
 }
 
 fn abort_message(reason: InferenceAbort, timeout: Duration) -> String {
@@ -551,17 +555,59 @@ impl TranscriptionEngine {
     }
 
     /// Identity of the file on disk, so a replaced model cannot be validated or
-    /// inferred through a context that loaded the previous bytes.
+    /// inferred through a context that loaded the previous bytes. Timestamps
+    /// alone can be preserved across a copy, so the stamp also covers the
+    /// creation time and a digest of the first and last 64 KiB. Hashing a 1 to
+    /// 3 GB blob in full would add seconds to every cache lookup.
     fn model_file_stamp(model_path: &Path) -> Result<String, String> {
         let metadata = std::fs::metadata(model_path)
             .map_err(|err| format!("failed to read model metadata: {err}"))?;
-        let modified = metadata
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|duration| duration.as_nanos())
-            .unwrap_or_default();
-        Ok(format!("{}:{modified}", metadata.len()))
+        let nanos = |time: std::io::Result<std::time::SystemTime>| {
+            time.ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|duration| duration.as_nanos())
+                .unwrap_or_default()
+        };
+        Ok(format!(
+            "{}:{}:{}:{}",
+            metadata.len(),
+            nanos(metadata.modified()),
+            nanos(metadata.created()),
+            Self::sample_digest(model_path)?
+        ))
+    }
+
+    fn sample_digest(model_path: &Path) -> Result<String, String> {
+        use sha2::{Digest, Sha256};
+        use std::fmt::Write as _;
+        use std::io::{Read, Seek, SeekFrom};
+
+        const SAMPLE_BYTES: u64 = 64 * 1024;
+        let mut file = std::fs::File::open(model_path)
+            .map_err(|err| format!("failed to open model for hashing: {err}"))?;
+        let len = file
+            .metadata()
+            .map_err(|err| format!("failed to read model metadata: {err}"))?
+            .len();
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0_u8; SAMPLE_BYTES as usize];
+        let head_len = len.min(SAMPLE_BYTES) as usize;
+        file.read_exact(&mut buffer[..head_len])
+            .map_err(|err| format!("failed to read model head: {err}"))?;
+        hasher.update(&buffer[..head_len]);
+        if len > SAMPLE_BYTES {
+            file.seek(SeekFrom::Start(len - SAMPLE_BYTES))
+                .map_err(|err| format!("failed to seek model tail: {err}"))?;
+            file.read_exact(&mut buffer)
+                .map_err(|err| format!("failed to read model tail: {err}"))?;
+            hasher.update(&buffer);
+        }
+        let digest = hasher.finalize();
+        let mut prefix = String::with_capacity(16);
+        for byte in &digest[..8] {
+            let _ = write!(prefix, "{byte:02x}");
+        }
+        Ok(prefix)
     }
 
     fn context_for_model(
@@ -587,7 +633,7 @@ impl TranscriptionEngine {
         // Two concurrent requests for the same model used to both load it, and
         // the loser's context was then dropped. Serialize creation and re-check
         // so the model is loaded once.
-        let _creation = self
+        let creation = self
             .creation_lock
             .lock()
             .map_err(|_| "context creation lock poisoned".to_string())?;
@@ -597,14 +643,69 @@ impl TranscriptionEngine {
         if let Some(reason) = deadline.and_then(InferenceDeadline::abort_reason) {
             return Err(abort_message(reason, self.inference_timeout));
         }
+        drop(creation);
 
         let params = self.context_params(device)?;
-        let context = Arc::new(
-            WhisperContext::new_with_params(&model_key, params)
-                .map_err(|err| format!("failed to initialize whisper context: {err}"))?,
-        );
-        self.store_context(key, model_path, context.clone())?;
-        Ok((context, false))
+        let Some(deadline) = deadline else {
+            let _creation = self
+                .creation_lock
+                .lock()
+                .map_err(|_| "context creation lock poisoned".to_string())?;
+            if let Some(existing) = self.cached_context(&key)? {
+                return Ok((existing, true));
+            }
+            let context = Arc::new(
+                WhisperContext::new_with_params(&model_key, params)
+                    .map_err(|err| format!("failed to initialize whisper context: {err}"))?,
+            );
+            Self::store_context_in(&self.context_cache, key, model_path, context.clone())?;
+            return Ok((context, false));
+        };
+
+        // A cold load of a 1 to 3 GB model can outlast the inference deadline.
+        // Load it on its own thread so the request returns at the deadline. The
+        // loader re-checks the cache under the creation lock and stores the
+        // context when it finishes, so a timed-out load is not wasted and a
+        // second request never loads the same model twice.
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let cache = Arc::clone(&self.context_cache);
+        let creation = Arc::clone(&self.creation_lock);
+        let path = model_path.to_path_buf();
+        let load_key = key.clone();
+        std::thread::spawn(move || {
+            let result = (|| -> Result<Arc<WhisperContext>, String> {
+                let _creation = creation
+                    .lock()
+                    .map_err(|_| "context creation lock poisoned".to_string())?;
+                if let Some(existing) = cache
+                    .lock()
+                    .map_err(|_| "context cache lock poisoned".to_string())?
+                    .get(&load_key)
+                    .cloned()
+                {
+                    return Ok(existing);
+                }
+                let context = Arc::new(
+                    WhisperContext::new_with_params(&model_key, params)
+                        .map_err(|err| format!("failed to initialize whisper context: {err}"))?,
+                );
+                TranscriptionEngine::store_context_in(&cache, load_key, &path, context.clone())?;
+                Ok(context)
+            })();
+            let _ = sender.send(result);
+        });
+
+        match receiver.recv_timeout(deadline.remaining()) {
+            Ok(Ok(context)) => Ok((context, false)),
+            Ok(Err(err)) => Err(err),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                let reason = deadline.abort_reason().unwrap_or(InferenceAbort::TimedOut);
+                Err(abort_message(reason, self.inference_timeout))
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                Err("whisper context loader stopped without a result".to_string())
+            }
+        }
     }
 
     fn cached_context(&self, key: &str) -> Result<Option<Arc<WhisperContext>>, String> {
@@ -626,14 +727,13 @@ impl TranscriptionEngine {
         }
     }
 
-    fn store_context(
-        &self,
+    fn store_context_in(
+        cache: &Mutex<HashMap<String, Arc<WhisperContext>>>,
         key: String,
         model_path: &Path,
         context: Arc<WhisperContext>,
     ) -> Result<(), String> {
-        let mut cache = self
-            .context_cache
+        let mut cache = cache
             .lock()
             .map_err(|_| "context cache lock poisoned".to_string())?;
         // A delete can remove the file while this context loads. Check under
@@ -653,7 +753,7 @@ impl TranscriptionEngine {
     fn context_params(
         &self,
         device: &ResolvedDevice,
-    ) -> Result<WhisperContextParameters<'_>, String> {
+    ) -> Result<WhisperContextParameters<'static>, String> {
         let mut params = WhisperContextParameters::default();
         match self.mode {
             ComputeMode::Cpu => {
@@ -1263,6 +1363,27 @@ mod inference_limit_tests {
         std::fs::write(&path, b"first").unwrap();
         let first = TranscriptionEngine::model_file_stamp(&path).unwrap();
         std::fs::write(&path, b"second-bytes").unwrap();
+        let second = TranscriptionEngine::model_file_stamp(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn model_file_stamp_changes_when_bytes_change_with_the_same_size_and_mtime() {
+        let path = std::env::temp_dir().join(format!(
+            "mausvoice-model-stamp-same-{}.bin",
+            std::process::id()
+        ));
+        let fixed = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let write = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.set_times(std::fs::FileTimes::new().set_modified(fixed))
+                .unwrap();
+        };
+        write(b"aaaa");
+        let first = TranscriptionEngine::model_file_stamp(&path).unwrap();
+        write(b"bbbb");
         let second = TranscriptionEngine::model_file_stamp(&path).unwrap();
         std::fs::remove_file(&path).ok();
         assert_ne!(first, second);

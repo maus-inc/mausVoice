@@ -37,6 +37,7 @@ const status = (
   model,
   downloaded,
   valid,
+  checked: valid,
   fileBytes: downloaded ? 1 : null,
   validationError: valid ? null : "damaged",
 });

@@ -30,6 +30,7 @@ struct HealthResponse {
 struct ModelStatusResponse {
     downloaded: bool,
     valid: bool,
+    checked: bool,
     validation_error: Option<String>,
 }
 
@@ -450,6 +451,7 @@ async fn cpu_sidecar_delete_model_removes_model_and_partial_fragments(
     let status = response.json::<ModelStatusResponse>().await?;
     assert!(!status.downloaded);
     assert!(!status.valid);
+    assert!(!status.checked);
 
     assert!(!model_path.exists(), "expected model file to be deleted");
     assert!(
@@ -646,6 +648,10 @@ async fn cpu_sidecar_rejects_invalid_onnx_model(
         !status.valid,
         "synthetic bytes must NOT be reported valid once validation runs through ONNX Runtime"
     );
+    assert!(
+        status.checked,
+        "validate=true must report the model as checked"
+    );
     assert!(status.validation_error.is_some());
 
     Ok(())
@@ -724,6 +730,10 @@ async fn download_model_and_wait(
         .await?;
 
     assert!(status.downloaded, "expected {slug} to be downloaded");
+    assert!(
+        status.checked,
+        "validate=true must report the model as checked"
+    );
     assert!(
         status.valid,
         "expected {} to be valid: {:?}",

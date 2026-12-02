@@ -114,6 +114,10 @@ struct ModelStatusResponse {
     model: WhisperModel,
     downloaded: bool,
     valid: bool,
+    /// Whether `valid` came from an actual validation pass. A list request that
+    /// skips validation reports `checked: false` and leaves `valid` false so a
+    /// presence check cannot be mistaken for a passing validation.
+    checked: bool,
     file_bytes: Option<u64>,
     validation_error: Option<String>,
 }
@@ -818,6 +822,7 @@ async fn read_model_status(
             model,
             downloaded: false,
             valid: false,
+            checked: false,
             file_bytes,
             validation_error,
         });
@@ -827,7 +832,8 @@ async fn read_model_status(
         return Ok(ModelStatusResponse {
             model,
             downloaded: true,
-            valid: true,
+            valid: false,
+            checked: false,
             file_bytes,
             validation_error: None,
         });
@@ -838,6 +844,7 @@ async fn read_model_status(
             model,
             downloaded: true,
             valid,
+            checked: true,
             file_bytes,
             validation_error: None,
         }),
@@ -845,6 +852,7 @@ async fn read_model_status(
             model,
             downloaded: true,
             valid: false,
+            checked: true,
             file_bytes,
             validation_error: Some(err),
         }),

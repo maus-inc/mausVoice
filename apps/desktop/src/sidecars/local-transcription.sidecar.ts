@@ -19,6 +19,7 @@ type SidecarModelStatusResponse = {
   model: LocalWhisperModel;
   downloaded: boolean;
   valid: boolean;
+  checked: boolean;
   fileBytes: number | null;
   validationError: string | null;
 };

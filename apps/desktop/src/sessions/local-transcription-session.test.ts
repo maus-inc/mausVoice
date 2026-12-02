@@ -119,7 +119,7 @@ const requestedAudio = (): number[] =>
     (call) => (call[0] as { samples: Float32Array }).samples.length,
   );
 
-let modelStatus: { downloaded: boolean; valid: boolean };
+let modelStatus: { downloaded: boolean; valid: boolean; checked: boolean };
 
 const setFilter = (enabled: boolean) => {
   setAppState({
@@ -135,7 +135,7 @@ beforeEach(() => {
   mocks.order.length = 0;
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   setFilter(true);
-  modelStatus = { downloaded: true, valid: true };
+  modelStatus = { downloaded: true, valid: true, checked: true };
   mocks.listen.mockImplementation(async () => {
     mocks.order.push("listen");
     return mocks.unlisten;
@@ -146,7 +146,7 @@ beforeEach(() => {
   });
   mocks.downloadModel.mockImplementation(async () => {
     mocks.order.push("downloadModel");
-    return { downloaded: true, valid: true };
+    return { downloaded: true, valid: true, checked: true };
   });
   mocks.transcribeAudio.mockImplementation(async ({ samples }) => {
     mocks.order.push("transcribe");
@@ -183,7 +183,7 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
   });
 
   it("downloads a missing model while the user is still speaking", async () => {
-    modelStatus = { downloaded: false, valid: false };
+    modelStatus = { downloaded: false, valid: false, checked: false };
     const session = makeSession();
     await session.onRecordingStart(RATE);
 
@@ -205,7 +205,7 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
   });
 
   it("downloads a missing model after subscribing, not before", async () => {
-    modelStatus = { downloaded: false, valid: false };
+    modelStatus = { downloaded: false, valid: false, checked: false };
     const session = makeSession();
     await session.onBeforeRecordingStart();
 

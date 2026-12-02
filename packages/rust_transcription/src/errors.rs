@@ -45,10 +45,11 @@ impl ApiError {
         }
     }
 
-    /// The client went away before inference finished.
+    /// The client went away before inference finished. 499 is the de facto
+    /// client-closed-request code; 408 would claim the server timed out.
     pub fn client_closed(code: &'static str, message: impl Into<String>) -> Self {
         Self {
-            status: StatusCode::REQUEST_TIMEOUT,
+            status: StatusCode::from_u16(499).unwrap_or(StatusCode::BAD_REQUEST),
             code,
             message: message.into(),
         }
