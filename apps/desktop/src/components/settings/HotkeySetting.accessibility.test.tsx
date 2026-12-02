@@ -8,6 +8,7 @@ import { setAppState } from "../../store";
 import en from "../../i18n/locales/en.json";
 import es from "../../i18n/locales/es.json";
 import { showErrorSnackbar } from "../../actions/app.actions";
+import { requireElement } from "../../../test/helpers/dom";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import { HotkeySetting } from "./HotkeySetting";
 
@@ -64,6 +65,83 @@ it("names the primary and additional recorders using their setting and ordinal",
         document.getElementById(recorder.getAttribute("aria-describedby") ?? "")
           ?.textContent,
       ).toBeTruthy();
+    }
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it("reflows labels and recorder controls instead of creating horizontal scroll", () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.settings.hotkeyIds = ["primary", "extra"];
+  state.hotkeyById = {
+    primary: { id: "primary", actionName: "dictate", keys: ["KeyA"] },
+    extra: { id: "extra", actionName: "dictate", keys: ["KeyB"] },
+  };
+  setAppState(state, true);
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        createElement(
+          IntlProvider,
+          { locale: "en", messages: en },
+          createElement(HotkeySetting, {
+            title: "Hold to dictate",
+            description: "Hold a key",
+            actionName: "dictate",
+          }),
+        ),
+      ),
+    );
+
+    const recorders = Array.from(
+      host.querySelectorAll<HTMLElement>('[role="textbox"]'),
+    );
+    expect(recorders).toHaveLength(2);
+    const labelledBy = recorders[0].getAttribute("aria-labelledby") ?? "";
+    const title = requireElement(
+      document.getElementById(labelledBy.split(" ")[0]),
+      "the recorder title",
+    );
+    const labelStack = requireElement(
+      requireElement(title.parentElement, "the title row").parentElement,
+      "the label stack",
+    );
+    const settingRow = requireElement(
+      labelStack.parentElement,
+      "the setting row",
+    );
+    const controls = requireElement(
+      requireElement(recorders[0].parentElement, "the recorder row")
+        .parentElement,
+      "the recorder controls",
+    );
+
+    expect(getComputedStyle(settingRow).flexWrap).toBe("wrap");
+    expect(getComputedStyle(labelStack).minWidth).toBe("min(240px, 100%)");
+    expect(getComputedStyle(labelStack).overflowWrap).toBe("anywhere");
+    expect(controls).toBe(
+      requireElement(
+        requireElement(
+          recorders[1].parentElement,
+          "the additional recorder row",
+        ).parentElement,
+        "the additional recorder controls",
+      ),
+    );
+    expect(getComputedStyle(controls).maxWidth).toBe("100%");
+    for (const recorder of recorders) {
+      // The revert/delete action wraps below the 200px recorder only when the
+      // available row cannot hold both. Normal desktop rows stay on one line.
+      const recorderRow = requireElement(
+        recorder.parentElement,
+        "the recorder action row",
+      );
+      expect(getComputedStyle(recorderRow).flexWrap).toBe("wrap");
     }
   } finally {
     act(() => root.unmount());
