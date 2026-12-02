@@ -3,6 +3,7 @@ import Typography from "@mui/material/Typography";
 import { useId, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { useAppStore } from "../../store";
+import { visuallyHidden } from "../../styles/a11y";
 import { HotkeyBadge } from "./HotkeyBadge";
 import { hotkeyRecorderStyles } from "./hotkey-recorder.styles";
 import {
@@ -45,17 +46,7 @@ const RecorderDisplay = ({
         id={describedBy}
         sx={{ display: "inline-flex", alignItems: "center" }}
       >
-        <Box
-          component="span"
-          sx={{
-            position: "absolute",
-            width: 1,
-            height: 1,
-            overflow: "hidden",
-            clipPath: "inset(50%)",
-            whiteSpace: "nowrap",
-          }}
-        >
+        <Box component="span" sx={visuallyHidden}>
           {label}
         </Box>
         <Box
