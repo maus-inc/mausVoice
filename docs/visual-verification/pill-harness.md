@@ -311,7 +311,7 @@ box for the whole recording would leave an opaque margin in the narrower states.
 | `cargo build` fails in `cairo-sys-rs` | `PKG_CONFIG_PATH` is missing the sysroot's `share/pkgconfig` | use `build`, which sets the three pkg-config variables |
 | `fetching ffmpeg failed` | `gh api` truncates large blobs when stdout is captured | fixed: the fetch writes through a file descriptor |
 | `No such filter: 'drawtext'` | the vendored ffmpeg is a static build without freetype | fixed: captions are an ASS track rendered with libass |
-| Captions exist but `validate.mjs` reports 0% | caption text below the checker's luma threshold | fixed: captions are pure white |
+| Captions exist but `validate.mjs` reports a few percent | the captions are drawn before the clip is resized, so a 20px style arrives at 10px when a 1280 capture is delivered at 640 and the strokes average below the checker's luma threshold; a clip whose pill never rests in the caption band then reads as caption-less even though every step has one | fixed: the band and the type are authored at the capture size and shrink with the frame, so the delivered proportions are unchanged and the strokes stay white |
 | A still contradicts its caption | the still was taken on a segment boundary | fixed: stills are sampled inside the step, at `sampleAt` |
 | The panel is clipped at the bottom | the scenario's `screen` is shorter than the pill's window | raise `screen.height`; the harness prints a warning when it does not fit |
 | The celebration throws particles off the top | the crop is smaller than the animation | drop `focus`, or raise `screen.height` |

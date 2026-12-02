@@ -1250,8 +1250,19 @@ const escapeAss = (text) =>
  * captions are an ASS track rather than text drawn inline. The text is pure
  * white because the validator looks for luma above 225 and `#F2F2F2` lands at
  * 224, which made the caption check pass or fail by clip.
+ *
+ * `scale` is how much the frames are shrunk on the way to the delivered GIF.
+ * The captions are drawn before that resize, so a 20px style arrives at 10px
+ * when a 1280 capture is delivered at 640 wide: the glyph strokes average down
+ * to grey, and the validator's luma test then reads no caption at all. That
+ * reported `captions: only 5% of frames carry a caption` for a clip whose
+ * captions were on every frame. Authoring the band and the type at the capture
+ * size and letting the whole frame shrink keeps the delivered proportions and
+ * gives every stroke enough pixels to stay white.
  */
-const assScript = ({ segments, width, height, bandHeight }) => {
+const FONT_SIZE = 20;
+
+const assScript = ({ segments, width, height, bandHeight, scale = 1 }) => {
   const dialogue = segments
     .filter((segment) => segment.caption)
     .map(
@@ -1268,7 +1279,15 @@ const assScript = ({ segments, width, height, bandHeight }) => {
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    "Style: Caption,Satoshi,20,&H00FFFFFF,&H00FFFFFF,&H00161617,&H00161617,0,0,0,0,100,100,0,0,1,0,0,2,12,12,8,1",
+    "Style: Caption,Satoshi," +
+      [
+        Math.round(FONT_SIZE * scale),
+        "&H00FFFFFF,&H00FFFFFF,&H00161617,&H00161617,0,0,0,0,100,100,0,0,1,0,0,2",
+        Math.round(12 * scale),
+        Math.round(12 * scale),
+        Math.round(8 * scale),
+        "1",
+      ].join(","),
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -1296,9 +1315,14 @@ const renderCaptions = ({
   bandHeight,
   captureFps,
   focus,
+  captionScale = 1,
 }) => {
   const width = Math.round(focus.width * focus.scale);
   const height = Math.round(focus.height * focus.scale);
+  // The band is reserved in the capture's own pixels, then shrunk with
+  // everything else, so the delivered clip keeps the same proportions and the
+  // type keeps the pixels it needs to stay white. Returns the band it drew.
+  const band = Math.max(1, Math.round(bandHeight * captionScale));
   // Keyed by display: two concurrent runs must not overwrite each other's
   // subtitle file mid-encode.
   const assDir = join(
@@ -1307,7 +1331,16 @@ const renderCaptions = ({
   );
   mkdirSync(assDir, { recursive: true });
   const assFile = join(assDir, "captions.ass");
-  writeFileSync(assFile, assScript({ segments, width, height, bandHeight }));
+  writeFileSync(
+    assFile,
+    assScript({
+      segments,
+      width,
+      height,
+      bandHeight: band,
+      scale: captionScale,
+    }),
+  );
   const result = spawnSync(
     tool("ffmpeg"),
     [
@@ -1322,7 +1355,7 @@ const renderCaptions = ({
       "-i",
       join(framesRaw, "f%06d.png"),
       "-vf",
-      captionFilters(focus, bandHeight, assFile),
+      captionFilters(focus, band, assFile),
       "-start_number",
       "1",
       join(framesDir, "f%06d.png"),
@@ -1331,6 +1364,7 @@ const renderCaptions = ({
   );
   if (result.status !== 0)
     fail(`caption pass failed: ${(result.stderr ?? "").slice(-500)}`, 1);
+  return band;
 };
 
 /* ------------------------------- artifacts ------------------------------ */
@@ -1631,7 +1665,20 @@ const record = async () => {
   const measuredFps =
     span > 0 ? Number(((frameCount - 1) / span).toFixed(1)) : fps;
 
-  renderCaptions({
+  const outWidth = Math.round(focus.width * focus.scale);
+  const outHeight = Math.round(focus.height * focus.scale);
+  // `encode.mjs` writes a `yuv420p` MP4 at this width, which cannot hold an odd
+  // number: an odd `--width` fails the encode after the GIF is already written.
+  // It is resolved before the captions are drawn, because the type has to be
+  // authored at the size the resize leaves it.
+  const gifWidth = String(
+    Math.max(
+      2,
+      Math.round(Number(opt("--width", String(Math.min(outWidth, 640)))) / 2) *
+        2,
+    ),
+  );
+  const band = renderCaptions({
     framesRaw,
     framesDir,
     segments: context.segments,
@@ -1641,14 +1688,13 @@ const record = async () => {
     // late.
     captureFps: measuredFps,
     focus,
+    captionScale: Math.max(1, outWidth / Number(gifWidth)),
   });
-  const outWidth = Math.round(focus.width * focus.scale);
-  const outHeight = Math.round(focus.height * focus.scale);
   const facts = {
     name,
     scenario: basename(scenarioPath),
     url: `x11grab:${DISPLAY}`,
-    viewport: { width: outWidth, height: outHeight + bandHeight },
+    viewport: { width: outWidth, height: outHeight + band },
     focus,
     capturedFrames: frameCount,
     captureFps: measuredFps,
@@ -1670,15 +1716,6 @@ const record = async () => {
   });
 
   say("encoding the GIF");
-  // `encode.mjs` writes a `yuv420p` MP4 at this width, which cannot hold an odd
-  // number: an odd `--width` fails the encode after the GIF is already written.
-  const gifWidth = String(
-    Math.max(
-      2,
-      Math.round(Number(opt("--width", String(Math.min(outWidth, 640)))) / 2) *
-        2,
-    ),
-  );
   runStage("encode", [
     join(SKILL, "scripts", "encode.mjs"),
     outDir,
