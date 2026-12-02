@@ -1,7 +1,10 @@
 import { Box, Divider, Stack } from "@mui/material";
 import { useIntl } from "react-intl";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
-import { transcriptionCardSx } from "./transcription-card.styles";
+import {
+  transcriptionCardSx,
+  transcriptionDividerSx,
+} from "./transcription-card.styles";
 
 const ROW_TEXT_WIDTHS = [
   ["88%", "62%"],
@@ -98,7 +101,7 @@ export const HistoryListSkeleton = ({ rows = 3 }: HistoryListSkeletonProps) => {
               />
             </Box>
           </Box>
-          <Divider sx={{ my: 0.5 }} />
+          <Divider sx={transcriptionDividerSx} />
         </Box>
       ))}
     </Box>

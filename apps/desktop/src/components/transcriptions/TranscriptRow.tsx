@@ -17,7 +17,10 @@ import {
   TranscriptionOptionsMenu,
   useTranscriptionMenuItems,
 } from "./TranscriptionOptionsMenu";
-import { transcriptionCardSx } from "./transcription-card.styles";
+import {
+  transcriptionCardSx,
+  transcriptionDividerSx,
+} from "./transcription-card.styles";
 
 export type TranscriptionRowProps = {
   id: string;
@@ -338,7 +341,7 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
           intl={intl}
         />
       </Box>
-      <Divider sx={{ my: 0.5 }} />
+      <Divider sx={transcriptionDividerSx} />
       {ctxMenu.renderMenu()}
     </Box>
   );

@@ -90,9 +90,18 @@ describe("TranscriptionsPage loading, empty, error, and revisit states", () => {
 
     await mountPage();
 
-    expect(
-      container.querySelector('[data-testid="history-list-skeleton"]'),
-    ).not.toBeNull();
+    const skeleton = container.querySelector(
+      '[data-testid="history-list-skeleton"]',
+    );
+    expect(skeleton).not.toBeNull();
+    const skeletonDivider =
+      skeleton?.querySelector<HTMLElement>("hr.MuiDivider-root");
+    expect(skeletonDivider).not.toBeNull();
+    if (skeletonDivider) {
+      expect(getComputedStyle(skeletonDivider).width).toBe("64%");
+      expect(getComputedStyle(skeletonDivider).marginLeft).toBe("auto");
+      expect(getComputedStyle(skeletonDivider).marginRight).toBe("auto");
+    }
     expect(container.textContent).not.toContain("No transcriptions yet.");
 
     await act(async () => {

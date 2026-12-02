@@ -21,7 +21,10 @@ import { sampleTranscription } from "../../test/helpers/transcription-fixture";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { produceAppState, setAppState } from "../../store";
 import { createDefaultPreferences } from "../../actions/user-actions-core";
-import { transcriptionCardSx } from "./transcription-card.styles";
+import {
+  transcriptionCardSx,
+  transcriptionDividerSx,
+} from "./transcription-card.styles";
 
 const mocks = vi.hoisted(() => ({
   deleteTranscription: vi.fn(),
@@ -240,6 +243,18 @@ describe("TranscriptionRow card composition", () => {
     expect(getComputedStyle(rightLane).flexBasis).toBe("0px");
     expect(getComputedStyle(rightLane).justifyContent).toBe("flex-end");
 
+    // Divider stays narrower than the card, centered, and fades smoothly at each end.
+    const divider = row?.querySelector<HTMLElement>("hr.MuiDivider-root");
+    if (!divider) {
+      throw new Error("expected row divider");
+    }
+    const dividerStyle = getComputedStyle(divider);
+    expect(dividerStyle.width).toBe("64%");
+    expect(dividerStyle.height).toBe("1px");
+    expect(dividerStyle.borderBottomWidth).toBe("0px");
+    expect(dividerStyle.marginLeft).toBe("auto");
+    expect(dividerStyle.marginRight).toBe("auto");
+
     // Chevron trigger matches the right half-semicircle section rather than a full circle.
     const copyButton = container.querySelector<HTMLElement>(
       'button[aria-label="Copy text"]',
@@ -274,6 +289,22 @@ describe("TranscriptionRow card composition", () => {
         opacity: 1,
       },
     );
+  });
+
+  it("narrows and edge-fades the card divider across light and dark modes", () => {
+    const dividerStyles = (
+      transcriptionDividerSx(theme) as Record<string, unknown>
+    )["&.MuiDivider-root"] as Record<string, unknown>;
+    expect(dividerStyles.width).toBe("64%");
+    expect(dividerStyles.margin).toBe("4px auto");
+    expect(dividerStyles.height).toBe("1px");
+    expect(dividerStyles.borderWidth).toBe(0);
+    expect(dividerStyles.borderBottomWidth).toBe(0);
+    expect(String(dividerStyles.background)).toContain("linear-gradient(90deg");
+    const darkRules = Object.entries(dividerStyles).find(([key]) =>
+      key.includes("dark"),
+    )?.[1] as Record<string, unknown> | undefined;
+    expect(String(darkRules?.background)).toContain("linear-gradient(90deg");
   });
 
   it("marks remote and sent records with chips next to the date", async () => {
