@@ -594,7 +594,7 @@ impl TranscriptionEngine {
         if let Some(existing) = self.cached_context(&key)? {
             return Ok((existing, true));
         }
-        if let Some(reason) = deadline.and_then(|deadline| deadline.abort_reason()) {
+        if let Some(reason) = deadline.and_then(InferenceDeadline::abort_reason) {
             return Err(abort_message(reason, self.inference_timeout));
         }
 
