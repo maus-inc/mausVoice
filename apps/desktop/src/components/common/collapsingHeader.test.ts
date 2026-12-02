@@ -302,7 +302,7 @@ const syncFrame = (callback: FrameRequestCallback) => {
 
 const attach = ({
   scroller,
-  subtitle,
+  readSubtitle,
   metrics = sampleMetrics(),
   measureElements = [{}, {}] as unknown as Element[],
   mediaQuery = null,
@@ -311,7 +311,7 @@ const attach = ({
   onMetrics = () => undefined,
 }: {
   scroller: CollapseScroller;
-  subtitle?: InertTarget;
+  readSubtitle?: () => InertTarget | null;
   metrics?: HeaderMetrics;
   measureElements?: Element[];
   mediaQuery?: CollapseMediaQuery | null;
@@ -321,7 +321,7 @@ const attach = ({
 }) =>
   attachCollapsingHeader({
     scroller,
-    subtitle,
+    readSubtitle,
     measureElements,
     readMetrics: () => metrics,
     onMetrics,
@@ -369,7 +369,7 @@ describe("attachCollapsingHeader", () => {
   it("marks the visible subtitle inert in step with the hidden attribute", () => {
     const scroller = createScroller(0);
     const subtitle: InertTarget = { inert: false };
-    attach({ scroller, subtitle });
+    attach({ scroller, readSubtitle: () => subtitle });
 
     expect(subtitle.inert).toBe(false);
     scroller.scrollTop = 40;
@@ -378,6 +378,44 @@ describe("attachCollapsingHeader", () => {
     scroller.scrollTop = 0;
     scroller.emitScroll();
     expect(subtitle.inert).toBe(false);
+  });
+
+  it("takes a replacement subtitle out of reach under the state it mounts into", () => {
+    const scroller = createScroller(0);
+    const first: InertTarget = { inert: false };
+    let current: InertTarget | null = first;
+    attach({ scroller, readSubtitle: () => current });
+
+    scroller.scrollTop = 40;
+    scroller.emitScroll();
+    expect(first.inert).toBe(true);
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBe("true");
+
+    // The description leaves for the results view and comes back as a new
+    // node while the band is still collapsed: nothing writes the hidden state
+    // again, so the fresh node has to inherit it from the getter.
+    const second: InertTarget = { inert: false };
+    current = second;
+    scroller.emitScroll();
+    expect(second.inert).toBe(true);
+
+    scroller.scrollTop = 0;
+    scroller.emitScroll();
+    expect(second.inert).toBe(false);
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBeUndefined();
+  });
+
+  it("applies the hidden state to a replacement subtitle with no scroll to follow", () => {
+    const scroller = createScroller(0);
+    let current: InertTarget | null = null;
+    const handle = attach({ scroller, readSubtitle: () => current });
+
+    scroller.scrollTop = 40;
+    scroller.emitScroll();
+    const late: InertTarget = { inert: false };
+    current = late;
+    handle.syncSubtitle();
+    expect(late.inert).toBe(true);
   });
 
   it("writes a clamped --p from scrollTop and marks mid-transition as collapsing", () => {
@@ -519,7 +557,11 @@ describe("attachCollapsingHeader", () => {
     const scroller = createScroller(40);
     const subtitle: InertTarget = { inert: false };
     const disabledQuery = createMediaQuery(true);
-    const cleanup = attach({ scroller, subtitle, disabledQuery });
+    const cleanup = attach({
+      scroller,
+      readSubtitle: () => subtitle,
+      disabledQuery,
+    });
 
     expect(scroller.getProperty("--p")).toBe("0");
     expect(scroller.getAttribute(COLLAPSING_ATTR)).toBeUndefined();
@@ -543,7 +585,11 @@ describe("attachCollapsingHeader", () => {
     const scroller = createScroller(80);
     const subtitle: InertTarget = { inert: false };
     const disabledQuery = createMediaQuery(false);
-    const cleanup = attach({ scroller, subtitle, disabledQuery });
+    const cleanup = attach({
+      scroller,
+      readSubtitle: () => subtitle,
+      disabledQuery,
+    });
 
     expect(scroller.getProperty("--p")).toBe("1");
     expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBe("true");

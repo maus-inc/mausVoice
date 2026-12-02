@@ -62,10 +62,13 @@ type ResizeObserverCtor = new (callback: () => void) => ResizeObserverLike;
 export type AttachCollapsingHeaderOptions = {
   scroller: CollapseScroller;
   /**
-   * The visible subtitle. It is marked `inert` once it has faded out, so a
-   * control inside it never stays a tab stop while it is clipped and invisible.
+   * Reads the visible subtitle, which is marked `inert` once it has faded
+   * out so a control inside it never stays a tab stop while it is clipped
+   * and invisible. Read on every write rather than taken once at attach: the
+   * shell renders the subtitle conditionally, so the node can be replaced
+   * while the band is collapsed, and the one there now is the one to mark.
    */
-  subtitle?: InertTarget | null;
+  readSubtitle?: () => InertTarget | null;
   measureElements: readonly (Element | null | undefined)[];
   readMetrics: () => HeaderMetrics;
   onMetrics: (metrics: HeaderMetrics) => void;
@@ -86,6 +89,12 @@ export type AttachCollapsingHeaderOptions = {
 export type CollapsingHeaderHandle = {
   disconnect: () => void;
   refresh: () => void;
+  /**
+   * Re-applies the subtitle's hidden state to the node the getter returns now.
+   * The shell calls it after a commit that mounts or replaces the subtitle,
+   * which can happen with no scroll to follow.
+   */
+  syncSubtitle: () => void;
   /** Increments on every measure so callers can skip a redundant refresh. */
   readonly generation: number;
 };
@@ -279,7 +288,7 @@ function resolveResizeObserver(
  */
 export function attachCollapsingHeader({
   scroller,
-  subtitle,
+  readSubtitle,
   measureElements,
   readMetrics,
   onMetrics,
@@ -302,11 +311,28 @@ export function attachCollapsingHeader({
   let lastProgress: number | null = null;
   let lastCollapsing: boolean | null = null;
   let lastSubtitleHidden: boolean | null = null;
+  let lastSubtitle: InertTarget | null = null;
   let scrollFrame = 0;
   let measureFrame = 0;
   let hasScrollFrame = false;
   let hasMeasureFrame = false;
   let generation = 0;
+
+  const syncSubtitle = () => {
+    // Read on every call, not only when the hidden state flips: a subtitle
+    // mounted while the band is collapsed enters a state that was already
+    // written, and no later scroll need come to write it again.
+    const currentSubtitle = readSubtitle?.() ?? null;
+    if (currentSubtitle !== lastSubtitle) {
+      if (lastSubtitle) {
+        lastSubtitle.inert = false;
+      }
+      lastSubtitle = currentSubtitle;
+    }
+    if (currentSubtitle) {
+      currentSubtitle.inert = lastSubtitleHidden === true;
+    }
+  };
 
   const writeProgress = () => {
     const progress = collapseProgress(
@@ -339,10 +365,8 @@ export function attachCollapsingHeader({
       } else {
         scroller.removeAttribute(SUBTITLE_HIDDEN_ATTR);
       }
-      if (subtitle) {
-        subtitle.inert = subtitleHidden;
-      }
     }
+    syncSubtitle();
   };
 
   const measure = () => {
@@ -409,6 +433,7 @@ export function attachCollapsingHeader({
 
   return {
     refresh: measure,
+    syncSubtitle,
     get generation() {
       return generation;
     },

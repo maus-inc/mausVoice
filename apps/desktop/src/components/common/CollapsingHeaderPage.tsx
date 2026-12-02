@@ -129,11 +129,19 @@ const lineHeightOf = (element: HTMLElement): number | undefined => {
 
 /**
  * Attaches the collapse engine to the scroller and keeps the measured band
- * sizes in state. Returns the four refs the measure clones and the scroller
- * take, the metrics the band's `calc()` rules are built from, and the
- * `resetKey` effect that returns the pane to its top when the key changes.
+ * sizes in state. `resetKey` returns the pane to its top when it changes;
+ * `hasSubtitle` tells it when the subtitle mounts or leaves, so the engine
+ * can apply the hidden state to the node that is there now. Returns the refs
+ * the measure clones and the scroller take and the metrics the band's
+ * `calc()` rules are built from.
  */
-const useCollapsingHeader = (resetKey: string | null | undefined) => {
+const useCollapsingHeader = ({
+  resetKey,
+  hasSubtitle,
+}: {
+  resetKey: string | null | undefined;
+  hasSubtitle: boolean;
+}) => {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const subtitleRef = useRef<HTMLDivElement>(null);
   const expandedHeaderMeasureRef = useRef<HTMLDivElement>(null);
@@ -166,7 +174,7 @@ const useCollapsingHeader = (resetKey: string | null | undefined) => {
 
     const handle = attachCollapsingHeader({
       scroller,
-      subtitle: subtitleRef.current,
+      readSubtitle: () => subtitleRef.current,
       measureElements: [
         expandedHeader,
         collapsedHeader,
@@ -214,6 +222,13 @@ const useCollapsingHeader = (resetKey: string | null | undefined) => {
     lastMeasureGenerationRef.current = handle.generation;
   });
 
+  // The subtitle is rendered conditionally, so a commit can mount or replace
+  // it while the band is collapsed, with no scroll to follow and let the
+  // engine see the new node. Re-apply the state it mounts into.
+  useLayoutEffect(() => {
+    collapseRef.current?.syncSubtitle();
+  }, [hasSubtitle]);
+
   useLayoutEffect(() => {
     const previous = previousResetKeyRef.current;
     previousResetKeyRef.current = resetKey;
@@ -250,7 +265,11 @@ export function CollapsingHeaderPage({
   children,
   ...rootProps
 }: CollapsingHeaderPageProps) {
-  const { refs, metrics } = useCollapsingHeader(resetKey);
+  const { refs, metrics } = useCollapsingHeader({
+    resetKey,
+    hasSubtitle:
+      subtitle !== undefined && subtitle !== null && subtitle !== false,
+  });
 
   const scaleRange = titleScaleRange(metrics.titleScale);
   const headerHeight = headerHeightExpr(metrics);

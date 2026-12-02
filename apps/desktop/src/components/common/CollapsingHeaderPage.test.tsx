@@ -47,7 +47,20 @@ const emittedRules = (): string[] =>
         ? [...rule.cssRules].map((inner) => inner.cssText)
         : [rule.cssText],
     )
-    .map((text) => text.replace(/\s+/g, ""));
+    // Selector text is left as the browser serialised it: the space of a
+    // descendant combinator is what some of these rules are tested on, and
+    // stripping whitespace would let a compound selector pass for it.
+    .map((text) => {
+      const open = text.indexOf("{");
+      return open === -1
+        ? text
+        : text.slice(0, open) + text.slice(open).replace(/\s+/g, "");
+    });
+
+const nextFrame = () =>
+  new Promise<void>((resolve) => {
+    requestAnimationFrame(() => resolve());
+  });
 
 describe("CollapsingHeaderPage", () => {
   let container: HTMLDivElement;
@@ -218,7 +231,64 @@ describe("CollapsingHeaderPage", () => {
         text.includes("[data-subtitle]"),
     );
     expect(rule).toBeDefined();
-    expect(rule).toMatch(/\[data-subtitle-hidden\]\*\[data-subtitle\]/);
+    // The browser serialises the rule as
+    // `.cls[data-subtitle-hidden] *[data-subtitle], .cls[data-subtitle-hidden] *[data-subtitle] *`:
+    // a space before the `*` is the descendant combinator. Written as one sx
+    // key, emotion drops that space and the attributes compound onto the
+    // scroller, which carries no `data-subtitle`, so the rule never fires.
+    // Each part is matched on its own so a compound form fails.
+    const selectorText = rule?.split("{")[0] ?? "";
+    const parts = selectorText.split(",").map((part) => part.trim());
+    expect(parts).toHaveLength(2);
+    expect(parts[0]).toMatch(/\[data-subtitle-hidden\] \*\[data-subtitle\]$/);
+    expect(parts[1]).toMatch(
+      /\[data-subtitle-hidden\] \*\[data-subtitle\] \*$/,
+    );
+  });
+
+  it("takes a subtitle mounted while collapsed out of the tab order", async () => {
+    stubHeaderGeometry();
+    render();
+
+    const subtitle = () =>
+      scroller().querySelector<HTMLElement>("[data-subtitle]");
+    // The engine writes on the frame after the scroll event, as it does in
+    // a browser, so each scroll here is followed by one real frame.
+    const scrollTo = async (top: number) => {
+      await act(async () => {
+        scroller().scrollTop = top;
+        scroller().dispatchEvent(new window.Event("scroll"));
+        await nextFrame();
+      });
+    };
+    const rerenderWith = (next: string | undefined) => {
+      act(() => {
+        root.render(
+          <CollapsingHeaderPage title="Appearance" subtitle={next}>
+            <p>Page body</p>
+          </CollapsingHeaderPage>,
+        );
+      });
+    };
+
+    const first = requireElement(subtitle(), "the first subtitle");
+    await scrollTo(80);
+    expect(scroller().hasAttribute("data-subtitle-hidden")).toBe(true);
+    expect(first.inert).toBe(true);
+
+    // Settings drops its description for the results view and mounts a new
+    // one when the query clears, which can happen with the band collapsed and
+    // no scroll to follow. The fresh node enters a state already written.
+    rerenderWith(undefined);
+    expect(subtitle()).toBeNull();
+    rerenderWith("A new description.");
+    const second = requireElement(subtitle(), "the replacement subtitle");
+    expect(second).not.toBe(first);
+    expect(second.inert).toBe(true);
+
+    await scrollTo(0);
+    expect(second.inert).toBe(false);
+    expect(scroller().hasAttribute("data-subtitle-hidden")).toBe(false);
   });
 
   it("renders the measure stand-in in the clone and the subtitle in the band", () => {

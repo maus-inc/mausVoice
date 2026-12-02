@@ -55,10 +55,13 @@ would have to reproduce.
    the description. A registry-less page, which is on its way to the entry
    redirect, is named "Settings" for the one frame it exists.
 5. The pane returns to the top when `resetKey` changes to a non-null value.
-   Settings passes `hash ? null : pathname`: a new page starts at the top, and
-   an anchor keeps its own scroll destination. The dashboard shell keeps its
-   own reset on `main`; with the pane owning the scroll it is inert for
-   Settings and still the shell's contract for any other persistent route.
+   Settings passes `hash ? null : pathname`: a new page starts at the top,
+   and a hash leaves the scroll to whatever owns it, which item 9 settles: a
+   live anchor on the page keeps its destination, and a stale one owns
+   nothing, so the reset still happens through the anchor hook rather than
+   through this key. The dashboard shell keeps its own reset on `main`; with
+   the pane owning the scroll it is inert for Settings and still the shell's
+   contract for any other persistent route.
 6. The scroller's `scroll-padding-top` is the band's own height expression,
    `calc(collapsed + distance * (1 - var(--p)))`. Chromium treats a focused
    element inside the scroll-padding region as not visible and scrolls it
@@ -71,6 +74,11 @@ would have to reproduce.
    opacity is `clamp(0, 1 - 2p, 1)`, so it is gone at half the collapse; the
    engine sets one attribute at that threshold and marks the subtitle `inert`
    with it, and the scroller's one rule takes the subtree out of the pointer.
+   The engine reads the subtitle through a getter on every write and after
+   every commit that changes whether one is mounted, never once at attach:
+   Settings drops its description for the results view and mounts a new node
+   when the query clears, and that node can arrive while the band is
+   collapsed with no scroll to follow. It enters the state already written.
    Home's subtitle carries a button, and without this a keyboard user could tab
    to a control that was clipped and invisible.
 9. The pane resets on the page unless a live anchor owns the scroll. Settings
