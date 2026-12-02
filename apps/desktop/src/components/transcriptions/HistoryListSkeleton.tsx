@@ -1,4 +1,4 @@
-import { Box, Stack } from "@mui/material";
+import { Box, Divider, Stack } from "@mui/material";
 import { useIntl } from "react-intl";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { transcriptionCardSx } from "./transcription-card.styles";
@@ -17,11 +17,11 @@ export type HistoryListSkeletonProps = {
  * Content-shaped placeholder for the History list during initial hydration.
  *
  * Matches `TranscriptionRow`'s card footprint — time, pill-sized player on
- * the top row, two transcript lines, and the quiet date footer — so the real
- * cards swap in without a layout pop and a user with saved history never
- * sees "No transcriptions yet." flash while SQLite is still answering
- * (#406 §4). Shares the card shell styles with the real row and the shared
- * `skeletonPulse` token rather than a component-local shimmer.
+ * the top row, two transcript lines, the quiet date footer, and the thin row
+ * divider — so the real cards swap in without a layout pop and a user with
+ * saved history never sees "No transcriptions yet." flash while SQLite is still
+ * answering (#406 §4). Shares the card shell styles with the real row and the
+ * shared `skeletonPulse` token rather than a component-local shimmer.
  */
 export const HistoryListSkeleton = ({ rows = 3 }: HistoryListSkeletonProps) => {
   const intl = useIntl();
@@ -37,8 +37,8 @@ export const HistoryListSkeleton = ({ rows = 3 }: HistoryListSkeletonProps) => {
       data-testid="history-list-skeleton"
     >
       {visibleRows.map(([firstLine, secondLine]) => (
-        <Box key={`${firstLine}-${secondLine}`} sx={{ mb: 1.5 }}>
-          <Box sx={transcriptionCardSx}>
+        <Box key={`${firstLine}-${secondLine}`}>
+          <Box sx={[transcriptionCardSx, { pointerEvents: "none" }]}>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
               <Box sx={{ ...barSx, width: 48, height: 12 }} />
               <Box
@@ -53,14 +53,14 @@ export const HistoryListSkeleton = ({ rows = 3 }: HistoryListSkeletonProps) => {
               <Box
                 sx={{
                   ...barSx,
-                  width: 80,
+                  width: 82,
                   height: 26,
                   borderRadius: 999,
                   flexShrink: 0,
                 }}
               />
             </Box>
-            <Stack spacing={0.75} sx={{ mt: 1 }}>
+            <Stack spacing={0.75} sx={{ mt: 0.75 }}>
               <Box sx={{ ...barSx, width: firstLine, height: 15 }} />
               <Box sx={{ ...barSx, width: secondLine, height: 15 }} />
             </Stack>
@@ -68,16 +68,17 @@ export const HistoryListSkeleton = ({ rows = 3 }: HistoryListSkeletonProps) => {
               sx={{
                 display: "flex",
                 alignItems: "center",
-                mt: 1,
+                mt: 0.75,
                 justifyContent: "space-between",
               }}
             >
               <Box sx={{ ...barSx, width: 96, height: 12 }} />
               <Box
-                sx={{ ...barSx, width: 72, height: 24, borderRadius: 999 }}
+                sx={{ ...barSx, width: 72, height: 20, borderRadius: 999 }}
               />
             </Box>
           </Box>
+          <Divider sx={{ my: 0.5 }} />
         </Box>
       ))}
     </Box>

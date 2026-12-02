@@ -15,10 +15,13 @@ import {
 
 ensureUiHarness();
 import { createRoot } from "react-dom/client";
+import { ThemeProvider } from "@mui/material/styles";
+import { theme } from "../../theme";
 import { sampleTranscription } from "../../test/helpers/transcription-fixture";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { produceAppState, setAppState } from "../../store";
 import { createDefaultPreferences } from "../../actions/user-actions-core";
+import { transcriptionCardSx } from "./transcription-card.styles";
 
 const mocks = vi.hoisted(() => ({
   deleteTranscription: vi.fn(),
@@ -27,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   openRetranscribeDialog: vi.fn(),
   openTranscriptionDetailsDialog: vi.fn(),
   invoke: vi.fn(() => Promise.resolve(true)),
+  writeText: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => {
@@ -118,9 +122,13 @@ const renderRow = async (container: HTMLElement) => {
         StrictMode,
         null,
         createElement(
-          IntlProvider,
-          { locale: "en", messages: en },
-          createElement(TranscriptionRow, { id: "row-1" }),
+          ThemeProvider,
+          { theme },
+          createElement(
+            IntlProvider,
+            { locale: "en", messages: en },
+            createElement(TranscriptionRow, { id: "row-1" }),
+          ),
         ),
       ),
     );
@@ -164,6 +172,12 @@ beforeEach(() => {
   seedRow();
   mocks.invoke.mockClear();
   mocks.invoke.mockResolvedValue(true);
+  mocks.writeText.mockClear();
+  mocks.writeText.mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: mocks.writeText },
+  });
   mocks.openRetranscribeDialog.mockClear();
   mocks.openTranscriptionDetailsDialog.mockClear();
   mocks.scheduleTranscriptionDelete.mockClear();
@@ -183,7 +197,7 @@ afterEach(() => {
 });
 
 describe("TranscriptionRow card composition", () => {
-  it("renders the time, transcript, player, footer date and Options control in one card", async () => {
+  it("renders the time, transcript, player, footer date, quick icons, chevron and thin line separator", async () => {
     root = await renderRow(container);
 
     const row = container.querySelector("[data-transcription-row='row-1']");
@@ -205,8 +219,32 @@ describe("TranscriptionRow card composition", () => {
       container.querySelector('[data-testid="audio-player-pill"]'),
     ).not.toBeNull();
     expect(
+      container.querySelector('button[aria-label="Copy text"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('button[aria-label="Retranscribe"]'),
+    ).not.toBeNull();
+    expect(
       container.querySelector('button[aria-haspopup="menu"]'),
     ).not.toBeNull();
+    expect(row?.querySelector("hr.MuiDivider-root")).not.toBeNull();
+  });
+
+  it("uses an unlined card shell with a hover-only fading gradient", () => {
+    const resolved =
+      typeof transcriptionCardSx === "function"
+        ? transcriptionCardSx(theme)
+        : transcriptionCardSx;
+    const styles = resolved as Record<string, unknown>;
+    expect(styles.border).toBeUndefined();
+    const before = styles["&::before"] as Record<string, unknown>;
+    expect(before.opacity).toBe(0);
+    expect(String(before.background)).toContain("linear-gradient(180deg");
+    expect(styles["&:hover::before, &[data-menu-open='true']::before"]).toEqual(
+      {
+        opacity: 1,
+      },
+    );
   });
 
   it("marks remote and sent records with chips next to the date", async () => {
@@ -236,7 +274,7 @@ describe("TranscriptionRow card composition", () => {
     expect(container.textContent).not.toContain("Remote");
   });
 
-  it("omits the player for a row without stored audio but keeps the card", async () => {
+  it("omits the player and Retranscribe button for a row without stored audio but keeps Copy and Options", async () => {
     produceAppState((draft) => {
       const record = draft.transcriptionById["row-1"];
       if (record) {
@@ -249,33 +287,94 @@ describe("TranscriptionRow card composition", () => {
       container.querySelector('[data-testid="audio-player-pill"]'),
     ).toBeNull();
     expect(
+      container.querySelector('button[aria-label="Retranscribe"]'),
+    ).toBeNull();
+    expect(
+      container.querySelector('button[aria-label="Copy text"]'),
+    ).not.toBeNull();
+    expect(
       container.querySelector('button[aria-haspopup="menu"]'),
     ).not.toBeNull();
   });
 });
 
-describe("TranscriptionRow Options menu", () => {
-  it("opens from the Options control and exposes the applicable verbs", async () => {
+describe("TranscriptionRow quick actions", () => {
+  it("copies the transcript when the Copy icon button is clicked", async () => {
+    root = await renderRow(container);
+    const copyButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Copy text"]',
+    );
+    expect(copyButton).not.toBeNull();
+
+    await act(async () => {
+      copyButton?.click();
+      await Promise.resolve();
+    });
+
+    expect(mocks.writeText).toHaveBeenCalledWith(
+      sampleTranscription("row-1").transcript,
+    );
+  });
+
+  it("opens the retranscribe dialog when the Retranscribe icon button is clicked", async () => {
+    root = await renderRow(container);
+    const retranscribeButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Retranscribe"]',
+    );
+    expect(retranscribeButton).not.toBeNull();
+
+    await act(() => {
+      retranscribeButton?.click();
+    });
+
+    expect(mocks.openRetranscribeDialog).toHaveBeenCalledWith("row-1");
+  });
+
+  it("disables the Retranscribe icon button while the row is in flight", async () => {
+    produceAppState((draft) => {
+      draft.transcriptions.retranscribingIds.push("row-1");
+    });
+    root = await renderRow(container);
+
+    const button = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Retranscribing audio clip"]',
+    );
+    expect(button).not.toBeNull();
+    expect(button?.disabled).toBe(true);
+
+    await act(() => {
+      button?.click();
+    });
+
+    expect(mocks.openRetranscribeDialog).not.toHaveBeenCalled();
+  });
+});
+
+describe("TranscriptionRow Options chevron menu", () => {
+  it("opens from the chevron button and exposes Export, Transcription Details and Delete", async () => {
     root = await renderRow(container);
     const { menu } = await openOptionsMenu(container);
+
+    const card = container.querySelector(
+      "[data-transcription-row='row-1'] > .MuiBox-root",
+    );
+    expect(card?.getAttribute("data-menu-open")).toBe("true");
 
     const labels = Array.from(menu.querySelectorAll('[role="menuitem"]')).map(
       (el) =>
         el.textContent?.replace(
-          /^.*?(Copy text|Export|Retranscribe|Send to .+|Transcription Details|Delete).*$/s,
+          /^.*?(Export|Send to .+|Transcription Details|Delete).*$/s,
           "$1",
         ),
     );
-    expect(menu.textContent).toContain("Copy text");
-    expect(menu.textContent).toContain("Export");
-    expect(menu.textContent).toContain("Retranscribe");
-    expect(menu.textContent).toContain("Transcription Details");
-    expect(menu.textContent).toContain("Delete");
+    expect(labels).toEqual(["Export", "Transcription Details", "Delete"]);
+    expect(menu.querySelector("hr")).not.toBeNull();
+    expect(menu.textContent).not.toContain("Copy text");
+    expect(menu.textContent).not.toContain("Retranscribe");
     expect(menu.textContent).not.toContain("Send to");
-    expect(labels.length).toBe(5);
   });
 
-  it("closes with Escape and returns focus to the Options control", async () => {
+  it("closes with Escape and returns focus to the chevron button", async () => {
     root = await renderRow(container);
     const { trigger, menu } = await openOptionsMenu(container);
 
@@ -292,6 +391,10 @@ describe("TranscriptionRow Options menu", () => {
 
     expect(document.body.querySelector('[role="menu"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
+    const card = container.querySelector(
+      "[data-transcription-row='row-1'] > .MuiBox-root",
+    );
+    expect(card?.getAttribute("data-menu-open")).toBeNull();
   });
 
   it("offers Send to {name} only when a receiver is active and the row is not remote", async () => {
@@ -312,35 +415,6 @@ describe("TranscriptionRow Options menu", () => {
     root = await renderRow(container);
     const { menu } = await openOptionsMenu(container);
     expect(menu.textContent).not.toContain("Send to");
-  });
-
-  it("omits Retranscribe when the row kept no audio snapshot", async () => {
-    produceAppState((draft) => {
-      const record = draft.transcriptionById["row-1"];
-      if (record) {
-        record.audio = undefined;
-      }
-    });
-    root = await renderRow(container);
-    const { menu } = await openOptionsMenu(container);
-    expect(menu.textContent).not.toContain("Retranscribe");
-  });
-
-  it("disables Retranscribe while the row is in flight and does not open the dialog", async () => {
-    produceAppState((draft) => {
-      draft.transcriptions.retranscribingIds.push("row-1");
-    });
-    root = await renderRow(container);
-    const { menu } = await openOptionsMenu(container);
-
-    const item = menuItem(menu, "Retranscribing audio clip");
-    expect(item).not.toBeUndefined();
-    expect(item?.getAttribute("aria-disabled")).toBe("true");
-
-    await act(() => {
-      item?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-    expect(mocks.openRetranscribeDialog).not.toHaveBeenCalled();
   });
 
   it("invokes the export command with the row id from the menu", async () => {
@@ -373,19 +447,6 @@ describe("TranscriptionRow Options menu", () => {
     expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith("row-1");
   });
 
-  it("opens the retranscribe dialog from the menu for rows with audio", async () => {
-    root = await renderRow(container);
-    const { menu } = await openOptionsMenu(container);
-
-    await act(() => {
-      menuItem(menu, "Retranscribe")?.dispatchEvent(
-        new MouseEvent("click", { bubbles: true }),
-      );
-    });
-
-    expect(mocks.openRetranscribeDialog).toHaveBeenCalledWith("row-1");
-  });
-
   it("deletes the transcription from the menu and closes the menu", async () => {
     root = await renderRow(container);
     const { menu } = await openOptionsMenu(container);
@@ -406,15 +467,16 @@ describe("TranscriptionRow Options menu", () => {
 });
 
 describe("TranscriptionRow retranscribe icon states", () => {
-  it("shows the spinner and a disabled item while the row is in flight", async () => {
+  it("shows the spinner while the row is in flight", async () => {
     produceAppState((draft) => {
       draft.transcriptions.retranscribingIds.push("row-1");
     });
     root = await renderRow(container);
-    const { menu } = await openOptionsMenu(container);
 
-    expect(menu.textContent).toContain("Retranscribing audio clip");
-    expect(menu.querySelector(".MuiCircularProgress-root")).not.toBeNull();
+    const button = container.querySelector(
+      'button[aria-label="Retranscribing audio clip"]',
+    );
+    expect(button?.querySelector(".MuiCircularProgress-root")).not.toBeNull();
   });
 
   it("shows a static hourglass instead of a spinner when motion is reduced", async () => {
@@ -423,32 +485,32 @@ describe("TranscriptionRow retranscribe icon states", () => {
       draft.transcriptions.retranscribingIds.push("row-1");
     });
     root = await renderRow(container);
-    const { menu } = await openOptionsMenu(container);
 
-    expect(menu.querySelector(".MuiCircularProgress-root")).toBeNull();
+    const button = container.querySelector(
+      'button[aria-label="Retranscribing audio clip"]',
+    );
+    expect(button?.querySelector(".MuiCircularProgress-root")).toBeNull();
     expect(
-      menu.querySelector('[data-testid="retranscribe-hourglass"]'),
+      button?.querySelector('[data-testid="retranscribe-hourglass"]'),
     ).not.toBeNull();
   });
 
-  it("shows a check in the menu item once the row completed a retranscribe", async () => {
+  it("shows a check once the row completed a retranscribe", async () => {
     produceAppState((draft) => {
       draft.transcriptions.retranscriptionSuccessIds.push("row-1");
     });
     root = await renderRow(container);
-    const { menu } = await openOptionsMenu(container);
 
     expect(
-      menu.querySelector('[data-testid="retranscribe-check"]'),
+      container.querySelector('[data-testid="retranscribe-check"]'),
     ).not.toBeNull();
   });
 
-  it("shows the replay icon in the menu item while the row is idle", async () => {
+  it("shows the replay icon while the row is idle", async () => {
     root = await renderRow(container);
-    const { menu } = await openOptionsMenu(container);
 
     expect(
-      menu.querySelector('[data-testid="retranscribe-replay"]'),
+      container.querySelector('[data-testid="retranscribe-replay"]'),
     ).not.toBeNull();
   });
 });

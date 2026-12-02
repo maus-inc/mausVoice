@@ -1,7 +1,10 @@
-import { Box, Button, CircularProgress } from "@mui/material";
+import { Box, CircularProgress, IconButton, Tooltip } from "@mui/material";
+import type { Theme } from "@mui/material/styles";
 import { accent, ink, onDark } from "../../styles/palette";
-import { cssTransition, duration } from "../../styles/motion";
+import { cssTransition, duration, springPop } from "../../styles/motion";
+import { AnimatePresence, motion } from "framer-motion";
 import {
+  Check,
   CheckCircle,
   ChevronDown,
   Copy,
@@ -12,7 +15,14 @@ import {
   Send,
   Trash2,
 } from "lucide-react";
-import { useCallback, useMemo, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useIntl, type IntlShape } from "react-intl";
 import { invoke } from "@tauri-apps/api/core";
 import { usePrefersReducedMotion } from "../../hooks/reduced-motion.hooks";
@@ -41,9 +51,22 @@ import {
   selectTranscription,
 } from "./transcription-selectors";
 
+export type TranscriptionQuickActions = {
+  copyTextLabel: string;
+  copiedLabel: string;
+  onCopy: () => Promise<boolean>;
+  hasAudio: boolean;
+  retranscribeLabel: string;
+  isRetranscribing: boolean;
+  didRetranscribe: boolean;
+  prefersReducedMotion: boolean;
+  onRetranscribe: () => void;
+};
+
 export type TranscriptionMenuItems = {
   optionsItems: MenuPopoverItem[];
   contextMenuItems: ContextMenuItem[];
+  quickActions: TranscriptionQuickActions;
 };
 
 const retranscribeLeadingIcon = ({
@@ -57,77 +80,41 @@ const retranscribeLeadingIcon = ({
 }): ReactNode => {
   if (isRetranscribing && prefersReducedMotion) {
     return (
-      <span data-testid="retranscribe-hourglass">
-        <Hourglass size={16} strokeWidth={1.9} aria-hidden />
+      <span
+        data-testid="retranscribe-hourglass"
+        style={{ display: "inline-flex" }}
+      >
+        <Hourglass size={14} strokeWidth={1.9} aria-hidden />
       </span>
     );
   }
   if (isRetranscribing) {
-    return <CircularProgress size={16} color="inherit" aria-hidden />;
+    return <CircularProgress size={14} color="inherit" aria-hidden />;
   }
   if (didRetranscribe) {
     return (
-      <span data-testid="retranscribe-check">
-        <CheckCircle size={16} strokeWidth={1.9} aria-hidden />
+      <span data-testid="retranscribe-check" style={{ display: "inline-flex" }}>
+        <CheckCircle size={14} strokeWidth={1.9} aria-hidden />
       </span>
     );
   }
   return (
-    <span data-testid="retranscribe-replay">
-      <RotateCcw size={16} strokeWidth={1.9} aria-hidden />
+    <span data-testid="retranscribe-replay" style={{ display: "inline-flex" }}>
+      <RotateCcw size={14} strokeWidth={1.9} aria-hidden />
     </span>
   );
 };
 
 type OptionsItemsArgs = {
   intl: IntlShape;
-  id: string;
-  copyTextLabel: string;
   detailsLabel: string;
   deleteLabel: string;
-  retranscribeLabel: string;
-  hasAudio: boolean;
   canSendToReceiver: boolean;
   receiverName: string | undefined;
-  isRetranscribing: boolean;
-  didRetranscribe: boolean;
-  prefersReducedMotion: boolean;
-  handleCopyTranscript: () => Promise<void>;
   handleExport: () => Promise<void>;
   handleSendToReceiver: () => Promise<void>;
   handleDetailsOpen: () => void;
   handleDeleteTranscript: () => void;
-};
-
-const buildRetranscribeItem = (args: {
-  id: string;
-  retranscribeLabel: string;
-  isRetranscribing: boolean;
-  prefersReducedMotion: boolean;
-  didRetranscribe: boolean;
-}): MenuPopoverItem => {
-  const {
-    id,
-    retranscribeLabel,
-    isRetranscribing,
-    prefersReducedMotion,
-    didRetranscribe,
-  } = args;
-  return {
-    id: "retranscribe",
-    kind: "listItem",
-    title: retranscribeLabel,
-    leading: retranscribeLeadingIcon({
-      isRetranscribing,
-      prefersReducedMotion,
-      didRetranscribe,
-    }),
-    disabled: isRetranscribing,
-    onClick: ({ close }) => {
-      close();
-      openRetranscribeDialog(id);
-    },
-  };
 };
 
 const buildSendToReceiverItem = (args: {
@@ -159,29 +146,14 @@ const buildSendToReceiverItem = (args: {
 const buildOptionsItems = (args: OptionsItemsArgs): MenuPopoverItem[] => {
   const {
     intl,
-    copyTextLabel,
     detailsLabel,
     deleteLabel,
-    hasAudio,
     canSendToReceiver,
-    handleCopyTranscript,
     handleExport,
     handleDetailsOpen,
     handleDeleteTranscript,
   } = args;
   const items: MenuPopoverItem[] = [
-    {
-      id: "copy",
-      kind: "listItem",
-      title: copyTextLabel,
-      leading: <Copy size={16} strokeWidth={1.9} aria-hidden />,
-      onClick: ({ close }) => {
-        close();
-        handleCopyTranscript().catch((error: unknown) => {
-          console.error("[mausvoice] copy transcript action failed", error);
-        });
-      },
-    },
     {
       id: "export",
       kind: "listItem",
@@ -195,17 +167,6 @@ const buildOptionsItems = (args: OptionsItemsArgs): MenuPopoverItem[] => {
       },
     },
   ];
-  if (hasAudio) {
-    items.push(
-      buildRetranscribeItem({
-        id: args.id,
-        retranscribeLabel: args.retranscribeLabel,
-        isRetranscribing: args.isRetranscribing,
-        prefersReducedMotion: args.prefersReducedMotion,
-        didRetranscribe: args.didRetranscribe,
-      }),
-    );
-  }
   if (canSendToReceiver) {
     items.push(
       buildSendToReceiverItem({
@@ -260,8 +221,8 @@ type ContextMenuItemsArgs = {
   deleteLabel: string;
   hasAudio: boolean;
   isRetranscribing: boolean;
-  handleCopyTranscript: () => Promise<void>;
-  handleCopyId: () => Promise<void>;
+  handleCopyTranscript: () => Promise<boolean>;
+  handleCopyId: () => Promise<boolean>;
   handleDetailsOpen: () => void;
   handleDeleteTranscript: () => void;
 };
@@ -285,11 +246,15 @@ const buildContextMenuItems = (
   const items: ContextMenuItem[] = [
     {
       label: copyTextLabel,
-      onClick: () => handleCopyTranscript(),
+      onClick: async () => {
+        await handleCopyTranscript();
+      },
     },
     {
       label: intl.formatMessage({ defaultMessage: "Copy ID" }),
-      onClick: () => handleCopyId(),
+      onClick: async () => {
+        await handleCopyId();
+      },
     },
     {
       label: detailsLabel,
@@ -319,7 +284,7 @@ const buildContextMenuItems = (
 const copyToClipboard = async (
   text: string,
   intl: IntlShape,
-): Promise<void> => {
+): Promise<boolean> => {
   try {
     await navigator.clipboard.writeText(text);
     showSnackbar(
@@ -328,8 +293,10 @@ const copyToClipboard = async (
         mode: "success",
       },
     );
+    return true;
   } catch (error) {
     showErrorSnackbar(error);
+    return false;
   }
 };
 
@@ -429,6 +396,9 @@ const useTranscriptionMenuHandlers = ({
   const handleDetailsOpen = useCallback(() => {
     openTranscriptionDetailsDialog(id);
   }, [id]);
+  const handleRetranscribeOpen = useCallback(() => {
+    openRetranscribeDialog(id);
+  }, [id]);
   const handleExport = useCallback(
     () => exportTranscription(id, intl),
     [id, intl],
@@ -445,6 +415,7 @@ const useTranscriptionMenuHandlers = ({
     handleCopyTranscript,
     handleCopyId,
     handleDetailsOpen,
+    handleRetranscribeOpen,
     handleExport,
     handleSendToReceiver,
     handleDeleteTranscript,
@@ -452,12 +423,10 @@ const useTranscriptionMenuHandlers = ({
 };
 
 /**
- * Builds the two action menus for one transcription record from a single set
- * of handlers, so the visible Options menu (top-right of the card) and the
- * right-click context menu can never drift apart on what a record supports.
- * Retranscribe is offered only when the row kept its audio snapshot. The
- * context menu additionally keeps the Copy ID diagnostic verb; the Options
- * menu stays at the verbs a person records need.
+ * Builds the top-right action pill (direct Copy + conditional Retranscribe
+ * icon buttons alongside the overflow chevron menu) and the right-click
+ * context menu from a single set of handlers so the card actions never drift.
+ * Retranscribe is offered only when the row kept its audio snapshot.
  */
 export const useTranscriptionMenuItems = (
   id: string,
@@ -479,12 +448,16 @@ export const useTranscriptionMenuItems = (
     handleCopyTranscript,
     handleCopyId,
     handleDetailsOpen,
+    handleRetranscribeOpen,
     handleExport,
     handleSendToReceiver,
     handleDeleteTranscript,
   } = useTranscriptionMenuHandlers({ id, intl, transcription, transcriptText });
 
   const copyTextLabel = intl.formatMessage({ defaultMessage: "Copy text" });
+  const copiedLabel = intl.formatMessage({
+    defaultMessage: "Copied successfully",
+  });
   const detailsLabel = intl.formatMessage({
     defaultMessage: "Transcription Details",
   });
@@ -497,18 +470,10 @@ export const useTranscriptionMenuItems = (
     () =>
       buildOptionsItems({
         intl,
-        id,
-        copyTextLabel,
         detailsLabel,
         deleteLabel,
-        retranscribeLabel,
-        hasAudio,
         canSendToReceiver,
         receiverName,
-        isRetranscribing,
-        didRetranscribe,
-        prefersReducedMotion,
-        handleCopyTranscript,
         handleExport,
         handleSendToReceiver,
         handleDetailsOpen,
@@ -516,18 +481,10 @@ export const useTranscriptionMenuItems = (
       }),
     [
       intl,
-      id,
-      copyTextLabel,
       detailsLabel,
       deleteLabel,
-      retranscribeLabel,
-      hasAudio,
       canSendToReceiver,
       receiverName,
-      isRetranscribing,
-      didRetranscribe,
-      prefersReducedMotion,
-      handleCopyTranscript,
       handleExport,
       handleSendToReceiver,
       handleDetailsOpen,
@@ -565,91 +522,259 @@ export const useTranscriptionMenuItems = (
     ],
   );
 
-  return { optionsItems, contextMenuItems };
+  const quickActions = useMemo<TranscriptionQuickActions>(
+    () => ({
+      copyTextLabel,
+      copiedLabel,
+      onCopy: handleCopyTranscript,
+      hasAudio,
+      retranscribeLabel,
+      isRetranscribing,
+      didRetranscribe,
+      prefersReducedMotion,
+      onRetranscribe: handleRetranscribeOpen,
+    }),
+    [
+      copyTextLabel,
+      copiedLabel,
+      handleCopyTranscript,
+      hasAudio,
+      retranscribeLabel,
+      isRetranscribing,
+      didRetranscribe,
+      prefersReducedMotion,
+      handleRetranscribeOpen,
+    ],
+  );
+
+  return { optionsItems, contextMenuItems, quickActions };
+};
+
+const pillActionButtonSx = (theme: Theme) => ({
+  width: 24,
+  height: 24,
+  p: 0,
+  borderRadius: 999,
+  color: ink(0.76),
+  transition: `${cssTransition("background-color")}, ${cssTransition("color")}, ${cssTransition("transform", duration.instant)}`,
+  "&:hover": {
+    backgroundColor: theme.vars?.palette.level3,
+    color: ink(1),
+  },
+  "&:active": {
+    transform: "scale(0.94)",
+    backgroundColor: theme.vars?.palette.level3,
+  },
+  "&.Mui-disabled": {
+    color: ink(0.32),
+  },
+  "&.Mui-focusVisible": {
+    outline: "2px solid",
+    outlineColor: accent.light.main,
+    outlineOffset: "2px",
+  },
+  ...theme.applyStyles("dark", {
+    color: onDark(0.82),
+    "&:hover": {
+      color: onDark(1),
+    },
+    "&.Mui-disabled": {
+      color: onDark(0.32),
+    },
+    "&.Mui-focusVisible": {
+      outlineColor: accent.dark.main,
+    },
+  }),
+});
+
+const stopMouseDown = (event: React.MouseEvent<HTMLElement>) => {
+  event.stopPropagation();
+};
+
+const CopyActionButton = ({
+  copyTextLabel,
+  copiedLabel,
+  onCopy,
+  prefersReducedMotion,
+}: {
+  copyTextLabel: string;
+  copiedLabel: string;
+  onCopy: () => Promise<boolean>;
+  prefersReducedMotion: boolean;
+}) => {
+  const [copied, setCopied] = useState(false);
+  const mountedRef = useRef(true);
+  const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const handleClick = () => {
+    clearTimeout(timerRef.current);
+    onCopy()
+      .then((ok) => {
+        if (!mountedRef.current || !ok) return;
+        setCopied(true);
+        timerRef.current = setTimeout(() => {
+          if (mountedRef.current) setCopied(false);
+        }, 1800);
+      })
+      .catch((error: unknown) => {
+        console.error("[mausvoice] copy transcript action failed", error);
+      });
+  };
+
+  return (
+    <Tooltip title={copied ? copiedLabel : copyTextLabel} placement="top">
+      <IconButton
+        size="small"
+        aria-label={copyTextLabel}
+        onMouseDown={stopMouseDown}
+        onClick={handleClick}
+        sx={pillActionButtonSx}
+      >
+        <AnimatePresence mode="popLayout" initial={false}>
+          <motion.span
+            key={copied ? "check" : "copy"}
+            initial={
+              prefersReducedMotion
+                ? false
+                : { opacity: 0, scale: 0.25, filter: "blur(4px)" }
+            }
+            animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
+            exit={
+              prefersReducedMotion
+                ? undefined
+                : { opacity: 0, scale: 0.25, filter: "blur(4px)" }
+            }
+            transition={springPop}
+            style={{ display: "inline-flex" }}
+          >
+            {copied ? (
+              <Check
+                size={14}
+                strokeWidth={1.9}
+                color="var(--app-palette-success-main)"
+                aria-hidden
+              />
+            ) : (
+              <Copy size={14} strokeWidth={1.9} aria-hidden />
+            )}
+          </motion.span>
+        </AnimatePresence>
+      </IconButton>
+    </Tooltip>
+  );
 };
 
 export const TranscriptionOptionsMenu = ({
   items,
+  quickActions,
+  onOpenChange,
 }: {
   items: MenuPopoverItem[];
+  quickActions: TranscriptionQuickActions;
+  onOpenChange?: (isOpen: boolean) => void;
 }) => {
   const intl = useIntl();
+  const optionsLabel = intl.formatMessage({ defaultMessage: "Options" });
   return (
-    <MenuPopoverBuilder
-      items={items}
-      anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-      transformOrigin={{ vertical: "top", horizontal: "right" }}
+    <Box
+      sx={(theme) => ({
+        display: "inline-flex",
+        alignItems: "center",
+        flexShrink: 0,
+        ml: "auto",
+        height: 26,
+        px: "2px",
+        gap: "2px",
+        borderRadius: 999,
+        backgroundColor: theme.vars?.palette.level2,
+      })}
     >
-      {({ ref, open, isOpen, close }) => (
-        <Button
-          ref={ref}
-          variant="text"
-          size="small"
-          aria-haspopup="menu"
-          aria-expanded={isOpen}
-          onMouseDown={(event) => {
-            event.stopPropagation();
-          }}
-          onClick={(event) => {
-            if (isOpen) {
-              close();
-            } else {
-              open(event);
-            }
-          }}
-          sx={(theme) => ({
-            textTransform: "none",
-            borderRadius: 999,
-            flexShrink: 0,
-            ml: "auto",
-            height: 26,
-            minWidth: 0,
-            px: 1.25,
-            gap: 0.5,
-            fontSize: 12,
-            fontWeight: theme.typography.fontWeightMedium,
-            color: ink(0.78),
-            backgroundColor: theme.vars?.palette.level2,
-            transition: `${cssTransition("background-color")}, ${cssTransition("color")}, ${cssTransition("transform", duration.instant)}`,
-            "&:hover": {
-              backgroundColor: theme.vars?.palette.level3,
-              color: ink(1),
-            },
-            "&:active": {
-              transform: "scale(0.97)",
-            },
-            "&.Mui-focusVisible": {
-              outline: "2px solid",
-              outlineColor: accent.light.main,
-              outlineOffset: "2px",
-            },
-            ...theme.applyStyles("dark", {
-              color: onDark(0.85),
-              "&:hover": {
-                color: onDark(1),
-              },
-              "&.Mui-focusVisible": {
-                outlineColor: accent.dark.main,
-              },
-            }),
-          })}
-        >
-          {intl.formatMessage({ defaultMessage: "Options" })}
-          <Box
-            aria-hidden
-            component="span"
-            sx={(theme) => ({
-              width: "1px",
-              height: 12,
-              backgroundColor: ink(0.18),
-              ...theme.applyStyles("dark", {
-                backgroundColor: onDark(0.2),
-              }),
-            })}
-          />
-          <ChevronDown size={13} strokeWidth={1.7} aria-hidden />
-        </Button>
-      )}
-    </MenuPopoverBuilder>
+      <CopyActionButton
+        copyTextLabel={quickActions.copyTextLabel}
+        copiedLabel={quickActions.copiedLabel}
+        onCopy={quickActions.onCopy}
+        prefersReducedMotion={quickActions.prefersReducedMotion}
+      />
+      {quickActions.hasAudio ? (
+        <Tooltip title={quickActions.retranscribeLabel} placement="top">
+          <span style={{ display: "inline-flex" }}>
+            <IconButton
+              size="small"
+              aria-label={quickActions.retranscribeLabel}
+              aria-busy={quickActions.isRetranscribing || undefined}
+              disabled={quickActions.isRetranscribing}
+              onMouseDown={stopMouseDown}
+              onClick={quickActions.onRetranscribe}
+              sx={pillActionButtonSx}
+            >
+              {retranscribeLeadingIcon({
+                isRetranscribing: quickActions.isRetranscribing,
+                prefersReducedMotion: quickActions.prefersReducedMotion,
+                didRetranscribe: quickActions.didRetranscribe,
+              })}
+            </IconButton>
+          </span>
+        </Tooltip>
+      ) : null}
+      <Box
+        aria-hidden
+        component="span"
+        sx={(theme) => ({
+          width: "1px",
+          height: 12,
+          mx: "1px",
+          flexShrink: 0,
+          backgroundColor: ink(0.18),
+          ...theme.applyStyles("dark", {
+            backgroundColor: onDark(0.2),
+          }),
+        })}
+      />
+      <MenuPopoverBuilder
+        items={items}
+        onOpenChange={onOpenChange}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+      >
+        {({ ref, open, isOpen, close }) => (
+          <Tooltip title={isOpen ? "" : optionsLabel} placement="top">
+            <IconButton
+              ref={ref}
+              size="small"
+              aria-label={optionsLabel}
+              aria-haspopup="menu"
+              aria-expanded={isOpen}
+              onMouseDown={stopMouseDown}
+              onClick={(event) => {
+                if (isOpen) {
+                  close();
+                } else {
+                  open(event);
+                }
+              }}
+              sx={pillActionButtonSx}
+            >
+              <ChevronDown
+                size={14}
+                strokeWidth={1.9}
+                aria-hidden
+                style={{
+                  transform: isOpen ? "rotate(180deg)" : "none",
+                  transition: cssTransition("transform"),
+                }}
+              />
+            </IconButton>
+          </Tooltip>
+        )}
+      </MenuPopoverBuilder>
+    </Box>
   );
 };

@@ -1,4 +1,4 @@
-import { Box, Button, Chip, Stack, Typography } from "@mui/material";
+import { Box, Button, Chip, Divider, Stack, Typography } from "@mui/material";
 import { useCallback, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 import { isEditableTarget, useContextMenu } from "../common/ContextMenu";
@@ -96,8 +96,10 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
   const isRemoteTranscript = transcription?.remoteStatus === "received";
   const isSentToRemote = transcription?.remoteStatus === "sent";
 
-  const { optionsItems, contextMenuItems } = useTranscriptionMenuItems(id);
+  const { optionsItems, contextMenuItems, quickActions } =
+    useTranscriptionMenuItems(id);
   const ctxMenu = useContextMenu();
+  const [menuOpen, setMenuOpen] = useState(false);
   const [transcriptExpanded, setTranscriptExpanded] = useState(false);
   const [transcriptOverflowing, setTranscriptOverflowing] = useState(false);
 
@@ -122,9 +124,11 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
       component="div"
       data-transcription-row={id}
       onContextMenu={handleContextMenu}
-      sx={{ mb: 1.5 }}
     >
-      <Box sx={transcriptionCardSx}>
+      <Box
+        data-menu-open={menuOpen ? "true" : undefined}
+        sx={transcriptionCardSx}
+      >
         <Stack
           direction="row"
           spacing={1.5}
@@ -155,7 +159,11 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
               disabled={isRetranscribing}
             />
           ) : null}
-          <TranscriptionOptionsMenu items={optionsItems} />
+          <TranscriptionOptionsMenu
+            items={optionsItems}
+            quickActions={quickActions}
+            onOpenChange={setMenuOpen}
+          />
         </Stack>
         <TypographyWithMore
           variant="body2"
@@ -165,7 +173,7 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
           onExpandedChange={setTranscriptExpanded}
           onOverflowChange={setTranscriptOverflowing}
           hideToggle
-          sx={{ mt: 1, lineHeight: 1.36 }}
+          sx={{ mt: 0.75, lineHeight: 1.36 }}
         >
           {transcription?.transcript}
         </TypographyWithMore>
@@ -173,7 +181,7 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
           direction="row"
           sx={{
             alignItems: "center",
-            mt: 1,
+            mt: 0.75,
             flexWrap: "wrap",
             rowGap: 0.5,
             columnGap: 1.5,
@@ -213,7 +221,8 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
                 sx={(theme) => ({
                   textTransform: "none",
                   minWidth: 0,
-                  minHeight: 24,
+                  minHeight: 20,
+                  py: 0,
                   px: 0.5,
                   fontSize: 12,
                   fontWeight: theme.typography.fontWeightMedium,
@@ -250,6 +259,7 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
           </Stack>
         </Stack>
       </Box>
+      <Divider sx={{ my: 0.5 }} />
       {ctxMenu.renderMenu()}
     </Box>
   );
