@@ -30,7 +30,7 @@ export const AIPostProcessingDialog = () => {
     <Dialog
       open={open}
       onClose={handleClose}
-      maxWidth="sm"
+      maxWidth="md"
       fullWidth
       aria-labelledby={titleId}
     >

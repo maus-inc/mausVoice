@@ -322,6 +322,56 @@ describe("LocalStyleProfilesSettings", () => {
     });
   });
 
+  it("shows one section at a time and keeps the rest a click away", () => {
+    seed();
+    render();
+
+    expect(
+      container.querySelector("#setting-local-style-fillers"),
+    ).not.toBeNull();
+    expect(container.querySelector("#setting-local-style-spelling")).toBeNull();
+
+    const tab = must(
+      Array.from(container.querySelectorAll<HTMLElement>('[role="tab"]')).find(
+        (candidate) => candidate.textContent?.startsWith("Grammar"),
+      ) ?? null,
+      "grammar tab",
+    );
+    act(() => tab.click());
+
+    expect(container.querySelector("#setting-local-style-fillers")).toBeNull();
+    expect(
+      container.querySelector("#setting-local-style-spelling"),
+    ).not.toBeNull();
+  });
+
+  it("marks the section that holds a change from the defaults", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: { default: { grammar: { spelling: false } } },
+        custom: [],
+      };
+    });
+    render();
+
+    const tabs = Array.from(
+      container.querySelectorAll<HTMLElement>('[role="tab"]'),
+    );
+    const grammar = must(
+      tabs.find((candidate) => candidate.textContent?.startsWith("Grammar")) ??
+        null,
+      "grammar tab",
+    );
+    const writing = must(
+      tabs.find((candidate) => candidate.textContent?.startsWith("Writing")) ??
+        null,
+      "writing tab",
+    );
+
+    expect(grammar.textContent).toContain("customized");
+    expect(writing.textContent).not.toContain("customized");
+  });
+
   it("stores correction strictness for the style being tuned", () => {
     seed();
     render();

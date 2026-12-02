@@ -10,10 +10,11 @@ import { getEffectivePostProcessingMode } from "../../utils/user.utils";
 import { type PostProcessingMode } from "../../types/ai.types";
 import { AnimateSwitch } from "../common/AnimateIn";
 import { SegmentedControl } from "../common/SegmentedControl";
-import { LocalModeNotice } from "../styling/LocalModeNotice";
 import { LocalStylingNotice } from "../styling/LocalStylingNotice";
+import { PowerOff } from "lucide-react";
 import { ApiKeyList } from "./ApiKeyList";
 import { LocalStyleProfilesSettings } from "./LocalStyleProfilesSettings";
+import { SettingsNoticeCard } from "./SettingsNoticeCard";
 
 export const AIPostProcessingConfiguration = () => {
   const intl = useIntl();
@@ -55,18 +56,18 @@ export const AIPostProcessingConfiguration = () => {
         ariaLabel={intl.formatMessage({
           defaultMessage: "Post-processing mode",
         })}
-        align="center"
       />
 
       <AnimateSwitch activeKey={effectiveMode}>
-        {effectiveMode === "local" && (
-          <Stack spacing={2} sx={{ width: "100%" }}>
-            <LocalModeNotice />
-            <LocalStyleProfilesSettings />
-          </Stack>
-        )}
+        {effectiveMode === "local" && <LocalStyleProfilesSettings />}
 
-        {effectiveMode === "none" && <LocalStylingNotice />}
+        {effectiveMode === "none" && (
+          <SettingsNoticeCard
+            icon={<PowerOff size={18} strokeWidth={1.9} aria-hidden />}
+          >
+            <LocalStylingNotice />
+          </SettingsNoticeCard>
+        )}
 
         {effectiveMode === "api" && (
           <ApiKeyList
