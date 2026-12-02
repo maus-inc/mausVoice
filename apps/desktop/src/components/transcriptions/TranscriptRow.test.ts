@@ -228,6 +228,32 @@ describe("TranscriptionRow card composition", () => {
       container.querySelector('button[aria-haspopup="menu"]'),
     ).not.toBeNull();
     expect(row?.querySelector("hr.MuiDivider-root")).not.toBeNull();
+
+    // Equal flanking 1 1 0 lanes keep the audio pill horizontally centered in the top row.
+    const topRow = card?.firstElementChild as HTMLElement | null;
+    expect(topRow?.children).toHaveLength(3);
+    const leftLane = topRow?.children[0] as HTMLElement;
+    const rightLane = topRow?.children[2] as HTMLElement;
+    expect(getComputedStyle(leftLane).flexGrow).toBe("1");
+    expect(getComputedStyle(leftLane).flexBasis).toBe("0px");
+    expect(getComputedStyle(rightLane).flexGrow).toBe("1");
+    expect(getComputedStyle(rightLane).flexBasis).toBe("0px");
+    expect(getComputedStyle(rightLane).justifyContent).toBe("flex-end");
+
+    // Chevron trigger matches the right half-semicircle section rather than a full circle.
+    const copyButton = container.querySelector<HTMLElement>(
+      'button[aria-label="Copy text"]',
+    )!;
+    const chevronButton = container.querySelector<HTMLElement>(
+      'button[aria-haspopup="menu"]',
+    )!;
+    expect(getComputedStyle(copyButton).borderRadius).toContain("999");
+    const chevronStyle = getComputedStyle(chevronButton);
+    expect(chevronStyle.height).toBe("26px");
+    expect(chevronStyle.borderTopLeftRadius).toBe("0px");
+    expect(chevronStyle.borderBottomLeftRadius).toBe("0px");
+    expect(chevronStyle.borderTopRightRadius).toContain("999");
+    expect(chevronStyle.borderBottomRightRadius).toContain("999");
   });
 
   it("uses an unlined card shell with a hover-only fading gradient", () => {

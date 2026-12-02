@@ -40,11 +40,22 @@ export const HistoryListSkeleton = ({ rows = 3 }: HistoryListSkeletonProps) => {
         <Box key={`${firstLine}-${secondLine}`}>
           <Box sx={[transcriptionCardSx, { pointerEvents: "none" }]}>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-              <Box sx={{ ...barSx, width: 48, height: 12 }} />
+              <Box
+                sx={{
+                  flex: "1 1 0px",
+                  minWidth: "max-content",
+                  display: "flex",
+                  alignItems: "center",
+                }}
+              >
+                <Box sx={{ ...barSx, width: 48, height: 12 }} />
+              </Box>
               <Box
                 sx={{
                   ...barSx,
-                  flex: "1 1 0",
+                  flex: "0 1 236px",
+                  width: "100%",
+                  maxWidth: 236,
                   minWidth: 0,
                   height: 26,
                   borderRadius: 999,
@@ -52,13 +63,23 @@ export const HistoryListSkeleton = ({ rows = 3 }: HistoryListSkeletonProps) => {
               />
               <Box
                 sx={{
-                  ...barSx,
-                  width: 82,
-                  height: 26,
-                  borderRadius: 999,
-                  flexShrink: 0,
+                  flex: "1 1 0px",
+                  minWidth: "max-content",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "flex-end",
                 }}
-              />
+              >
+                <Box
+                  sx={{
+                    ...barSx,
+                    width: 82,
+                    height: 26,
+                    borderRadius: 999,
+                    flexShrink: 0,
+                  }}
+                />
+              </Box>
             </Box>
             <Stack spacing={0.75} sx={{ mt: 0.75 }}>
               <Box sx={{ ...barSx, width: firstLine, height: 15 }} />

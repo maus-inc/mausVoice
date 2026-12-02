@@ -7,8 +7,8 @@
  * components/transcriptions/AudioPlayerPill.tsx + utils/audio-playback.utils,
  * while reusing the real AudioPlaybackButton (MetalChrome circle + springPop)
  * and AudioWaveformBars (GPU-composited translateX progress veil + reduced-motion):
- *  radius 999 · 1px divider border · level1 · px1 py0.25 gap1 · flex 1 1 0 ·
- *  minWidth 0 · maxWidth 350 (fills the card top row next to time + Options) ·
+ *  radius 999 · 1px divider border · level1 · px1 py0.25 gap1 · flex 0 1 236px ·
+ *  minWidth 0 · maxWidth 236 (centered in card top row between time + Options) ·
  *  IconButton p0.5 · body2 secondary tnum duration minWidth 42 ·
  *  bars: width clamp 2–4, gap 2, count 24–120 (default 58),
  *  height 35+value*55%, radius spacing 0.25, primary.main fill,
@@ -130,7 +130,7 @@ export const AudioPlayerPillPreview = ({
   autoplay?: boolean;
 }) => {
   const intl = useIntl();
-  const maxWidth = useSpecValue("audio-player-pill", "max-width", 350);
+  const maxWidth = useSpecValue("audio-player-pill", "max-width", 236);
   const { isPlaying, setIsPlaying, progress, handleScrubKeyDown } =
     useSimulatedPlayback({ autoplay, durationMs, disabled });
   const [waveformWidth, setWaveformWidth] = useState(0);

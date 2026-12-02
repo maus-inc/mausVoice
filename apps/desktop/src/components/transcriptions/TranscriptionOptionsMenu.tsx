@@ -587,6 +587,59 @@ const pillActionButtonSx = (theme: Theme) => ({
   }),
 });
 
+const pillChevronButtonSx = (theme: Theme) => ({
+  height: 26,
+  minWidth: 28,
+  width: 28,
+  pl: "5px",
+  pr: "7px",
+  py: 0,
+  borderTopLeftRadius: 0,
+  borderBottomLeftRadius: 0,
+  borderTopRightRadius: 999,
+  borderBottomRightRadius: 999,
+  color: ink(0.76),
+  transition: `${cssTransition("background-color")}, ${cssTransition("color")}`,
+  "& > span": {
+    display: "inline-flex",
+    transition: cssTransition("transform", duration.instant),
+  },
+  "&:hover, &[aria-expanded='true']": {
+    backgroundColor: theme.vars?.palette.level3,
+    color: ink(1),
+  },
+  "&:active": {
+    backgroundColor: theme.vars?.palette.level3,
+    "& > span": {
+      transform: "scale(0.92)",
+    },
+  },
+  "&.Mui-disabled": {
+    color: ink(0.32),
+  },
+  "&.Mui-focusVisible": {
+    outline: "2px solid",
+    outlineColor: accent.light.main,
+    outlineOffset: "2px",
+  },
+  ...theme.applyStyles("dark", {
+    color: onDark(0.82),
+    "&:hover, &[aria-expanded='true']": {
+      backgroundColor: theme.vars?.palette.level3,
+      color: onDark(1),
+    },
+    "&:active": {
+      backgroundColor: theme.vars?.palette.level3,
+    },
+    "&.Mui-disabled": {
+      color: onDark(0.32),
+    },
+    "&.Mui-focusVisible": {
+      outlineColor: accent.dark.main,
+    },
+  }),
+});
+
 const stopMouseDown = (event: React.MouseEvent<HTMLElement>) => {
   event.stopPropagation();
 };
@@ -713,46 +766,49 @@ export const TranscriptionOptionsMenu = ({
         flexShrink: 0,
         ml: "auto",
         height: 26,
-        px: "2px",
-        gap: "2px",
+        pl: "1px",
+        pr: 0,
         borderRadius: 999,
         backgroundColor: theme.vars?.palette.level2,
       })}
     >
-      <CopyActionButton
-        copyTextLabel={quickActions.copyTextLabel}
-        copiedLabel={quickActions.copiedLabel}
-        onCopy={quickActions.onCopy}
-        prefersReducedMotion={quickActions.prefersReducedMotion}
-      />
-      {quickActions.hasAudio ? (
-        <Tooltip title={quickActions.retranscribeLabel} placement="top">
-          <span style={{ display: "inline-flex" }}>
-            <IconButton
-              size="small"
-              aria-label={quickActions.retranscribeLabel}
-              aria-busy={quickActions.isRetranscribing || undefined}
-              disabled={quickActions.isRetranscribing}
-              onMouseDown={stopMouseDown}
-              onClick={quickActions.onRetranscribe}
-              sx={pillActionButtonSx}
-            >
-              {retranscribeLeadingIcon({
-                isRetranscribing: quickActions.isRetranscribing,
-                prefersReducedMotion: quickActions.prefersReducedMotion,
-                didRetranscribe: quickActions.didRetranscribe,
-              })}
-            </IconButton>
-          </span>
-        </Tooltip>
-      ) : null}
+      <Box sx={{ display: "inline-flex", alignItems: "center", gap: "2px" }}>
+        <CopyActionButton
+          copyTextLabel={quickActions.copyTextLabel}
+          copiedLabel={quickActions.copiedLabel}
+          onCopy={quickActions.onCopy}
+          prefersReducedMotion={quickActions.prefersReducedMotion}
+        />
+        {quickActions.hasAudio ? (
+          <Tooltip title={quickActions.retranscribeLabel} placement="top">
+            <span style={{ display: "inline-flex" }}>
+              <IconButton
+                size="small"
+                aria-label={quickActions.retranscribeLabel}
+                aria-busy={quickActions.isRetranscribing || undefined}
+                disabled={quickActions.isRetranscribing}
+                onMouseDown={stopMouseDown}
+                onClick={quickActions.onRetranscribe}
+                sx={pillActionButtonSx}
+              >
+                {retranscribeLeadingIcon({
+                  isRetranscribing: quickActions.isRetranscribing,
+                  prefersReducedMotion: quickActions.prefersReducedMotion,
+                  didRetranscribe: quickActions.didRetranscribe,
+                })}
+              </IconButton>
+            </span>
+          </Tooltip>
+        ) : null}
+      </Box>
       <Box
         aria-hidden
         component="span"
         sx={(theme) => ({
           width: "1px",
           height: 12,
-          mx: "1px",
+          ml: "3px",
+          mr: 0,
           flexShrink: 0,
           backgroundColor: ink(0.18),
           ...theme.applyStyles("dark", {
@@ -782,17 +838,19 @@ export const TranscriptionOptionsMenu = ({
                   open(event);
                 }
               }}
-              sx={pillActionButtonSx}
+              sx={pillChevronButtonSx}
             >
-              <ChevronDown
-                size={14}
-                strokeWidth={1.9}
-                aria-hidden
-                style={{
-                  transform: isOpen ? "rotate(180deg)" : "none",
-                  transition: cssTransition("transform"),
-                }}
-              />
+              <span>
+                <ChevronDown
+                  size={14}
+                  strokeWidth={1.9}
+                  aria-hidden
+                  style={{
+                    transform: isOpen ? "rotate(180deg)" : "none",
+                    transition: cssTransition("transform"),
+                  }}
+                />
+              </span>
             </IconButton>
           </Tooltip>
         )}

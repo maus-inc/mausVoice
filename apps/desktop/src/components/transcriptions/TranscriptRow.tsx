@@ -241,23 +241,32 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
           useFlexGap
           sx={{ alignItems: "center" }}
         >
-          <Typography
-            component="span"
-            sx={(theme) => ({
-              fontSize: 12,
-              lineHeight: 1,
-              fontWeight: theme.typography.fontWeightMedium,
-              fontFeatureSettings: '"tnum"',
-              whiteSpace: "nowrap",
-              flexShrink: 0,
-              color: ink(0.6),
-              ...theme.applyStyles("dark", {
-                color: onDark(0.66),
-              }),
-            })}
+          <Box
+            sx={{
+              flex: "1 1 0px",
+              minWidth: "max-content",
+              display: "flex",
+              alignItems: "center",
+            }}
           >
-            {timeLabel}
-          </Typography>
+            <Typography
+              component="span"
+              sx={(theme) => ({
+                fontSize: 12,
+                lineHeight: 1,
+                fontWeight: theme.typography.fontWeightMedium,
+                fontFeatureSettings: '"tnum"',
+                whiteSpace: "nowrap",
+                flexShrink: 0,
+                color: ink(0.6),
+                ...theme.applyStyles("dark", {
+                  color: onDark(0.66),
+                }),
+              })}
+            >
+              {timeLabel}
+            </Typography>
+          </Box>
           {audioSnapshot ? (
             <AudioPlayerPill
               transcriptionId={id}
@@ -265,11 +274,21 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
               disabled={isRetranscribing}
             />
           ) : null}
-          <TranscriptionOptionsMenu
-            items={optionsItems}
-            quickActions={quickActions}
-            onOpenChange={setMenuOpen}
-          />
+          <Box
+            sx={{
+              flex: "1 1 0px",
+              minWidth: "max-content",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "flex-end",
+            }}
+          >
+            <TranscriptionOptionsMenu
+              items={optionsItems}
+              quickActions={quickActions}
+              onOpenChange={setMenuOpen}
+            />
+          </Box>
         </Stack>
         <TypographyWithMore
           variant="body2"
