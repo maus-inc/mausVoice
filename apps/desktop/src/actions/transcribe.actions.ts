@@ -31,6 +31,7 @@ import {
 } from "../utils/incognito.utils";
 import {
   coerceToDictationLanguage,
+  KEYBOARD_LAYOUT_LANGUAGE,
   mapDictationLanguageToWhisperLanguage,
 } from "../utils/language.utils";
 import { encodeRecordedAudio } from "../utils/recorded-audio.utils";
@@ -419,7 +420,18 @@ type RunPostProcessingRequestArgs = {
 const fallbackValue = (value: Nullable<string>, fallback: string): string =>
   value ?? fallback;
 
-const resolvePostProcessingLanguage = async (
+const resolveDictationLanguage = async (
+  state: AppState,
+  override?: string,
+): Promise<string> => {
+  const language = override ?? getMyDictationLanguage(state);
+  return language === KEYBOARD_LAYOUT_LANGUAGE
+    ? await loadMyEffectiveDictationLanguage(state)
+    : language;
+};
+
+/** The language the provider prompt names, coerced to a supported code. */
+const resolvePromptLanguage = async (
   state: AppState,
   override?: string,
 ): Promise<string> =>
@@ -934,7 +946,7 @@ const runPostProcessingRequest = async ({
     genProvider,
   });
 
-  const dictationLanguage = await resolvePostProcessingLanguage(
+  const dictationLanguage = await resolvePromptLanguage(
     state,
     dictationLanguageOverride,
   );
@@ -1088,8 +1100,8 @@ const pushLocalUnsupportedWarning = (
 
 type RoutablePostProcessInput = Pick<
   PostProcessInput,
-  "rawTranscript" | "toneId" | "dictationLanguage" | "onPolishStart"
->;
+  "rawTranscript" | "toneId" | "onPolishStart"
+> & { dictationLanguage: string };
 
 const applyLocalModePostProcessing = (
   {
@@ -1110,7 +1122,7 @@ const applyLocalModePostProcessing = (
     warnings,
     reason: "local-mode",
     dictionaryTerms: getFastStyleDictionaryTerms(state),
-    language: dictationLanguage ?? getMyDictationLanguage(state),
+    language: dictationLanguage,
   });
   if (local !== null) return local.styled;
 
@@ -1140,7 +1152,7 @@ const applyNoProviderFallback = (
     warnings,
     reason: "no-llm",
     dictionaryTerms: getFastStyleDictionaryTerms(state),
-    language: dictationLanguage ?? getMyDictationLanguage(state),
+    language: dictationLanguage,
   });
   if (fast !== null) {
     onPolishStart?.();
@@ -1152,11 +1164,7 @@ const applyNoProviderFallback = (
 };
 
 const applyShortInputRoute = (
-  {
-    rawTranscript,
-    toneId,
-    dictationLanguage,
-  }: Pick<PostProcessInput, "rawTranscript" | "toneId" | "dictationLanguage">,
+  { rawTranscript, toneId, dictationLanguage }: RoutablePostProcessInput,
   state: AppState,
   metadata: PostProcessMetadata,
   warnings: string[],
@@ -1167,19 +1175,18 @@ const applyShortInputRoute = (
   // three words as for three paragraphs; for three words it buys very little.
   // The decision and its reason are logged because the row records what ran,
   // not why.
-  // The import path knows the file's language; a live dictation carries it on
-  // the state, resolved the same way the transcription call resolved it.
-  const language = dictationLanguage ?? getMyDictationLanguage(state);
+  // The import path knows the file's language; a live dictation carries the
+  // language the router resolved, the same way the transcription call did.
   const route = resolvePostProcessingRoute({
     transcript: rawTranscript,
     toneId,
     enabled: state.settings.fastStyleShortDictationsEnabled,
-    language,
+    language: dictationLanguage,
   });
   if (route.route !== "local") return null;
 
   getLogger().info(
-    `Short dictation styled locally (${route.reason}), skipping the provider for tone=${toneId}, language=${language}`,
+    `Short dictation styled locally (${route.reason}), skipping the provider for tone=${toneId}, language=${dictationLanguage}`,
   );
   const fast = applyFastLocalStyle({
     rawTranscript,
@@ -1188,7 +1195,7 @@ const applyShortInputRoute = (
     warnings,
     reason: "short-input",
     dictionaryTerms: getFastStyleDictionaryTerms(state),
-    language,
+    language: dictationLanguage,
   });
   // The local transform produced nothing usable (filler-only input, or a
   // throw). The provider is still configured and the user asked it to style
@@ -1231,7 +1238,15 @@ const applyPostProcessing = async (
   metadata: PostProcessMetadata,
   warnings: string[],
 ): Promise<string> => {
-  const { rawTranscript, toneId, dictationLanguage, onPolishStart } = input;
+  const { rawTranscript, toneId, onPolishStart } = input;
+  // One resolution for every route. A keyboard-layout preference reaches the
+  // local rules as the language the keyboard reports rather than as a sentinel
+  // the English gate would reject. Every other preference passes through
+  // untouched, so a dictation in an unsupported language stays non-English.
+  const dictationLanguage = await resolveDictationLanguage(
+    state,
+    input.dictationLanguage,
+  );
   const tone = getToneById(state, toneId);
   const routed = applyPreProviderRoute(
     tone,

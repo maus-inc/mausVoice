@@ -1467,7 +1467,7 @@
   "yes_cancel": "Yes, cancel",
   "yesterday": "Yesterday",
   "you_can_create_this_style_without_a_preview_configure_a_text": "You can create this style without a preview. Configure a text-generation provider to try it.",
-  "you_can_keep_up_to_limit_profiles": "You can keep up to {limit} profiles.",
+  "you_can_keep_up_to_limit_local_styles_delete_one_to_create_a": "You can keep up to {limit} local styles. Delete one to create another.",
   "you_cannot_start_a_microphone_test_while_a_transcription_is": "You cannot start a microphone test while a transcription is in progress.",
   "you_have_unsaved_changes_closing_now_loses_them": "You have unsaved changes. Closing now loses them.",
   "you_may_need_to_reload_your_compositor_for_changes_to_take_e": "You may need to reload your compositor for changes to take effect.",

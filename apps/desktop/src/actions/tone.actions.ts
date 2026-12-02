@@ -22,6 +22,7 @@ import {
   isLocalDataClearRequested,
   withLocalDataWrite,
 } from "../utils/local-data-write-gate";
+import { clearDeletedToneAssignments } from "./app-target.actions";
 import { showErrorSnackbar, showSnackbar } from "./app.actions";
 import { showToast } from "./toast.actions";
 import { activateAndSelectTone, setSelectedToneId } from "./user.actions";
@@ -140,6 +141,7 @@ export const deleteTone = async (id: string): Promise<void> =>
         return;
       }
 
+      await clearDeletedToneAssignments(new Set([id]));
       showSnackbar("Tone deleted successfully", { mode: "success" });
     } catch (error) {
       console.error("Failed to delete tone", error);

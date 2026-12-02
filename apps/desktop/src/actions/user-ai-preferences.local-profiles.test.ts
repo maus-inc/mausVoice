@@ -8,6 +8,10 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn<() => Promise<UserPreferences | null>>(),
   save: vi.fn<(value: UserPreferences) => Promise<UserPreferences>>(),
   showError: vi.fn(),
+  clearAssignments: vi.fn<(toneIds: ReadonlySet<string>) => Promise<void>>(),
+}));
+vi.mock("./app-target.actions", () => ({
+  clearDeletedToneAssignments: mocks.clearAssignments,
 }));
 vi.mock("../repos", () => ({
   getUserPreferencesRepo: () => ({
@@ -60,6 +64,9 @@ beforeEach(() => {
 it("clears the selected style when its local profile is deleted", async () => {
   await setLocalStyleProfiles({ builtIn: {}, custom: [] });
 
+  expect(mocks.clearAssignments).toHaveBeenCalledWith(
+    new Set([localProfileToneId(profile.id)]),
+  );
   expect(getAppState().userPrefs?.activeToneId).toBeNull();
   expect(getAppState().tones.selectedToneId).toBeNull();
   expect(

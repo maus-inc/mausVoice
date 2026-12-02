@@ -24,7 +24,7 @@ import {
   withLocalDataWrite,
 } from "../utils/local-data-write-gate";
 import { showErrorSnackbar } from "./app.actions";
-import { setSelectedToneId } from "./user.actions";
+import { setSelectedToneId } from "./user-style.actions";
 
 // Reads and whole-row mutations share a queue so a late refresh cannot restore
 // a snapshot taken before a save. This is scoped to this renderer only.
@@ -173,6 +173,23 @@ export const setAppTargetTone = async (
     console.error("Failed to update app target tone", error);
     showAppTargetSaveError();
     return false;
+  }
+};
+
+/**
+ * Clears assignments that point at styles that no longer exist. A stale
+ * assignment resolves to nothing, so automatic styling would hand back the raw
+ * transcript for that app instead of the style the person meant to keep.
+ */
+export const clearDeletedToneAssignments = async (
+  toneIds: ReadonlySet<string>,
+): Promise<void> => {
+  if (toneIds.size === 0) return;
+  const stale = Object.values(getAppState().appTargetById).filter(
+    (target) => target.toneId != null && toneIds.has(target.toneId),
+  );
+  for (const target of stale) {
+    await setAppTargetTone(target.id, null);
   }
 };
 

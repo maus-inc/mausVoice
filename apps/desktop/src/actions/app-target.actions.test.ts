@@ -9,6 +9,7 @@ import {
   type LocalDataWriteLease,
 } from "../utils/local-data-write-gate";
 import {
+  clearDeletedToneAssignments,
   saveManualStyleForApp,
   loadAppTargets,
   setAppTargetTone,
@@ -385,5 +386,28 @@ describe("concurrent app target changes", () => {
     await expect(Promise.all([first, second])).resolves.toEqual([false, true]);
     expect(upsertAppTargetMock).toHaveBeenCalledTimes(2);
     expect(getAppState().appTargetById.app.typingSpeedMs).toBe(30);
+  });
+
+  it("clears an assignment that points at a deleted style", async () => {
+    seedAppTarget(targetWithTone("app", "email"));
+    upsertAppTargetMock.mockClear();
+
+    await clearDeletedToneAssignments(new Set(["email"]));
+
+    expect(getAppState().appTargetById.app.toneId).toBeNull();
+    expect(upsertAppTargetMock).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "app", toneId: null }),
+      expect.anything(),
+    );
+  });
+
+  it("leaves an assignment that points at a style that still exists", async () => {
+    seedAppTarget(targetWithTone("app", "email"));
+    upsertAppTargetMock.mockClear();
+
+    await clearDeletedToneAssignments(new Set(["default"]));
+
+    expect(getAppState().appTargetById.app.toneId).toBe("email");
+    expect(upsertAppTargetMock).not.toHaveBeenCalled();
   });
 });

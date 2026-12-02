@@ -70,6 +70,12 @@ describe("local style engine", () => {
     );
   });
 
+  it("leaves a single-quoted phrase out of the spelling rule", () => {
+    expect(run("He wrote 'recieve it twice' down.")).toBe(
+      "He wrote 'recieve it twice' down.",
+    );
+  });
+
   it("leaves a word that merely contains the aside untouched", () => {
     expect(run("sayou know what i mean builds fine")).toBe(
       "Sayou know what I mean builds fine.",

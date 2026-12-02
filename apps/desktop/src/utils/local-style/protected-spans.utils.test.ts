@@ -56,4 +56,48 @@ describe("findProtectedSpans", () => {
     expect(spans).toHaveLength(1);
     expect(spans[0].kinds).toEqual(["file-path"]);
   });
+
+  it("protects a single-quoted phrase", () => {
+    const text = "he called it 'the big one' and left";
+
+    expect(spanAt(text, 13, 26, [])?.kinds).toEqual(["quoted"]);
+  });
+
+  it("protects a fenced code block across lines", () => {
+    const text = "run this:\n```\nte h\n```\nthen stop";
+
+    expect(
+      findProtectedSpans(text, []).map((span) =>
+        text.slice(span.start, span.end),
+      ),
+    ).toContain("```\nte h\n```");
+  });
+
+  it("leaves a possessive apostrophe out of the quoted spans", () => {
+    const text = "the users' files are ready";
+
+    expect(
+      findProtectedSpans(text, []).map((span) => span.kinds[0]),
+    ).not.toContain("quoted");
+  });
+
+  it("protects a path whose folder name carries a capitalised space", () => {
+    const text = "open /Users/me/My Documents/README now";
+
+    expect(
+      findProtectedSpans(text, []).map((span) =>
+        text.slice(span.start, span.end),
+      ),
+    ).toContain("/Users/me/My Documents/README");
+  });
+
+  it("does not stretch a path across the prose that follows it", () => {
+    const text = "read /etc/hosts and then the /var/log file";
+
+    expect(
+      findProtectedSpans(text, []).map((span) =>
+        text.slice(span.start, span.end),
+      ),
+    ).toContain("/etc/hosts");
+  });
 });

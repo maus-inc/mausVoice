@@ -82,13 +82,25 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
     kind: "email",
     pattern: /\b[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+\b/gu,
   },
-  { kind: "code", pattern: /`[^`\n]{1,500}`/gu },
+  { kind: "code", pattern: /```[\s\S]{1,4000}?```/gu },
+  { kind: "code", pattern: /`[^`]{1,500}`/gu },
   { kind: "quoted", pattern: /"[^"\n]{1,500}"/gu },
   { kind: "quoted", pattern: /“[^”\n]{1,500}”/gu },
+  // A single-quoted phrase counts only when the opening quote starts a word,
+  // so possessives and contractions are left to the grammar rules. A phrase
+  // that itself contains an apostrophe cannot be told apart from its quotes,
+  // so it is not protected.
+  {
+    kind: "quoted",
+    pattern: /(?:^|(?<=[\s([{"“‘]))'[^'\n]{1,500}'(?=[\s.,!?;:)\]}”’]|$)/gu,
+  },
   {
     kind: "file-path",
+    // A segment may carry a space before a capitalised word, which is how a
+    // folder like "My Documents" appears, while ordinary prose after a path
+    // stays outside the match.
     pattern: new RegExp(
-      String.raw`(?:[\p{L}]:\\[^\s"'\x60]+|/(?:[${NAME_CHAR}]+/)+[${NAME_CHAR}]+)`,
+      String.raw`(?:[\p{L}]:\\[^\s"'\x60]+|/(?:[${NAME_CHAR}]+(?: [\p{Lu}][${NAME_CHAR}]*)*/)+[${NAME_CHAR}]+(?: [\p{Lu}][${NAME_CHAR}]*)*)`,
       "gu",
     ),
   },

@@ -47,7 +47,6 @@ import { getAppState, useAppStore } from "../../store";
 import { applyLocalStyle } from "../../utils/local-style/engine.utils";
 import { getLogger } from "../../utils/log.utils";
 import { visuallyHidden } from "../../styles/a11y";
-import { ConditionalTooltip } from "../common/ConditionalTooltip";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { LocalModeNotice } from "../styling/LocalModeNotice";
 import {
@@ -137,24 +136,24 @@ const sectionIsCustomized = (
   overrides: LocalStyleProfileOverrides,
   section: LocalSection,
 ): boolean => {
-  if (section === "corrections") {
-    return (
-      overrides.strictness !== undefined ||
-      Object.keys(overrides.cleanup ?? {}).length > 0
-    );
-  }
-  if (section === "grammar") {
-    return Object.keys(overrides.grammar ?? {}).length > 0;
-  }
-  return [
-    overrides.register,
-    overrides.concision,
-    overrides.contractions,
-    overrides.spellingVariant,
-    overrides.paragraphs,
-    overrides.listMarker,
-    overrides.headings,
-  ].some((value) => value !== undefined);
+  const values: Record<LocalSection, unknown[]> = {
+    corrections: [overrides.strictness, overrides.cleanup],
+    grammar: [overrides.grammar],
+    writing: [
+      overrides.register,
+      overrides.concision,
+      overrides.contractions,
+      overrides.spellingVariant,
+      overrides.paragraphs,
+      overrides.listMarker,
+      overrides.headings,
+    ],
+  };
+  return values[section].some(
+    (value) =>
+      value != null &&
+      (typeof value !== "object" || Object.keys(value).length > 0),
+  );
 };
 
 const cardFooterSx = {
@@ -234,6 +233,14 @@ const LocalProfileCard = ({
   <SettingGroup
     flush
     title={<FormattedMessage defaultMessage="Local styles" />}
+    description={
+      atProfileLimit ? (
+        <FormattedMessage
+          defaultMessage="You can keep up to {limit} local styles. Delete one to create another."
+          values={{ limit: LOCAL_PROFILE_LIMIT }}
+        />
+      ) : undefined
+    }
     action={
       <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
         {hasOverrides && (
@@ -241,26 +248,14 @@ const LocalProfileCard = ({
             <FormattedMessage defaultMessage="Reset to defaults" />
           </Button>
         )}
-        <ConditionalTooltip
-          enabled={atProfileLimit}
-          title={intl.formatMessage(
-            {
-              defaultMessage: "You can keep up to {limit} profiles.",
-            },
-            { limit: LOCAL_PROFILE_LIMIT },
-          )}
+        <Button
+          variant="outlined"
+          size="small"
+          onClick={onCreate}
+          disabled={atProfileLimit}
         >
-          <span>
-            <Button
-              variant="outlined"
-              size="small"
-              onClick={onCreate}
-              disabled={atProfileLimit}
-            >
-              <FormattedMessage defaultMessage="New profile" />
-            </Button>
-          </span>
-        </ConditionalTooltip>
+          <FormattedMessage defaultMessage="New profile" />
+        </Button>
       </Stack>
     }
   >
@@ -1172,6 +1167,27 @@ export const LocalStyleProfilesSettings = () => {
     grammar: sectionIsCustomized(overrides, "grammar"),
     writing: sectionIsCustomized(overrides, "writing"),
   };
+  const sectionContent: Record<LocalSection, ReactNode> = {
+    corrections: (
+      <LocalCorrectionsCard
+        intl={intl}
+        profile={profile}
+        updateProfile={updateProfile}
+      />
+    ),
+    grammar: (
+      <LocalGrammarCard profile={profile} updateProfile={updateProfile} />
+    ),
+    writing: (
+      <LocalWritingCard
+        intl={intl}
+        profile={profile}
+        format={profile.format}
+        showsListMarker={showsListMarker}
+        updateProfile={updateProfile}
+      />
+    ),
+  };
 
   return (
     <Box
@@ -1215,28 +1231,7 @@ export const LocalStyleProfilesSettings = () => {
             customized={customized}
             onChange={setSection}
           >
-            {section === "corrections" && (
-              <LocalCorrectionsCard
-                intl={intl}
-                profile={profile}
-                updateProfile={updateProfile}
-              />
-            )}
-            {section === "grammar" && (
-              <LocalGrammarCard
-                profile={profile}
-                updateProfile={updateProfile}
-              />
-            )}
-            {section === "writing" && (
-              <LocalWritingCard
-                intl={intl}
-                profile={profile}
-                format={profile.format}
-                showsListMarker={showsListMarker}
-                updateProfile={updateProfile}
-              />
-            )}
+            {sectionContent[section]}
           </LocalSectionTabs>
         </Stack>
         <Stack

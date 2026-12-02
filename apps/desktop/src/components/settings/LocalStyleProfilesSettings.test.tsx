@@ -4,7 +4,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { IntlProvider } from "react-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { LocalStyleProfilesConfig } from "../../utils/local-style/local-style.types";
+import {
+  LOCAL_PROFILE_LIMIT,
+  type LocalStyleProfilesConfig,
+} from "../../utils/local-style/local-style.types";
 
 const { setLocalStyleProfileOverridesMock, setLocalStyleProfilesMock } =
   vi.hoisted(() => ({
@@ -165,6 +168,32 @@ describe("LocalStyleProfilesSettings", () => {
         ],
       }),
     );
+  });
+
+  it("explains the profile limit in text instead of a hover tooltip", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: Array.from({ length: LOCAL_PROFILE_LIMIT }, (_, index) => ({
+          id: `p${index}`,
+          name: `Style ${index}`,
+          baseToneId: "default",
+          overrides: {},
+        })),
+      };
+    });
+    render();
+
+    expect(container.textContent).toContain(
+      "You can keep up to {limit} local styles. Delete one to create another.",
+    );
+    const button = must(
+      Array.from(container.querySelectorAll("button")).find((candidate) =>
+        candidate.textContent?.includes("New profile"),
+      ) ?? null,
+      "new profile button",
+    );
+    expect(button.disabled).toBe(true);
   });
 
   it("stores only the changed field so the base style still applies", () => {

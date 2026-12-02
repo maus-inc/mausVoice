@@ -2,12 +2,22 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../state/app.state";
 import { setAppState } from "../store";
 import { getDefaultSystemTones, VERBATIM_TONE_ID } from "../utils/tone.utils";
+import { KEYBOARD_LAYOUT_LANGUAGE } from "../utils/language.utils";
+import { LOCAL_USER_ID } from "../utils/user.utils";
 import type { Tone } from "@maus-inc/types";
 
-const { generateTextMock, getGenerateTextRepoMock } = vi.hoisted(() => ({
-  generateTextMock: vi.fn(),
-  getGenerateTextRepoMock: vi.fn(),
-}));
+const { generateTextMock, getGenerateTextRepoMock, invokeMock } = vi.hoisted(
+  () => ({
+    generateTextMock: vi.fn(),
+    getGenerateTextRepoMock: vi.fn(),
+    invokeMock: vi.fn(),
+  }),
+);
+
+vi.mock("@tauri-apps/api/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tauri-apps/api/core")>();
+  return { ...actual, invoke: invokeMock };
+});
 
 vi.mock("../repos", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../repos")>();
@@ -57,12 +67,43 @@ const seed = (mutate: (draft: typeof INITIAL_APP_STATE) => void): void => {
 describe("local-only post-processing", () => {
   beforeEach(() => {
     generateTextMock.mockReset();
+    invokeMock.mockReset().mockResolvedValue("en");
     getGenerateTextRepoMock.mockReset().mockReturnValue({
       repo: { generateText: generateTextMock },
       apiKeyId: "key-1",
       provider: "openai",
       warnings: [],
     });
+  });
+
+  it("styles a dictation whose language follows the keyboard layout", async () => {
+    seed((draft) => {
+      draft.userById[LOCAL_USER_ID] = {
+        id: LOCAL_USER_ID,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        name: "Tester",
+        onboarded: true,
+        playInteractionChime: true,
+        hasFinishedTutorial: true,
+        wordsThisMonth: 0,
+        wordsTotal: 0,
+        stylingMode: "manual",
+        selectedToneId: "default",
+        activeToneIds: ["default"],
+        preferredLanguage: KEYBOARD_LAYOUT_LANGUAGE,
+      };
+    });
+
+    const result = await postProcessTranscript({
+      rawTranscript: LONG_DICTATION,
+      toneId: "default",
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith("get_keyboard_language");
+    expect(result.metadata.postProcessMode).toBe("local");
+    expect(result.transcript).not.toBe(LONG_DICTATION);
+    expect(generateTextMock).not.toHaveBeenCalled();
   });
 
   it("styles a long dictation without calling the provider", async () => {

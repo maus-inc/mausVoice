@@ -21,6 +21,7 @@ import {
   normalizeLocalWhisperModel,
   normalizeTranscriptionDevice,
 } from "../utils/local-transcription.utils";
+import { clearDeletedToneAssignments } from "./app-target.actions";
 import { updateUserPreferences } from "./user-actions-core";
 
 /**
@@ -149,7 +150,7 @@ export const setLocalStyleProfiles = (
         preferences.activeToneId = null;
       }
     },
-  );
+  ).then(() => clearDeletedToneAssignments(removedToneIds));
 };
 
 export const setLocalStyleProfileOverrides = (
