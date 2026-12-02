@@ -134,50 +134,31 @@ The pill is the only surface that follows a pointer for a living, so it carries 
 clearest version of the rules above. `packages/rust_pill_shared/src/edge.rs` holds two
 maps and `drag.rs` holds one spring.
 
-`drag_point` is the held map and it tracks the pointer 1:1 in the middle of the screen.
-The last 12px before an edge is a rubber band, `EDGE_REST_GAP` 12px down to
-`EDGE_DRAG_FLOOR` 6px, with unit slope where it leaves the line and an asymptote at the
-floor: a pointer on the screen boundary puts the window 6.2px out. That is the give: the hand keeps moving, the pill keeps answering, and neither a
-wall nor a lag appears.
-
-`rest_point` is where a pill belongs: the resting line, 12px from every exposed edge.
+`drag_point` is the held map: 1:1 with the pointer until the last 12px before an edge,
+where a rubber band runs from `EDGE_REST_GAP` 12px down to `EDGE_DRAG_FLOOR` 6px with
+unit slope at the line and an asymptote at the floor. A pointer on the screen boundary
+puts the window 6.2px out, so the hand keeps moving and the pill keeps answering.
+`rest_point` is where a pill belongs, 12px from every exposed edge.
 
 The return is the only spring in the held path, and it runs on a displacement between
-the two maps, never on the window position. Stiffness 140, critically damped, is slower
+the two maps, never on the window position. Stiffness 140, critically damped, slower
 than Material 3's slow-spatial spring on purpose. Its target is zero while the pointer
-moves, so the hand is never lagged; after `EDGE_DWELL` 0.16s of stillness the target
-becomes the distance to the resting line and the window eases the 5.8px there in 0.77s
-of travel — 0.93s from the moment the hand stops, the dwell included — measured frame by
-frame on the controller, never moving more than 0.43px in a frame and only 0.16px in the
-first. Moving again zeroes the target and the displacement decays over about 0.15s rather
-than snapping. Stiffer springs were measured and rejected: 300 covered the same travel in
-0.45s and read as a correction rather than as motion, which is exactly the failure this
-distance is short enough to invite. The displacement is clamped at zero so it only ever moves the window away from
-the boundary.
+moves; after `EDGE_DWELL` 0.16s of stillness the target becomes the distance to the
+resting line and the window eases there in 0.77s of travel. Moving again zeroes the
+target, so the displacement decays instead of snapping. A stiffer spring covers the
+same distance in fewer frames and reads as a correction rather than motion.
 
 Stillness is `EDGE_STILL_RADIUS`, a 1px disc around the point the pointer came to rest
-at, not a speed. A hand rattling by a pixel stays inside it, so the return runs once
-instead of toggling; a hand moving faster than about 6px/s leaves it in under two
-frames, so the return cannot start under a moving hand. A creep slower than that is
-counted as resting, which is why moving again hands the window straight back.
-
-A release uses the settle spring at `SETTLE_STIFFNESS` 220 and lands on `rest_point`,
-starting from the window's own velocity at that moment — the pointer's plus the
-displacement's — so a release in the middle of a return continues it rather than
-stopping the window and drawing the same travel again from rest.
-Reduced motion places both maps directly, with no spring in the held path and no glide
-on release.
-
-A release uses the settle spring at `SETTLE_STIFFNESS` 220 and lands on `rest_point`.
-Reduced motion places both maps directly, with no spring in the held path and no glide
-on release.
+at, not a speed: a rattling hand stays inside it and the return runs once, while a hand
+moving at about 6px/s leaves it and the return never starts. A release uses the settle
+spring at `SETTLE_STIFFNESS` 220 and lands on `rest_point` from the window's own
+velocity, so a release mid-return continues it. Reduced motion places both maps
+directly, with no spring in the held path and no glide on release.
 
 `node scripts/verify/pill-harness.mjs record docs/visual-verification/pill-scenarios/drag-to-edge.json`
-drives a drag with real pointer events on a headless display, which covers the single-display
-case. What it cannot do is change the display under the pill, so the rest still needs a real
-screen: pull into each edge and corner slowly and fast, hold still at the boundary, and watch
-for a jump on press, a lost grab offset, a return that starts while the hand is moving, or a
-return that snaps instead of easing.
+drives a drag with real pointer events on a headless display, which covers the
+single-display case. It cannot change the display under the pill, so the multi-monitor
+cases still need a real screen.
 
 ## Review checklist
 

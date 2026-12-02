@@ -34,8 +34,6 @@ Run compile, clippy, and test gates locally, and leave installer bundling and si
 
 Run `CHROMEDRIVER_SKIP_DOWNLOAD=true pnpm install --frozen-lockfile` (or `--ignore-scripts` when only `vitest` and `tsc` are needed, noting that `turbo run build` needs the `esbuild` and `sharp` postinstalls). When running `pnpm --filter desktop test:webdriver`, put `drivers/chromedriver-*` and `drivers/tauri-driver` from `vendor/sandbox-toolchain` on `PATH` instead of relying on the npm postinstall download.
 
-`node --test scripts/ci/*.test.mjs` needs two root devDependencies that a fresh checkout does not have: `smol-toml` for `scripts/ci/dev-surface-contracts.test.mjs` and the `fallow` binary for `scripts/ci/fallow.test.mjs`. `npm install --no-save --no-package-lock fallow@3.38.1 smol-toml` from the repository root writes only the gitignored `node_modules`, needs nothing but `registry.npmjs.org`, and makes the whole CI test directory pass without installing the workspace.
-
 ## Accepted environment limits
 
 These constraints belong to the sandbox runtime itself and cannot be closed by vendoring files. Report them explicitly when a change depends on them, and verify them on CI or a developer machine.
@@ -45,24 +43,6 @@ These constraints belong to the sandbox runtime itself and cannot be closed by v
 - **Native macOS and Windows linking and execution.** Cross-target `rust-std` in `vendor/sandbox-toolchain` supports `cargo check --target` for `x86_64-pc-windows-msvc` and `aarch64-apple-darwin`, but linking and executing platform-specific code (`#[cfg(windows)]`, `#[cfg(target_os = "macos")]`, `apps/windows-installer`, `packages/rust_macos_pill`, `packages/rust_windows_pill`) runs on CI runners (`windows-2022` and macOS).
 - **Container runtime.** The sandbox has no Docker daemon, so the `config/` compose stack cannot run inside it.
 - **Interactive desktop windowing.** Real compositor rendering and manual hardware interaction require a desktop session outside headless `xvfb` and preview harnesses.
-
-  The pill harness runs an `Xvfb` here. `node scripts/verify/pill-harness.mjs setup` vendors the sysroot under `/tmp/pill-vendor` and, with sudo, links `xkbcomp` and `xkeyboard-config` at the absolute paths the server looks for, which is the whole of what used to be documented here as an overlay of `/usr`; `doctor` checks the display pieces before anything is recorded, and `record` drives a scenario end to end on that display, pointer gestures and all.
-
-  Two launch facts are still easy to miss when the pill is run by hand instead of through the harness: it exits as soon as stdin reaches EOF, so it needs a pipe that stays open, and it starts `Visibility::Hidden`, so it maps nothing until it receives `{"type":"visibility","visibility":"persistent"}`. A pill launched with a closed stdin and no visibility message prints `ready` and then exits without mapping a window, which is what makes this look like an X server problem rather than a launch one.
-
-  A second monitor is out of reach too, and this is what a seam claim runs into. `Xvfb` advertises RandR 1.6 and accepts `XRRSetMonitor`, so it looks like two monitors are one call away, but the server has exactly one output: two monitors that share it collapse to the last one set, and a monitor with no output at all is refused with `BadValue`. The probe is small enough to repeat in a minute — compile it against the sysroot's `libXrandr` and run it on a display the harness started:
-
-  ```c
-  XRRMonitorInfo *m = XRRAllocateMonitor(d, 1);
-  m->name = XInternAtom(d, "left", False);
-  m->x = 0; m->width = 640; m->height = 800;
-  m->outputs[0] = XRRGetOutputPrimary(d, root);
-  XRRSetMonitor(d, root, m);   /* a second one at x=640 replaces this one */
-  ```
-
-  What would settle a seam is a server with two outputs: `Xorg` with two `dummy` driver heads, or `Xephyr` nested inside a compositor that can place two monitors. Neither is in the vendored payload, so the seam path in `edge.rs` and `SeamTracker` stays covered by its unit tests and by CI, not by a recording.
-  What is genuinely out of reach here is the compositor. `Xvfb` presents without one, and a frame can hold a shape the pill has already stopped drawing, so a sub-second motion claim cannot be settled from a capture; `docs/visual-verification/pill-harness.md` has the measurement that shows it and what to use instead.
-
 - **Sandbox resource ceilings.** Memory limits require `CARGO_BUILD_JOBS=1` on `cargo test` to avoid linker OOM kills, and workspace snapshot caps require keeping fetched toolchains, `CARGO_HOME`, and `CARGO_TARGET_DIR` under `/tmp`.
 
 ## Closed gaps

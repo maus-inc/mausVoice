@@ -159,8 +159,8 @@ payloads with messages, streaming, and permissions.
 
 `record` drives the pill with stdin messages, and a gesture the pointer has to
 make, such as dragging the pill into a screen edge, is not a message. A step
-takes a `drag` object for that: the harness presses, holds past the long press,
-travels, dwells and releases, all with `xdotool` on the display it is capturing.
+takes a `drag` object for that: the harness presses, holds, travels, dwells and
+releases with `xdotool` on the display it is capturing.
 
 ```json
 {
@@ -176,86 +176,34 @@ travels, dwells and releases, all with `xdotool` on the display it is capturing.
 }
 ```
 
-`from` and `to` are screen pixels. The four times above are the ones
-`pill-scenarios/drag-to-edge.json` uses; `runDrag`'s own defaults, for a step that
-omits them, are `700`/`300`/`220`/`900`. The hold has to clear the 0.45s long press or
-the press records a click that never becomes a drag, and the dwell has to clear
-`EDGE_DWELL`, 0.16s of stillness, or the release lands before the return has even
-started. Clearing the dwell is not the same as finishing the return: the spring
-takes about 0.77s to carry the window the last 6px, so a still of the resting
-line needs roughly a second of stillness before the release.
-The button is released on the failure path as well, so an aborted run cannot
-leave it down and turn the next one into a drag that never ends.
+`from` and `to` are screen pixels. The times above are the ones
+`pill-scenarios/drag-to-edge.json` uses; `runDrag`'s defaults are
+`700`/`300`/`220`/`900`. `pressHoldMs` has to clear the 0.45s long press or the
+press records a click that never becomes a drag, and `dwellMs` has to clear
+`EDGE_DWELL`, 0.16s of stillness, or the release lands before the return starts.
+The button is released on the failure path too, so an aborted run cannot leave it
+down.
 
 A scenario that drives the pointer also wants `"cursor": true`. The capture is
 `x11grab`, whose `-draw_mouse` has to be on for the cursor to be in the frames at
-all: the cursor is not part of the root window, so `import -window root` cannot
-capture it however it is asked.
-
-What that buys for a gesture clip is the cursor itself. In `pill-drag-to-edge`
-the two stills either side of the release are the pair to read: while the button
-is down the pointer wears GTK's closed hand even after the pill has moved out
-from under it, and once the button is up over the empty band it is the arrow
-again. That is the whole cursor rule in two frames, and no unit test can show it,
-because the hand is a window property the server, not the crate, draws.
-
-What the clip does not cover is the transparent padding around the body: the
-scenario never parks the pointer inside that margin, so the arrow it shows there
-rests on `drag_cursor_for`'s own test and not on a frame. The two facts that a
-frame adds are the ones a unit test cannot state, which is why the clip carries
-the cursor at all.
+all, because the cursor is not part of the root window. With it on, the stills
+either side of a release show the closed hand while the button is down and the
+arrow once it is up, which is the cursor rule in two frames and not something a
+unit test can show.
 
 ```sh
 node scripts/verify/pill-harness.mjs record docs/visual-verification/pill-scenarios/drag-to-edge.json
 ```
 
-The bundled `drag-to-edge` scenario is the one to copy: 1280x800, 60fps, the
-cursor on, a press at the pill's body, a drag to the left edge, and a still tail
-long enough to watch the return.
-
-`pill-scenarios/drag-without-hold.json` is the same gesture with `pressHoldMs: 0`.
-It is the clip that shows the drag arms on movement rather than on the hold, and
-it is the one to record after touching anything on the way into a drag: with the
-press driving the pointer in the same motion, a rule that waits out the hold
-leaves the pill at rest for the whole travel.
-
-### Reading the frames back
+`drag-without-hold.json` is the same gesture with `pressHoldMs: 0`: it shows the
+drag arms on movement rather than on the hold, and it is the one to record after
+touching anything on the way into a drag.
 
 A clip is for the eye; a claim about how far the pill moved is a measurement, and
-the frames carry it. The pill is the only bright thing on the display, so its
-column is found by threshold rather than by eye, on a row band above the cursor
-so the pointer cannot be mistaken for the pill's edge:
-
-```sh
-PYTHONPATH=... python3 - <<'EOF'
-from PIL import Image
-for frame in range(140, 260, 4):
-    px = Image.open(f"frames-raw/f{frame:06d}.png").convert("L")
-    data = px.load()
-    lefts = [x for y in range(742, 764) for x in range(1280) if data[x, y] > 40]
-    print(frame, min(lefts))
-EOF
-```
-
-Frame numbers are relative to the capture, which starts about 400ms before the
-first step, so a release at 2.2s of scenario time is around frame 156 at 60fps.
-
-Stills and clips are not the same instrument. `import` grabs the root window, so
-its frames are wall-clock rather than frame-locked, and a step that lasts 0.16s
-can land on three frames or on five. Say so when a clip is the evidence for a
-timing claim; the numbers themselves come from the controller's tests, not from
-the clip.
-
-A shape can also outlive the paint that made it. Measured at a release, the pill's
-own draw callback ran about sixty times a second and asked for thirteen
-successive widths, 141.6, 138.6, 134.2, 130.2, 127.0, 124.7, 123.2, 122.2, 121.5,
-121.0, 120.6, 120.4, 120.2, while the frames held the 130.2 shape for about 300ms
-and then showed 120. The same happened with the window still, so it is not the
-move: it is somewhere between the drawing and the grab. Until that is understood,
-a frame is evidence for a state that lasts half a second or more, and anything
-shorter has to come from a log inside `connect_draw` or from the controller's
-tests. That is the difference between "the edge moves out and back", which the
-frames can show, and "the springs disagree", which they cannot.
+the frames carry it. Threshold the pill's own column on a row band above the
+cursor, so the pointer cannot be mistaken for its edge. Stills are wall-clock
+rather than frame-locked, so a frame is evidence for a state that lasts half a
+second or more; anything shorter comes from a log or from the controller's tests.
 
 ## What is exact, and what differs from a desktop
 
@@ -318,7 +266,7 @@ box for the whole recording would leave an opaque margin in the narrower states.
 | A GIF is choppy | the display was under load while frames were captured | `timeline.json` records the measured rate; re-record on an idle host |
 | `display :99 is already in use` | another recording, or a run that was killed before the fix above | `pgrep -a Xvfb`, kill the stale server, or record with `PILL_DISPLAY=101` |
 | The caption is a second or two off the pill state | the clock was started after the encoder's lead-in | fixed: the clock starts with the capture, so `startMs` and the frames share an origin |
-| A shape in the frames sits still for a quarter of a second and then jumps, while the animation looked smooth on the machine that ran it | the capture can hold one painted shape while the pill goes on painting new ones: at a release, the pill painted thirteen successive widths (141.6 down to 120.2) and the frames showed a single one of them for about 300ms, with the window still and moving alike. Cause not established; it is downstream of the drawing, which is why the app's own `connect_draw` ran about sixty times a second through it | do not read a sub-second shape out of the frames. Log the rect inside `connect_draw` behind an environment variable, record the same scenario, and compare the log with the frames; the frames are evidence for states that hold for half a second or more |
+| A shape in the frames sits still for a quarter of a second and then jumps, while the animation looked smooth on the machine that ran it | the capture holds one painted shape while the pill goes on painting new ones: at a release the app's `connect_draw` ran about sixty times a second through thirteen widths (141.6 down to 120.2), and the frames showed one of them for about 300ms, with the window still and moving alike. Cause not established | do not read a sub-second shape out of the frames. Log the rect inside `connect_draw`, record the same scenario, and compare the log with the clip; the frames are evidence for states that hold half a second or more |
 
 ## What the artifacts say
 
