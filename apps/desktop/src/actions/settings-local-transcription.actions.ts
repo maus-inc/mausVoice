@@ -127,14 +127,15 @@ const followSelectedModelValidation = async (
   // owns the selection once it starts, so a superseded refresh stops instead
   // of validating the same model a second time.
   const checked = new Set<LocalWhisperModel>();
+  const superseded = () => generation !== modelStatusRefreshGeneration;
   let modelToValidate = selectedModel;
-  while (
-    generation === modelStatusRefreshGeneration &&
-    !checked.has(modelToValidate)
-  ) {
+  while (!checked.has(modelToValidate)) {
+    if (superseded()) {
+      break;
+    }
     checked.add(modelToValidate);
     await validateModel(modelToValidate);
-    if (generation !== modelStatusRefreshGeneration) {
+    if (superseded()) {
       break;
     }
     const nextModel = normalizeLocalWhisperModel(

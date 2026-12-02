@@ -1862,8 +1862,9 @@ export const DictationSideEffects = () => {
       // Transcription needs only the audio, so it starts before the focus
       // context and style persistence below instead of queueing behind them.
       const finalizeSession = sessionRef.current;
+      const finalize = finalizeSession?.finalize(audio);
       const transcription = withTimeout(
-        finalizeSession?.finalize(audio) ?? Promise.resolve(undefined),
+        finalize ?? Promise.resolve().then(() => undefined),
         FINALIZE_TIMEOUT_MS,
         FINALIZE_TIMEOUT_LABEL,
         // Rejecting the race alone leaves the provider request, and any native
