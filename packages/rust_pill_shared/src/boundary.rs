@@ -677,6 +677,9 @@ pub fn body_plan_for(
         return None;
     }
     let (x, y, width, height) = laid_out;
+    // `transform` is `Copy` and is passed by value into `body_plan_for`, so the plan is
+    // built from it here and the caller keeps its own copy for the border and the ring.
+    // Taking it by reference instead made the renderers clone the plan to read a radius.
     Some(transform.body_plan(
         BodyLayout {
             x,

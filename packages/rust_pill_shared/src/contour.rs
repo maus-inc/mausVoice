@@ -61,15 +61,39 @@ pub const CONTOUR_BULGE: f64 = 0.10;
 pub const CONTOUR_MAX_LEAN: f64 = 0.09;
 
 /// A closed silhouette in the layout's coordinate space.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// A fixed array rather than a `Vec`. This is built on every frame the pill paints, and
+/// the drag path is asserted to allocate nothing (`tests/frame_path_allocations.rs`); a
+/// heap buffer here would hand the allocator a lock inside the frame and make that
+/// assertion false. The sample count is a compile-time constant, so the capacity was
+/// never really dynamic -- the `Vec` only bought a fallible growth path.
+#[derive(Clone, PartialEq)]
 pub struct Contour {
-    points: Vec<(f64, f64)>,
+    points: [(f64, f64); CONTOUR_SAMPLES],
+    len: usize,
+    /// True when the shape is worth walking at all. A malformed box produces an empty
+    /// contour, which every renderer treats as "draw nothing" -- the same answer as a
+    /// zero-length path, without a special case in three backends.
+    valid: bool,
+}
+
+impl std::fmt::Debug for Contour {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Contour")
+            .field("points", &self.points())
+            .finish()
+    }
 }
 
 impl Contour {
     /// The points, in order. The closing edge is implicit.
     pub fn points(&self) -> &[(f64, f64)] {
-        &self.points
+        if self.valid {
+            &self.points[..self.len.min(CONTOUR_SAMPLES)]
+        } else {
+            &[]
+        }
     }
 
     /// Walk the contour with `segment` called once per edge, closing edge last.
@@ -78,13 +102,12 @@ impl Contour {
     /// means no renderer has to remember to add it, which is the one edge a hand-written
     /// loop drops and a fill rule then hides while a stroke shows it.
     pub fn for_each_segment(&self, mut segment: impl FnMut((f64, f64), (f64, f64))) {
-        if self.points.len() < 2 {
+        let points = self.points();
+        if points.len() < 2 {
             return;
         }
-        for index in 0..self.points.len() {
-            let from = self.points[index];
-            let to = self.points[(index + 1) % self.points.len()];
-            segment(from, to);
+        for index in 0..points.len() {
+            segment(points[index], points[(index + 1) % points.len()]);
         }
     }
 
@@ -98,15 +121,16 @@ impl Contour {
     /// A non-positive or non-finite inset returns the outline unchanged, so a caller
     /// cannot accidentally grow the shape past the body it belongs to.
     pub fn inset(&self, inset: f64) -> Self {
-        if !(inset > 0.0) || !inset.is_finite() || self.points.len() < 3 {
+        let source = self.points();
+        if !(inset > 0.0) || !inset.is_finite() || source.len() < 3 {
             return self.clone();
         }
-        let count = self.points.len();
-        let mut points = Vec::with_capacity(count);
+        let count = source.len();
+        let mut points = [(0.0, 0.0); CONTOUR_SAMPLES];
         for index in 0..count {
-            let previous = self.points[(index + count - 1) % count];
-            let current = self.points[index];
-            let next = self.points[(index + 1) % count];
+            let previous = source[(index + count - 1) % count];
+            let current = source[index];
+            let next = source[(index + 1) % count];
             // The tangent through the neighbours, turned a quarter turn, is the inward
             // normal for a contour wound the way this one is: screen space has y
             // growing downward, so the turning direction is the other way round from a
@@ -116,16 +140,20 @@ impl Contour {
             // distance everywhere instead of pinching at the denser arcs.
             let (tangent_x, tangent_y) = (next.0 - previous.0, next.1 - previous.1);
             let length = (tangent_x * tangent_x + tangent_y * tangent_y).sqrt();
-            if length <= f64::EPSILON {
-                points.push(current);
-                continue;
-            }
-            points.push((
-                current.0 - tangent_y / length * inset,
-                current.1 + tangent_x / length * inset,
-            ));
+            points[index] = if length <= f64::EPSILON {
+                current
+            } else {
+                (
+                    current.0 - tangent_y / length * inset,
+                    current.1 + tangent_x / length * inset,
+                )
+            };
         }
-        Self { points }
+        Self {
+            points,
+            len: count,
+            valid: true,
+        }
     }
 
     /// The bounding box of the sampled points.
@@ -138,7 +166,7 @@ impl Contour {
         let mut min_y = f64::INFINITY;
         let mut max_x = f64::NEG_INFINITY;
         let mut max_y = f64::NEG_INFINITY;
-        for (x, y) in &self.points {
+        for (x, y) in self.points() {
             min_x = min_x.min(*x);
             min_y = min_y.min(*y);
             max_x = max_x.max(*x);
@@ -212,7 +240,11 @@ struct CapsuleSample {
 /// moving the clickable area.
 pub fn contour(shape: ContourShape, x: f64, y: f64, w: f64, h: f64, radius: f64) -> Contour {
     if !(w.is_finite() && h.is_finite()) {
-        return Contour { points: Vec::new() };
+        return Contour {
+            points: [(0.0, 0.0); CONTOUR_SAMPLES],
+            len: 0,
+            valid: false,
+        };
     }
     let (w, h) = (w.max(1.0), h.max(1.0));
     let radius = if radius.is_finite() {
@@ -231,7 +263,7 @@ pub fn contour(shape: ContourShape, x: f64, y: f64, w: f64, h: f64, radius: f64)
         (0.0, 0.0)
     };
 
-    let mut points = Vec::with_capacity(CONTOUR_SAMPLES);
+    let mut points = [(0.0, 0.0); CONTOUR_SAMPLES];
     for index in 0..CONTOUR_SAMPLES {
         // Clockwise from the right-hand midpoint, the winding the renderers already
         // draw the capsule in, so a fill and a stroke come out as they did before.
@@ -251,9 +283,13 @@ pub fn contour(shape: ContourShape, x: f64, y: f64, w: f64, h: f64, radius: f64)
             px += lean.0 * (sample.y / half.1).clamp(-1.0, 1.0);
             py += lean.1 * (sample.x / half.0).clamp(-1.0, 1.0);
         }
-        points.push((centre.0 + px, centre.1 + py));
+        points[index] = (centre.0 + px, centre.1 + py);
     }
-    Contour { points }
+    Contour {
+        points,
+        len: CONTOUR_SAMPLES,
+        valid: true,
+    }
 }
 
 /// Clamp the shape into the range the sampling math is defined on.

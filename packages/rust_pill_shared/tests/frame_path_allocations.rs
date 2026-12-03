@@ -17,6 +17,9 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
+use rust_pill_shared::boundary::{
+    body_plan_for, pill_transform, BoundaryRig, PillTransform, WindowContact,
+};
 use rust_pill_shared::drag::{DragBounds, DragController, DragFrame, DragPhase};
 use rust_pill_shared::edge::{EdgeWork, MonitorRect, NeighborBuffer};
 
@@ -166,5 +169,61 @@ fn refilling_the_neighbor_list_reuses_its_allocation() {
     assert_eq!(
         allocations, 0,
         "refilling the neighbor list allocated {allocations} times"
+    );
+}
+
+/// Building the body plan every frame allocates nothing.
+///
+/// The plan is built on the paint path, right next to the drag advance that the two
+/// tests above already hold to zero. It used to own a `Vec` of contour samples, which
+/// is one allocation per frame per pill -- a lock inside the frame and a cost that
+/// varies with the allocator's mood, both of which the spring-driven drag rules out.
+/// The sample count is a compile-time constant, so the buffer is a fixed array now and
+/// this test is what keeps it that way.
+#[test]
+fn building_the_body_plan_does_not_touch_the_allocator() {
+    let rest = pill_transform((1.0, 1.0), WindowContact::NONE.influence());
+    let pressed = PillTransform {
+        depth_x: 0.7,
+        toward_x: 1,
+        lean_x: 0.4,
+        ..rest
+    };
+    let build = |transform| body_plan_for(transform, (40.0, 40.0, 120.0, 32.0), 1.0, 0.2, false);
+    // Warm anything lazily initialised outside the measurement.
+    assert!(build(pressed).is_some());
+
+    let mut sink = 0.0;
+    let allocations = allocations_during(|| {
+        for _ in 0..200 {
+            let Some(plan) = build(pressed) else {
+                return;
+            };
+            // Walk everything a renderer walks, so a lazily built buffer inside the
+            // contour would be caught here rather than in production.
+            sink += plan.outline.points().len() as f64;
+            sink += plan.outline.inset(0.5).bounds().2;
+            plan.outline.for_each_segment(|_, _| {});
+        }
+    });
+
+    assert!(sink > 0.0, "the measurement never exercised the plan");
+    assert_eq!(
+        allocations, 0,
+        "building the body plan allocated {allocations} times"
+    );
+    // The rig's per-frame advance and its travel sample are on the same path.
+    let mut rig = BoundaryRig::default();
+    rig.set_target(WindowContact::NONE);
+    let allocations = allocations_during(|| {
+        for index in 0..200 {
+            let step = index as f64;
+            rig.note_travel(step, step, FRAME_DT);
+            rig.advance(200.0, FRAME_DT, false);
+        }
+    });
+    assert_eq!(
+        allocations, 0,
+        "advancing the boundary rig allocated {allocations} times"
     );
 }

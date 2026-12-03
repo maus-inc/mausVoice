@@ -199,8 +199,12 @@ fn pill_paint_transform(state: &PillState) -> rust_pill_shared::boundary::PillTr
 /// loading, transcript, controls) and registers the pill's click region.
 fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     let expand_t = state.expand_t.get();
+    // One transform for the frame, used for the plan and for the emphasis the border
+    // and the ring read from it. Asking for it twice borrowed the same boundary and the
+    // same crossing twice per frame to arrive at the same numbers.
+    let transform = pill_paint_transform(state);
     let Some(plan) = rust_pill_shared::boundary::body_plan_for(
-        pill_paint_transform(state),
+        transform,
         pill_position(state, ww, wh),
         expand_t,
         state.inflate_t.get(),
@@ -210,7 +214,7 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     };
     let (bx, by, bw, bh) = (plan.x, plan.y, plan.width, plan.height);
     let fill = plan.fill;
-    let emphasis = pill_paint_transform(state);
+    let emphasis = transform;
 
     gfx.fill_contour(&plan.outline, fill);
     // The border follows the silhouette inset by half a pixel, so a dented pill gets
