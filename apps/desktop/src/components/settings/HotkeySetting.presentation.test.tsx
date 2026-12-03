@@ -109,7 +109,9 @@ it("names the conflicting action in the overlap warning", () => {
   try {
     expect(host.textContent).toContain("Overlaps with");
     expect(host.textContent).toContain("Cancel transcription");
-    expect(host.textContent).toContain("One press may trigger both.");
+    expect(host.textContent).toContain(
+      "One press may trigger more than one action.",
+    );
   } finally {
     cleanup();
   }

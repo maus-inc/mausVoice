@@ -14,14 +14,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import {
-  Fragment,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { getAppState, produceAppState, useAppStore } from "../../store";
 import type { Hotkey } from "@maus-inc/types";
@@ -37,7 +30,10 @@ import {
   KEYBOARD_LAYOUT_LANGUAGE,
 } from "../../utils/language.utils";
 import { useShortcutRowConflictLabels } from "./shortcut-row-conflicts";
-import { ShortcutConflictWarning } from "./ShortcutConflictWarning";
+import {
+  ShortcutConflictWarning,
+  type ShortcutConflictLabel,
+} from "./ShortcutConflictWarning";
 import { SHORTCUT_COPY } from "./shortcut-copy";
 import {
   chromeSelectMenuItemSx,
@@ -51,7 +47,7 @@ import { saveDictationLanguageSettings } from "./save-dictation-language-setting
 type DictationLanguageRowProps = {
   language: string;
   hotkeyKeys: string[];
-  conflictLabels: ReactNode[];
+  conflictLabels: ShortcutConflictLabel[];
   onLanguageChange: (language: string) => void;
   onHotkeyChange: (keys: string[]) => void;
   onDelete?: () => void;
@@ -154,12 +150,21 @@ const languageRowKeys = (row: LanguageRow): string[] => row.hotkeyKeys;
 
 // The first row is the primary dictation key, so a row that overlaps it names
 // "Hold to dictate"; other rows name their language.
-const languageRowLabel = (row: LanguageRow, index: number): ReactNode =>
-  index === 0 ? SHORTCUT_COPY.dictate.title : languageLabel(row.language);
+const languageRowLabel = (
+  row: LanguageRow,
+  index: number,
+): ShortcutConflictLabel => ({
+  id: row.rowId,
+  label:
+    index === 0 ? SHORTCUT_COPY.dictate.title : languageLabel(row.language),
+});
 
-const isDictationAction = (actionName: string): boolean =>
-  actionName === DICTATE_HOTKEY ||
-  actionName.startsWith(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX);
+// The first row edits the primary dictation key; the rest edit their language's
+// own action, which is the identity the conflict check excludes for that row.
+const languageRowAction = (row: LanguageRow, index: number): string =>
+  index === 0
+    ? DICTATE_HOTKEY
+    : `${ADDITIONAL_LANGUAGE_HOTKEY_PREFIX}${row.language}`;
 
 const useLanguageDraft = (open: boolean) => {
   const storePrimaryLanguage = useAppStore((state) => {
@@ -303,7 +308,7 @@ export const DictationLanguageDialog = () => {
     rows,
     languageRowKeys,
     languageRowLabel,
-    isDictationAction,
+    languageRowAction,
   );
 
   const canDelete = rows.length > 1;

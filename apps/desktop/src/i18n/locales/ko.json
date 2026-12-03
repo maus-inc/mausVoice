@@ -796,7 +796,7 @@
   "output": "출력",
   "output_length": "출력 길이",
   "outputs": "출력",
-  "overlaps_with_actions_one_press_may_trigger_both": "{actions}과(와) 겹칩니다. 한 번의 키 입력으로 둘 다 실행될 수 있습니다.",
+  "overlaps_with_actions_one_press_may_trigger_more_than_one_ac": "{actions}과(와) 겹칩니다. 한 번 누르면 여러 동작이 실행될 수 있습니다.",
   "overview": "개요",
   "pages": "페이지",
   "pair": "쌍",

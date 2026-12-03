@@ -19,6 +19,12 @@ import type { AppState } from "@desktop/state/app.state";
 import { installFakeTauri } from "./fake-tauri";
 
 /**
+ * The shape the OS plugin reads off `window` before it will answer, taken from
+ * the plugin's own global declaration so the stand-in cannot drift from it.
+ */
+type OsPluginInternals = NonNullable<Window["__TAURI_OS_PLUGIN_INTERNALS__"]>;
+
+/**
  * What the settings surface asks the native side for. It reads the platform
  * while rendering and subscribes to preference-change events; everything else
  * is state the harness seeds.
@@ -36,7 +42,7 @@ const ANSWERS: Record<string, unknown> = {
  * never resolves until it gets one.
  */
 export const installSettingsBridge = (): void => {
-  (window as any).__TAURI_OS_PLUGIN_INTERNALS__ = {
+  const internals = {
     platform: "macos",
     os_type: "macos",
     family: "unix",
@@ -44,7 +50,8 @@ export const installSettingsBridge = (): void => {
     version: "14.0.0",
     arch: "aarch64",
     exe_extension: "",
-  };
+  } satisfies OsPluginInternals;
+  window.__TAURI_OS_PLUGIN_INTERNALS__ = internals;
   installFakeTauri((cmd) => ANSWERS[cmd.split("|").pop() ?? ""] ?? null);
 };
 
@@ -73,7 +80,7 @@ export const HarnessGate = ({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    void (async () => {
+    const seedStore = async () => {
       try {
         const { setAppState } = await import("@desktop/store");
         const { INITIAL_APP_STATE } = await import("@desktop/state/app.state");
@@ -88,7 +95,8 @@ export const HarnessGate = ({
       } catch (cause) {
         setError(String(cause));
       }
-    })();
+    };
+    seedStore().catch((cause: unknown) => setError(String(cause)));
   }, [seed]);
 
   if (error) {
@@ -97,12 +105,16 @@ export const HarnessGate = ({
   if (!ready) {
     return <Box sx={{ p: 2 }}>loading settings…</Box>;
   }
-  return <>{children}</>;
+  return children;
 };
 
 /** Mount a harness inside the app's own providers, in the requested scheme. */
 export const renderHarness = (node: ReactNode): void => {
-  ReactDOM.createRoot(document.getElementById("root")!).render(
+  const container = document.getElementById("root");
+  if (!container) {
+    throw new Error("Harness page is missing its #root element");
+  }
+  ReactDOM.createRoot(container).render(
     <React.StrictMode>
       <IntlProvider locale="en" defaultLocale="en" messages={en}>
         <ThemeProvider

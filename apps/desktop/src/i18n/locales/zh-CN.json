@@ -796,7 +796,7 @@
   "output": "输出",
   "output_length": "输出长度",
   "outputs": "输出",
-  "overlaps_with_actions_one_press_may_trigger_both": "与{actions}重叠。一次按键可能同时触发两者。",
+  "overlaps_with_actions_one_press_may_trigger_more_than_one_ac": "与 {actions} 重叠。按一次可能触发多个操作。",
   "overview": "概览",
   "pages": "页面",
   "pair": "配对",

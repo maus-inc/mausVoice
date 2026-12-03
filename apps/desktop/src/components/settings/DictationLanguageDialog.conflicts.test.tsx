@@ -89,3 +89,63 @@ it("names the counterpart when a language hotkey overlaps the primary key", () =
     cleanup();
   }
 });
+
+it("names the primary key when a language row overlaps its hidden second binding", () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.settings.dictationLanguageDialogOpen = true;
+  setAppState(state, true);
+  produceAppState((draft) => {
+    // The dialog displays only the first dictate binding. The second was added
+    // through "Add another" in Keyboard shortcuts and a language save keeps it,
+    // so a row on that key must still name the counterpart.
+    draft.hotkeyById["primary"] = {
+      id: "primary",
+      actionName: "dictate",
+      keys: ["KeyA"],
+    };
+    draft.hotkeyById["primary-second"] = {
+      id: "primary-second",
+      actionName: "dictate",
+      keys: ["KeyB"],
+    };
+    draft.hotkeyById["es"] = {
+      id: "es",
+      actionName: "additional-language:es",
+      keys: ["KeyB"],
+    };
+  });
+  const { text, cleanup } = renderDialog();
+  try {
+    expect(text()).toContain("Overlaps with");
+    expect(text()).toContain("Hold to dictate");
+  } finally {
+    cleanup();
+  }
+});
+
+it("does not name a row's own action when its edit overlaps the binding it replaces", () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.settings.dictationLanguageDialogOpen = true;
+  setAppState(state, true);
+  produceAppState((draft) => {
+    draft.hotkeyById["primary"] = {
+      id: "primary",
+      actionName: "dictate",
+      keys: ["ControlLeft", "KeyA"],
+    };
+    draft.hotkeyById["es"] = {
+      id: "es",
+      actionName: "additional-language:es",
+      keys: ["ControlLeft"],
+    };
+  });
+  const { text, cleanup } = renderDialog();
+  try {
+    // The Spanish row is a subset of the primary key, so it names the primary;
+    // the primary row must not name itself for the binding it is about to keep.
+    expect(text()).toContain("Español");
+    expect(text()).not.toContain("Hold to dictate, Hold to dictate");
+  } finally {
+    cleanup();
+  }
+});

@@ -796,7 +796,7 @@
   "output": "Salida",
   "output_length": "Longitud de salida",
   "outputs": "Salidas",
-  "overlaps_with_actions_one_press_may_trigger_both": "Se superpone con {actions}. Una sola pulsación puede activar ambos.",
+  "overlaps_with_actions_one_press_may_trigger_more_than_one_ac": "Se solapa con {actions}. Una pulsación puede activar más de una acción.",
   "overview": "Resumen",
   "pages": "Páginas",
   "pair": "Par",

@@ -3,9 +3,22 @@ import { Box, Typography } from "@mui/material";
 import type { ReactNode } from "react";
 import { FormattedMessage } from "react-intl";
 
-const joinLabels = (labels: ReactNode[]): ReactNode =>
-  labels.map((label, index) => (
-    <span key={index}>
+/**
+ * A named counterpart in a conflict warning.
+ *
+ * The id is the counterpart's own identity (an action name, a style id, a
+ * draft row id) rather than its position in the list, so a warning that gains
+ * or loses a counterpart keeps the surviving names mounted instead of
+ * re-keying every one of them.
+ */
+export type ShortcutConflictLabel = {
+  id: string;
+  label: ReactNode;
+};
+
+const joinLabels = (labels: ShortcutConflictLabel[]): ReactNode =>
+  labels.map(({ id, label }, index) => (
+    <span key={id}>
       {index > 0 ? ", " : ""}
       {label}
     </span>
@@ -22,7 +35,7 @@ const joinLabels = (labels: ReactNode[]): ReactNode =>
 export const ShortcutConflictWarning = ({
   labels,
 }: {
-  labels: ReactNode[];
+  labels: ShortcutConflictLabel[];
 }) => {
   if (labels.length === 0) return null;
   return (
@@ -44,7 +57,7 @@ export const ShortcutConflictWarning = ({
       </Box>
       <Typography variant="caption" sx={{ overflowWrap: "anywhere" }}>
         <FormattedMessage
-          defaultMessage="Overlaps with {actions}. One press may trigger both."
+          defaultMessage="Overlaps with {actions}. One press may trigger more than one action."
           values={{ actions: joinLabels(labels) }}
         />
       </Typography>

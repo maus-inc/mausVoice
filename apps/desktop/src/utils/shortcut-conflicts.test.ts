@@ -47,6 +47,34 @@ describe("combosOverlap", () => {
   });
 });
 
+describe("getActionsOverlappingCombos", () => {
+  it("still reports an action whose second binding overlaps when only the first is excluded", () => {
+    const state = stateWith([
+      { id: "1", actionName: "dictate", keys: ["KeyA"] },
+      { id: "2", actionName: "dictate", keys: ["KeyB"] },
+    ]);
+    // A draft that displays only the first dictate binding must still warn
+    // about the second, which it never shows and which a save leaves in place.
+    expect(
+      getActionsOverlappingCombos(
+        state,
+        [["KeyB"]],
+        (name, combo) => name === "dictate" && combo.includes("KeyA"),
+      ),
+    ).toEqual(["dictate"]);
+  });
+
+  it("drops the action once every overlapping binding is excluded", () => {
+    const state = stateWith([
+      { id: "1", actionName: "dictate", keys: ["KeyA"] },
+      { id: "2", actionName: "dictate", keys: ["KeyB"] },
+    ]);
+    expect(getActionsOverlappingCombos(state, [["KeyB"]], () => true)).toEqual(
+      [],
+    );
+  });
+});
+
 describe("getConflictingActionNames", () => {
   it("names the other configured action whose combo overlaps", () => {
     const state = stateWith([

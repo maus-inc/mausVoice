@@ -12,14 +12,7 @@ import {
   Typography,
 } from "@mui/material";
 import type { Hotkey } from "@maus-inc/types";
-import {
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import { loadHotkeys } from "../../actions/hotkey.actions";
@@ -38,7 +31,10 @@ import { HotKey } from "../common/HotKey";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { useShortcutRowConflictLabels } from "./shortcut-row-conflicts";
-import { ShortcutConflictWarning } from "./ShortcutConflictWarning";
+import {
+  ShortcutConflictWarning,
+  type ShortcutConflictLabel,
+} from "./ShortcutConflictWarning";
 
 type StyleHotkeyRow = {
   toneId: string;
@@ -55,9 +51,11 @@ const snapshotStyleHotkeys = (): Hotkey[] =>
     .map((hotkey) => ({ ...hotkey, keys: [...hotkey.keys] }));
 
 const styleRowKeys = (row: StyleHotkeyRow): string[] => row.keys;
-const styleRowLabel = (row: StyleHotkeyRow): ReactNode => row.toneName;
-const isStyleAction = (actionName: string): boolean =>
-  actionName.startsWith(SWITCH_TO_STYLE_HOTKEY_PREFIX);
+const styleRowLabel = (row: StyleHotkeyRow): ShortcutConflictLabel => ({
+  id: row.toneId,
+  label: row.toneName,
+});
+const styleRowAction = (row: StyleHotkeyRow): string => row.actionName;
 
 const STYLE_HOTKEY_SKELETON_WIDTHS = ["42%", "56%", "36%", "48%"] as const;
 
@@ -222,7 +220,7 @@ const useStyleHotkeyDraft = (open: boolean) => {
 type StyleHotkeyRowViewProps = {
   row: StyleHotkeyRow;
   isSaving: boolean;
-  conflictLabels: ReactNode[];
+  conflictLabels: ShortcutConflictLabel[];
   onUpdateRow: (toneId: string, keys: string[]) => void;
 };
 
@@ -296,7 +294,7 @@ export const StyleHotkeysDialog = () => {
     rows,
     styleRowKeys,
     styleRowLabel,
-    isStyleAction,
+    styleRowAction,
   );
 
   const dismiss = () => {

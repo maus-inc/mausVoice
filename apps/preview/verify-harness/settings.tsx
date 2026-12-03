@@ -210,49 +210,63 @@ const seedSettings = (state: AppState): void => {
   state.settings.hotkeysStatus = "success";
 };
 
+/** The routed settings panes, kept apart from the shell that frames them. */
+const SettingsRoutes = () => (
+  <Routes>
+    <Route path="/dashboard/settings" element={<SettingsLayout />}>
+      <Route
+        index
+        element={<Navigate to="/dashboard/settings/home" replace />}
+      />
+      {Object.keys(pages).map((id) => (
+        <Route key={id} path={id} element={<LazyPage id={id} />} />
+      ))}
+    </Route>
+  </Routes>
+);
+
+/**
+ * The rail-plus-pane frame a settings capture is measured inside. The widths
+ * and padding are the app's own, so a harness still and an in-app still sit on
+ * the same geometry.
+ */
+const SettingsShell = () => (
+  <Stack
+    direction="row"
+    sx={{ height: "100vh", width: "100%", overflow: "hidden" }}
+  >
+    {/* The app's navigation rail, reduced to the width it takes before the
+        routed pane starts. Its own contents are irrelevant to a settings
+        measurement; its 232px are not. */}
+    <Box
+      aria-hidden
+      sx={{
+        display: { xs: "none", sm: "block" },
+        width: 232,
+        flexShrink: 0,
+      }}
+    />
+    <Box
+      sx={{
+        flexGrow: 1,
+        minWidth: 0,
+        display: "flex",
+        flexDirection: "column",
+        p: { xs: 1, sm: 1.5 },
+        pt: { xs: 0.5, sm: 1 },
+      }}
+    >
+      <Box sx={{ flexGrow: 1, minHeight: 0, overflow: "auto" }}>
+        <SettingsRoutes />
+      </Box>
+    </Box>
+  </Stack>
+);
+
 const App = () => (
   <HarnessGate seed={seedSettings}>
     <MemoryRouter initialEntries={[`/dashboard/settings/${page}`]}>
-      <Stack
-        direction="row"
-        sx={{ height: "100vh", width: "100%", overflow: "hidden" }}
-      >
-        {/* The app's navigation rail, reduced to the width it takes before the
-            routed pane starts. Its own contents are irrelevant to a settings
-            measurement; its 232px are not. */}
-        <Box
-          aria-hidden
-          sx={{
-            display: { xs: "none", sm: "block" },
-            width: 232,
-            flexShrink: 0,
-          }}
-        />
-        <Box
-          sx={{
-            flexGrow: 1,
-            minWidth: 0,
-            display: "flex",
-            flexDirection: "column",
-            p: { xs: 1, sm: 1.5 },
-            pt: { xs: 0.5, sm: 1 },
-          }}
-        >
-          <Box sx={{ flexGrow: 1, minHeight: 0, overflow: "auto" }}>
-            <Routes>
-              <Route path="/dashboard/settings" element={<SettingsLayout />}>
-                <Route
-                  index
-                  element={<Navigate to="/dashboard/settings/home" replace />}
-                />
-                {Object.keys(pages).map((id) => (
-                  <Route key={id} path={id} element={<LazyPage id={id} />} />
-                ))}
-              </Route>
-            </Routes>
-          </Box>
-        </Box>
-      </Stack>
+      <SettingsShell />
     </MemoryRouter>
   </HarnessGate>
 );

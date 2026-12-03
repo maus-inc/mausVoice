@@ -12,6 +12,7 @@ import { useId, type ReactNode } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useAppStore } from "../../store";
 import { getDefaultHotkeyCombosForAction } from "../../utils/keyboard.utils";
+import { logOnRejection } from "../../utils/promise.utils";
 import { HotKey } from "../common/HotKey";
 import { useHotkeyPersistence } from "./hotkey-persistence";
 import { settingDisabledGlyphProps } from "./setting-row-chassis";
@@ -376,15 +377,28 @@ const HotkeyControls = ({
  * reads "Default" in both cases and the revert action only offers itself when
  * there is something to revert from.
  */
+const primaryRowValue = (
+  primaryHotkey: Hotkey | undefined,
+  defaultCombos: string[][],
+): string[] => (primaryHotkey ? primaryHotkey.keys : (defaultCombos[0] ?? []));
+
+/** Whether a saved binding is one of the action's platform defaults. */
+const matchesAnyDefault = (
+  keys: string[],
+  defaultCombos: string[][],
+): boolean => defaultCombos.some((combo) => areCombosEqual(combo, keys));
+
 const derivePrimaryBinding = (hotkeys: Hotkey[], defaultCombos: string[][]) => {
   const [primaryHotkey, ...additionalHotkeys] = hotkeys;
-  const showDefaultAsPrimary = !primaryHotkey && defaultCombos.length > 0;
-  const primaryValue =
-    primaryHotkey?.keys ?? (showDefaultAsPrimary ? defaultCombos[0] : []);
-  const isPrimaryUsingDefault =
-    primaryHotkey != null &&
-    defaultCombos.some((combo) => areCombosEqual(combo, primaryHotkey.keys));
-  const primaryIsDefault = showDefaultAsPrimary || isPrimaryUsingDefault;
+  const primaryValue = primaryRowValue(primaryHotkey, defaultCombos);
+  const isPrimaryUsingDefault = primaryHotkey
+    ? matchesAnyDefault(primaryHotkey.keys, defaultCombos)
+    : false;
+  // With nothing saved the row shows the platform default, so it reads as the
+  // default only when there is one to show.
+  const primaryIsDefault = primaryHotkey
+    ? isPrimaryUsingDefault
+    : defaultCombos.length > 0;
   return {
     primaryHotkey,
     additionalHotkeys,
@@ -437,17 +451,20 @@ export const HotkeySetting = ({
 
   const handlePrimaryChange = (keys: string[]) => {
     if (primaryHotkey) {
-      void saveKey(primaryHotkey.id, keys);
+      logOnRejection(saveKey(primaryHotkey.id, keys), "save primary hotkey");
       return;
     }
-    void saveKey(undefined, keys);
+    logOnRejection(saveKey(undefined, keys), "save primary hotkey");
   };
 
   const handleRevertPrimary = () => {
     if (!primaryHotkey || defaultCombos.length === 0) {
       return;
     }
-    void saveKey(primaryHotkey.id, defaultCombos[0]);
+    logOnRejection(
+      saveKey(primaryHotkey.id, defaultCombos[0]),
+      "restore default hotkey",
+    );
   };
 
   const buttonLabel = addBindingLabel(hotkeys.length, defaultCombos.length);
@@ -457,7 +474,10 @@ export const HotkeySetting = ({
     onEnabledChange?.(newEnabled);
 
     if (newEnabled && !primaryHotkey && defaultCombos.length > 0) {
-      void saveKey(undefined, defaultCombos[0]);
+      logOnRejection(
+        saveKey(undefined, defaultCombos[0]),
+        "enable default hotkey",
+      );
     }
   };
 
@@ -527,11 +547,15 @@ export const HotkeySetting = ({
             buttonLabel={buttonLabel}
             buttonSize={buttonSize}
             onChangePrimary={handlePrimaryChange}
-            onUpdateHotkey={(id, keys) => void saveKey(id, keys)}
-            onDeleteHotkey={(id) => void deleteHotkey(id)}
+            onUpdateHotkey={(id, keys) =>
+              logOnRejection(saveKey(id, keys), "save additional hotkey")
+            }
+            onDeleteHotkey={(id) =>
+              logOnRejection(deleteHotkey(id), "delete additional hotkey")
+            }
             onRevertPrimary={handleRevertPrimary}
             onDisable={handleDisable}
-            onAdd={() => void saveKey()}
+            onAdd={() => logOnRejection(saveKey(), "add additional hotkey")}
           />
           {conflictLabels.length > 0 && (
             <Box sx={{ flexBasis: "100%" }}>

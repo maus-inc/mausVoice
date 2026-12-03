@@ -24,34 +24,51 @@ export const combosOverlap = (a: string[], b: string[]): boolean => {
 };
 
 const anyOverlap = (a: string[][], b: string[][]): boolean =>
-  a.some((left) => b.some((right) => combosOverlap(left, right)));
+  a.some((left) => b.some((right) => combosOverlap(right, left)));
+
+/** The action names that have at least one saved binding. */
+const actionsWithSavedCombos = (state: AppState): Set<string> =>
+  new Set(
+    Object.values(state.hotkeyById)
+      .filter((hotkey) => hotkey.keys.length > 0)
+      .map((hotkey) => hotkey.actionName),
+  );
+
+/** The saved combos of an action the caller has not already accounted for. */
+const unexcludedCombos = (
+  state: AppState,
+  actionName: string,
+  isExcluded: (actionName: string, combo: string[]) => boolean,
+): string[][] =>
+  getHotkeyCombosForAction(state, actionName).filter(
+    (combo) => !isExcluded(actionName, combo),
+  );
 
 /**
  * Configured actions whose combos overlap the given ones, excluding whatever
  * the caller names. Only actions with a saved binding participate, matching the
  * shortcuts dialog's established warning scope; an unconfigured action's
  * platform default is not treated as a counterpart here.
+ *
+ * The exclusion is per binding rather than per action, because an action can
+ * hold more than one: a draft that displays only the first binding of "Hold to
+ * dictate" must still warn about the second, which it never shows and which a
+ * save leaves in place.
  */
 export const getActionsOverlappingCombos = (
   state: AppState,
   combos: string[][],
-  isExcluded: (actionName: string) => boolean,
+  isExcluded: (actionName: string, combo: string[]) => boolean,
 ): string[] => {
   if (combos.length === 0) return [];
-  const others = new Set(
-    Object.values(state.hotkeyById)
-      .filter(
-        (hotkey) => hotkey.keys.length > 0 && !isExcluded(hotkey.actionName),
-      )
-      .map((hotkey) => hotkey.actionName),
-  );
-  const conflicting: string[] = [];
-  for (const actionName of others) {
-    if (anyOverlap(combos, getHotkeyCombosForAction(state, actionName))) {
-      conflicting.push(actionName);
+  const conflicting = new Set<string>();
+  for (const actionName of actionsWithSavedCombos(state)) {
+    const saved = unexcludedCombos(state, actionName, isExcluded);
+    if (saved.length > 0 && anyOverlap(combos, saved)) {
+      conflicting.add(actionName);
     }
   }
-  return conflicting.sort();
+  return [...conflicting].sort((left, right) => left.localeCompare(right));
 };
 
 /** The other actions a given action's effective combos overlap. */

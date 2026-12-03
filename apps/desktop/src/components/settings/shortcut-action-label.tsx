@@ -15,6 +15,39 @@ const COPY_BY_ACTION = new Map(
 const LANGUAGE_LABELS = new Map(DICTATION_LANGUAGE_OPTIONS);
 
 /**
+ * The action families whose name lives in the suffix of the action name: a
+ * style hotkey is named by its style, a language hotkey by its language.
+ *
+ * A new family is a row here rather than another branch in the resolver, so
+ * every surface that names a counterpart picks it up at once.
+ */
+const PREFIXED_NAMES: readonly {
+  prefix: string;
+  nameOf: (state: AppState, suffix: string) => string | undefined;
+}[] = [
+  {
+    prefix: SWITCH_TO_STYLE_HOTKEY_PREFIX,
+    nameOf: (state, toneId) => state.toneById[toneId]?.name,
+  },
+  {
+    prefix: ADDITIONAL_LANGUAGE_HOTKEY_PREFIX,
+    nameOf: (_state, code) => LANGUAGE_LABELS.get(code),
+  },
+];
+
+const prefixedActionName = (
+  state: AppState,
+  actionName: string,
+): string | undefined => {
+  for (const { prefix, nameOf } of PREFIXED_NAMES) {
+    if (!actionName.startsWith(prefix)) continue;
+    const name = nameOf(state, actionName.slice(prefix.length));
+    if (name) return name;
+  }
+  return undefined;
+};
+
+/**
  * The human identity of a shortcut action, for the one place a conflict names
  * its counterpart.
  *
@@ -27,21 +60,8 @@ const LANGUAGE_LABELS = new Map(DICTATION_LANGUAGE_OPTIONS);
 export const shortcutActionLabel = (
   state: AppState,
   actionName: string,
-): ReactNode => {
-  const copy = COPY_BY_ACTION.get(actionName);
-  if (copy) return copy.title;
-
-  if (actionName.startsWith(SWITCH_TO_STYLE_HOTKEY_PREFIX)) {
-    const toneId = actionName.slice(SWITCH_TO_STYLE_HOTKEY_PREFIX.length);
-    const tone = state.toneById[toneId];
-    if (tone) return tone.name;
-  }
-
-  if (actionName.startsWith(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX)) {
-    const code = actionName.slice(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX.length);
-    const label = LANGUAGE_LABELS.get(code);
-    if (label) return label;
-  }
-
-  return <FormattedMessage defaultMessage="another shortcut" />;
-};
+): ReactNode =>
+  COPY_BY_ACTION.get(actionName)?.title ??
+  prefixedActionName(state, actionName) ?? (
+    <FormattedMessage defaultMessage="another shortcut" />
+  );

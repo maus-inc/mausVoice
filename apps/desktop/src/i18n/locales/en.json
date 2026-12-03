@@ -796,7 +796,7 @@
   "output": "Output",
   "output_length": "Output length",
   "outputs": "Outputs",
-  "overlaps_with_actions_one_press_may_trigger_both": "Overlaps with {actions}. One press may trigger both.",
+  "overlaps_with_actions_one_press_may_trigger_more_than_one_ac": "Overlaps with {actions}. One press may trigger more than one action.",
   "overview": "Overview",
   "pages": "Pages",
   "pair": "Pair",

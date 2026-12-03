@@ -98,3 +98,34 @@ it("shows an empty state when there are no writing styles", () => {
     cleanup();
   }
 });
+
+it("names a style whose hidden second binding overlaps the row", () => {
+  openDialog();
+  produceAppState((draft) => {
+    draft.toneById["t1"] = tone("t1", "Meeting notes", 0);
+    draft.toneById["t2"] = tone("t2", "Casual", 1);
+    draft.hotkeyById["h1"] = {
+      id: "h1",
+      actionName: getSwitchToStyleActionName("t1"),
+      keys: ["KeyA"],
+    };
+    // The row displays only this first binding of the other style.
+    draft.hotkeyById["h2"] = {
+      id: "h2",
+      actionName: getSwitchToStyleActionName("t2"),
+      keys: ["KeyC"],
+    };
+    draft.hotkeyById["h2-second"] = {
+      id: "h2-second",
+      actionName: getSwitchToStyleActionName("t2"),
+      keys: ["KeyA"],
+    };
+  });
+  const { text, cleanup } = renderDialog();
+  try {
+    expect(text()).toContain("Overlaps with");
+    expect(text()).toContain("Casual");
+  } finally {
+    cleanup();
+  }
+});

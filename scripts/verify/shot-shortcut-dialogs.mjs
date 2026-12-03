@@ -44,6 +44,11 @@ for (const { dialog, scenario } of CASES) {
       if (!ready.ok) {
         throw new Error(`dialog never opened: ${dialog}/${scenario}/${theme}`);
       }
+      // The face is declared font-display: swap, so a cold run can paint the
+      // dialog in fallback type and wrap its lines differently. Waiting for the
+      // fonts is separate from waiting for motion to settle, and resolves
+      // immediately once they are cached.
+      await page.evaluate("document.fonts.ready.then(() => true)");
       await sleep(500);
       const text = await page.evaluate(
         "document.querySelector('[role=\"dialog\"]')?.textContent ?? ''",

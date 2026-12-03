@@ -796,7 +796,7 @@
   "output": "Ausgabe",
   "output_length": "Ausgabelänge",
   "outputs": "Ausgaben",
-  "overlaps_with_actions_one_press_may_trigger_both": "Überschneidet sich mit {actions}. Ein einziger Tastendruck kann beide auslösen.",
+  "overlaps_with_actions_one_press_may_trigger_more_than_one_ac": "Überschneidet sich mit {actions}. Ein Tastendruck kann mehr als eine Aktion auslösen.",
   "overview": "Übersicht",
   "pages": "Seiten",
   "pair": "Paar",
