@@ -4569,7 +4569,14 @@ describe("native gesture adapter contracts", () => {
       source.gtkDraw,
       /let Some\(plan\) =\s*rust_pill_shared::boundary::body_plan_for\(/,
     );
-    assert.match(source.gtkDraw, /let \(bx, by, bw, bh\) = \(plan\.x, plan\.y, plan\.width, plan\.height\)/);
+    // The interior is laid out in `plan.content`, not the body rectangle. The body is
+    // drawn from the contour, which gives way inside that rectangle, so content measured
+    // from it hangs out of the silhouette -- the same defect as a ring drawn outside a
+    // smaller shape, which is what this file already guards for the ring.
+    assert.match(
+      source.gtkDraw,
+      /let \(bx, by, bw, bh\) = \(\s*plan\.content\.x,\s*plan\.content\.y,\s*plan\.content\.width,\s*plan\.content\.height,\s*\)/,
+    );
     assert.match(source.gtkDraw, /plan\.outline/);
     assert.match(source.gtkDraw, /pill_position\(state, ww, wh\),/);
   });
