@@ -58,8 +58,9 @@ export type DictationLifecycleLog = {
    * Start recording attempt bookkeeping.
    *
    * The trace that carried the click into this attempt is reused, because the
-   * handoff is the thing being diagnosed. A trace that already recorded a start
-   * belongs to the previous recording, so a new one begins here.
+   * handoff is the thing being diagnosed. A trace that already admitted a start
+   * belongs to the previous recording, so a new one begins here. A start the
+   * guard refused did not admit anything, so its trace keeps collecting.
    */
   beginAttempt: () => DictationLifecycleTrace;
   /** The current trace, for a caller that outlives the attempt boundary. */
@@ -80,8 +81,8 @@ export const formatDictationLifecycle = (
     ? "id=none"
     : `id=${trace.id} ${trace.steps.map(formatStep).join(" ")}`;
 
-const hasRecordedStart = (trace: DictationLifecycleTrace): boolean =>
-  trace.steps.some((step) => step.event === "start-requested");
+const hasAdmittedStart = (trace: DictationLifecycleTrace): boolean =>
+  trace.steps.some((step) => step.event === "start-admitted");
 
 /**
  * Process-wide, so two surfaces logging at once cannot mint the same id and
@@ -127,7 +128,7 @@ export const createDictationLifecycleLog = (
   };
   const ensure = (): DictationLifecycleTrace => current ?? begin();
   const beginAttempt = (): DictationLifecycleTrace => {
-    if (current !== null && !hasRecordedStart(current)) return current;
+    if (current !== null && !hasAdmittedStart(current)) return current;
     return begin();
   };
   return {

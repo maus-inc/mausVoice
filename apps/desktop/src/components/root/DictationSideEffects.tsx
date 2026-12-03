@@ -3193,17 +3193,24 @@ export const DictationSideEffects = () => {
       isPaused: isPausedRef.current,
     });
     if (intent === "ignore") {
+      // The whole ordering of the utterance that refused the click is on this
+      // line, which is what a report of a dropped click needs.
       log.record("pill-click-rejected", "dictation-not-interactable");
       getLogger().warning(
-        "Pill click ignored: dictation is still stopping, locked, or under review",
+        `Pill click ignored: dictation is still stopping, locked, or under review (${log.format()})`,
       );
       return;
     }
-    log.record("pill-click-accepted", `intent=${intent}`);
     if (intent === "resume") {
+      log.record("pill-click-accepted", `intent=${intent}`);
       logResumeFailure(resumeDictation());
       return;
     }
+    // The attempt opens with the click that caused it, so a recording started
+    // this way shares one trace with it even when an earlier recording already
+    // closed its own.
+    log.beginAttempt();
+    log.record("pill-click-accepted", `intent=${intent}`);
     debouncedToggle("dictation", dictationController);
   });
 

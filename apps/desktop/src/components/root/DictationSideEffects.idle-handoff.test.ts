@@ -21,8 +21,8 @@ import {
   resolveDictationInteractable,
   resolvePillBodyClickIntent,
 } from "../../utils/pill-click.utils";
-import { createDictationStopGate } from "./dictation-stop-gate";
 import { ActiveRecordingError } from "../../utils/native-recording-session";
+import { createDictationStopGate } from "./dictation-stop-gate";
 import { assertDictationStartAvailable } from "./recording-start-gate";
 
 /**
@@ -130,7 +130,6 @@ const createSurface = () => {
     phases,
     click,
     controller,
-    publishIdle,
     /**
      * The pre-fix behaviour, kept so the counterexample below can measure the
      * fix against it: send the phase without asking the gate.

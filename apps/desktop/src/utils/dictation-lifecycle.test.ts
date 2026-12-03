@@ -101,17 +101,37 @@ describe("dictation lifecycle trace", () => {
     expect(log.trace()).toBe(attempt);
   });
 
-  it("starts a new trace once an attempt has already recorded a start", () => {
+  it("starts a new trace once an attempt has admitted a start", () => {
     const log = createDictationLifecycleLog("test", clockFrom([0, 1, 2]));
 
     const first = log.beginAttempt();
     log.record("start-requested");
+    log.record("start-admitted");
     const second = log.beginAttempt();
 
     expect(second).not.toBe(first);
     expect(first.id).not.toBe(second.id);
-    expect(first.steps.map((step) => step.event)).toEqual(["start-requested"]);
+    expect(first.steps.map((step) => step.event)).toEqual([
+      "start-requested",
+      "start-admitted",
+    ]);
     expect(second.steps).toEqual([]);
+  });
+
+  it("keeps a start the guard refused on the trace its click opened", () => {
+    // A refusal admits nothing, so the click that caused it and the next real
+    // start stay readable in the order they happened.
+    const log = createDictationLifecycleLog("test", clockFrom([0, 1, 2]));
+
+    log.beginAttempt();
+    log.record("start-requested", "mode=dictate");
+    const attempt = log.beginAttempt();
+    log.record("start-admitted");
+
+    expect(attempt.steps.map((step) => step.event)).toEqual([
+      "start-requested",
+      "start-admitted",
+    ]);
   });
 
   it("ignores a trace a caller without a stop path never had", () => {
