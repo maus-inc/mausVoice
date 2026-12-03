@@ -192,6 +192,8 @@ impl WindowContact {
         let x = self.depth_x.clamp(0.0, 1.0);
         let y = self.depth_y.clamp(0.0, 1.0);
         if x == 0.0 && y == 0.0 {
+            // No contact, but the pill may still be leaning out of the last move:
+            // `at_rest` is the no-influence identity, and the lean is not influence.
             return BoundaryInfluence::at_rest();
         }
         let (sx, sy) = directional_scales(x, y, true);
@@ -1075,7 +1077,25 @@ pub struct BoundaryRig {
     /// A redraw gate cannot ask "is the spring moving?", because a spring that has
     /// just landed is not moving and that landing frame is the one nobody painted.
     /// It has to ask "is this different from what is on the screen?".
-    painted: Cell<BoundaryInfluence>,
+    ///
+    /// The lean is carried beside the influence rather than inside it. An influence
+    /// is a boundary measurement and knows nothing about motion; the lean is the
+    /// second half of what the renderer draws, and it has to be remembered here for
+    /// the gate to see it move.
+    painted: Cell<(BoundaryInfluence, (f64, f64))>,
+}
+
+/// Whether two painted poses would look the same.
+///
+/// The lean tolerance is looser than the influence's because `CONTOUR_MAX_LEAN` turns
+/// a unit of lean into a couple of pixels of outline movement: a thousandth of a
+/// unit is a fortieth of a pixel, and a gate that fires on that keeps the pill
+/// repainting forever after it has visibly settled.
+fn same_pose(a: (BoundaryInfluence, (f64, f64)), b: (BoundaryInfluence, (f64, f64))) -> bool {
+    const LEAN_EPSILON: f64 = 1e-3;
+    a.0.same_shape(b.0)
+        && (a.1 .0 - b.1 .0).abs() < LEAN_EPSILON
+        && (a.1 .1 - b.1 .1).abs() < LEAN_EPSILON
 }
 
 /// The resting rig: no engagement, nothing painted, never polled.
@@ -1104,7 +1124,7 @@ impl Default for BoundaryRig {
             // `at_rest()` is the painted sentinel, not a claim that the pill is at
             // rest: nothing has been drawn yet, so the first frame must paint
             // whatever the shape is, including a plain rounded pill.
-            painted: Cell::new(BoundaryInfluence::at_rest()),
+            painted: Cell::new((BoundaryInfluence::at_rest(), (0.0, 0.0))),
         }
     }
 }
@@ -1127,7 +1147,7 @@ impl BoundaryRig {
     /// the depths straight to their measurement, and the frame that has to show the
     /// result is exactly the frame no velocity reports.
     pub fn needs_paint(&self) -> bool {
-        !self.painted.get().same_shape(self.influence())
+        !same_pose(self.painted.get(), self.pose())
     }
 
     /// Record that the current shape has reached the screen.
@@ -1136,7 +1156,18 @@ impl BoundaryRig {
     /// draw pass consumes the change, and the deformed frame is then considered
     /// painted and never redrawn -- the same stale-shape bug in a new place.
     pub fn mark_painted(&self) {
-        self.painted.set(self.influence());
+        self.painted.set(self.pose());
+    }
+
+    /// Everything the renderer draws from the boundary, as one value.
+    ///
+    /// `influence` alone is not the painted shape: the lean bends the contour while
+    /// the depths are still, and a nose-to-nose comparison of influences therefore
+    /// reads a leaning pill as identical to an upright one at the same contact. Both
+    /// are read together here so `needs_paint` and `mark_painted` cannot disagree
+    /// about what was on the screen.
+    pub fn pose(&self) -> (BoundaryInfluence, (f64, f64)) {
+        (self.influence(), self.lean())
     }
 
     /// True while the shape is still moving. The renderer's redraw gate reads it
@@ -2986,6 +3017,53 @@ mod tests {
         assert_eq!(horizontal_depth(inside, window, band), (0.0, 0));
     }
 
+    /// The lean is painted, so it has to be able to dirty a frame.
+    ///
+    /// `same_shape` is what the renderers' redraw gate compares against, and it listed
+    /// the scales, the emphasis and the depths but not the lean. The lean is not a
+    /// scale: it bends the contour while the depths stay put, so a pill that stopped
+    /// moving compared equal to the frame it had just painted and the un-lean back to
+    /// upright was never drawn. The pill finished its move tilted, and kept the tilt
+    /// until something unrelated repainted it.
+    #[test]
+    fn the_un_lean_dirties_a_frame() {
+        let mut rig = BoundaryRig::new();
+        // Move right hard enough to spring a real lean, then paint that frame.
+        let mut x = 0.0;
+        for _ in 0..12 {
+            x += 240.0 / 60.0;
+            rig.note_travel(x, 500.0, 1.0 / 60.0);
+            rig.advance(200.0, 1.0 / 60.0, false);
+        }
+        let (flat, lean) = rig.pose();
+        assert!(
+            lean.0.abs() > 0.01,
+            "the move should have leaned the shape, got {lean:?}"
+        );
+        assert!(
+            (flat.depth_x, flat.depth_y) == (0.0, 0.0),
+            "no window is involved: this is lean alone, and a scale would hide the bug"
+        );
+        rig.mark_painted();
+        // The move stops. Every frame of the way back has a different outline.
+        let mut dirty = 0;
+        for _ in 0..120 {
+            rig.note_travel(x, 500.0, 1.0 / 60.0);
+            rig.advance(200.0, 1.0 / 60.0, false);
+            if rig.needs_paint() {
+                dirty += 1;
+                rig.mark_painted();
+            }
+        }
+        assert!(dirty > 0, "the un-lean was never painted");
+        // And it comes to rest, upright, with nothing left to draw.
+        assert_eq!(rig.lean(), (0.0, 0.0));
+        assert!(
+            !rig.needs_paint(),
+            "a settled pill must not keep the redraw gate open"
+        );
+    }
+
     /// A non-finite influence must not reach a renderer.
     ///
     /// `f64::clamp` returns NaN unchanged, so the old code passed a NaN `lift` or
@@ -3003,6 +3081,7 @@ mod tests {
             toward_y: 0,
             depth_x: f64::NAN,
             depth_y: 0.0,
+            ..BoundaryInfluence::at_rest()
         };
         let t = pill_transform((1.0, 1.0), broken);
         assert!(t.lift.is_finite(), "lift must not be NaN");
