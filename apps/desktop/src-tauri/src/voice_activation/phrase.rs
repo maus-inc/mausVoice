@@ -199,12 +199,12 @@ pub fn phrase_span_fraction(text: &str, phrase: &str) -> Option<(f64, f64)> {
 /// from both sides lets `你好 世界` match `你好世界`. The returned offsets are
 /// char positions in `text`, so the caller can convert them to fractions.
 fn cjk_compact_span(text: &str, phrase: &str) -> Option<(usize, usize)> {
-    let compact_phrase: String = phrase.chars().filter(|c| !c.is_whitespace()).collect();
+    let compact_phrase: String = phrase.split_whitespace().collect();
     if compact_phrase.is_empty() {
         return None;
     }
-    let mut compact = String::new();
-    let mut map: Vec<usize> = Vec::new();
+    let mut compact = String::with_capacity(text.len());
+    let mut map: Vec<usize> = Vec::with_capacity(text.len());
     for (char_index, character) in text.chars().enumerate() {
         if character.is_whitespace() {
             continue;
