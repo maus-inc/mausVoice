@@ -4,9 +4,9 @@ import { getHotkeyCombosForAction } from "./keyboard.utils";
 const lower = (keys: string[]): string[] =>
   keys.map((key) => key.toLowerCase());
 
-const isSubset = (a: string[], b: string[]): boolean => {
-  const setB = new Set(lower(b));
-  return lower(a).every((key) => setB.has(key));
+const isSubset = (candidate: string[], container: string[]): boolean => {
+  const held = new Set(lower(container));
+  return lower(candidate).every((key) => held.has(key));
 };
 
 /**

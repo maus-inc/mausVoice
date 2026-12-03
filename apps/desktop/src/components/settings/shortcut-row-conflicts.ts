@@ -37,7 +37,10 @@ export const useHotkeyConflictLabels = (
 
 /** A saved binding's identity, for telling a displayed one from a hidden one. */
 const bindingKey = (actionName: string, keys: string[]): string =>
-  `${actionName}\u0000${[...keys].sort().join("\u0000").toLowerCase()}`;
+  `${actionName}\u0000${keys
+    .map((key) => key.toLowerCase())
+    .sort((left, right) => left.localeCompare(right))
+    .join("\u0000")}`;
 
 /**
  * The counterpart names each draft row's binding overlaps: the other rows in

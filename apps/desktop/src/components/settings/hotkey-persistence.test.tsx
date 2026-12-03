@@ -81,9 +81,9 @@ const seed = (hotkeys: Array<{ id: string; keys: string[] }>) => {
 };
 
 beforeEach(() => {
-  mocks.save.mockReset().mockResolvedValue(undefined);
-  mocks.remove.mockReset().mockResolvedValue(undefined);
-  mocks.sync.mockReset().mockResolvedValue(undefined);
+  mocks.save.mockReset().mockImplementation(() => Promise.resolve());
+  mocks.remove.mockReset().mockImplementation(() => Promise.resolve());
+  mocks.sync.mockReset().mockImplementation(() => Promise.resolve());
   mocks.error.mockReset();
 });
 
@@ -137,11 +137,12 @@ it("restores a binding whose delete failed", async () => {
 it("keeps the newer binding when an earlier queued save fails", async () => {
   seed([{ id: "h1", keys: ["KeyA"] }]);
   let failFirst = true;
-  mocks.save.mockImplementation(async () => {
+  mocks.save.mockImplementation(() => {
     if (failFirst) {
       failFirst = false;
-      throw new Error("disk full");
+      return Promise.reject(new Error("disk full"));
     }
+    return Promise.resolve();
   });
   const { api, cleanup } = mountApi("dictate");
   try {
