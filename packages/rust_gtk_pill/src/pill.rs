@@ -3018,8 +3018,8 @@ mod painted_deformation_tests {
         let address = state as *const PillState as usize;
         with_gtk(move || {
             let state = unsafe { &*(address as *const PillState) };
-            let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height)
-                .expect("surface");
+            let mut surface =
+                cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).expect("surface");
             {
                 // `data` below takes a mutable borrow, so the context cannot keep
                 // holding one to the surface: it is dropped before the pixels are
@@ -3127,7 +3127,10 @@ mod painted_deformation_tests {
     fn painted_silhouette(state: &PillState) -> (f64, f64, f64, f64) {
         let w = DICTATION_WINDOW_WIDTH;
         let h = DICTATION_WINDOW_HEIGHT;
-        let RawPixels { pixels: data, stride } = paint(state);
+        let RawPixels {
+            pixels: data,
+            stride,
+        } = paint(state);
         let (mut x0, mut y0, mut x1, mut y1) = (w as f64, h as f64, -1.0_f64, -1.0_f64);
         for row in 0..h as usize {
             for col in 0..w as usize {
@@ -3159,7 +3162,10 @@ mod painted_deformation_tests {
     fn painted_ink(state: &PillState) -> f64 {
         let w = DICTATION_WINDOW_WIDTH;
         let h = DICTATION_WINDOW_HEIGHT;
-        let RawPixels { pixels: data, stride } = paint(state);
+        let RawPixels {
+            pixels: data,
+            stride,
+        } = paint(state);
         let mut total = 0.0;
         for row in 0..h as usize {
             for col in 0..w as usize {
@@ -3181,7 +3187,10 @@ mod painted_deformation_tests {
         };
         let w = DICTATION_WINDOW_WIDTH;
         let h = DICTATION_WINDOW_HEIGHT;
-        let RawPixels { pixels: data, stride } = paint(state);
+        let RawPixels {
+            pixels: data,
+            stride,
+        } = paint(state);
         let mut raw = Vec::with_capacity(stride * h as usize);
         for row in 0..h as usize {
             let start = row * stride;
