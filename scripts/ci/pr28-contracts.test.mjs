@@ -1411,6 +1411,19 @@ describe("PR28 ring-alpha render-loop policy", () => {
     );
   });
 
+  it("names the GTK cursor from the position the backstop finds", () => {
+    // The frame-tick backstop is the one release no event knows about, and it
+    // tears the gesture down, which drops the cursor to the default. A pointer
+    // that is still over the pill sends no motion afterwards, so nothing would
+    // put the open hand back unless this path names it from the position it
+    // already queried.
+    const backstop = scope("gtkPill", "fn release_pointer_if_button_up(");
+    assert.match(backstop, /clear_pointer_pin\(state, window\)/);
+    const probe = backstop.indexOf("hover_probe_y.set");
+    const name = backstop.indexOf("refresh_drag_cursor(");
+    assert.ok(probe > 0 && name > probe, "GTK: the backstop leaves the hand cleared");
+  });
+
   it("measures the macOS drag slop in the window's own space", () => {
     // `mouse_down` converts the press into the flipped view for the hit test,
     // and the tick subtracts the window's origin from the global pointer. Storing

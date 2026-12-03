@@ -2309,6 +2309,11 @@ fn release_pointer_if_button_up(window: &gtk::Window, state: &PillState) {
             .set(input::is_over_pill_area(state, x as f64, y as f64));
         state.hover_probe_x.set(x as f64);
         state.hover_probe_y.set(y as f64);
+        // The teardown dropped the hand to the default cursor, and a pointer
+        // that never moved will not send the motion event that would name it
+        // again. This is the one path with a release no event knows about, so
+        // it names the cursor from where the pointer actually is.
+        input::refresh_drag_cursor(&gdk_window, state, x as f64, y as f64);
     }
 }
 
