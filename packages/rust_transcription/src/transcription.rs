@@ -36,6 +36,9 @@ pub const INFERENCE_THREADS_ENV: &str = "RUST_TRANSCRIPTION_INFERENCE_THREADS";
 /// Settings validation used to load every downloaded model and never reuse the
 /// context, so a 4 GB machine held several full models at once.
 const MAX_CACHED_CONTEXTS: usize = 2;
+/// Overrides the resident context count, clamped to 1..=2. A 4 GB machine can
+/// set 1 so switching models does not hold two full models at once.
+pub const CONTEXT_CACHE_SIZE_ENV: &str = "RUST_TRANSCRIPTION_CONTEXT_CACHE_SIZE";
 
 /// A settings refresh must not hang on a native model load that never returns.
 const MODEL_VALIDATION_TIMEOUT: Duration = Duration::from_secs(30);
@@ -169,10 +172,181 @@ pub(crate) fn inference_threads_from_env(value: Option<&str>) -> i32 {
         })
 }
 
+/// Physical cores on this host, when the platform exposes them.
+///
+/// `available_parallelism` reports logical CPUs. On a 2 core, 4 thread laptop
+/// that is 4, and whisper.cpp then oversubscribes the two real cores. The
+/// thread benchmark on a 2 physical core host showed Base regressing at 4
+/// threads, so the default follows physical cores and the environment variable
+/// remains the override.
+#[cfg(target_os = "linux")]
+fn physical_core_count() -> Option<usize> {
+    let text = std::fs::read_to_string("/proc/cpuinfo").ok()?;
+    let mut cores = std::collections::HashSet::new();
+    for block in text.split("\n\n") {
+        let mut physical = None;
+        let mut core = None;
+        for line in block.lines() {
+            let Some((key, value)) = line.split_once(':') else {
+                continue;
+            };
+            match key.trim() {
+                "physical id" => physical = Some(value.trim()),
+                "core id" => core = Some(value.trim()),
+                _ => {}
+            }
+        }
+        if let (Some(physical), Some(core)) = (physical, core) {
+            cores.insert((physical.to_string(), core.to_string()));
+        }
+    }
+    (!cores.is_empty()).then_some(cores.len())
+}
+
+#[cfg(target_os = "macos")]
+fn physical_core_count() -> Option<usize> {
+    let output = std::process::Command::new("sysctl")
+        .args(["-n", "hw.physicalcpu"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8(output.stdout).ok()?.trim().parse().ok()
+}
+
+#[cfg(target_os = "windows")]
+fn physical_core_count() -> Option<usize> {
+    use windows_sys::Win32::System::SystemInformation::{
+        GetLogicalProcessorInformationEx, RelationProcessorCore,
+        SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
+    };
+
+    let mut length = 0u32;
+    // The first call reports the required buffer length and fails with
+    // ERROR_INSUFFICIENT_BUFFER, which is expected.
+    unsafe {
+        GetLogicalProcessorInformationEx(RelationProcessorCore, std::ptr::null_mut(), &mut length);
+    }
+    if length == 0 {
+        return None;
+    }
+    let mut buffer = vec![0u8; length as usize];
+    let ok = unsafe {
+        GetLogicalProcessorInformationEx(
+            RelationProcessorCore,
+            buffer.as_mut_ptr().cast(),
+            &mut length,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let mut offset = 0usize;
+    let mut count = 0usize;
+    while offset + std::mem::size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>() <= length as usize
+    {
+        let info = unsafe {
+            &*(buffer
+                .as_ptr()
+                .add(offset)
+                .cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>())
+        };
+        if info.Relationship == RelationProcessorCore {
+            count += 1;
+        }
+        if info.Size == 0 {
+            break;
+        }
+        offset += info.Size as usize;
+    }
+    (count > 0).then_some(count)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn physical_core_count() -> Option<usize> {
+    None
+}
+
 fn default_inference_threads() -> i32 {
-    std::thread::available_parallelism()
-        .map_or(1, NonZeroUsize::get)
-        .min(MAX_INFERENCE_THREADS as usize) as i32
+    let logical = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let physical = physical_core_count()
+        .filter(|count| *count > 0)
+        .unwrap_or(logical);
+    physical
+        .min(logical)
+        .clamp(1, MAX_INFERENCE_THREADS as usize) as i32
+}
+
+/// Parses `RUST_TRANSCRIPTION_CONTEXT_CACHE_SIZE`, clamped to 1..=2.
+pub(crate) fn context_cache_size_from_env(value: Option<&str>) -> usize {
+    value
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .map_or(MAX_CACHED_CONTEXTS, |size| {
+            size.clamp(1, MAX_CACHED_CONTEXTS)
+        })
+}
+
+struct CachedContext<T> {
+    value: Arc<T>,
+    last_used: u64,
+}
+
+/// A small least-recently-used cache. The previous `HashMap` evicted an
+/// arbitrary key, so loading a third model could evict the model the next
+/// request was about to use.
+struct LruCache<T> {
+    entries: HashMap<String, CachedContext<T>>,
+    tick: u64,
+    max_entries: usize,
+}
+
+impl<T> LruCache<T> {
+    fn new(max_entries: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            tick: 0,
+            max_entries: max_entries.max(1),
+        }
+    }
+
+    fn get(&mut self, key: &str) -> Option<Arc<T>> {
+        self.tick += 1;
+        let tick = self.tick;
+        let entry = self.entries.get_mut(key)?;
+        entry.last_used = tick;
+        Some(Arc::clone(&entry.value))
+    }
+
+    fn insert(&mut self, key: String, value: Arc<T>) {
+        self.tick += 1;
+        if !self.entries.contains_key(&key) && self.entries.len() >= self.max_entries {
+            if let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(key, _)| key.clone())
+            {
+                self.entries.remove(&oldest);
+            }
+        }
+        self.entries.insert(
+            key,
+            CachedContext {
+                value,
+                last_used: self.tick,
+            },
+        );
+    }
+
+    fn evict_prefix(&mut self, prefix: &str) {
+        self.entries.retain(|key, _| !key.starts_with(prefix));
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -216,10 +390,34 @@ struct ResolvedDevice {
     gpu_device: i32,
 }
 
+/// Why a model validation did not complete.
+///
+/// A timeout is not a failed validation. The native load keeps running, and
+/// the next status refresh can report `valid` once it lands. Marking the model
+/// invalid on a slow disk hides a usable model behind a disabled picker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelValidationError {
+    TimedOut(Duration),
+    Failed(String),
+}
+
+impl std::fmt::Display for ModelValidationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TimedOut(duration) => {
+                write!(f, "model validation exceeded {}s", duration.as_secs())
+            }
+            Self::Failed(error) => f.write_str(error),
+        }
+    }
+}
+
+impl std::error::Error for ModelValidationError {}
+
 #[derive(Clone)]
 pub struct TranscriptionEngine {
     mode: ComputeMode,
-    context_cache: Arc<Mutex<HashMap<String, Arc<WhisperContext>>>>,
+    context_cache: Arc<Mutex<LruCache<WhisperContext>>>,
     /// Serializes context creation so two requests for the same model do not
     /// both load it while the first one is still building.
     creation_lock: Arc<Mutex<()>>,
@@ -243,7 +441,9 @@ impl TranscriptionEngine {
     ) -> Self {
         Self {
             mode,
-            context_cache: Arc::new(Mutex::new(HashMap::new())),
+            context_cache: Arc::new(Mutex::new(LruCache::new(context_cache_size_from_env(
+                std::env::var(CONTEXT_CACHE_SIZE_ENV).ok().as_deref(),
+            )))),
             creation_lock: Arc::new(Mutex::new(())),
             inference_timeout,
             inference_threads: inference_threads.clamp(1, MAX_INFERENCE_THREADS),
@@ -285,7 +485,7 @@ impl TranscriptionEngine {
         &self,
         model: WhisperModel,
         model_path: PathBuf,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, ModelValidationError> {
         let engine = self.clone();
         // A native model load cannot be interrupted, so bound the caller and let
         // the load finish in the background instead of blocking a settings refresh.
@@ -295,11 +495,13 @@ impl TranscriptionEngine {
         )
         .await
         {
-            Ok(joined) => joined.map_err(|err| format!("model validation task failed: {err}"))?,
-            Err(_) => Err(format!(
-                "model validation exceeded {}s",
-                MODEL_VALIDATION_TIMEOUT.as_secs()
-            )),
+            Ok(joined) => match joined {
+                Ok(result) => result.map_err(ModelValidationError::Failed),
+                Err(err) => Err(ModelValidationError::Failed(format!(
+                    "model validation task failed: {err}"
+                ))),
+            },
+            Err(_) => Err(ModelValidationError::TimedOut(MODEL_VALIDATION_TIMEOUT)),
         }
     }
 
@@ -753,7 +955,6 @@ impl TranscriptionEngine {
                     .lock()
                     .map_err(|_| "context cache lock poisoned".to_string())?
                     .get(&load_key)
-                    .cloned()
                 {
                     return Ok(existing);
                 }
@@ -785,8 +986,7 @@ impl TranscriptionEngine {
             .context_cache
             .lock()
             .map_err(|_| "context cache lock poisoned".to_string())?
-            .get(key)
-            .cloned())
+            .get(key))
     }
 
     pub fn evict_context(&self, model_path: &Path) {
@@ -795,12 +995,12 @@ impl TranscriptionEngine {
         };
         let prefix = format!("{model_key}#");
         if let Ok(mut cache) = self.context_cache.lock() {
-            cache.retain(|key, _| !key.starts_with(&prefix));
+            cache.evict_prefix(&prefix);
         }
     }
 
     fn store_context_in(
-        cache: &Mutex<HashMap<String, Arc<WhisperContext>>>,
+        cache: &Mutex<LruCache<WhisperContext>>,
         key: String,
         model_path: &Path,
         context: Arc<WhisperContext>,
@@ -812,11 +1012,6 @@ impl TranscriptionEngine {
         // the same lock eviction takes, so a deleted model is never re-cached.
         if !model_path.exists() {
             return Ok(());
-        }
-        if !cache.contains_key(&key) && cache.len() >= MAX_CACHED_CONTEXTS {
-            if let Some(evicted) = cache.keys().next().cloned() {
-                cache.remove(&evicted);
-            }
         }
         cache.insert(key, context);
         Ok(())
@@ -1355,6 +1550,45 @@ mod inference_limit_tests {
         }
         let default = inference_threads_from_env(None);
         assert!((1..=MAX_INFERENCE_THREADS).contains(&default));
+    }
+
+    #[test]
+    fn context_cache_size_reads_and_clamps_the_environment() {
+        for (value, expected) in [
+            (None, MAX_CACHED_CONTEXTS),
+            (Some("1"), 1),
+            (Some("2"), 2),
+            (Some("0"), 1),
+            (Some("99"), MAX_CACHED_CONTEXTS),
+            (Some("soon"), MAX_CACHED_CONTEXTS),
+        ] {
+            assert_eq!(context_cache_size_from_env(value), expected);
+        }
+    }
+
+    #[test]
+    fn lru_cache_evicts_the_least_recently_used() {
+        let mut cache = LruCache::new(2);
+        cache.insert("a".to_string(), Arc::new(1_u8));
+        cache.insert("b".to_string(), Arc::new(2_u8));
+        assert!(cache.get("a").is_some());
+        cache.insert("c".to_string(), Arc::new(3_u8));
+
+        assert_eq!(cache.len(), 2);
+        assert!(
+            cache.get("b").is_none(),
+            "the least recently used entry stays"
+        );
+        assert!(cache.get("a").is_some());
+        assert!(cache.get("c").is_some());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn physical_core_count_reports_a_positive_count_or_none() {
+        if let Some(count) = physical_core_count() {
+            assert!(count >= 1);
+        }
     }
 
     #[test]

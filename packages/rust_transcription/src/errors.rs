@@ -54,6 +54,10 @@ impl ApiError {
             message: message.into(),
         }
     }
+
+    pub(crate) fn message(&self) -> &str {
+        &self.message
+    }
 }
 
 #[derive(Serialize)]
