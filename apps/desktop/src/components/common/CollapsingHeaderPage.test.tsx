@@ -39,23 +39,42 @@ const stubHeaderGeometry = () =>
       } as DOMRect;
     });
 
-const emittedRules = (): string[] =>
-  [...document.styleSheets]
-    .flatMap((sheet) => [...sheet.cssRules])
-    .flatMap((rule) =>
-      rule instanceof CSSMediaRule
-        ? [...rule.cssRules].map((inner) => inner.cssText)
-        : [rule.cssText],
-    )
-    // Selector text is left as the browser serialised it: the space of a
-    // descendant combinator is what some of these rules are tested on, and
-    // stripping whitespace would let a compound selector pass for it.
-    .map((text) => {
-      const open = text.indexOf("{");
-      return open === -1
-        ? text
-        : text.slice(0, open) + text.slice(open).replace(/\s+/g, "");
-    });
+// Only the rules this render uses. Emotion keeps every rule ever inserted in
+// the document, so a test that asserts on a value an earlier test also
+// rendered would pass on that earlier rule. Every styled element carries the
+// generated class its rule was inserted under, so the rules are selected by
+// the classes present in the container under test.
+const emittedRules = (scope: HTMLElement): string[] => {
+  const classes = new Set<string>();
+  for (const element of scope.querySelectorAll("*")) {
+    for (const name of element.classList) {
+      if (name.startsWith("css-")) classes.add(name);
+    }
+  }
+  return (
+    [...document.styleSheets]
+      .flatMap((sheet) => [...sheet.cssRules])
+      .flatMap((rule) =>
+        rule instanceof CSSMediaRule
+          ? [...rule.cssRules].map((inner) => inner.cssText)
+          : [rule.cssText],
+      )
+      .filter((text) => {
+        const open = text.indexOf("{");
+        const selector = open === -1 ? text : text.slice(0, open);
+        return [...classes].some((name) => selector.includes(`.${name}`));
+      })
+      // Selector text is left as the browser serialised it: the space of a
+      // descendant combinator is what some of these rules are tested on, and
+      // stripping whitespace would let a compound selector pass for it.
+      .map((text) => {
+        const open = text.indexOf("{");
+        return open === -1
+          ? text
+          : text.slice(0, open) + text.slice(open).replace(/\s+/g, "");
+      })
+  );
+};
 
 const nextFrame = () =>
   new Promise<void>((resolve) => {
@@ -138,7 +157,7 @@ describe("CollapsingHeaderPage", () => {
     stubHeaderGeometry();
     render();
 
-    const rules = emittedRules();
+    const rules = emittedRules(container);
     const heightExpr = "calc(48px+74px*(1-var(--p,0)))";
     expect(rules.some((rule) => rule.includes(`height:${heightExpr}`))).toBe(
       true,
@@ -195,7 +214,7 @@ describe("CollapsingHeaderPage", () => {
     });
     render();
 
-    const rules = emittedRules();
+    const rules = emittedRules(container);
     // The scale is the line ratio, not two lines over one, and the band's
     // expanded height leaves out the line only the clone wrapped to.
     expect(
@@ -225,7 +244,7 @@ describe("CollapsingHeaderPage", () => {
     // A descendant combinator written as a space in one sx key is dropped on
     // the way through emotion, which would leave a compound match on the
     // scroller that never fires. The rule is checked in its serialised form.
-    const rule = emittedRules().find(
+    const rule = emittedRules(container).find(
       (text) =>
         text.includes("pointer-events:none") &&
         text.includes("[data-subtitle]"),
