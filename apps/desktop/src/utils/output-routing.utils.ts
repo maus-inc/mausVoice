@@ -385,7 +385,7 @@ export const appendToDictationBacklog = (text: string): void => {
 };
 
 /** Clear the backlog (call at session start). */
-export const clearDictationBacklog = (): void => {
+const clearDictationBacklog = (): void => {
   produceAppState((draft) => {
     draft.dictationBacklog = [];
   });
@@ -395,7 +395,7 @@ export const clearDictationBacklog = (): void => {
  * Increment the session nonce so stale backlog data from a previous
  * session is identifiable.
  */
-export const incrementDictationBacklogNonce = (): void => {
+const incrementDictationBacklogNonce = (): void => {
   produceAppState((draft) => {
     draft.dictationBacklogNonce += 1;
   });

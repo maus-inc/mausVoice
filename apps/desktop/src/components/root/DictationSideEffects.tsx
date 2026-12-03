@@ -173,6 +173,7 @@ import {
   SWITCH_WRITING_STYLE_FORWARD_HOTKEY,
 } from "../../utils/keyboard.utils";
 import { getLogger } from "../../utils/log.utils";
+import { useDictationBacklogDrain } from "./use-dictation-backlog-drain";
 import { logOnRejection } from "../../utils/promise.utils";
 import {
   getCancelTranscriptPromptMessage,
@@ -1146,7 +1147,7 @@ type StopContext = {
  * microphone stopped, so the work that continues afterwards cannot be pointed
  * at a newer recording that started in the meantime.
  */
-export type DictationTake = CancellableDictationTake & {
+type DictationTake = CancellableDictationTake & {
   /** This take's place in the order its text may reach the field. */
   slot: DictationDeliverySlot;
   /** 1-based order of the take, for logs. */
@@ -1208,7 +1209,6 @@ const REVIEW_HANDLE_TRANSCRIPT_TIMEOUT_MS = 6 * 60_000;
 const PHASE_HEARTBEAT_INTERVAL_MS = 5_000;
 /** Dictation backlog poll interval: how often to check whether the user
  *  has focused an editable target so accumulated backlog can be drained. */
-const BACKLOG_DRAIN_POLL_MS = 1_000;
 const IN_DICTATION_STYLE_KEYS = ["LeftArrow", "RightArrow"];
 
 /**
@@ -1635,23 +1635,9 @@ export const DictationSideEffects = () => {
     return () => clearInterval(interval);
   }, [publishIdle]);
 
-  // Dictation backlog drain poll: while a session is active and there is a
-  // non-empty backlog, periodically probe whether the user has focused an
-  // editable target.  When they have, drain the full backlog once.
-  // This covers the case where the user clicks an input while not speaking
-  // (no interim segment fires to trigger the drain).
-  useEffect(() => {
-    if (!isMainWindow || !isActiveSession) return;
-    const interval = setInterval(() => {
-      const strategy = strategyRef.current;
-      if (!(strategy instanceof DictationStrategy)) return;
-      if (!strategy.hasPendingBacklog()) return;
-      strategy.checkAndDrainBacklog().catch((error: unknown) => {
-        getLogger().warning(`Backlog drain poll failed: ${error}`);
-      });
-    }, BACKLOG_DRAIN_POLL_MS);
-    return () => clearInterval(interval);
-  }, [isMainWindow, isActiveSession]);
+  // While a session is active, drain backlog text into an editable target the
+  // user focuses between utterances.
+  useDictationBacklogDrain(strategyRef, isMainWindow && isActiveSession);
 
   const abortRecording = useCallback(
     async (message?: AbortMessage, preserveConcurrentCapture = false) => {

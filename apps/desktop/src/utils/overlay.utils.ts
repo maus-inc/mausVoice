@@ -28,12 +28,6 @@ export const sendPillFlame = (message: string): void => {
   }).catch(console.error);
 };
 
-export const sendPillFlashBlue = (): void => {
-  invoke("sync_native_pill_assistant", {
-    payload: JSON.stringify({ type: "flash_blue" }),
-  }).catch(console.error);
-};
-
 export const sendPillStageText = (text: string | null): void => {
   invoke("sync_native_pill_assistant", {
     payload: JSON.stringify({ type: "stage_text", text }),
@@ -53,17 +47,4 @@ export const sendPillStageText = (text: string | null): void => {
 export const sendIdlePillStageText = (text: string | null): void => {
   if (getAppState().activeRecordingMode !== null) return;
   sendPillStageText(text);
-};
-
-const clipTranscriptToLastWords = (text: string, maxWords = 10): string => {
-  const words = text.trim().split(/\s+/);
-  if (words.length <= maxWords) return text;
-  return "..." + words.slice(-maxWords).join(" ");
-};
-
-export const sendPillBroadcastTranscript = (text: string): void => {
-  const clipped = clipTranscriptToLastWords(text);
-  invoke("sync_native_pill_assistant", {
-    payload: JSON.stringify({ type: "broadcast_transcript", text: clipped }),
-  }).catch(console.error);
 };
