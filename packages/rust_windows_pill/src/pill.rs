@@ -3179,6 +3179,13 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
         );
         state.boundary.borrow_mut().set_target(contact);
     }
+    // The pill's own origin this frame, with the frame's dt, so the silhouette can lean
+    // into the move. Outside the poll gate on purpose: travel changes every frame, and
+    // a lean sampled at a quarter second would be a stutter rather than a response.
+    state
+        .boundary
+        .borrow()
+        .note_travel(pill_rect.x, pill_rect.y, dt);
     state
         .boundary
         .borrow_mut()

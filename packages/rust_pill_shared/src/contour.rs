@@ -164,8 +164,13 @@ pub struct ContourShape {
     /// Lean along each axis, `-1..1`.
     ///
     /// A positive x leans the material toward larger x, which is what travelling right
-    /// along a boundary looks like. Read only while something is engaged, so reduced
-    /// motion (which zeroes both depths) cannot leave a leaning shape behind.
+    /// along a boundary looks like, and also what travelling right across bare desktop
+    /// looks like -- so lean engages the silhouette on its own. It used to be read only
+    /// while a depth was engaged, which meant a pill dragged quickly across an empty
+    /// screen did not respond at all, and that is precisely the case §3.4 asks about.
+    ///
+    /// Reduced motion still cannot leave a leaning shape behind: the rig drives the
+    /// lean to zero under the preference rather than relying on the depth to hide it.
     pub lean_x: f64,
     pub lean_y: f64,
 }
@@ -183,7 +188,10 @@ impl ContourShape {
 
     /// Whether this produces the rest shape, so a caller can skip the walk entirely.
     pub fn is_rest(&self) -> bool {
-        !(self.depth_x > 0.0) && !(self.depth_y > 0.0)
+        !(self.depth_x > 0.0)
+            && !(self.depth_y > 0.0)
+            && !(self.lean_x.abs() > 0.0)
+            && !(self.lean_y.abs() > 0.0)
     }
 }
 
@@ -527,6 +535,70 @@ mod tests {
         assert_eq!(steps, 41);
     }
 
+    /// A lean is a shear with no depth behind it, which is the bare-desktop drag.
+    ///
+    /// This is the case that made the "lean needs an engagement" rule wrong: a pill
+    /// dragged quickly across empty screen is moving, and §3.4 asks the shape to say so.
+    /// It must do it without pretending a boundary was met, so the footprint stays put
+    /// and only the edges slide past each other.
+    #[test]
+    fn a_lean_alone_shears_the_silhouette() {
+        let rest = pressed(ContourShape::REST);
+        let leaning = pressed(ContourShape {
+            lean_x: 1.0,
+            ..ContourShape::REST
+        });
+        assert_ne!(rest.points(), leaning.points(), "a lean alone did nothing");
+        // The footprint is the layout's: a shear pivots about the axis midpoints.
+        let (min_x, min_y, max_x, max_y) = leaning.bounds();
+        assert!((min_x - 0.0).abs() < 1e-9, "the lean moved the left edge");
+        assert!((max_x - W).abs() < 1e-9, "the lean moved the right edge");
+        assert!((min_y - 0.0).abs() < 1e-9, "the lean moved the top edge");
+        assert!((max_y - H).abs() < 1e-9, "the lean moved the bottom edge");
+        // The edges slide past each other by the documented reach at full lean, so a
+        // lean is visible and bounded rather than merely different.
+        // The middle of the top edge against the middle of the bottom edge, averaged so
+        // a sample landing exactly on a corner does not decide the answer.
+        let flat_edge_x = |contour: &Contour, top: bool| {
+            let edge_y = if top { H } else { 0.0 };
+            let row: Vec<f64> = contour
+                .points()
+                .iter()
+                .filter(|point| (point.1 - edge_y).abs() < 0.5)
+                .map(|point| point.0)
+                .collect();
+            assert!(
+                !row.is_empty(),
+                "no sample on the flat edge at y = {edge_y}"
+            );
+            row.iter().sum::<f64>() / row.len() as f64
+        };
+        // The lean reach is a fraction of the short side, and it is applied weighted by
+        // the *normalised* perpendicular coordinate, so the edges slide apart by twice
+        // the reach. At 32px tall that is 2 * 32 * 0.09 = 5.76px: visible on a pill,
+        // and small enough that nothing near the body can be pushed off it.
+        let shear = flat_edge_x(&leaning, true) - flat_edge_x(&leaning, false);
+        let expected = 2.0 * (W.min(H) * CONTOUR_MAX_LEAN);
+        assert!(
+            (shear - expected).abs() < 0.5,
+            "a full lean sheared the silhouette {shear} instead of {expected}"
+        );
+    }
+
+    /// An idle silhouette is still exactly the capsule, lean and all.
+    #[test]
+    fn zero_lean_and_zero_depth_is_still_the_capsule() {
+        let rest = pressed(ContourShape::REST);
+        for point in rest.points() {
+            let on_capsule = {
+                let cx = (point.0 - W / 2.0) / (W / 2.0);
+                let cy = (point.1 - H / 2.0) / (H / 2.0);
+                cx.abs() <= 1.0 + 1e-9 && cy.abs() <= 1.0 + 1e-9
+            };
+            assert!(on_capsule, "a rest sample left the capsule: {point:?}");
+        }
+    }
+
     /// Lean tilts the silhouette and leaves its footprint where the layout put it.
     #[test]
     fn lean_tilts_without_growing_the_box() {
@@ -572,15 +644,22 @@ mod tests {
         );
     }
 
-    /// Reduced motion passes zeroed depths and must get the rest contour exactly.
+    /// A calmed frame must get the rest contour exactly.
+    ///
+    /// The rig zeroes *both* the depths and the lean under the preference, so this is
+    /// the input it actually sends: a press direction left over from a measurement,
+    /// with nothing to spend it on. That must draw the plain capsule.
+    ///
+    /// This test used to pass a lean of 1.0 with zeroed depths and assert the rest
+    /// contour, which was the old rule that a lean needs an engagement to be drawn:
+    /// the lean is now a shape response in its own right, so a leaning input *must*
+    /// shear. The test was pinning the bug that kept a fast drag across bare desktop
+    /// from responding at all.
     #[test]
     fn a_reduced_motion_frame_is_the_rest_contour() {
-        // The caller zeroes the depths and leaves the lean in place, which is the case
-        // that must not reshape the outline: a user who asked for less motion must not
-        // see a leaning pill.
         let calm = pressed(ContourShape {
             toward_x: 1,
-            lean_x: 1.0,
+            toward_y: -1,
             ..ContourShape::REST
         });
         assert_eq!(calm, rest());

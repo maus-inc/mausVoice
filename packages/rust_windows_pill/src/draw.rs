@@ -186,10 +186,13 @@ fn paint_pill_attached(
 /// pill: the transform is pushed around the body and popped again, which is why
 /// hit regions and saved positions are unaffected (issue #428).
 fn pill_paint_transform(state: &PillState) -> rust_pill_shared::boundary::PillTransform {
+    let boundary = state.boundary.borrow();
+    let (lean_x, lean_y) = boundary.lean();
     rust_pill_shared::boundary::pill_transform(
         state.crossing.borrow().scales(),
-        state.boundary.borrow().influence(),
+        boundary.influence(),
     )
+    .with_lean(lean_x, lean_y)
 }
 
 /// Renders the pill body and its current content (waveform, paused bar,

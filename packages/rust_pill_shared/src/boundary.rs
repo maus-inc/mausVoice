@@ -1003,6 +1003,19 @@ pub struct BoundaryRig {
     depth_x_vel: Cell<f64>,
     depth_y: Cell<f64>,
     depth_y_vel: Cell<f64>,
+    /// The shape's tilt, sprung like a depth so it recovers on its own. Paint only:
+    /// nothing here can move the window.
+    lean_x: Cell<f64>,
+    lean_x_vel: Cell<f64>,
+    lean_y: Cell<f64>,
+    lean_y_vel: Cell<f64>,
+    /// Where [`Self::point_lean`] was last pointed.
+    lean_target: Cell<(f64, f64)>,
+    /// The origin from the previous frame, and how much time passed, so the rig can
+    /// measure its own travel. Kept here rather than in each adapter because the three
+    /// of them already disagree about enough without each inventing a velocity.
+    travel_from: Cell<(f64, f64)>,
+    travel_seconds: Cell<f64>,
     reduced: Cell<bool>,
     target: Cell<WindowContact>,
     last_seen: Cell<WindowContact>,
@@ -1030,6 +1043,13 @@ impl Default for BoundaryRig {
             depth_y: Cell::new(0.0),
             depth_x_vel: Cell::new(0.0),
             depth_y_vel: Cell::new(0.0),
+            lean_x: Cell::new(0.0),
+            lean_x_vel: Cell::new(0.0),
+            lean_y: Cell::new(0.0),
+            lean_y_vel: Cell::new(0.0),
+            lean_target: Cell::new((0.0, 0.0)),
+            travel_from: Cell::new((f64::NAN, f64::NAN)),
+            travel_seconds: Cell::new(0.0),
             last_seen: Cell::new(WindowContact::NONE),
             reduced: Cell::new(false),
             polled_at: Cell::new(f64::NEG_INFINITY),
@@ -1104,7 +1124,57 @@ impl BoundaryRig {
     /// right and still, is the whole of "no unnecessary redraw after deformation
     /// finishes" from issue #428, and it is the same predicate on every platform.
     pub fn needs_frame(&self) -> bool {
-        self.needs_paint() || self.animating()
+        self.needs_paint() || self.animating() || self.leaning()
+    }
+
+    /// Whether the silhouette is still tilting. Kept apart from [`Self::animating`],
+    /// which is about depth: a lean can settle while every depth is already still, and
+    /// stopping the redraw there would freeze the shape mid-tilt.
+    pub fn leaning(&self) -> bool {
+        self.lean_x_vel.get() != 0.0
+            || self.lean_y_vel.get() != 0.0
+            || self.lean_x.get() != self.lean_target.get().0
+            || self.lean_y.get() != self.lean_target.get().1
+    }
+
+    /// Lean along each axis, `-1..1`, and its velocities.
+    ///
+    /// Issue #428 asks the deformation to respond to "relative movement speed" and to
+    /// whether the pill is "entering, leaving, or moving parallel to a window
+    /// boundary". A depth alone cannot say any of that: travelling along a window edge
+    /// never crosses it, so the depth stays where it was and the pill reads as frozen
+    /// against the boundary it is sliding along.
+    ///
+    /// Lean is displacement of the *silhouette* only. It is spring-driven with the same
+    /// stiffness as the depths, so it recovers on its own and cannot lag the pointer:
+    /// the window still tracks the hand 1:1, and only the shape tilts.
+    pub fn lean(&self) -> (f64, f64) {
+        (
+            self.lean_x.get().clamp(-1.0, 1.0),
+            self.lean_y.get().clamp(-1.0, 1.0),
+        )
+    }
+
+    /// Point the lean at the direction the pill is travelling, `-1..1` per axis.
+    ///
+    /// Called once per frame by the renderer with the motion it already measures, so no
+    /// platform invents its own lean and none of them needs a new input source. The
+    /// value is a target, not a position: [`Self::advance`] springs toward it, which is
+    /// what makes the shape lean into a move and settle back when the move stops
+    /// instead of snapping.
+    pub fn point_lean(&self, lean_x: f64, lean_y: f64) {
+        self.lean_target.set((
+            if lean_x.is_finite() {
+                lean_x.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            },
+            if lean_y.is_finite() {
+                lean_y.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            },
+        ));
     }
 
     /// True when the last advance was under reduced motion. The renderer reads it
@@ -1207,6 +1277,51 @@ impl BoundaryRig {
         // A renderer that cannot say where the pill is must be able to *clear* the
         // record: keeping the old origin made the next real position look like a move.
         self.origin.set((origin_x, origin_y));
+    }
+
+    /// Record where the pill is this frame and how long the frame lasted, and point the
+    /// lean at the resulting motion.
+    ///
+    /// The renderers already call [`Self::note_origin`] every frame; this is the same
+    /// fact plus `dt`, which is all the rig needs to measure speed itself. Doing it here
+    /// keeps the three adapters from each dividing a displacement their own way, and it
+    /// means a platform that stops calling this simply stops leaning rather than
+    /// leaning on a stale velocity forever.
+    ///
+    /// The first sample after a gap (a re-home, a suspended app, a reset) has no
+    /// previous point and produces no lean. That is deliberate: the distance across a
+    /// re-home is not travel, and leaning into it would tilt the pill on a jump it never
+    /// made.
+    pub fn note_travel(&self, origin_x: f64, origin_y: f64, dt: f64) {
+        let usable = origin_x.is_finite() && origin_y.is_finite() && dt.is_finite() && dt > 0.0;
+        if !usable {
+            self.travel_from.set((f64::NAN, f64::NAN));
+            self.travel_seconds.set(0.0);
+            self.point_lean(0.0, 0.0);
+            return;
+        }
+        let (px, py) = self.travel_from.get();
+        let seconds = self.travel_seconds.get() + dt;
+        // A long frame is a stall, not a slow move: dividing a normal displacement by
+        // half a second reads as barely moving, and the shape would go still exactly
+        // when the app is struggling. The sample is dropped instead, so the lean holds
+        // where it was and resumes on the next real frame.
+        if seconds > TRAVEL_MAX_SAMPLE_SECONDS {
+            self.travel_from.set((origin_x, origin_y));
+            self.travel_seconds.set(0.0);
+            return;
+        }
+        if px.is_finite() && py.is_finite() {
+            let (vx, vy) = ((origin_x - px) / seconds, (origin_y - py) / seconds);
+            let (lean_x, lean_y) = lean_for_motion(vx, vy);
+            self.point_lean(lean_x, lean_y);
+            self.travel_from.set((origin_x, origin_y));
+            self.travel_seconds.set(0.0);
+        } else {
+            // Nothing to compare against yet: this sample becomes the reference.
+            self.travel_from.set((origin_x, origin_y));
+            self.travel_seconds.set(0.0);
+        }
     }
 
     /// Record that the window was just read, so [`Self::is_due`] measures from
@@ -1323,8 +1438,71 @@ impl BoundaryRig {
             stiffness,
             dt,
         );
+        // The lean recovers whether or not anything is engaged, so a pill that leaves a
+        // boundary straightens up instead of keeping the tilt of the last move. Under
+        // reduced motion it is pinned at zero: the caller zeroes the depths, and a tilt
+        // with no dent behind it would be exactly the motion the preference removes.
+        // `self.reduced` was just set for this frame, so it is the answer to "is this
+        // frame calmed" -- and it stays true through the early return above.
+        let (lean_x_target, lean_y_target) = if self.reduced.get() {
+            (0.0, 0.0)
+        } else {
+            self.lean_target.get()
+        };
+        spring_01(&self.lean_x, &self.lean_x_vel, lean_x_target, stiffness, dt);
+        spring_01(&self.lean_y, &self.lean_y_vel, lean_y_target, stiffness, dt);
         self.influence()
     }
+}
+
+/// Longest gap, in seconds, over which [`BoundaryRig::note_travel`] will average a
+/// move.
+///
+/// Past this the sample is a stall or a re-home rather than a frame, and the
+/// displacement does not describe how fast the pill is going.
+pub const TRAVEL_MAX_SAMPLE_SECONDS: f64 = 0.25;
+
+/// Below this speed the pill does not lean at all, in px/s.
+///
+/// A pointer at rest still jitters by a pixel or two, and a lean driven by that is a
+/// shape that shivers while the hand is still. The deadzone is well under a slow,
+/// deliberate move and well over sensor and event noise.
+pub const LEAN_DEADZONE_PX: f64 = 40.0;
+
+/// At and above this speed the lean is full, in px/s.
+///
+/// A brisk drag across a screen is a few thousand px/s, so this saturates before the
+/// fastest thing a hand actually does. Saturating matters more than the exact value:
+/// an unbounded lean would keep tilting past anything a shape can carry.
+pub const LEAN_FULL_SPEED_PX: f64 = 1200.0;
+
+/// The lean a movement of `(vx, vy)` px/s should aim at, in `-1..1` per axis.
+///
+/// The direction comes from the velocity and the magnitude from the speed, so a slow
+/// diagonal leans the same *way* as a fast one and only less far. Both are needed:
+/// §3.4 asks the shape to respond to relative movement speed *and* to the direction of
+/// travel, and either alone leaves half the question unanswered.
+///
+/// Eased between the deadzone and saturation so the first lean and the full lean are
+/// both reached without a corner. A linear ramp would step in both places, which is
+/// the snap the rest of this module exists to avoid.
+pub fn lean_for_motion(vx: f64, vy: f64) -> (f64, f64) {
+    if !vx.is_finite() || !vy.is_finite() {
+        return (0.0, 0.0);
+    }
+    let speed = vx.hypot(vy);
+    if speed <= LEAN_DEADZONE_PX {
+        return (0.0, 0.0);
+    }
+    let span = LEAN_FULL_SPEED_PX - LEAN_DEADZONE_PX;
+    // `span` cannot be zero or negative, because the saturation constant is asserted
+    // to be the larger of the two; the guard keeps a future edit from dividing by it.
+    let t = if span > 0.0 {
+        smoothstep((speed - LEAN_DEADZONE_PX) / span)
+    } else {
+        1.0
+    };
+    (vx / speed * t, vy / speed * t)
 }
 
 /// The paint-only transform a renderer applies around the pill body.
@@ -1376,6 +1554,13 @@ pub struct PillTransform {
     /// is their sum and saturates at 1.0 for a single axis, so it cannot stand in.
     pub depth_x: f64,
     pub depth_y: f64,
+    /// The silhouette's tilt, `-1..1` per axis, from the rig's lean springs.
+    ///
+    /// Carried here rather than read inside [`Self::body_plan`] so the plan stays a
+    /// pure function of its transform: a caller that has no rig, such as a test or a
+    /// renderer drawing an offscreen frame, gets a still silhouette for free.
+    pub lean_x: f64,
+    pub lean_y: f64,
 }
 
 impl PillTransform {
@@ -1389,6 +1574,8 @@ impl PillTransform {
         toward_y: 0,
         depth_x: 0.0,
         depth_y: 0.0,
+        lean_x: 0.0,
+        lean_y: 0.0,
         crossing_x: 1.0,
         crossing_y: 1.0,
     };
@@ -1517,8 +1704,8 @@ impl PillTransform {
                     depth_y: self.depth_y,
                     toward_x: self.toward_x,
                     toward_y: self.toward_y,
-                    lean_x: 0.0,
-                    lean_y: 0.0,
+                    lean_x: self.lean_x,
+                    lean_y: self.lean_y,
                 },
                 bx,
                 by,
@@ -1628,10 +1815,40 @@ pub fn pill_transform(crossing: (f64, f64), window: BoundaryInfluence) -> PillTr
         contact: contact.clamp(0.0, 1.0),
         toward_x: window.toward_x.clamp(-1, 1),
         toward_y: window.toward_y.clamp(-1, 1),
+        // Lean is not part of an influence: it describes how the pill is moving, not
+        // where a boundary is. It is applied by the caller through
+        // [`PillTransform::with_lean`], so every existing call site keeps a still
+        // silhouette and nothing here has to invent a motion input it cannot see.
+        lean_x: 0.0,
+        lean_y: 0.0,
         depth_x: window.depth_x.clamp(0.0, 1.0),
         depth_y: window.depth_y.clamp(0.0, 1.0),
         crossing_x: cx,
         crossing_y: cy,
+    }
+}
+
+impl PillTransform {
+    /// This transform, tilted by the rig's lean.
+    ///
+    /// Separate from [`pill_transform`] because lean comes from the renderer's own
+    /// motion measurement while the transform comes from the window query: folding the
+    /// two together would make the query's freshness decide whether the pill leans.
+    /// Values outside `-1..1` and non-finite values are dropped rather than clamped,
+    /// since a lean of several times unity is a broken number, not a fast move.
+    pub fn with_lean(self, lean_x: f64, lean_y: f64) -> Self {
+        let clean = |v: f64| {
+            if v.is_finite() {
+                v.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        Self {
+            lean_x: clean(lean_x),
+            lean_y: clean(lean_y),
+            ..self
+        }
     }
 }
 
@@ -2924,6 +3141,222 @@ mod tests {
         assert!((transform.contact_ring_px() - WINDOW_CONTACT_RING_PX).abs() < 1e-12);
     }
 
+    /// A moving pill leans into the move, and the shape only -- never the window.
+    ///
+    /// Issue #428 asks the silhouette to respond to relative movement speed. A depth
+    /// cannot express it: sliding along a window edge never crosses it, so the depth
+    /// holds still while the pill is plainly moving.
+    /// The stiffness the three renderers pass to [`BoundaryRig::advance`].
+    ///
+    /// Written here, not read from a platform crate, so the tests below measure the
+    /// curve the app actually draws. A test that leans at a made-up stiffness proves
+    /// the springs run, not that the pill leans by the time anyone sees it.
+    const RENDERER_STIFFNESS: f64 = 200.0;
+
+    /// Run `frames` worth of 60 Hz frames and return where the rig ended up.
+    fn run(rig: &mut BoundaryRig, stiffness: f64, frames: usize) -> BoundaryInfluence {
+        let mut last = rig.advance(stiffness, 1.0 / 60.0, false);
+        for _ in 1..frames {
+            last = rig.advance(stiffness, 1.0 / 60.0, false);
+        }
+        last
+    }
+
+    #[test]
+    fn the_silhouette_leans_into_movement() {
+        let mut rig = BoundaryRig::default();
+        rig.point_lean(1.0, 0.0);
+        // A sixth of a second is ten frames: long enough for the lean to be visible at
+        // the stiffness the renderers use, short enough that it has not simply settled
+        // -- a lean that only arrives after a second would be a lag, not a response.
+        run(&mut rig, RENDERER_STIFFNESS, 10);
+        let leaned = rig.lean().0;
+        assert!(
+            leaned > 0.6,
+            "the silhouette did not lean into a tenth of a second of movement: {leaned}"
+        );
+        // The lean must not reach the body: a shape change is not a position change.
+        let plan = body_plan_for(
+            pill_transform((1.0, 1.0), rig.influence()).with_lean(rig.lean().0, rig.lean().1),
+            (400.0, 400.0, 120.0, 32.0),
+            1.0,
+            0.0,
+            false,
+        );
+        let plan = plan.expect("a laid-out pill has a body");
+        assert_eq!(plan.x, 400.0);
+        assert_eq!(plan.width, 120.0);
+    }
+
+    /// The lean recovers on its own once the movement stops.
+    #[test]
+    fn the_lean_settles_back_when_the_move_stops() {
+        let mut rig = BoundaryRig::default();
+        rig.point_lean(1.0, 1.0);
+        run(&mut rig, RENDERER_STIFFNESS, 20);
+        assert!(
+            rig.lean().0 > 0.3,
+            "the rig never leaned, so this proves nothing"
+        );
+        rig.point_lean(0.0, 0.0);
+        run(&mut rig, RENDERER_STIFFNESS, 240);
+        // Exactly zero, not merely small: the gate reads the lean, so an asymptotic
+        // tail would keep the pill asking for frames for as long as it is open.
+        assert_eq!(rig.lean(), (0.0, 0.0), "the lean never straightened up");
+        assert_eq!(rig.lean(), (0.0, 0.0), "the lean never straightened up");
+    }
+
+    /// Reduced motion removes the lean, not just the depths.
+    ///
+    /// The preference is not "less deformation": it is no motion. A lean left running
+    /// under it would be exactly the thing it asks not to happen, and the depths being
+    /// zeroed would not cover it.
+    #[test]
+    fn reduced_motion_removes_the_lean() {
+        let mut rig = BoundaryRig::default();
+        rig.point_lean(1.0, 1.0);
+        for _ in 0..60 {
+            let influence = rig.advance(1.0, 1.0 / 60.0, true);
+            assert_eq!(rig.lean(), (0.0, 0.0));
+            assert_eq!((influence.depth_x, influence.depth_y), (0.0, 0.0));
+        }
+    }
+
+    /// A leaning silhouette still asks for frames; a still one does not.
+    #[test]
+    fn a_leaning_pill_keeps_requesting_frames_until_it_is_still() {
+        let mut rig = BoundaryRig::default();
+        run(&mut rig, RENDERER_STIFFNESS, 8);
+        rig.mark_painted();
+        assert!(!rig.needs_frame(), "a still pill asked for a frame");
+        rig.point_lean(1.0, 0.0);
+        run(&mut rig, RENDERER_STIFFNESS, 4);
+        assert!(rig.leaning(), "a leaning pill is not reported as leaning");
+        assert!(
+            rig.needs_frame(),
+            "a leaning pill stopped asking for frames"
+        );
+        rig.point_lean(0.0, 0.0);
+        run(&mut rig, RENDERER_STIFFNESS, 600);
+        rig.mark_painted();
+        assert!(!rig.needs_frame(), "the lean never came to rest");
+    }
+
+    /// A slow hand does not tilt the shape, and noise around zero never does.
+    #[test]
+    fn a_still_or_jittering_pointer_does_not_lean() {
+        assert_eq!(lean_for_motion(0.0, 0.0), (0.0, 0.0));
+        // Event noise: a pixel or two of jitter between frames.
+        assert_eq!(lean_for_motion(12.0, -9.0), (0.0, 0.0));
+        assert_eq!(lean_for_motion(0.0, LEAN_DEADZONE_PX), (0.0, 0.0));
+    }
+
+    /// A fast move saturates instead of tilting without limit, and keeps its direction.
+    #[test]
+    fn a_fast_move_leans_fully_in_the_direction_of_travel() {
+        let (x, y) = lean_for_motion(LEAN_FULL_SPEED_PX * 4.0, 0.0);
+        assert!(
+            (x - 1.0).abs() < 1e-12,
+            "a fast move did not lean fully: {x}"
+        );
+        assert_eq!(y, 0.0);
+        // Diagonally, the same speed splits the lean rather than doubling it.
+        let (dx, dy) = lean_for_motion(LEAN_FULL_SPEED_PX * 2.0, LEAN_FULL_SPEED_PX * 2.0);
+        let magnitude = dx.hypot(dy);
+        assert!(
+            (magnitude - 1.0).abs() < 1e-9,
+            "a diagonal move leaned {magnitude} instead of 1.0"
+        );
+        assert!(
+            (dx - dy).abs() < 1e-9,
+            "a diagonal move did not stay diagonal"
+        );
+    }
+
+    /// The lean rises with speed and never falls.
+    #[test]
+    fn the_lean_grows_with_speed() {
+        let mut previous = 0.0;
+        for speed in [60.0, 120.0, 300.0, 600.0, 900.0, 1200.0, 4000.0] {
+            let lean = lean_for_motion(speed, 0.0).0;
+            assert!(
+                lean >= previous,
+                "the lean fell between speeds at {speed}: {lean} after {previous}"
+            );
+            previous = lean;
+        }
+    }
+
+    /// A move measured over a real frame leans; a jump across a re-home does not.
+    ///
+    /// The rig divides its own displacement, so a platform that re-homes the pill -- a
+    /// monitor change, a clamp after a drag -- must not be read as a very fast move.
+    /// That is what the first-sample rule and the long-gap rule are for.
+    #[test]
+    fn travel_is_measured_from_frames_and_not_from_jumps() {
+        let mut rig = BoundaryRig::default();
+        // A fresh rig has nothing to compare against, so its first sample is not a move.
+        rig.note_travel(0.0, 0.0, 1.0 / 60.0);
+        assert_eq!(rig.lean(), (0.0, 0.0));
+        // Twenty pixels in one frame is 1200 px/s: a brisk drag.
+        rig.note_travel(20.0, 0.0, 1.0 / 60.0);
+        run(&mut rig, RENDERER_STIFFNESS, 6);
+        assert!(
+            rig.lean().0 > 0.3,
+            "a brisk move produced no lean: {:?}",
+            rig.lean()
+        );
+        // A stall longer than the sample window is not a slow move and not a fast one.
+        // The sample is dropped, so the lean holds where it was rather than decaying to
+        // nothing while the app is struggling to draw.
+        let before_stall = rig.lean().0;
+        rig.note_travel(900.0, 0.0, 1.0);
+        run(&mut rig, RENDERER_STIFFNESS, 1);
+        assert!(
+            rig.lean().0 >= before_stall - 1e-3,
+            "a long gap threw the lean away instead of holding it: {} after {before_stall}",
+            rig.lean().0
+        );
+    }
+
+    /// An unusable travel sample clears the lean rather than holding the last one.
+    #[test]
+    fn a_broken_travel_sample_does_not_leave_a_stale_lean() {
+        let mut rig = BoundaryRig::default();
+        rig.note_travel(0.0, 0.0, 1.0 / 60.0);
+        rig.note_travel(30.0, 0.0, 1.0 / 60.0);
+        run(&mut rig, RENDERER_STIFFNESS, 6);
+        assert!(
+            rig.lean().0 > 0.0,
+            "the rig never leaned, so this proves nothing"
+        );
+        // An unusable sample clears the target, so the silhouette comes back to upright
+        // instead of continuing to lean on a number that no longer exists.
+        rig.note_travel(f64::NAN, 0.0, 1.0 / 60.0);
+        run(&mut rig, RENDERER_STIFFNESS, 240);
+        assert_eq!(rig.lean().0, 0.0, "a broken sample left a stale lean");
+        // A zero or negative dt is a broken frame, not an infinitely fast move.
+        rig.note_travel(60.0, 0.0, 1.0 / 60.0);
+        rig.note_travel(90.0, 0.0, 1.0 / 60.0);
+        run(&mut rig, RENDERER_STIFFNESS, 6);
+        assert!(
+            rig.lean().0 > 0.0,
+            "the rig never leaned, so this proves nothing"
+        );
+        rig.note_travel(90.0, 0.0, 0.0);
+        run(&mut rig, RENDERER_STIFFNESS, 240);
+        assert_eq!(rig.lean().0, 0.0, "a zero dt left a stale lean");
+    }
+
+    /// A broken lean number is dropped, not clamped into a spectacular tilt.
+    #[test]
+    fn a_non_finite_lean_is_ignored() {
+        let mut rig = BoundaryRig::default();
+        rig.point_lean(f64::NAN, f64::INFINITY);
+        run(&mut rig, RENDERER_STIFFNESS, 30);
+        assert_eq!(rig.lean(), (0.0, 0.0));
+    }
+
     #[test]
     fn the_emphasis_channels_are_bounded_and_never_leave_the_pill_small() {
         // A ring wider than the pill would invert its rounded rect, and a scale
@@ -2938,6 +3371,8 @@ mod tests {
             toward_y: 0,
             depth_x: 0.0,
             depth_y: 0.0,
+            lean_x: 0.0,
+            lean_y: 0.0,
             crossing_x: 1.0,
             crossing_y: 1.0,
         };
@@ -2952,6 +3387,8 @@ mod tests {
             toward_y: 0,
             depth_x: 0.0,
             depth_y: 0.0,
+            lean_x: 0.0,
+            lean_y: 0.0,
             crossing_x: 1.0,
             crossing_y: 1.0,
         };

@@ -2323,6 +2323,10 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
             screen_edge_contact(window, state, work),
         ));
     state.boundary.borrow().note_origin(cx, cy);
+    // The same position again, with the frame's dt, so the rig can measure how fast the
+    // pill is travelling and lean the silhouette into the move. Doing it with the origin
+    // it just recorded keeps one definition of "where the pill is" in the frame.
+    state.boundary.borrow().note_travel(cx, cy, dt);
     // A pill that has been re-homed refuses the old window's shape: the boundary
     // belonged to the place it used to be, and keeping it painted something the
     // user is no longer touching.

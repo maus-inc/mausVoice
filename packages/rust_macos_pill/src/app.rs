@@ -2070,6 +2070,10 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
     // The query is an IPC round-trip that walks every on-screen window, so it is
     // gated: only the measurement is polled, and the shape it produces still
     // springs at frame rate.
+    // Declared outside the poll gate: the geometry walk that fills it runs at the poll
+    // interval, but the travel sample below is taken every frame, so the two cannot share
+    // a scope. Left `None` on frames where nothing was measured.
+    let mut travelled_from = None;
     if state.boundary.borrow().is_due(now) {
         state.boundary.borrow().note_poll(now);
         let contact = unsafe {
@@ -2097,6 +2101,7 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
                 pill.width,
                 pill.height,
             );
+            travelled_from = Some((pill_rect.x, pill_rect.y));
             // The screen-edge half is measured against the *visible* frame, which is
             // the rectangle the drag clamp actually holds the pill inside, so a press
             // aimed at the Dock or the menu bar reports at its real resting line. The
@@ -2139,6 +2144,12 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
             )
         };
         state.boundary.borrow_mut().set_target(contact);
+    }
+    // How far the pill travelled this frame, with the frame's dt, so the silhouette can
+    // lean into the move. Skipped when the geometry walk above did not run, which is the
+    // case where there is no honest origin to measure from.
+    if let Some((tx, ty)) = travelled_from {
+        state.boundary.borrow().note_travel(tx, ty, dt);
     }
     // This view asks for a redraw at the end of every frame, so there is no paint
     // gate to open here: the shape is read back by the draw pass and the renderer
