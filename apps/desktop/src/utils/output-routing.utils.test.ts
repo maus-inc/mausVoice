@@ -570,3 +570,75 @@ describe("final insertion stage", () => {
     }
   });
 });
+
+/**
+ * The backlog is shared app state, but it is not shared between utterances: a
+ * stop releases the pill while its own text may still be waiting to be pasted,
+ * so a second take can start before the first has delivered. These checks pin
+ * the lease that keeps one take from delivering -- or discarding -- another's.
+ */
+describe("dictation backlog lease", () => {
+  beforeEach(() => {
+    produceAppStateMock.mockReset();
+    invokeMock.mockReset();
+  });
+
+  const installBacklog = (initial: string[] = []) => {
+    const state: { dictationBacklog: string[]; dictationBacklogNonce: number } =
+      { dictationBacklog: initial, dictationBacklogNonce: 1 };
+    getAppStateMock.mockReturnValue({
+      appTargetById: {},
+      supportsPasteKeybinds: "none",
+      ...state,
+    });
+    produceAppStateMock.mockImplementation((fn) => fn(state));
+    return state;
+  };
+
+  it("discards another take's leftovers when a new take claims it", async () => {
+    const state = installBacklog(["stale words"]);
+    const { claimDictationBacklog } = await import("./output-routing.utils");
+
+    claimDictationBacklog("take-2");
+
+    expect(state.dictationBacklog).toEqual([]);
+    expect(state.dictationBacklogNonce).toBe(2);
+  });
+
+  it("keeps the backlog when the same take claims it twice", async () => {
+    const state = installBacklog([]);
+    const { claimDictationBacklog } = await import("./output-routing.utils");
+
+    claimDictationBacklog("take-1");
+    state.dictationBacklog.push("mine", "and mine");
+    claimDictationBacklog("take-1");
+
+    expect(state.dictationBacklog).toEqual(["mine", "and mine"]);
+  });
+
+  it("refuses to drain a backlog it does not own", async () => {
+    installBacklog(["someone else's words"]);
+    const { claimDictationBacklog, drainDictationBacklog } =
+      await import("./output-routing.utils");
+
+    claimDictationBacklog("take-1");
+
+    await expect(
+      drainDictationBacklog("mine", null, {}, "take-2"),
+    ).resolves.toEqual({ delivered: false, copiedToClipboard: false });
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("lets go of the backlog without clearing a newer owner's text", async () => {
+    const state = installBacklog([]);
+    const { claimDictationBacklog, releaseDictationBacklog } =
+      await import("./output-routing.utils");
+
+    claimDictationBacklog("take-1");
+    claimDictationBacklog("take-2");
+    state.dictationBacklog.push("take 2 words");
+    releaseDictationBacklog("take-1");
+
+    expect(state.dictationBacklog).toEqual(["take 2 words"]);
+  });
+});

@@ -22,6 +22,7 @@ import {
   resolvePillBodyClickIntent,
 } from "../../utils/pill-click.utils";
 import { ActiveRecordingError } from "../../utils/native-recording-session";
+import { createDictationDeliveryQueue } from "./dictation-delivery-queue";
 import { createDictationStopGate } from "./dictation-stop-gate";
 import { assertDictationStartAvailable } from "./recording-start-gate";
 
@@ -30,18 +31,24 @@ import { assertDictationStartAvailable } from "./recording-start-gate";
  * on the ready-looking pill arrived while the recording-start guard still
  * refused it, and the click was dropped without a trace.
  *
+ * That is fixed by the stop gate, and this file now pins the second half of the
+ * same rule: the pill must be released as soon as the microphone is free, not
+ * when the transcript lands. A stop is two things -- capture, which the user
+ * waits for, and finalization, which the user should not -- and only the second
+ * one is allowed to outlive the gate.
+ *
  * The sequence below is the one `DictationSideEffects` runs, built from the same
- * helpers it uses: the stop gate, `resolveDictationInteractable`,
- * `resolvePillBodyClickIntent`, `assertDictationStartAvailable` and the real
- * `ActivationController`. Finalization is held on a promise the test resolves,
- * so the vulnerable window is opened by hand instead of by hoping a slow machine
- * lands inside it. The component's own wiring is pinned separately in
- * `DictationSideEffects.stop-order.test.ts`, which fails if any path sends an
- * idle phase without asking the gate first.
+ * helpers it uses: the stop gate, the delivery queue,
+ * `resolveDictationInteractable`, `resolvePillBodyClickIntent`,
+ * `assertDictationStartAvailable` and the real `ActivationController`.
+ * Finalization is held on a promise the test resolves, so the overlap is opened
+ * by hand instead of by hoping a slow machine lands inside it. The component's
+ * own wiring is pinned separately in `DictationSideEffects.stop-order.test.ts`.
  */
 
 const createSurface = () => {
   const gate = createDictationStopGate();
+  const delivery = createDictationDeliveryQueue();
   const log: string[] = [];
   /** Phases the native pill was told to draw, in the order it drew them. */
   const phases: string[] = [];
@@ -53,6 +60,8 @@ const createSurface = () => {
   let onIdleShown: (() => void) | null = null;
   /** Held while the test wants finalization to take its time. */
   let finalization: Promise<void> | null = null;
+  /** Finalizations that have not finished yet. */
+  let finalizationsInFlight = 0;
 
   const tellPill = (phase: string) => {
     phases.push(phase);
@@ -76,10 +85,51 @@ const createSurface = () => {
     log.push("idle-published");
   };
 
+  /**
+   * `publishIdleForTake`: a take that no longer owns the pill may not repaint a
+   * newer recording as ready.
+   */
+  const publishIdleForTake = (detached: boolean) => {
+    if (detached && hasActiveTake) {
+      log.push("take-idle-skipped");
+      return;
+    }
+    publishIdle();
+  };
+
   const releaseStopGate = () => {
     const idleWasHeld = gate.release();
     log.push("stop-gate-released");
     if (idleWasHeld) publishIdle();
+  };
+
+  /**
+   * One stop, split where the microphone becomes free:
+   * capture (gate held) -> retire the surface -> idle -> release -> finalize.
+   */
+  const stop = async () => {
+    gate.hold();
+    log.push("stop-requested");
+    await Promise.resolve();
+    tellPill("loading");
+
+    // Capture ends here: `stop_recording` has returned and the take has copied
+    // everything it needs out of the refs.
+    hasActiveTake = false;
+    controller.forceReset();
+    log.push("recorder-free");
+    const take = { detached: true };
+    void publishIdle();
+    releaseStopGate();
+
+    finalizationsInFlight += 1;
+    const settled = finalization ?? Promise.resolve();
+    void settled.then(() => {
+      finalizationsInFlight -= 1;
+      // The take still asks for idle at the end of its delivery, exactly as the
+      // serial stop used to; the guard is what keeps it off a live pill.
+      publishIdleForTake(take.detached);
+    });
   };
 
   const controller: ActivationController = new ActivationController(
@@ -90,22 +140,7 @@ const createSurface = () => {
       log.push("start-admitted");
       tellPill("recording");
     },
-    async () => {
-      gate.hold();
-      log.push("stop-requested");
-      await Promise.resolve();
-      tellPill("loading");
-      if (finalization !== null) await finalization;
-      // The delivery path asks for idle, then the stop path's convergence block
-      // asks again, then the abort path a third time. One phase is owed.
-      publishIdle();
-      publishIdle();
-      publishIdle();
-      hasActiveTake = false;
-      // `hardResetHotkeyState` runs before the gate opens.
-      controller.forceReset();
-      releaseStopGate();
-    },
+    stop,
   );
 
   const click = () => {
@@ -134,6 +169,7 @@ const createSurface = () => {
     phases,
     click,
     controller,
+    delivery,
     /**
      * The pre-fix behaviour, kept so the counterexample below can measure the
      * fix against it: send the phase without asking the gate.
@@ -144,6 +180,7 @@ const createSurface = () => {
     },
     recordings: () => recordings,
     hasActiveTake: () => hasActiveTake,
+    finalizationsInFlight: () => finalizationsInFlight,
     /** Reacts on the frame the idle phase reaches the pill. */
     idleShown: (react: () => void) => {
       onIdleShown = react;
@@ -167,6 +204,16 @@ const createSurface = () => {
   };
 };
 
+/**
+ * Phases drawn after the newest recording phase began. Nothing a finished take
+ * does may appear here: repainting a live recording as idle is the lost-click
+ * defect in its other direction.
+ */
+const phasesAfterLastRecording = (phases: string[]): string[] => {
+  const lastRecording = phases.lastIndexOf("recording");
+  return lastRecording < 0 ? [] : phases.slice(lastRecording + 1);
+};
+
 /** Lets promise continuations run without a timer, so no test sleeps. */
 const settle = async (turns = 12) => {
   for (let turn = 0; turn < turns; turn += 1) await Promise.resolve();
@@ -184,30 +231,80 @@ beforeEach(() => {
 });
 
 describe("idle handoff between one dictation and the next", () => {
-  it("does not advertise an idle pill while the stop still refuses a start", async () => {
+  it("releases the pill while the transcript is still being produced", async () => {
     const surface = createSurface();
     await startRecording(surface);
     expect(surface.phases).toEqual(["recording"]);
 
-    surface.holdFinalization();
+    const finishFinalization = surface.holdFinalization();
     surface.controller.toggle();
     await settle();
 
-    // Finalization is in flight, so the pill is drawing its processing phase and
-    // has not been told idle: the phase that invites a click does not exist yet.
-    expect(surface.gate.isHeld()).toBe(true);
-    expect(surface.phases).toEqual(["recording", "loading"]);
-    expect(surface.log).not.toContain("idle-published");
+    // The microphone is free, so the pill is idle and the gate is open even
+    // though the transcript has not arrived. This is the whole point of the
+    // split: the user waits for capture, not for the provider.
+    expect(surface.gate.isHeld()).toBe(false);
+    expect(surface.phases).toEqual(["recording", "loading", "idle"]);
+    expect(surface.finalizationsInFlight()).toBe(1);
+
+    finishFinalization();
+    await settle();
+    expect(surface.finalizationsInFlight()).toBe(0);
   });
 
-  it("accepts the click that lands on the frame the idle phase appears", async () => {
+  it("starts the next recording while the previous finalize is still running", async () => {
     const surface = createSurface();
     await startRecording(surface);
 
     const finishFinalization = surface.holdFinalization();
     surface.controller.toggle();
     await settle();
-    expect(surface.phases).toEqual(["recording", "loading"]);
+    expect(surface.phases).toEqual(["recording", "loading", "idle"]);
+
+    // The click the idle pill invites is accepted with a finalize still in
+    // flight; before the split this was exactly the click that was lost.
+    expect(surface.click()).toBe("toggle");
+    await settle();
+
+    expect(surface.log).toContain("pill-click-accepted");
+    expect(surface.log).not.toContain("pill-click-rejected");
+    expect(surface.recordings()).toBe(2);
+    expect(surface.finalizationsInFlight()).toBe(1);
+    expect(surface.phases.slice(0, 3)).toEqual([
+      "recording",
+      "loading",
+      "idle",
+    ]);
+    expect(surface.phases.at(-1)).toBe("recording");
+
+    finishFinalization();
+    await settle();
+  });
+
+  it("keeps the finished take from repainting a live recording as idle", async () => {
+    const surface = createSurface();
+    await startRecording(surface);
+
+    const finishFinalization = surface.holdFinalization();
+    surface.controller.toggle();
+    await settle();
+
+    // A second recording is live when the first take finally reports in.
+    surface.click();
+    await settle();
+    finishFinalization();
+    await settle();
+
+    expect(surface.log).toContain("take-idle-skipped");
+    // The live recording's phase is the last thing the pill was told, and
+    // nothing the finished take did repainted it.
+    expect(surface.phases.at(-1)).toBe("recording");
+    expect(phasesAfterLastRecording(surface.phases)).toEqual([]);
+  });
+
+  it("accepts the click that lands on the frame the idle phase appears", async () => {
+    const surface = createSurface();
+    await startRecording(surface);
 
     let acceptedOnIdleFrame: string | null = null;
     // The click arrives from native input, not from the code that published the
@@ -217,20 +314,20 @@ describe("idle handoff between one dictation and the next", () => {
       acceptedOnIdleFrame = surface.click();
     });
 
-    finishFinalization();
+    surface.controller.toggle();
     await settle();
 
     expect(acceptedOnIdleFrame).toBe("toggle");
     expect(surface.log).toContain("pill-click-accepted");
     expect(surface.log).not.toContain("pill-click-rejected");
     expect(surface.recordings()).toBe(2);
-    // One idle for the stop, then the phase of the recording the click started.
-    expect(surface.phases).toEqual([
+    expect(surface.phases.slice(0, 3)).toEqual([
       "recording",
       "loading",
       "idle",
-      "recording",
     ]);
+    expect(surface.phases).toContain("recording");
+    expect(surface.phases.at(-1)).toBe("recording");
   });
 
   it("shows idle only after the gate has opened", async () => {
@@ -239,16 +336,12 @@ describe("idle handoff between one dictation and the next", () => {
     const surface = createSurface();
     await startRecording(surface);
 
-    const finishFinalization = surface.holdFinalization();
-    surface.controller.toggle();
-    await settle();
-
     let gateHeldWhenIdleShown: boolean | null = null;
     surface.idleShown(() => {
       gateHeldWhenIdleShown = surface.gate.isHeld();
     });
 
-    finishFinalization();
+    surface.controller.toggle();
     await settle();
 
     expect(gateHeldWhenIdleShown).toBe(false);
@@ -279,14 +372,12 @@ describe("idle handoff between one dictation and the next", () => {
 
     // A slow write does not hold the gate: the stop still releases it, and the
     // click on the idle frame starts a second recording while the first row's
-    // WAV is still going out.
-    const finishFinalization = surface.holdFinalization();
-    surface.controller.toggle();
-    await settle();
+    // WAV is still going out. The hook is armed before the stop because the idle
+    // phase now arrives during the stop, not after finalization.
     surface.idleShown(() => {
       surface.click();
     });
-    finishFinalization();
+    surface.controller.toggle();
     await settle();
 
     expect(surface.recordings()).toBe(2);
@@ -329,26 +420,32 @@ describe("idle handoff between one dictation and the next", () => {
     expect(surface.recordings()).toBe(0);
   });
 
-  it("defers every idle request a stop makes from any of its paths", async () => {
+  it("publishes one idle per stop, and only at release", async () => {
     const surface = createSurface();
     await startRecording(surface);
-    const finishFinalization = surface.holdFinalization();
 
+    const finishFinalization = surface.holdFinalization();
     surface.controller.toggle();
     await settle();
-    finishFinalization();
-    await settle();
 
-    // Three call sites ask while the gate is held, and the pill hears one phase
-    // at release. Patching a single `sendPhaseToPill("idle")` would have left
-    // two of them still able to publish early.
     expect(surface.log.filter((step) => step === "idle-deferred")).toHaveLength(
-      3,
+      1,
     );
     expect(
       surface.log.filter((step) => step === "idle-published"),
     ).toHaveLength(1);
-    expect(surface.phases).toEqual(["recording", "loading", "idle"]);
+    expect(surface.phases.slice(0, 3)).toEqual([
+      "recording",
+      "loading",
+      "idle",
+    ]);
+
+    finishFinalization();
+    await settle();
+    // The take's own request after delivery is not a second phase: the pill was
+    // already idle and nobody claimed a newer recording.
+    expect(surface.phases.at(-1)).toBe("idle");
+    expect(surface.recordings()).toBe(1);
   });
 
   it("loses the click when an idle phase is published ahead of the gate", async () => {
@@ -365,5 +462,42 @@ describe("idle handoff between one dictation and the next", () => {
     expect(surface.gate.isHeld()).toBe(true);
     expect(surface.click()).toBe("ignore");
     expect(surface.recordings()).toBe(0);
+  });
+});
+
+describe("delivery ordering between overlapping takes", () => {
+  it("holds a take's insertion until the one reserved before it delivers", async () => {
+    const queue = createDictationDeliveryQueue();
+    const first = queue.reserve();
+    const second = queue.reserve();
+    const order: string[] = [];
+
+    void first.barrier.then(() => order.push("first"));
+    void second.barrier.then(() => order.push("second"));
+    await settle();
+    expect(order).toEqual(["first"]);
+
+    first.release();
+    await settle();
+    expect(order).toEqual(["first", "second"]);
+    second.release();
+    await settle();
+  });
+
+  it("gives a strategy the queue tail it must not paste past", async () => {
+    const queue = createDictationDeliveryQueue();
+    const first = queue.reserve();
+    // What `startRecording` hands the new strategy: the tail as it stands.
+    const barrier = queue.tail();
+    let interimsMayRun = false;
+    void barrier.then(() => {
+      interimsMayRun = true;
+    });
+
+    await settle();
+    expect(interimsMayRun).toBe(false);
+    first.release();
+    await settle();
+    expect(interimsMayRun).toBe(true);
   });
 });

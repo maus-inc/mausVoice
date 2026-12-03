@@ -7,8 +7,8 @@ import { describe, expect, it } from "vitest";
 // the file than the callback that labels the pill, so the check follows the
 // call chain inside each function body rather than comparing file offsets:
 //
-//   stopRecording  --labels "Finalizing audio", then calls-->  stopRecordingRaw()
-//   stopRecordingRaw  --awaits-->  captureStopRecordingInfo()
+//   stopRecording  --labels "Finalizing audio", then calls-->  beginDictationTake()
+//   beginDictationTake  --awaits-->  captureStopRecordingInfo()
 //   captureStopRecordingInfo  --sends-->  sendPhaseToPill("loading")
 const source = readFileSync(
   new URL("./DictationSideEffects.tsx", import.meta.url),
@@ -29,10 +29,20 @@ const stopRecordingBody = () =>
     "const stopRecording = useCallback(",
     "const startUserRecordingTimers",
   );
-const stopRecordingRawBody = () =>
+const beginDictationTakeBody = () =>
   bodyBetween(
-    "const stopRecordingRaw = useCallback(",
+    "const beginDictationTake = useCallback(",
     "const stopRecording = useCallback(",
+  );
+const runDictationTakeBody = () =>
+  bodyBetween(
+    "const runDictationTake = useCallback(",
+    "const reportStopOutcome = useCallback(",
+  );
+const finalizeCapturedTakeBody = () =>
+  bodyBetween(
+    "const finalizeCapturedTake = useCallback(",
+    "const runDictationTake = useCallback(",
   );
 const captureBody = () =>
   bodyBetween(
@@ -93,20 +103,78 @@ describe("stop path pill ordering", () => {
   it("labels 'Finalizing audio' before stopRecording enters the stop chain", () => {
     const body = stopRecordingBody();
     const label = body.indexOf('defaultMessage: "Finalizing audio"');
-    const chain = body.indexOf("stopRecordingRaw()");
+    const chain = body.indexOf("beginDictationTake()");
     expect(label).toBeGreaterThanOrEqual(0);
     expect(chain).toBeGreaterThan(label);
   });
 
-  it("routes stopRecordingRaw through captureStopRecordingInfo", () => {
+  it("routes the stop through beginDictationTake", () => {
     // Removing this call would leave the loading phase unreachable from the
     // stop path, which the test below would not catch on its own.
-    expect(stopRecordingRawBody()).toContain(
+    expect(beginDictationTakeBody()).toContain(
       "await captureStopRecordingInfo()",
     );
   });
 
   it("sends the loading phase from captureStopRecordingInfo", () => {
     expect(captureBody()).toContain('sendPhaseToPill("loading")');
+  });
+});
+
+/**
+ * The stop is split at the point the microphone becomes free. These checks pin
+ * the split itself, because the ordering it produces cannot be observed from a
+ * unit test that models the surface: a take that retired the surface before the
+ * gate opened would look identical from the outside until a click was lost.
+ */
+describe("detached finalize", () => {
+  it("opens the gate before the transcript is produced", () => {
+    const body = stopRecordingBody().slice(
+      stopRecordingBody().indexOf("if (take.detached) {"),
+    );
+    const retire = body.indexOf("retireRecordingSurface();");
+    const release = body.indexOf("releaseStopGate();");
+    const finish = body.indexOf("runDictationTake(take)");
+    expect(retire).toBeGreaterThanOrEqual(0);
+    expect(release).toBeGreaterThan(retire);
+    // The take is handed off only once the pill it no longer owns can start the
+    // next recording, which is the whole point of the split.
+    expect(finish).toBeGreaterThan(release);
+  });
+
+  it("gives the delivery back even when the take fails", () => {
+    const body = runDictationTakeBody();
+    const barrier = body.indexOf("await take.slot.barrier");
+    const release = body.indexOf("take.slot.release()");
+    expect(barrier).toBeGreaterThanOrEqual(0);
+    expect(release).toBeGreaterThan(barrier);
+    // The release lives in `finally`, so one failed utterance cannot wedge the
+    // queue behind a promise nobody resolves.
+    expect(body.slice(body.indexOf("} finally {"))).toContain(
+      "take.slot.release()",
+    );
+  });
+
+  it("reads nothing from the recording surface after the handoff", () => {
+    // Every value the finalize path needs is captured by the take. Re-reading a
+    // ref here is how the previous transcript would be attributed to the take
+    // that started while it was being produced.
+    for (const body of [finalizeCapturedTakeBody(), runDictationTakeBody()]) {
+      expect(body).not.toContain("sessionRef.current");
+      expect(body).not.toContain("strategyRef.current");
+      expect(body).not.toContain("utteranceTonesRef.current");
+      expect(body).not.toContain("pipelineTraceRef.current");
+    }
+  });
+
+  it("reserves this take's place in the delivery order before the gate opens", () => {
+    const body = beginDictationTakeBody();
+    expect(body).toContain("deliveryQueueRef.current.reserve()");
+  });
+
+  it("gives a new take the delivery barrier it must not insert past", () => {
+    expect(source).toContain(
+      "strategy.adoptDeliveryBarrier(deliveryQueueRef.current.tail())",
+    );
   });
 });

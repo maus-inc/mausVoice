@@ -20,4 +20,13 @@ export abstract class BaseStrategy {
   abstract cleanup(): Promise<void>;
 
   handleInterimSegment(_segment: string): void {}
+
+  /**
+   * Wait for an earlier utterance's delivery before inserting anything.
+   *
+   * A strategy that streams interim text needs it: a take can start while the
+   * previous transcript is still in flight. A strategy that only answers on the
+   * pill has nothing to order and keeps the default.
+   */
+  adoptDeliveryBarrier(_delivery: Promise<void>): void {}
 }

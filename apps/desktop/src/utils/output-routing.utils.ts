@@ -333,10 +333,49 @@ export const routeTranscriptOutput = async (
 // Dictation backlog state management
 // ──────────────────────────────────────────────────────────────────────────────
 
+/**
+ * Which utterance the shared backlog belongs to.
+ *
+ * The backlog lives in app state because it survives the async delivery of a
+ * segment, but two utterances can now overlap: a stop releases the pill while
+ * its transcript is still being produced, so the next take can start recording
+ * before the previous one has delivered the text it could not paste yet. The
+ * backlog is therefore leased to one take at a time. A take claims the lease
+ * before it appends or drains, and claiming it from a different take discards
+ * whatever was left behind -- the earlier take is finished by then, because its
+ * delivery holds the queue slot the later take waits on.
+ */
+let dictationBacklogOwner: string | null = null;
+
 /** True when the backlog is non-empty. */
 export const hasDictationBacklog = (): boolean => {
   return getAppState().dictationBacklog.length > 0;
 };
+
+/**
+ * Claim the backlog for one take.
+ *
+ * Leftovers from another take are discarded, never delivered: they belong to an
+ * utterance whose position in the text field is already behind the caller's.
+ */
+export const claimDictationBacklog = (owner: string): void => {
+  if (dictationBacklogOwner === owner) return;
+  dictationBacklogOwner = owner;
+  clearDictationBacklog();
+  incrementDictationBacklogNonce();
+};
+
+/** Give the backlog back once the take that held it is finished. */
+export const releaseDictationBacklog = (owner: string): void => {
+  if (dictationBacklogOwner !== owner) return;
+  dictationBacklogOwner = null;
+  clearDictationBacklog();
+  incrementDictationBacklogNonce();
+};
+
+/** Whether the backlog may be read or written by this take. */
+export const ownsDictationBacklog = (owner: string): boolean =>
+  dictationBacklogOwner === null || dictationBacklogOwner === owner;
 
 /** Append a segment to the backlog. No side effects. */
 export const appendToDictationBacklog = (text: string): void => {
@@ -391,12 +430,18 @@ const takeBacklogSnapshot = (): BacklogSnapshot => {
  * @param newSegment  Optional additional segment to deliver with the backlog.
  * @param currentAppId  Optional app target id for resolving app-specific
  *                      insertion method and paste keybind preferences.
+ * @param owner  The take draining the backlog. Another take's text is never
+ *               delivered into this one's position in the field.
  */
 export const drainDictationBacklog = async (
   newSegment?: string,
   currentAppId?: string | null,
   hooks: RouteTranscriptOutputHooks = {},
+  owner?: string,
 ): Promise<{ delivered: boolean; copiedToClipboard: boolean }> => {
+  if (owner !== undefined && !ownsDictationBacklog(owner)) {
+    return { delivered: false, copiedToClipboard: false };
+  }
   const snap = takeBacklogSnapshot();
   if (snap.segments.length === 0 && !newSegment?.trim()) {
     return { delivered: false, copiedToClipboard: false };

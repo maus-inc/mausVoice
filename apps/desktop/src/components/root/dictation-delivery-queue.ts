@@ -1,0 +1,116 @@
+/**
+ * The order in which finished utterances are allowed to reach the text field.
+ *
+ * A dictation stop used to be one indivisible unit: capture ended, the
+ * transcript was produced, the text was inserted, and only then did the pill go
+ * idle and accept the next recording. The wait for the provider was therefore
+ * part of the wait for the microphone, even though the microphone was free the
+ * moment `stop_recording` returned.
+ *
+ * Splitting the two is not a label change. Once capture and finalization are
+ * independent, two utterances can be in flight at once, and the only thing they
+ * genuinely share is the place their text lands. Inserting out of order would
+ * put the first sentence after the second, so the dependency that remains is a
+ * sequence, not a lock: every take reserves a delivery slot, its text waits for
+ * every slot reserved before it, and nothing else waits for anything.
+ *
+ * The queue holds no work of its own. A slot is released by the take that
+ * reserved it, in `finally`, so a finalize that throws cannot wedge the queue
+ * behind a promise nobody resolves.
+ */
+
+export type DictationDeliverySlot = {
+  /**
+   * Resolves when every delivery reserved before this one has finished.
+   *
+   * A take awaits this before it inserts anything and before it starts its
+   * finalize, which keeps both the order of the inserted text and the shape of
+   * the provider traffic (one transcription at a time) as they were when the
+   * stop was serial.
+   */
+  barrier: Promise<void>;
+  /**
+   * Mark this delivery finished and let the next slot proceed.
+   *
+   * Idempotent: a take releases in `finally`, and an abort path may release the
+   * same slot on its way out.
+   */
+  release: () => void;
+  /** True once `release` was called, so a caller can report what it did. */
+  isReleased: () => boolean;
+};
+
+export type DictationDeliveryQueue = {
+  /** Reserve this take's place in the delivery order. */
+  reserve: () => DictationDeliverySlot;
+  /**
+   * The tail of the queue: resolves when every reserved delivery is finished.
+   *
+   * A strategy takes this at start so its live interim segments cannot overtake
+   * an earlier utterance that is still being transcribed or inserted.
+   */
+  tail: () => Promise<void>;
+  /** Deliveries reserved and not yet released. */
+  pending: () => number;
+};
+
+/**
+ * A promise chain rather than a counter: each reservation links its own
+ * completion onto the previous tail, so the barrier a take receives is exactly
+ * "everything that was already in the queue when I arrived".
+ */
+export const createDictationDeliveryQueue = (): DictationDeliveryQueue => {
+  let tail: Promise<void> = Promise.resolve();
+  let pending = 0;
+
+  return {
+    reserve: () => {
+      const barrier = tail;
+      let settle!: () => void;
+      const done = new Promise<void>((resolve) => {
+        settle = resolve;
+      });
+      let released = false;
+      pending += 1;
+      tail = barrier.then(() => done);
+      return {
+        barrier,
+        isReleased: () => released,
+        release: () => {
+          if (released) return;
+          released = true;
+          pending -= 1;
+          settle();
+        },
+      };
+    },
+    tail: () => tail,
+    pending: () => pending,
+  };
+};
+
+/** What a stop hands to the queue once its recorder is free. */
+export type DetachedFinalizeDecision = {
+  mode: "dictate" | "agent";
+  /** Review-before-insert holds the pill open by design, so it stays serial. */
+  reviewBeforeInsert: boolean;
+};
+
+/**
+ * Whether a finished take may finalize without the pill still waiting on it.
+ *
+ * Two cases deliberately stay serial:
+ *
+ * - Agent mode answers on the pill and keeps its conversation open across
+ *   turns (`shouldContinue: true`), so its stop still owns the surface until the
+ *   message is sent.
+ * - Review-before-insert shows a card the user has to answer, and that card
+ *   already blocks a new take. Detaching would release a pill whose only
+ *   possible click is refused, which is the defect this whole area exists to
+ *   prevent.
+ */
+export const shouldDetachFinalize = ({
+  mode,
+  reviewBeforeInsert,
+}: DetachedFinalizeDecision): boolean =>
+  mode === "dictate" && !reviewBeforeInsert;

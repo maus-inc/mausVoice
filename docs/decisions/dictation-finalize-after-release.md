@@ -1,0 +1,97 @@
+# A finished dictation finalizes after the pill is released
+
+Date: 2026-12-03
+Status: accepted
+Supersedes part of: [pill-idle-follows-the-stop-gate](pill-idle-follows-the-stop-gate.md)
+
+## Context
+
+A dictation stop used to be one indivisible unit. The microphone stopped, the
+recording was transcribed, the text was inserted, History was queued, and only
+then did the gate open and the pill go idle. Everything that made the pill
+refuse a press was justified by one fact: the finalize path read the surface
+back after its `await`, so a second recording would have had its session,
+strategy, style snapshot and lifecycle trace overwritten by the first one's
+still-running work.
+
+The cost of that coupling is paid at the worst moment. Transcribing five minutes
+of audio through a network provider takes seconds, and a local sidecar on a
+loaded machine takes longer; a hung provider is bounded at thirty seconds before
+it is abandoned. During all of it the microphone was idle and the app refused to
+use it. The disk write was already moved off this path (the History row is
+enqueued with a PCM snapshot and never awaited), so the remaining wait was
+almost entirely the transcription itself, which is the work the user cannot see
+and cannot influence.
+
+## Decision
+
+**The stop is split where the microphone becomes free.** `stopRecording` keeps
+three things inside the gate: `stop_recording`, releasing the live audio intake,
+and sealing a live provider's stream. Everything after that is a `DictationTake`
+that copies, at stop, every value the finalize path used to read back out of a
+ref: the session, the strategy, the style snapshots, the manual tone selection,
+the language, the pipeline trace, the lifecycle trace, the mode, and the
+review-before-insert preference. The take never touches the surface again.
+
+**The pill is released there, not at the end.** `retireRecordingSurface` clears
+the refs and the recording state, resets the activation controller, invalidates
+the operation token and clears the timers; then the gate opens, and only then
+does the idle phase go out. The order the stop gate enforces is unchanged: gate
+first, then idle.
+
+**Delivery is ordered by a queue, not by the gate.**
+`createDictationDeliveryQueue` gives every take a slot. A take waits for the slot
+reserved before it, inserts its text, and releases in `finally`, so a failed
+finalize cannot wedge the queue. A strategy adopts the queue's tail when it is
+created, so a live interim segment cannot overtake an earlier utterance whose
+transcript is still being produced. The queue is a sequence, not a lock:
+nothing about recording waits on it.
+
+**The shared backlog carries a lease.** The app-state backlog survives the async
+delivery of a segment, but two takes can now overlap. `claimDictationBacklog`
+ties it to one take; claiming it from a different take discards leftovers that
+belong to an utterance already behind the caller in the field, and `cleanup`
+gives the lease back instead of clearing a buffer another take may own.
+
+**Each take owns its strategy.** `strategyRef` is nulled when the surface is
+retired, so the next start constructs a new instance: the paste queue, the
+streamed-segment state and the session generation are per take, and one take's
+`cleanup` cannot invalidate another's in-flight delivery. The delivery barrier is
+what they still share, and it is explicit.
+
+**Two cases stay serial, deliberately.** Agent mode answers on the pill and
+keeps its conversation open across turns (`shouldContinue: true`), so its stop
+still owns the surface until the message is sent. Review-before-insert opens a
+card the user has to answer, and that card already refuses a new take; releasing
+a pill whose only possible click is refused is the exact defect this area exists
+to prevent. `shouldDetachFinalize` states both.
+
+**Pill writes from a finished take are guarded.** A detached take still asks for
+idle and still labels its progress, but only while no recording owns the pill
+(`publishIdleForTake`, `sendIdlePillStageText`). A take that ends while the next
+recording is live is skipped instead of repainting a working pill as ready.
+
+## Consequences
+
+- A press on the idle pill starts the next recording while the previous
+  transcript is still being produced. That is the user-visible change.
+- Inserted text keeps utterance order, including when the takes overlap. The
+  price is that a later take's interim segments wait behind an earlier take's
+  delivery; that wait only exists while two utterances overlap, and it is
+  bounded by the same finalization bounds as before.
+- `dictation-lifecycle` gains `finalize-detached` and `delivery-barrier-open`
+  (with the wait in milliseconds), so the split is measurable per utterance
+  instead of argued about.
+- A finished take can report a failure (a toast) while a newer recording is
+  running. The toast is the honest signal; the recording is unaffected.
+- Named gap: the idle pill shows a `Transcribing` stage label but no queue
+  indicator. A caller that wants "one transcript still in flight" in the UI needs
+  a surface that reads `deliveryQueue.pending()`, which exists and is unused by
+  the pill.
+- Covered by `dictation-delivery-queue.test.ts` (order, idempotent release, the
+  detach decision), `DictationSideEffects.idle-handoff.test.ts` (release during
+  finalize, next start during finalize, no repaint of a live pill, one idle per
+  stop), `DictationSideEffects.stop-order.test.ts` (the split's source order and
+  the no-ref-reads rule for the take path), the delivery-barrier cases in
+  `dictation.strategy.test.ts`, and the backlog lease cases in
+  `output-routing.utils.test.ts`.

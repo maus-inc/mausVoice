@@ -23,6 +23,8 @@ export type DictationLifecycleEvent =
   | "idle-deferred"
   | "idle-published"
   | "stop-gate-released"
+  | "finalize-detached"
+  | "delivery-barrier-open"
   | "pill-click-received"
   | "pill-click-accepted"
   | "pill-click-rejected"

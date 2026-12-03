@@ -23,17 +23,19 @@ import {
   shouldPersistBeforeDelivery,
 } from "../utils/history-persist.utils";
 import { getLogger } from "../utils/log.utils";
-import { sendPillStageText } from "../utils/overlay.utils";
+import { sendIdlePillStageText } from "../utils/overlay.utils";
 import {
   routeTranscriptOutput,
   appendToDictationBacklog,
-  clearDictationBacklog,
+  claimDictationBacklog,
   drainDictationBacklog,
   hasDictationBacklog,
-  incrementDictationBacklogNonce,
+  ownsDictationBacklog,
+  releaseDictationBacklog,
   resolveInsertionMethod,
   type RouteTranscriptOutputHooks,
 } from "../utils/output-routing.utils";
+import { createId } from "../utils/id.utils";
 import { sanitizeTranscriptText } from "../utils/sanitize-transcript.utils";
 import { withTimeout } from "../utils/timeout.utils";
 import { getToneIdToUse, VERBATIM_TONE_ID } from "../utils/tone.utils";
@@ -90,6 +92,21 @@ export class DictationStrategy extends BaseStrategy {
   private sessionGeneration = 0;
   private activeSimulatedTypingCount = 0;
   private simulatedTypingStartCallback?: () => void;
+  /**
+   * This take's identity for the merge-ordered resources it shares with the
+   * take after it: the app-state backlog lease, and the delivery queue.
+   */
+  private readonly takeId = `dictation-take-${createId()}`;
+  /**
+   * Delivery of every utterance that stopped before this one.
+   *
+   * Interim segments are inserted as they arrive, which is unbounded in time,
+   * so a take that started while the previous transcript was still being
+   * produced would otherwise paste the newer words first. Chaining the paste
+   * queue onto the earlier delivery keeps the field in utterance order without
+   * holding the microphone or the pill for it.
+   */
+  private inheritedDelivery: Promise<void> = Promise.resolve();
 
   private get routeOutputHooks(): RouteTranscriptOutputHooks {
     return {
@@ -110,8 +127,25 @@ export class DictationStrategy extends BaseStrategy {
     return true;
   }
 
+  /**
+   * Wait for an earlier utterance's delivery before inserting anything.
+   *
+   * Called once, when the take is created: the strategy belongs to exactly one
+   * recording, so there is nothing to re-adopt later.
+   */
+  adoptDeliveryBarrier(delivery: Promise<void>): void {
+    // The barrier is released by the take that owns it, which never rejects it;
+    // the catch only keeps a defensive rejection from wedging this queue.
+    this.inheritedDelivery = delivery.catch(() => undefined);
+  }
+
   get hasStreamedSegments(): boolean {
     return this.streamedSegmentCount > 0;
+  }
+
+  /** True while text this take could not paste yet is still waiting. */
+  hasPendingBacklog(): boolean {
+    return this.backlogActive || hasDictationBacklog();
   }
 
   private getActiveRemoteTargetDeviceId(): string | null {
@@ -134,11 +168,13 @@ export class DictationStrategy extends BaseStrategy {
   private async drainBacklogAndAppendSpace(
     newSegment?: string,
   ): Promise<boolean> {
+    if (!ownsDictationBacklog(this.takeId)) return false;
     try {
       const result = await drainDictationBacklog(
         newSegment,
         this.currentAppId,
         this.routeOutputHooks,
+        this.takeId,
       );
       // Only add a trailing separator when this is a standalone drain
       // (no newSegment).  When the caller provides newSegment it has
@@ -160,7 +196,7 @@ export class DictationStrategy extends BaseStrategy {
    * silently stop every later interim segment and backlog drain.
    */
   private enqueuePasteWork(work: () => Promise<void>): Promise<void> {
-    const task = this.pasteQueue.then(work);
+    const task = this.pasteQueue.then(() => this.inheritedDelivery).then(work);
     this.pasteQueue = task.catch((error) => {
       getLogger().error(`Queued paste work failed: ${error}`);
     });
@@ -222,6 +258,10 @@ export class DictationStrategy extends BaseStrategy {
       if (this.sessionGeneration !== generation) {
         return;
       }
+      // Queued work runs after any earlier utterance has delivered, so taking
+      // the shared backlog here cannot discard text that is still owed to the
+      // field.
+      claimDictationBacklog(this.takeId);
       const text = sanitized;
       // Interim sanitize skips structural commands, so this rarely ends with
       // "\n"; keep the branch for replacement/symbol output that already
@@ -376,11 +416,13 @@ export class DictationStrategy extends BaseStrategy {
   }
 
   async onBeforeStart(): Promise<void> {
-    // Initialize session backlog state, then block (with timeout) until the
-    // focused app id is known so interim paste has currentAppId. Style seeding
-    // is owned by DictationSideEffects after loadManualStyleForCurrentApp.
-    clearDictationBacklog();
-    incrementDictationBacklogNonce();
+    // Nothing about the shared backlog is touched here any more. This take does
+    // not own it until its first queued paste, and clearing it at start would
+    // throw away text the previous utterance has not delivered yet. Resolving
+    // the focused app id is the only work that has to happen before capture:
+    // block on it (with a timeout) so interim paste has currentAppId.
+    // Style seeding is owned by DictationSideEffects after
+    // loadManualStyleForCurrentApp.
     await this.loadAppTarget();
   }
 
@@ -397,9 +439,10 @@ export class DictationStrategy extends BaseStrategy {
     // (checkAndDrainBacklog) may already be in flight; running this drain
     // outside the queue would let both snapshot and deliver the same backlog.
     await this.enqueuePasteWork(async () => {
+      claimDictationBacklog(this.takeId);
       if (hasDictationBacklog()) {
         getLogger().info("Draining backlog segment(s) on finalize");
-        sendPillStageText(
+        sendIdlePillStageText(
           getIntl().formatMessage({ defaultMessage: "Inserting" }),
         );
         await this.drainBacklogAndAppendSpace();
@@ -515,7 +558,7 @@ export class DictationStrategy extends BaseStrategy {
       onPolishStart: tone?.shouldDisablePostProcessing
         ? undefined
         : () => {
-            sendPillStageText(
+            sendIdlePillStageText(
               getIntl().formatMessage({ defaultMessage: "Polishing" }),
             );
           },
@@ -769,7 +812,9 @@ export class DictationStrategy extends BaseStrategy {
     this.streamedProcessedText = "";
     this.currentAppId = null;
     this.backlogActive = false;
-    clearDictationBacklog();
-    incrementDictationBacklogNonce();
+    // The lease, not the buffer: another take may have claimed it by now, and
+    // that take's text is not this one's to clear.
+    releaseDictationBacklog(this.takeId);
+    sendIdlePillStageText(null);
   }
 }

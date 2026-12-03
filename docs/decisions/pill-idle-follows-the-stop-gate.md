@@ -8,9 +8,11 @@ Status: accepted
 A stop is not over when the transcript is delivered. Three things then happen
 in order, and only the last of them makes a new recording possible:
 
-1. The stop teardown runs: the audio intake is released, the strategy is
-   cleaned up, the recording state is cleared and the activation controller is
-   reset to idle.
+1. The stop teardown runs: the audio intake is released, the recording state is
+   cleared and the activation controller is reset to idle. (The session and
+   strategy are handed to the take that finalizes the recording, which is why
+   they are cleaned up after the gate rather than before it. See
+   [dictation-finalize-after-release](dictation-finalize-after-release.md).)
 2. The recording-start gate opens. Until it does, `startRecording` refuses to
    start and the click path answers "ignore".
 3. History persistence starts, on its own serial queue, after the gate is open.
@@ -58,8 +60,8 @@ change. That work ran on the main thread that answers the next click.
 ## Consequences
 
 - The pill's idle now means "a press will start a dictation". A regression here
-  shows up as a lost click, so the gate is pinned by tests that defer
-  finalization on purpose rather than by timing one.
+  shows up as a lost click, so the gate is pinned by tests that hold
+  finalization open on purpose rather than by timing one.
 - A stop that never releases the gate would leave the pill in loading. The only
   way out is the release in the stop's `finally`, which runs on every path
   including a thrown error, and the heartbeat keeps retrying idle behind it.
