@@ -828,11 +828,11 @@ extern "C" fn hit_test(this: &Object, _sel: Sel, point: NSPoint) -> id {
 unsafe fn field_string(field: id) -> String {
     let ns_text: id = msg_send![field, stringValue];
     if ns_text.is_null() {
-        return String::new();
+        return String::default();
     }
     let cstr: *const std::os::raw::c_char = msg_send![ns_text, UTF8String];
     if cstr.is_null() {
-        return String::new();
+        return String::default();
     }
     std::ffi::CStr::from_ptr(cstr)
         .to_string_lossy()
@@ -2016,14 +2016,14 @@ fn is_desktop_owner_name(name: &str) -> bool {
 unsafe fn window_owner_name(dict: id) -> String {
     let value = unsafe { CFDictionaryGetValue(dict, kCGWindowOwnerName) } as id;
     if value.is_null() {
-        return String::new();
+        return String::default();
     }
     // CFString is toll-free bridged to NSString, whose UTF8String is null when the
     // string cannot be represented as UTF-8 -- in which case there is no name to
     // compare and "not the desktop" is the right answer.
     let utf8: *const c_char = unsafe { msg_send![value, UTF8String] };
     if utf8.is_null() {
-        return String::new();
+        return String::default();
     }
     unsafe { CStr::from_ptr(utf8) }
         .to_string_lossy()
