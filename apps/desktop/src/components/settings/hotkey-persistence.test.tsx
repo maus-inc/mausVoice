@@ -1,0 +1,173 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi, beforeEach } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  save: vi.fn(),
+  remove: vi.fn(),
+  sync: vi.fn(),
+  error: vi.fn(),
+}));
+vi.mock("../../repos", () => ({
+  getHotkeyRepo: () => ({
+    saveHotkey: mocks.save,
+    deleteHotkey: mocks.remove,
+  }),
+}));
+vi.mock("../../actions/app.actions", () => ({
+  showErrorSnackbar: mocks.error,
+}));
+vi.mock("../../utils/keyboard.utils", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/keyboard.utils")>()),
+  syncHotkeyCombosToNative: mocks.sync,
+}));
+vi.mock("@tauri-apps/plugin-os", () => ({ platform: () => "macos" }));
+vi.mock("react-intl", async (importOriginal) => {
+  const { reactIntlWithIdsModule } =
+    await import("../../../test/helpers/react-intl-mock");
+  return reactIntlWithIdsModule(importOriginal);
+});
+
+import { IntlProvider } from "react-intl";
+import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
+import en from "../../i18n/locales/en.json";
+import { INITIAL_APP_STATE } from "../../state/app.state";
+import { getAppState, setAppState } from "../../store";
+import { useHotkeyPersistence } from "./hotkey-persistence";
+
+ensureUiHarness();
+
+type Api = ReturnType<typeof useHotkeyPersistence>;
+
+const mountApi = (actionName: string) => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const api: { current: Api | undefined } = { current: undefined };
+  const Probe = () => {
+    api.current = useHotkeyPersistence(actionName);
+    return null;
+  };
+  act(() =>
+    root.render(
+      createElement(
+        IntlProvider,
+        { locale: "en", messages: en },
+        createElement(Probe),
+      ),
+    ),
+  );
+  return {
+    api,
+    cleanup: () => {
+      act(() => root.unmount());
+      host.remove();
+    },
+  };
+};
+
+const seed = (hotkeys: Array<{ id: string; keys: string[] }>) => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.hotkeyById = Object.fromEntries(
+    hotkeys.map((hotkey) => [
+      hotkey.id,
+      { id: hotkey.id, actionName: "dictate", keys: hotkey.keys },
+    ]),
+  );
+  state.settings.hotkeyIds = hotkeys.map((hotkey) => hotkey.id);
+  state.settings.hotkeysStatus = "success";
+  setAppState(state, true);
+};
+
+beforeEach(() => {
+  mocks.save.mockReset().mockResolvedValue(undefined);
+  mocks.remove.mockReset().mockResolvedValue(undefined);
+  mocks.sync.mockReset().mockResolvedValue(undefined);
+  mocks.error.mockReset();
+});
+
+it("takes a failed save back out of the store and reports it", async () => {
+  seed([{ id: "h1", keys: ["KeyA"] }]);
+  mocks.save.mockRejectedValue(new Error("disk full"));
+  const { api, cleanup } = mountApi("dictate");
+  try {
+    await act(async () => {
+      await api.current?.saveKey("h1", ["KeyB"]);
+    });
+    // The row must not keep showing a binding the repo never kept.
+    expect(getAppState().hotkeyById["h1"]?.keys).toEqual(["KeyA"]);
+    expect(mocks.error).toHaveBeenCalled();
+  } finally {
+    cleanup();
+  }
+});
+
+it("removes a newly added binding entirely when its first save fails", async () => {
+  seed([]);
+  mocks.save.mockRejectedValue(new Error("disk full"));
+  const { api, cleanup } = mountApi("dictate");
+  try {
+    await act(async () => {
+      await api.current?.saveKey(undefined, ["KeyC"]);
+    });
+    expect(Object.keys(getAppState().hotkeyById)).toEqual([]);
+    expect(getAppState().settings.hotkeyIds).toEqual([]);
+  } finally {
+    cleanup();
+  }
+});
+
+it("restores a binding whose delete failed", async () => {
+  seed([{ id: "h1", keys: ["KeyA"] }]);
+  mocks.remove.mockRejectedValue(new Error("disk full"));
+  const { api, cleanup } = mountApi("dictate");
+  try {
+    await act(async () => {
+      await api.current?.deleteHotkey("h1");
+    });
+    expect(getAppState().hotkeyById["h1"]?.keys).toEqual(["KeyA"]);
+    expect(getAppState().settings.hotkeyIds).toContain("h1");
+    expect(mocks.error).toHaveBeenCalled();
+  } finally {
+    cleanup();
+  }
+});
+
+it("keeps the newer binding when an earlier queued save fails", async () => {
+  seed([{ id: "h1", keys: ["KeyA"] }]);
+  let failFirst = true;
+  mocks.save.mockImplementation(async () => {
+    if (failFirst) {
+      failFirst = false;
+      throw new Error("disk full");
+    }
+  });
+  const { api, cleanup } = mountApi("dictate");
+  try {
+    await act(async () => {
+      const first = api.current?.saveKey("h1", ["KeyB"]);
+      const second = api.current?.saveKey("h1", ["KeyC"]);
+      await Promise.all([first, second]);
+    });
+    // The second write owns the row; undoing the first must not discard it.
+    expect(getAppState().hotkeyById["h1"]?.keys).toEqual(["KeyC"]);
+  } finally {
+    cleanup();
+  }
+});
+
+it("leaves a successful save in place and syncs the native listener", async () => {
+  seed([{ id: "h1", keys: ["KeyA"] }]);
+  const { api, cleanup } = mountApi("dictate");
+  try {
+    await act(async () => {
+      await api.current?.saveKey("h1", ["KeyB"]);
+    });
+    expect(getAppState().hotkeyById["h1"]?.keys).toEqual(["KeyB"]);
+    expect(mocks.sync).toHaveBeenCalled();
+    expect(mocks.error).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+  }
+});
