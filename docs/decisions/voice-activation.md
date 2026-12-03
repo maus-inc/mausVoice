@@ -330,3 +330,63 @@ the app data directory and the preferences store holds only a descriptor with
   before saving. This is separate from typing and does not train the model.
 - Recorded clips are re-tagged to the derived phrase so they are not marked
   stale.
+
+## 2026-11-29: Silero VAD and SenseVoice with token timestamps
+
+This supersedes the energy VAD and proportional phrase boundary in the
+2026-11-29 VAD-gated matcher section above. That pipeline worked, but three
+choices were weaker than they should be. The desktop energy VAD was a hand-tuned
+RMS gate. The phrase boundary was a character fraction over the segment. The
+trigger confidence was hardcoded to 1.0.
+
+The shipped pipeline is:
+
+1. The local transcription sidecar owns a Silero voice activity detector
+   (`sherpa-onnx::VoiceActivityDetector`) and a SenseVoice recogniser. The app
+   sends 16 kHz mono audio to a streaming session.
+2. Silero closes a speech segment. SenseVoice transcribes it and returns
+   per-token start times and durations through
+   `onnx_inference::transcribe_timed`.
+3. The app maps the 16 kHz segment and token indices back to the capture
+   timeline through the chunk map in `voice_activation::worker`, then places the
+   phrase start or end on the matched token's timestamp.
+4. The capture-rate detection ring keeps twelve seconds of audio, so the
+   same-breath speech after the start phrase is seeded from the real capture
+   timeline rather than a sidecar buffer.
+5. Sensitivity maps to the Silero threshold, minimum silence, and minimum speech
+   in the sidecar. The app keeps the cooldowns and the silence guard. The
+   `boost`, `threshold`, and `min_confidence` fields are gone because no code
+   ever consumed them honestly.
+
+Engine choices and why:
+
+- Silero VAD over an energy gate. Silero is a small MIT model trained for speech
+  versus noise, and it is the detector the sherpa-onnx stack already ships. The
+  pinned artifact is `silero_vad.onnx`, 643854 bytes, sha256
+  `9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6`, the same
+  digest as the official `k2-fsa/sherpa-onnx` `asr-models` release asset.
+- SenseVoice over Whisper tiny, base, or small. SenseVoice is about 226 MB,
+  multilingual, and roughly five times faster than Whisper small. It reports CTC
+  token timestamps, which the phrase boundary needs. Whisper's `noSpeechProb`
+  guard is useful, but Silero already gates speech, and Whisper's token timing is
+  not exposed by the current `whisper-rs` path without extra work.
+- sherpa-onnx keyword spotting is still rejected. The high-level Rust crate has
+  no `text2token` binding, and the prebuilt static library lacks the symbol.
+  Implementing the BPE tokeniser would add a model-coupled parser to maintain.
+- Porcupine is still rejected because custom phrases are trained in the cloud and
+  need an AccessKey. openWakeWord is still rejected because custom words need
+  model training and the runtime is Python.
+
+Verification in this change:
+
+- `phrase_span_tokens` tests cover word tokens, subword pieces, and a phrase
+  that appears inside a longer word.
+- `DetectionRing` tests cover cross-block slices, eviction, and partial eviction
+  that must keep the absolute offset.
+- `map_device` tests cover a sample inside a chunk, the end of the last chunk,
+  multiple chunks, an empty map, and pruning.
+- The sidecar `Sensitivity` tests cover the ordering and the kebab-case wire
+  format. The `sha256_hex` test pins the digest helper.
+- `cargo check` passes for `packages/rust_transcription`.
+- Hardware validation is still pending: false accept and false reject rates,
+  latency, CPU while armed, accented English, and the Windows and macOS paths.

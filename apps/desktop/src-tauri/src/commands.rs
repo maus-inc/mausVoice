@@ -13055,6 +13055,7 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
 pub struct VoiceActivationStartArgs {
     pub sidecar_url: String,
     pub model: String,
+    pub language: String,
     pub start_phrase: String,
     pub stop_phrase: String,
     pub sensitivity: crate::voice_activation::phrase::Sensitivity,
@@ -13071,13 +13072,14 @@ pub fn voice_activation_start(
 ) -> Result<(), String> {
     crate::voice_activation::phrase::validate_phrases(&args.start_phrase, &args.stop_phrase)
         .map_err(|error| format!("invalid voice activation phrases: {error:?}"))?;
-    // Read the generation before the blocking transcriber build so a stop that
-    // lands during it can invalidate this start.
+    // Read the generation before the blocking sidecar stream create so a stop
+    // that lands during it can invalidate this start.
     let generation = service.generation();
-    let transcriber = Arc::new(crate::voice_activation::client::HttpTranscriber::new(
+    let client = crate::voice_activation::client::VoiceActivationClient::new(
         &args.sidecar_url,
         &args.model,
-    )?);
+        &args.language,
+    )?;
     // The tap is attached to the warm stream, so the worker must segment and
     // resample at that stream's rate. Prefer it over the recorder's last rate,
     // which can be stale after a device change.
@@ -13092,7 +13094,7 @@ pub fn voice_activation_start(
             sensitivity: args.sensitivity,
         },
         sample_rate,
-        transcriber,
+        client,
         recorder.inner().clone(),
         app,
     )?;
@@ -13262,7 +13264,7 @@ async fn capture_and_match(
     tauri::async_runtime::spawn_blocking(move || {
         let samples = capture_clip(warm.as_ref(), duration)?;
         let transcriber =
-            crate::voice_activation::client::HttpTranscriber::new(&sidecar_url, &model)?;
+            crate::voice_activation::client::HttpTranscriber::new(&sidecar_url, &model, "en")?;
         let (heard, detected) = match_phrase(&transcriber, &samples, &phrase)?;
         Ok::<(Vec<f32>, String, bool), String>((samples, heard, detected))
     })

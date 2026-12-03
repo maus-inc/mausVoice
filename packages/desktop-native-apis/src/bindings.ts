@@ -1633,10 +1633,8 @@ export type ScreenVisibleArea = { topInset: number; bottomInset: number; leftIns
 /**
  * The three user-facing sensitivity levels.
  * 
- * The UI never exposes engine parameters. Each level maps to a coherent set of
- * engine thresholds and timing guards here, so a user choosing "high" gets
- * more triggers and shorter cooldowns rather than a bare score they cannot
- * interpret.
+ * The UI never exposes engine parameters. The detector thresholds live in the
+ * sidecar; the timing guards here keep the state machine in step with them.
  */
 export type Sensitivity = "low" | "balanced" | "high"
 export type SimulatedTypingOutcome = "completed" | "cancelled_before_start"
@@ -1839,7 +1837,7 @@ export type UserPreferencesGetArgs = { userId: string }
 export type UserPreferencesSetExpansionFlagsArgs = { flags: string }
 export type VoiceActivationRecordSampleArgs = { sidecarUrl: string; model: string; phrase: string; durationMs: number; retain: boolean }
 export type VoiceActivationRecordSampleResult = { id: string | null; heard: string; detected: boolean; durationMs: number }
-export type VoiceActivationStartArgs = { sidecarUrl: string; model: string; startPhrase: string; stopPhrase: string; sensitivity: Sensitivity }
+export type VoiceActivationStartArgs = { sidecarUrl: string; model: string; language: string; startPhrase: string; stopPhrase: string; sensitivity: Sensitivity }
 export type VoiceActivationTestArgs = { sidecarUrl: string; model: string; phrase: string; durationMs: number }
 export type VoiceActivationTestResult = { heard: string; detected: boolean }
 export type VoquillMigrationActionItem = { kind: string; targetSection: string; count: number; providers: string[] }

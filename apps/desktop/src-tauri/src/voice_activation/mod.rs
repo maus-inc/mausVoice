@@ -4,7 +4,8 @@
 //! without a microphone, a model, or a running app:
 //!
 //! - [`phrase`] normalises and validates the configured phrases and maps the
-//!   three user-facing sensitivity levels onto engine thresholds.
+//!   three user-facing sensitivity levels onto timing guards. The detector
+//!   thresholds themselves live in the sidecar.
 //! - [`boundary`] turns a detected phrase's absolute sample span into the exact
 //!   audio range that may reach transcription, so the command never leaks.
 //! - [`state`] is the lifecycle machine, including cooldowns and duplicate
@@ -17,10 +18,10 @@ pub mod boundary;
 pub mod client;
 pub mod phrase;
 pub mod resample;
+pub mod ring;
 pub mod sample;
 pub mod service;
 pub mod state;
-pub mod vad;
 pub mod worker;
 
 pub use boundary::keep_before;

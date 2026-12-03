@@ -151,6 +151,7 @@ const STATUS_LABELS: Record<string, StatusLabel> = {
   Starting: (intl) => intl.formatMessage({ defaultMessage: "Starting" }),
   StopDetected: (intl) => intl.formatMessage({ defaultMessage: "Finalising" }),
   Finalising: (intl) => intl.formatMessage({ defaultMessage: "Finalising" }),
+  Preparing: (intl) => intl.formatMessage({ defaultMessage: "Preparing" }),
 };
 
 const getStatusLabel = (intl: IntlShape, status: string): string =>
@@ -162,6 +163,7 @@ const STATUS_CHIP_COLOR: Record<string, StatusChipColor> = {
   Armed: "success",
   Dictating: "primary",
   Unavailable: "error",
+  Preparing: "primary",
 };
 
 /** The live state, shown on the group heading so it is visible without scrolling. */
@@ -1386,9 +1388,9 @@ const persistDraft = (
 const applyEnableChange = (
   next: boolean,
   setEnableError: (value: boolean) => void,
-) => {
+): Promise<void> => {
   setEnableError(false);
-  void setVoiceActivationEnabled(next).then((ok) => {
+  return setVoiceActivationEnabled(next).then((ok) => {
     if (next && !ok) setEnableError(true);
   });
 };
@@ -1408,12 +1410,14 @@ const EnableCard = ({
   enabled,
   canEnable,
   enableError,
+  enabling,
   status,
   onEnableChange,
 }: {
   enabled: boolean;
   canEnable: boolean;
   enableError: boolean;
+  enabling: boolean;
   status: string;
   onEnableChange: (next: boolean) => void;
 }) => (
@@ -1422,10 +1426,14 @@ const EnableCard = ({
       settingKey="voice_activation_enabled"
       title={<FormattedMessage defaultMessage="Hands-free voice activation" />}
       description={
-        <FormattedMessage defaultMessage="Say a phrase to start and stop dictating. Detection runs on this device." />
+        enabling ? (
+          <FormattedMessage defaultMessage="Preparing the local speech model. The first run downloads about 226 MB." />
+        ) : (
+          <FormattedMessage defaultMessage="Say a phrase to start and stop dictating. Detection runs on this device." />
+        )
       }
       checked={enabled}
-      disabled={!canEnable && !enabled}
+      disabled={enabling || (!canEnable && !enabled)}
       icon={<Mic {...settingGlyphProps} />}
       onChange={(event) => onEnableChange(event.target.checked)}
     />
@@ -1644,6 +1652,7 @@ const SetupChecklist = ({
   enabled,
   canEnable,
   enableError,
+  enabling,
   status,
   onEditStart,
   onEditStop,
@@ -1654,6 +1663,7 @@ const SetupChecklist = ({
   enabled: boolean;
   canEnable: boolean;
   enableError: boolean;
+  enabling: boolean;
   status: string;
   onEditStart: () => void;
   onEditStop: () => void;
@@ -1711,7 +1721,9 @@ const SetupChecklist = ({
         done={enabled}
         label={<FormattedMessage defaultMessage="Turn on voice activation" />}
         detail={
-          canEnable ? (
+          enabling ? (
+            <FormattedMessage defaultMessage="Preparing the local speech model. The first run downloads about 226 MB." />
+          ) : canEnable ? (
             <FormattedMessage defaultMessage="The microphone stays active while this is on." />
           ) : (
             <FormattedMessage defaultMessage="Set both phrases before turning this on." />
@@ -1721,7 +1733,7 @@ const SetupChecklist = ({
           <Switch
             checked={enabled}
             onChange={(event) => onEnableChange(event.target.checked)}
-            disabled={!canEnable}
+            disabled={!canEnable || enabling}
             slotProps={{
               input: {
                 "aria-label": intl.formatMessage({
@@ -1875,6 +1887,7 @@ const SetupOrEnableCard = ({
   state,
   status,
   enableError,
+  enabling,
   onEnableChange,
   onEditStart,
   onEditStop,
@@ -1882,6 +1895,7 @@ const SetupOrEnableCard = ({
   state: VoiceActivationDialogState;
   status: string;
   enableError: boolean;
+  enabling: boolean;
   onEnableChange: (next: boolean) => void;
   onEditStart: () => void;
   onEditStop: () => void;
@@ -1892,6 +1906,7 @@ const SetupOrEnableCard = ({
         enabled={state.enabled}
         canEnable={state.canEnable}
         enableError={enableError}
+        enabling={enabling}
         status={status}
         onEnableChange={onEnableChange}
       />
@@ -1904,6 +1919,7 @@ const SetupOrEnableCard = ({
       enabled={state.enabled}
       canEnable={state.canEnable}
       enableError={enableError}
+      enabling={enabling}
       status={status}
       onEditStart={onEditStart}
       onEditStop={onEditStop}
@@ -1916,6 +1932,7 @@ const VoiceActivationDialogBody = ({
   state,
   status,
   enableError,
+  enabling,
   activeTab,
   onTabChange,
   onEnableChange,
@@ -1923,6 +1940,7 @@ const VoiceActivationDialogBody = ({
   state: VoiceActivationDialogState;
   status: string;
   enableError: boolean;
+  enabling: boolean;
   activeTab: VoiceActivationTab;
   onTabChange: (tab: VoiceActivationTab) => void;
   onEnableChange: (next: boolean) => void;
@@ -1935,6 +1953,7 @@ const VoiceActivationDialogBody = ({
           state={state}
           status={status}
           enableError={enableError}
+          enabling={enabling}
           onEnableChange={onEnableChange}
           onEditStart={() => {
             state.onExpandedChange("start");
@@ -1989,6 +2008,7 @@ const VoiceActivationDialog = ({
   state,
   status,
   enableError,
+  enabling,
   activeTab,
   onTabChange,
   onEnableChange,
@@ -1998,6 +2018,7 @@ const VoiceActivationDialog = ({
   state: VoiceActivationDialogState;
   status: string;
   enableError: boolean;
+  enabling: boolean;
   activeTab: VoiceActivationTab;
   onTabChange: (tab: VoiceActivationTab) => void;
   onEnableChange: (next: boolean) => void;
@@ -2010,6 +2031,7 @@ const VoiceActivationDialog = ({
       state={state}
       status={status}
       enableError={enableError}
+      enabling={enabling}
       activeTab={activeTab}
       onTabChange={onTabChange}
       onEnableChange={onEnableChange}
@@ -2177,6 +2199,7 @@ export const VoiceActivationSettingsSection = () => {
   const status = useVoiceActivationStatus(enabled);
   const drafts = useVoiceActivationDrafts(startPhrase, stopPhrase);
   const [enableError, setEnableError] = useState(false);
+  const [enabling, setEnabling] = useState(false);
   const [expandedPhrase, setExpandedPhrase] =
     useState<VoiceActivationSampleKind | null>(null);
   const [open, setOpen] = useState(false);
@@ -2203,14 +2226,18 @@ export const VoiceActivationSettingsSection = () => {
     stopPhrase,
   });
 
-  const onEnableChange = (next: boolean) =>
-    applyEnableChange(next, setEnableError);
+  const onEnableChange = (next: boolean) => {
+    if (next) setEnabling(true);
+    void applyEnableChange(next, setEnableError).finally(() =>
+      setEnabling(false),
+    );
+  };
 
   return (
     <>
       <VoiceActivationSettingRow
         enabled={enabled}
-        status={status}
+        status={enabling ? "Preparing" : status}
         onOpen={() => setOpen(true)}
       />
       <VoiceActivationDialog
@@ -2219,6 +2246,7 @@ export const VoiceActivationSettingsSection = () => {
         state={state}
         status={status}
         enableError={enableError}
+        enabling={enabling}
         activeTab={values.activeTab}
         onTabChange={setTab}
         onEnableChange={onEnableChange}

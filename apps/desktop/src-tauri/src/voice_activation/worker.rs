@@ -9,23 +9,31 @@ use tauri::{AppHandle, Emitter};
 
 use crate::platform::AudioTap;
 use crate::voice_activation::boundary::keep_before;
-use crate::voice_activation::client::Transcriber;
+use crate::voice_activation::client::{VoiceActivationClient, VoiceActivationSegment};
 use crate::voice_activation::phrase::{
-    normalize_phrase, phrase_detected, phrase_span_fraction, Sensitivity,
+    normalize_phrase, phrase_detected, phrase_span_fraction, phrase_span_tokens, Sensitivity,
 };
 use crate::voice_activation::resample::resample_linear;
+use crate::voice_activation::ring::DetectionRing;
 use crate::voice_activation::state::{
     Effect, UnavailableReason, VaEvent, VaState, VoiceActivationMachine,
 };
-use crate::voice_activation::vad::{Segmenter, SpeechSegment};
 
 pub const ACTIVATION_EVENT: &str = "voice-activation://event";
 pub const TARGET_RATE: u32 = 16_000;
 
-/// Consecutive transcription failures before the worker reports itself
-/// unavailable. A crashed or disconnected sidecar then surfaces to the UI
-/// instead of leaving the state machine armed with no working audio path.
+/// Consecutive sidecar failures before the worker reports itself unavailable. A
+/// crashed or disconnected sidecar then surfaces to the UI instead of leaving
+/// the state machine armed with no working audio path.
 const MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES: u32 = 3;
+/// 100 ms at 16 kHz. Batching keeps the loopback request rate low without
+/// adding a perceptible delay to a segment that already waits for VAD silence.
+const APPEND_BATCH_SAMPLES: usize = 1_600;
+/// How much capture-rate audio the detection ring retains. Longer than the
+/// sidecar's maximum speech segment so the same-breath seed is always present.
+const DETECTION_RING_SECONDS: f32 = 12.0;
+/// How much of the sidecar timeline the chunk map keeps.
+const MAP_HISTORY_SECONDS: u64 = 30;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,19 +65,21 @@ impl WorkerHandle {
 
     /// Stops the worker. The caller releases the audio tap first, so the
     /// receiver disconnects. This sets the stop flag and detaches the join so a
-    /// disable never blocks on an in-flight transcription. The thread also checks
-    /// the flag every 200 ms, so it exits even if the tap is still attached, at
-    /// worst after one receive timeout plus any transcription already running.
+    /// disable never blocks on an in-flight request. The thread also checks the
+    /// flag every 200 ms, so it exits even if the tap is still attached, at worst
+    /// after one receive timeout plus any request already running.
     pub fn stop(mut self) {
         self.stop.store(true, Ordering::SeqCst);
         let _ = self.join.take();
     }
 }
 
+/// Create the sidecar stream before the thread starts, so a missing model or a
+/// failed detector surfaces as a start error rather than an unavailable worker.
 pub fn spawn(
     config: WorkerConfig,
     sample_rate: u32,
-    transcriber: Arc<dyn Transcriber>,
+    client: VoiceActivationClient,
     recorder: Arc<dyn crate::platform::Recorder>,
     app: AppHandle,
 ) -> Result<(WorkerHandle, AudioTap), String> {
@@ -78,7 +88,9 @@ pub fn spawn(
     if start_phrase.is_empty() || stop_phrase.is_empty() {
         return Err("voice activation phrases must not be empty".to_owned());
     }
-    // Deep enough to absorb several seconds of audio while a transcription is in
+    let session_id = client.create_stream(config.sensitivity)?;
+
+    // Deep enough to absorb several seconds of audio while a request is in
     // flight, so a slow segment does not drop the detection audio the stop
     // phrase needs. The recording itself is native and unaffected by this tap.
     let (sender, receiver) = sync_channel::<(Vec<f32>, u64)>(256);
@@ -97,7 +109,8 @@ pub fn spawn(
                 start_phrase,
                 stop_phrase,
                 sample_rate.max(1),
-                transcriber,
+                client,
+                session_id,
                 app,
                 receiver,
                 thread_stop,
@@ -116,13 +129,48 @@ pub fn spawn(
     ))
 }
 
+/// One batch of audio sent to the sidecar, with the capture-rate range it
+/// represents. The sidecar reports segment indices at 16 kHz, and the recording
+/// timeline is at the capture rate, so a segment index has to be mapped through
+/// the chunk that carried it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ChunkMap {
+    sidecar_start: u64,
+    sidecar_len: u64,
+    device_start: u64,
+    device_len: u64,
+}
+
+fn map_device(sample: u64, maps: &[ChunkMap]) -> Option<u64> {
+    let map = maps
+        .iter()
+        .find(|map| sample >= map.sidecar_start && sample < map.sidecar_start + map.sidecar_len)
+        .or_else(|| maps.iter().rev().find(|map| sample >= map.sidecar_start))?;
+    let offset = sample
+        .saturating_sub(map.sidecar_start)
+        .min(map.sidecar_len);
+    let device_offset = if map.sidecar_len == 0 {
+        0
+    } else {
+        (offset as f64 * map.device_len as f64 / map.sidecar_len as f64).round() as u64
+    };
+    Some(map.device_start + device_offset.min(map.device_len))
+}
+
+fn prune_maps(maps: &mut Vec<ChunkMap>, sidecar_samples: u64) {
+    let keep = u64::from(TARGET_RATE) * MAP_HISTORY_SECONDS;
+    let minimum = sidecar_samples.saturating_sub(keep);
+    maps.retain(|map| map.sidecar_start + map.sidecar_len > minimum);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run(
     sensitivity: Sensitivity,
     start_phrase: String,
     stop_phrase: String,
     sample_rate: u32,
-    transcriber: Arc<dyn Transcriber>,
+    client: VoiceActivationClient,
+    mut session_id: String,
     app: AppHandle,
     receiver: std::sync::mpsc::Receiver<(Vec<f32>, u64)>,
     stop: Arc<AtomicBool>,
@@ -130,62 +178,122 @@ fn run(
     recorder: Arc<dyn crate::platform::Recorder>,
 ) {
     let mut machine = VoiceActivationMachine::new(sensitivity);
-    // The segmenter runs at the capture rate, not 16 kHz, so a delivered block
-    // stays contiguous on the timeline it was measured on. Resampling each block
-    // before the detector let the floored offset and the rounded resample length
-    // drift apart, which the contiguity check read as a dropped block and used to
-    // wipe the in-flight window for common device block sizes.
-    let mut segmenter = Segmenter::new(sample_rate, sensitivity);
     let guard_samples =
         (sensitivity.profile().guard.as_millis() as u64) * u64::from(sample_rate) / 1000;
+    let mut ring = DetectionRing::new(sample_rate, DETECTION_RING_SECONDS);
+    let mut pending: Vec<f32> = Vec::new();
+    let mut maps: Vec<ChunkMap> = Vec::new();
+    let mut sidecar_samples = 0u64;
     let mut consecutive_failures = 0u32;
     let mut wake_since: Option<Instant> = None;
+    let mut was_manual = false;
     publish(&app, &state, &mut machine, VaEvent::Enable);
     publish(&app, &state, &mut machine, VaEvent::Ready);
 
     while !stop.load(Ordering::SeqCst) {
-        match receiver.recv_timeout(Duration::from_millis(200)) {
+        let flush = match receiver.recv_timeout(Duration::from_millis(200)) {
             Ok((samples, offset)) => {
-                // A manual recording already owns the microphone; detecting a
-                // wake or stop on its audio would toggle the user's own take.
-                // Reset the segmenter while it runs so a segment cannot span the
-                // manual take and fire once it stops.
-                let manual_recording = machine.state() == VaState::Armed && recorder.is_recording();
-                let segments = if manual_recording {
-                    segmenter.reset();
-                    Vec::new()
-                } else {
-                    segmenter.push(&samples, offset)
-                };
-                for segment in segments {
-                    if stop.load(Ordering::SeqCst) {
-                        break;
+                // A manual recording owns the microphone. Stop feeding the
+                // sidecar and start a fresh stream so the manual take cannot
+                // produce a wake or stop segment, and resume on a clean timeline
+                // when it ends.
+                let manual = machine.state() == VaState::Armed && recorder.is_recording();
+                if manual != was_manual {
+                    if manual {
+                        pending.clear();
+                        maps.clear();
+                        sidecar_samples = 0;
+                        client.delete(&session_id);
+                        match client.create_stream(sensitivity) {
+                            Ok(created) => session_id = created,
+                            Err(error) => {
+                                log::warn!("voice activation stream reset failed: {error}");
+                                consecutive_failures += 1;
+                                if consecutive_failures >= MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES
+                                    && machine.state() != VaState::Unavailable
+                                {
+                                    consecutive_failures = 0;
+                                    publish(
+                                        &app,
+                                        &state,
+                                        &mut machine,
+                                        VaEvent::Failed(UnavailableReason::Worker),
+                                    );
+                                }
+                            }
+                        }
                     }
-                    if !process_segment(
-                        &app,
-                        &state,
-                        &mut machine,
-                        transcriber.as_ref(),
-                        recorder.as_ref(),
-                        &segment,
-                        sample_rate,
-                        &start_phrase,
-                        &stop_phrase,
-                        guard_samples,
-                        &mut consecutive_failures,
-                        &stop,
-                    ) {
-                        break;
+                    was_manual = manual;
+                }
+
+                ring.push(&samples, offset);
+                if !manual {
+                    let resampled = resample_linear(&samples, sample_rate, TARGET_RATE);
+                    if !resampled.is_empty() {
+                        maps.push(ChunkMap {
+                            sidecar_start: sidecar_samples,
+                            sidecar_len: resampled.len() as u64,
+                            device_start: offset,
+                            device_len: samples.len() as u64,
+                        });
+                        sidecar_samples += resampled.len() as u64;
+                        pending.extend_from_slice(&resampled);
+                    }
+                }
+                pending.len() >= APPEND_BATCH_SAMPLES
+            }
+            Err(RecvTimeoutError::Timeout) => !pending.is_empty(),
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+
+        if flush && !pending.is_empty() {
+            let batch = std::mem::take(&mut pending);
+            match client.append_chunk(&session_id, &batch) {
+                Ok(segments) => {
+                    if consecutive_failures > 0 && machine.state() == VaState::Unavailable {
+                        publish(&app, &state, &mut machine, VaEvent::Recover);
+                        publish(&app, &state, &mut machine, VaEvent::Ready);
+                    }
+                    consecutive_failures = 0;
+                    for segment in &segments {
+                        if stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        process_segment(
+                            &app,
+                            &state,
+                            &mut machine,
+                            recorder.as_ref(),
+                            segment,
+                            &maps,
+                            &ring,
+                            &start_phrase,
+                            &stop_phrase,
+                            guard_samples,
+                        );
+                    }
+                }
+                Err(error) => {
+                    consecutive_failures += 1;
+                    log::warn!(
+                        "voice activation request failed ({consecutive_failures}/{MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES}): {error}"
+                    );
+                    if consecutive_failures >= MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES
+                        && machine.state() != VaState::Unavailable
+                    {
+                        consecutive_failures = 0;
+                        publish(
+                            &app,
+                            &state,
+                            &mut machine,
+                            VaEvent::Failed(UnavailableReason::Worker),
+                        );
                     }
                 }
             }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
         }
 
-        // Advance the lifecycle from the recorder's real state, not from the
-        // event that asked the renderer to start or stop. A start that never
-        // became a recording fails instead of leaving the machine dictating.
+        prune_maps(&mut maps, sidecar_samples);
         reconcile_recording(
             &app,
             &state,
@@ -195,6 +303,10 @@ fn run(
         );
     }
 
+    // Best effort: a disable should not leave a detector and its audio buffer
+    // alive in the sidecar until the idle sweeper catches it.
+    let _ = client.finalize(&session_id);
+    client.delete(&session_id);
     publish(&app, &state, &mut machine, VaEvent::Disable);
 }
 
@@ -203,91 +315,71 @@ fn process_segment(
     app: &AppHandle,
     state: &Arc<Mutex<VaState>>,
     machine: &mut VoiceActivationMachine,
-    transcriber: &dyn Transcriber,
     recorder: &dyn crate::platform::Recorder,
-    segment: &SpeechSegment,
-    sample_rate: u32,
+    segment: &VoiceActivationSegment,
+    maps: &[ChunkMap],
+    ring: &DetectionRing,
     start_phrase: &str,
     stop_phrase: &str,
     guard_samples: u64,
-    consecutive_failures: &mut u32,
-    stop: &AtomicBool,
-) -> bool {
-    let segment_start = segment.start_sample;
-    let voiced_start = segment.voiced_start;
-    let voiced_len = (segment.samples.len() as u64)
-        .saturating_sub(voiced_start)
-        .saturating_sub(segment.trailing_silence);
-    let audio = resample_linear(&segment.samples, sample_rate, TARGET_RATE);
-    match transcriber.transcribe(&audio, TARGET_RATE) {
-        Ok(text) => {
-            // A stop landed while this transcription was in flight; discard the
-            // result so a disable cannot act on stale audio.
-            if stop.load(Ordering::SeqCst) {
-                return false;
-            }
-            // A success after a failure run means the sidecar is back, so leave
-            // Unavailable instead of staying stuck until the user toggles the
-            // feature.
-            if machine.state() == VaState::Unavailable {
-                publish(app, state, machine, VaEvent::Recover);
-                publish(app, state, machine, VaEvent::Ready);
-            }
-            *consecutive_failures = 0;
-            let normalized = normalize_phrase(&text);
-            if normalized.is_empty() {
-                return true;
-            }
-            match machine.state() {
-                VaState::Armed if phrase_detected(&normalized, start_phrase) => {
-                    handle_wake(
-                        app,
-                        state,
-                        machine,
-                        recorder,
-                        segment,
-                        voiced_start,
-                        voiced_len,
-                        &normalized,
-                        start_phrase,
-                    );
-                }
-                VaState::Dictating if phrase_detected(&normalized, stop_phrase) => {
-                    handle_stop(
-                        app,
-                        state,
-                        machine,
-                        segment_start,
-                        voiced_start,
-                        voiced_len,
-                        &normalized,
-                        stop_phrase,
-                        guard_samples,
-                    );
-                }
-                _ => {}
-            }
-            true
-        }
-        Err(error) => {
-            *consecutive_failures += 1;
-            log::warn!(
-                "voice activation transcription failed ({consecutive_failures}/{MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES}): {error}"
-            );
-            if *consecutive_failures >= MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES
-                && machine.state() != VaState::Unavailable
-            {
-                *consecutive_failures = 0;
-                publish(
-                    app,
-                    state,
-                    machine,
-                    VaEvent::Failed(UnavailableReason::Worker),
-                );
-            }
-            true
-        }
+) {
+    let normalized = normalize_phrase(&segment.text);
+    if normalized.is_empty() {
+        return;
     }
+    match machine.state() {
+        VaState::Armed if phrase_detected(&normalized, start_phrase) => {
+            handle_wake(
+                app,
+                state,
+                machine,
+                recorder,
+                segment,
+                maps,
+                ring,
+                &normalized,
+                start_phrase,
+            );
+        }
+        VaState::Dictating if phrase_detected(&normalized, stop_phrase) => {
+            handle_stop(
+                app,
+                state,
+                machine,
+                segment,
+                maps,
+                &normalized,
+                stop_phrase,
+                guard_samples,
+            );
+        }
+        _ => {}
+    }
+}
+
+/// Phrase position in seconds relative to the segment. Token timestamps are
+/// exact where the recogniser reports them; the text fraction is the fallback
+/// for engines that return text only.
+fn phrase_span_seconds(
+    segment: &VoiceActivationSegment,
+    normalized: &str,
+    phrase: &str,
+) -> Option<(f64, f64)> {
+    let duration =
+        segment.end_sample.saturating_sub(segment.start_sample) as f64 / f64::from(TARGET_RATE);
+    phrase_span_tokens(&segment.tokens, phrase)
+        .map(|(start, end)| (f64::from(start), f64::from(end)))
+        .or_else(|| {
+            phrase_span_fraction(normalized, phrase)
+                .map(|(start, end)| (start * duration, end * duration))
+        })
+}
+
+fn span_to_sample(segment: &VoiceActivationSegment, seconds: f64) -> u64 {
+    segment
+        .start_sample
+        .saturating_add((seconds * f64::from(TARGET_RATE)).round() as u64)
+        .min(segment.end_sample)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -296,28 +388,36 @@ fn handle_wake(
     state: &Arc<Mutex<VaState>>,
     machine: &mut VoiceActivationMachine,
     recorder: &dyn crate::platform::Recorder,
-    segment: &SpeechSegment,
-    voiced_start: u64,
-    voiced_len: u64,
+    segment: &VoiceActivationSegment,
+    maps: &[ChunkMap],
+    ring: &DetectionRing,
     normalized: &str,
     start_phrase: &str,
 ) {
-    // End the wake boundary at the end of the start phrase, not the segment, so
-    // dictation spoken in the same breath as the wake phrase is kept.
-    let phrase_end = phrase_span_fraction(normalized, start_phrase)
-        .map(|(_, end)| segment.start_sample + voiced_start + (end * voiced_len as f64) as u64)
-        .unwrap_or(segment.start_sample + voiced_start + voiced_len);
-    let seed = wake_seed_samples(segment, phrase_end);
+    // A manual take that started while this request was in flight owns the
+    // microphone. Acting on the stale wake would toggle the user's own take.
+    if recorder.is_recording() {
+        return;
+    }
+    let Some((_, end)) = phrase_span_seconds(segment, normalized, start_phrase) else {
+        return;
+    };
+    let phrase_end_16k = span_to_sample(segment, end);
+    let Some(phrase_end_device) = map_device(phrase_end_16k, maps) else {
+        log::warn!("voice activation could not map the wake boundary to the capture timeline");
+        return;
+    };
+    let segment_end_device = map_device(segment.end_sample, maps).unwrap_or(phrase_end_device);
+    let seed = ring.slice(phrase_end_device, segment_end_device);
     if !seed.is_empty() {
-        recorder.set_wake_seed(phrase_end, seed);
+        recorder.set_wake_seed(phrase_end_device, seed);
     }
     publish(
         app,
         state,
         machine,
         VaEvent::WakeDetected {
-            phrase_end_sample: phrase_end,
-            confidence: 1.0,
+            phrase_end_sample: phrase_end_device,
         },
     );
     // The machine enters Dictating only once the recorder reports a real
@@ -329,23 +429,23 @@ fn handle_stop(
     app: &AppHandle,
     state: &Arc<Mutex<VaState>>,
     machine: &mut VoiceActivationMachine,
-    segment_start: u64,
-    voiced_start: u64,
-    voiced_len: u64,
+    segment: &VoiceActivationSegment,
+    maps: &[ChunkMap],
     normalized: &str,
     stop_phrase: &str,
     guard_samples: u64,
 ) {
-    // Cut at the start of the stop phrase, not the segment, so dictation before
-    // it in the same breath is kept. Record the boundary before the event
-    // reaches the renderer, so the recording is already told where to end by the
-    // time it stops.
-    let phrase_start = phrase_span_fraction(normalized, stop_phrase)
-        .map(|(start, _)| segment_start + voiced_start + (start * voiced_len as f64) as u64)
-        .unwrap_or(segment_start + voiced_start);
+    let Some((start, _)) = phrase_span_seconds(segment, normalized, stop_phrase) else {
+        return;
+    };
+    let phrase_start_16k = span_to_sample(segment, start);
+    let Some(phrase_start_device) = map_device(phrase_start_16k, maps) else {
+        log::warn!("voice activation could not map the stop boundary to the capture timeline");
+        return;
+    };
     // Drop the silence margin and the stop phrase, and keep everything before
     // it, so the phrase never reaches transcription.
-    let stop_boundary = keep_before(phrase_start, guard_samples, 0, u64::MAX);
+    let stop_boundary = keep_before(phrase_start_device, guard_samples, 0, u64::MAX);
     crate::platform::audio::set_pending_stop_boundary(stop_boundary);
     publish(
         app,
@@ -353,7 +453,6 @@ fn handle_stop(
         machine,
         VaEvent::StopDetected {
             phrase_start_sample: stop_boundary,
-            confidence: 1.0,
         },
     );
     // Finalised is published by reconcile_recording once the recorder has
@@ -480,43 +579,48 @@ fn publish(
     }
 }
 
-/// The part of a detected segment after the wake phrase, in capture-rate
-/// samples. The recorder seeds from this instead of the shorter warm pre-roll,
-/// so a phrase spoken in one breath keeps the words that follow it.
-fn wake_seed_samples(segment: &SpeechSegment, phrase_end: u64) -> Vec<f32> {
-    let start = phrase_end.saturating_sub(segment.start_sample) as usize;
-    segment
-        .samples
-        .get(start..)
-        .map(<[f32]>::to_vec)
-        .unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{map_device, prune_maps, ChunkMap};
 
-    fn segment() -> SpeechSegment {
-        SpeechSegment {
-            start_sample: 100,
-            samples: vec![0.0, 1.0, 2.0, 3.0],
-            voiced_start: 0,
-            trailing_silence: 0,
+    fn map(sidecar_start: u64, sidecar_len: u64, device_start: u64, device_len: u64) -> ChunkMap {
+        ChunkMap {
+            sidecar_start,
+            sidecar_len,
+            device_start,
+            device_len,
         }
     }
 
     #[test]
-    fn the_wake_seed_starts_at_the_phrase_boundary() {
-        assert_eq!(wake_seed_samples(&segment(), 102), vec![2.0, 3.0]);
+    fn maps_a_sample_inside_a_chunk() {
+        let maps = vec![map(0, 1_600, 1_000, 4_800)];
+        assert_eq!(map_device(800, &maps), Some(3_400));
     }
 
     #[test]
-    fn the_wake_seed_keeps_the_whole_segment_before_the_boundary() {
-        assert_eq!(wake_seed_samples(&segment(), 99), vec![0.0, 1.0, 2.0, 3.0]);
+    fn maps_the_end_of_the_last_chunk() {
+        let maps = vec![map(0, 1_600, 1_000, 4_800)];
+        assert_eq!(map_device(1_600, &maps), Some(5_800));
     }
 
     #[test]
-    fn the_wake_seed_is_empty_past_the_segment() {
-        assert!(wake_seed_samples(&segment(), 104).is_empty());
+    fn maps_across_chunks() {
+        let maps = vec![map(0, 1_600, 1_000, 4_800), map(1_600, 1_600, 5_800, 4_800)];
+        assert_eq!(map_device(1_600, &maps), Some(5_800));
+        assert_eq!(map_device(2_400, &maps), Some(8_200));
+    }
+
+    #[test]
+    fn a_sample_before_the_map_has_no_boundary() {
+        assert_eq!(map_device(10, &[]), None);
+    }
+
+    #[test]
+    fn old_chunks_are_pruned() {
+        let mut maps = vec![map(0, 1_600, 0, 4_800), map(480_000, 1_600, 480_000, 4_800)];
+        prune_maps(&mut maps, 481_600);
+        assert_eq!(maps.len(), 1);
+        assert_eq!(maps[0].sidecar_start, 480_000);
     }
 }

@@ -4,7 +4,7 @@ import type { VoiceActivationSensitivity } from "@maus-inc/types";
 import { getIntl } from "../i18n";
 import { getAppState } from "../store";
 import { getLocalTranscriptionSidecarManager } from "../sidecars";
-import { DEFAULT_LOCAL_WHISPER_MODEL } from "../utils/local-transcription.utils";
+import type { LocalWhisperModel } from "../utils/local-transcription.utils";
 import { getLogger } from "../utils/log.utils";
 import { getMyUserPreferences } from "../utils/user.utils";
 import {
@@ -20,6 +20,13 @@ import {
   type VoiceActivationSampleKind,
 } from "../utils/voice-activation.utils";
 import { updateUserPreferences } from "./user-actions-core";
+
+/**
+ * The model that supplies both recognition and token timestamps. SenseVoice is
+ * multilingual, fast, and reports per-token timing, which the phrase boundary
+ * uses instead of a proportional estimate.
+ */
+const VOICE_ACTIVATION_MODEL: LocalWhisperModel = "sense-voice";
 
 const saveError = (): string =>
   getIntl().formatMessage({
@@ -184,23 +191,23 @@ const prepareLocalModel = async (): Promise<PreparedModel | null> => {
   const sidecar = getLocalTranscriptionSidecarManager();
   const sidecarUrl = await sidecar.getBaseUrl();
   const modelStatus = await sidecar.getModelStatus({
-    model: DEFAULT_LOCAL_WHISPER_MODEL,
+    model: VOICE_ACTIVATION_MODEL,
     preferGpu: false,
   });
   if (!modelStatus.downloaded || !modelStatus.valid) {
     try {
       await sidecar.downloadModel({
-        model: DEFAULT_LOCAL_WHISPER_MODEL,
+        model: VOICE_ACTIVATION_MODEL,
         preferGpu: false,
       });
     } catch (error) {
       getLogger().warning(
-        `Voice activation could not prepare the ${DEFAULT_LOCAL_WHISPER_MODEL} model: ${error}`,
+        `Voice activation could not prepare the ${VOICE_ACTIVATION_MODEL} model: ${error}`,
       );
       return null;
     }
   }
-  return { sidecarUrl, model: DEFAULT_LOCAL_WHISPER_MODEL };
+  return { sidecarUrl, model: VOICE_ACTIVATION_MODEL };
 };
 
 async function startVoiceActivationInner(): Promise<boolean> {
@@ -222,6 +229,7 @@ async function startVoiceActivationInner(): Promise<boolean> {
       args: {
         sidecarUrl: prepared.sidecarUrl,
         model: prepared.model,
+        language: "en",
         startPhrase: config.startPhrase,
         stopPhrase: config.stopPhrase,
         sensitivity: config.sensitivity,

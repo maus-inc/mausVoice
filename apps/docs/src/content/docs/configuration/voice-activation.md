@@ -12,7 +12,8 @@ The feature is off by default. Turn it on in **Settings → Dictation → Voice 
 ## Before you enable it
 
 - The microphone stays active while voice activation is on. The Voice activation card shows whether it is listening.
-- Recognition runs through the bundled local transcription sidecar. It does not use an API provider.
+- Recognition runs through the bundled local speech model in the transcription sidecar. It does not use an API provider.
+- The first enable downloads the SenseVoice model, about 226 MB, and a small voice activity model. The Dictation settings show the model status.
 - The phrases are personal. Choose phrases you do not say in normal speech.
 
 ## Set the phrases
@@ -27,13 +28,13 @@ A phrase needs at least two characters and at least one letter. The start and st
 
 ## How recognition works
 
-While voice activation is armed, the app keeps a warm microphone stream and runs a voice activity detector on it. When speech ends, the segment is transcribed by the local sidecar and compared with your phrases. A start match begins the normal dictation path. A stop match ends the session and finalises the transcription.
+While voice activation is armed, the app keeps a warm microphone stream and sends it to the local sidecar. The sidecar runs a Silero voice activity detector on the stream. When speech ends, SenseVoice transcribes the segment and returns per-token timestamps, and the app compares the text with your phrases. The timestamps place the phrase boundary on the words themselves, so speech spoken in the same breath is kept. A start match begins the normal dictation path. A stop match ends the session and finalises the transcription.
 
 The spoken phrase is removed from the recording and the transcript, so it does not appear in the text you get back.
 
 ## Accents and languages
 
-Recognition compares normalised text from the local transcription model, so it is not tied to one accent. English, including Nigerian English, works with the same model as dictation. If a phrase is not recognised in your accent, record three samples to check it, then try a different wording or the High sensitivity level. More languages can be added as the bundled transcription model adds them.
+Recognition compares normalised text from SenseVoice, so it is not tied to one accent. The model supports English, Mandarin, Cantonese, Japanese and Korean, and the phrase matcher currently sends English. Accented English, including Nigerian English, depends on how the model was trained. Test your phrase with **Test**, and if it is not recognised, record three samples, try a different wording, or use the High sensitivity level.
 
 ## Sensitivity
 
@@ -85,7 +86,7 @@ Holding a Bluetooth microphone keeps the headset in its call profile. Playback s
 
 ## Performance
 
-Recognition runs on the CPU through the local sidecar. It stays responsive on older machines by transcribing only speech segments, not idle audio. Expect higher CPU use while you speak and lower use while armed and silent. A slower machine may take longer to finalise each phrase.
+The Silero detector runs on the CPU while the feature is armed. SenseVoice runs only on speech segments, not idle audio, so a quiet room stays cheap. Expect higher CPU use while you speak and lower use while armed and silent. A slower machine may take longer to finalise each phrase.
 
 ## Supported platforms
 

@@ -10,6 +10,7 @@ mod onnx_inference;
 mod state;
 mod streaming_sessions;
 mod transcription;
+mod voice_activation;
 
 pub use compute::ComputeMode;
 pub use models::WhisperModel;
@@ -54,6 +55,7 @@ pub async fn run_server(mode: ComputeMode) -> Result<(), String> {
     // bind succeeds: on a failed bind `run_server` returns while the sweeper
     // task (and the registry it retains) would outlive the startup attempt.
     state.transcription_sessions.spawn_sweeper();
+    state.voice_activation_sessions.spawn_sweeper();
 
     let router = api::create_router(state);
 

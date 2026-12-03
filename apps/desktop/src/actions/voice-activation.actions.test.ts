@@ -71,6 +71,7 @@ describe("restoreVoiceActivation", () => {
       args: {
         sidecarUrl: "http://sidecar",
         model: expect.any(String),
+        language: "en",
         startPhrase: "Hey Maus",
         stopPhrase: "Stop listening",
         sensitivity: "balanced",

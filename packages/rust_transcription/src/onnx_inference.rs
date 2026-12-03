@@ -33,20 +33,29 @@ type ModelCache = LazyLock<Mutex<HashMap<(PathBuf, String), Arc<Mutex<Option<Loa
 
 static MODEL_CACHE: ModelCache = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Run genuine model inference for one of the configured ONNX models.
-pub fn transcribe(
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimedToken {
+    pub text: String,
+    /// Start time in seconds relative to the start of the transcribed segment.
+    pub start: f32,
+    /// End time in seconds relative to the start of the transcribed segment.
+    pub end: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimedTranscription {
+    pub text: String,
+    pub tokens: Vec<TimedToken>,
+}
+
+fn cache_entry(
     model: WhisperModel,
     model_path: &Path,
-    samples_16k: &[f32],
     language: Option<&str>,
-) -> Result<String, String> {
+) -> Result<Arc<Mutex<Option<LoadedModel>>>, String> {
     if !model.is_onnx() {
         return Err(format!("model '{}' is not an ONNX model", model.as_slug()));
     }
-    if samples_16k.is_empty() {
-        return Ok(String::new());
-    }
-
     if !uses_sherpa_onnx_runtime(model) {
         ensure_onnx_runtime()?;
     }
@@ -60,25 +69,90 @@ pub fn transcribe(
 
     // Hold the global lock only long enough to fetch (or insert) the cached
     // runtime, then release it so inference for other models can proceed.
-    let entry = {
-        let mut cache = MODEL_CACHE
-            .lock()
-            .map_err(|_| "ONNX model cache lock poisoned".to_string())?;
+    let mut cache = MODEL_CACHE
+        .lock()
+        .map_err(|_| "ONNX model cache lock poisoned".to_string())?;
+    Ok(cache
+        .entry(cache_key)
+        .or_insert_with(|| Arc::new(Mutex::new(None)))
+        .clone())
+}
 
-        cache
-            .entry(cache_key)
-            .or_insert_with(|| Arc::new(Mutex::new(None)))
-            .clone()
-    };
-
+fn ensure_loaded(
+    entry: &Arc<Mutex<Option<LoadedModel>>>,
+    model: WhisperModel,
+    model_path: &Path,
+    language: Option<&str>,
+) -> Result<(), String> {
     let mut guard = entry
         .lock()
         .map_err(|_| "ONNX model runtime lock poisoned".to_string())?;
     if guard.is_none() {
         // Loading is guarded only by this model's lock. A different model can
         // load or transcribe concurrently without waiting on the cache map.
+        let model_dir = model_directory(model_path)?;
         *guard = Some(load_model(model, model_dir, language)?);
     }
+    Ok(())
+}
+
+/// Load a model into the runtime cache before the first detection segment.
+///
+/// The voice activation session calls this at stream creation so the first wake
+/// phrase is not delayed by a cold model load.
+pub fn warm(model: WhisperModel, model_path: &Path, language: Option<&str>) -> Result<(), String> {
+    let entry = cache_entry(model, model_path, language)?;
+    ensure_loaded(&entry, model, model_path, language)
+}
+
+fn timed_tokens(result: &sherpa_onnx::OfflineRecognizerResult) -> Vec<TimedToken> {
+    let Some(starts) = result.timestamps.as_ref() else {
+        return Vec::new();
+    };
+    let durations = result.durations.as_ref();
+    result
+        .tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(index, text)| {
+            let start = *starts.get(index)?;
+            let end = durations
+                .and_then(|values| values.get(index).copied())
+                .map(|duration| start + duration)
+                .or_else(|| starts.get(index + 1).copied())
+                .unwrap_or(start);
+            Some(TimedToken {
+                text: text.clone(),
+                start,
+                end,
+            })
+        })
+        .collect()
+}
+
+/// Run genuine model inference and return token timestamps where the runtime
+/// exposes them.
+///
+/// SenseVoice reports per-token start times and durations. The other ONNX
+/// engines return text only, so the caller falls back to a text-position
+/// estimate for those models.
+pub fn transcribe_timed(
+    model: WhisperModel,
+    model_path: &Path,
+    samples_16k: &[f32],
+    language: Option<&str>,
+) -> Result<TimedTranscription, String> {
+    if samples_16k.is_empty() {
+        return Ok(TimedTranscription {
+            text: String::new(),
+            tokens: Vec::new(),
+        });
+    }
+    let entry = cache_entry(model, model_path, language)?;
+    ensure_loaded(&entry, model, model_path, language)?;
+    let mut guard = entry
+        .lock()
+        .map_err(|_| "ONNX model runtime lock poisoned".to_string())?;
     let loaded = guard
         .as_mut()
         .ok_or_else(|| "ONNX model runtime failed to initialize".to_string())?;
@@ -86,33 +160,55 @@ pub fn transcribe(
     match (model, loaded) {
         (WhisperModel::ParakeetCtc06B, LoadedModel::ParakeetCtc(runtime)) => runtime
             .transcribe_samples(samples_16k.to_vec(), 16_000, 1, None)
-            .map(|result| result.text.trim().to_string())
+            .map(|result| TimedTranscription {
+                text: result.text.trim().to_string(),
+                tokens: Vec::new(),
+            })
             .map_err(|err| format!("Parakeet CTC inference failed: {err}")),
         (WhisperModel::ParakeetTdt06B, LoadedModel::ParakeetTdt(runtime)) => runtime
             .transcribe_samples(samples_16k.to_vec(), 16_000, 1, None)
-            .map(|result| result.text.trim().to_string())
+            .map(|result| TimedTranscription {
+                text: result.text.trim().to_string(),
+                tokens: Vec::new(),
+            })
             .map_err(|err| format!("Parakeet TDT inference failed: {err}")),
         (WhisperModel::Canary1B, LoadedModel::Canary(runtime)) => {
             let language = normalize_language(language);
             runtime
                 .transcribe_samples(samples_16k, 16_000, 1, language, language)
-                .map(|result| result.text.trim().to_string())
+                .map(|result| TimedTranscription {
+                    text: result.text.trim().to_string(),
+                    tokens: Vec::new(),
+                })
                 .map_err(|err| format!("Canary inference failed: {err}"))
         }
         (WhisperModel::SenseVoice, LoadedModel::SenseVoice(recognizer)) => {
             let stream = recognizer.create_stream();
             stream.accept_waveform(16_000, samples_16k);
             recognizer.decode(&stream);
-            stream
+            let result = stream
                 .get_result()
-                .map(|result| result.text.trim().to_string())
-                .ok_or_else(|| "SenseVoice did not return a recognition result".to_string())
+                .ok_or_else(|| "SenseVoice did not return a recognition result".to_string())?;
+            Ok(TimedTranscription {
+                text: result.text.trim().to_string(),
+                tokens: timed_tokens(&result),
+            })
         }
         _ => Err(format!(
             "cached ONNX runtime does not match model '{}'",
             model.as_slug()
         )),
     }
+}
+
+/// Run genuine model inference for one of the configured ONNX models.
+pub fn transcribe(
+    model: WhisperModel,
+    model_path: &Path,
+    samples_16k: &[f32],
+    language: Option<&str>,
+) -> Result<String, String> {
+    transcribe_timed(model, model_path, samples_16k, language).map(|result| result.text)
 }
 
 #[derive(Debug)]

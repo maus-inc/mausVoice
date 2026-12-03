@@ -50,14 +50,12 @@ pub enum VaEvent {
     /// The start phrase was confirmed. `phrase_end_sample` is absolute.
     WakeDetected {
         phrase_end_sample: u64,
-        confidence: f32,
     },
     StartConfirmed,
     Started,
     /// The stop phrase was confirmed. `phrase_start_sample` is absolute.
     StopDetected {
         phrase_start_sample: u64,
-        confidence: f32,
     },
     StopConfirmed,
     Finalised,
@@ -144,12 +142,8 @@ impl VoiceActivationMachine {
                     self.last_stop = None;
                 }
             }
-            VaEvent::WakeDetected {
-                phrase_end_sample,
-                confidence,
-            } => {
+            VaEvent::WakeDetected { phrase_end_sample } => {
                 if self.state == VaState::Armed
-                    && confidence >= self.profile.min_confidence
                     && cooldown_elapsed(self.last_wake, now, self.profile.wake_cooldown)
                 {
                     self.last_wake = Some(now);
@@ -171,10 +165,8 @@ impl VoiceActivationMachine {
             }
             VaEvent::StopDetected {
                 phrase_start_sample,
-                confidence,
             } => {
                 if self.state == VaState::Dictating
-                    && confidence >= self.profile.min_confidence
                     && cooldown_elapsed(self.last_stop, now, self.profile.stop_cooldown)
                 {
                     self.last_stop = Some(now);
@@ -267,7 +259,6 @@ mod tests {
         let effects = machine.reduce(
             VaEvent::WakeDetected {
                 phrase_end_sample: 1_600,
-                confidence: 0.9,
             },
             now,
         );
@@ -284,33 +275,16 @@ mod tests {
         machine.reduce(
             VaEvent::WakeDetected {
                 phrase_end_sample: 1_600,
-                confidence: 0.9,
             },
             now,
         );
         let effects = machine.reduce(
             VaEvent::WakeDetected {
                 phrase_end_sample: 3_200,
-                confidence: 0.9,
             },
             now,
         );
         assert!(effects.is_empty());
-    }
-
-    #[test]
-    fn low_confidence_wake_is_ignored() {
-        let mut machine = machine();
-        let now = Instant::now();
-        let effects = machine.reduce(
-            VaEvent::WakeDetected {
-                phrase_end_sample: 1_600,
-                confidence: 0.1,
-            },
-            now,
-        );
-        assert!(effects.is_empty());
-        assert_eq!(machine.state(), VaState::Armed);
     }
 
     #[test]
@@ -320,7 +294,6 @@ mod tests {
         machine.reduce(
             VaEvent::WakeDetected {
                 phrase_end_sample: 1_600,
-                confidence: 0.9,
             },
             start,
         );
@@ -328,7 +301,6 @@ mod tests {
         machine.reduce(
             VaEvent::StopDetected {
                 phrase_start_sample: 8_000,
-                confidence: 0.9,
             },
             start,
         );
@@ -340,7 +312,6 @@ mod tests {
             .reduce(
                 VaEvent::WakeDetected {
                     phrase_end_sample: 1_600,
-                    confidence: 0.9,
                 },
                 too_soon,
             )
@@ -351,7 +322,6 @@ mod tests {
             .reduce(
                 VaEvent::WakeDetected {
                     phrase_end_sample: 1_600,
-                    confidence: 0.9,
                 },
                 after,
             )
@@ -366,7 +336,6 @@ mod tests {
             .reduce(
                 VaEvent::StopDetected {
                     phrase_start_sample: 8_000,
-                    confidence: 0.9,
                 },
                 now,
             )
@@ -375,7 +344,6 @@ mod tests {
         machine.reduce(
             VaEvent::WakeDetected {
                 phrase_end_sample: 1_600,
-                confidence: 0.9,
             },
             now,
         );
@@ -384,7 +352,6 @@ mod tests {
         let effects = machine.reduce(
             VaEvent::StopDetected {
                 phrase_start_sample: 8_000,
-                confidence: 0.9,
             },
             now,
         );
@@ -396,7 +363,6 @@ mod tests {
             .reduce(
                 VaEvent::StopDetected {
                     phrase_start_sample: 9_000,
-                    confidence: 0.9,
                 },
                 now,
             )
@@ -410,7 +376,6 @@ mod tests {
         machine.reduce(
             VaEvent::WakeDetected {
                 phrase_end_sample: 1_600,
-                confidence: 0.9,
             },
             now,
         );
@@ -420,7 +385,6 @@ mod tests {
             .reduce(
                 VaEvent::StopDetected {
                     phrase_start_sample: 3_000,
-                    confidence: 0.9,
                 },
                 now,
             )
@@ -434,7 +398,6 @@ mod tests {
         machine.reduce(
             VaEvent::WakeDetected {
                 phrase_end_sample: 1_600,
-                confidence: 0.9,
             },
             now,
         );
@@ -442,7 +405,6 @@ mod tests {
         machine.reduce(
             VaEvent::StopDetected {
                 phrase_start_sample: 8_000,
-                confidence: 0.9,
             },
             now,
         );
@@ -472,7 +434,6 @@ mod tests {
         machine.reduce(
             VaEvent::WakeDetected {
                 phrase_end_sample: 1_600,
-                confidence: 0.9,
             },
             now,
         );
@@ -492,7 +453,6 @@ mod tests {
         machine.reduce(
             VaEvent::WakeDetected {
                 phrase_end_sample: 1_600,
-                confidence: 0.9,
             },
             now,
         );
@@ -502,7 +462,6 @@ mod tests {
             .reduce(
                 VaEvent::WakeDetected {
                     phrase_end_sample: 1_600,
-                    confidence: 0.9,
                 },
                 now,
             )
@@ -516,7 +475,6 @@ mod tests {
         machine.reduce(
             VaEvent::WakeDetected {
                 phrase_end_sample: 1_600,
-                confidence: 0.9,
             },
             now,
         );
@@ -525,7 +483,6 @@ mod tests {
             .reduce(
                 VaEvent::WakeDetected {
                     phrase_end_sample: 4_000,
-                    confidence: 0.9,
                 },
                 now,
             )

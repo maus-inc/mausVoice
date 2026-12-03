@@ -3,12 +3,12 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
+use crate::voice_activation::client::VoiceActivationToken;
+
 /// The three user-facing sensitivity levels.
 ///
-/// The UI never exposes engine parameters. Each level maps to a coherent set of
-/// engine thresholds and timing guards here, so a user choosing "high" gets
-/// more triggers and shorter cooldowns rather than a bare score they cannot
-/// interpret.
+/// The UI never exposes engine parameters. The detector thresholds live in the
+/// sidecar; the timing guards here keep the state machine in step with them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "kebab-case")]
 pub enum Sensitivity {
@@ -20,65 +20,29 @@ pub enum Sensitivity {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SensitivityProfile {
-    /// Contextual boost applied to the phrase during decoding.
-    pub boost: f32,
-    /// Minimum acoustic score for a trigger.
-    pub threshold: f32,
-    /// Minimum confidence the adapter must report before the state machine acts.
-    pub min_confidence: f32,
     pub wake_cooldown: Duration,
     pub stop_cooldown: Duration,
     /// Silence margin dropped on each side of a detected phrase.
     pub guard: Duration,
-    /// RMS floor for a 20ms frame to count as speech.
-    pub vad_threshold: f32,
-    pub vad_min_speech_frames: u32,
-    pub vad_end_silence_frames: u32,
-    pub vad_max_frames: u32,
-    pub vad_preroll_frames: u32,
 }
 
 impl Sensitivity {
     pub fn profile(self) -> SensitivityProfile {
         match self {
             Self::Low => SensitivityProfile {
-                boost: 1.0,
-                threshold: 0.55,
-                min_confidence: 0.60,
                 wake_cooldown: Duration::from_millis(2_500),
                 stop_cooldown: Duration::from_millis(2_000),
                 guard: Duration::from_millis(120),
-                vad_threshold: 0.020,
-                vad_min_speech_frames: 4,
-                vad_end_silence_frames: 20,
-                vad_max_frames: 150,
-                vad_preroll_frames: 10,
             },
             Self::Balanced => SensitivityProfile {
-                boost: 1.5,
-                threshold: 0.45,
-                min_confidence: 0.50,
                 wake_cooldown: Duration::from_millis(1_500),
                 stop_cooldown: Duration::from_millis(1_200),
                 guard: Duration::from_millis(100),
-                vad_threshold: 0.015,
-                vad_min_speech_frames: 3,
-                vad_end_silence_frames: 15,
-                vad_max_frames: 150,
-                vad_preroll_frames: 10,
             },
             Self::High => SensitivityProfile {
-                boost: 2.2,
-                threshold: 0.35,
-                min_confidence: 0.40,
                 wake_cooldown: Duration::from_millis(1_000),
                 stop_cooldown: Duration::from_millis(800),
                 guard: Duration::from_millis(80),
-                vad_threshold: 0.010,
-                vad_min_speech_frames: 2,
-                vad_end_silence_frames: 12,
-                vad_max_frames: 150,
-                vad_preroll_frames: 10,
             },
         }
     }
@@ -107,22 +71,34 @@ pub enum PhraseError {
 /// punctuation, is a separator. This mirrors `normalizePhrase` in the renderer so
 /// the two cannot disagree on smart quotes or en dashes.
 pub fn normalize_phrase(input: &str) -> String {
+    normalize_with_map(input, 0).0
+}
+
+/// Normalize one token and keep, for every character it emits, the index of the
+/// token that produced it. The phrase span uses this to turn a matched character
+/// range back into token timestamps.
+fn normalize_with_map(input: &str, token_index: usize) -> (String, Vec<usize>) {
     let composed: String = input.nfc().collect();
     let mut normalized = String::with_capacity(composed.len());
+    let mut map = Vec::with_capacity(composed.len());
     let mut pending_space = false;
     for character in composed.chars() {
         let is_separator = !(character.is_alphanumeric() || character == '\'' || character == '-');
         if is_separator {
             pending_space = true;
-        } else {
-            if pending_space && !normalized.is_empty() {
-                normalized.push(' ');
-            }
-            pending_space = false;
-            normalized.extend(character.to_lowercase());
+            continue;
+        }
+        if pending_space && !normalized.is_empty() {
+            normalized.push(' ');
+            map.push(token_index);
+        }
+        pending_space = false;
+        for lower in character.to_lowercase() {
+            normalized.push(lower);
+            map.push(token_index);
         }
     }
-    normalized
+    (normalized, map)
 }
 
 /// Returns true when `phrase` appears in `text` as a whole run of words.
@@ -214,6 +190,52 @@ pub fn phrase_span_fraction(text: &str, phrase: &str) -> Option<(f64, f64)> {
     None
 }
 
+/// Locate a phrase in the recogniser's timed tokens and return its start and end
+/// in seconds relative to the segment.
+///
+/// The recogniser reports subword pieces, so the phrase is matched against the
+/// normalized token text with word boundaries preserved. The matched character
+/// range maps to the first and last token's timestamps. `None` means the tokens
+/// do not contain the phrase, and the caller falls back to the text position
+/// estimate.
+pub fn phrase_span_tokens(tokens: &[VoiceActivationToken], phrase: &str) -> Option<(f32, f32)> {
+    let phrase = normalize_phrase(phrase);
+    if phrase.is_empty() {
+        return None;
+    }
+
+    let mut text = String::new();
+    let mut token_map: Vec<usize> = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        if token.text.starts_with('\u{2581}') && !text.is_empty() {
+            text.push(' ');
+            token_map.push(index);
+        }
+        let (normalized, map) = normalize_with_map(&token.text, index);
+        text.push_str(&normalized);
+        token_map.extend(map);
+    }
+
+    let mut search_from = 0;
+    let mut span = None;
+    while let Some(offset) = text[search_from..].find(&phrase) {
+        let start = search_from + offset;
+        let end = start + phrase.len();
+        let before = text[..start].chars().next_back();
+        let after = text[end..].chars().next();
+        if (start == 0 || before == Some(' ')) && after.is_none_or(|character| character == ' ') {
+            span = Some((text[..start].chars().count(), text[..end].chars().count()));
+            break;
+        }
+        search_from = end;
+    }
+
+    let (start_char, end_char) = span?;
+    let first = tokens.get(*token_map.get(start_char)?)?;
+    let last = tokens.get(*token_map.get(end_char.saturating_sub(1))?)?;
+    Some((first.start, last.end.max(first.start)))
+}
+
 fn is_cjk(character: char) -> bool {
     matches!(
         character as u32,
@@ -257,8 +279,8 @@ pub fn validate_phrases(start: &str, stop: &str) -> Result<(String, String), Phr
 #[cfg(test)]
 mod tests {
     use super::{
-        normalize_phrase, phrase_detected, phrase_span_fraction, validate_phrases, PhraseError,
-        Sensitivity,
+        normalize_phrase, phrase_detected, phrase_span_fraction, phrase_span_tokens,
+        validate_phrases, PhraseError, Sensitivity, VoiceActivationToken,
     };
 
     #[test]
@@ -347,13 +369,62 @@ mod tests {
     }
 
     #[test]
-    fn higher_sensitivity_lowers_thresholds_and_cooldowns() {
+    fn higher_sensitivity_shortens_cooldowns_and_guard() {
         let low = Sensitivity::Low.profile();
         let balanced = Sensitivity::Balanced.profile();
         let high = Sensitivity::High.profile();
-        assert!(high.threshold < balanced.threshold);
-        assert!(balanced.threshold < low.threshold);
-        assert!(high.min_confidence < balanced.min_confidence);
-        assert!(high.wake_cooldown < low.wake_cooldown);
+        assert!(high.wake_cooldown < balanced.wake_cooldown);
+        assert!(balanced.wake_cooldown < low.wake_cooldown);
+        assert!(high.stop_cooldown < balanced.stop_cooldown);
+        assert!(high.guard < balanced.guard);
+    }
+
+    #[test]
+    fn phrase_span_tokens_maps_words_to_timestamps() {
+        let tokens = vec![
+            VoiceActivationToken {
+                text: "\u{2581}hey".to_string(),
+                start: 0.0,
+                end: 0.2,
+            },
+            VoiceActivationToken {
+                text: "\u{2581}maus".to_string(),
+                start: 0.2,
+                end: 0.5,
+            },
+            VoiceActivationToken {
+                text: "\u{2581}write".to_string(),
+                start: 0.6,
+                end: 0.9,
+            },
+        ];
+        assert_eq!(phrase_span_tokens(&tokens, "hey maus"), Some((0.0, 0.5)));
+    }
+
+    #[test]
+    fn phrase_span_tokens_joins_subword_pieces() {
+        let tokens = vec![
+            VoiceActivationToken {
+                text: "\u{2581}he".to_string(),
+                start: 0.0,
+                end: 0.2,
+            },
+            VoiceActivationToken {
+                text: "llo".to_string(),
+                start: 0.2,
+                end: 0.4,
+            },
+        ];
+        assert_eq!(phrase_span_tokens(&tokens, "hello"), Some((0.0, 0.4)));
+    }
+
+    #[test]
+    fn phrase_span_tokens_rejects_a_word_inside_another() {
+        let tokens = vec![VoiceActivationToken {
+            text: "\u{2581}they".to_string(),
+            start: 0.0,
+            end: 0.3,
+        }];
+        assert_eq!(phrase_span_tokens(&tokens, "hey"), None);
     }
 }
