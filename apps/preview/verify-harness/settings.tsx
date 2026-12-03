@@ -35,16 +35,10 @@
  * one issue #370 changed: three job glyphs, one vocabulary. `providers` seeds a
  * usable key for each row so the marks can be checked against the artwork.
  */
-import "@desktop/styles/fonts.css";
-import "@desktop/styles/tokens.css";
-import { Box, CssBaseline, Stack, ThemeProvider } from "@mui/material";
+import { Box, Stack } from "@mui/material";
 import React, { useEffect, useState } from "react";
-import ReactDOM from "react-dom/client";
-import { IntlProvider } from "react-intl";
 import { MemoryRouter, Navigate, Route, Routes } from "react-router-dom";
-import { THEME_PROVIDER_CONFIG, theme } from "@desktop/theme";
 import { SettingsLayout } from "@desktop/components/settings/SettingsLayout";
-import en from "@desktop/i18n/locales/en.json";
 import {
   ADD_TO_DICTIONARY_HOTKEY,
   CANCEL_TRANSCRIPTION_HOTKEY,
@@ -54,36 +48,16 @@ import {
 import type { Hotkey } from "@maus-inc/types";
 import type { AppState } from "@desktop/state/app.state";
 import type { SettingsApiKey } from "@desktop/state/settings.state";
-import { installFakeTauri } from "./fake-tauri";
+import {
+  HarnessGate,
+  installSettingsBridge,
+  renderHarness,
+} from "./harness-kit";
 
-/**
- * What the settings surface asks the native side for. It reads the platform
- * while rendering, and it subscribes to the events that report a preference
- * changed elsewhere; everything else is state the harness seeds below.
- */
-const ANSWERS: Record<string, unknown> = {
-  platform: "macos",
-  os_type: "macos",
-  listen: 0,
-  emit: 0,
-};
-
-(window as any).__TAURI_OS_PLUGIN_INTERNALS__ = {
-  platform: "macos",
-  os_type: "macos",
-  family: "unix",
-  eol: "\n",
-  version: "14.0.0",
-  arch: "aarch64",
-  exe_extension: "",
-};
-
-installFakeTauri((cmd) => ANSWERS[cmd.split("|").pop() ?? ""] ?? null);
+installSettingsBridge();
 
 const params = new URLSearchParams(window.location.search);
 const page = params.get("page") ?? "home";
-const scheme: "light" | "dark" =
-  params.get("theme") === "dark" ? "dark" : "light";
 
 const pages: Record<string, () => Promise<{ default: React.ComponentType }>> = {
   home: () => import("@desktop/components/settings/pages/HomeSettingsPage"),
@@ -192,77 +166,52 @@ const MODELS_STATE = (() => {
   return requested === "providers" ? "providers" : "glyphs";
 })();
 
-const App = () => {
-  const [ready, setReady] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    void (async () => {
-      try {
-        const { setAppState } = await import("@desktop/store");
-        const { INITIAL_APP_STATE } = await import("@desktop/state/app.state");
-        const { createDefaultPreferences } =
-          await import("@desktop/actions/user-actions-core");
-        // No cast: it is an `AppState`, and the cast is what let the invalid
-        // `"healthy"` health below through, hiding rows in every capture.
-        const state = structuredClone(INITIAL_APP_STATE);
-        state.userPrefs = createDefaultPreferences();
-        // The Overview's models card leads each row with the provider's own
-        // mark when the row resolves to a configured provider, and falls back
-        // to the job's generic glyph otherwise. Seeded with only a status, every
-        // row resolved to "not configured" and every capture showed the
-        // fallback, so the card was verified in the one state it is least often
-        // in. These are the app's own records, not a card-specific stub: the
-        // API-key page reads the same table, and `keyFull` is what makes a row
-        // count as configured rather than as a key awaiting re-entry.
-        if (MODELS_STATE === "providers") {
-          state.settings.apiKeys = HARNESS_API_KEYS;
-          state.settings.apiKeysStatus = "success";
-          state.apiKeyById = Object.fromEntries(
-            HARNESS_API_KEYS.map((key) => [key.id, { ...key, userId: "u1" }]),
-          ) as AppState["apiKeyById"];
-          // One provider per row, so the three marks on the card are three
-          // different marks rather than the same one three times. The mode has
-          // to say "api" as well: the card reports the mode the app would
-          // actually dispatch with, so a provider selected under a local mode
-          // is not a configured provider and still draws the fallback glyph.
-          state.settings.aiTranscription.mode = "api";
-          state.settings.aiTranscription.selectedApiKeyId = "harness-groq";
-          state.settings.aiPostProcessing.mode = "api";
-          state.settings.aiPostProcessing.selectedApiKeyId =
-            "harness-openrouter";
-          state.settings.agentMode.mode = "api";
-          state.settings.agentMode.selectedApiKeyId = "harness-deepgram";
-        } else {
-          state.settings.apiKeysStatus = "success";
-        }
-        state.hotkeyStrategy = "listener";
-        state.keyboardListenerHealth = "healthy_grab";
-        // The Overview's Shortcuts card reports the keys that are bound, and an
-        // empty store is what it shows as "Loading" forever. The rest of the
-        // surface reads the same records when a shortcut row is opened, so the
-        // seed is the app's own shape rather than a card-specific stub.
-        state.hotkeyById = Object.fromEntries(
-          HARNESS_HOTKEYS.map((hotkey) => [hotkey.id, hotkey]),
-        );
-        state.settings.hotkeyIds = HARNESS_HOTKEYS.map((hotkey) => hotkey.id);
-        state.settings.hotkeysStatus = "success";
-        setAppState(state, true);
-        setReady(true);
-      } catch (cause) {
-        setError(String(cause));
-      }
-    })();
-  }, []);
-
-  if (error) {
-    return <Box sx={{ p: 2 }}>harness error: {error}</Box>;
+/**
+ * The settings-surface seed, applied by the shared gate before first paint.
+ * The gate has already cloned the initial state and set default preferences
+ * and a resolved API-key status; this adds the records the surface reads.
+ */
+const seedSettings = (state: AppState): void => {
+  // The Overview's models card leads each row with the provider's own mark
+  // when the row resolves to a configured provider, and falls back to the
+  // job's generic glyph otherwise. Seeded with only a status, every row
+  // resolved to "not configured" and every capture showed the fallback, so the
+  // card was verified in the one state it is least often in. These are the
+  // app's own records, not a card-specific stub: the API-key page reads the
+  // same table, and `keyFull` is what makes a row count as configured rather
+  // than as a key awaiting re-entry.
+  if (MODELS_STATE === "providers") {
+    state.settings.apiKeys = HARNESS_API_KEYS;
+    state.apiKeyById = Object.fromEntries(
+      HARNESS_API_KEYS.map((key) => [key.id, { ...key, userId: "u1" }]),
+    ) as AppState["apiKeyById"];
+    // One provider per row, so the three marks on the card are three different
+    // marks rather than the same one three times. The mode has to say "api" as
+    // well: the card reports the mode the app would actually dispatch with, so
+    // a provider selected under a local mode is not a configured provider and
+    // still draws the fallback glyph.
+    state.settings.aiTranscription.mode = "api";
+    state.settings.aiTranscription.selectedApiKeyId = "harness-groq";
+    state.settings.aiPostProcessing.mode = "api";
+    state.settings.aiPostProcessing.selectedApiKeyId = "harness-openrouter";
+    state.settings.agentMode.mode = "api";
+    state.settings.agentMode.selectedApiKeyId = "harness-deepgram";
   }
-  if (!ready) {
-    return <Box sx={{ p: 2 }}>loading settings…</Box>;
-  }
+  state.hotkeyStrategy = "listener";
+  state.keyboardListenerHealth = "healthy_grab";
+  // The Overview's Shortcuts card reports the keys that are bound, and an
+  // empty store is what it shows as "Loading" forever. The rest of the surface
+  // reads the same records when a shortcut row is opened, so the seed is the
+  // app's own shape rather than a card-specific stub.
+  state.hotkeyById = Object.fromEntries(
+    HARNESS_HOTKEYS.map((hotkey) => [hotkey.id, hotkey]),
+  );
+  state.settings.hotkeyIds = HARNESS_HOTKEYS.map((hotkey) => hotkey.id);
+  state.settings.hotkeysStatus = "success";
+};
 
-  return (
+const App = () => (
+  <HarnessGate seed={seedSettings}>
     <MemoryRouter initialEntries={[`/dashboard/settings/${page}`]}>
       <Stack
         direction="row"
@@ -305,20 +254,7 @@ const App = () => {
         </Box>
       </Stack>
     </MemoryRouter>
-  );
-};
-
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <IntlProvider locale="en" defaultLocale="en" messages={en}>
-      <ThemeProvider
-        theme={theme}
-        {...THEME_PROVIDER_CONFIG}
-        defaultMode={scheme}
-      >
-        <CssBaseline />
-        <App />
-      </ThemeProvider>
-    </IntlProvider>
-  </React.StrictMode>,
+  </HarnessGate>
 );
+
+renderHarness(<App />);

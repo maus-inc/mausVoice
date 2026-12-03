@@ -28,10 +28,12 @@ export const hotkeyRecorderStyles = (
   border: focused ? "2px solid" : "2px solid transparent",
   animation: focused ? `${pulseBorder} 2s ease-in-out infinite` : "none",
   outline: "none",
-  "&:hover": {
-    border: (theme) =>
-      focused ? "2px solid" : `2px solid ${theme.vars?.palette.divider}`,
-  },
+  "&:hover": disabled
+    ? {}
+    : {
+        border: (theme) =>
+          focused ? "2px solid" : `2px solid ${theme.vars?.palette.divider}`,
+      },
   "@media (prefers-reduced-motion: reduce)": {
     animation: "none",
     borderColor: focused ? "var(--app-palette-chrome)" : undefined,

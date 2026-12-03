@@ -10,7 +10,7 @@ Click-to-record hotkey chord field.
 
 ## Visual tokens
 
-200×40, centered, radius 1 (8px), pointer; level1 → level2 on focus; 2px transparent border → 2px solid pulsing on focus; hover shows 2px divider border when unfocused; body2 label (secondary when empty: “Recording keys…” / “Set hotkey”; primary when valued).
+200×40, centered, radius 1 (8px), pointer; level1 → level2 on focus; 2px transparent border → 2px solid pulsing on focus; hover shows 2px divider border when unfocused and enabled (a disabled recorder draws no hover border); body2 label (secondary when empty: “Recording keys…” / “Set hotkey”; primary when valued).
 
 ## Motion
 

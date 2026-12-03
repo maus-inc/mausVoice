@@ -12,7 +12,14 @@ import {
   Typography,
 } from "@mui/material";
 import type { Hotkey } from "@maus-inc/types";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import { loadHotkeys } from "../../actions/hotkey.actions";
@@ -30,6 +37,8 @@ import {
 import { HotKey } from "../common/HotKey";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
+import { useShortcutRowConflictLabels } from "./shortcut-row-conflicts";
+import { ShortcutConflictWarning } from "./ShortcutConflictWarning";
 
 type StyleHotkeyRow = {
   toneId: string;
@@ -45,23 +54,10 @@ const snapshotStyleHotkeys = (): Hotkey[] =>
     )
     .map((hotkey) => ({ ...hotkey, keys: [...hotkey.keys] }));
 
-/** Assign one optional global shortcut to each writing style. */
-const hasKeyConflict = (rows: StyleHotkeyRow[]): boolean => {
-  const filled = rows.filter((row) => row.keys.length > 0);
-  for (let i = 0; i < filled.length; i += 1) {
-    for (let j = i + 1; j < filled.length; j += 1) {
-      const left = new Set(filled[i].keys.map((key) => key.toLowerCase()));
-      const right = new Set(filled[j].keys.map((key) => key.toLowerCase()));
-      if (
-        left.size === right.size &&
-        [...left].every((key) => right.has(key))
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
-};
+const styleRowKeys = (row: StyleHotkeyRow): string[] => row.keys;
+const styleRowLabel = (row: StyleHotkeyRow): ReactNode => row.toneName;
+const isStyleAction = (actionName: string): boolean =>
+  actionName.startsWith(SWITCH_TO_STYLE_HOTKEY_PREFIX);
 
 const STYLE_HOTKEY_SKELETON_WIDTHS = ["42%", "56%", "36%", "48%"] as const;
 
@@ -207,8 +203,6 @@ const useStyleHotkeyDraft = (open: boolean) => {
     );
   };
 
-  const hasConflict = useMemo(() => hasKeyConflict(rows), [rows]);
-
   return {
     rows,
     setRows,
@@ -219,7 +213,6 @@ const useStyleHotkeyDraft = (open: boolean) => {
     isSaving,
     setIsSaving,
     saveInFlight,
-    hasConflict,
     hasLoadError,
     isInitialLoading,
     retryLoad,
@@ -229,41 +222,53 @@ const useStyleHotkeyDraft = (open: boolean) => {
 type StyleHotkeyRowViewProps = {
   row: StyleHotkeyRow;
   isSaving: boolean;
+  conflictLabels: ReactNode[];
   onUpdateRow: (toneId: string, keys: string[]) => void;
 };
 
 const StyleHotkeyRowView = ({
   row,
   isSaving,
+  conflictLabels,
   onUpdateRow,
 }: StyleHotkeyRowViewProps) => {
   const intl = useIntl();
   return (
-    <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
-      <HotKey
-        ariaLabel={intl.formatMessage(
-          { defaultMessage: "Shortcut for {style}" },
-          { style: row.toneName },
-        )}
-        value={row.keys}
-        disabled={isSaving}
-        onChange={(keys) => onUpdateRow(row.toneId, keys)}
-      />
-      <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography variant="body2">{row.toneName}</Typography>
-      </Box>
-      {row.keys.length > 0 && (
-        <IconButton
-          size="small"
+    <Stack spacing={0.75}>
+      <Stack
+        direction="row"
+        spacing={1.5}
+        useFlexGap
+        sx={{ alignItems: "center", flexWrap: "wrap" }}
+      >
+        <Box sx={{ flex: 1, minWidth: 120 }}>
+          <Typography variant="body1" sx={{ fontWeight: 600 }}>
+            {row.toneName}
+          </Typography>
+        </Box>
+        <HotKey
+          ariaLabel={intl.formatMessage(
+            { defaultMessage: "Shortcut for {style}" },
+            { style: row.toneName },
+          )}
+          value={row.keys}
           disabled={isSaving}
-          aria-label={intl.formatMessage({
-            defaultMessage: "Clear style hotkey",
-          })}
-          onClick={() => onUpdateRow(row.toneId, [])}
-        >
-          <X size={16} strokeWidth={1.9} />
-        </IconButton>
-      )}
+          onChange={(keys) => onUpdateRow(row.toneId, keys)}
+        />
+        {row.keys.length > 0 && (
+          <IconButton
+            size="small"
+            disabled={isSaving}
+            aria-label={intl.formatMessage({
+              defaultMessage: "Clear style hotkey",
+            })}
+            onClick={() => onUpdateRow(row.toneId, [])}
+          >
+            <X size={16} strokeWidth={1.9} />
+          </IconButton>
+        )}
+      </Stack>
+      <ShortcutConflictWarning labels={conflictLabels} />
     </Stack>
   );
 };
@@ -282,12 +287,17 @@ export const StyleHotkeysDialog = () => {
     isSaving,
     setIsSaving,
     saveInFlight,
-    hasConflict,
     hasLoadError,
     isInitialLoading,
     retryLoad,
   } = useStyleHotkeyDraft(open);
   const intl = useIntl();
+  const rowConflictLabels = useShortcutRowConflictLabels(
+    rows,
+    styleRowKeys,
+    styleRowLabel,
+    isStyleAction,
+  );
 
   const dismiss = () => {
     produceAppState((draft) => {
@@ -440,18 +450,22 @@ export const StyleHotkeysDialog = () => {
             </Alert>
           )}
           {isInitialLoading && <StyleHotkeysDialogSkeleton />}
-          {!hasLoadError && !isInitialLoading && hasConflict && (
-            <Alert severity="warning" variant="outlined">
-              <FormattedMessage defaultMessage="Some style shortcuts overlap and may be difficult to trigger." />
-            </Alert>
+          {!hasLoadError && !isInitialLoading && rows.length === 0 && (
+            <Typography
+              variant="body2"
+              sx={{ color: "text.secondary", py: 2, textAlign: "center" }}
+            >
+              <FormattedMessage defaultMessage="No writing styles yet. Add a style to give it a shortcut." />
+            </Typography>
           )}
           {!hasLoadError &&
             !isInitialLoading &&
-            rows.map((row) => (
+            rows.map((row, index) => (
               <StyleHotkeyRowView
                 key={row.toneId}
                 row={row}
                 isSaving={isSaving}
+                conflictLabels={rowConflictLabels[index] ?? []}
                 onUpdateRow={updateRow}
               />
             ))}

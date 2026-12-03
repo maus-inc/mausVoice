@@ -5,10 +5,11 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  Divider,
   Stack,
   Typography,
 } from "@mui/material";
-import { useId } from "react";
+import { Fragment, useId } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { loadHotkeys } from "../../actions/hotkey.actions";
 import { produceAppState, useAppStore } from "../../store";
@@ -123,28 +124,49 @@ export const ShortcutsDialog = () => {
     // off opens the setting that turns it on, so hiding the row would hide the
     // one place that says so, and someone who already bound the key would have
     // no way back to it.
+    const styleRows = isManualStyling
+      ? [SHORTCUT_COPY.nextStyle, SHORTCUT_COPY.previousStyle]
+      : [];
     return (
-      <Stack spacing={3}>
-        {DIALOG_SHORTCUTS.map((row) => (
-          <HotkeySetting
-            key={row.action}
-            title={row.title}
-            description={shortcutDescription(row, { assistantModeEnabled })}
-            actionName={row.action}
-          />
+      <Stack spacing={0}>
+        {DIALOG_SHORTCUTS.map((row, index) => (
+          <Fragment key={row.action}>
+            {index > 0 && <Divider />}
+            <Box sx={{ py: 2 }}>
+              <HotkeySetting
+                title={row.title}
+                description={shortcutDescription(row, { assistantModeEnabled })}
+                actionName={row.action}
+              />
+            </Box>
+          </Fragment>
         ))}
-        {isManualStyling && (
+        {styleRows.length > 0 && (
           <>
-            <HotkeySetting
-              title={SHORTCUT_COPY.nextStyle.title}
-              description={SHORTCUT_COPY.nextStyle.description}
-              actionName={SHORTCUT_COPY.nextStyle.action}
-            />
-            <HotkeySetting
-              title={SHORTCUT_COPY.previousStyle.title}
-              description={SHORTCUT_COPY.previousStyle.description}
-              actionName={SHORTCUT_COPY.previousStyle.action}
-            />
+            <Divider />
+            <Typography
+              variant="caption"
+              sx={{
+                color: "text.secondary",
+                fontWeight: 600,
+                pt: 2,
+                pb: 0.5,
+              }}
+            >
+              <FormattedMessage defaultMessage="Style switching" />
+            </Typography>
+            {styleRows.map((row, index) => (
+              <Fragment key={row.action}>
+                {index > 0 && <Divider />}
+                <Box sx={{ py: 2 }}>
+                  <HotkeySetting
+                    title={row.title}
+                    description={row.description}
+                    actionName={row.action}
+                  />
+                </Box>
+              </Fragment>
+            ))}
           </>
         )}
       </Stack>
