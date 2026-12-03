@@ -90,19 +90,20 @@ it("names the counterpart when a language hotkey overlaps the primary key", () =
   }
 });
 
-it("names the primary key when a language row overlaps its hidden second binding", () => {
+it("does not warn about a saved binding the save will replace", () => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.settings.dictationLanguageDialogOpen = true;
   setAppState(state, true);
   produceAppState((draft) => {
-    // The dialog displays only the first dictate binding. The second was added
-    // through "Add another" in Keyboard shortcuts and a language save keeps it,
-    // so a row on that key must still name the counterpart.
     draft.hotkeyById["primary"] = {
       id: "primary",
       actionName: "dictate",
       keys: ["KeyA"],
     };
+    // A second dictate binding added through Keyboard shortcuts. The language
+    // save deletes every dictate row before inserting the draft, so this one
+    // is gone the moment the user commits; warning about it would name a
+    // conflict the save resolves.
     draft.hotkeyById["primary-second"] = {
       id: "primary-second",
       actionName: "dictate",
@@ -116,8 +117,41 @@ it("names the primary key when a language row overlaps its hidden second binding
   });
   const { text, cleanup } = renderDialog();
   try {
-    expect(text()).toContain("Overlaps with");
-    expect(text()).toContain("Hold to dictate");
+    expect(text()).not.toContain("Overlaps with");
+  } finally {
+    cleanup();
+  }
+});
+
+it("stops naming a language once its row is removed from the draft", () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.settings.dictationLanguageDialogOpen = true;
+  setAppState(state, true);
+  produceAppState((draft) => {
+    draft.hotkeyById["primary"] = {
+      id: "primary",
+      actionName: "dictate",
+      keys: ["KeyA"],
+    };
+    draft.hotkeyById["es"] = {
+      id: "es",
+      actionName: "additional-language:es",
+      keys: ["KeyA"],
+    };
+  });
+  const { text, cleanup } = renderDialog();
+  try {
+    expect(text()).toContain("Español");
+    const remove = requireElement(
+      [...document.querySelectorAll("button")].find(
+        (button) => button.getAttribute("aria-label") === "Remove language 2",
+      ),
+      "remove language",
+    );
+    act(() => remove.click());
+    // The save deletes the removed row's binding, so the primary row must stop
+    // naming a counterpart that will not exist after the commit.
+    expect(text()).not.toContain("Overlaps with");
   } finally {
     cleanup();
   }

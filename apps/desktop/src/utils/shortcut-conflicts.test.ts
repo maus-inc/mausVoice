@@ -48,23 +48,23 @@ describe("combosOverlap", () => {
 });
 
 describe("getActionsOverlappingCombos", () => {
-  it("still reports an action whose second binding overlaps when only the first is excluded", () => {
+  it("counts every saved binding of an included action, not just its first", () => {
     const state = stateWith([
       { id: "1", actionName: "dictate", keys: ["KeyA"] },
       { id: "2", actionName: "dictate", keys: ["KeyB"] },
     ]);
-    // A draft that displays only the first dictate binding must still warn
-    // about the second, which it never shows and which a save leaves in place.
+    // The shortcuts dialog saves one row at a time, so an action's other
+    // bindings survive and a press still satisfies any of them.
     expect(
       getActionsOverlappingCombos(
         state,
         [["KeyB"]],
-        (name, combo) => name === "dictate" && combo.includes("KeyA"),
+        (name) => name !== "dictate",
       ),
     ).toEqual(["dictate"]);
   });
 
-  it("drops the action once every overlapping binding is excluded", () => {
+  it("drops an excluded action entirely", () => {
     const state = stateWith([
       { id: "1", actionName: "dictate", keys: ["KeyA"] },
       { id: "2", actionName: "dictate", keys: ["KeyB"] },

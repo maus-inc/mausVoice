@@ -99,7 +99,7 @@ it("shows an empty state when there are no writing styles", () => {
   }
 });
 
-it("names a style whose hidden second binding overlaps the row", () => {
+it("does not warn about a style binding the save will replace", () => {
   openDialog();
   produceAppState((draft) => {
     draft.toneById["t1"] = tone("t1", "Meeting notes", 0);
@@ -109,7 +109,9 @@ it("names a style whose hidden second binding overlaps the row", () => {
       actionName: getSwitchToStyleActionName("t1"),
       keys: ["KeyA"],
     };
-    // The row displays only this first binding of the other style.
+    // The row shows only the first binding of the other style. The style save
+    // replaces every switch-to-style row, so this second one is deleted on
+    // commit and is not a conflict the user needs to resolve.
     draft.hotkeyById["h2"] = {
       id: "h2",
       actionName: getSwitchToStyleActionName("t2"),
@@ -123,8 +125,7 @@ it("names a style whose hidden second binding overlaps the row", () => {
   });
   const { text, cleanup } = renderDialog();
   try {
-    expect(text()).toContain("Overlaps with");
-    expect(text()).toContain("Casual");
+    expect(text()).not.toContain("Overlaps with");
   } finally {
     cleanup();
   }

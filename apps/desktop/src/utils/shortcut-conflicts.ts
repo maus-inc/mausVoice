@@ -34,37 +34,25 @@ const actionsWithSavedCombos = (state: AppState): Set<string> =>
       .map((hotkey) => hotkey.actionName),
   );
 
-/** The saved combos of an action the caller has not already accounted for. */
-const unexcludedCombos = (
-  state: AppState,
-  actionName: string,
-  isExcluded: (actionName: string, combo: string[]) => boolean,
-): string[][] =>
-  getHotkeyCombosForAction(state, actionName).filter(
-    (combo) => !isExcluded(actionName, combo),
-  );
-
 /**
  * Configured actions whose combos overlap the given ones, excluding whatever
  * the caller names. Only actions with a saved binding participate, matching the
  * shortcuts dialog's established warning scope; an unconfigured action's
  * platform default is not treated as a counterpart here.
  *
- * The exclusion is per binding rather than per action, because an action can
- * hold more than one: a draft that displays only the first binding of "Hold to
- * dictate" must still warn about the second, which it never shows and which a
- * save leaves in place.
+ * Every saved binding of a included action counts, not just its first: an
+ * action can hold several, and a press satisfies any of them.
  */
 export const getActionsOverlappingCombos = (
   state: AppState,
   combos: string[][],
-  isExcluded: (actionName: string, combo: string[]) => boolean,
+  isExcluded: (actionName: string) => boolean,
 ): string[] => {
   if (combos.length === 0) return [];
   const conflicting = new Set<string>();
   for (const actionName of actionsWithSavedCombos(state)) {
-    const saved = unexcludedCombos(state, actionName, isExcluded);
-    if (saved.length > 0 && anyOverlap(combos, saved)) {
+    if (isExcluded(actionName)) continue;
+    if (anyOverlap(combos, getHotkeyCombosForAction(state, actionName))) {
       conflicting.add(actionName);
     }
   }

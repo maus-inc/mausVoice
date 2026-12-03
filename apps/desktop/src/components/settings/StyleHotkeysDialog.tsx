@@ -55,7 +55,10 @@ const styleRowLabel = (row: StyleHotkeyRow): ShortcutConflictLabel => ({
   id: row.toneId,
   label: row.toneName,
 });
-const styleRowAction = (row: StyleHotkeyRow): string => row.actionName;
+// The save replaces every switch-to-style row, so the draft alone decides
+// conflicts inside this family.
+const ownsStyleAction = (actionName: string): boolean =>
+  actionName.startsWith(SWITCH_TO_STYLE_HOTKEY_PREFIX);
 
 const STYLE_HOTKEY_SKELETON_WIDTHS = ["42%", "56%", "36%", "48%"] as const;
 
@@ -294,7 +297,7 @@ export const StyleHotkeysDialog = () => {
     rows,
     styleRowKeys,
     styleRowLabel,
-    styleRowAction,
+    ownsStyleAction,
   );
 
   const dismiss = () => {

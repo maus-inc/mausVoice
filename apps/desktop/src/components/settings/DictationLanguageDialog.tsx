@@ -159,12 +159,11 @@ const languageRowLabel = (
     index === 0 ? SHORTCUT_COPY.dictate.title : languageLabel(row.language),
 });
 
-// The first row edits the primary dictation key; the rest edit their language's
-// own action, which is the identity the conflict check excludes for that row.
-const languageRowAction = (row: LanguageRow, index: number): string =>
-  index === 0
-    ? DICTATE_HOTKEY
-    : `${ADDITIONAL_LANGUAGE_HOTKEY_PREFIX}${row.language}`;
+// The save deletes every dictate and additional-language row before inserting
+// the draft, so the draft alone decides conflicts inside this family.
+const ownsDictationAction = (actionName: string): boolean =>
+  actionName === DICTATE_HOTKEY ||
+  actionName.startsWith(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX);
 
 const useLanguageDraft = (open: boolean) => {
   const storePrimaryLanguage = useAppStore((state) => {
@@ -308,7 +307,7 @@ export const DictationLanguageDialog = () => {
     rows,
     languageRowKeys,
     languageRowLabel,
-    languageRowAction,
+    ownsDictationAction,
   );
 
   const canDelete = rows.length > 1;
