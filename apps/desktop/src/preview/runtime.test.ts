@@ -160,9 +160,9 @@ describe("browser preview transport", () => {
       { limit: 20, offset: 0 },
     );
 
-    expect(second).toHaveLength(4);
+    expect(second).toHaveLength(5);
     expect(second[0].transcript).not.toBe("Changed outside the mock database");
-    expect(getAppState().transcriptions.transcriptionIds).toHaveLength(4);
+    expect(getAppState().transcriptions.transcriptionIds).toHaveLength(5);
   });
 
   it("preserves captured duration through preview seeding, update and reload without audio", async () => {
