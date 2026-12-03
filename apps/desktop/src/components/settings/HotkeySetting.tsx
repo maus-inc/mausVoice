@@ -8,10 +8,11 @@ import {
   Typography,
 } from "@mui/material";
 import type { Hotkey } from "@maus-inc/types";
-import { useId, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useAppStore } from "../../store";
 import { getDefaultHotkeyCombosForAction } from "../../utils/keyboard.utils";
+import { createId } from "../../utils/id.utils";
 import { logOnRejection } from "../../utils/promise.utils";
 import { HotKey } from "../common/HotKey";
 import { useHotkeyPersistence } from "./hotkey-persistence";
@@ -467,7 +468,44 @@ export const HotkeySetting = ({
     );
   };
 
-  const buttonLabel = addBindingLabel(hotkeys.length, defaultCombos.length);
+  // "Add another" opens a recorder, it does not write a binding. Persisting an
+  // empty row here would read as an explicit clear to getHotkeyCombosForAction
+  // and switch off a platform default the user never touched, before a chord
+  // was even entered. The row stays local until it has something to save.
+  const [draftIds, setDraftIds] = useState<string[]>([]);
+  const draftRows: Hotkey[] = draftIds.map((id) => ({
+    id,
+    actionName,
+    keys: [],
+  }));
+  const bindingRows = [...additionalHotkeys, ...draftRows];
+
+  const handleAddBinding = () => {
+    setDraftIds((previous) => [...previous, createId()]);
+  };
+
+  const handleUpdateBinding = (id: string, keys: string[]) => {
+    if (!draftIds.includes(id)) {
+      logOnRejection(saveKey(id, keys), "save additional hotkey");
+      return;
+    }
+    if (keys.length === 0) return;
+    setDraftIds((previous) => previous.filter((draft) => draft !== id));
+    logOnRejection(saveKey(undefined, keys), "save additional hotkey");
+  };
+
+  const handleDeleteBinding = (id: string) => {
+    if (draftIds.includes(id)) {
+      setDraftIds((previous) => previous.filter((draft) => draft !== id));
+      return;
+    }
+    logOnRejection(deleteHotkey(id), "delete additional hotkey");
+  };
+
+  const buttonLabel = addBindingLabel(
+    hotkeys.length + draftIds.length,
+    defaultCombos.length,
+  );
 
   const handleToggle = (event: React.ChangeEvent<HTMLInputElement>) => {
     const newEnabled = event.target.checked;
@@ -538,24 +576,20 @@ export const HotkeySetting = ({
             titleId={titleId}
             primaryValue={primaryValue}
             primaryHotkey={primaryHotkey}
-            additionalHotkeys={additionalHotkeys}
+            additionalHotkeys={bindingRows}
             hasEnabledToggle={hasEnabledToggle}
             isPrimaryUsingDefault={isPrimaryUsingDefault}
             primaryIsDefault={primaryIsDefault}
             defaultCombos={defaultCombos}
-            hotkeysCount={hotkeys.length}
+            hotkeysCount={hotkeys.length + draftIds.length}
             buttonLabel={buttonLabel}
             buttonSize={buttonSize}
             onChangePrimary={handlePrimaryChange}
-            onUpdateHotkey={(id, keys) =>
-              logOnRejection(saveKey(id, keys), "save additional hotkey")
-            }
-            onDeleteHotkey={(id) =>
-              logOnRejection(deleteHotkey(id), "delete additional hotkey")
-            }
+            onUpdateHotkey={handleUpdateBinding}
+            onDeleteHotkey={handleDeleteBinding}
             onRevertPrimary={handleRevertPrimary}
             onDisable={handleDisable}
-            onAdd={() => logOnRejection(saveKey(), "add additional hotkey")}
+            onAdd={handleAddBinding}
           />
           {conflictLabels.length > 0 && (
             <Box sx={{ flexBasis: "100%" }}>

@@ -4,7 +4,11 @@ import { createRoot } from "react-dom/client";
 import { IntlProvider } from "react-intl";
 import { expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../../state/app.state";
-import { setAppState } from "../../store";
+import { getAppState, setAppState } from "../../store";
+import {
+  getDefaultHotkeyCombosForAction,
+  getHotkeyCombosForAction,
+} from "../../utils/keyboard.utils";
 import en from "../../i18n/locales/en.json";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import { HotkeySetting } from "./HotkeySetting";
@@ -112,6 +116,55 @@ it("names the conflicting action in the overlap warning", () => {
     expect(host.textContent).toContain(
       "One press may trigger more than one action.",
     );
+  } finally {
+    cleanup();
+  }
+});
+
+it("opens an unsaved recorder for Add another without clearing the platform default", () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.hotkeyById = {};
+  state.settings.hotkeyIds = [];
+  setAppState(state, true);
+  const { host, cleanup } = renderSetting("dictate");
+  try {
+    const add = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add another"),
+    );
+    expect(add).toBeDefined();
+    act(() => add?.click());
+    // A second recorder is on screen for the user to record into.
+    expect(host.querySelectorAll('[role="textbox"]').length).toBe(2);
+    expect(host.textContent).toContain("Additional shortcut 1");
+    // Nothing was written: an empty saved binding would read as an explicit
+    // clear and switch off a default the user never touched.
+    expect(Object.keys(getAppState().hotkeyById)).toEqual([]);
+    expect(getHotkeyCombosForAction(getAppState(), "dictate")).toEqual(
+      getDefaultHotkeyCombosForAction("dictate"),
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+it("drops an unsaved additional recorder without writing anything", () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.hotkeyById = {};
+  state.settings.hotkeyIds = [];
+  setAppState(state, true);
+  const { host, cleanup } = renderSetting("dictate");
+  try {
+    const add = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add another"),
+    );
+    act(() => add?.click());
+    const remove = [...host.querySelectorAll("button")].find(
+      (button) => button.getAttribute("aria-label") === "Delete hotkey",
+    );
+    expect(remove).toBeDefined();
+    act(() => remove?.click());
+    expect(host.querySelectorAll('[role="textbox"]').length).toBe(1);
+    expect(Object.keys(getAppState().hotkeyById)).toEqual([]);
   } finally {
     cleanup();
   }
