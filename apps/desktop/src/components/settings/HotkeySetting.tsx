@@ -491,6 +491,16 @@ export const HotkeySetting = ({
     }
     if (keys.length === 0) return;
     setDraftIds((previous) => previous.filter((draft) => draft !== id));
+    // The first saved record ends the action's inheritance of its platform
+    // default, so adding a second shortcut to a default-only action would
+    // silently retire the default the primary row is still showing. Keep it as
+    // the primary binding before the new one lands behind it.
+    if (!primaryHotkey && defaultCombos.length > 0) {
+      logOnRejection(
+        saveKey(undefined, defaultCombos[0]),
+        "keep the default hotkey",
+      );
+    }
     logOnRejection(saveKey(undefined, keys), "save additional hotkey");
   };
 

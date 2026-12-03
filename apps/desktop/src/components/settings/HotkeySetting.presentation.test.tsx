@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { IntlProvider } from "react-intl";
 import { expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../../state/app.state";
-import { getAppState, setAppState } from "../../store";
+import { getAppState, produceAppState, setAppState } from "../../store";
 import {
   getDefaultHotkeyCombosForAction,
   getHotkeyCombosForAction,
@@ -165,6 +165,35 @@ it("drops an unsaved additional recorder without writing anything", () => {
     act(() => remove?.click());
     expect(host.querySelectorAll('[role="textbox"]').length).toBe(1);
     expect(Object.keys(getAppState().hotkeyById)).toEqual([]);
+  } finally {
+    cleanup();
+  }
+});
+
+it("keeps the inherited default when the first additional chord is recorded", () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.hotkeyById = {};
+  state.settings.hotkeyIds = [];
+  setAppState(state, true);
+  const defaults = getDefaultHotkeyCombosForAction("dictate");
+  const { host, cleanup } = renderSetting("dictate");
+  try {
+    const add = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add another"),
+    );
+    act(() => add?.click());
+    const recorders = [...host.querySelectorAll('[role="textbox"]')];
+    const draft = recorders[recorders.length - 1] as HTMLElement;
+    act(() => draft.focus());
+    // The recorder reads the keys the native listener reports held, so the
+    // chord is driven through that same seam rather than a synthetic DOM event.
+    act(() => produceAppState((state) => void (state.keysHeld = ["KeyE"])));
+    act(() => produceAppState((state) => void (state.keysHeld = [])));
+    // The default the primary row was showing must survive as a real binding;
+    // the first saved record otherwise ends the action's inheritance of it.
+    const combos = getHotkeyCombosForAction(getAppState(), "dictate");
+    expect(combos).toContainEqual(defaults[0]);
+    expect(combos.length).toBeGreaterThan(1);
   } finally {
     cleanup();
   }
