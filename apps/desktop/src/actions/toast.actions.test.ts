@@ -154,6 +154,27 @@ describe("toast action proposal correlation", () => {
     });
   });
 
+  it("round-trips the Copy action's transient correlation id", async () => {
+    await showToast({
+      message: "Copied to clipboard",
+      duration: 4500,
+      action: "copy_transcript_to_clipboard",
+      actionId: "transcript-token",
+    });
+
+    expect(payloadOf(0)).toMatchObject({
+      action: "copy_transcript_to_clipboard#transcript-token",
+      action_label: "Copy",
+      duration: 4.5,
+    });
+    expect(
+      decodeToastActionToken("copy_transcript_to_clipboard#transcript-token"),
+    ).toEqual({
+      action: "copy_transcript_to_clipboard",
+      actionId: "transcript-token",
+    });
+  });
+
   it("reads a clicked token back into the action and the proposal it named", () => {
     expect(decodeToastActionToken("auto_learn_accept#7")).toEqual({
       action: "auto_learn_accept",

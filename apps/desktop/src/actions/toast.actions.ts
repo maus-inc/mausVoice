@@ -6,6 +6,7 @@ import {
   type ToastAction,
   type ToastType,
 } from "../types/toast.types";
+import { advanceNativeToastGeneration } from "../utils/native-toast-generation";
 
 const UPGRADE_TOAST_ACTION_LABEL = defineMessage({ defaultMessage: "Upgrade" });
 const FIX_TOAST_ACTION_LABEL = defineMessage({ defaultMessage: "Fix" });
@@ -27,6 +28,7 @@ const SET_UP_VOICE_TYPING_TOAST_ACTION_LABEL = defineMessage({
 const NO_THANKS_TOAST_ACTION_LABEL = defineMessage({
   defaultMessage: "No thanks",
 });
+const COPY_TOAST_ACTION_LABEL = defineMessage({ defaultMessage: "Copy" });
 
 /** Every action's button wording, keyed so no path can fall off the end. */
 const TOAST_ACTION_LABELS: Record<ToastAction, MessageDescriptor> = {
@@ -41,6 +43,7 @@ const TOAST_ACTION_LABELS: Record<ToastAction, MessageDescriptor> = {
   voice_typing_tip_try: TRY_VOICE_TYPING_TOAST_ACTION_LABEL,
   voice_typing_tip_setup: SET_UP_VOICE_TYPING_TOAST_ACTION_LABEL,
   voice_typing_tip_no_thanks: NO_THANKS_TOAST_ACTION_LABEL,
+  copy_transcript_to_clipboard: COPY_TOAST_ACTION_LABEL,
 };
 
 export const getToastActionLabel = (action: ToastAction): string =>
@@ -54,11 +57,12 @@ export type ShowToastOptions = {
   /** Optional second (reject) action, rendered beside the primary action. */
   rejectAction?: ToastAction;
   /**
-   * The proposal this prompt belongs to, echoed back on a click so the handler
-   * can tell a prompt the user is still looking at from one the app has already
-   * moved past. Both actions carry it: Add and Ignore answer the same prompt.
+   * The proposal this prompt belongs to, echoed back on both buttons so the
+   * handler can reject a click for a prompt the app has already moved past.
    */
   proposalId?: string;
+  /** Correlation id for a short-lived action payload, if needed. */
+  actionId?: string;
 };
 
 /**
@@ -87,18 +91,20 @@ const enqueueToastCommand = (
 };
 
 export async function showToast(options: ShowToastOptions): Promise<void> {
+  advanceNativeToastGeneration();
   const durationSec = options.duration ? options.duration / 1000 : undefined;
+  const correlationId = options.actionId ?? options.proposalId;
   await enqueueToastCommand({
     type: "toast",
     message: options.message,
     toast_type: options.toastType ?? "info",
     duration: durationSec,
     action: options.action
-      ? encodeToastActionToken(options.action, options.proposalId)
+      ? encodeToastActionToken(options.action, correlationId)
       : null,
     action_label: options.action ? getToastActionLabel(options.action) : null,
     reject_action: options.rejectAction
-      ? encodeToastActionToken(options.rejectAction, options.proposalId)
+      ? encodeToastActionToken(options.rejectAction, correlationId)
       : null,
     reject_action_label: options.rejectAction
       ? getToastActionLabel(options.rejectAction)
@@ -107,6 +113,7 @@ export async function showToast(options: ShowToastOptions): Promise<void> {
 }
 
 export async function dismissToast(): Promise<void> {
+  advanceNativeToastGeneration();
   await enqueueToastCommand({ type: "dismiss_toast" });
 }
 

@@ -1,0 +1,361 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { decodeToastActionToken } from "../types/toast.types";
+
+const { createIdMock, errorMock, invokeMock } = vi.hoisted(() => ({
+  createIdMock: vi.fn(),
+  errorMock: vi.fn(),
+  invokeMock: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tauri-apps/api/core")>();
+  return { ...actual, invoke: invokeMock };
+});
+vi.mock("../utils/id.utils", () => ({ createId: createIdMock }));
+vi.mock("../utils/log.utils", () => ({
+  getLogger: () => ({ error: errorMock }),
+}));
+vi.mock("../i18n/intl", () => ({
+  getIntl: () => ({
+    formatMessage: (descriptor: { defaultMessage: string }) =>
+      descriptor.defaultMessage,
+  }),
+}));
+
+const {
+  CLIPBOARD_FALLBACK_TOAST_DURATION_MS,
+  copyClipboardFallbackTranscript,
+  handleClipboardFallbackToastAction,
+  beginClipboardFallbackOutput,
+  completeClipboardFallbackOutput,
+  resetClipboardFallbackNotificationForTests,
+  showClipboardFallbackNotification,
+} = await import("./clipboard-fallback.actions");
+const { showToast } = await import("./toast.actions");
+
+type NativeToastPayload = {
+  type: string;
+  message?: string;
+  action?: string | null;
+  action_label?: string | null;
+  duration?: number;
+};
+
+const nativeToastPayloads = (): NativeToastPayload[] =>
+  invokeMock.mock.calls
+    .filter(([command]) => command === "sync_native_pill_assistant")
+    .map(
+      ([, args]) =>
+        JSON.parse((args as { payload: string }).payload) as NativeToastPayload,
+    );
+
+const showFallbackNotification = async (text: string): Promise<void> => {
+  const outputGeneration = beginClipboardFallbackOutput();
+  completeClipboardFallbackOutput(outputGeneration);
+  await showClipboardFallbackNotification(text, outputGeneration);
+};
+
+describe("clipboard fallback pill action", () => {
+  beforeEach(() => {
+    vi.useRealTimers();
+    vi.clearAllMocks();
+    resetClipboardFallbackNotificationForTests();
+    let id = 0;
+    createIdMock.mockReset().mockImplementation(() => `clipboard-${++id}`);
+    invokeMock.mockReset().mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    resetClipboardFallbackNotificationForTests();
+    vi.useRealTimers();
+  });
+
+  it("shows a short Copy toast and copies the exact in-memory transcript", async () => {
+    const transcript = "  keep exact spaces\nsecond line  ";
+    await showFallbackNotification(transcript);
+
+    expect(nativeToastPayloads()).toContainEqual({
+      type: "toast",
+      message: "Copied to clipboard",
+      toast_type: "info",
+      duration: 4.5,
+      action: "copy_transcript_to_clipboard#clipboard-1",
+      action_label: "Copy",
+      reject_action: null,
+      reject_action_label: null,
+    });
+
+    await copyClipboardFallbackTranscript("clipboard-1");
+    expect(invokeMock).toHaveBeenCalledWith("copy_to_clipboard", {
+      text: transcript,
+    });
+    // The action uses the text held for the toast; it does not query History.
+    expect(
+      invokeMock.mock.calls.filter(([command]) =>
+        String(command).toLowerCase().includes("history"),
+      ),
+    ).toEqual([]);
+  });
+
+  it("dispatches a decoded native Copy action through the TypeScript handler", async () => {
+    await showFallbackNotification("transcript from the pill");
+    const payload = decodeToastActionToken(
+      "copy_transcript_to_clipboard#clipboard-1",
+    );
+
+    await expect(
+      handleClipboardFallbackToastAction(payload, true),
+    ).resolves.toBe(true);
+    expect(invokeMock).toHaveBeenCalledWith("copy_to_clipboard", {
+      text: "transcript from the pill",
+    });
+    await expect(
+      handleClipboardFallbackToastAction(payload, false),
+    ).resolves.toBe(false);
+  });
+
+  it("keeps the current Copy action usable while a newer output is pending", async () => {
+    await showFallbackNotification("completed transcript");
+    beginClipboardFallbackOutput();
+
+    await copyClipboardFallbackTranscript("clipboard-1");
+    expect(invokeMock).toHaveBeenCalledWith("copy_to_clipboard", {
+      text: "completed transcript",
+    });
+  });
+
+  it("invalidates an older action when a newer fallback replaces its toast", async () => {
+    await showFallbackNotification("older transcript");
+    await showFallbackNotification("newer transcript");
+
+    await copyClipboardFallbackTranscript("clipboard-1");
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "copy_to_clipboard",
+      expect.anything(),
+    );
+
+    await copyClipboardFallbackTranscript("clipboard-2");
+    expect(invokeMock).toHaveBeenCalledWith("copy_to_clipboard", {
+      text: "newer transcript",
+    });
+  });
+
+  it("invalidates the action when a generic pill flash replaces the toast", async () => {
+    await showFallbackNotification("old transcript");
+    const { sendPillFlashMessage } = await import("../utils/overlay.utils");
+    sendPillFlashMessage("A newer native notice");
+
+    await copyClipboardFallbackTranscript("clipboard-1");
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "copy_to_clipboard",
+      expect.anything(),
+    );
+  });
+
+  it("rejects a late action after a replacement toast or explicit dismissal", async () => {
+    await showFallbackNotification("old transcript");
+    await showToast({ message: "A newer notification" });
+
+    await copyClipboardFallbackTranscript("clipboard-1");
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "copy_to_clipboard",
+      expect.anything(),
+    );
+
+    await showFallbackNotification("dismissed transcript");
+    const replacementGeneration = beginClipboardFallbackOutput();
+    completeClipboardFallbackOutput(replacementGeneration);
+    await vi.waitFor(() => {
+      expect(
+        nativeToastPayloads().some(
+          (payload) => payload.type === "dismiss_toast",
+        ),
+      ).toBe(true);
+    });
+    await copyClipboardFallbackTranscript("clipboard-2");
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "copy_to_clipboard",
+      expect.anything(),
+    );
+  });
+
+  it("expires its action with the visible notification", async () => {
+    vi.useFakeTimers();
+    await showFallbackNotification("expired transcript");
+    await vi.advanceTimersByTimeAsync(CLIPBOARD_FALLBACK_TOAST_DURATION_MS);
+
+    await copyClipboardFallbackTranscript("clipboard-1");
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "copy_to_clipboard",
+      expect.anything(),
+    );
+  });
+
+  it("starts the short action lifetime after delayed native delivery", async () => {
+    vi.useFakeTimers();
+    let releaseDelivery!: () => void;
+    invokeMock.mockImplementationOnce(
+      (command: string) =>
+        new Promise<void>((resolve) => {
+          expect(command).toBe("sync_native_pill_assistant");
+          releaseDelivery = resolve;
+        }),
+    );
+
+    const outputGeneration = beginClipboardFallbackOutput();
+    completeClipboardFallbackOutput(outputGeneration);
+    const showing = showClipboardFallbackNotification(
+      "delayed transcript",
+      outputGeneration,
+    );
+    await Promise.resolve();
+    expect(nativeToastPayloads()).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(
+      CLIPBOARD_FALLBACK_TOAST_DURATION_MS + 1000,
+    );
+    releaseDelivery();
+    await showing;
+    await vi.advanceTimersByTimeAsync(CLIPBOARD_FALLBACK_TOAST_DURATION_MS - 1);
+
+    await copyClipboardFallbackTranscript("clipboard-1");
+    expect(invokeMock).toHaveBeenCalledWith("copy_to_clipboard", {
+      text: "delayed transcript",
+    });
+  });
+
+  it("keeps the newer Copy action when an older output finishes late", async () => {
+    await showFallbackNotification("first transcript");
+    const olderPendingGeneration = beginClipboardFallbackOutput();
+    const newerGeneration = beginClipboardFallbackOutput();
+    completeClipboardFallbackOutput(newerGeneration);
+    await showClipboardFallbackNotification(
+      "newer transcript",
+      newerGeneration,
+    );
+
+    expect(completeClipboardFallbackOutput(olderPendingGeneration)).toBe(false);
+    await showClipboardFallbackNotification(
+      "late older transcript",
+      olderPendingGeneration,
+    );
+
+    await copyClipboardFallbackTranscript("clipboard-2");
+    expect(invokeMock).toHaveBeenLastCalledWith("copy_to_clipboard", {
+      text: "newer transcript",
+    });
+  });
+
+  it("does not resurrect a fallback after a newer output has completed", async () => {
+    const olderOutputGeneration = beginClipboardFallbackOutput();
+    const newerOutputGeneration = beginClipboardFallbackOutput();
+    completeClipboardFallbackOutput(newerOutputGeneration);
+
+    await showClipboardFallbackNotification(
+      "older transcript",
+      olderOutputGeneration,
+    );
+
+    expect(nativeToastPayloads()).toEqual([]);
+  });
+
+  it("keeps the retry when a newer output attempt has not completed", async () => {
+    await showFallbackNotification("older transcript");
+    let rejectCopy!: (error: Error) => void;
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "copy_to_clipboard") {
+        return new Promise<void>((_resolve, reject) => {
+          rejectCopy = reject;
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    const copying = copyClipboardFallbackTranscript("clipboard-1");
+    expect(rejectCopy).toBeTypeOf("function");
+
+    // Starting a newer output attempt does not invalidate the earlier Copy
+    // action until that output is successfully delivered.
+    beginClipboardFallbackOutput();
+    rejectCopy(new Error("clipboard unavailable"));
+    await copying;
+
+    expect(
+      nativeToastPayloads().filter((payload) => payload.type === "toast"),
+    ).toHaveLength(2);
+    expect(nativeToastPayloads().at(-1)).toMatchObject({
+      message: "Could not copy transcript. Try again?",
+      action: "copy_transcript_to_clipboard#clipboard-2",
+    });
+    expect(errorMock).toHaveBeenCalledWith(
+      "Failed to copy transcript from pill notification: Error: clipboard unavailable",
+    );
+  });
+
+  it("keeps a visible, actionable retry when the Copy action fails", async () => {
+    await showFallbackNotification("transcript");
+    let copyAttempts = 0;
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "copy_to_clipboard" && copyAttempts++ === 0) {
+        return Promise.reject(new Error("clipboard unavailable"));
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await copyClipboardFallbackTranscript("clipboard-1");
+
+    expect(errorMock).toHaveBeenCalledWith(
+      "Failed to copy transcript from pill notification: Error: clipboard unavailable",
+    );
+    expect(nativeToastPayloads()).toContainEqual(
+      expect.objectContaining({
+        type: "toast",
+        message: "Could not copy transcript. Try again?",
+        toast_type: "error",
+        action: "copy_transcript_to_clipboard#clipboard-2",
+        action_label: "Copy",
+      }),
+    );
+
+    await copyClipboardFallbackTranscript("clipboard-2");
+    expect(invokeMock).toHaveBeenLastCalledWith("copy_to_clipboard", {
+      text: "transcript",
+    });
+  });
+
+  it("does not let a late clipboard failure replace a newer Copy toast", async () => {
+    await showFallbackNotification("older transcript");
+    let rejectFirstCopy!: (error: Error) => void;
+    let shouldDelayCopy = true;
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "copy_to_clipboard" && shouldDelayCopy) {
+        shouldDelayCopy = false;
+        return new Promise<void>((_resolve, reject) => {
+          rejectFirstCopy = reject;
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    const copyingOlderTranscript =
+      copyClipboardFallbackTranscript("clipboard-1");
+    expect(rejectFirstCopy).toBeTypeOf("function");
+
+    await showFallbackNotification("newer transcript");
+    rejectFirstCopy(new Error("clipboard unavailable"));
+    await copyingOlderTranscript;
+
+    const toasts = nativeToastPayloads().filter(
+      (payload) => payload.type === "toast",
+    );
+    expect(toasts.at(-1)).toMatchObject({
+      message: "Copied to clipboard",
+      action: "copy_transcript_to_clipboard#clipboard-2",
+    });
+
+    await copyClipboardFallbackTranscript("clipboard-2");
+    expect(invokeMock).toHaveBeenLastCalledWith("copy_to_clipboard", {
+      text: "newer transcript",
+    });
+  });
+});

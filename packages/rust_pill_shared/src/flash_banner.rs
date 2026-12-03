@@ -2495,6 +2495,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn dismissing_a_reject_button_sends_its_own_correlated_action() {
+        let state = StubState::default();
+        state.flash_visible().set(true);
+        *state.flash_action().borrow_mut() = Some("copy#current".to_string());
+        *state.flash_reject_action().borrow_mut() = Some("ignore#current".to_string());
+
+        let mut sent: Option<String> = None;
+        dismiss_flash(&state, true, |action| sent = Some(action.to_string()));
+
+        assert_eq!(sent.as_deref(), Some("ignore#current"));
+        assert!(!state.flash_visible().get());
+    }
+
     /// A burst does not outlive the banner that announced it.
     ///
     /// The other half of the same finding: even with the clock running, a burst

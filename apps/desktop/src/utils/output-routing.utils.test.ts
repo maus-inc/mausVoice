@@ -1,13 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  insertLocalTranscriptOutputViaPaste,
   insertLocalTranscriptOutputViaTyping,
+  drainDictationBacklog,
   resolveInsertionMethod,
   routeTranscriptOutput,
 } from "./output-routing.utils";
 
-const { invokeMock, reviewTranscriptBeforeInsertMock } = vi.hoisted(() => ({
+const {
+  invokeMock,
+  reviewTranscriptBeforeInsertMock,
+  beginClipboardFallbackOutputMock,
+  completeClipboardFallbackOutputMock,
+  showClipboardFallbackNotificationMock,
+} = vi.hoisted(() => ({
   invokeMock: vi.fn(),
   reviewTranscriptBeforeInsertMock: vi.fn(),
+  beginClipboardFallbackOutputMock: vi.fn(),
+  completeClipboardFallbackOutputMock: vi.fn(() => true),
+  showClipboardFallbackNotificationMock: vi.fn(
+    (_text: string, _outputGeneration: number) => Promise.resolve(),
+  ),
 }));
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => {
@@ -40,8 +53,12 @@ vi.mock("./log.utils", () => ({
   }),
 }));
 
+vi.mock("../actions/clipboard-fallback.actions", () => ({
+  beginClipboardFallbackOutput: beginClipboardFallbackOutputMock,
+  completeClipboardFallbackOutput: completeClipboardFallbackOutputMock,
+  showClipboardFallbackNotification: showClipboardFallbackNotificationMock,
+}));
 vi.mock("./overlay.utils", () => ({
-  sendPillFlashMessage: vi.fn(),
   sendPillStageText: vi.fn(),
 }));
 vi.mock("../actions/pill-review.actions", () => ({
@@ -80,6 +97,14 @@ describe("routeTranscriptOutput hands-free delay", () => {
     vi.useFakeTimers();
     invokeMock.mockReset();
     reviewTranscriptBeforeInsertMock.mockReset();
+    beginClipboardFallbackOutputMock.mockReset();
+    completeClipboardFallbackOutputMock.mockReset().mockReturnValue(true);
+    let outputGeneration = 0;
+    beginClipboardFallbackOutputMock.mockImplementation(
+      () => ++outputGeneration,
+    );
+    showClipboardFallbackNotificationMock.mockReset();
+    showClipboardFallbackNotificationMock.mockResolvedValue(undefined);
     invokeMock.mockResolvedValue("pasted");
     getAppStateMock.mockReturnValue(baseState);
     getPrefsMock.mockReturnValue({
@@ -129,6 +154,7 @@ describe("routeTranscriptOutput hands-free delay", () => {
       text: "interim ",
       keybind: null,
     });
+    expect(showClipboardFallbackNotificationMock).not.toHaveBeenCalled();
   });
 
   it("delivers nothing when the review is cancelled", async () => {
@@ -150,6 +176,7 @@ describe("routeTranscriptOutput hands-free delay", () => {
       deliveredText: null,
     });
     expect(invokeMock).not.toHaveBeenCalled();
+    expect(completeClipboardFallbackOutputMock).not.toHaveBeenCalled();
   });
 
   it("returns the edited review text after it reaches the target", async () => {
@@ -243,6 +270,117 @@ describe("routeTranscriptOutput hands-free delay", () => {
         },
       },
     );
+    expect(showClipboardFallbackNotificationMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("paste clipboard fallback notification", () => {
+  const baseState = {
+    appTargetById: {},
+    supportsPasteKeybinds: "none",
+    dictationBacklog: [],
+    dictationBacklogNonce: 0,
+  };
+
+  beforeEach(() => {
+    invokeMock.mockReset();
+    beginClipboardFallbackOutputMock.mockReset();
+    completeClipboardFallbackOutputMock.mockReset().mockReturnValue(true);
+    let outputGeneration = 0;
+    beginClipboardFallbackOutputMock.mockImplementation(
+      () => ++outputGeneration,
+    );
+    showClipboardFallbackNotificationMock.mockReset();
+    showClipboardFallbackNotificationMock.mockResolvedValue(undefined);
+    invokeMock.mockResolvedValue("pasted");
+    getAppStateMock.mockReturnValue(baseState);
+    getPrefsMock.mockReturnValue({
+      insertionMethod: "paste",
+      handsFreeDelayMs: 0,
+      remoteOutputEnabled: false,
+      remoteTargetDeviceId: null,
+    });
+  });
+
+  it("shows Copy only after the native non-editable fallback succeeded", async () => {
+    invokeMock.mockResolvedValueOnce("copied_to_clipboard");
+
+    await expect(
+      insertLocalTranscriptOutputViaPaste(
+        "  exact text\n  second line  ",
+        null,
+      ),
+    ).resolves.toBe("copied_to_clipboard");
+
+    expect(invokeMock).toHaveBeenCalledWith("paste", {
+      text: "exact text\nsecond line  ",
+      keybind: null,
+    });
+    expect(showClipboardFallbackNotificationMock).toHaveBeenCalledWith(
+      "exact text\nsecond line  ",
+      1,
+    );
+  });
+
+  it("keeps editable and unknown-target native paste outcomes notification-free", async () => {
+    // The native paste command treats an Unknown target as the ordinary paste
+    // path; only a successful NotEditable clipboard write has its own outcome.
+    await expect(
+      insertLocalTranscriptOutputViaPaste("editable or unknown target", null),
+    ).resolves.toBe("pasted");
+
+    expect(invokeMock).toHaveBeenCalledWith("paste", {
+      text: "editable or unknown target",
+      keybind: null,
+    });
+    expect(showClipboardFallbackNotificationMock).not.toHaveBeenCalled();
+  });
+
+  it("does not claim success if the native clipboard write fails", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("clipboard unavailable"));
+
+    await expect(
+      insertLocalTranscriptOutputViaPaste("not copied", null),
+    ).rejects.toThrow("clipboard unavailable");
+
+    expect(showClipboardFallbackNotificationMock).not.toHaveBeenCalled();
+  });
+
+  it("does not show a fallback toast for interim output", async () => {
+    invokeMock.mockResolvedValueOnce("copied_to_clipboard");
+
+    await expect(
+      insertLocalTranscriptOutputViaPaste("interim words", null, true),
+    ).resolves.toBe("copied_to_clipboard");
+
+    expect(showClipboardFallbackNotificationMock).not.toHaveBeenCalled();
+  });
+
+  it("notifies once when a streamed backlog is copied at finalization", async () => {
+    const state = {
+      ...baseState,
+      dictationBacklog: ["streamed segment"],
+      dictationBacklogNonce: 3,
+    };
+    getAppStateMock.mockReturnValue(state);
+    produceAppStateMock.mockImplementation((fn) => fn(state));
+    invokeMock.mockResolvedValueOnce("copied_to_clipboard");
+
+    await expect(drainDictationBacklog()).resolves.toEqual({
+      delivered: true,
+      copiedToClipboard: true,
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith("paste", {
+      text: "streamed segment ",
+      keybind: null,
+    });
+    expect(showClipboardFallbackNotificationMock).toHaveBeenCalledOnce();
+    expect(showClipboardFallbackNotificationMock).toHaveBeenCalledWith(
+      "streamed segment ",
+      1,
+    );
+    expect(state.dictationBacklog).toEqual([]);
   });
 });
 
@@ -336,6 +474,14 @@ describe("simulated typing route hooks", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     invokeMock.mockReset();
+    beginClipboardFallbackOutputMock.mockReset();
+    completeClipboardFallbackOutputMock.mockReset().mockReturnValue(true);
+    let outputGeneration = 0;
+    beginClipboardFallbackOutputMock.mockImplementation(
+      () => ++outputGeneration,
+    );
+    showClipboardFallbackNotificationMock.mockReset();
+    showClipboardFallbackNotificationMock.mockResolvedValue(undefined);
     produceAppStateMock.mockReset();
     getAppStateMock.mockReturnValue({
       appTargetById: {},
@@ -427,6 +573,7 @@ describe("simulated typing route hooks", () => {
     finishTyping?.();
     await expect(routing).resolves.toMatchObject({ delivered: true });
     expect(onEnd).toHaveBeenCalledOnce();
+    expect(showClipboardFallbackNotificationMock).not.toHaveBeenCalled();
   });
 
   it("settles the typing hook even when native delivery rejects", async () => {
@@ -451,6 +598,15 @@ describe("simulated typing route hooks", () => {
 });
 
 describe("final insertion stage", () => {
+  beforeEach(() => {
+    beginClipboardFallbackOutputMock.mockReset();
+    completeClipboardFallbackOutputMock.mockReset().mockReturnValue(true);
+    let outputGeneration = 0;
+    beginClipboardFallbackOutputMock.mockImplementation(
+      () => ++outputGeneration,
+    );
+  });
+
   it.each([false, true])(
     "announces before delivery and marks completion (remote=%s)",
     async (remote) => {
@@ -477,6 +633,7 @@ describe("final insertion stage", () => {
         trace,
       );
       expect(result.delivered).toBe(true);
+      expect(completeClipboardFallbackOutputMock).toHaveBeenCalledWith(1);
       expect(trace.marks.inserted).toEqual(expect.any(Number));
     },
   );
@@ -515,6 +672,7 @@ describe("final insertion stage", () => {
           trace,
         ),
       ).rejects.toThrow("delivery failed");
+      expect(completeClipboardFallbackOutputMock).not.toHaveBeenCalled();
       expect(sendPillStageText).toHaveBeenCalledWith("Inserting");
       expect(trace.marks.inserted).toBeUndefined();
     },

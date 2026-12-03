@@ -340,6 +340,19 @@ impl PillState {
         self.assistant_active.get() || self.assistant_review.borrow().is_some()
     }
 
+    /// Whether any answerable surface keeps the pill window on screen.
+    ///
+    /// A flash action owns only its button hit rectangle, so it must never be
+    /// folded into `owns_panel()` (which expands the whole panel input region).
+    pub(crate) fn owns_surface(&self) -> bool {
+        self.owns_panel()
+            || rust_pill_shared::flash_banner_owns_surface(
+                self.flash_visible.get(),
+                self.flash_action.borrow().as_deref(),
+                self.flash_reject_action.borrow().as_deref(),
+            )
+    }
+
     /// The window mode to lay the content out in.
     ///
     /// A transcript under review needs the panel and its entry whatever size

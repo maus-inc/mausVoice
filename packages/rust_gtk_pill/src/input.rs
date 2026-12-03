@@ -589,7 +589,7 @@ pub(crate) fn update_input_region(gdk_window: &gdk::Window, state: &PillState) {
     if rust_pill_shared::locate_is_the_only_reason_shown(
         state.visibility.get().into(),
         is_active,
-        state.owns_panel(),
+        state.owns_surface(),
         state.ring.locate_active(),
     ) {
         let empty = cairo::Region::create();

@@ -1189,7 +1189,7 @@ fn finish_frame(ctx: &AppContext, dt: f64, now: f64) {
     let should_show = rust_pill_shared::should_show_pill(
         ctx.state.visibility.get().into(),
         ctx.state.phase.get() != Phase::Idle,
-        ctx.state.owns_panel(),
+        ctx.state.owns_surface(),
         ctx.state.ring.locate_active(),
     );
     unsafe {
