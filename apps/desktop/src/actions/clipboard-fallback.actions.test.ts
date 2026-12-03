@@ -31,6 +31,8 @@ const {
   resetClipboardFallbackNotificationForTests,
   showClipboardFallbackNotification,
 } = await import("./clipboard-fallback.actions");
+const { runClipboardWriteInOrder } =
+  await import("../utils/clipboard-write-queue");
 const { showToast } = await import("./toast.actions");
 
 type NativeToastPayload = {
@@ -121,6 +123,28 @@ describe("clipboard fallback pill action", () => {
     await copyClipboardFallbackTranscript("clipboard-1");
     expect(invokeMock).toHaveBeenCalledWith("copy_to_clipboard", {
       text: "completed transcript",
+    });
+  });
+
+  it("keeps the current Copy action when a replacement toast fails to arrive", async () => {
+    const outputGeneration = beginClipboardFallbackOutput();
+    completeClipboardFallbackOutput(outputGeneration);
+    await showClipboardFallbackNotification(
+      "current transcript",
+      outputGeneration,
+    );
+
+    invokeMock.mockRejectedValueOnce(new Error("pill offline"));
+    await expect(
+      showClipboardFallbackNotification(
+        "replacement transcript",
+        outputGeneration,
+      ),
+    ).rejects.toThrow("pill offline");
+
+    await copyClipboardFallbackTranscript("clipboard-1");
+    expect(invokeMock).toHaveBeenLastCalledWith("copy_to_clipboard", {
+      text: "current transcript",
     });
   });
 
@@ -224,6 +248,36 @@ describe("clipboard fallback pill action", () => {
     });
   });
 
+  it("serializes clipboard writes so a later output wins over a delayed Copy", async () => {
+    let releaseCopy!: () => void;
+    const writes: string[] = [];
+    const copy = runClipboardWriteInOrder(async () => {
+      writes.push("copy-start");
+      await new Promise<void>((resolve) => {
+        releaseCopy = resolve;
+      });
+      writes.push("copy-finish");
+    });
+    const paste = runClipboardWriteInOrder(async () => {
+      writes.push("new-output");
+    });
+
+    await Promise.resolve();
+    expect(writes).toEqual(["copy-start"]);
+    releaseCopy();
+    await Promise.all([copy, paste]);
+    expect(writes).toEqual(["copy-start", "copy-finish", "new-output"]);
+  });
+
+  it("keeps the clipboard queue usable after a write fails", async () => {
+    await expect(
+      runClipboardWriteInOrder(() => Promise.reject(new Error("offline"))),
+    ).rejects.toThrow("offline");
+    await expect(
+      runClipboardWriteInOrder(async () => "next write"),
+    ).resolves.toBe("next write");
+  });
+
   it("keeps the newer Copy action when an older output finishes late", async () => {
     await showFallbackNotification("first transcript");
     const olderPendingGeneration = beginClipboardFallbackOutput();
@@ -272,6 +326,8 @@ describe("clipboard fallback pill action", () => {
     });
 
     const copying = copyClipboardFallbackTranscript("clipboard-1");
+    await Promise.resolve();
+    await Promise.resolve();
     expect(rejectCopy).toBeTypeOf("function");
 
     // Starting a newer output attempt does not invalidate the earlier Copy
@@ -302,7 +358,10 @@ describe("clipboard fallback pill action", () => {
       return Promise.resolve(undefined);
     });
 
-    await copyClipboardFallbackTranscript("clipboard-1");
+    const copying = copyClipboardFallbackTranscript("clipboard-1");
+    await Promise.resolve();
+    await Promise.resolve();
+    await copying;
 
     expect(errorMock).toHaveBeenCalledWith(
       "Failed to copy transcript from pill notification: Error: clipboard unavailable",
@@ -339,6 +398,8 @@ describe("clipboard fallback pill action", () => {
 
     const copyingOlderTranscript =
       copyClipboardFallbackTranscript("clipboard-1");
+    await Promise.resolve();
+    await Promise.resolve();
     expect(rejectFirstCopy).toBeTypeOf("function");
 
     await showFallbackNotification("newer transcript");

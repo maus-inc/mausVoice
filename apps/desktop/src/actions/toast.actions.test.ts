@@ -17,6 +17,8 @@ import {
 
 const { dismissToast, showCompletionToast, showPersistentToast, showToast } =
   await import("./toast.actions");
+const { getNativeToastGeneration } =
+  await import("../utils/native-toast-generation");
 
 const payloadTypes = () =>
   invoke.mock.calls.map(
@@ -50,6 +52,7 @@ describe("native toast IPC ordering", () => {
     // the shape JS-0333 rejects.
     const showArrived = deferred<undefined>();
     const releaseShow = deferred<undefined>();
+    const generation = getNativeToastGeneration();
     invoke.mockImplementation(async (_cmd: string, args: unknown) => {
       const { type } = JSON.parse((args as { payload: string }).payload);
       if (type === "toast") {
@@ -62,15 +65,18 @@ describe("native toast IPC ordering", () => {
     const showing = showPersistentToast("working", 120_000);
     const dismissing = dismissToast();
     await showArrived.promise;
+    expect(getNativeToastGeneration()).toBe(generation);
     releaseShow.resolve();
     await Promise.all([showing, dismissing]);
+    expect(getNativeToastGeneration()).toBe(generation + 2);
 
     // Without serialization the dismiss lands first and the loading toast
     // stays on screen for its full duration.
     expect(delivered).toEqual(["toast", "dismiss_toast"]);
   });
 
-  it("keeps serving later toasts after one fails", async () => {
+  it("keeps serving later toasts after one fails without invalidating the current toast", async () => {
+    const generation = getNativeToastGeneration();
     invoke
       .mockRejectedValueOnce(new Error("pill offline"))
       .mockResolvedValueOnce(undefined);
@@ -78,7 +84,9 @@ describe("native toast IPC ordering", () => {
     await expect(showPersistentToast("first", 1000)).rejects.toThrow(
       "pill offline",
     );
+    expect(getNativeToastGeneration()).toBe(generation);
     await expect(dismissToast()).resolves.toBeUndefined();
+    expect(getNativeToastGeneration()).toBe(generation + 1);
     expect(payloadTypes()).toEqual(["toast", "dismiss_toast"]);
   });
 });

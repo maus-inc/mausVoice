@@ -13,6 +13,7 @@ import {
   completeClipboardFallbackOutput,
   showClipboardFallbackNotification,
 } from "../actions/clipboard-fallback.actions";
+import { runClipboardWriteInOrder } from "./clipboard-write-queue";
 import { runToast } from "../actions/toast.actions";
 import { getIntl } from "../i18n/intl";
 import { getAppState, produceAppState } from "../store";
@@ -114,25 +115,27 @@ export const insertLocalTranscriptOutputViaPaste = async (
     : (outputGeneration ?? beginClipboardFallbackOutput());
   const sanitized = sanitizeIndentation(text);
 
-  const outcome = await invoke<PasteOutcome>("paste", {
-    text: sanitized,
-    keybind,
-  });
+  return runClipboardWriteInOrder(async () => {
+    const outcome = await invoke<PasteOutcome>("paste", {
+      text: sanitized,
+      keybind,
+    });
 
-  if (fallbackGeneration !== null) {
-    const isCurrentCompletion =
-      completeClipboardFallbackOutput(fallbackGeneration);
-    if (outcome === "copied_to_clipboard" && isCurrentCompletion) {
-      getLogger().info(
-        "Focused element was not editable, transcription copied to clipboard",
-      );
-      runToast(
-        showClipboardFallbackNotification(sanitized, fallbackGeneration),
-      );
+    if (fallbackGeneration !== null) {
+      const isCurrentCompletion =
+        completeClipboardFallbackOutput(fallbackGeneration);
+      if (outcome === "copied_to_clipboard" && isCurrentCompletion) {
+        getLogger().info(
+          "Focused element was not editable, transcription copied to clipboard",
+        );
+        runToast(
+          showClipboardFallbackNotification(sanitized, fallbackGeneration),
+        );
+      }
     }
-  }
 
-  return outcome;
+    return outcome;
+  });
 };
 
 export const insertLocalTranscriptOutputViaTyping = async (

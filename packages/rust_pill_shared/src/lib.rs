@@ -151,6 +151,16 @@ pub fn flash_banner_owns_surface(
             || reject_action.is_some_and(|token| !token.is_empty()))
 }
 
+/// Whether the pill must remain mapped for either its panel or an actionable flash.
+pub fn answerable_surface_owns(
+    panel_owns_surface: bool,
+    flash_visible: bool,
+    action: Option<&str>,
+    reject_action: Option<&str>,
+) -> bool {
+    panel_owns_surface || flash_banner_owns_surface(flash_visible, action, reject_action)
+}
+
 /// Keep urgent notices within the pill window's horizontal reserve. Ordinary
 /// banners retain their existing layout; callers opt in only for safety notices.
 pub fn safety_notice_fit_scale(width: f64, available_width: f64) -> f64 {
@@ -3885,8 +3895,14 @@ mod tests {
             (true, Some(""), None, false),
             (true, None, None, false),
         ] {
-            let owns_surface = flash_banner_owns_surface(visible, action, reject_action);
+            let owns_surface = answerable_surface_owns(false, visible, action, reject_action);
             assert_eq!(owns_surface, expected);
+            assert!(answerable_surface_owns(
+                true,
+                visible,
+                action,
+                reject_action
+            ));
             // WhileActive and Hidden both reveal the banner after Loading -> Idle.
             assert_eq!(
                 should_show_pill(PillVisibility::WhileActive, false, owns_surface, false),

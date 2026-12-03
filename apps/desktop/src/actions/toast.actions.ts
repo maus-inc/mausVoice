@@ -75,12 +75,14 @@ let toastQueue: Promise<void> = Promise.resolve();
 
 const enqueueToastCommand = (
   payload: Record<string, unknown>,
+  onDelivered?: () => void,
 ): Promise<void> => {
-  const next = toastQueue.then(() =>
-    invoke<void>("sync_native_pill_assistant", {
+  const next = toastQueue.then(async () => {
+    await invoke<void>("sync_native_pill_assistant", {
       payload: JSON.stringify(payload),
-    }),
-  );
+    });
+    onDelivered?.();
+  });
   // Keep the chain alive after a rejection so one failed toast cannot wedge
   // every later one, while still surfacing the error to this caller.
   toastQueue = next.then(
@@ -90,31 +92,45 @@ const enqueueToastCommand = (
   return next;
 };
 
-export async function showToast(options: ShowToastOptions): Promise<void> {
-  advanceNativeToastGeneration();
+const enqueueShowToast = async (options: ShowToastOptions): Promise<number> => {
+  let generation = 0;
   const durationSec = options.duration ? options.duration / 1000 : undefined;
   const correlationId = options.actionId ?? options.proposalId;
-  await enqueueToastCommand({
-    type: "toast",
-    message: options.message,
-    toast_type: options.toastType ?? "info",
-    duration: durationSec,
-    action: options.action
-      ? encodeToastActionToken(options.action, correlationId)
-      : null,
-    action_label: options.action ? getToastActionLabel(options.action) : null,
-    reject_action: options.rejectAction
-      ? encodeToastActionToken(options.rejectAction, correlationId)
-      : null,
-    reject_action_label: options.rejectAction
-      ? getToastActionLabel(options.rejectAction)
-      : null,
-  });
+  await enqueueToastCommand(
+    {
+      type: "toast",
+      message: options.message,
+      toast_type: options.toastType ?? "info",
+      duration: durationSec,
+      action: options.action
+        ? encodeToastActionToken(options.action, correlationId)
+        : null,
+      action_label: options.action ? getToastActionLabel(options.action) : null,
+      reject_action: options.rejectAction
+        ? encodeToastActionToken(options.rejectAction, correlationId)
+        : null,
+      reject_action_label: options.rejectAction
+        ? getToastActionLabel(options.rejectAction)
+        : null,
+    },
+    () => {
+      generation = advanceNativeToastGeneration();
+    },
+  );
+  return generation;
+};
+
+export async function showToast(options: ShowToastOptions): Promise<void> {
+  await enqueueShowToast(options);
 }
 
+/** Show a toast and return the generation assigned after native delivery. */
+export const showToastWithGeneration = enqueueShowToast;
+
 export async function dismissToast(): Promise<void> {
-  advanceNativeToastGeneration();
-  await enqueueToastCommand({ type: "dismiss_toast" });
+  await enqueueToastCommand({ type: "dismiss_toast" }, () => {
+    advanceNativeToastGeneration();
+  });
 }
 
 /**

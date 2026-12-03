@@ -1,7 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getIntl } from "../i18n/intl";
-import { dismissToast, runToast, showToast } from "./toast.actions";
+import {
+  dismissToast,
+  runToast,
+  showToastWithGeneration,
+} from "./toast.actions";
 import { getNativeToastGeneration } from "../utils/native-toast-generation";
+import { runClipboardWriteInOrder } from "../utils/clipboard-write-queue";
 import { createId } from "../utils/id.utils";
 import { getLogger } from "../utils/log.utils";
 import type { ToastActionPayload } from "../types/toast.types";
@@ -12,11 +17,12 @@ const COPY_ACTION = "copy_transcript_to_clipboard" as const;
 
 type ActiveClipboardCopy = {
   actionId: string;
-  nativeToastGeneration: number;
+  nativeToastGeneration: number | null;
   outputGeneration: number;
   expiresAt: number;
   text: string;
   timer: ReturnType<typeof setTimeout> | null;
+  ready: Promise<void>;
 };
 
 let activeClipboardCopy: ActiveClipboardCopy | null = null;
@@ -45,40 +51,52 @@ const publishClipboardCopyNotification = async (
 ): Promise<void> => {
   if (outputGeneration !== completedClipboardFallbackOutputGeneration) return;
 
-  clearActiveClipboardCopy();
   const actionId = createId();
   const duration = CLIPBOARD_FALLBACK_TOAST_DURATION_MS;
-  const notification = showToast({
+  const notification = showToastWithGeneration({
     message,
     toastType,
     duration,
     action: COPY_ACTION,
     actionId,
   });
-  const nativeToastGeneration = getNativeToastGeneration();
   const current: ActiveClipboardCopy = {
     actionId,
-    nativeToastGeneration,
+    nativeToastGeneration: null,
     outputGeneration,
     // Until native IPC confirms the toast was delivered, keep the payload
     // available. The visible lifetime starts once that command has completed.
     expiresAt: Number.POSITIVE_INFINITY,
     text,
     timer: null,
+    ready: Promise.resolve(),
   };
-  activeClipboardCopy = current;
+  current.ready = notification.then(
+    (generation) => {
+      current.nativeToastGeneration = generation;
+    },
+    () => undefined,
+  );
 
   try {
     await notification;
+    await current.ready;
     if (
-      activeClipboardCopy !== current ||
       outputGeneration !== completedClipboardFallbackOutputGeneration ||
-      nativeToastGeneration !== getNativeToastGeneration()
+      current.nativeToastGeneration !== getNativeToastGeneration()
     ) {
-      clearActiveClipboardCopy(current);
+      const active = activeClipboardCopy;
+      if (
+        active &&
+        active.nativeToastGeneration !== getNativeToastGeneration()
+      ) {
+        clearActiveClipboardCopy(active);
+      }
       return;
     }
 
+    // Keep the previous action usable until this replacement is delivered.
+    activeClipboardCopy = current;
     current.expiresAt = Date.now() + duration;
     current.timer = setTimeout(() => {
       clearActiveClipboardCopy(current);
@@ -112,46 +130,51 @@ export const copyClipboardFallbackTranscript = async (
 ): Promise<void> => {
   const active = activeClipboardCopy;
   if (!active || actionId !== active.actionId) return;
-  if (
-    active.nativeToastGeneration !== getNativeToastGeneration() ||
-    active.outputGeneration !== completedClipboardFallbackOutputGeneration ||
-    Date.now() >= active.expiresAt
-  ) {
-    clearActiveClipboardCopy(active);
-    return;
-  }
 
-  // The native pill dismisses an actionable toast when its button is clicked.
-  // Consume the backing transcript at the same time, so a duplicate or late
-  // event cannot use the now-dismissed notification.
-  clearActiveClipboardCopy(active);
-  try {
-    await invoke<void>("copy_to_clipboard", { text: active.text });
-  } catch (error) {
-    getLogger().error(
-      `Failed to copy transcript from pill notification: ${error}`,
-    );
+  await runClipboardWriteInOrder(async () => {
+    await active.ready;
+    if (activeClipboardCopy !== active) return;
     if (
+      active.nativeToastGeneration === null ||
       active.nativeToastGeneration !== getNativeToastGeneration() ||
-      active.outputGeneration !== completedClipboardFallbackOutputGeneration
+      active.outputGeneration !== completedClipboardFallbackOutputGeneration ||
+      Date.now() >= active.expiresAt
     ) {
+      clearActiveClipboardCopy(active);
       return;
     }
+
+    // Consume before awaiting IPC so duplicate and delayed clicks cannot reuse
+    // this payload. Output pastes share the queue, so a newer one runs after it.
+    clearActiveClipboardCopy(active);
     try {
-      await publishClipboardCopyNotification(
-        active.text,
-        getIntl().formatMessage({
-          defaultMessage: "Could not copy transcript. Try again?",
-        }),
-        "error",
-        active.outputGeneration,
-      );
-    } catch (toastError) {
+      await invoke<void>("copy_to_clipboard", { text: active.text });
+    } catch (error) {
       getLogger().error(
-        `Failed to show clipboard error notification: ${toastError}`,
+        `Failed to copy transcript from pill notification: ${error}`,
       );
+      if (
+        active.nativeToastGeneration !== getNativeToastGeneration() ||
+        active.outputGeneration !== completedClipboardFallbackOutputGeneration
+      ) {
+        return;
+      }
+      try {
+        await publishClipboardCopyNotification(
+          active.text,
+          getIntl().formatMessage({
+            defaultMessage: "Could not copy transcript. Try again?",
+          }),
+          "error",
+          active.outputGeneration,
+        );
+      } catch (toastError) {
+        getLogger().error(
+          `Failed to show clipboard error notification: ${toastError}`,
+        );
+      }
     }
-  }
+  });
 };
 
 /** Handle the Copy action after useToastAction decodes the native pill token. */

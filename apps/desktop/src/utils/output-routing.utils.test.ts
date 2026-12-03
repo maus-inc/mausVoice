@@ -322,6 +322,32 @@ describe("paste clipboard fallback notification", () => {
     );
   });
 
+  it("serializes overlapping paste commands in request order", async () => {
+    let releaseFirst!: (outcome: string) => void;
+    invokeMock.mockImplementation((command: string, args: { text: string }) => {
+      expect(command).toBe("paste");
+      if (args.text === "older output") {
+        return new Promise<string>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      return Promise.resolve("pasted");
+    });
+
+    const first = insertLocalTranscriptOutputViaPaste("older output", null);
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(1));
+    const second = insertLocalTranscriptOutputViaPaste("newer output", null);
+    await Promise.resolve();
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+
+    releaseFirst("pasted");
+    await Promise.all([first, second]);
+    expect(invokeMock.mock.calls.map(([, args]) => args)).toEqual([
+      { text: "older output", keybind: null },
+      { text: "newer output", keybind: null },
+    ]);
+  });
+
   it("keeps editable and unknown-target native paste outcomes notification-free", async () => {
     // The native paste command treats an Unknown target as the ordinary paste
     // path; only a successful NotEditable clipboard write has its own outcome.
