@@ -169,13 +169,16 @@ const ModelStatusText = ({
   downloading,
   paused,
   selectable,
+  checked,
   validationError,
 }: {
   downloading: boolean;
   paused: boolean;
   selectable: boolean;
+  checked: boolean;
   validationError: string | null;
 }) => {
+  const intl = useIntl();
   if (downloading) {
     return <FormattedMessage defaultMessage="Downloading..." />;
   }
@@ -183,7 +186,16 @@ const ModelStatusText = ({
     return <FormattedMessage defaultMessage="Paused" />;
   }
   if (selectable) {
-    return <FormattedMessage defaultMessage="Downloaded" />;
+    return checked ? (
+      <FormattedMessage defaultMessage="Downloaded" />
+    ) : (
+      <>
+        {intl.formatMessage({
+          id: "not_checked_yet",
+          defaultMessage: "Not checked yet.",
+        })}
+      </>
+    );
   }
   return <>{validationError}</>;
 };
@@ -193,6 +205,7 @@ type ModelMetaTextProps = {
   downloading: boolean;
   paused: boolean;
   selectable: boolean;
+  checked: boolean;
   validationError: string | null;
 };
 
@@ -201,6 +214,7 @@ const ModelMetaText = ({
   downloading,
   paused,
   selectable,
+  checked,
   validationError,
 }: ModelMetaTextProps) => {
   return (
@@ -224,6 +238,7 @@ const ModelMetaText = ({
           downloading={downloading}
           paused={paused}
           selectable={selectable}
+          checked={checked}
           validationError={validationError}
         />
       </Typography>
@@ -691,6 +706,7 @@ export const AITranscriptionConfiguration = ({
             downloading={downloading}
             paused={paused}
             selectable={selectable}
+            checked={Boolean(status?.checked)}
             validationError={status?.validationError || null}
           />
         </Box>
@@ -750,6 +766,7 @@ export const AITranscriptionConfiguration = ({
                 downloading={downloading}
                 paused={paused}
                 selectable={selectable}
+                checked={Boolean(status?.checked)}
                 validationError={status?.validationError || null}
               />
             </Box>
