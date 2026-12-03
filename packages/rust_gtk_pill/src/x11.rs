@@ -16,12 +16,15 @@ use rust_pill_shared::drag::{DragBounds, DragFrame, DragPhase};
 type XDisplay = c_void;
 type XWindow = c_ulong;
 type XAtom = c_ulong;
+/// A `GdkX11Display`, opaque here: this crate never dereferences one, it only
+/// hands the pointer back to GDK.
+type GdkDisplay = c_void;
 
 extern "C" {
-    fn gdk_x11_display_get_xdisplay(display: *mut c_void) -> *mut XDisplay;
+    fn gdk_x11_display_get_xdisplay(display: *mut GdkDisplay) -> *mut XDisplay;
     fn gdk_x11_window_get_xid(window: *mut c_void) -> XWindow;
-    fn gdk_x11_display_error_trap_push(display: *mut XDisplay);
-    fn gdk_x11_display_error_trap_pop(display: *mut XDisplay) -> c_int;
+    fn gdk_x11_display_error_trap_push(display: *mut GdkDisplay);
+    fn gdk_x11_display_error_trap_pop(display: *mut GdkDisplay) -> c_int;
 }
 
 #[link(name = "X11")]
@@ -249,7 +252,11 @@ fn cover_verdict(
 /// format, answers an empty list, which reads as "an application". That is the
 /// safe direction: deforming once against the desktop is a smaller error than
 /// refusing to deform against a real window.
-unsafe fn window_types(xdisplay: *mut XDisplay, window: XWindow) -> Vec<XAtom> {
+unsafe fn window_types(
+    display: *mut GdkDisplay,
+    xdisplay: *mut XDisplay,
+    window: XWindow,
+) -> Vec<XAtom> {
     unsafe {
         let r#type = XInternAtom(
             xdisplay,
@@ -265,7 +272,7 @@ unsafe fn window_types(xdisplay: *mut XDisplay, window: XWindow) -> Vec<XAtom> {
         // Another application's window can close between the atom lookup and this
         // read, and an untrapped error ends the process, so the read is trapped and
         // a window that vanished answers an empty list.
-        let mut guard = ErrorGuard::new(xdisplay);
+        let mut guard = ErrorGuard::new(display);
         let status = XGetWindowProperty(
             xdisplay,
             window,
@@ -368,14 +375,15 @@ pub(crate) fn application_window_at(
         return None;
     }
     let own = toplevel_xid(window);
-    let xdisplay = xdisplay_for_window(window);
+    let display = gdk_display_for_window(window);
+    let xdisplay = unsafe { gdk_x11_display_get_xdisplay(display) };
     if xdisplay.is_null() {
         return None;
     }
     unsafe {
         let root = XDefaultRootWindow(xdisplay);
         let (mut children, mut count) = (std::ptr::null_mut::<XWindow>(), 0 as c_uint);
-        if !query_root_children(xdisplay, root, &mut children, &mut count) {
+        if !query_root_children(display, xdisplay, root, &mut children, &mut count) {
             return None;
         }
         let desktop_atom = XInternAtom(
@@ -384,12 +392,13 @@ pub(crate) fn application_window_at(
             0,
         );
         let search = CandidateQuery {
+            display,
             xdisplay,
             root,
             point,
             own,
             desktop_atom,
-            client_list: client_stacking_list(xdisplay, root),
+            client_list: client_stacking_list(display, xdisplay, root),
         };
         let mut found = None;
         // Back to front: the last child is drawn on top, so it is searched first.
@@ -419,23 +428,28 @@ pub(crate) fn application_window_at(
 /// the process on an error it was not asked to expect, which would take the pill
 /// down because another application quit at the wrong moment.
 ///
-/// gdk-sys exposes the trap as a push and a pop around the display, and GDK calls
-/// a pushed handler before the per-display one. `Drop` repeats the pop, so an
-/// early return cannot leave a trap behind and swallow the next error.
+/// The trap is a `GdkDisplay` call, not an Xlib one: it keeps its sequence range
+/// on the display object and installs GDK's own Xlib handler around the request.
+/// Handing it an Xlib `Display` makes GDK read that object as a `Gdk` instance and
+/// abort, so the two pointers are kept apart here and only this type holds the
+/// GDK one.
+///
+/// `Drop` repeats the pop, so an early return cannot leave a trap behind and
+/// swallow the next error.
 struct ErrorGuard {
-    xdisplay: *mut XDisplay,
+    display: *mut GdkDisplay,
     errors: c_int,
     popped: bool,
 }
 
 impl ErrorGuard {
-    /// Start trapping on `xdisplay`.
-    fn new(xdisplay: *mut XDisplay) -> Self {
+    /// Start trapping on `display`.
+    fn new(display: *mut GdkDisplay) -> Self {
         unsafe {
-            gdk_x11_display_error_trap_push(xdisplay);
+            gdk_x11_display_error_trap_push(display);
         }
         Self {
-            xdisplay,
+            display,
             errors: 0,
             popped: false,
         }
@@ -444,7 +458,7 @@ impl ErrorGuard {
     /// Stop trapping and report how many errors arrived meanwhile.
     fn finish(&mut self) -> c_int {
         if !self.popped {
-            self.errors = unsafe { gdk_x11_display_error_trap_pop(self.xdisplay) };
+            self.errors = unsafe { gdk_x11_display_error_trap_pop(self.display) };
             self.popped = true;
         }
         self.errors
@@ -462,13 +476,14 @@ impl Drop for ErrorGuard {
 /// Also the one place `XQueryTree` is called for the walk, so the child array is
 /// freed by the caller that allocates it rather than by two branches.
 fn query_root_children(
+    display: *mut GdkDisplay,
     xdisplay: *mut XDisplay,
     root: XWindow,
     children: &mut *mut XWindow,
     count: &mut c_uint,
 ) -> bool {
     let (mut root_return, mut parent_return) = (0 as XWindow, 0 as XWindow);
-    let mut guard = ErrorGuard::new(xdisplay);
+    let mut guard = ErrorGuard::new(display);
     let queried = unsafe {
         XQueryTree(
             xdisplay,
@@ -492,7 +507,11 @@ fn query_root_children(
 /// empty answer means the caller resolves each child through `WM_STATE` instead.
 /// The cap bounds the read; a desktop with more windows than that is searched by
 /// frame order for the remainder.
-fn client_stacking_list(xdisplay: *mut XDisplay, root: XWindow) -> Vec<XWindow> {
+fn client_stacking_list(
+    display: *mut GdkDisplay,
+    xdisplay: *mut XDisplay,
+    root: XWindow,
+) -> Vec<XWindow> {
     unsafe {
         let atom = XInternAtom(
             xdisplay,
@@ -505,7 +524,7 @@ fn client_stacking_list(xdisplay: *mut XDisplay, root: XWindow) -> Vec<XWindow> 
         let (mut actual_type, mut format) = (0 as XAtom, 0 as c_int);
         let (mut nitems, mut bytes_after) = (0 as c_ulong, 0 as c_ulong);
         let mut data: *mut c_uchar = std::ptr::null_mut();
-        let mut guard = ErrorGuard::new(xdisplay);
+        let mut guard = ErrorGuard::new(display);
         let status = XGetWindowProperty(
             xdisplay,
             root,
@@ -542,7 +561,7 @@ fn client_stacking_list(xdisplay: *mut XDisplay, root: XWindow) -> Vec<XWindow> 
 }
 
 /// Whether `window` carries this client's `WM_STATE`, asked under an error trap.
-unsafe fn has_wm_state(xdisplay: *mut XDisplay, window: XWindow) -> bool {
+unsafe fn has_wm_state(display: *mut GdkDisplay, xdisplay: *mut XDisplay, window: XWindow) -> bool {
     unsafe {
         let marker = XInternAtom(xdisplay, c"WM_STATE".as_ptr() as *const c_char, 0);
         if marker == 0 {
@@ -551,7 +570,7 @@ unsafe fn has_wm_state(xdisplay: *mut XDisplay, window: XWindow) -> bool {
         let (mut actual_type, mut format) = (0 as XAtom, 0 as c_int);
         let (mut nitems, mut bytes_after) = (0 as c_ulong, 0 as c_ulong);
         let mut data: *mut c_uchar = std::ptr::null_mut();
-        let mut guard = ErrorGuard::new(xdisplay);
+        let mut guard = ErrorGuard::new(display);
         let status = XGetWindowProperty(
             xdisplay,
             window,
@@ -580,15 +599,21 @@ unsafe fn has_wm_state(xdisplay: *mut XDisplay, window: XWindow) -> bool {
 /// the child's immediate descendants for one carrying that marker. A manager that
 /// nests a group window deeper than that leaves the child answered as itself, and
 /// the fallback is what keeps the walk from reporting nothing.
-unsafe fn resolve_client(xdisplay: *mut XDisplay, frame: XWindow, stacking: &[XWindow]) -> XWindow {
+unsafe fn resolve_client(
+    display: *mut GdkDisplay,
+    xdisplay: *mut XDisplay,
+    frame: XWindow,
+    stacking: &[XWindow],
+) -> XWindow {
     unsafe {
-        if client_rank(frame, stacking).is_some() || is_client_marker(has_wm_state(xdisplay, frame))
+        if client_rank(frame, stacking).is_some()
+            || is_client_marker(has_wm_state(display, xdisplay, frame))
         {
             return frame;
         }
         let (mut root_return, mut parent_return) = (0 as XWindow, 0 as XWindow);
         let (mut children, mut count) = (std::ptr::null_mut::<XWindow>(), 0 as c_uint);
-        let mut guard = ErrorGuard::new(xdisplay);
+        let mut guard = ErrorGuard::new(display);
         let queried = XQueryTree(
             xdisplay,
             frame,
@@ -608,7 +633,7 @@ unsafe fn resolve_client(xdisplay: *mut XDisplay, frame: XWindow, stacking: &[XW
         for index in 0..count as usize {
             let child = *children.add(index);
             if client_rank(child, stacking).is_some()
-                || is_client_marker(has_wm_state(xdisplay, child))
+                || is_client_marker(has_wm_state(display, xdisplay, child))
             {
                 client = Some(child);
                 break;
@@ -623,12 +648,17 @@ unsafe fn resolve_client(xdisplay: *mut XDisplay, frame: XWindow, stacking: &[XW
 ///
 /// A client's own `x`/`y` are relative to its frame and usually zero, so the
 /// corner is asked of the server rather than read from the attributes.
-fn window_rect(xdisplay: *mut XDisplay, window: XWindow, root: XWindow) -> Option<(c_int, c_int)> {
+fn window_rect(
+    display: *mut GdkDisplay,
+    xdisplay: *mut XDisplay,
+    window: XWindow,
+    root: XWindow,
+) -> Option<(c_int, c_int)> {
     let (mut left, mut top) = (0 as c_int, 0 as c_int);
     // `XTranslateCoordinates` reports the child under the translated point, which
     // this query does not use; it needs somewhere to write it.
     let (mut _child_under, mut child_of_root) = (0 as XWindow, 0 as XWindow);
-    let mut guard = ErrorGuard::new(xdisplay);
+    let mut guard = ErrorGuard::new(display);
     let ok = unsafe {
         XTranslateCoordinates(
             xdisplay,
@@ -650,6 +680,9 @@ fn window_rect(xdisplay: *mut XDisplay, window: XWindow, root: XWindow) -> Optio
 
 /// The state one candidate needs to answer whether it is the boundary.
 struct CandidateQuery {
+    /// The GDK display the trap needs. Kept alongside the Xlib connection
+    /// because the two are different objects and the trap wants this one.
+    display: *mut GdkDisplay,
     xdisplay: *mut XDisplay,
     root: XWindow,
     point: (f64, f64),
@@ -664,16 +697,19 @@ impl CandidateQuery {
     fn cover_at(&self, frame: XWindow) -> Option<WindowCover> {
         let xdisplay = self.xdisplay;
         unsafe {
-            let client = resolve_client(xdisplay, frame, &self.client_list);
+            let client = resolve_client(self.display, xdisplay, frame, &self.client_list);
             let mut attributes = XWindowAttributes::default();
-            let mut guard = ErrorGuard::new(xdisplay);
+            let mut guard = ErrorGuard::new(self.display);
             let ok = XGetWindowAttributes(xdisplay, client, &mut attributes);
             let errors = guard.finish();
             if errors != 0 || ok == 0 {
                 return None;
             }
-            let (left, top) = window_rect(xdisplay, client, self.root)?;
-            let is_desktop = is_desktop_type(&window_types(xdisplay, client), self.desktop_atom);
+            let (left, top) = window_rect(self.display, xdisplay, client, self.root)?;
+            let is_desktop = is_desktop_type(
+                &window_types(self.display, xdisplay, client),
+                self.desktop_atom,
+            );
             cover_verdict(
                 Some(&attributes),
                 self.own,
@@ -708,14 +744,21 @@ fn query_root_pointer(xdisplay: *mut XDisplay) -> (c_int, c_int) {
     }
 }
 
+/// The Xlib connection behind a window's display.
 fn xdisplay_for_window(window: &gtk::Window) -> *mut XDisplay {
+    unsafe { gdk_x11_display_get_xdisplay(gdk_display_for_window(window)) }
+}
+
+/// GDK's own `GdkDisplay` for a window, the object the `gdk_x11_display_*` calls
+/// want.
+///
+/// Separate from the Xlib connection on purpose: the two pointers are not
+/// interchangeable, and the error trap needs this one. It is always present once
+/// a window exists, so the answer is not fallible.
+fn gdk_display_for_window(window: &gtk::Window) -> *mut GdkDisplay {
     let display = window.display();
-    unsafe {
-        gdk_x11_display_get_xdisplay(
-            glib::translate::ToGlibPtr::<*mut gdk::ffi::GdkDisplay>::to_glib_none(&display).0
-                as *mut c_void,
-        )
-    }
+    glib::translate::ToGlibPtr::<*mut gdk::ffi::GdkDisplay>::to_glib_none(&display).0
+        as *mut GdkDisplay
 }
 
 fn toplevel_xid(window: &gtk::Window) -> Option<XWindow> {
