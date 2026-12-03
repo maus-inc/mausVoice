@@ -94,18 +94,53 @@ const isAlreadyStructuredList = (
 const hasNoteHeadings = (text: string): boolean =>
   text.split("\n").some((line) => NOTE_HEADING_RE.test(line.trim()));
 
+/** A fenced block, which every pass the engine runs over prose must keep whole. */
+const CODE_FENCE_RE = /(```[\s\S]*?```)/u;
+
+/**
+ * Run `transform` over the prose around each fenced block and keep the block
+ * byte for byte. A formatter that folds a snippet's line breaks, or a boundary
+ * pass that appends a stop after it, corrupts text the speaker dictated exactly.
+ */
+const mapAroundCodeFences = (
+  text: string,
+  transform: (segment: string) => string,
+): string => {
+  const segments = text.split(CODE_FENCE_RE);
+  if (segments.length === 1) return transform(text);
+  return segments
+    .map((segment, index) => (index % 2 === 1 ? segment : transform(segment)))
+    .filter((segment) => segment.length > 0)
+    .join("\n\n");
+};
+
+const collapseParagraph = (text: string): string =>
+  text
+    .replace(/\n{2,}/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+/** Collapse the paragraphs outside the fenced blocks, which keep their shape. */
+const collapseParagraphsOutsideCode = (text: string): string => {
+  const segments = text.split(CODE_FENCE_RE);
+  if (segments.length === 1) return collapseParagraph(text);
+  return segments
+    .map((segment, index) =>
+      index % 2 === 1 ? segment : collapseParagraph(segment),
+    )
+    .filter((segment) => segment.length > 0)
+    .join("\n\n");
+};
+
 const applyParagraphMode = (
   text: string,
   mode: LocalStyleProfile["paragraphs"],
 ): string => {
-  if (mode === "single") {
-    return text
-      .replace(/\n{2,}/g, " ")
-      .replace(/\s{2,}/g, " ")
-      .trim();
-  }
+  if (mode === "single") return collapseParagraphsOutsideCode(text);
   if (mode === "sentence") {
-    return splitIntoSentences(text).join("\n");
+    return mapAroundCodeFences(text, (segment) =>
+      segment.trim() ? splitIntoSentences(segment).join("\n") : "",
+    );
   }
   return text;
 };
@@ -164,12 +199,16 @@ export const applyLocalStyle = (
   if (!trimmed) return { text: trimmed, ruleIds: [] };
 
   const dictionaryTerms = options.dictionaryTerms ?? [];
-  const { text: corrected, ruleIds } = runLocalCorrections(
-    trimmed,
-    profile,
-    dictionaryTerms,
-    { language: options.language },
-  );
+  const corrections: string[] = [];
+  const corrected = mapAroundCodeFences(trimmed, (segment) => {
+    if (!segment.trim()) return "";
+    const result = runLocalCorrections(segment, profile, dictionaryTerms, {
+      language: options.language,
+    });
+    corrections.push(...result.ruleIds);
+    return result.text;
+  });
+  const ruleIds = [...new Set(corrections)];
   if (!corrected.trim()) return { text: corrected, ruleIds };
 
   const structured = profile.format === "bullets" || profile.format === "notes";
@@ -178,7 +217,11 @@ export const applyLocalStyle = (
     structured && isAlreadyStructuredList(corrected, noteHeadings);
   let formatted = alreadyStructured
     ? corrected
-    : applyFastStyleFormatting(corrected, FORMAT_TO_TONE[profile.format]);
+    : mapAroundCodeFences(corrected, (segment) =>
+        segment.trim()
+          ? applyFastStyleFormatting(segment, FORMAT_TO_TONE[profile.format])
+          : "",
+      );
 
   if (profile.format === "bullets") {
     formatted = applyListMarker(formatted, profile.listMarker);

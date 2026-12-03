@@ -915,6 +915,63 @@ const firstCharLength = (text: string, index: number): number => {
   return codePoint !== undefined && codePoint > 0xffff ? 2 : 1;
 };
 
+/**
+ * Where the sentence before this boundary ends, and the whitespace and absorbed
+ * conjunction the cut leaves in its place.
+ */
+const boundaryCut = (
+  text: string,
+  token: Token,
+  boundary: Boundary,
+  cursor: number,
+): { cut: number; separator: string } => {
+  let cut = token.start;
+  while (cut > cursor && /\s/u.test(text.charAt(cut - 1))) cut -= 1;
+  // The cut walked back over the whitespace before the token, so that run is
+  // read here and a break the speaker dictated survives the cut.
+  const afterAbsorbed =
+    token.end <= boundary.textStart
+      ? text.slice(token.end, boundary.textStart)
+      : "";
+  return { cut, separator: text.slice(cut, token.start) + afterAbsorbed };
+};
+
+/**
+ * A dictated paragraph break is a pause the speaker made, so the mark goes
+ * before the break and the break keeps its newline without the spaces around it.
+ * Anything else becomes the single space a sentence break reads as.
+ */
+const separatorText = (separator: string): string =>
+  separator.includes("\n")
+    ? separator
+        .split("\n")
+        .map((line) => line.trimEnd())
+        .join("\n")
+    : " ";
+
+/**
+ * The first character of the new sentence. A boundary that lands inside quoted,
+ * code or dictionary text must not change its case: the speaker's own words are
+ * what the span protects.
+ */
+const boundaryHead = (
+  text: string,
+  tokenStart: number,
+  mark: string,
+  capitalize: boolean,
+  spans: readonly ProtectedSpan[],
+  width: number,
+): string => {
+  const insideSpan = spans.some(
+    (span) => span.start <= tokenStart && tokenStart < span.end,
+  );
+  const source =
+    capitalize && mark !== "," && !insideSpan
+      ? capitalizeAt(text, tokenStart)
+      : text;
+  return source.slice(tokenStart, tokenStart + width);
+};
+
 const assemble = (
   text: string,
   tokens: readonly Token[],
@@ -926,48 +983,27 @@ const assemble = (
   let out = "";
   let cursor = 0;
   for (const boundary of boundaries) {
-    let cut = tokens[boundary.index].start;
-    while (cut > cursor && /\s/u.test(text.charAt(cut - 1))) cut -= 1;
+    const { cut, separator } = boundaryCut(
+      text,
+      tokens[boundary.index],
+      boundary,
+      cursor,
+    );
     out += text.slice(cursor, cut);
     // A boundary replaces a weak trailing mark rather than stacking on it. The
     // speaker dictated "Tuesday," and the next clause starts a sentence, so the
     // comma goes and the full stop takes its place, not "Tuesday,.".
     if (boundary.mark !== ",") out = out.replace(/[,;:]$/u, "");
-    // A dictated paragraph break is a pause the speaker made. Collapsing it to
-    // a space would merge two paragraphs, so the mark goes before the break.
-    // The conjunction the cut absorbed is dropped either way, or the break
-    // would carry it into the new sentence.
-    const tokenStart = tokens[boundary.index].start;
-    const absorbed = tokens[boundary.index];
-    // The cut walked back over the whitespace before the token, so that run is
-    // read here and a break the speaker dictated survives the cut.
-    const beforeToken = text.slice(cut, tokenStart);
-    const afterAbsorbed =
-      absorbed.end <= boundary.textStart
-        ? text.slice(absorbed.end, boundary.textStart)
-        : "";
-    const separator = beforeToken + afterAbsorbed;
-    out += boundary.mark;
-    // A dictated break keeps its newline and loses the spaces around it, so the
-    // mark never leaves a trailing space at the end of a line.
-    out += separator.includes("\n")
-      ? separator
-          .split("\n")
-          .map((line) => line.trimEnd())
-          .join("\n")
-      : " ";
-    // A boundary that lands inside quoted, code or dictionary text must not
-    // change its case: the speaker's own words are what the span protects.
-    const insideSpan = spans.some(
-      (span) =>
-        span.start <= boundary.textStart && boundary.textStart < span.end,
-    );
-    const head =
-      capitalize && boundary.mark !== "," && !insideSpan
-        ? capitalizeAt(text, boundary.textStart)
-        : text;
     const width = firstCharLength(text, boundary.textStart);
-    out += head.slice(boundary.textStart, boundary.textStart + width);
+    out += boundary.mark + separatorText(separator);
+    out += boundaryHead(
+      text,
+      boundary.textStart,
+      boundary.mark,
+      capitalize,
+      spans,
+      width,
+    );
     cursor = boundary.textStart + width;
   }
   return out + text.slice(cursor);

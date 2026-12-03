@@ -169,6 +169,37 @@ describe("local style engine", () => {
     expect(tokens.filter((token) => glued.has(token))).toEqual([]);
   });
 
+  it("keeps a fenced block byte for byte", () => {
+    // A formatter that folds the block's line breaks turns a snippet the speaker
+    // dictated exactly into one unreadable line, and a boundary pass that ends
+    // the block with a stop corrupts it further.
+    const input =
+      "code below\n\n```\nconst a = 1;\n\nconst b = 2;\n```\n\nthanks";
+    expect(run(input)).toBe(
+      "Code below.\n\n```\nconst a = 1;\n\nconst b = 2;\n```\n\nThanks.",
+    );
+  });
+
+  it("keeps a fenced block on its own lines in single paragraph mode", () => {
+    const input = "code below\n\n```\nconst a = 1;\n```\n\nthanks";
+    expect(run(input, { paragraphs: "single" })).toBe(
+      "Code below.\n\n```\nconst a = 1;\n```\n\nThanks.",
+    );
+  });
+
+  it("does not split a sentence inside a fenced block", () => {
+    const input = "```\nconst a = 1.5;\n```";
+    expect(run(input, { paragraphs: "sentence" })).toBe(input);
+  });
+
+  it("treats an unbalanced fence as prose", () => {
+    // Without a closing marker there is no block to keep, so the text takes the
+    // ordinary prose path rather than pretending the dictation was valid.
+    expect(run("code below\n\n```\nconst a = 1;")).toBe(
+      "Code below\n\n``` Const a = 1.",
+    );
+  });
+
   it("keeps a space after a sentence at a chunk seam", () => {
     // Over the 15,000 character cap, so the seam falls inside a run of
     // sentences rather than after the last one.
