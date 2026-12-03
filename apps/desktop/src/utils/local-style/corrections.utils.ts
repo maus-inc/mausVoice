@@ -135,7 +135,10 @@ const applyRule = (
 // Speech cleanup
 // ---------------------------------------------------------------------------
 
-const SEPARATOR = /[,\s]/u;
+// Commas and horizontal whitespace only. A dictated paragraph break is a
+// separator the speaker asked for, and a scan that walked across it would join
+// two paragraphs because a filler sat between them.
+const SEPARATOR = /[, \t\r]/u;
 
 const eatSeparatorsBefore = (text: string, start: number): number => {
   let index = start;
@@ -694,9 +697,22 @@ const AGREEMENT_RULES: ReadonlyArray<PatternRule> = [
     // Only the plain agreement error is repaired. "that were" is also the
     // irrealis form, as in "I wish that were true", and the subjunctive is
     // correct English, so the rule leaves it alone.
-    ruleId: "grammar.demonstrative-singular",
+    ruleId: "grammar.this-singular",
     category: "grammar",
-    pattern: /\b(this|that)\s+are\b/giu,
+    pattern: /\b(this)\s+are\b/giu,
+    priority: 45,
+    confidence: 0.85,
+    replacement: (match) => `${match[1] ?? ""} is`,
+  },
+  {
+    // "that are" is usually a relative clause, as in "the files that are
+    // empty", where "that" is a pronoun for the plural noun and the verb is
+    // already right. A relative clause cannot open a sentence, so the rewrite
+    // only runs where one cannot start: the beginning of the text or directly
+    // after a sentence terminator.
+    ruleId: "grammar.that-singular",
+    category: "grammar",
+    pattern: /(?<=^|[.!?…。！？]\s)(that)\s+are\b/giu,
     priority: 45,
     confidence: 0.85,
     replacement: (match) => `${match[1] ?? ""} is`,
@@ -1365,7 +1381,11 @@ const applyCleanupRules = (
     );
   }
   if (profile.cleanup.spokenForms) {
-    text = applySpokenFormsOutsideProtected(text, dictionaryTerms);
+    const written = applySpokenFormsOutsideProtected(text, dictionaryTerms);
+    if (written !== text) {
+      trace.push("spoken-forms.written");
+      text = written;
+    }
   }
   return text;
 };
