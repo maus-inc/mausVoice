@@ -37,6 +37,10 @@ const { listTonesMock, setSelectedToneIdMock, setPreferencesMock } = vi.hoisted(
 );
 
 vi.mock("../repos", () => ({
+  getAppTargetRepo: () => ({
+    listAppTargets: vi.fn(() => Promise.resolve([])),
+    upsertAppTarget: vi.fn((target: unknown) => Promise.resolve(target)),
+  }),
   getToneRepo: () => ({
     listTones: listTonesMock,
     upsertTone: vi.fn((tone: unknown) => Promise.resolve(tone)),
@@ -147,6 +151,25 @@ describe("writing style switch channels share one state transition", () => {
       expect(getAppState().userPrefs?.activeToneId).toBe(activeToneId);
     },
   );
+
+  it("clears an app assignment that pointed at the deleted style", async () => {
+    produceAppState((draft) => {
+      draft.appTargetById.mail = {
+        id: "mail",
+        name: "Mail",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        toneId: "email",
+        iconPath: null,
+        pasteKeybind: null,
+        insertionMethod: null,
+        typingSpeedMs: null,
+      };
+    });
+
+    await deleteTone("email");
+
+    expect(getAppState().appTargetById.mail.toneId).toBeNull();
+  });
 
   it("persists the cleared default when deleting the active style", async () => {
     produceAppState((draft) => {
