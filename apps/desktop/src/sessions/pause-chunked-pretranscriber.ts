@@ -1,6 +1,7 @@
 import type { TranscribeAudioMetadata } from "../types/transcription-metadata.types";
 import type { StopRecordingResponse } from "../types/transcription-session.types";
 import { withTimeout } from "../utils/timeout.utils";
+import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 
 export type PretranscribedChunk = {
   text: string;
@@ -34,6 +35,13 @@ const FLOOR_RISE = 0.0005;
 const PEAK_DECAY = 0.9995;
 /** How long a cancelled span gets to unwind before the fallback proceeds. */
 const SPAN_SETTLE_TIMEOUT_MS = 2_000;
+
+/**
+ * Healthy span collection gets a third of the outer finalization bound. The
+ * two-second constant is only for settling a request after cancellation; using
+ * it here would discard a span that is still transcribing normally.
+ */
+const SPAN_COLLECT_TIMEOUT_MS = Math.floor(FINALIZATION_BOUNDS.outerMs / 3);
 
 const NO_SPACE_SCRIPT =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\u3000-\u303f\uff00-\uffef]/u;
@@ -258,7 +266,7 @@ export class PauseChunkedPretranscriber {
     let timedOut = false;
     const chunks = await withTimeout(
       this.collectChunks(spans),
-      SPAN_SETTLE_TIMEOUT_MS,
+      SPAN_COLLECT_TIMEOUT_MS,
       "Pretranscription span settlement",
     ).catch(() => {
       timedOut = true;

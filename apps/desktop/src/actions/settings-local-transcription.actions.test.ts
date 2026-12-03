@@ -231,6 +231,38 @@ describe("refreshLocalTranscriptionModelStatuses", () => {
     ).toEqual(["tiny", "base"]);
   });
 
+  it("does not let an API-mode call supersede a local refresh", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+    let resolveList:
+      ((value: LocalTranscriptionModelStatusMap) => void) | undefined;
+    manager.listModelStatuses.mockImplementation(
+      () =>
+        new Promise<LocalTranscriptionModelStatusMap>((resolve) => {
+          resolveList = resolve;
+        }),
+    );
+    manager.getModelStatus.mockImplementation(
+      ({ model }: { model: LocalWhisperModel }) =>
+        Promise.resolve(status(model, true, true)),
+    );
+
+    const local = refreshLocalTranscriptionModelStatuses();
+    await vi.waitFor(() =>
+      expect(manager.listModelStatuses).toHaveBeenCalledTimes(1),
+    );
+    produceAppState((draft) => {
+      draft.settings.aiTranscription.mode = "api";
+    });
+    await expect(refreshLocalTranscriptionModelStatuses()).resolves.toBeNull();
+    resolveList?.(statusMap({ tiny: status("tiny", true, true) }));
+    await local;
+
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement
+        .modelStatusesLoading,
+    ).toBe(false);
+  });
+
   it("keeps the newest result when an older refresh resolves last", async () => {
     seedState({ modelSize: "tiny", statuses: statusMap({}) });
     let resolveFirst:

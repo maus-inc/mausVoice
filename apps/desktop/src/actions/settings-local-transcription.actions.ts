@@ -153,11 +153,14 @@ export const refreshLocalTranscriptionModelStatuses = async ({
 }: {
   showErrors?: boolean;
 } = {}): Promise<LocalTranscriptionModelStatusMap | null> => {
-  const refreshGeneration = (modelStatusRefreshGeneration += 1);
   const state = getAppState();
   if (getEffectiveTranscriptionMode(state) !== "local") {
     return null;
   }
+  // Only a local refresh owns the loading lifecycle, so only it may supersede
+  // an earlier one. An API-mode call returns before this point and leaves the
+  // in-flight local refresh able to clear `modelStatusesLoading`.
+  const refreshGeneration = (modelStatusRefreshGeneration += 1);
 
   const preferGpu = getPreferGpu(state);
   const sidecarManager = getLocalTranscriptionSidecarManager();

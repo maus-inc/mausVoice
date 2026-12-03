@@ -527,15 +527,11 @@ export const AITranscriptionConfiguration = ({
       return;
     }
 
-    const fallbackModel = LOCAL_MODEL_OPTIONS.find((option) =>
-      isLocalTranscriptionModelSelectable(transcription, option.value),
-    )?.value;
-
-    if (!fallbackModel || fallbackModel === modelValue) {
-      return;
-    }
-
-    void setPreferredTranscriptionModelSize(fallbackModel).catch(() => {});
+    // Only a validated candidate may be chosen automatically. An unchecked
+    // model is selectable by hand so it can be validated, but falling back to
+    // one would validate it, reset the other candidate to unchecked, and let
+    // the next pass pick that one again.
+    void selectValidLocalTranscriptionFallbackModel().catch(() => {});
   }, [
     transcription,
     localTranscriptionConfig.modelStatusesLoaded,

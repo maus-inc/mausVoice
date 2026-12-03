@@ -83,7 +83,12 @@ export const finalizeTimedOutWarning = (timeoutMs: number): string =>
  */
 export const finalizeFailedWarning = (error: unknown): string => {
   const raw = error instanceof Error ? error.message : String(error);
-  const reason = raw.split(/\r\n|\r|\n/)[0].trim();
+  // The template supplies the sentence period, so a reason that already ends
+  // with punctuation would otherwise render as `..`.
+  const reason = raw
+    .split(/\r\n|\r|\n/)[0]
+    .trim()
+    .replace(/[.!?]+$/, "");
   const capped = reason.length > 240 ? `${reason.slice(0, 237)}...` : reason;
   const intl = getIntl();
   return intl.formatMessage(

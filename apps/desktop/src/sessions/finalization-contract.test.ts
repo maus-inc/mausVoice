@@ -115,4 +115,10 @@ describe("finalizeFailedWarning", () => {
       "Transcription failed: first.",
     );
   });
+
+  it("does not double the reason's terminal period", () => {
+    expect(finalizeFailedWarning(new Error("model failed to load."))).toBe(
+      "Transcription failed: model failed to load.",
+    );
+  });
 });
