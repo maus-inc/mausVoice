@@ -3485,6 +3485,12 @@ fn arm_drag(hwnd: HWND, state: &PillState) {
     state.long_press_elapsed.set(0.0);
     // Enter drag mode directly (skip balloon pop for snappy interaction).
     state.dragging.set(true);
+    // Re-read the application window on the next frame. The query is polled on an
+    // interval, so without this the first frames of a drag are shaped by a
+    // measurement up to half a second old -- the pill arrives at a window edge either
+    // already pressed into it or still visibly round, at exactly the moment the user
+    // is watching it move. GTK has always done this; these two never did.
+    state.boundary.borrow_mut().invalidate();
     reset_monitor_topology(&mut state.last_monitor_topology.borrow_mut());
     state.drag_cancelled.set(false);
     // A save still owed from the previous gesture belongs to a drop the user

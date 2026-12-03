@@ -702,19 +702,27 @@ impl EdgeContact {
     /// The dominant side on each axis as `(depth, side)`, matching
     /// [`WindowContact`]'s convention: `+1` presses the far edge inward.
     fn axes(self) -> ((f64, i8), (f64, i8)) {
-        let pick = |min: f64, max: f64| {
+        // The two axes name their directions with different constants, because the
+        // constants name a *direction* and not a side: `PRESS_RIGHT` is `+1`, which
+        // on the x axis is the left edge and on the y axis would be nonsense. Using
+        // the x pair for both -- which this did -- made a pill pressed into the
+        // floor report `PRESS_RIGHT`, so `compose_contact` handed the renderer a
+        // horizontal direction for a vertical press and the pill deformed sideways
+        // instead of downward. The `min` side of either axis is the left/top edge,
+        // and meeting it pushes toward larger coordinates.
+        let pick = |min: f64, max: f64, low: i8, high: i8| {
             let (min, max) = (min.clamp(0.0, 1.0), max.clamp(0.0, 1.0));
             if min > max {
-                (min, PRESS_LEFT)
+                (min, low)
             } else if max > 0.0 {
-                (max, PRESS_RIGHT)
+                (max, high)
             } else {
                 (0.0, 0)
             }
         };
         (
-            pick(self.depth_min_x, self.depth_max_x),
-            pick(self.depth_min_y, self.depth_max_y),
+            pick(self.depth_min_x, self.depth_max_x, PRESS_RIGHT, PRESS_LEFT),
+            pick(self.depth_min_y, self.depth_max_y, PRESS_BOTTOM, PRESS_TOP),
         )
     }
 }
@@ -1631,14 +1639,33 @@ mod tests {
         let floor = EdgeContact::of_pressure(0.0, 0.0, 0.0, EDGE_PRESS_SPAN);
         let ((dx, sx), (dy, sy)) = floor.axes();
         assert_eq!((dx, sx), (0.0, 0), "the horizontal axis is untouched");
-        assert_eq!((dy, sy), (1.0, PRESS_RIGHT));
+        // The floor pushes the pill *up*, which is `PRESS_TOP`. This asserted
+        // `PRESS_RIGHT` -- a horizontal direction on the vertical axis -- and that
+        // is exactly the pair `axes` was returning, so the test could not see it.
+        assert_eq!((dy, sy), (1.0, PRESS_TOP));
         // Halfway in gives half the press, so the indication builds instead of
         // appearing.
         let half = EdgeContact::of_pressure(0.0, 0.0, 0.0, EDGE_PRESS_SPAN / 2.0);
         assert!((half.axes().1 .0 - 0.5).abs() < 1e-12);
+        assert_eq!(half.axes().1 .1, PRESS_TOP);
         // The top edge is the other sign on the same axis.
         let ceiling = EdgeContact::of_pressure(0.0, 0.0, EDGE_PRESS_SPAN, 0.0);
-        assert_eq!(ceiling.axes().1, (1.0, PRESS_LEFT));
+        assert_eq!(ceiling.axes().1, (1.0, PRESS_BOTTOM));
+        // And the horizontal axis names its own sides, not the vertical ones.
+        assert_eq!(
+            EdgeContact::of_pressure(EDGE_PRESS_SPAN, 0.0, 0.0, 0.0)
+                .axes()
+                .0,
+            (1.0, PRESS_RIGHT),
+            "the left edge pushes the pill right"
+        );
+        assert_eq!(
+            EdgeContact::of_pressure(0.0, EDGE_PRESS_SPAN, 0.0, 0.0)
+                .axes()
+                .0,
+            (1.0, PRESS_LEFT),
+            "the right edge pushes the pill left"
+        );
     }
 
     /// A press must strengthen as the hand keeps pushing, and the applied rectangle
@@ -1785,7 +1812,11 @@ mod tests {
         let both = compose_contact(window, edge);
         // The edge is deeper, so it owns the axis rather than adding to the window.
         assert!((both.depth_x - 1.0).abs() < 1e-12, "got {}", both.depth_x);
-        assert_eq!(both.toward_x, PRESS_RIGHT);
+        // The edge in this fixture is a *right* edge (`depth_max_x`), and meeting a
+        // right edge pushes the pill left, opposite the window it just beat. This
+        // asserted `PRESS_RIGHT` because `axes` was returning the x-axis constants
+        // for both axes; the side is the point of the assertion, not the depth.
+        assert_eq!(both.toward_x, PRESS_LEFT);
         // And a shallow edge loses to a deep window.
         let shallow = EdgeContact::of_pressure(0.0, EDGE_PRESS_SPAN * 0.1, 0.0, 0.0);
         let window_wins = compose_contact(window, shallow);
@@ -1809,7 +1840,11 @@ mod tests {
         let edge = EdgeContact::of_pressure(0.0, 0.0, 0.0, EDGE_PRESS_SPAN);
         let both = compose_contact(window, edge);
         assert_eq!(both.toward_x, PRESS_RIGHT);
-        assert_eq!(both.toward_y, PRESS_RIGHT);
+        // A vertical press must stay vertical. This read `PRESS_RIGHT` -- the
+        // horizontal constant -- which is the bug this test was written to guard
+        // against and could not see, because it asserted the same wrong value the
+        // code produced.
+        assert_eq!(both.toward_y, PRESS_TOP);
         assert!((both.depth_x - 1.0).abs() < 1e-12);
         assert!((both.depth_y - 1.0).abs() < 1e-12);
     }

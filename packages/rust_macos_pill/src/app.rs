@@ -2133,13 +2133,16 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
                 rust_pill_shared::edge::MonitorRect::without_id(w.x, w.y, w.width, w.height)
             });
             rust_pill_shared::boundary::compose_contact(
+                // The window half is measured under reduced motion too. `calm()` is
+                // what the preference asks for and it is applied once, inside the rig:
+                // it keeps the border lift and the contact ring and pins the scales at
+                // 1.0. Answering `None` here instead discarded the measurement before
+                // the rig could show it, so a user who asked for less motion got no
+                // indication at all when the pill met a window -- the same bug the
+                // rig's own reduced-motion branch was fixed for.
                 rust_pill_shared::boundary::window_contact(
                     pill_rect,
-                    if rm {
-                        None
-                    } else {
-                        foreground_window_at(point)
-                    },
+                    foreground_window_at(point),
                     monitor,
                 ),
                 // The drag frame's own measurement when a drag is live, because it is
@@ -2519,6 +2522,12 @@ fn arm_drag(state: &PillState, window: id) {
     state.long_press_elapsed.set(0.0);
     // Enter drag mode directly (skip balloon pop for snappy interaction).
     state.dragging.set(true);
+    // Re-read the application window on the next frame. The query is polled on an
+    // interval, so without this the first frames of a drag are shaped by a
+    // measurement up to half a second old -- the pill arrives at a window edge either
+    // already pressed into it or still visibly round, at exactly the moment the user
+    // is watching it move. GTK has always done this; these two never did.
+    state.boundary.borrow_mut().invalidate();
     state.drag_cancelled.set(false);
     // A drag is in flight from here, so a display change from now on makes the
     // drop suspect. This also discards the previous gesture's deadline, which

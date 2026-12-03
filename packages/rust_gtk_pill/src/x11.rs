@@ -125,6 +125,12 @@ struct XWindowAttributes {
     your_event_mask: c_long,
     do_not_propagate_mask: c_long,
     override_redirect: c_int,
+    // `Screen *screen`. Xlib writes this trailing field on every successful
+    // `XGetWindowAttributes`, so a struct that stops at `override_redirect` leaves
+    // the call writing past the end of the buffer and into whatever the stack put
+    // next. It is never read here -- the walk uses the attributes' geometry, not the
+    // screen pointer -- but it has to exist for the call to be safe.
+    screen: *mut c_void,
 }
 
 impl Default for XWindowAttributes {
@@ -1744,14 +1750,16 @@ mod xlib_layout_tests {
     }
 
     #[test]
-    fn the_struct_ends_where_xlib_puts_the_screen() {
-        // The struct stops deliberately at `override_redirect`, the last field
-        // this code reads. In Xlib the next member is `screen`, a pointer at
-        // offset 128, so a struct that is 128 bytes long here has the same extent
-        // as Xlib's up to the last field used. A missing or misordered field would
-        // move that boundary.
-        assert_eq!(std::mem::size_of::<XWindowAttributes>(), 128);
+    fn the_struct_is_as_long_as_xlib_writes() {
+        // Xlib's `XWindowAttributes` ends with `Screen *screen`, and
+        // `XGetWindowAttributes` writes every member. A struct that stops at
+        // `override_redirect` is 128 bytes long while Xlib writes 136, so the call
+        // wrote eight bytes past the end of the buffer on every successful query.
+        // This test used to assert 128 and call it correct, which pinned the
+        // overflow in place instead of catching it.
         assert_eq!(offset_of!(XWindowAttributes, override_redirect), 120);
+        assert_eq!(offset_of!(XWindowAttributes, screen), 128);
+        assert_eq!(std::mem::size_of::<XWindowAttributes>(), 136);
     }
 
     #[test]
