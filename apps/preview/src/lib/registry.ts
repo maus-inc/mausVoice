@@ -1615,7 +1615,7 @@ export const REGISTRY: RegistryEntry[] = [
   // ─── Layout ─────────────────────────────────────────────────────
   {
     id: "layout",
-    name: "PageLayout · SplitLayout · Section · SettingSection · FadingScrollArea · ScrollListPage",
+    name: "PageLayout · SplitLayout · Section · SettingSection · FadingScrollArea · CollapsingHeaderPage · ScrollListPage",
     category: "layout",
     status: "reused",
     sources: [
@@ -1624,6 +1624,8 @@ export const REGISTRY: RegistryEntry[] = [
       `${D}components/common/Section.tsx`,
       `${D}components/common/SettingSection.tsx`,
       `${D}components/common/FadingScrollArea.tsx`,
+      `${D}components/common/CollapsingHeaderPage.tsx`,
+      `${D}components/common/collapsingHeader.ts`,
       `${D}components/common/ScrollListPage.tsx`,
     ],
     usedIn: [
@@ -1631,6 +1633,7 @@ export const REGISTRY: RegistryEntry[] = [
       `${D}components/dictionary/DictionaryPage.tsx (ScrollList)`,
       `${D}components/styling/*Layout.tsx (ScrollList)`,
       `${D}components/transcriptions/TranscriptionsPage.tsx (ScrollList)`,
+      `${D}components/settings/SettingsLayout.tsx (CollapsingHeader)`,
       `${D}components/chats/ConversationLayout.tsx + ConversationListLayout.tsx (Fading)`,
       `${D}components/settings/*.tsx (Section/SettingSection)`,
       `${D}components/root/AppWrapper.tsx + ErrorBoundary.tsx (PageLayout)`,
