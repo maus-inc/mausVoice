@@ -195,24 +195,24 @@ export const clearDeletedToneAssignments = async (
   const stale = Object.values(getAppState().appTargetById).filter(
     (target) => target.toneId != null && toneIds.has(target.toneId),
   );
-  let cleared = true;
-  for (const target of stale) {
-    // One failed write must not stop the others, and the caller must not report
-    // success while a target still points at the style that is gone. The guard
-    // reads the row inside the queued write, so a style the person assigned
-    // while this clear waited is kept.
-    const done = await updateAppTarget(
-      target.id,
-      { toneId: null },
-      (existing) => existing.toneId != null && toneIds.has(existing.toneId),
-    ).catch((error: unknown) => {
-      console.error("Failed to clear a deleted app target style", error);
-      showAppTargetSaveError();
-      return false;
-    });
-    if (!done) cleared = false;
-  }
-  return cleared;
+  // One failed write must not stop the others, and the caller must not report
+  // success while a target still points at the style that is gone. The guard
+  // reads the row inside the queued write, so a style the person assigned while
+  // this clear waited is kept.
+  const results = await Promise.all(
+    stale.map((target) =>
+      updateAppTarget(
+        target.id,
+        { toneId: null },
+        (existing) => existing.toneId != null && toneIds.has(existing.toneId),
+      ).catch((error: unknown) => {
+        console.error("Failed to clear a deleted app target style", error);
+        showAppTargetSaveError();
+        return false;
+      }),
+    ),
+  );
+  return results.every(Boolean);
 };
 
 export const setAppTargetPasteKeybind = async (

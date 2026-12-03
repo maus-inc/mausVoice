@@ -951,7 +951,10 @@ const assemble = (
     // A dictated break keeps its newline and loses the spaces around it, so the
     // mark never leaves a trailing space at the end of a line.
     out += separator.includes("\n")
-      ? separator.replace(/[^\S\n]+(?=\n)/gu, "").replace(/[^\S\n]+$/u, "")
+      ? separator
+          .split("\n")
+          .map((line) => line.trimEnd())
+          .join("\n")
       : " ";
     // A boundary that lands inside quoted, code or dictionary text must not
     // change its case: the speaker's own words are what the span protects.

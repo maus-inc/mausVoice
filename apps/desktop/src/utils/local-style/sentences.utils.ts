@@ -46,8 +46,11 @@ const isClockTime = (text: string, index: number): boolean =>
   /^[ap]\.m\.$/iu.test(text.slice(Math.max(0, index - 1), index + 3)) ||
   /^[ap]\.m\.$/iu.test(text.slice(Math.max(0, index - 3), index + 1));
 
-const wordBefore = (text: string, index: number): string =>
-  /([\p{L}]+)$/u.exec(text.slice(Math.max(0, index - 20), index))?.[1] ?? "";
+const wordBefore = (text: string, index: number): string => {
+  let start = index;
+  while (start > 0 && /\p{L}/u.test(text.charAt(start - 1))) start -= 1;
+  return text.slice(start, index);
+};
 
 const endsAbbreviation = (text: string, index: number): boolean => {
   if (isClockTime(text, index)) return true;
