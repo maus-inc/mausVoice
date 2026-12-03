@@ -662,11 +662,43 @@ describe("SettingsLayout", () => {
 
     // A search hit navigates to the row's anchor. The shell must leave that
     // scroll to the anchor rather than snap the column to the top first.
-    scroller.scrollTop = 300;
     setQuery("incognito");
+    scroller.scrollTop = 300;
     press("Enter");
     expect(railCurrent()).toBe("Privacy and data");
     expect(scroller.scrollTop).toBe(300);
+  });
+
+  it("returns the column to the top when a search replaces the page", async () => {
+    await render("/dashboard/settings/dictation");
+    const scroller = requireElement(
+      container.querySelector("[data-collapsing-header-scroller]"),
+      "the pane scroller",
+    );
+    const bandTitle = () =>
+      container.querySelector("[data-collapsing-header-scroller] h1")
+        ?.textContent;
+    scroller.scrollTop = 300;
+
+    // The results are another content under the band. Typed on a scrolled
+    // page, the first matches must not open above the offset the page was
+    // read at, out of sight.
+    setQuery("incognit");
+    expect(bandTitle()).toBe("Search settings");
+    expect(scroller.scrollTop).toBe(0);
+
+    // Typing on narrows the same results, which must stay where they were
+    // scrolled to.
+    scroller.scrollTop = 120;
+    setQuery("incognito");
+    expect(scroller.scrollTop).toBe(120);
+
+    // Clearing the query is the page coming back, and it opens at its top
+    // like any other change of content under the band.
+    scroller.scrollTop = 200;
+    setQuery("");
+    expect(bandTitle()).toBe("Dictation");
+    expect(scroller.scrollTop).toBe(0);
   });
 
   it("returns the column to the top for a link to a row the page does not have", async () => {

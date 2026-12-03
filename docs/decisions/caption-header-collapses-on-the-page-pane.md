@@ -97,7 +97,12 @@ would have to reproduce.
    link to a row that is not there resets the page to its top like any other
    page change. The verdict is filed against the hash it ran for, so a late
    lookup can never be read against the next address. A hash in any other
-   form is never looked up, so it owns nothing and the page resets.
+   form is never looked up, so it owns nothing and the page resets. The
+   search results are another content under the band, named by it, and no
+   anchor owns the scroll while they stand in for the page: the key names
+   them for as long as a query is active, so they open at the top and typing
+   on does not move them, and clearing the query hands the key back, so the
+   page returns at the top unless a live anchor owns the scroll.
 10. Below a 420px window height the band does not collapse. The query is one
    named constant that the engine and the shell both read: the engine writes
    no progress there, so the subtitle stays live, and the shell's rule that

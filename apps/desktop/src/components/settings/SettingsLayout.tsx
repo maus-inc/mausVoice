@@ -415,6 +415,12 @@ export const SettingsLayout = () => {
   };
 
   const searching = query.trim().length > 0;
+  // The results panel is another content under the band, which its title
+  // says. Like a page change it opens at the top: typed on a scrolled page,
+  // the first matches would otherwise sit above the offset the page was read
+  // at. When the page comes back the key is the anchor hook's again, so a
+  // live anchor still owns the scroll.
+  const paneKey = searching ? "search-results" : paneResetKey;
   return (
     <SettingsFocusContext.Provider value={focusSetting}>
       <SettingsHighlightContext.Provider value={highlight}>
@@ -492,7 +498,7 @@ export const SettingsLayout = () => {
                 // otherwise open at the previous one's scroll position. The
                 // anchor hook says who owns the scroll: a live anchor, or the
                 // page when there is none or the link is stale.
-                resetKey={paneResetKey}
+                resetKey={paneKey}
               >
                 {searching ? (
                   <SettingsSearchResults hits={hits} onSelect={openHit} />

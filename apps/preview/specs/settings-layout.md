@@ -32,7 +32,7 @@ The caption collapse is the shared `CollapsingHeaderPage` motion (see `layout`):
 - Current page marked with `aria-current="page"`.
 - Search: idle, matching results, empty results, keyboard shortcut focus, Escape clears the query.
 - Re-entry redirects to the remembered Settings page.
-- Search replaces the page with results and the band names them "Search settings"; clearing the query restores the page heading.
+- Search replaces the page with results that open at the top of the pane and the band names them "Search settings"; typing on leaves the results where they are scrolled, and clearing the query restores the page heading and the page at the top, unless a hash deep link keeps its own anchor scroll.
 
 ## Accessibility
 
