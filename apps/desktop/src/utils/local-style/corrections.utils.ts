@@ -29,9 +29,12 @@ import type {
 import { applyLocalEdits } from "./edits.utils";
 import { localStyleConfidenceFloor } from "./profiles.utils";
 import { restorePunctuation } from "./punctuation.utils";
-import { isAbbreviationDot } from "./sentences.utils";
+import {
+  isAbbreviationDot,
+  isProtectedIndex,
+  sentenceSpans,
+} from "./sentences.utils";
 import type { SentenceSpan } from "./sentences.utils";
-import { isProtectedIndex, sentenceSpans } from "./sentences.utils";
 import type { ProtectedSpan, ProtectedSpanKind } from "./protected-spans.utils";
 import {
   findProtectedSpans,
