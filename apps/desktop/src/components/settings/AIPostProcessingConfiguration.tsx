@@ -56,6 +56,7 @@ export const AIPostProcessingConfiguration = () => {
         ariaLabel={intl.formatMessage({
           defaultMessage: "Post-processing mode",
         })}
+        align="center"
       />
 
       <AnimateSwitch activeKey={effectiveMode}>

@@ -74,10 +74,15 @@ import {
   getMyDictationLanguage,
   loadMyEffectiveDictationLanguage,
 } from "../../utils/user.utils";
-import { SettingGroup, SettingRow, SettingToggleRow } from "./SettingRow";
+import {
+  SettingCard,
+  SettingGroup,
+  SettingRow,
+  SettingToggleRow,
+} from "./SettingRow";
 import { SettingSelect } from "./SettingRowControls";
 import { SettingsNoticeCard } from "./SettingsNoticeCard";
-import { settingGlyphProps, settingsCardSx } from "./setting-row-chassis";
+import { settingGlyphProps } from "./setting-row-chassis";
 
 /**
  * Merge one control's change into the stored overrides, not into the resolved
@@ -171,8 +176,6 @@ const cardFooterSx = {
 
 const tabsSx = (theme: Theme) => ({
   minHeight: 0,
-  borderBottom: 1,
-  borderColor: "divider",
   "& .MuiTabs-indicator": { height: 2, bgcolor: "text.primary" },
   "& .MuiTab-root": {
     ...theme.typography.labelMedium,
@@ -235,6 +238,7 @@ const LocalProfileCard = ({
 }) => (
   <SettingGroup
     flush
+    surface="flat"
     title={<FormattedMessage defaultMessage="Local styles" />}
     description={
       atProfileLimit ? (
@@ -393,13 +397,20 @@ const LocalSectionTabs = ({
                 sx={{ alignItems: "center" }}
               >
                 <span>{labels[candidate]}</span>
+                <Box
+                  component="span"
+                  aria-hidden
+                  sx={[
+                    customizedDotSx,
+                    ...(customized[candidate]
+                      ? []
+                      : [{ visibility: "hidden" }]),
+                  ]}
+                />
                 {customized[candidate] && (
-                  <>
-                    <Box component="span" aria-hidden sx={customizedDotSx} />
-                    <Box component="span" sx={visuallyHidden}>
-                      {intl.formatMessage({ defaultMessage: "customized" })}
-                    </Box>
-                  </>
+                  <Box component="span" sx={visuallyHidden}>
+                    {intl.formatMessage({ defaultMessage: "customized" })}
+                  </Box>
                 )}
               </Stack>
             }
@@ -432,7 +443,7 @@ const LocalCorrectionsCard = ({
   profile: LocalStyleProfile;
   updateProfile: (patch: LocalStyleProfileOverrides) => void;
 }) => (
-  <Box sx={settingsCardSx}>
+  <SettingCard surface="flat">
     <SettingRow
       settingKey="local-style-strictness"
       icon={<ShieldCheck {...settingGlyphProps} />}
@@ -530,7 +541,7 @@ const LocalCorrectionsCard = ({
         })
       }
     />
-  </Box>
+  </SettingCard>
 );
 
 const LocalGrammarCard = ({
@@ -540,7 +551,7 @@ const LocalGrammarCard = ({
   profile: LocalStyleProfile;
   updateProfile: (patch: LocalStyleProfileOverrides) => void;
 }) => (
-  <Box sx={settingsCardSx}>
+  <SettingCard surface="flat">
     <SettingToggleRow
       settingKey="local-style-spelling"
       icon={<SpellCheck {...settingGlyphProps} />}
@@ -613,7 +624,7 @@ const LocalGrammarCard = ({
         })
       }
     />
-  </Box>
+  </SettingCard>
 );
 
 const LocalWritingCard = ({
@@ -629,7 +640,7 @@ const LocalWritingCard = ({
   showsListMarker: boolean;
   updateProfile: (patch: LocalStyleProfileOverrides) => void;
 }) => (
-  <Box sx={settingsCardSx}>
+  <SettingCard surface="flat">
     <SettingRow
       settingKey="local-style-register"
       icon={<MessageSquare {...settingGlyphProps} />}
@@ -833,7 +844,7 @@ const LocalWritingCard = ({
         onChange={(event) => updateProfile({ headings: event.target.checked })}
       />
     )}
-  </Box>
+  </SettingCard>
 );
 
 const findCustomDefinition = (
@@ -1076,6 +1087,7 @@ const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
   return (
     <SettingGroup
       flush
+      surface="flat"
       title={<FormattedMessage defaultMessage="Preview" />}
       description={
         <FormattedMessage defaultMessage="See what this style does to a sentence." />

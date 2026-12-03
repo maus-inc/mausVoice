@@ -426,6 +426,12 @@ describe("LocalStyleProfilesSettings", () => {
 
     expect(grammar.textContent).toContain("customized");
     expect(writing.textContent).not.toContain("customized");
+
+    // Every tab reserves the dot's width, so gaining a change cannot move the
+    // tabs beside it.
+    for (const tab of tabs) {
+      expect(tab.querySelectorAll('[aria-hidden="true"]')).toHaveLength(1);
+    }
   });
 
   it("stores correction strictness for the style being tuned", () => {

@@ -146,6 +146,58 @@ describe("SettingRow", () => {
     }
   });
 
+  it("draws an outline, not a plate, for a group inside a dialog", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <SettingGroup title="Inside a dialog" surface="flat">
+          <SettingRow settingKey="flat" title="Flat" />
+        </SettingGroup>
+      </ThemeProvider>,
+    );
+    const card = requireElement(
+      container.querySelector("#setting-flat")?.parentElement,
+      "flat group card",
+    );
+    expect(getComputedStyle(card).boxShadow).toBe("");
+    expect(getComputedStyle(card).borderTopStyle).toBe("solid");
+  });
+
+  it("keeps a described row's glyph on the title line", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <SettingGroup title="Rows">
+          <SettingRow
+            settingKey="described"
+            title="Described"
+            description="Why it exists"
+            icon={<span data-testid="described-glyph" />}
+          />
+          <SettingRow
+            settingKey="plain"
+            title="Plain"
+            icon={<span data-testid="plain-glyph" />}
+          />
+          <SettingToggleRow
+            settingKey="toggle"
+            title="Toggle"
+            description="Why it exists"
+            icon={<span data-testid="toggle-glyph" />}
+            checked
+            onChange={() => {}}
+          />
+        </SettingGroup>
+      </ThemeProvider>,
+    );
+    const slotOf = (key: string) =>
+      requireElement(
+        container.querySelector(`#setting-${key}`)?.firstElementChild,
+        `${key} leading slot`,
+      );
+    expect(getComputedStyle(slotOf("described")).alignSelf).toBe("flex-start");
+    expect(getComputedStyle(slotOf("toggle")).alignSelf).toBe("flex-start");
+    expect(getComputedStyle(slotOf("plain")).alignSelf).toBe("auto");
+  });
+
   it("insets and rounds a highlighted search target inside its group", () => {
     render(
       <SettingsHighlightContext.Provider value="microphone">
