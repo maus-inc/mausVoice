@@ -196,7 +196,7 @@ fn pill_paint_transform(state: &PillState) -> rust_pill_shared::boundary::PillTr
 /// loading, transcript, controls) and registers the pill's click region.
 fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     let expand_t = state.expand_t.get();
-    let Some((bx, by, bw, bh, body_radius, bg_alpha)) = rust_pill_shared::boundary::body_plan_for(
+    let Some((bx, by, bw, bh, body_radius, fill)) = rust_pill_shared::boundary::body_plan_for(
         pill_paint_transform(state),
         pill_position(state, ww, wh),
         expand_t,
@@ -207,7 +207,7 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     };
     let emphasis = pill_paint_transform(state);
 
-    gfx.fill_rounded_rect(bx, by, bw, bh, body_radius, [0.0, 0.0, 0.0, bg_alpha]);
+    gfx.fill_rounded_rect(bx, by, bw, bh, body_radius, fill);
     gfx.stroke_rounded_rect(
         bx + 0.5,
         by + 0.5,
@@ -226,7 +226,7 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     // The ring's stroke width is constant and its alpha carries the depth: a width
     // that grew with the contact read as a second border appearing, and 1.5px is
     // half again as heavy as the 1px outline it sits inside.
-    let ring_alpha = CONTACT_RING_ALPHA * emphasis.contact;
+    let ring_alpha = rust_pill_shared::boundary::CONTACT_RING_ALPHA * emphasis.contact;
     if ring_alpha > 0.0 {
         let ring = rust_pill_shared::boundary::WINDOW_CONTACT_RING_PX;
         gfx.stroke_rounded_rect(

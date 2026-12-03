@@ -4561,7 +4561,7 @@ describe("native gesture adapter contracts", () => {
     // settled on, so nothing here can apply either one a second time.
     assert.match(
       source.gtkDraw,
-      /let Some\(\(bx, by, bw, bh, body_radius, bg_alpha\)\) =\s*rust_pill_shared::boundary::body_plan_for\(/,
+      /let Some\(\(bx, by, bw, bh, body_radius, fill\)\) =\s*rust_pill_shared::boundary::body_plan_for\(/,
     );
     assert.match(source.gtkDraw, /pill_position\(state, ww, wh\),/);
   });
@@ -4582,7 +4582,7 @@ describe("native gesture adapter contracts", () => {
     // because it is a separate overlay with no edge to preserve.
     assert.match(
       source.windowsDraw,
-      /let Some\(\(bx, by, bw, bh, body_radius, bg_alpha\)\) =\s*rust_pill_shared::boundary::body_plan_for\(/,
+      /let Some\(\(bx, by, bw, bh, body_radius, fill\)\) =\s*rust_pill_shared::boundary::body_plan_for\(/,
     );
     assert.match(source.windowsDraw, /pill_position\(state, ww, wh\),/);
     assert.doesNotMatch(

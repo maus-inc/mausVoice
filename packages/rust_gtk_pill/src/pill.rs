@@ -3811,9 +3811,10 @@ mod painted_deformation_tests {
     #[test]
     fn the_contact_ring_outshines_the_border_it_sits_inside() {
         let lifted_border = BORDER_ALPHA * (1.0 + rust_pill_shared::boundary::WINDOW_BORDER_LIFT);
+        let ring = rust_pill_shared::boundary::CONTACT_RING_ALPHA;
         assert!(
-            CONTACT_RING_ALPHA > lifted_border,
-            "the ring ({CONTACT_RING_ALPHA}) must out-shine the lifted border ({lifted_border})"
+            ring > lifted_border,
+            "the ring ({ring}) must out-shine the lifted border ({lifted_border})"
         );
     }
 

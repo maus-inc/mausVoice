@@ -613,9 +613,9 @@ pub struct BodyLayout {
 /// apply the deformations once, pick the radius at the deformed size, fade the fill --
 /// with the one genuinely per-platform input (`pill_position`, which differs by how
 /// each backend moves its toplevel) passed in. It returns a flat tuple rather than
-/// [`BodyPlan`] because every caller destructures it immediately at the top of a draw
-/// function, and a named struct there would only add a second place for the field
-/// order to be written down.
+/// the plan itself because every caller destructures it at the top of a draw function,
+/// and a named struct there would only add a second place for the field order to be
+/// written down.
 ///
 /// `typing` is the caller's `is_typing()`: a typing pill is a panel, not a body.
 #[allow(clippy::too_many_arguments)]
@@ -625,7 +625,7 @@ pub fn body_plan_for(
     expand_t: f64,
     inflate: f64,
     typing: bool,
-) -> Option<(f64, f64, f64, f64, f64, f64)> {
+) -> Option<(f64, f64, f64, f64, f64, [f64; 4])> {
     if typing {
         return None;
     }
@@ -646,7 +646,7 @@ pub fn body_plan_for(
         plan.width,
         plan.height,
         plan.radius,
-        plan.bg_alpha,
+        plan.fill,
     ))
 }
 
@@ -666,7 +666,13 @@ pub struct BodyPlan {
     pub width: f64,
     pub height: f64,
     pub radius: f64,
-    pub bg_alpha: f64,
+    /// The body's fill, faded by the shared ramp. Carried as a colour rather than
+    /// as an alpha because the body is black and the three backends pass that black
+    /// to three different signatures -- a cairo `rgba`, a `[f64; 4]`, a `COLORREF`
+    /// -- so a caller holding only the alpha ends up repeating the three zero
+    /// channels at its own call site, which is the one line every renderer already
+    /// agreed on.
+    pub fill: [f64; 4],
 }
 
 impl EdgeContact {
@@ -1443,13 +1449,14 @@ impl PillTransform {
         } = laid_out;
         let radius = crate::pill_radius(width, height, inflate);
         let (bx, by, bw, bh, radius) = self.body_shape(x, y, width, height, radius);
+        let alpha = crate::lerp(IDLE_BG_ALPHA, ACTIVE_BG_ALPHA, expand_t);
         BodyPlan {
             x: bx,
             y: by,
             width: bw,
             height: bh,
             radius,
-            bg_alpha: crate::lerp(IDLE_BG_ALPHA, ACTIVE_BG_ALPHA, expand_t),
+            fill: [0.0, 0.0, 0.0, alpha],
         }
     }
 
