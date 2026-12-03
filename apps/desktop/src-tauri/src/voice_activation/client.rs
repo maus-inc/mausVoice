@@ -1,6 +1,8 @@
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
 use crate::voice_activation::phrase::Sensitivity;
 
@@ -143,24 +145,79 @@ struct FinalizeStreamResponse {
 /// Streaming detection client. The sidecar owns the voice activity detector and
 /// the recogniser, so this only creates a stream, forwards 16 kHz audio, and
 /// reads back the segments it closes.
+///
+/// The requests are async so a disable can cancel the one in flight. The worker
+/// drives them through a private current-thread runtime and signals the watch
+/// channel from [`VoiceActivationClient::stop_handle`].
 pub struct VoiceActivationClient {
-    client: reqwest::blocking::Client,
+    client: reqwest::Client,
+    runtime: tokio::runtime::Runtime,
     base_url: String,
     model: String,
     language: String,
+    stop_tx: watch::Sender<bool>,
+    stop_rx: Mutex<watch::Receiver<bool>>,
 }
 
 impl VoiceActivationClient {
     pub fn new(base_url: &str, model: &str, language: &str) -> Result<Self, String> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| format!("failed to build the activation runtime: {error}"))?;
+        let (stop_tx, stop_rx) = watch::channel(false);
         Ok(Self {
-            client: audio_client()?,
+            client: reqwest::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .build()
+                .map_err(|error| format!("failed to build the activation client: {error}"))?,
+            runtime,
             base_url: loopback_base_url(base_url)?,
             model: model.to_owned(),
             language: language.to_owned(),
+            stop_tx,
+            stop_rx: Mutex::new(stop_rx),
         })
     }
 
-    pub fn create_stream(&self, sensitivity: Sensitivity) -> Result<String, String> {
+    /// The handle the worker signals when the user disables voice activation.
+    /// Sending `true` cancels the request in flight instead of leaving the
+    /// worker thread to wait out the request timeout.
+    pub fn stop_handle(&self) -> watch::Sender<bool> {
+        self.stop_tx.clone()
+    }
+
+    fn run<F, T>(&self, future: F) -> Result<T, String>
+    where
+        F: std::future::Future<Output = Result<T, String>>,
+    {
+        let mut stop = self
+            .stop_rx
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.runtime.block_on(async {
+            tokio::select! {
+                biased;
+                _ = stop.changed() => Err("voice activation stopped".to_owned()),
+                result = future => result,
+            }
+        })
+    }
+
+    /// A cleanup call must still reach the sidecar after the worker stopped, so
+    /// it runs without the stop select and is bounded by `budget` instead.
+    fn run_cleanup<F, T>(&self, future: F, budget: Duration) -> Result<T, String>
+    where
+        F: std::future::Future<Output = Result<T, String>>,
+    {
+        self.runtime.block_on(async {
+            tokio::time::timeout(budget, future)
+                .await
+                .map_err(|_| "voice activation cleanup timed out".to_owned())?
+        })
+    }
+
+    async fn create_stream_request(&self, sensitivity: Sensitivity) -> Result<String, String> {
         let response = self
             .client
             .post(format!("{}/v1/voice-activation/streams", self.base_url))
@@ -171,6 +228,7 @@ impl VoiceActivationClient {
                 sensitivity,
             })
             .send()
+            .await
             .map_err(|error| format!("voice activation stream create failed: {error}"))?;
         if !response.status().is_success() {
             return Err(format!(
@@ -180,11 +238,16 @@ impl VoiceActivationClient {
         }
         let parsed: CreateStreamResponse = response
             .json()
+            .await
             .map_err(|error| format!("voice activation stream create was unreadable: {error}"))?;
         Ok(parsed.session_id)
     }
 
-    pub fn append_chunk(
+    pub fn create_stream(&self, sensitivity: Sensitivity) -> Result<String, String> {
+        self.run(self.create_stream_request(sensitivity))
+    }
+
+    async fn append_chunk_request(
         &self,
         session_id: &str,
         samples: &[f32],
@@ -201,6 +264,7 @@ impl VoiceActivationClient {
             ))
             .body(bytes)
             .send()
+            .await
             .map_err(|error| format!("voice activation append failed: {error}"))?;
         if !response.status().is_success() {
             return Err(format!(
@@ -210,11 +274,23 @@ impl VoiceActivationClient {
         }
         let parsed: AppendChunkResponse = response
             .json()
+            .await
             .map_err(|error| format!("voice activation append was unreadable: {error}"))?;
         Ok(parsed.segments)
     }
 
-    pub fn finalize(&self, session_id: &str) -> Result<Vec<VoiceActivationSegment>, String> {
+    pub fn append_chunk(
+        &self,
+        session_id: &str,
+        samples: &[f32],
+    ) -> Result<Vec<VoiceActivationSegment>, String> {
+        self.run(self.append_chunk_request(session_id, samples))
+    }
+
+    async fn finalize_request(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<VoiceActivationSegment>, String> {
         let response = self
             .client
             .post(format!(
@@ -222,6 +298,7 @@ impl VoiceActivationClient {
                 self.base_url
             ))
             .send()
+            .await
             .map_err(|error| format!("voice activation finalize failed: {error}"))?;
         if !response.status().is_success() {
             return Err(format!(
@@ -231,24 +308,37 @@ impl VoiceActivationClient {
         }
         let parsed: FinalizeStreamResponse = response
             .json()
+            .await
             .map_err(|error| format!("voice activation finalize was unreadable: {error}"))?;
         Ok(parsed.segments)
     }
 
-    pub fn delete(&self, session_id: &str) {
-        let _ = self
-            .client
+    pub fn finalize(&self, session_id: &str) -> Result<Vec<VoiceActivationSegment>, String> {
+        self.run(self.finalize_request(session_id))
+    }
+
+    async fn delete_request(&self, session_id: &str) -> Result<(), String> {
+        self.client
             .delete(format!(
                 "{}/v1/voice-activation/streams/{session_id}",
                 self.base_url
             ))
-            .send();
+            .send()
+            .await
+            .map(|_| ())
+            .map_err(|error| format!("voice activation delete failed: {error}"))
+    }
+
+    pub fn delete(&self, session_id: &str) {
+        let _ = self.run_cleanup(self.delete_request(session_id), Duration::from_secs(2));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::loopback_base_url;
+    use std::time::{Duration, Instant};
+
+    use super::{loopback_base_url, VoiceActivationClient};
 
     #[test]
     fn accepts_ipv4_and_ipv6_loopback() {
@@ -270,5 +360,32 @@ mod tests {
     fn rejects_non_loopback_hosts() {
         assert!(loopback_base_url("http://example.com:8080").is_err());
         assert!(loopback_base_url("ftp://127.0.0.1").is_err());
+    }
+
+    #[test]
+    fn stop_cancels_an_in_flight_request() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                // Hold the connection open without answering, so only the stop
+                // signal can end the request.
+                std::thread::sleep(Duration::from_millis(400));
+                drop(stream);
+            }
+        });
+        let client =
+            VoiceActivationClient::new(&format!("http://{address}"), "model", "en").unwrap();
+        let stop = client.stop_handle();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            let _ = stop.send(true);
+        });
+        let started = Instant::now();
+        let result = client.append_chunk("session", &[0.0f32; 1_600]);
+        assert_eq!(result.unwrap_err(), "voice activation stopped");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        canceller.join().unwrap();
+        server.join().unwrap();
     }
 }

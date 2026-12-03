@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
+use tokio::sync::watch;
 
 use crate::platform::AudioTap;
 use crate::voice_activation::boundary::keep_before;
@@ -54,6 +55,7 @@ pub struct WorkerConfig {
 
 pub struct WorkerHandle {
     stop: Arc<AtomicBool>,
+    stop_tx: watch::Sender<bool>,
     join: Option<JoinHandle<()>>,
     state: Arc<Mutex<VaState>>,
 }
@@ -64,18 +66,20 @@ impl WorkerHandle {
     }
 
     /// Stops the worker. The caller releases the audio tap first, so the
-    /// receiver disconnects. This sets the stop flag and detaches the join so a
-    /// disable never blocks on an in-flight request. The thread also checks the
-    /// flag every 200 ms, so it exits even if the tap is still attached, at worst
-    /// after one receive timeout plus any request already running.
+    /// receiver disconnects. The stop flag ends the receive loop, and the watch
+    /// send cancels the request in flight, so a disable does not wait out the
+    /// client timeout. The join is detached because the thread may still be
+    /// publishing one last state transition.
     pub fn stop(mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        let _ = self.stop_tx.send(true);
         let _ = self.join.take();
     }
 }
 
-/// Create the sidecar stream before the thread starts, so a missing model or a
-/// failed detector surfaces as a start error rather than an unavailable worker.
+/// Starts the worker thread and waits for it to create the sidecar stream, so a
+/// missing model or a failed detector surfaces as a start error rather than an
+/// unavailable worker.
 pub fn spawn(
     config: WorkerConfig,
     sample_rate: u32,
@@ -88,8 +92,6 @@ pub fn spawn(
     if start_phrase.is_empty() || stop_phrase.is_empty() {
         return Err("voice activation phrases must not be empty".to_owned());
     }
-    let session_id = client.create_stream(config.sensitivity)?;
-
     // Deep enough to absorb several seconds of audio while a request is in
     // flight, so a slow segment does not drop the detection audio the stop
     // phrase needs. The recording itself is native and unaffected by this tap.
@@ -98,12 +100,25 @@ pub fn spawn(
         let _ = sender.try_send((samples.to_vec(), offset));
     });
     let stop = Arc::new(AtomicBool::new(false));
+    let stop_tx = client.stop_handle();
     let state = Arc::new(Mutex::new(VaState::Initialising));
+    let (start_tx, start_rx) = sync_channel(1);
     let thread_state = Arc::clone(&state);
     let thread_stop = Arc::clone(&stop);
     let join = thread::Builder::new()
         .name("voice-activation".to_owned())
         .spawn(move || {
+            // The client owns a current-thread runtime, so the stream is
+            // created here rather than on a Tauri command thread that may
+            // already be inside another runtime.
+            let session_id = match client.create_stream(config.sensitivity) {
+                Ok(session_id) => session_id,
+                Err(error) => {
+                    let _ = start_tx.send(Err(error));
+                    return;
+                }
+            };
+            let _ = start_tx.send(Ok(()));
             run(
                 config.sensitivity,
                 start_phrase,
@@ -119,14 +134,25 @@ pub fn spawn(
             );
         })
         .map_err(|error| format!("failed to start the voice activation worker: {error}"))?;
-    Ok((
-        WorkerHandle {
-            stop,
-            join: Some(join),
-            state,
-        },
-        tap,
-    ))
+    match start_rx.recv() {
+        Ok(Ok(())) => Ok((
+            WorkerHandle {
+                stop,
+                stop_tx,
+                join: Some(join),
+                state,
+            },
+            tap,
+        )),
+        Ok(Err(error)) => {
+            let _ = join.join();
+            Err(error)
+        }
+        Err(_) => {
+            let _ = join.join();
+            Err("voice activation worker exited before it started".to_owned())
+        }
+    }
 }
 
 /// One batch of audio sent to the sidecar, with the capture-rate range it
@@ -231,6 +257,10 @@ impl Worker {
         match self.client.create_stream(self.sensitivity) {
             Ok(created) => self.session_id = created,
             Err(error) => {
+                // A stop cancels the request; that is not a sidecar failure.
+                if self.stop.load(Ordering::SeqCst) {
+                    return;
+                }
                 log::warn!("voice activation stream reset failed: {error}");
                 self.record_failure();
             }
@@ -249,6 +279,11 @@ impl Worker {
                 self.process_segments(&segments);
             }
             Err(error) => {
+                // A stop cancels the request in flight; that is not a sidecar
+                // failure and must not flicker the state to unavailable.
+                if self.stop.load(Ordering::SeqCst) {
+                    return;
+                }
                 log::warn!(
                     "voice activation request failed ({}/{MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES}): {error}",
                     self.consecutive_failures + 1
@@ -268,6 +303,7 @@ impl Worker {
                 &self.state,
                 &mut self.machine,
                 self.recorder.as_ref(),
+                self.sample_rate,
                 segment,
                 &self.maps,
                 &self.ring,
@@ -304,8 +340,12 @@ impl Worker {
 
     fn shutdown(&mut self) {
         // Best effort: a disable should not leave a detector and its audio
-        // buffer alive in the sidecar until the idle sweeper catches it.
-        let _ = self.client.finalize(&self.session_id);
+        // buffer alive in the sidecar until the idle sweeper catches it. A
+        // stopped worker skips the finalize because its result is discarded,
+        // and the delete runs on a short budget instead of the request timeout.
+        if !self.stop.load(Ordering::SeqCst) {
+            let _ = self.client.finalize(&self.session_id);
+        }
         self.client.delete(&self.session_id);
         self.publish(VaEvent::Disable);
     }
@@ -371,6 +411,7 @@ fn process_segment(
     state: &Arc<Mutex<VaState>>,
     machine: &mut VoiceActivationMachine,
     recorder: &dyn crate::platform::Recorder,
+    sample_rate: u32,
     segment: &VoiceActivationSegment,
     maps: &[ChunkMap],
     ring: &DetectionRing,
@@ -389,6 +430,7 @@ fn process_segment(
                 state,
                 machine,
                 recorder,
+                sample_rate,
                 segment,
                 maps,
                 ring,
@@ -443,6 +485,7 @@ fn handle_wake(
     state: &Arc<Mutex<VaState>>,
     machine: &mut VoiceActivationMachine,
     recorder: &dyn crate::platform::Recorder,
+    sample_rate: u32,
     segment: &VoiceActivationSegment,
     maps: &[ChunkMap],
     ring: &DetectionRing,
@@ -465,7 +508,7 @@ fn handle_wake(
     let segment_end_device = map_device(segment.end_sample, maps).unwrap_or(phrase_end_device);
     let seed = ring.slice(phrase_end_device, segment_end_device);
     if !seed.is_empty() {
-        recorder.set_wake_seed(phrase_end_device, seed);
+        recorder.set_wake_seed(phrase_end_device, sample_rate, seed);
     }
     publish(
         app,

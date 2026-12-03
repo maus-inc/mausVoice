@@ -395,8 +395,9 @@ pub trait Recorder: Send + Sync {
     }
     fn is_recording(&self) -> bool;
     /// Provide audio captured after the wake phrase but before the recorder
-    /// starts, on the capture timeline. The next `start_with_trim` drains it.
-    fn set_wake_seed(&self, _origin: u64, _samples: Vec<f32>) {}
+    /// starts, on the capture timeline at `sample_rate`. The next
+    /// `start_with_trim` drains it.
+    fn set_wake_seed(&self, _origin: u64, _sample_rate: u32, _samples: Vec<f32>) {}
     /// Drop a wake seed that will never be used.
     fn clear_wake_seed(&self) {}
 }

@@ -404,6 +404,9 @@ mod cpal_impl {
         /// the device's own rate.
         ring: &'a Arc<Mutex<Preroll>>,
         manager: &'a LocalRecordingManager,
+        /// Wake boundary in capture-rate samples, applied to a cold start that
+        /// carries the wake seed.
+        keep_from_sample: Option<u64>,
     }
 
     fn pause_stream_with_retry<E: std::fmt::Display>(
@@ -729,6 +732,7 @@ mod cpal_impl {
         }
 
         /// Drain pre-roll and subscribe under the same lock used by `deliver`.
+        #[cfg(test)]
         fn start_recording(
             &self,
             level: Option<Arc<LevelEmitter>>,
@@ -1278,7 +1282,7 @@ mod cpal_impl {
         audio_tap: Arc<Mutex<Option<crate::platform::AudioTap>>>,
         /// Audio captured after the wake phrase, waiting for the take it
         /// belongs to. Drained once, by the next voice-activated start.
-        wake_seed: Mutex<Option<(u64, Vec<f32>)>>,
+        wake_seed: Mutex<Option<(u64, u32, Vec<f32>)>>,
     }
 
     struct ActiveRecording {
@@ -1650,9 +1654,9 @@ mod cpal_impl {
             self.audio_tap.lock().ok().and_then(|guard| guard.clone())
         }
 
-        fn set_wake_seed(&self, origin: u64, samples: Vec<f32>) {
+        fn set_wake_seed(&self, origin: u64, sample_rate: u32, samples: Vec<f32>) {
             if let Ok(mut slot) = self.wake_seed.lock() {
-                *slot = Some((origin, samples));
+                *slot = Some((origin, sample_rate, samples));
             }
         }
 
@@ -1662,8 +1666,24 @@ mod cpal_impl {
             }
         }
 
-        fn take_wake_seed(&self) -> Option<(u64, Vec<f32>)> {
+        fn take_wake_seed(&self) -> Option<(u64, u32, Vec<f32>)> {
             self.wake_seed.lock().ok().and_then(|mut slot| slot.take())
+        }
+
+        /// Takes the seed only when it was captured at the rate the cold device
+        /// opened at. A seed from another rate would be read as if it carried
+        /// the new device's samples, so it is dropped instead.
+        fn take_wake_seed_for(&self, sample_rate: u32) -> Option<(u64, Vec<f32>)> {
+            let mut slot = self.wake_seed.lock().ok()?;
+            let seed_rate = slot.as_ref().map(|(_, rate, _)| *rate)?;
+            if seed_rate != sample_rate {
+                log::warn!(
+                    "dropping a wake seed captured at {seed_rate} Hz for a {sample_rate} Hz cold start"
+                );
+                *slot = None;
+                return None;
+            }
+            slot.take().map(|(origin, _, samples)| (origin, samples))
         }
 
         /// Remembers the host and disambiguated label of a device that just
@@ -2040,6 +2060,7 @@ mod cpal_impl {
             chunk_emitter: Option<Arc<ChunkEmitter>>,
             preferred_normalized: Option<&str>,
             hold_after_stop: bool,
+            keep_from_sample: Option<u64>,
             trace: &mut AudioStartupTrace,
         ) -> Option<(ActiveRecording, HostId, String)> {
             let cached = {
@@ -2074,6 +2095,7 @@ mod cpal_impl {
                     preroll: self.preroll_requested(),
                     ring: &self.preroll,
                     manager: self,
+                    keep_from_sample,
                 },
                 trace,
             );
@@ -2230,6 +2252,7 @@ mod cpal_impl {
                 chunk_emitter.clone(),
                 preferred_normalized.as_deref(),
                 hold_after_stop,
+                keep_from_sample,
                 &mut trace,
             ) {
                 self.cache_successful_device(host_id, device_name, preferred_normalized.as_deref());
@@ -2263,6 +2286,7 @@ mod cpal_impl {
                             preroll: self.preroll_requested(),
                             ring: &self.preroll,
                             manager: self,
+                            keep_from_sample,
                         },
                         trace_ref,
                     )
@@ -2306,12 +2330,9 @@ mod cpal_impl {
             keep_from_sample: Option<u64>,
             trace: &mut AudioStartupTrace,
         ) -> Option<ActiveRecording> {
-            let wake_seed = if keep_from_sample.is_some() {
-                self.take_wake_seed()
-            } else {
+            if keep_from_sample.is_none() {
                 self.clear_wake_seed();
-                None
-            };
+            }
             let mut warm_guard = match self.warm.lock() {
                 Ok(guard) => guard,
                 Err(poisoned) => poisoned.into_inner(),
@@ -2342,9 +2363,29 @@ mod cpal_impl {
                     warm.preferred,
                     preferred_normalized
                 );
+                // The seed belongs to the rejected device, not the one this
+                // press is about to open.
+                self.clear_wake_seed();
                 self.retire_unusable_warm(warm);
                 return None;
             }
+
+            let wake_seed = if keep_from_sample.is_some() {
+                self.take_wake_seed()
+                    .and_then(|(origin, seed_rate, samples)| {
+                        if seed_rate == warm.sample_rate {
+                            Some((origin, samples))
+                        } else {
+                            log::warn!(
+                                "dropping a wake seed captured at {seed_rate} Hz for a {} Hz warm start",
+                                warm.sample_rate
+                            );
+                            None
+                        }
+                    })
+            } else {
+                None
+            };
 
             trace.note_reused();
             trace.mark(AudioStartupStage::StreamReused);
@@ -3693,10 +3734,10 @@ mod cpal_impl {
                 .map_err(|err| Box::new(err) as _)
         }
 
-        fn set_wake_seed(&self, origin: u64, samples: Vec<f32>) {
+        fn set_wake_seed(&self, origin: u64, sample_rate: u32, samples: Vec<f32>) {
             let _ = self
                 .worker
-                .call(move |recorder| recorder.set_wake_seed(origin, samples));
+                .call(move |recorder| recorder.set_wake_seed(origin, sample_rate, samples));
         }
 
         fn clear_wake_seed(&self) {
@@ -4384,13 +4425,25 @@ mod cpal_impl {
             hold.manager,
         )?;
 
-        let (buffer, seed_samples) = sink.start_recording(
+        // A cold start can still carry the audio captured between the wake
+        // phrase and the device open. It is used only when the device opened at
+        // the rate the seed was captured at; the boundary is dropped with the
+        // seed, because it addresses the seed's timeline.
+        let seed_override = hold.manager.take_wake_seed_for(sample_rate);
+        let keep_from_sample = if seed_override.is_some() {
+            hold.keep_from_sample
+        } else {
+            None
+        };
+        let (buffer, seed_samples) = sink.start_recording_trimmed(
             level_emitter,
             chunk_emitter,
             // Only collect if this stream is going to stay open: a stop that
             // closes the device has no next press to serve, and filling a ring
             // nobody will read is work on the audio thread for nothing.
             hold.hold_after_stop.then(|| Arc::clone(hold.ring)),
+            keep_from_sample,
+            seed_override,
         );
         log::info!("started on device '{label}'");
         let buffer_origin = sink.recording_origin();
@@ -6343,6 +6396,24 @@ mod cpal_impl {
                 LocalRecordingManager::finite_linger(manager.linger_millis()),
                 Some(Duration::from_millis(5_000))
             );
+        }
+
+        #[test]
+        fn a_wake_seed_is_only_taken_at_its_own_rate() {
+            let manager = LocalRecordingManager::new();
+            manager.set_wake_seed(1_000, 48_000, vec![0.25; 4]);
+
+            assert!(manager.take_wake_seed_for(16_000).is_none());
+            // A mismatched seed is dropped, not left for the next press.
+            assert!(manager.take_wake_seed().is_none());
+
+            manager.set_wake_seed(2_000, 48_000, vec![0.5; 4]);
+            let (origin, samples) = manager
+                .take_wake_seed_for(48_000)
+                .expect("a matching seed is taken");
+            assert_eq!(origin, 2_000);
+            assert_eq!(samples, vec![0.5; 4]);
+            assert!(manager.take_wake_seed().is_none());
         }
 
         #[test]

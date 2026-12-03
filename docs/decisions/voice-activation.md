@@ -245,14 +245,16 @@ that follow it.
   `phrase_end` and stores it before `WakeDetected` is published, so the seed is
   in place before the renderer calls `start_with_trim`.
 - `StreamSink::start_recording_trimmed` takes a seed override.
-  `adopt_warm_stream` drains the seed at the top of the function, so a cold
-  start or a rejected warm stream discards it instead of leaking it into the
-  next take.
+  `adopt_warm_stream` takes the seed only after it accepts the warm stream, so
+  a rejected stream leaves the seed for the cold path instead of consuming it.
 - The worker slices the seed at the phrase boundary, so the recorder does not
   trim the start phrase again.
 
-A cold path with no warm stream cannot use the seed because it starts a new
-device stream. The seed is dropped, which is the current best effort.
+A cold start now carries the seed too. `try_start_on_device` takes it through
+`take_wake_seed_for`, which matches the rate the device opened at. A seed from
+another rate is dropped, because its samples and its boundary address the old
+device's timeline. A warm stream rejected for a different preferred device
+clears the seed, because it belongs to the device the press is leaving.
 
 ### Cloud and batch activation origin (#431)
 
@@ -297,6 +299,33 @@ the app data directory and the preferences store holds only a descriptor with
 - Debounce. Each sample is a user action that writes one descriptor, so a
   debounce would delay a one-off save with no benefit. The preference write is
   not on a hot path.
+
+## 2026-12-03: cold start seed and cancellable disable
+
+Two review warnings on #422 are fixed at the root instead of recorded as
+trade-offs.
+
+- The cold path uses the wake seed. `adopt_warm_stream` used to take the seed
+  before it knew the warm stream was usable, so a missing, unusable, or
+  mismatched stream dropped the audio captured after the wake phrase. It now
+  takes the seed only after it accepts the stream, and `try_start_on_device`
+  takes it through `take_wake_seed_for` when the cold device opens at the same
+  rate. The seed carries its capture rate from `Recorder::set_wake_seed`, and a
+  seed from another rate is dropped because its samples and boundary address
+  the old device's timeline. `a_wake_seed_is_only_taken_at_its_own_rate` pins
+  the match and the drop.
+- Disabling voice activation cancels the request in flight. The worker used a
+  blocking `reqwest` client with a 30 second timeout and a detached join, so a
+  hung append or finalize kept the worker thread alive for up to the timeout.
+  `VoiceActivationClient` now owns a current-thread Tokio runtime and an async
+  `reqwest::Client`, and every request selects against a `watch` channel that
+  `WorkerHandle::stop` signals. Dropping the request future closes the
+  connection, so the thread exits at once. The stream create moved onto the
+  worker thread so the client never starts a runtime inside the Tauri runtime.
+  The session delete runs uncancellable with a 2 second budget, because a
+  stopped worker still has to tell the sidecar to free the session, and the
+  registry sweeper is the fallback. `stop_cancels_an_in_flight_request` proves
+  the cancel returns in under a second.
 
 ## 2026-11-29 sample and settings polish
 
