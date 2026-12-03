@@ -70,6 +70,35 @@ describe("local style engine", () => {
     );
   });
 
+  it("leaves a relative that are alone and repairs the demonstrative", () => {
+    // "that" here is the pronoun for "files", so the plural verb is right.
+    expect(run("delete the files that are empty")).toBe(
+      "Delete the files that are empty.",
+    );
+    // A relative clause cannot open a sentence, so this "that" is the
+    // demonstrative and the verb agrees with the singular subject.
+    expect(run("that are broken")).toBe("That is broken.");
+    expect(run("this are broken")).toBe("This is broken.");
+    expect(run("these is broken")).toBe("These are broken.");
+  });
+
+  it("names the spoken-form rule when it writes a spoken form", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID);
+    if (!profile) throw new Error("polished profile missing");
+    const result = applyLocalStyle("we ship at three thirty", profile);
+    expect(result.text).toContain("3:30");
+    expect(result.ruleIds).toContain("spoken-forms.written");
+
+    const untouched = applyLocalStyle("we ship on friday", profile);
+    expect(untouched.ruleIds).not.toContain("spoken-forms.written");
+  });
+
+  it("keeps a dictated paragraph break that a filler sat between", () => {
+    expect(
+      run("we finished\n\nyou know what i mean\n\nnext we shipped the build"),
+    ).toBe("We finished\n\nNext we shipped the build.");
+  });
+
   it("leaves a single-quoted phrase out of the spelling rule", () => {
     expect(run("He wrote 'recieve it twice' down.")).toBe(
       "He wrote 'recieve it twice' down.",
@@ -185,6 +214,17 @@ describe("local style engine", () => {
     expect(run(input, { paragraphs: "single" })).toBe(
       "Code below.\n\n```\nconst a = 1;\n```\n\nThanks.",
     );
+  });
+
+  it("does not start a paragraph after an abbreviation", () => {
+    // The dot of "dr." closes the abbreviation, so the line stays whole. The
+    // name after a title is the dictionary's job, not the engine's.
+    expect(run("dr. smith arrived", { paragraphs: "sentence" })).toBe(
+      "Dr. smith arrived.",
+    );
+    expect(
+      run("dr. smith arrived. we started", { paragraphs: "sentence" }),
+    ).toBe("Dr. smith arrived.\nWe started.");
   });
 
   it("does not split a sentence inside a fenced block", () => {
@@ -362,14 +402,19 @@ describe("local style engine", () => {
       [NOTES_TONE_ID]: { listMarker: "numbered" },
     });
     if (!profile) throw new Error("notes profile missing");
-    // An imperative is an action item, so "call mom" belongs in the checkbox
-    // section and the numbered list numbers only the notes.
+    // Every imperative is an action item, so "buy milk" and "call mom" belong
+    // in the checkbox section and the numbered list numbers only the notes.
     expect(
       applyLocalStyle("the budget is approved. buy milk. call mom.", profile)
         .text,
     ).toBe(
-      "Notes\n1. The budget is approved\n2. Buy milk\n\nActions\n- [ ] Call mom",
+      "Notes\n1. The budget is approved\n\nActions\n- [ ] Buy milk\n- [ ] Call mom",
     );
+    // The opening position is what makes the word an instruction. The same
+    // verb mid-sentence is a note about something that already happens.
+    expect(
+      applyLocalStyle("we already buy milk here. call mom.", profile).text,
+    ).toBe("Notes\n1. We already buy milk here\n\nActions\n- [ ] Call mom");
   });
 
   it("keeps a paragraph break the speaker dictated", () => {
@@ -387,6 +432,57 @@ describe("local style engine", () => {
       "Notes\n- The budget is approved\n\nActions\n- [ ] Call mom";
 
     expect(applyLocalStyle(dictated, profile).text).toBe(dictated);
+  });
+
+  it("keeps a fenced block whole while it heads the notes", () => {
+    const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
+      [NOTES_TONE_ID]: { headings: true, listMarker: "numbered" },
+    });
+    if (!profile) throw new Error("notes profile missing");
+    const fence = "```\nconst a = 1;\n\n- [ ] not an action\n```";
+    const dictated = `the migration is done\n\n${fence}\n\ncall mom`;
+
+    const text = applyLocalStyle(dictated, profile).text;
+    // The block keeps its blank line and its checkbox-looking line, and only
+    // the dictated instruction moves to the actions section.
+    expect(text).toContain(fence);
+    expect(text.startsWith("Notes\n")).toBe(true);
+    expect(text.endsWith("Actions\n- [ ] Call mom")).toBe(true);
+  });
+
+  it("does not convert list items inside a fenced block", () => {
+    const profile = resolveLocalStyleProfile(BULLETS_TONE_ID, {
+      [BULLETS_TONE_ID]: { listMarker: "numbered" },
+    });
+    if (!profile) throw new Error("bullets profile missing");
+    const dictated = "buy milk\n\n```\n- flag\n- other\n```\n\ncall mom";
+    const text = applyLocalStyle(dictated, profile).text;
+    expect(text).toContain("```\n- flag\n- other\n```");
+    expect(text).toContain("1. Buy milk");
+    expect(text).toContain("2. Call mom");
+  });
+
+  it("applies dictionary casing to prose and never inside a fence", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID);
+    if (!profile) throw new Error("polished profile missing");
+    const dictated = "the mausvoice app\n\n```\nconst mausvoice = 1;\n```";
+    const text = applyLocalStyle(dictated, profile, {
+      dictionaryTerms: ["mausVoice"],
+    }).text;
+    expect(text).toContain("The mausVoice app");
+    expect(text).toContain("const mausvoice = 1;");
+  });
+
+  it("keeps a checked item in the actions section", () => {
+    const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
+      [NOTES_TONE_ID]: { headings: true, listMarker: "numbered" },
+    });
+    if (!profile) throw new Error("notes profile missing");
+    const dictated = "- [x] Sent the invoice\n- [ ] Call mom";
+
+    expect(applyLocalStyle(dictated, profile).text).toBe(
+      "Actions\n- [x] Sent the invoice\n- [ ] Call mom",
+    );
   });
 
   it("heads a notes dictation that is all action items", () => {

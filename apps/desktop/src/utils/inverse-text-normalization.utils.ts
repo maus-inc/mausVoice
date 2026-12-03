@@ -93,8 +93,11 @@ const SPOKEN_DOMAIN_FRAME_SOURCE = "to|is|at|on|from|via|visit|called|named";
 const SPOKEN_DOMAIN_FRAMES: ReadonlySet<string> = new Set(
   SPOKEN_DOMAIN_FRAME_SOURCE.split("|"),
 );
+// The left boundary is a lookbehind rather than \b, because \b is defined on
+// ASCII word characters: before "ecole" with an accent it finds no boundary and
+// the match starts at the first ASCII letter, inside the label.
 const SPOKEN_DOMAIN_RE = new RegExp(
-  String.raw`\b([\p{L}\p{N}][\p{L}\p{N}-]*)\s+dot\s?(${SPOKEN_TLD_SOURCE})\b`,
+  String.raw`(?<![\p{L}\p{N}])([\p{L}\p{N}][\p{L}\p{N}-]*)\s+dot\s?(${SPOKEN_TLD_SOURCE})\b`,
   "giu",
 );
 
@@ -104,9 +107,24 @@ const SPOKEN_DOMAIN_RE = new RegExp(
 // function word, otherwise "look at example.com" would lose its verb.
 const SPOKEN_EMAIL_FRAME_SOURCE = "to|is|contact|reach";
 const SPOKEN_EMAIL_RE = new RegExp(
-  String.raw`\b(${SPOKEN_EMAIL_FRAME_SOURCE})\s+([\p{L}\p{N}._%+-]{2,})\s+at\s+([\p{L}\p{N}-]+\.(?:${SPOKEN_TLD_SOURCE}))\b`,
+  String.raw`(?<![\p{L}\p{N}])(${SPOKEN_EMAIL_FRAME_SOURCE})\s+([\p{L}\p{N}._%+-]{2,})\s+at\s+([\p{L}\p{N}-]+\.(?:${SPOKEN_TLD_SOURCE}))\b`,
   "giu",
 );
+/**
+ * The frames that promise an address on their own. "is" needs its noun: "the
+ * event is happening at example.com" has the shape of an address and is not
+ * one, so "is" only counts when the word before it names what the address is.
+ */
+const ADDRESS_FRAMES_WITHOUT_NOUN: ReadonlySet<string> = new Set([
+  "to",
+  "contact",
+  "reach",
+]);
+const ADDRESS_NOUNS: ReadonlySet<string> = new Set([
+  "address",
+  "email",
+  "mail",
+]);
 
 /**
  * The last word that ends before `offset`, requiring whitespace between it and
@@ -144,8 +162,19 @@ const joinSpokenDomains = (text: string): string =>
 const joinSpokenEmails = (text: string): string =>
   text.replace(
     SPOKEN_EMAIL_RE,
-    (match, frame: string, localPart: string, domain: string) => {
+    (
+      match,
+      frame: string,
+      localPart: string,
+      domain: string,
+      offset: number,
+      whole: string,
+    ) => {
       if (SPOKEN_ADDRESS_STOPWORDS.has(localPart.toLowerCase())) return match;
+      if (!ADDRESS_FRAMES_WITHOUT_NOUN.has(frame.toLowerCase())) {
+        const noun = wordBeforeOffset(whole, offset).toLowerCase();
+        if (!ADDRESS_NOUNS.has(noun)) return match;
+      }
       return `${frame} ${localPart}@${domain}`;
     },
   );

@@ -2,7 +2,6 @@ import {
   applyDictionaryCasing,
   applyFastStyleFormatting,
   capitalizeCalendarWords,
-  splitIntoSentences,
 } from "../fast-style.utils";
 import {
   BULLETS_TONE_ID,
@@ -23,6 +22,7 @@ import {
   resolveLocalStyleProfileForTone,
 } from "./profiles.utils";
 import { findProtectedSpans } from "./protected-spans.utils";
+import { sentenceSpans } from "./sentences.utils";
 
 const capitalizeCalendarWordsOutsideProtected = (
   text: string,
@@ -66,6 +66,9 @@ export type LocalStyleResult = {
 };
 
 const LIST_LINE_RE = /^(?:[-*•]|\d+\.)\s+/u;
+/** A checklist item, in either state. A checked item is an action too. */
+const TASK_ITEM_RE = /^- \[[ xX]\]/u;
+const isTaskItem = (line: string): boolean => TASK_ITEM_RE.test(line);
 const NOTE_HEADING_RE = /^(?:Notes|Actions)$/u;
 
 const bodyLines = (text: string, skipHeadings: boolean): string[] =>
@@ -114,6 +117,19 @@ const mapAroundCodeFences = (
     .join("\n\n");
 };
 
+/**
+ * Run a pass over the prose only, with the surrounding whitespace trimmed so
+ * the join that rebuilds the text supplies one blank line around each fence.
+ */
+const mapProseOnly = (
+  text: string,
+  transform: (prose: string) => string,
+): string =>
+  mapAroundCodeFences(text, (segment) => {
+    const prose = segment.trim();
+    return prose ? transform(prose) : "";
+  });
+
 const collapseParagraph = (text: string): string =>
   text
     .replace(/\n{2,}/g, " ")
@@ -132,30 +148,56 @@ const collapseParagraphsOutsideCode = (text: string): string => {
     .join("\n\n");
 };
 
+/**
+ * One line per sentence, split on the same spans the correction pass uses, so
+ * a title or a clock time does not open a paragraph. The generic splitter reads
+ * a dot before a capital as a boundary, which turns "Dr. Smith arrived." into
+ * two lines.
+ */
 const applyParagraphMode = (
   text: string,
   mode: LocalStyleProfile["paragraphs"],
+  dictionaryTerms: readonly string[],
 ): string => {
   if (mode === "single") return collapseParagraphsOutsideCode(text);
   if (mode === "sentence") {
-    return mapAroundCodeFences(text, (segment) =>
-      segment.trim() ? splitIntoSentences(segment).join("\n") : "",
-    );
+    return mapAroundCodeFences(text, (segment) => {
+      const normalized = segment.replace(/\s+/gu, " ").trim();
+      if (!normalized) return "";
+      const spans = sentenceSpans(
+        normalized,
+        findProtectedSpans(normalized, dictionaryTerms),
+      );
+      return spans
+        .map((span) => normalized.slice(span.start, span.end).trim())
+        .filter(Boolean)
+        .join("\n");
+    });
   }
   return text;
 };
+
+const FENCE_LINE_RE = /^\s*```/u;
 
 const applyListMarker = (
   text: string,
   marker: LocalStyleProfile["listMarker"],
 ): string => {
   let index = 0;
+  let inFence = false;
   return text
     .split("\n")
     .map((line) => {
+      // A fence holds code the speaker dictated exactly. A line in it that
+      // starts like a list item is part of the snippet, not an item to convert.
+      if (FENCE_LINE_RE.test(line)) {
+        inFence = !inFence;
+        return line;
+      }
+      if (inFence) return line;
       // A checkbox is an action item, not a numbered list entry, and the
       // counter restarts at each heading so the two sections number separately.
-      if (line.startsWith("- [ ]")) {
+      if (isTaskItem(line)) {
         index = 0;
         return line;
       }
@@ -171,12 +213,37 @@ const applyListMarker = (
     .join("\n");
 };
 
+type NoteItem = { text: string; isAction: boolean };
+
+/**
+ * The notes formatter sorts lines into notes and actions, so a fenced block has
+ * to be one item: a line inside it that looks like a checkbox is part of the
+ * snippet, and the blank lines inside it are layout the speaker dictated.
+ */
+const noteItems = (text: string): NoteItem[] => {
+  const items: NoteItem[] = [];
+  text.split(CODE_FENCE_RE).forEach((segment, segmentIndex) => {
+    if (segmentIndex % 2 === 1) {
+      items.push({ text: segment, isAction: false });
+      return;
+    }
+    for (const line of segment.split("\n")) {
+      const item = line.trim();
+      if (!item) continue;
+      items.push({ text: item, isAction: isTaskItem(item) });
+    }
+  });
+  return items;
+};
+
 const applyNoteHeadings = (text: string): string => {
   // Each item is sorted on its own, so a note that follows an action stays a
   // note, and the order inside each section is the order it was dictated in.
-  const lines = text.split("\n").filter(Boolean);
-  const actions = lines.filter((line) => line.startsWith("- [ ]"));
-  const notes = lines.filter((line) => !line.startsWith("- [ ]"));
+  const items = noteItems(text);
+  const notes = items.filter((item) => !item.isAction).map((item) => item.text);
+  const actions = items
+    .filter((item) => item.isAction)
+    .map((item) => item.text);
   const parts: string[] = [];
   if (notes.length > 0) parts.push(`Notes\n${notes.join("\n")}`);
   if (actions.length > 0) parts.push(`Actions\n${actions.join("\n")}`);
@@ -233,14 +300,22 @@ export const applyLocalStyle = (
     }
     formatted = applyListMarker(formatted, profile.listMarker);
   } else if (profile.format === "prose") {
-    formatted = applyParagraphMode(formatted, profile.paragraphs);
+    formatted = applyParagraphMode(
+      formatted,
+      profile.paragraphs,
+      dictionaryTerms,
+    );
   }
 
-  const withCalendar = capitalizeCalendarWordsOutsideProtected(
-    formatted,
-    dictionaryTerms,
+  // A fence is code, so neither the calendar pass nor the dictionary may reach
+  // inside it: changing the case of an identifier the speaker dictated breaks
+  // the snippet.
+  const withCalendar = mapProseOnly(formatted, (prose) =>
+    capitalizeCalendarWordsOutsideProtected(prose, dictionaryTerms),
   );
-  const withDictionary = applyDictionaryCasing(withCalendar, dictionaryTerms);
+  const withDictionary = mapProseOnly(withCalendar, (prose) =>
+    applyDictionaryCasing(prose, dictionaryTerms),
+  );
   return { text: withDictionary, ruleIds };
 };
 

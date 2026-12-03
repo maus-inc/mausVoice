@@ -1693,6 +1693,28 @@ describe("fast style written-form passes", () => {
     ).toBe("My email is jane@mausvoice.com.");
   });
 
+  it("needs a noun before the is that introduces an address", () => {
+    // "is" is the commonest frame in English, and any subject can sit before
+    // it, so on its own it turns an ordinary sentence into an address.
+    expect(
+      applyFastStyle("the event is happening at example dot com", "default"),
+    ).toBe("The event is happening at example.com.");
+    expect(
+      applyFastStyle("the email address is mike at example dot com", "default"),
+    ).toBe("The email address is mike@example.com.");
+  });
+
+  it("joins a spoken domain whose label starts with a non-ASCII letter", () => {
+    expect(applyFastStyle("visit école dot com", "default")).toBe(
+      "Visit école.com.",
+    );
+    // The whole label joins, so the match started at its first letter rather
+    // than at the first ASCII one inside it.
+    expect(applyFastStyle("visit überécole dot com", "default")).toBe(
+      "Visit überécole.com.",
+    );
+  });
+
   it("does not turn a preposition into an at sign", () => {
     expect(applyFastStyle("look at example.com", "default")).toBe(
       "Look at example.com.",

@@ -1120,6 +1120,7 @@ const ACTION_VERBS_ANYWHERE: ReadonlyArray<string> = [
 const ACTION_IMPERATIVES: ReadonlyArray<string> = [
   "ask",
   "book",
+  "buy",
   "call",
   "check",
   "clean",
