@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::ffi::CStr;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -118,19 +118,35 @@ unsafe extern "C" fn abort_callback(user_data: *mut std::ffi::c_void) -> bool {
     deadline.abort_reason().is_some()
 }
 
-/// Reports whisper.cpp progress in 25 percent buckets.
+struct ProgressProbe {
+    started: Instant,
+    first_callback_us: AtomicU64,
+    bucket: AtomicU8,
+    record_first_callback: bool,
+}
+
+/// Reports whisper.cpp progress in 25 percent buckets and records the first
+/// callback so the benchmark can split encoder from decoder time.
 ///
 /// # Safety
-/// `user_data` must point at a live `AtomicU8` for the whole call.
+/// `user_data` must point at a live `ProgressProbe` for the whole call.
 unsafe extern "C" fn progress_callback(
     _context: *mut whisper_rs::whisper_rs_sys::whisper_context,
     _state: *mut whisper_rs::whisper_rs_sys::whisper_state,
     progress: i32,
     user_data: *mut std::ffi::c_void,
 ) {
-    let bucket = &*(user_data as *const AtomicU8);
+    let probe = &*(user_data as *const ProgressProbe);
+    if probe.record_first_callback {
+        let _ = probe.first_callback_us.compare_exchange(
+            0,
+            probe.started.elapsed().as_micros() as u64,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
+    }
     let value = (progress.clamp(0, 100) / 25) as u8;
-    if bucket.swap(value, Ordering::Relaxed) < value {
+    if probe.bucket.swap(value, Ordering::Relaxed) < value {
         tracing::info!(progress, "whisper inference progress");
     }
 }
@@ -456,7 +472,12 @@ impl TranscriptionEngine {
         // paired with stack-owned probes are the correct form, and they do not
         // leak the box the safe setters abandon.
         let abort_probe = deadline.clone();
-        let progress_bucket = AtomicU8::new(0);
+        let progress_probe = ProgressProbe {
+            started: Instant::now(),
+            first_callback_us: AtomicU64::new(0),
+            bucket: AtomicU8::new(0),
+            record_first_callback: std::env::var_os("RUST_TRANSCRIPTION_PRINT_TIMINGS").is_some(),
+        };
         unsafe {
             params.set_abort_callback(Some(abort_callback));
             // The C API stores the pointer and hands it back read-only. The
@@ -465,7 +486,7 @@ impl TranscriptionEngine {
             params.set_abort_callback_user_data(std::ptr::from_ref(&abort_probe).cast_mut().cast());
             params.set_progress_callback(Some(progress_callback));
             params.set_progress_callback_user_data(
-                std::ptr::from_ref(&progress_bucket).cast_mut().cast(),
+                std::ptr::from_ref(&progress_probe).cast_mut().cast(),
             );
         }
 
@@ -526,6 +547,11 @@ impl TranscriptionEngine {
             return Err(aborted(reason));
         }
 
+        let (encoder_ms, decoder_ms) = encoder_decoder_ms(
+            progress_probe.first_callback_us.load(Ordering::Relaxed),
+            inference_elapsed,
+        );
+
         print_benchmark_timings(&context);
 
         let (text, segments) = collect_transcription(&state)?;
@@ -539,6 +565,8 @@ impl TranscriptionEngine {
             context_ms = context_elapsed.as_millis() as u64,
             state_ms = state_elapsed.as_millis() as u64,
             inference_ms = inference_elapsed.as_millis() as u64,
+            encoder_ms,
+            decoder_ms,
             "whisper inference finished"
         );
         let inference_device = device.name.clone();
@@ -908,6 +936,17 @@ impl TranscriptionEngine {
                 }
             }
         }
+    }
+}
+
+fn encoder_decoder_ms(first_callback_us: u64, inference: Duration) -> (u64, u64) {
+    if first_callback_us == 0 {
+        (0, 0)
+    } else {
+        (
+            first_callback_us / 1000,
+            (inference.as_micros() as u64).saturating_sub(first_callback_us) / 1000,
+        )
     }
 }
 

@@ -306,21 +306,33 @@ def thermal_info() -> dict:
     return result
 
 
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
+
+
 def parse_timings(log_text: str) -> dict:
     """Extract the sidecar's stage timings and whisper's encoder/decoder split."""
 
+    text = ANSI_ESCAPE.sub("", log_text)
+
     def number(pattern: str) -> float | None:
-        match = re.search(pattern, log_text)
+        match = re.search(pattern, text)
         return float(match.group(1)) if match else None
 
+    def first_number(*patterns: str) -> float | None:
+        for pattern in patterns:
+            value = number(pattern)
+            if value is not None:
+                return value
+        return None
+
     return {
-        "threads": number(r"threads=(\d+)"),
+        "logThreads": number(r"threads=(\d+)"),
         "deviceMs": number(r"device_ms=(\d+)"),
         "contextMs": number(r"context_ms=(\d+)"),
         "stateMs": number(r"state_ms=(\d+)"),
         "inferenceMs": number(r"inference_ms=(\d+)"),
-        "encodeMs": number(r"encode time\s*=\s*([\d.]+)\s*ms"),
-        "decodeMs": number(r"decode time\s*=\s*([\d.]+)\s*ms"),
+        "encodeMs": first_number(r"encoder_ms=(\d+)", r"encode time\s*=\s*([\d.]+)\s*ms"),
+        "decodeMs": first_number(r"decoder_ms=(\d+)", r"decode time\s*=\s*([\d.]+)\s*ms"),
         "whisperTotalMs": number(r"total time\s*=\s*([\d.]+)\s*ms"),
     }
 
@@ -369,12 +381,20 @@ def run_thread_sweep(
             response = transcribe(CPU_PORT, samples, sample_rate, model)
             wall_seconds = time.time() - started
             after = read_proc_metrics(proc.pid)
-            log_text = log_path.read_text(encoding="utf-8", errors="replace")
         finally:
             stop_sidecar(proc)
-            log_path.unlink(missing_ok=True)
 
+        log_text = ""
+        for _ in range(30):
+            log_text = log_path.read_text(encoding="utf-8", errors="replace")
+            if "whisper inference finished" in log_text:
+                break
+            time.sleep(0.1)
+        if os.environ.get("BENCHMARK_KEEP_LOG") != "1":
+            log_path.unlink(missing_ok=True)
         timings = parse_timings(log_text)
+        if timings["inferenceMs"] is None:
+            timings["inferenceMs"] = response["durationMs"]
         cpu_seconds = None
         if "cpuTicks" in before and "cpuTicks" in after:
             ticks = after["cpuTicks"] - before["cpuTicks"]
