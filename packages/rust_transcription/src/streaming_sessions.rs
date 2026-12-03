@@ -25,7 +25,9 @@ const IN_FLIGHT_TTL: Duration = Duration::from_secs(12 * 60);
 
 /// A completed finalize result is replayable for this long, so a retry after a
 /// lost response returns the transcript instead of `session_not_found`. The
-/// desktop's single retry lands within seconds.
+/// desktop sends at most one immediate retry, so two minutes covers it. A
+/// client that retries after this window gets `session_not_found` and starts a
+/// new session.
 const COMPLETED_TTL: Duration = Duration::from_secs(2 * 60);
 
 /// How often the background sweeper evicts stale sessions. Runs independently

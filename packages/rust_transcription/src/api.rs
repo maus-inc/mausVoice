@@ -527,16 +527,28 @@ impl Drop for CancelOnDrop {
     fn drop(&mut self) {
         self.cancel.cancel();
         if let Some((registry, session_id, model)) = self.session.take() {
-            if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(async move {
-                    registry
-                        .fail(
-                            session_id,
-                            model,
-                            "request was cancelled before inference finished".to_string(),
-                        )
-                        .await;
-                });
+            match tokio::runtime::Handle::try_current() {
+                Ok(handle) => {
+                    handle.spawn(async move {
+                        registry
+                            .fail(
+                                session_id,
+                                model,
+                                "request was cancelled before inference finished".to_string(),
+                            )
+                            .await;
+                    });
+                }
+                Err(error) => {
+                    // An axum handler always drops inside its runtime. This
+                    // branch is defensive for a future caller; the waiter has
+                    // its own timeout and the in-flight entry expires.
+                    tracing::warn!(
+                        %error,
+                        %session_id,
+                        "a cancelled finalize could not be released because no Tokio runtime is current"
+                    );
+                }
             }
         }
     }

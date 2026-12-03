@@ -69,6 +69,9 @@ from a watchdog.
   integration tests. Six model-download tests were ignored.
 - `cargo clippy --locked --offline -- -D warnings` passed.
 - `cargo fmt --check` passed.
-- The Windows-gated physical core code is checked only by the
-  `rust-windows-gated` CI job. No Windows host was available here.
+- The Windows-gated physical core code is compiled by the
+  `Rust (Windows-gated code)` job and exercised by
+  `physical_core_count_reports_a_positive_count_or_none` in the
+  `Test Rust Transcription (Windows)` job. No Windows host was available for a
+  manual run.
 - The thread benchmark is in `docs/decisions/435-whisper-thread-benchmark.md`.
