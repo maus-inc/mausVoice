@@ -124,6 +124,21 @@ type AppTargetChanges = Partial<
   >
 >;
 
+/** The row's stored fields, with a change layered on top. */
+const upsertParamsFor = (
+  target: AppTarget,
+  changes: AppTargetChanges,
+): AppTargetUpsertParams => ({
+  id: target.id,
+  name: target.name,
+  toneId: target.toneId ?? null,
+  iconPath: target.iconPath ?? null,
+  pasteKeybind: target.pasteKeybind ?? null,
+  insertionMethod: target.insertionMethod ?? null,
+  typingSpeedMs: target.typingSpeedMs ?? null,
+  ...changes,
+});
+
 const updateAppTarget = (
   id: string,
   changes: AppTargetChanges,
@@ -143,19 +158,7 @@ const updateAppTarget = (
       return false;
     }
     if (guard && !guard(existing)) return true;
-    await persistAppTarget(
-      {
-        id,
-        name: existing.name,
-        toneId: existing.toneId ?? null,
-        iconPath: existing.iconPath ?? null,
-        pasteKeybind: existing.pasteKeybind ?? null,
-        insertionMethod: existing.insertionMethod ?? null,
-        typingSpeedMs: existing.typingSpeedMs ?? null,
-        ...changes,
-      },
-      lease,
-    );
+    await persistAppTarget(upsertParamsFor(existing, changes), lease);
     return true;
   });
 

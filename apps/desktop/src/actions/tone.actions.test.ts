@@ -190,7 +190,7 @@ describe("writing style switch channels share one state transition", () => {
     setPreferencesMock.mockRejectedValueOnce(new Error("disk unavailable"));
     const consoleError = vi
       .spyOn(console, "error")
-      .mockImplementation(() => {});
+      .mockImplementation(() => undefined);
     try {
       await deleteTone("email");
       expect(getAppState().appTargetById.mail.toneId).toBeNull();
@@ -223,7 +223,7 @@ describe("writing style switch channels share one state transition", () => {
     setPreferencesMock.mockRejectedValueOnce(new Error("disk unavailable"));
     const consoleError = vi
       .spyOn(console, "error")
-      .mockImplementation(() => {});
+      .mockImplementation(() => undefined);
     try {
       await expect(deleteTone("email")).resolves.toBeUndefined();
       expect(getAppState().toneById.email).toBeUndefined();
