@@ -192,6 +192,19 @@ describe("local style engine", () => {
     expect(run(input, { paragraphs: "sentence" })).toBe(input);
   });
 
+  it("keeps a fenced block in the email and bullet layouts", () => {
+    const input =
+      "here is the fix new paragraph ```\nconst a = 1;\nconst b = 2;\n``` new paragraph then run the tests";
+    expect(runTone(input, EMAIL_TONE_ID)).toBe(
+      "Here is the fix.\n\n```\nconst a = 1;\nconst b = 2;\n```\n\nThen run the tests.",
+    );
+    // A block cannot be a bullet item, so it sits between the two items rather
+    // than being indented under one.
+    expect(runTone(input, BULLETS_TONE_ID)).toBe(
+      "- Here is the fix\n\n```\nconst a = 1;\nconst b = 2;\n```\n\n- Then run the tests",
+    );
+  });
+
   it("treats an unbalanced fence as prose", () => {
     // Without a closing marker there is no block to keep, so the text takes the
     // ordinary prose path rather than pretending the dictation was valid.
