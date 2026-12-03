@@ -396,8 +396,10 @@ export const SettingsLayout = () => {
     setQuery("");
   }, [location.pathname]);
 
+  const searchState = useRef({ open: false, hash: "", byHit: false });
   const openHit = (hit: SettingHit) => {
     requestFocus(hit.entry.key);
+    searchState.current.byHit = true;
     setQuery("");
     const target = `${settingsPagePath(hit.entry.page)}#${settingAnchorId(
       hit.entry.key,
@@ -421,6 +423,34 @@ export const SettingsLayout = () => {
   // at. When the page comes back the key is the anchor hook's again, so a
   // live anchor still owns the scroll.
   const paneKey = searching ? "search-results" : paneResetKey;
+  // Closed by hand on a page whose address names a row, the page would come
+  // back at the results' offset while the address still names the row: the
+  // hash effect runs only on a navigation. So the row is brought back into
+  // view. A hit brings its own row in on the way out, so that closing is
+  // left alone.
+  useEffect(() => {
+    const state = searchState.current;
+    if (searching) {
+      if (!state.open) {
+        state.open = true;
+        state.hash = location.hash;
+        state.byHit = false;
+      }
+      return;
+    }
+    if (!state.open) {
+      return;
+    }
+    state.open = false;
+    const anchor = location.hash.replace(/^#/, "");
+    if (
+      !state.byHit &&
+      location.hash === state.hash &&
+      anchor.startsWith("setting-")
+    ) {
+      focusSetting(anchor.slice(8));
+    }
+  }, [searching, location.hash, focusSetting]);
   return (
     <SettingsFocusContext.Provider value={focusSetting}>
       <SettingsHighlightContext.Provider value={highlight}>

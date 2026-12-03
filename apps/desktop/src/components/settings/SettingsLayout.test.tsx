@@ -487,6 +487,57 @@ describe("SettingsLayout", () => {
     }
   });
 
+  it("returns to the address's row when the results close by hand", async () => {
+    // Typing hides the page for the results, then Escape closes them on the
+    // same address, which names a row. The hash effect does not run, so
+    // without the closing effect the page would come back where the results
+    // had it, and the row the address names would stay out of view.
+    const row = document.createElement("div");
+    row.id = "setting-hands_free_output_delay";
+    const scrollIntoView = vi.fn();
+    row.scrollIntoView = scrollIntoView;
+    document.body.appendChild(row);
+
+    try {
+      await render(
+        "/dashboard/settings/dictation#setting-hands_free_output_delay",
+      );
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+      scrollIntoView.mockClear();
+
+      setQuery("hands-free output");
+      press("Escape");
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+      // A hit closes the results and brings its own row in, so the closing
+      // effect leaves it alone.
+      setQuery("hands-free output");
+      press("Enter");
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+
+      // A closing by hand on the same address brings the row back again.
+      setQuery("hands-free output");
+      press("Escape");
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+
+      expect(scrollIntoView).toHaveBeenCalledTimes(3);
+    } finally {
+      row.remove();
+    }
+  });
+
   it("keeps compact navigation and search together in the sticky rail", async () => {
     await render("/dashboard/settings/appearance");
     const rail = requireElement(

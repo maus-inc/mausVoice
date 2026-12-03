@@ -102,7 +102,11 @@ would have to reproduce.
    anchor owns the scroll while they stand in for the page: the key names
    them for as long as a query is active, so they open at the top and typing
    on does not move them, and clearing the query hands the key back, so the
-   page returns at the top unless a live anchor owns the scroll.
+   page returns at the top unless a live anchor owns the scroll. The hash
+   effect runs only on a navigation, so when the results close by hand on an
+   unchanged address that names a row, the page asks the hook for that row
+   itself; a hit closes them on its way to a row and brings it in already,
+   so that closing is not asked again.
 10. Below a 420px window height the band does not collapse. The query is one
    named constant that the engine and the shell both read: the engine writes
    no progress there, so the subtitle stays live, and the shell's rule that
