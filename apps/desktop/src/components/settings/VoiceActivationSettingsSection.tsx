@@ -308,20 +308,66 @@ const defaultPhraseFor = (kind: VoiceActivationSampleKind): string =>
     ? DEFAULT_VOICE_ACTIVATION_START_PHRASE
     : DEFAULT_VOICE_ACTIVATION_STOP_PHRASE;
 
+const RecordedSamples = ({
+  recordings,
+}: {
+  recordings: { id: string | null; transcript: string }[];
+}) => {
+  const intl = useIntl();
+  return (
+    <>
+      {recordings.map((entry, index) => (
+        <Typography
+          key={`${entry.id ?? "transient"}-${index}`}
+          variant="caption"
+          color="text.secondary"
+        >
+          <FormattedMessage
+            defaultMessage="Sample {index}: {text}"
+            values={{
+              index: index + 1,
+              text:
+                entry.transcript ||
+                intl.formatMessage({ defaultMessage: "Nothing heard" }),
+            }}
+          />
+        </Typography>
+      ))}
+    </>
+  );
+};
+
+const DerivedPhraseField = ({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) => {
+  const intl = useIntl();
+  return (
+    <TextField
+      label={intl.formatMessage({ defaultMessage: "Phrase" })}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      size="small"
+      fullWidth
+      slotProps={{
+        htmlInput: { maxLength: MAX_VOICE_ACTIVATION_PHRASE_CHARS },
+      }}
+      helperText={
+        <FormattedMessage defaultMessage="Edit the phrase if the model heard it wrong." />
+      }
+    />
+  );
+};
+
 /**
  * Records the phrase by voice. Three recordings are required, the phrase is
  * derived from what the model heard, and the user can edit it before saving.
  * This is the recording-based configuration flow, separate from typing.
  */
-const PhraseRecorder = ({
-  kind,
-  open,
-  draftPhrase,
-  onClose,
-  onUse,
-}: PhraseRecorderProps) => {
-  const intl = useIntl();
-  const titleId = useId();
+const usePhraseRecorderState = (open: boolean) => {
   const panelRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [recordings, setRecordings] = useState<
@@ -340,6 +386,42 @@ const PhraseRecorder = ({
     panelRef.current?.scrollIntoView({ block: "start" });
   }, [open]);
 
+  return {
+    panelRef,
+    busy,
+    setBusy,
+    recordings,
+    setRecordings,
+    derived,
+    setDerived,
+    error,
+    setError,
+  };
+};
+
+const usePhraseRecording = ({
+  kind,
+  draftPhrase,
+  onUse,
+  onClose,
+  state,
+}: {
+  kind: VoiceActivationSampleKind;
+  draftPhrase: string;
+  onUse: (phrase: string) => void;
+  onClose: () => void;
+  state: ReturnType<typeof usePhraseRecorderState>;
+}) => {
+  const {
+    busy,
+    setBusy,
+    recordings,
+    setRecordings,
+    derived,
+    setDerived,
+    error,
+    setError,
+  } = state;
   const trimmedDraft = draftPhrase.trim();
   const target =
     trimmedDraft.length >= MIN_VOICE_ACTIVATION_PHRASE_CHARS
@@ -351,13 +433,7 @@ const PhraseRecorder = ({
     setError(null);
     try {
       const sample = await recordVoiceActivationSample(kind, target);
-      const next = [
-        ...recordings,
-        {
-          id: sample.id,
-          transcript: sample.heard,
-        },
-      ];
+      const next = [...recordings, { id: sample.id, transcript: sample.heard }];
       setRecordings(next);
       setDerived(
         derivePhraseFromTranscripts(next.map((entry) => entry.transcript)),
@@ -386,6 +462,77 @@ const PhraseRecorder = ({
     onClose();
   };
 
+  return { record, use, enough, canUse, busy, recordings, error };
+};
+
+const RecorderActions = ({
+  busy,
+  count,
+  onRecord,
+}: {
+  busy: boolean;
+  count: number;
+  onRecord: () => void;
+}) => (
+  <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+    <Button variant="contained" size="small" onClick={onRecord} disabled={busy}>
+      {busy ? (
+        <FormattedMessage defaultMessage="Recording..." />
+      ) : (
+        <FormattedMessage defaultMessage="Record sample" />
+      )}
+    </Button>
+    <Typography variant="caption" color="text.secondary" aria-live="polite">
+      <FormattedMessage
+        defaultMessage="Recorded {count} of {min} samples."
+        values={{ count, min: MIN_PHRASE_SAMPLES }}
+      />
+    </Typography>
+  </Stack>
+);
+
+const RecorderFooter = ({
+  onClose,
+  onUse,
+  canUse,
+}: {
+  onClose: () => void;
+  onUse: () => void;
+  canUse: boolean;
+}) => (
+  <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end" }}>
+    <Button size="small" onClick={onClose}>
+      <FormattedMessage defaultMessage="Cancel" />
+    </Button>
+    <Button size="small" variant="contained" onClick={onUse} disabled={!canUse}>
+      <FormattedMessage defaultMessage="Use this phrase" />
+    </Button>
+  </Stack>
+);
+
+/**
+ * Records the phrase by voice. Three recordings are required, the phrase is
+ * derived from what the model heard, and the user can edit it before saving.
+ * This is the recording-based configuration flow, separate from typing.
+ */
+const PhraseRecorder = ({
+  kind,
+  open,
+  draftPhrase,
+  onClose,
+  onUse,
+}: PhraseRecorderProps) => {
+  const intl = useIntl();
+  const titleId = useId();
+  const state = usePhraseRecorderState(open);
+  const { record, use, enough, canUse } = usePhraseRecording({
+    kind,
+    draftPhrase,
+    onUse,
+    onClose,
+    state,
+  });
+
   const title =
     kind === "start"
       ? intl.formatMessage({ defaultMessage: "Record the start phrase" })
@@ -395,7 +542,7 @@ const PhraseRecorder = ({
 
   return (
     <Box
-      ref={panelRef}
+      ref={state.panelRef}
       role="region"
       aria-labelledby={titleId}
       sx={(theme) => ({
@@ -412,78 +559,72 @@ const PhraseRecorder = ({
         <Typography variant="body2" color="text.secondary">
           <FormattedMessage defaultMessage="Say the phrase three times. The phrase is read from what the local model hears, and you can edit it before saving." />
         </Typography>
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
-          <Button
-            variant="contained"
-            size="small"
-            onClick={() => void record()}
-            disabled={busy}
-          >
-            {busy ? (
-              <FormattedMessage defaultMessage="Recording..." />
-            ) : (
-              <FormattedMessage defaultMessage="Record sample" />
-            )}
-          </Button>
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            aria-live="polite"
-          >
-            <FormattedMessage
-              defaultMessage="Recorded {count} of {min} samples."
-              values={{ count: recordings.length, min: MIN_PHRASE_SAMPLES }}
-            />
-          </Typography>
-        </Stack>
-        {recordings.map((entry, index) => (
-          <Typography
-            key={`${entry.id ?? "transient"}-${index}`}
-            variant="caption"
-            color="text.secondary"
-          >
-            <FormattedMessage
-              defaultMessage="Sample {index}: {text}"
-              values={{
-                index: index + 1,
-                text:
-                  entry.transcript ||
-                  intl.formatMessage({ defaultMessage: "Nothing heard" }),
-              }}
-            />
-          </Typography>
-        ))}
+        <RecorderActions
+          busy={state.busy}
+          count={state.recordings.length}
+          onRecord={() => void record()}
+        />
+        <RecordedSamples recordings={state.recordings} />
         {enough ? (
-          <TextField
-            label={intl.formatMessage({ defaultMessage: "Phrase" })}
-            value={derived}
-            onChange={(event) => setDerived(event.target.value)}
-            size="small"
-            fullWidth
-            slotProps={{
-              htmlInput: { maxLength: MAX_VOICE_ACTIVATION_PHRASE_CHARS },
-            }}
-            helperText={
-              <FormattedMessage defaultMessage="Edit the phrase if the model heard it wrong." />
-            }
+          <DerivedPhraseField
+            value={state.derived}
+            onChange={state.setDerived}
           />
         ) : null}
-        {error ? <Alert severity="error">{error}</Alert> : null}
+        {state.error ? <Alert severity="error">{state.error}</Alert> : null}
       </Stack>
-      <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end" }}>
-        <Button size="small" onClick={onClose}>
-          <FormattedMessage defaultMessage="Cancel" />
-        </Button>
-        <Button
-          size="small"
-          variant="contained"
-          onClick={() => void use()}
-          disabled={!canUse}
-        >
-          <FormattedMessage defaultMessage="Use this phrase" />
-        </Button>
-      </Stack>
+      <RecorderFooter
+        onClose={onClose}
+        onUse={() => void use()}
+        canUse={canUse}
+      />
     </Box>
+  );
+};
+
+const practiceBlockedReason = (
+  intl: IntlShape,
+  enabled: boolean,
+  phrase: string,
+): string | null => {
+  if (enabled) {
+    return intl.formatMessage({
+      defaultMessage: "Turn off voice activation to test or record a phrase.",
+    });
+  }
+  if (phrase.trim().length === 0) {
+    return intl.formatMessage({ defaultMessage: "Set a phrase first." });
+  }
+  return null;
+};
+
+const PracticeCaption = ({
+  confirmed,
+  count,
+  recording,
+}: {
+  confirmed: boolean;
+  count: number;
+  recording: boolean;
+}) => {
+  if (recording) return null;
+  return (
+    <Typography
+      variant="caption"
+      color={confirmed ? "success.main" : "text.secondary"}
+    >
+      {confirmed ? (
+        <FormattedMessage
+          defaultMessage="Confirmed with {count} samples."
+          values={{ count }}
+        />
+      ) : (
+        <FormattedMessage
+          defaultMessage="Recorded {count} of {min} samples."
+          values={{ count, min: MIN_PHRASE_SAMPLES }}
+        />
+      )}
+    </Typography>
   );
 };
 
@@ -542,16 +683,7 @@ const PhrasePractice = ({
   // while voice activation is on or a test is running.
   const recordDisabled = enabled || running;
   const confirmed = detectedCount >= MIN_PHRASE_SAMPLES;
-  let blockedReason: string | null = null;
-  if (enabled) {
-    blockedReason = intl.formatMessage({
-      defaultMessage: "Turn off voice activation to test or record a phrase.",
-    });
-  } else if (phrase.trim().length === 0) {
-    blockedReason = intl.formatMessage({
-      defaultMessage: "Set a phrase first.",
-    });
-  }
+  const blockedReason = practiceBlockedReason(intl, enabled, phrase);
 
   return (
     <Stack spacing={0.5}>
@@ -589,24 +721,11 @@ const PhrasePractice = ({
           {blockedReason}
         </Typography>
       ) : null}
-      {recorderOpen ? null : (
-        <Typography
-          variant="caption"
-          color={confirmed ? "success.main" : "text.secondary"}
-        >
-          {confirmed ? (
-            <FormattedMessage
-              defaultMessage="Confirmed with {count} samples."
-              values={{ count: detectedCount }}
-            />
-          ) : (
-            <FormattedMessage
-              defaultMessage="Recorded {count} of {min} samples."
-              values={{ count: detectedCount, min: MIN_PHRASE_SAMPLES }}
-            />
-          )}
-        </Typography>
-      )}
+      <PracticeCaption
+        confirmed={confirmed}
+        count={detectedCount}
+        recording={recorderOpen}
+      />
       <PhraseRecorder
         kind={kind}
         open={recorderOpen}
@@ -1319,25 +1438,72 @@ const EnableCard = ({
   </Box>
 );
 
-const PhrasesTab = ({
-  startDraft,
-  stopDraft,
-  error,
-  showError,
-  saveError,
-  canEnable,
-  usingDefaults,
+const PhraseRow = ({
+  kind,
+  value,
+  invalid,
   enabled,
   samples,
-  expandedPhrase,
-  onExpandedChange,
-  onStartChange,
-  onStopChange,
-  onStartBlur,
-  onStopBlur,
+  expanded,
+  onChange,
+  onBlur,
   onPhrase,
-  onReset,
+  onExpandedChange,
 }: {
+  kind: VoiceActivationSampleKind;
+  value: string;
+  invalid: boolean;
+  enabled: boolean;
+  samples: VoiceActivationSample[];
+  expanded: boolean;
+  onChange: (value: string) => void;
+  onBlur: () => void;
+  onPhrase: (phrase: string) => void;
+  onExpandedChange: (expanded: boolean) => void;
+}) => {
+  const intl = useIntl();
+  const isStart = kind === "start";
+  return (
+    <PhraseAccordion
+      kind={kind}
+      title={
+        isStart ? (
+          <FormattedMessage defaultMessage="Start phrase" />
+        ) : (
+          <FormattedMessage defaultMessage="Stop phrase" />
+        )
+      }
+      description={
+        isStart ? (
+          <FormattedMessage defaultMessage="Say this to begin dictating." />
+        ) : (
+          <FormattedMessage defaultMessage="Say this to finish dictating." />
+        )
+      }
+      value={value}
+      onChange={onChange}
+      onBlur={onBlur}
+      placeholder={
+        isStart
+          ? intl.formatMessage({ defaultMessage: "Hey Maus" })
+          : intl.formatMessage({ defaultMessage: "Stop listening" })
+      }
+      ariaLabel={
+        isStart
+          ? intl.formatMessage({ defaultMessage: "Start phrase" })
+          : intl.formatMessage({ defaultMessage: "Stop phrase" })
+      }
+      invalid={invalid}
+      enabled={enabled}
+      samples={samples}
+      onPhrase={onPhrase}
+      expanded={expanded}
+      onExpandedChange={onExpandedChange}
+    />
+  );
+};
+
+type VoiceActivationDialogState = {
   startDraft: string;
   stopDraft: string;
   error: VoiceActivationPhraseError | null;
@@ -1353,69 +1519,74 @@ const PhrasesTab = ({
   onStopChange: (value: string) => void;
   onStartBlur: () => void;
   onStopBlur: () => void;
-  onPhrase: (kind: VoiceActivationSampleKind, phrase: string) => void;
+  onStartPhrase: (phrase: string) => void;
+  onStopPhrase: (phrase: string) => void;
   onReset: () => void;
-}) => {
-  const intl = useIntl();
+  retain: boolean;
+  currentStart: string;
+  currentStop: string;
+  sensitivity: VoiceActivationSensitivityValue;
+  visual: boolean;
+  audible: boolean;
+};
+
+const PhraseRows = ({ state }: { state: VoiceActivationDialogState }) => {
   // A pair-level error such as `same` marks both fields; a one-sided error
   // marks only the phrase that fails, so the red border points at the fix.
   const invalidStart =
-    showError &&
-    (error === "same" || !isVoiceActivationPhraseUsable(startDraft));
+    state.showError &&
+    (state.error === "same" ||
+      !isVoiceActivationPhraseUsable(state.startDraft));
   const invalidStop =
-    showError &&
-    (error === "same" || !isVoiceActivationPhraseUsable(stopDraft));
+    state.showError &&
+    (state.error === "same" || !isVoiceActivationPhraseUsable(state.stopDraft));
   return (
-    <Box sx={dialogCardSx}>
-      <PhraseAccordion
+    <>
+      <PhraseRow
         kind="start"
-        title={<FormattedMessage defaultMessage="Start phrase" />}
-        description={
-          <FormattedMessage defaultMessage="Say this to begin dictating." />
-        }
-        value={startDraft}
-        onChange={onStartChange}
-        onBlur={onStartBlur}
-        placeholder={intl.formatMessage({ defaultMessage: "Hey Maus" })}
-        ariaLabel={intl.formatMessage({ defaultMessage: "Start phrase" })}
+        value={state.startDraft}
         invalid={invalidStart}
-        enabled={enabled}
-        samples={samples}
-        onPhrase={(phrase) => onPhrase("start", phrase)}
-        expanded={expandedPhrase === "start"}
-        onExpandedChange={(next) => onExpandedChange(next ? "start" : null)}
-      />
-      <PhraseAccordion
-        kind="stop"
-        title={<FormattedMessage defaultMessage="Stop phrase" />}
-        description={
-          <FormattedMessage defaultMessage="Say this to finish dictating." />
+        enabled={state.enabled}
+        samples={state.samples}
+        expanded={state.expandedPhrase === "start"}
+        onChange={state.onStartChange}
+        onBlur={state.onStartBlur}
+        onPhrase={state.onStartPhrase}
+        onExpandedChange={(next) =>
+          state.onExpandedChange(next ? "start" : null)
         }
-        value={stopDraft}
-        onChange={onStopChange}
-        onBlur={onStopBlur}
-        placeholder={intl.formatMessage({
-          defaultMessage: "Stop listening",
-        })}
-        ariaLabel={intl.formatMessage({ defaultMessage: "Stop phrase" })}
+      />
+      <PhraseRow
+        kind="stop"
+        value={state.stopDraft}
         invalid={invalidStop}
-        enabled={enabled}
-        samples={samples}
-        onPhrase={(phrase) => onPhrase("stop", phrase)}
-        expanded={expandedPhrase === "stop"}
-        onExpandedChange={(next) => onExpandedChange(next ? "stop" : null)}
+        enabled={state.enabled}
+        samples={state.samples}
+        expanded={state.expandedPhrase === "stop"}
+        onChange={state.onStopChange}
+        onBlur={state.onStopBlur}
+        onPhrase={state.onStopPhrase}
+        onExpandedChange={(next) =>
+          state.onExpandedChange(next ? "stop" : null)
+        }
       />
-      <PhraseErrorCaption error={showError ? error : null} />
-      <PhraseFooter
-        canEnable={canEnable}
-        showError={showError}
-        saveError={saveError}
-        usingDefaults={usingDefaults}
-        onReset={onReset}
-      />
-    </Box>
+    </>
   );
 };
+
+const PhrasesTab = ({ state }: { state: VoiceActivationDialogState }) => (
+  <Box sx={dialogCardSx}>
+    <PhraseRows state={state} />
+    <PhraseErrorCaption error={state.showError ? state.error : null} />
+    <PhraseFooter
+      canEnable={state.canEnable}
+      showError={state.showError}
+      saveError={state.saveError}
+      usingDefaults={state.usingDefaults}
+      onReset={state.onReset}
+    />
+  </Box>
+);
 
 const SetupStep = ({
   done,
@@ -1638,48 +1809,226 @@ const BehaviorTab = ({
   );
 };
 
-export const VoiceActivationSettingsSection = () => {
+const VoiceActivationTabContent = ({
+  tab,
+  state,
+}: {
+  tab: VoiceActivationTab;
+  state: VoiceActivationDialogState;
+}) => {
+  if (tab === "behavior") {
+    return (
+      <BehaviorTab
+        sensitivity={state.sensitivity}
+        visual={state.visual}
+        audible={state.audible}
+        onSensitivityChange={(value) =>
+          void setVoiceActivationSensitivity(value)
+        }
+        onVisualChange={(checked) =>
+          void setVoiceActivationVisualFeedback(checked)
+        }
+        onAudibleChange={(checked) =>
+          void setVoiceActivationAudibleFeedback(checked)
+        }
+      />
+    );
+  }
+  if (tab === "recordings") {
+    return (
+      <SavedRecordingsSection
+        samples={state.samples}
+        retain={state.retain}
+        currentStart={state.currentStart}
+        currentStop={state.currentStop}
+      />
+    );
+  }
+  return <PhrasesTab state={state} />;
+};
+
+const VoiceActivationSettingRow = ({
+  enabled,
+  status,
+  onOpen,
+}: {
+  enabled: boolean;
+  status: string;
+  onOpen: () => void;
+}) => (
+  <SettingGroup title={<FormattedMessage defaultMessage="Voice activation" />}>
+    <SettingRow
+      settingKey="voice_activation"
+      title={<FormattedMessage defaultMessage="Hands-free voice activation" />}
+      description={
+        <FormattedMessage defaultMessage="Say a phrase to start and stop dictating. Detection runs on this device." />
+      }
+      icon={<Mic {...settingGlyphProps} />}
+      control={enabled ? <StatusChip status={status} /> : undefined}
+      action={{ label: <FormattedMessage defaultMessage="Configure" /> }}
+      onClick={onOpen}
+    />
+  </SettingGroup>
+);
+
+const SetupOrEnableCard = ({
+  state,
+  status,
+  enableError,
+  onEnableChange,
+  onEditStart,
+  onEditStop,
+}: {
+  state: VoiceActivationDialogState;
+  status: string;
+  enableError: boolean;
+  onEnableChange: (next: boolean) => void;
+  onEditStart: () => void;
+  onEditStop: () => void;
+}) => {
+  if (state.enabled) {
+    return (
+      <EnableCard
+        enabled={state.enabled}
+        canEnable={state.canEnable}
+        enableError={enableError}
+        status={status}
+        onEnableChange={onEnableChange}
+      />
+    );
+  }
+  return (
+    <SetupChecklist
+      startDraft={state.startDraft}
+      stopDraft={state.stopDraft}
+      enabled={state.enabled}
+      canEnable={state.canEnable}
+      enableError={enableError}
+      status={status}
+      onEditStart={onEditStart}
+      onEditStop={onEditStop}
+      onEnableChange={onEnableChange}
+    />
+  );
+};
+
+const VoiceActivationDialogBody = ({
+  state,
+  status,
+  enableError,
+  activeTab,
+  onTabChange,
+  onEnableChange,
+}: {
+  state: VoiceActivationDialogState;
+  status: string;
+  enableError: boolean;
+  activeTab: VoiceActivationTab;
+  onTabChange: (tab: VoiceActivationTab) => void;
+  onEnableChange: (next: boolean) => void;
+}) => {
   const intl = useIntl();
-  const {
-    enabled,
-    startPhrase,
-    stopPhrase,
-    sensitivity,
-    visual,
-    audible,
-    retain,
-    samplesJson,
-  } = useAppStore(selectVoiceActivationSettings);
-  const samples = parseVoiceActivationSamples(samplesJson);
+  return (
+    <DialogContent>
+      <Stack spacing={2}>
+        <SetupOrEnableCard
+          state={state}
+          status={status}
+          enableError={enableError}
+          onEnableChange={onEnableChange}
+          onEditStart={() => {
+            state.onExpandedChange("start");
+            onTabChange("phrases");
+          }}
+          onEditStop={() => {
+            state.onExpandedChange("stop");
+            onTabChange("phrases");
+          }}
+        />
+        <SegmentedControl
+          value={activeTab}
+          options={[
+            {
+              value: "phrases",
+              label: intl.formatMessage({ defaultMessage: "Phrases" }),
+            },
+            {
+              value: "behavior",
+              label: intl.formatMessage({ defaultMessage: "Behavior" }),
+              disabled: !state.enabled,
+            },
+            {
+              value: "recordings",
+              label: intl.formatMessage({ defaultMessage: "Recordings" }),
+            },
+          ]}
+          onChange={onTabChange}
+          align="center"
+          ariaLabel={intl.formatMessage({
+            defaultMessage: "Voice activation sections",
+          })}
+        />
+        {state.enabled ? null : (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ textAlign: "center" }}
+          >
+            <FormattedMessage defaultMessage="Turn on voice activation to change how it behaves." />
+          </Typography>
+        )}
+        <VoiceActivationTabContent tab={activeTab} state={state} />
+      </Stack>
+    </DialogContent>
+  );
+};
 
-  const status = useVoiceActivationStatus(enabled);
+const VoiceActivationDialog = ({
+  open,
+  onClose,
+  state,
+  status,
+  enableError,
+  activeTab,
+  onTabChange,
+  onEnableChange,
+}: {
+  open: boolean;
+  onClose: () => void;
+  state: VoiceActivationDialogState;
+  status: string;
+  enableError: boolean;
+  activeTab: VoiceActivationTab;
+  onTabChange: (tab: VoiceActivationTab) => void;
+  onEnableChange: (next: boolean) => void;
+}) => (
+  <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
+    <DialogTitle>
+      <FormattedMessage defaultMessage="Voice activation" />
+    </DialogTitle>
+    <VoiceActivationDialogBody
+      state={state}
+      status={status}
+      enableError={enableError}
+      activeTab={activeTab}
+      onTabChange={onTabChange}
+      onEnableChange={onEnableChange}
+    />
+    <DialogActions>
+      <Button onClick={onClose}>
+        <FormattedMessage defaultMessage="Done" />
+      </Button>
+    </DialogActions>
+  </Dialog>
+);
 
+const useVoiceActivationDrafts = (startPhrase: string, stopPhrase: string) => {
   const [startDraft, setStartDraft] = useSyncedDraft(startPhrase);
   const [stopDraft, setStopDraft] = useSyncedDraft(stopPhrase);
-  const [enableError, setEnableError] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [expandedPhrase, setExpandedPhrase] =
-    useState<VoiceActivationSampleKind | null>(null);
-  const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<VoiceActivationTab>("phrases");
-
-  const error = validateVoiceActivationPhrases(startDraft, stopDraft);
-  const canEnable = error === null;
-  const dirty = startDraft !== startPhrase || stopDraft !== stopPhrase;
-  const showError = shouldShowPhraseError(error, dirty, startDraft, stopDraft);
-  // Behavior only exists while the detector runs, so the tab is disabled
-  // until the switch is on and the selection falls back to Phrases.
-  const activeTab: VoiceActivationTab =
-    tab === "behavior" && !enabled ? "phrases" : tab;
-  const usingDefaults =
-    startDraft === DEFAULT_VOICE_ACTIVATION_START_PHRASE &&
-    stopDraft === DEFAULT_VOICE_ACTIVATION_STOP_PHRASE;
 
   const savePhrase = (save: () => Promise<void>) =>
     persistPhrase(save, setSaveError);
-
-  const onEnableChange = (next: boolean) =>
-    applyEnableChange(next, setEnableError);
 
   const saveStart = () =>
     persistDraft(
@@ -1710,155 +2059,170 @@ export const VoiceActivationSettingsSection = () => {
     savePhrase(() => setVoiceActivationStopPhrase(phrase));
   };
 
-  const tabContent = {
-    phrases: (
-      <PhrasesTab
-        startDraft={startDraft}
-        stopDraft={stopDraft}
-        error={error}
-        showError={showError}
-        saveError={saveError}
-        canEnable={canEnable}
-        usingDefaults={usingDefaults}
-        enabled={enabled}
-        samples={samples}
-        expandedPhrase={expandedPhrase}
-        onExpandedChange={setExpandedPhrase}
-        onStartChange={setStartDraft}
-        onStopChange={setStopDraft}
-        onStartBlur={saveStart}
-        onStopBlur={saveStop}
-        onPhrase={(kind, phrase) =>
-          kind === "start" ? editStart(phrase) : editStop(phrase)
-        }
-        onReset={resetPhrases}
-      />
-    ),
-    behavior: (
-      <BehaviorTab
-        sensitivity={sensitivity}
-        visual={visual}
-        audible={audible}
-        onSensitivityChange={(value) =>
-          void setVoiceActivationSensitivity(value)
-        }
-        onVisualChange={(checked) =>
-          void setVoiceActivationVisualFeedback(checked)
-        }
-        onAudibleChange={(checked) =>
-          void setVoiceActivationAudibleFeedback(checked)
-        }
-      />
-    ),
-    recordings: (
-      <SavedRecordingsSection
-        samples={samples}
-        retain={retain}
-        currentStart={startPhrase}
-        currentStop={stopPhrase}
-      />
-    ),
+  return {
+    startDraft,
+    stopDraft,
+    setStartDraft,
+    setStopDraft,
+    saveStart,
+    saveStop,
+    resetPhrases,
+    editStart,
+    editStop,
+    saveError,
   };
+};
+
+const useVoiceActivationDialogValues = ({
+  drafts,
+  startPhrase,
+  stopPhrase,
+  enabled,
+  tab,
+}: {
+  drafts: ReturnType<typeof useVoiceActivationDrafts>;
+  startPhrase: string;
+  stopPhrase: string;
+  enabled: boolean;
+  tab: VoiceActivationTab;
+}) => {
+  const error = validateVoiceActivationPhrases(
+    drafts.startDraft,
+    drafts.stopDraft,
+  );
+  const canEnable = error === null;
+  const dirty =
+    drafts.startDraft !== startPhrase || drafts.stopDraft !== stopPhrase;
+  const showError = shouldShowPhraseError(
+    error,
+    dirty,
+    drafts.startDraft,
+    drafts.stopDraft,
+  );
+  // Behavior only exists while the detector runs, so the tab is disabled
+  // until the switch is on and the selection falls back to Phrases.
+  const activeTab: VoiceActivationTab =
+    tab === "behavior" && !enabled ? "phrases" : tab;
+  const usingDefaults =
+    drafts.startDraft === DEFAULT_VOICE_ACTIVATION_START_PHRASE &&
+    drafts.stopDraft === DEFAULT_VOICE_ACTIVATION_STOP_PHRASE;
+  return { error, canEnable, showError, activeTab, usingDefaults };
+};
+
+const useVoiceActivationDialogState = ({
+  drafts,
+  values,
+  enabled,
+  samples,
+  sensitivity,
+  visual,
+  audible,
+  retain,
+  expandedPhrase,
+  setExpandedPhrase,
+  startPhrase,
+  stopPhrase,
+}: {
+  drafts: ReturnType<typeof useVoiceActivationDrafts>;
+  values: ReturnType<typeof useVoiceActivationDialogValues>;
+  enabled: boolean;
+  samples: VoiceActivationSample[];
+  sensitivity: VoiceActivationSensitivityValue;
+  visual: boolean;
+  audible: boolean;
+  retain: boolean;
+  expandedPhrase: VoiceActivationSampleKind | null;
+  setExpandedPhrase: (kind: VoiceActivationSampleKind | null) => void;
+  startPhrase: string;
+  stopPhrase: string;
+}): VoiceActivationDialogState => ({
+  startDraft: drafts.startDraft,
+  stopDraft: drafts.stopDraft,
+  error: values.error,
+  showError: values.showError,
+  saveError: drafts.saveError,
+  canEnable: values.canEnable,
+  usingDefaults: values.usingDefaults,
+  enabled,
+  samples,
+  expandedPhrase,
+  onExpandedChange: setExpandedPhrase,
+  onStartChange: drafts.setStartDraft,
+  onStopChange: drafts.setStopDraft,
+  onStartBlur: drafts.saveStart,
+  onStopBlur: drafts.saveStop,
+  onStartPhrase: drafts.editStart,
+  onStopPhrase: drafts.editStop,
+  onReset: drafts.resetPhrases,
+  retain,
+  currentStart: startPhrase,
+  currentStop: stopPhrase,
+  sensitivity,
+  visual,
+  audible,
+});
+
+export const VoiceActivationSettingsSection = () => {
+  const {
+    enabled,
+    startPhrase,
+    stopPhrase,
+    sensitivity,
+    visual,
+    audible,
+    retain,
+    samplesJson,
+  } = useAppStore(selectVoiceActivationSettings);
+  const samples = parseVoiceActivationSamples(samplesJson);
+  const status = useVoiceActivationStatus(enabled);
+  const drafts = useVoiceActivationDrafts(startPhrase, stopPhrase);
+  const [enableError, setEnableError] = useState(false);
+  const [expandedPhrase, setExpandedPhrase] =
+    useState<VoiceActivationSampleKind | null>(null);
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<VoiceActivationTab>("phrases");
+  const values = useVoiceActivationDialogValues({
+    drafts,
+    startPhrase,
+    stopPhrase,
+    enabled,
+    tab,
+  });
+  const state = useVoiceActivationDialogState({
+    drafts,
+    values,
+    enabled,
+    samples,
+    sensitivity,
+    visual,
+    audible,
+    retain,
+    expandedPhrase,
+    setExpandedPhrase,
+    startPhrase,
+    stopPhrase,
+  });
+
+  const onEnableChange = (next: boolean) =>
+    applyEnableChange(next, setEnableError);
 
   return (
     <>
-      <SettingGroup
-        title={<FormattedMessage defaultMessage="Voice activation" />}
-      >
-        <SettingRow
-          settingKey="voice_activation"
-          title={
-            <FormattedMessage defaultMessage="Hands-free voice activation" />
-          }
-          description={
-            <FormattedMessage defaultMessage="Say a phrase to start and stop dictating. Detection runs on this device." />
-          }
-          icon={<Mic {...settingGlyphProps} />}
-          control={enabled ? <StatusChip status={status} /> : undefined}
-          action={{ label: <FormattedMessage defaultMessage="Configure" /> }}
-          onClick={() => setOpen(true)}
-        />
-      </SettingGroup>
-
-      <Dialog
+      <VoiceActivationSettingRow
+        enabled={enabled}
+        status={status}
+        onOpen={() => setOpen(true)}
+      />
+      <VoiceActivationDialog
         open={open}
         onClose={() => setOpen(false)}
-        fullWidth
-        maxWidth="sm"
-      >
-        <DialogTitle>
-          <FormattedMessage defaultMessage="Voice activation" />
-        </DialogTitle>
-        <DialogContent>
-          <Stack spacing={2}>
-            {enabled ? (
-              <EnableCard
-                enabled={enabled}
-                canEnable={canEnable}
-                enableError={enableError}
-                status={status}
-                onEnableChange={onEnableChange}
-              />
-            ) : (
-              <SetupChecklist
-                startDraft={startDraft}
-                stopDraft={stopDraft}
-                enabled={enabled}
-                canEnable={canEnable}
-                enableError={enableError}
-                status={status}
-                onEditStart={() => {
-                  setExpandedPhrase("start");
-                  setTab("phrases");
-                }}
-                onEditStop={() => {
-                  setExpandedPhrase("stop");
-                  setTab("phrases");
-                }}
-                onEnableChange={onEnableChange}
-              />
-            )}
-            <SegmentedControl
-              value={activeTab}
-              options={[
-                {
-                  value: "phrases",
-                  label: intl.formatMessage({ defaultMessage: "Phrases" }),
-                },
-                {
-                  value: "behavior",
-                  label: intl.formatMessage({ defaultMessage: "Behavior" }),
-                  disabled: !enabled,
-                },
-                {
-                  value: "recordings",
-                  label: intl.formatMessage({ defaultMessage: "Recordings" }),
-                },
-              ]}
-              onChange={setTab}
-              align="center"
-              ariaLabel={intl.formatMessage({
-                defaultMessage: "Voice activation sections",
-              })}
-            />
-            {!enabled ? (
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                sx={{ textAlign: "center" }}
-              >
-                <FormattedMessage defaultMessage="Turn on voice activation to change how it behaves." />
-              </Typography>
-            ) : null}
-            {tabContent[activeTab]}
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setOpen(false)}>
-            <FormattedMessage defaultMessage="Done" />
-          </Button>
-        </DialogActions>
-      </Dialog>
+        state={state}
+        status={status}
+        enableError={enableError}
+        activeTab={values.activeTab}
+        onTabChange={setTab}
+        onEnableChange={onEnableChange}
+      />
     </>
   );
 };
