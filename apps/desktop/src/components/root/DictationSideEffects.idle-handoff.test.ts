@@ -62,7 +62,11 @@ const createSurface = () => {
     react();
   };
 
-  const publishIdle = async () => {
+  /**
+   * The component's `publishIdle`, minus the IPC: the simulated pill draws on
+   * the spot, so there is nothing here to await.
+   */
+  const publishIdle = () => {
     log.push("idle-requested");
     if (gate.requestIdle() === "defer") {
       log.push("idle-deferred");
@@ -75,12 +79,12 @@ const createSurface = () => {
   const releaseStopGate = () => {
     const idleWasHeld = gate.release();
     log.push("stop-gate-released");
-    if (idleWasHeld) void publishIdle();
+    if (idleWasHeld) publishIdle();
   };
 
   const controller: ActivationController = new ActivationController(
     async () => {
-      assertDictationStartAvailable(hasActiveTake, gate.isHeld(), undefined);
+      assertDictationStartAvailable(hasActiveTake, gate.isHeld());
       hasActiveTake = true;
       recordings += 1;
       log.push("start-admitted");
@@ -94,9 +98,9 @@ const createSurface = () => {
       if (finalization !== null) await finalization;
       // The delivery path asks for idle, then the stop path's convergence block
       // asks again, then the abort path a third time. One phase is owed.
-      await publishIdle();
-      await publishIdle();
-      await publishIdle();
+      publishIdle();
+      publishIdle();
+      publishIdle();
       hasActiveTake = false;
       // `hardResetHotkeyState` runs before the gate opens.
       controller.forceReset();
@@ -302,7 +306,7 @@ describe("idle handoff between one dictation and the next", () => {
     expect(surface.hasActiveTake()).toBe(true);
     // Every path into a start runs this guard, so a duplicate click during one
     // start cannot open a second native capture.
-    expect(() => assertDictationStartAvailable(true, false, undefined)).toThrow(
+    expect(() => assertDictationStartAvailable(true, false)).toThrow(
       ActiveRecordingError,
     );
     expect(surface.recordings()).toBe(1);

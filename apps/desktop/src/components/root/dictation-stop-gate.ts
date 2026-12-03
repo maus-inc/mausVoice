@@ -22,7 +22,12 @@
 export type StopGateIdleDecision = "publish" | "defer";
 
 export type DictationStopGate = {
-  /** Close the gate for a stop that has begun. Repeated holds are harmless. */
+  /**
+   * Close the gate for a stop that has begun.
+   *
+   * Setting it closed twice changes nothing and must not clear a debt already
+   * owed, so a caller does not have to know whether a stop is in flight.
+   */
   hold: () => void;
   /**
    * Open the gate.
