@@ -83,9 +83,11 @@ describe("local style engine", () => {
   });
 
   it("scans a long separator run in linear time", () => {
-    const input = `${" ".repeat(40000)}the build is green`;
+    // Inside the text, so the trim at the entry point cannot hide the run from
+    // the rules, and under the chunk cap so one chunk walks all of it.
+    const input = `the build is green${" ".repeat(12000)}today`;
     const started = performance.now();
-    expect(run(input)).toBe("The build is green.");
+    expect(run(input)).toBe("The build is green today.");
     expect(performance.now() - started).toBeLessThan(1000);
   });
 
@@ -168,9 +170,12 @@ describe("local style engine", () => {
   });
 
   it("keeps a space after a sentence at a chunk seam", () => {
-    const input = "This is a test sentence. ".repeat(200);
+    // Over the 15,000 character cap, so the seam falls inside a run of
+    // sentences rather than after the last one.
+    const input = "This is a test sentence. ".repeat(800);
     const output = run(input);
     expect(output).not.toMatch(/[.!?][A-Z]/);
+    expect(output).toContain("sentence. This");
   });
 
   it("fixes word confusion and article agreement", () => {

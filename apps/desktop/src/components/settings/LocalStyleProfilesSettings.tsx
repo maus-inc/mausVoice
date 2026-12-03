@@ -43,6 +43,7 @@ import { FormattedMessage, useIntl } from "react-intl";
 import {
   setLocalStyleProfileOverrides,
   setLocalStyleProfiles,
+  type LocalStyleProfilesUpdate,
 } from "../../actions/user.actions";
 import { getAppState, useAppStore } from "../../store";
 import { useWindowFocusRefresh } from "../../hooks/window-focus.hooks";
@@ -901,8 +902,8 @@ const useLocalProfileEditor = () => {
     [config.custom, toneById],
   );
 
-  const saveProfiles = useCallback((next: LocalStyleProfilesConfig): void => {
-    setLocalStyleProfiles(next).catch((error: unknown) => {
+  const saveProfiles = useCallback((update: LocalStyleProfilesUpdate): void => {
+    setLocalStyleProfiles(update).catch((error: unknown) => {
       getLogger().error("Failed to save local style profiles", error);
     });
   }, []);
@@ -922,7 +923,9 @@ const useLocalProfileEditor = () => {
     (patch: LocalStyleProfileOverrides) => {
       if (!profile) return;
       if (customDefinition) {
-        saveProfiles(buildCustomProfileUpdate(config, customDefinition, patch));
+        saveProfiles((current) =>
+          buildCustomProfileUpdate(current, customDefinition, patch),
+        );
         return;
       }
       saveOverrides(
@@ -950,20 +953,20 @@ const useLocalProfileEditor = () => {
       name = `${baseName} ${suffix}`;
       suffix += 1;
     }
-    saveProfiles({
-      ...config,
+    saveProfiles((current) => ({
+      ...current,
       custom: [
-        ...config.custom,
+        ...current.custom,
         { id, name, baseToneId: POLISHED_TONE_ID, overrides: {} },
       ],
-    });
+    }));
     setSelectedToneId(localProfileToneId(id));
   }, [config, intl, saveProfiles]);
 
   const resetProfile = useCallback(() => {
     if (customDefinition) {
-      saveProfiles(
-        withCustomProfile(config, customDefinition.id, (candidate) => ({
+      saveProfiles((current) =>
+        withCustomProfile(current, customDefinition.id, (candidate) => ({
           ...candidate,
           overrides: {},
         })),
@@ -975,20 +978,20 @@ const useLocalProfileEditor = () => {
 
   const deleteProfile = useCallback(() => {
     if (!customDefinition) return;
-    saveProfiles({
-      ...config,
-      custom: config.custom.filter(
+    saveProfiles((current) => ({
+      ...current,
+      custom: current.custom.filter(
         (candidate) => candidate.id !== customDefinition.id,
       ),
-    });
+    }));
     setSelectedToneId(POLISHED_TONE_ID);
   }, [config, customDefinition, saveProfiles]);
 
   const renameProfile = useCallback(
     (name: string) => {
       if (!customDefinition) return;
-      saveProfiles(
-        withCustomProfile(config, customDefinition.id, (candidate) => ({
+      saveProfiles((current) =>
+        withCustomProfile(current, customDefinition.id, (candidate) => ({
           ...candidate,
           name,
         })),
@@ -1000,8 +1003,8 @@ const useLocalProfileEditor = () => {
   const setBaseTone = useCallback(
     (baseToneId: string) => {
       if (!customDefinition) return;
-      saveProfiles(
-        withCustomProfile(config, customDefinition.id, (candidate) => ({
+      saveProfiles((current) =>
+        withCustomProfile(current, customDefinition.id, (candidate) => ({
           ...candidate,
           baseToneId,
         })),

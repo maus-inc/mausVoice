@@ -1,4 +1,13 @@
 import { describe, expect, it } from "vitest";
+
+/** Conjunctions a dictated sentence boundary is allowed to drop. */
+const SPLIT_DROPPED_WORDS: ReadonlySet<string> = new Set([
+  "and",
+  "but",
+  "so",
+  "then",
+  "because",
+]);
 import {
   BULLETS_TONE_ID,
   EMAIL_TONE_ID,
@@ -48,11 +57,22 @@ describe("local style invariants", () => {
         ([word, count]) => (after.get(word) ?? 0) < count,
       );
       if (missing.length > 0) {
-        // A deleting rule must say what it removed. This is the check that
-        // catches a future rule eating a phrase in silence.
-        expect({ input, missing, ruleIds }).toMatchObject({
-          ruleIds: expect.arrayContaining([expect.any(String)]),
-        });
+        // A deleting rule must say what it removed. Punctuation rules alone do
+        // not account for a lost content word, so this fails when a future rule
+        // eats a phrase in silence and only the final stop is recorded. The one
+        // exception is the conjunction a dictated boundary removes, which
+        // `punctuation.sentence-split` records itself.
+        const unexplained = missing.filter(
+          ([word]) => !SPLIT_DROPPED_WORDS.has(word),
+        );
+        const explainsDeletion =
+          ruleIds.some((id) => !id.startsWith("punctuation.")) ||
+          (ruleIds.includes("punctuation.sentence-split") &&
+            unexplained.length === 0);
+        expect(
+          { input, missing, explainsDeletion },
+          `${input} :: ${JSON.stringify({ missing, ruleIds })}`,
+        ).toMatchObject({ explainsDeletion: true });
       }
     }
   });
@@ -74,7 +94,7 @@ describe("local style invariants", () => {
     }
   });
 
-  it("keeps sentence boundaries for a structured format with punctuation off", () => {
+  it("keeps the greeting comma and the final stop with punctuation off", () => {
     const profile = resolveLocalStyleProfile(EMAIL_TONE_ID, {
       [EMAIL_TONE_ID]: { grammar: { punctuation: false } },
     });
@@ -83,10 +103,10 @@ describe("local style invariants", () => {
       "hi team the migration is done we ship on friday",
       profile,
     );
-    // The toggle is off, but the greeting comma and the sentence end stay:
-    // they are what makes this an email rather than one run-on line.
-    expect(text).toContain("Hi team,");
-    expect(text).toContain("Friday.");
+    // The toggle is off, so the body keeps the run-on the speaker dictated.
+    // The greeting comma and the sentence end stay, because they are what makes
+    // this an email rather than one line of prose.
+    expect(text).toBe("Hi team, the migration is done we ship on Friday.");
   });
 
   it("keeps bullets as separate items with punctuation off", () => {

@@ -90,12 +90,14 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
   { kind: "quoted", pattern: /"[^"\n]{1,500}"/gu },
   { kind: "quoted", pattern: /“[^”\n]{1,500}”/gu },
   // A single-quoted phrase counts only when the opening quote starts a word,
-  // so possessives and contractions are left to the grammar rules. A phrase
-  // that itself contains an apostrophe cannot be told apart from its quotes,
-  // so it is not protected.
+  // so possessives and contractions are left to the grammar rules. A quote
+  // inside the phrase is an apostrophe when a letter follows it, as in
+  // "don't", so the phrase still closes at a quote that a space or the end of
+  // the text follows.
   {
     kind: "quoted",
-    pattern: /(?:^|(?<=[\s([{"“‘]))'[^'\n]{1,500}'(?=[\s.,!?;:)\]}”’]|$)/gu,
+    pattern:
+      /(?:^|(?<=[\s([{"“‘]))'(?:[^'\n]|'(?=[\p{L}\p{N}])){1,500}'(?=[\s.,!?;:)\]}”’]|$)/gu,
   },
   {
     kind: "file-path",
@@ -141,6 +143,15 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
   { kind: "handle", pattern: /[@#][\p{L}\p{N}_-]{2,}/gu },
   { kind: "checkbox", pattern: /\[[ xX]\]/gu },
 ];
+
+// A URL or a path can end a sentence, and the final dot, comma or question
+// mark belongs to the sentence rather than to the span. Keeping it inside the
+// span hid the terminator from the boundary pass and let a cue word add a
+// second dot.
+const TRAILING_PUNCTUATION = /[.,;:!?]+$/u;
+
+const TRIM_TRAILING_PUNCTUATION_KINDS: ReadonlySet<ProtectedSpanKind> =
+  new Set<ProtectedSpanKind>(["url", "file-path"]);
 
 const escapeRegExp = (value: string): string =>
   value.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
@@ -203,9 +214,13 @@ export const findProtectedSpans = (
   for (const { kind, pattern } of PROTECTED_PATTERNS) {
     for (const match of text.matchAll(pattern)) {
       if (match.index === undefined) continue;
+      const matched = TRIM_TRAILING_PUNCTUATION_KINDS.has(kind)
+        ? match[0].replace(TRAILING_PUNCTUATION, "")
+        : match[0];
+      if (!matched) continue;
       spans.push({
         start: match.index,
-        end: match.index + match[0].length,
+        end: match.index + matched.length,
         kinds: [kind],
       });
     }

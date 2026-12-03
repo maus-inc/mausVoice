@@ -44,9 +44,16 @@ describe("sentenceSpans", () => {
   });
 
   it("does not split at the dot of an initial", () => {
-    expect(split("ask J. smith to sign. then ship.")).toEqual([
-      "ask J. smith to sign.",
+    expect(split("ask J. Smith to sign. then ship.")).toEqual([
+      "ask J. Smith to sign.",
       "then ship.",
+    ]);
+  });
+
+  it("splits after a single capital that ends a sentence", () => {
+    expect(split("we chose plan B. then we ship.")).toEqual([
+      "we chose plan B.",
+      "then we ship.",
     ]);
   });
 

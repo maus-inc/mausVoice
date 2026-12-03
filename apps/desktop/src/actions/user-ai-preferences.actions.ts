@@ -4,14 +4,17 @@ import {
   type UserPreferences,
 } from "@maus-inc/types";
 import type { AppState } from "../state/app.state";
-import { getAppState, produceAppState } from "../store";
+import { produceAppState } from "../store";
 import type {
   LocalStyleProfileOverrides,
   LocalStyleProfilesConfig,
 } from "../utils/local-style/local-style.types";
 import { applyLocalProfileTones } from "../utils/local-style/local-profile-tones.utils";
 import { localProfileToneId } from "../utils/local-style/local-style.ids";
-import { normalizeLocalStyleProfilesConfig } from "../utils/local-style/profiles.utils";
+import {
+  emptyLocalStyleProfilesConfig,
+  normalizeLocalStyleProfilesConfig,
+} from "../utils/local-style/profiles.utils";
 import {
   type PostProcessingMode,
   type TranscriptionMode,
@@ -112,20 +115,34 @@ export const setPreferredPostProcessingMode = (
  * picker reads. A local profile has no prompt, so it is never sent to a
  * provider; it only exists in this preference.
  */
+/** A whole config, or a function that receives the config the store holds now. */
+export type LocalStyleProfilesUpdate =
+  | LocalStyleProfilesConfig
+  | ((current: LocalStyleProfilesConfig) => LocalStyleProfilesConfig);
+
 export const setLocalStyleProfiles = (
-  config: LocalStyleProfilesConfig,
+  update: LocalStyleProfilesUpdate,
 ): Promise<void> => {
-  const normalized = normalizeLocalStyleProfilesConfig(config);
-  const removedToneIds = new Set(
-    getAppState()
-      .settings.localStyleProfiles.custom.filter(
-        (profile) => !normalized.custom.some((next) => next.id === profile.id),
-      )
-      .map((profile) => localProfileToneId(profile.id)),
-  );
+  let normalized: LocalStyleProfilesConfig = emptyLocalStyleProfilesConfig();
+  let removedToneIds = new Set<string>();
 
   return persistAiPreference(
     (draft) => {
+      // The update runs against the draft, so an edit computed from a render
+      // that predates a sibling edit extends that edit instead of replacing it.
+      normalized = normalizeLocalStyleProfilesConfig(
+        typeof update === "function"
+          ? update(draft.settings.localStyleProfiles)
+          : update,
+      );
+      removedToneIds = new Set(
+        draft.settings.localStyleProfiles.custom
+          .filter(
+            (profile) =>
+              !normalized.custom.some((next) => next.id === profile.id),
+          )
+          .map((profile) => localProfileToneId(profile.id)),
+      );
       draft.settings.localStyleProfiles = normalized;
       applyLocalProfileTones(draft);
       if (
@@ -158,19 +175,19 @@ export const setLocalStyleProfiles = (
 export const setLocalStyleProfileOverrides = (
   toneId: string,
   overrides: LocalStyleProfileOverrides,
-): Promise<void> => {
-  const current = getAppState().settings.localStyleProfiles;
-  if (Object.keys(overrides).length === 0) {
-    const builtIn = Object.fromEntries(
-      Object.entries(current.builtIn).filter(([key]) => key !== toneId),
-    );
-    return setLocalStyleProfiles({ ...current, builtIn });
-  }
-  return setLocalStyleProfiles({
-    ...current,
-    builtIn: { ...current.builtIn, [toneId]: overrides },
+): Promise<void> =>
+  setLocalStyleProfiles((current) => {
+    if (Object.keys(overrides).length === 0) {
+      const builtIn = Object.fromEntries(
+        Object.entries(current.builtIn).filter(([key]) => key !== toneId),
+      );
+      return { ...current, builtIn };
+    }
+    return {
+      ...current,
+      builtIn: { ...current.builtIn, [toneId]: overrides },
+    };
   });
-};
 
 export const setPreferredPostProcessingApiKeyId = (
   id: Nullable<string>,

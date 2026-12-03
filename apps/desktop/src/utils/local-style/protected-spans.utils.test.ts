@@ -19,7 +19,7 @@ describe("findProtectedSpans", () => {
   it("keeps a dictionary kind when the term covers an identifier partly", () => {
     const text = "call build_v2 now";
 
-    const span = spanAt(text, 5, 13, ["build_v2"]);
+    const span = spanAt(text, 5, 17, ["build_v2 now"]);
 
     expect(span?.kinds).toEqual(["identifier", "dictionary"]);
   });

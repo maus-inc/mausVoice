@@ -114,7 +114,6 @@ const applyListMarker = (
   text: string,
   marker: LocalStyleProfile["listMarker"],
 ): string => {
-  if (marker !== "numbered") return text;
   let index = 0;
   return text
     .split("\n")
@@ -125,18 +124,24 @@ const applyListMarker = (
         index = 0;
         return line;
       }
-      if (!line.startsWith("- ")) return line;
+      const item = LIST_LINE_RE.exec(line);
+      if (!item) return line;
+      const body = line.slice(item[0].length);
+      if (marker !== "numbered") return `- ${body}`;
+      // A list that already carries numbers counts too, so a mixed list keeps
+      // one sequence instead of repeating "1.".
       index += 1;
-      return `${index}. ${line.slice(2)}`;
+      return `${index}. ${body}`;
     })
     .join("\n");
 };
 
 const applyNoteHeadings = (text: string): string => {
+  // Each item is sorted on its own, so a note that follows an action stays a
+  // note, and the order inside each section is the order it was dictated in.
   const lines = text.split("\n").filter(Boolean);
-  const firstAction = lines.findIndex((line) => line.startsWith("- [ ]"));
-  const notes = firstAction < 0 ? lines : lines.slice(0, firstAction);
-  const actions = firstAction < 0 ? [] : lines.slice(firstAction);
+  const actions = lines.filter((line) => line.startsWith("- [ ]"));
+  const notes = lines.filter((line) => !line.startsWith("- [ ]"));
   const parts: string[] = [];
   if (notes.length > 0) parts.push(`Notes\n${notes.join("\n")}`);
   if (actions.length > 0) parts.push(`Actions\n${actions.join("\n")}`);

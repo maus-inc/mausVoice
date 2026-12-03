@@ -281,7 +281,7 @@ export const measureFastStyleTruncation = (
   _raw: string,
 ): { keptChars: number; droppedChars: number } | null => null;
 
-export const FILLER_RE = /\b(?:u[hm]+|er+|ah+|h?mm+)\b[,\s]*/gi;
+export const FILLER_RE = /\b(?:u[hm]+|er+|ah+|h?mm+)\b[,\t ]*/giu;
 
 // Conservative: only clear multi-word fillers that cannot be content. "like",
 // "basically", "literally", "so", "well" and "actually" must not be deleted

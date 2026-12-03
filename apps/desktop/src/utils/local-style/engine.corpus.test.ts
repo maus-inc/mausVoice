@@ -290,7 +290,7 @@ const DICTATION_CASES: ReadonlyArray<{
   expected: string;
 }> = [
   {
-    name: "keeps a dictated comma inside the sentence, not at its end",
+    name: "turns a dictated comma before a new clause into a sentence break",
     toneId: POLISHED_TONE_ID,
     input:
       "so um we we need to ship the build on monday no wait tuesday comma and then i will send an update to the team question mark",

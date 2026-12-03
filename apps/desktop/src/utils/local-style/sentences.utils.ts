@@ -3,6 +3,20 @@ import type { ProtectedSpan } from "./protected-spans.utils";
 export type SentenceSpan = { start: number; end: number };
 
 /** Titles and shortenings whose dot ends the abbreviation, not the sentence. */
+/**
+ * Shortenings that only abbreviate when a number follows them, as in "no. 5"
+ * or "vol. 2". At the end of a sentence the same spelling is an ordinary word,
+ * as in "the answer is no. then we ship".
+ */
+const NUMBERED_ABBREVIATIONS: ReadonlySet<string> = new Set([
+  "fig",
+  "max",
+  "min",
+  "no",
+  "pp",
+  "vol",
+]);
+
 const ABBREVIATIONS: ReadonlySet<string> = new Set([
   "approx",
   "apt",
@@ -82,9 +96,17 @@ export const isAbbreviationDot = (text: string, index: number): boolean => {
   }
   const word = wordBefore(text, index);
   if (!word) return false;
-  // A single capital is an initial: "J. Smith".
-  if (word.length === 1 && word === word.toUpperCase()) return true;
-  return ABBREVIATIONS.has(word.toLowerCase());
+  // A single capital is an initial only when a name follows it, as in
+  // "J. Smith". At the end of a sentence, as in "we chose plan B. then we
+  // ship", it is an ordinary word.
+  if (word.length === 1 && word === word.toUpperCase()) {
+    return /^\s*\p{Lu}/u.test(text.slice(index + 1));
+  }
+  const lower = word.toLowerCase();
+  if (NUMBERED_ABBREVIATIONS.has(lower)) {
+    return /^\s*\d/u.test(text.slice(index + 1));
+  }
+  return ABBREVIATIONS.has(lower);
 };
 
 /**

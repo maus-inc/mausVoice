@@ -18,7 +18,11 @@ const {
     (_toneId: string, _overrides: unknown): Promise<void> => Promise.resolve(),
   ),
   setLocalStyleProfilesMock: vi.fn(
-    (_config: LocalStyleProfilesConfig): Promise<void> => Promise.resolve(),
+    (
+      _update:
+        | LocalStyleProfilesConfig
+        | ((current: LocalStyleProfilesConfig) => LocalStyleProfilesConfig),
+    ): Promise<void> => Promise.resolve(),
   ),
   invokeMock: vi.fn((_command: string): Promise<unknown> => Promise.resolve()),
 }));
@@ -46,7 +50,7 @@ vi.mock("../../actions/user.actions", async (importOriginal) => {
 
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { KEYBOARD_LAYOUT_LANGUAGE } from "../../utils/language.utils";
-import { setAppState } from "../../store";
+import { getAppState, setAppState } from "../../store";
 import {
   LocalStyleProfilesSettings,
   profileOptionLabel,
@@ -54,6 +58,9 @@ import {
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 
 ensureUiHarness();
+
+/** The config the action would have stored after the last edit. */
+let lastStoredProfiles: LocalStyleProfilesConfig | undefined;
 
 let container: HTMLDivElement;
 let root: Root;
@@ -104,9 +111,12 @@ const selectProfile = (name: string) => {
 beforeEach(() => {
   vi.clearAllMocks();
   setLocalStyleProfileOverridesMock.mockResolvedValue();
-  setLocalStyleProfilesMock.mockImplementation((config) => {
+  setLocalStyleProfilesMock.mockImplementation((update) => {
+    const current = getAppState().settings.localStyleProfiles;
+    const next = typeof update === "function" ? update(current) : update;
+    lastStoredProfiles = next;
     setAppState((draft) => {
-      draft.settings.localStyleProfiles = config;
+      draft.settings.localStyleProfiles = next;
       return draft;
     });
     return Promise.resolve();
@@ -167,16 +177,14 @@ describe("LocalStyleProfilesSettings", () => {
     );
     act(() => button.click());
 
-    expect(setLocalStyleProfilesMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        custom: [
-          expect.objectContaining({
-            baseToneId: "default",
-            name: "My style",
-          }),
-        ],
-      }),
-    );
+    expect(lastStoredProfiles).toMatchObject({
+      custom: [
+        expect.objectContaining({
+          baseToneId: "default",
+          name: "My style",
+        }),
+      ],
+    });
   });
 
   it("explains the profile limit in text instead of a hover tooltip", () => {
@@ -240,17 +248,15 @@ describe("LocalStyleProfilesSettings", () => {
     );
     act(() => input.click());
 
-    expect(setLocalStyleProfilesMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        custom: [
-          expect.objectContaining({
-            id: "p1",
-            baseToneId: "formal",
-            overrides: { cleanup: { fillers: false } },
-          }),
-        ],
-      }),
-    );
+    expect(lastStoredProfiles).toMatchObject({
+      custom: [
+        expect.objectContaining({
+          id: "p1",
+          baseToneId: "formal",
+          overrides: { cleanup: { fillers: false } },
+        }),
+      ],
+    });
   });
 
   it("resets a built-in profile to its defaults", () => {
@@ -354,7 +360,7 @@ describe("LocalStyleProfilesSettings", () => {
     act(() => findButton("Delete profile").click());
     act(() => findButton("Delete").click());
 
-    expect(setLocalStyleProfilesMock).toHaveBeenCalledWith({
+    expect(lastStoredProfiles).toMatchObject({
       builtIn: {},
       custom: [],
     });

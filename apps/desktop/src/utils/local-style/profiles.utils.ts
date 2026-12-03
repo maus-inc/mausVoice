@@ -235,10 +235,13 @@ const normalizeLocalStyleProfileOverridesByTone = (
   value: unknown,
 ): LocalStyleProfileOverridesByTone => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const stored = value as Record<string, unknown>;
   const normalized: LocalStyleProfileOverridesByTone = {};
-  for (const [toneId, raw] of Object.entries(value)) {
-    if (!hasBuiltInLocalProfile(toneId)) continue;
-    const parsed = localStyleProfileOverridesSchema.safeParse(raw);
+  // The scan is bounded by the tones this build supports, so a hand-edited
+  // preference with thousands of unknown keys costs one lookup per tone.
+  for (const toneId of Object.keys(BUILT_IN_PROFILES)) {
+    if (!Object.hasOwn(stored, toneId)) continue;
+    const parsed = localStyleProfileOverridesSchema.safeParse(stored[toneId]);
     if (parsed.success) normalized[toneId] = parsed.data;
   }
   return normalized;

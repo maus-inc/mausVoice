@@ -277,6 +277,10 @@ const findPhraseRepeat = (
         .map(normalizeWord);
       if (first.some((word) => word.length === 0)) continue;
       if (first.join(" ") !== second.join(" ")) continue;
+      // A dictated paragraph break is a boundary the speaker put there, so the
+      // same words on either side of it are two statements, not one repeat.
+      const seam = parts[index * 2 + size * 2 - 1] ?? "";
+      if (seam.includes("\n")) continue;
       const repeat = { index, size };
       const { cutStart, cutEnd } = cutRangeOf(repeat, offsets, parts);
       if (spans.some((span) => span.start < cutEnd && cutStart < span.end)) {
@@ -351,8 +355,9 @@ const runSelfCorrectionRules = (
           SELF_CORRECTION_PROTECTED_KINDS,
         ),
     );
-    out = applyLocalEdits(out, edits, floor).text;
-    if (edits.length > 0) trace.push(rule.ruleId);
+    const result = applyLocalEdits(out, edits, floor);
+    out = result.text;
+    if (result.applied.length > 0) trace.push(rule.ruleId);
   }
   return out;
 };
@@ -675,13 +680,15 @@ const AGREEMENT_RULES: ReadonlyArray<PatternRule> = [
       `${match[1] ?? ""} ${match[2]?.toLowerCase() === "is" ? "are" : "were"}`,
   },
   {
+    // Only the plain agreement error is repaired. "that were" is also the
+    // irrealis form, as in "I wish that were true", and the subjunctive is
+    // correct English, so the rule leaves it alone.
     ruleId: "grammar.demonstrative-singular",
     category: "grammar",
-    pattern: /\b(this|that)\s+(are|were)\b/giu,
+    pattern: /\b(this|that)\s+are\b/giu,
     priority: 45,
     confidence: 0.85,
-    replacement: (match) =>
-      `${match[1] ?? ""} ${match[2]?.toLowerCase() === "are" ? "is" : "was"}`,
+    replacement: (match) => `${match[1] ?? ""} is`,
   },
 ];
 
@@ -955,10 +962,11 @@ const paragraphCapitalEdits = (
 const sentenceCapitalizationEdits = (
   text: string,
   spans: readonly ProtectedSpan[] = [],
+  capitaliseFirst = true,
 ): LocalEdit[] => {
   const edits: LocalEdit[] = [];
   const first = /^(\s*)([a-z])/u.exec(text);
-  if (first) {
+  if (first && capitaliseFirst) {
     const start = first[1].length;
     if (isProtectedIndex(spans, start)) return edits;
     edits.push(capitalEdit(start, first[2]));
@@ -1355,12 +1363,14 @@ const capitalizeSentenceStarts = (
   text: string,
   dictionaryTerms: readonly string[],
   trace: string[],
+  capitaliseFirst = true,
 ): string => {
   const capitalization = applyLocalEdits(
     text,
     sentenceCapitalizationEdits(
       text,
       findProtectedSpans(text, dictionaryTerms),
+      capitaliseFirst,
     ),
   );
   if (capitalization.applied.length > 0) {
@@ -1388,8 +1398,14 @@ const applyPunctuationPasses = (
   text: string,
   dictionaryTerms: readonly string[],
   trace: string[],
+  capitaliseFirst: boolean,
 ): string => {
-  const capitalized = capitalizeSentenceStarts(text, dictionaryTerms, trace);
+  const capitalized = capitalizeSentenceStarts(
+    text,
+    dictionaryTerms,
+    trace,
+    capitaliseFirst,
+  );
   return addQuestionMarks(capitalized, dictionaryTerms, trace);
 };
 
@@ -1435,6 +1451,7 @@ const applyGrammarRules = (
   profile: LocalStyleProfile,
   dictionaryTerms: readonly string[],
   context: CorrectionContext,
+  startsSentence: boolean,
   trace: string[],
 ): string => {
   let text = out;
@@ -1467,12 +1484,17 @@ const applyGrammarRules = (
       strictness,
       trace,
     );
-    text = applyPunctuationPasses(text, dictionaryTerms, trace);
+    text = applyPunctuationPasses(text, dictionaryTerms, trace, startsSentence);
   } else if (profile.format !== "prose") {
     // The formatter finds a sentence by its capital, so a format with the
     // toggle off still capitalises the starts of the sentences the speaker
     // marked. Every other punctuation rule waits for the toggle.
-    text = capitalizeSentenceStarts(text, dictionaryTerms, trace);
+    text = capitalizeSentenceStarts(
+      text,
+      dictionaryTerms,
+      trace,
+      startsSentence,
+    );
   }
   return text;
 };
@@ -1594,7 +1616,14 @@ const correctChunk = (
     startsSentence,
     trace,
   );
-  out = applyGrammarRules(out, profile, dictionaryTerms, context, trace);
+  out = applyGrammarRules(
+    out,
+    profile,
+    dictionaryTerms,
+    context,
+    startsSentence,
+    trace,
+  );
   out = applyConcisionRules(out, profile, dictionaryTerms, trace);
   out = applyRegisterAndContractionRules(out, profile, dictionaryTerms, trace);
   out = applySpellingVariantRules(out, profile, dictionaryTerms, trace);
@@ -1608,6 +1637,7 @@ const correctChunk = (
       sentenceCapitalizationEdits(
         out,
         findProtectedSpans(out, dictionaryTerms),
+        startsSentence,
       ),
     ).text;
   }
