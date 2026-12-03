@@ -61,6 +61,8 @@ ensureUiHarness();
 
 /** The config the action would have stored after the last edit. */
 let lastStoredProfiles: LocalStyleProfilesConfig | undefined;
+/** Each overrides write, resolved against the record the store held. */
+let overrideWrites: Array<{ toneId: string; overrides: unknown }> = [];
 
 let container: HTMLDivElement;
 let root: Root;
@@ -110,7 +112,20 @@ const selectProfile = (name: string) => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  setLocalStyleProfileOverridesMock.mockResolvedValue();
+  overrideWrites = [];
+  setLocalStyleProfileOverridesMock.mockImplementation(
+    (toneId: string, update: unknown) => {
+      const stored = getAppState().settings.localStyleProfiles
+        .builtIn as Record<string, unknown>;
+      const current = stored[toneId] ?? {};
+      const overrides =
+        typeof update === "function"
+          ? (update as (value: unknown) => unknown)(current)
+          : update;
+      overrideWrites.push({ toneId, overrides });
+      return Promise.resolve();
+    },
+  );
   setLocalStyleProfilesMock.mockImplementation((update) => {
     const current = getAppState().settings.localStyleProfiles;
     const next = typeof update === "function" ? update(current) : update;
@@ -157,12 +172,12 @@ describe("LocalStyleProfilesSettings", () => {
     );
     act(() => input.click());
 
-    expect(setLocalStyleProfileOverridesMock).toHaveBeenCalledWith(
-      "default",
-      expect.objectContaining({
+    expect(overrideWrites.at(-1)).toMatchObject({
+      toneId: "default",
+      overrides: expect.objectContaining({
         cleanup: expect.objectContaining({ fillers: false }),
       }),
-    );
+    });
   });
 
   it("creates a local profile and selects it", () => {
@@ -276,10 +291,7 @@ describe("LocalStyleProfilesSettings", () => {
     );
     act(() => button.click());
 
-    expect(setLocalStyleProfileOverridesMock).toHaveBeenCalledWith(
-      "default",
-      {},
-    );
+    expect(overrideWrites.at(-1)).toEqual({ toneId: "default", overrides: {} });
   });
 
   it("edits a custom profile instead of a built-in one", () => {
@@ -439,10 +451,10 @@ describe("LocalStyleProfilesSettings", () => {
     );
     act(() => option.click());
 
-    expect(setLocalStyleProfileOverridesMock).toHaveBeenCalledWith(
-      "default",
-      expect.objectContaining({ strictness: "conservative" }),
-    );
+    expect(overrideWrites.at(-1)).toMatchObject({
+      toneId: "default",
+      overrides: expect.objectContaining({ strictness: "conservative" }),
+    });
   });
 
   it("re-reads the keyboard layout when the window regains focus", async () => {

@@ -2,7 +2,6 @@ import type { ProtectedSpan } from "./protected-spans.utils";
 
 export type SentenceSpan = { start: number; end: number };
 
-/** Titles and shortenings whose dot ends the abbreviation, not the sentence. */
 /**
  * Shortenings that only abbreviate when a number follows them, as in "no. 5"
  * or "vol. 2". At the end of a sentence the same spelling is an ordinary word,
@@ -17,6 +16,7 @@ const NUMBERED_ABBREVIATIONS: ReadonlySet<string> = new Set([
   "vol",
 ]);
 
+/** Titles and shortenings whose dot ends the abbreviation, not the sentence. */
 const ABBREVIATIONS: ReadonlySet<string> = new Set([
   "approx",
   "apt",

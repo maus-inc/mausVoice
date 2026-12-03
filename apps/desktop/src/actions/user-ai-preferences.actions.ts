@@ -110,73 +110,93 @@ export const setPreferredPostProcessingMode = (
     },
   );
 
-/**
- * Persist the whole local profile config and resynthesize the tones the style
- * picker reads. A local profile has no prompt, so it is never sent to a
- * provider; it only exists in this preference.
- */
 /** A whole config, or a function that receives the config the store holds now. */
 export type LocalStyleProfilesUpdate =
   | LocalStyleProfilesConfig
   | ((current: LocalStyleProfilesConfig) => LocalStyleProfilesConfig);
 
+/**
+ * Persist the whole local profile config and resynthesize the tones the style
+ * picker reads. A local profile has no prompt, so it is never sent to a
+ * provider; it only exists in this preference.
+ */
 export const setLocalStyleProfiles = (
   update: LocalStyleProfilesUpdate,
 ): Promise<void> => {
-  let normalized: LocalStyleProfilesConfig = emptyLocalStyleProfilesConfig();
-  let removedToneIds = new Set<string>();
+  // The recipe below runs synchronously, so both callbacks and the cleanup read
+  // the config this call resolved rather than the one it replaced.
+  const resolved = {
+    normalized: emptyLocalStyleProfilesConfig(),
+    removedToneIds: new Set<string>(),
+  };
 
   return persistAiPreference(
     (draft) => {
       // The update runs against the draft, so an edit computed from a render
       // that predates a sibling edit extends that edit instead of replacing it.
-      normalized = normalizeLocalStyleProfilesConfig(
+      resolved.normalized = normalizeLocalStyleProfilesConfig(
         typeof update === "function"
           ? update(draft.settings.localStyleProfiles)
           : update,
       );
-      removedToneIds = new Set(
+      resolved.removedToneIds = new Set(
         draft.settings.localStyleProfiles.custom
           .filter(
             (profile) =>
-              !normalized.custom.some((next) => next.id === profile.id),
+              !resolved.normalized.custom.some(
+                (next) => next.id === profile.id,
+              ),
           )
           .map((profile) => localProfileToneId(profile.id)),
       );
-      draft.settings.localStyleProfiles = normalized;
+      draft.settings.localStyleProfiles = resolved.normalized;
       applyLocalProfileTones(draft);
       if (
         draft.userPrefs?.activeToneId &&
-        removedToneIds.has(draft.userPrefs.activeToneId)
+        resolved.removedToneIds.has(draft.userPrefs.activeToneId)
       ) {
         draft.userPrefs.activeToneId = null;
       }
       if (
         draft.tones.selectedToneId &&
-        removedToneIds.has(draft.tones.selectedToneId)
+        resolved.removedToneIds.has(draft.tones.selectedToneId)
       ) {
         draft.tones.selectedToneId = null;
       }
     },
     (preferences) => {
-      preferences.localStyleProfiles = JSON.stringify(normalized);
+      preferences.localStyleProfiles = JSON.stringify(resolved.normalized);
       if (
         preferences.activeToneId &&
-        removedToneIds.has(preferences.activeToneId)
+        resolved.removedToneIds.has(preferences.activeToneId)
       ) {
         preferences.activeToneId = null;
       }
     },
   ).then(async () => {
-    await clearDeletedToneAssignments(removedToneIds);
+    await clearDeletedToneAssignments(resolved.removedToneIds);
   });
 };
 
+/**
+ * A whole overrides record for one tone, or a function that receives the record
+ * the store holds now.
+ */
+export type LocalStyleProfileOverridesUpdate =
+  | LocalStyleProfileOverrides
+  | ((current: LocalStyleProfileOverrides) => LocalStyleProfileOverrides);
+
 export const setLocalStyleProfileOverrides = (
   toneId: string,
-  overrides: LocalStyleProfileOverrides,
+  update: LocalStyleProfileOverridesUpdate,
 ): Promise<void> =>
   setLocalStyleProfiles((current) => {
+    const overrides =
+      typeof update === "function"
+        ? update(current.builtIn[toneId] ?? {})
+        : update;
+    // An empty record means the tone is back to its built-in defaults, so the
+    // key goes rather than storing an empty override.
     if (Object.keys(overrides).length === 0) {
       const builtIn = Object.fromEntries(
         Object.entries(current.builtIn).filter(([key]) => key !== toneId),

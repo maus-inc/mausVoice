@@ -1824,12 +1824,11 @@ const getAudioSnapshotLossWarning = (input: {
 
 /** A copy of the recorded samples, in the shape the snapshot command takes. */
 const snapshotSamples = (plan: StorePlan): number[] | Float32Array => {
-  const samples = plan.input.audio.samples;
-  // `slice` copies a Float32Array into another Float32Array, so the recorder's
-  // buffer cannot change under the save and no boxed number[] is allocated on
-  // the way to `encodeRecordedAudio`, which packs the samples into f32 bytes
-  // either way.
-  return samples.slice();
+  // A payload that decoded without samples still needs a writable snapshot, and
+  // `slice` copies a Float32Array into another Float32Array, so no boxed
+  // number[] is allocated on the way to `encodeRecordedAudio`, which packs the
+  // samples into f32 bytes either way.
+  return plan.input.audio.samples?.slice() ?? [];
 };
 
 /**
