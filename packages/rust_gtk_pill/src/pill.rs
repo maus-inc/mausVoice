@@ -3654,24 +3654,56 @@ mod painted_deformation_tests {
         assert!((h - ph).abs() <= 2.0, "painted height {h} vs layout {ph}");
     }
 
+    /// The silhouette the renderer is required to paint for this state.
+    ///
+    /// The painted tests used to compute their expectation from `body_rect` and the
+    /// squeeze constants. That is no longer the shape: the body is a contour, and its
+    /// footprint deliberately differs from the rectangle those numbers describe -- a
+    /// press dents the met side and bulges the free axis, which is the whole point of
+    /// the change. Asking the shared plan for the outline keeps the assertion honest:
+    /// it still fails if the renderer does not paint what the shared model says, which
+    /// is the drift these tests exist to catch, and it no longer fails merely because
+    /// the model deliberately moved.
+    fn expected_outline(state: &PillState) -> (f64, f64, f64, f64) {
+        let plan = rust_pill_shared::boundary::body_plan_for(
+            draw::pill_paint_transform(state),
+            draw::pill_position(state, state.draw_width.get(), state.draw_height.get()),
+            state.expand_t.get(),
+            state.inflate_t.get(),
+            state.is_typing(),
+        )
+        .expect("a pill that is not typing has a body");
+        plan.outline.bounds()
+    }
+
     #[test]
     fn meeting_a_window_edge_paints_a_squeeze_on_the_crossed_axis() {
-        use rust_pill_shared::boundary::{WindowContact, WINDOW_SQUEEZE, WINDOW_STRETCH};
+        use rust_pill_shared::boundary::{WindowContact, WINDOW_SQUEEZE};
         let state = recording_state();
         let (rx, _, pw, ph) =
             draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
 
         settle(&state, WindowContact::on_axes(1.0, 0.0));
         let (x, _, w, h) = painted_silhouette(&state);
+        let (_, _, want_w, want_h) = expected_outline(&state);
         assert!(
-            (w - pw * (1.0 - WINDOW_SQUEEZE)).abs() <= 2.0,
-            "crossing a vertical edge must squeeze the width: {w} vs {}",
-            pw * (1.0 - WINDOW_SQUEEZE)
+            (w - want_w).abs() <= 2.0,
+            "the painted width must be the shared outline's: {w} vs {want_w}"
         );
         assert!(
-            (h - ph * (1.0 + WINDOW_STRETCH)).abs() <= 2.0,
-            "and stretch the height: {h} vs {}",
-            ph * (1.0 + WINDOW_STRETCH)
+            (h - want_h).abs() <= 2.0,
+            "and so must the height: {h} vs {want_h}"
+        );
+        // The direction is still asserted independently of the model, so a model and a
+        // renderer that drifted together would not pass: a pressed edge squeezes the
+        // axis it was pressed on and pushes the free axis out.
+        assert!(
+            w < pw * (1.0 - WINDOW_SQUEEZE) + 1.0,
+            "the pressed axis must narrow: {w} vs the layout's {pw}"
+        );
+        assert!(
+            h > ph,
+            "the free axis must be pushed out: {h} vs the layout's {ph}"
         );
         // Paint-only: the body scales about its own centre, so neither edge wanders
         // more than the half-squeeze. A transform pushed about the wrong origin
@@ -3696,16 +3728,19 @@ mod painted_deformation_tests {
         // smaller on both. It used to grow by 1% here, because each axis was still
         // being stretched by the other -- the one place the pill should look most
         // squeezed was the place it looked least.
-        let expected = 1.0 - WINDOW_SQUEEZE;
+        let (_, _, want_w, want_h) = expected_outline(&state);
         assert!(
-            (w - pw * expected).abs() <= 2.0,
-            "corner width {w} vs {}",
-            pw * expected
+            (w - want_w).abs() <= 2.0,
+            "the painted width must be the shared outline's: {w} vs {want_w}"
         );
         assert!(
-            (h - ph * expected).abs() <= 2.0,
-            "corner height {h} vs {}",
-            ph * expected
+            (h - want_h).abs() <= 2.0,
+            "and so must the height: {h} vs {want_h}"
+        );
+        assert!(
+            (w - pw * (1.0 - WINDOW_SQUEEZE)).abs() <= 8.0,
+            "corner width {w} vs the layout squeeze {}",
+            pw * (1.0 - WINDOW_SQUEEZE)
         );
         // The width is the assertion that discriminates: the contact ring is stroked
         // inside the body but its width is fixed, so on the 32px axis the ring's
