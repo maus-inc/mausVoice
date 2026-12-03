@@ -77,18 +77,27 @@ export const finalizeTimedOutWarning = (timeoutMs: number): string =>
   );
 
 /**
+ * Drops sentence punctuation from the end of a message. The template supplies
+ * the period, and a reason that already ends with one would render as `..`.
+ * A character scan keeps this linear, which a regular expression with a
+ * trailing quantifier is not guaranteed to be.
+ */
+const stripTrailingPunctuation = (value: string): string => {
+  let end = value.length;
+  while (end > 0 && ".!?".includes(value[end - 1])) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+};
+
+/**
  * The warning a row carries when finalization failed outright rather than
  * running long. The reason is the sidecar's own message, kept to one line and a
  * bounded length so an error payload cannot become the row's visible text.
  */
 export const finalizeFailedWarning = (error: unknown): string => {
   const raw = error instanceof Error ? error.message : String(error);
-  // The template supplies the sentence period, so a reason that already ends
-  // with punctuation would otherwise render as `..`.
-  const reason = raw
-    .split(/\r\n|\r|\n/)[0]
-    .trim()
-    .replace(/[.!?]+$/, "");
+  const reason = stripTrailingPunctuation(raw.split(/\r\n|\r|\n/)[0].trim());
   const capped = reason.length > 240 ? `${reason.slice(0, 237)}...` : reason;
   const intl = getIntl();
   return intl.formatMessage(
