@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   COLLAPSING_ATTR,
-  attachScrollListCollapse,
+  SUBTITLE_HIDDEN_ATTR,
+  attachCollapsingHeader,
   collapseProgress,
   collapseSpacerExpr,
   collapseSpacerPx,
@@ -13,8 +14,9 @@ import {
   titleScaleRange,
   type CollapseMediaQuery,
   type CollapseScroller,
+  type InertTarget,
   type HeaderMetrics,
-} from "./scrollListCollapse";
+} from "./collapsingHeader";
 
 const SAMPLE_RECTS = {
   expandedHeader: 140,
@@ -41,6 +43,15 @@ describe("collapseProgress", () => {
     expect(collapseProgress(240, 80)).toBe(1);
   });
 
+  it("is 0 at any scroll position while the band must not collapse", () => {
+    expect(collapseProgress(0, 80, false, true)).toBe(0);
+    expect(collapseProgress(40, 80, false, true)).toBe(0);
+    expect(collapseProgress(80, 80, false, true)).toBe(0);
+    expect(collapseProgress(80, 80, true, true)).toBe(0);
+    // Even with nothing to collapse, which otherwise reads as fully collapsed.
+    expect(collapseProgress(40, 0, false, true)).toBe(0);
+  });
+
   it("snaps for prefers-reduced-motion", () => {
     expect(collapseProgress(0, 80, true)).toBe(0);
     expect(collapseProgress(1, 80, true)).toBe(1);
@@ -57,6 +68,76 @@ describe("header geometry", () => {
     expect(metrics.titleHeightDelta).toBe(12);
     expect(metrics.titleScale).toBeCloseTo(40 / 28);
     expect(titleScaleRange(metrics.titleScale)).toBeCloseTo(40 / 28 - 1);
+  });
+
+  // A narrow pane with a long title: the h4 clone wraps to two lines where
+  // the h5 fits on one. Measured in the app: 84 and 32.
+  const wrappedExpanded = {
+    expandedHeader: 175,
+    collapsedHeader: 48,
+    expandedTitle: 84,
+    collapsedTitle: 32,
+    expandedTitleLineHeight: 42,
+    collapsedTitleLineHeight: 32,
+  };
+
+  it("reads a wrapped expanded title as another line, not a bigger size", () => {
+    const metrics = measureHeaderMetrics(wrappedExpanded);
+    // The visible title is the h5, which fits on one line here: it must be
+    // painted at the h4 line height, not at two of them.
+    expect(metrics.titleScale).toBe(1.3125);
+    expect(metrics.titleHeightDelta).toBe(10);
+    // The band's expanded height is the one it has when the title fits: no
+    // gap is kept for a line the visible title never shows.
+    expect(metrics.collapseDistance).toBe(85);
+    expect(headerHeightPx(metrics, 0)).toBe(133);
+    expect(titleHeightExpr(metrics)).toBe(
+      "calc(32px + 10px * (1 - var(--p, 0)))",
+    );
+  });
+
+  it("keeps the lines the collapsed title itself wraps to", () => {
+    const metrics = measureHeaderMetrics({
+      ...wrappedExpanded,
+      expandedHeader: 217,
+      collapsedHeader: 80,
+      expandedTitle: 126,
+      collapsedTitle: 64,
+    });
+    expect(metrics.titleScale).toBe(1.3125);
+    expect(metrics.collapsedTitleHeight).toBe(64);
+    expect(metrics.titleHeightDelta).toBe(20);
+    expect(metrics.collapseDistance).toBe(95);
+  });
+
+  it("counts a line box taller than its line height as one line", () => {
+    // A title can set a word in the display font, which lifts the h4 line
+    // box to 43.6px against a 42px line height: measured in the app.
+    // Rounding reads that as the one line it is; a ceiling would halve the
+    // scale and shrink the title as the band expands.
+    const metrics = measureHeaderMetrics({
+      ...wrappedExpanded,
+      expandedHeader: 176.6,
+      expandedTitle: 43.6,
+    });
+    expect(metrics.titleScale).toBeCloseTo(43.6 / 32);
+    expect(metrics.titleHeightDelta).toBeCloseTo(11.6);
+  });
+
+  it("compares plain heights when no line height is given", () => {
+    const {
+      expandedTitleLineHeight: _e,
+      collapsedTitleLineHeight: _c,
+      ...rects
+    } = wrappedExpanded;
+    expect(measureHeaderMetrics(rects).titleScale).toBe(84 / 32);
+    expect(
+      measureHeaderMetrics({
+        ...wrappedExpanded,
+        expandedTitleLineHeight: Number.NaN,
+        collapsedTitleLineHeight: 0,
+      }).titleScale,
+    ).toBe(84 / 32);
   });
 
   it("clamps inverted or degenerate title scales", () => {
@@ -112,6 +193,7 @@ type MockScroller = CollapseScroller & {
   getProperty: (name: string) => string | undefined;
   getAttribute: (name: string) => string | undefined;
   listenerCount: () => number;
+  propertyWrites: () => number;
   isCollapsing: () => boolean;
 };
 
@@ -119,11 +201,13 @@ const createScroller = (scrollTop = 0): MockScroller => {
   const listeners = new Set<() => void>();
   const props = new Map<string, string>();
   const attrs = new Map<string, string>();
+  let writes = 0;
 
   return {
     scrollTop,
     style: {
       setProperty: (name, value) => {
+        writes += 1;
         props.set(name, value);
       },
     },
@@ -145,6 +229,7 @@ const createScroller = (scrollTop = 0): MockScroller => {
       }
     },
     getProperty: (name) => props.get(name),
+    propertyWrites: () => writes,
     getAttribute: (name) => attrs.get(name),
     listenerCount: () => listeners.size,
     isCollapsing: () => attrs.get(COLLAPSING_ATTR) === "true",
@@ -221,25 +306,31 @@ const syncFrame = (callback: FrameRequestCallback) => {
 
 const attach = ({
   scroller,
+  readSubtitle,
   metrics = sampleMetrics(),
   measureElements = [{}, {}] as unknown as Element[],
   mediaQuery = null,
+  disabledQuery = null,
   prefersReducedMotion,
   onMetrics = () => undefined,
 }: {
   scroller: CollapseScroller;
+  readSubtitle?: () => InertTarget | null;
   metrics?: HeaderMetrics;
   measureElements?: Element[];
   mediaQuery?: CollapseMediaQuery | null;
+  disabledQuery?: CollapseMediaQuery | null;
   prefersReducedMotion?: () => boolean;
   onMetrics?: (metrics: HeaderMetrics) => void;
 }) =>
-  attachScrollListCollapse({
+  attachCollapsingHeader({
     scroller,
+    readSubtitle,
     measureElements,
     readMetrics: () => metrics,
     onMetrics,
     mediaQuery,
+    disabledQuery,
     prefersReducedMotion,
     resizeObserver: MockResizeObserver,
     requestFrame: syncFrame,
@@ -250,7 +341,87 @@ afterEach(() => {
   resetObservers();
 });
 
-describe("attachScrollListCollapse", () => {
+describe("attachCollapsingHeader", () => {
+  it("marks the subtitle hidden once its fade has finished, and only then", () => {
+    const scroller = createScroller(0);
+    attach({ scroller });
+
+    // The fade is clamp(0, 1 - 2p, 1): at a quarter of the collapse the
+    // subtitle is still half visible, so nothing in it may be taken away yet.
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBeUndefined();
+    scroller.scrollTop = 20;
+    scroller.emitScroll();
+    expect(scroller.getProperty("--p")).toBe("0.25");
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBeUndefined();
+
+    scroller.scrollTop = 40;
+    scroller.emitScroll();
+    expect(scroller.getProperty("--p")).toBe("0.5");
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBe("true");
+
+    // Past the collapse the band is static, and the subtitle stays hidden.
+    scroller.scrollTop = 400;
+    scroller.emitScroll();
+    expect(scroller.getAttribute(COLLAPSING_ATTR)).toBeUndefined();
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBe("true");
+
+    scroller.scrollTop = 30;
+    scroller.emitScroll();
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBeUndefined();
+  });
+
+  it("marks the visible subtitle inert in step with the hidden attribute", () => {
+    const scroller = createScroller(0);
+    const subtitle: InertTarget = { inert: false };
+    attach({ scroller, readSubtitle: () => subtitle });
+
+    expect(subtitle.inert).toBe(false);
+    scroller.scrollTop = 40;
+    scroller.emitScroll();
+    expect(subtitle.inert).toBe(true);
+    scroller.scrollTop = 0;
+    scroller.emitScroll();
+    expect(subtitle.inert).toBe(false);
+  });
+
+  it("takes a replacement subtitle out of reach under the state it mounts into", () => {
+    const scroller = createScroller(0);
+    const first: InertTarget = { inert: false };
+    let current: InertTarget | null = first;
+    attach({ scroller, readSubtitle: () => current });
+
+    scroller.scrollTop = 40;
+    scroller.emitScroll();
+    expect(first.inert).toBe(true);
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBe("true");
+
+    // The description leaves for the results view and comes back as a new
+    // node while the band is still collapsed: nothing writes the hidden state
+    // again, so the fresh node has to inherit it from the getter.
+    const second: InertTarget = { inert: false };
+    current = second;
+    scroller.emitScroll();
+    expect(second.inert).toBe(true);
+
+    scroller.scrollTop = 0;
+    scroller.emitScroll();
+    expect(second.inert).toBe(false);
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBeUndefined();
+  });
+
+  it("applies the hidden state to a replacement subtitle with no scroll to follow", () => {
+    const scroller = createScroller(0);
+    let current: InertTarget | null = null;
+    const handle = attach({ scroller, readSubtitle: () => current });
+
+    scroller.scrollTop = 40;
+    scroller.emitScroll();
+    const late: InertTarget = { inert: false };
+    current = late;
+    handle.syncSubtitle();
+    expect(late.inert).toBe(true);
+  });
+
   it("writes a clamped --p from scrollTop and marks mid-transition as collapsing", () => {
     const scroller = createScroller(40);
     const cleanup = attach({ scroller });
@@ -277,13 +448,20 @@ describe("attachScrollListCollapse", () => {
     const scroller = createScroller(0);
     const measureElements = [{ id: "a" }, { id: "b" }] as unknown as Element[];
     const mediaQuery = createMediaQuery();
-    const cleanup = attach({ scroller, measureElements, mediaQuery });
+    const disabledQuery = createMediaQuery();
+    const cleanup = attach({
+      scroller,
+      measureElements,
+      mediaQuery,
+      disabledQuery,
+    });
 
     expect(MockResizeObserver.instances).toHaveLength(1);
     const [observer] = MockResizeObserver.instances;
     expect([...observer.observed]).toEqual(measureElements);
     expect(scroller.listenerCount()).toBe(1);
     expect(mediaQuery.listenerCount()).toBe(1);
+    expect(disabledQuery.listenerCount()).toBe(1);
 
     cleanup.disconnect();
 
@@ -291,6 +469,7 @@ describe("attachScrollListCollapse", () => {
     expect(MockResizeObserver.live).toBe(0);
     expect(scroller.listenerCount()).toBe(0);
     expect(mediaQuery.listenerCount()).toBe(0);
+    expect(disabledQuery.listenerCount()).toBe(0);
   });
 
   it("does not grow observers or listeners across remount and item-refresh cycles", () => {
@@ -325,7 +504,7 @@ describe("attachScrollListCollapse", () => {
       metrics = next;
     };
 
-    const first = attachScrollListCollapse({
+    const first = attachCollapsingHeader({
       scroller,
       measureElements: [],
       readMetrics: () => metrics,
@@ -340,7 +519,7 @@ describe("attachScrollListCollapse", () => {
     // Item-list mutation: same collapse geometry, new attach (what a careless
     // items.length effect would do). Progress must not reset or escape [0, 1].
     first.disconnect();
-    const second = attachScrollListCollapse({
+    const second = attachCollapsingHeader({
       scroller,
       measureElements: [],
       readMetrics: () => metrics,
@@ -378,11 +557,82 @@ describe("attachScrollListCollapse", () => {
     cleanup.disconnect();
   });
 
+  it("writes --p once per value, and again when a query flips at the same value", () => {
+    const scroller = createScroller(0);
+    const mediaQuery = createMediaQuery(false);
+    const cleanup = attach({ scroller, mediaQuery });
+
+    expect(scroller.getProperty("--p")).toBe("0");
+    const afterMeasure = scroller.propertyWrites();
+
+    // Parked at the top, a scroll event has nothing new to write.
+    scroller.emitScroll();
+    expect(scroller.propertyWrites()).toBe(afterMeasure);
+
+    // The same progress means a different band under a new query, so the
+    // property is written again even though its value has not moved.
+    mediaQuery.setMatches(true);
+    expect(scroller.getProperty("--p")).toBe("0");
+    expect(scroller.propertyWrites()).toBe(afterMeasure + 1);
+    cleanup.disconnect();
+  });
+
+  it("keeps the band expanded and the subtitle live while the short-window query matches", () => {
+    const scroller = createScroller(40);
+    const subtitle: InertTarget = { inert: false };
+    const disabledQuery = createMediaQuery(true);
+    const cleanup = attach({
+      scroller,
+      readSubtitle: () => subtitle,
+      disabledQuery,
+    });
+
+    expect(scroller.getProperty("--p")).toBe("0");
+    expect(scroller.getAttribute(COLLAPSING_ATTR)).toBeUndefined();
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBeUndefined();
+    expect(subtitle.inert).toBe(false);
+
+    scroller.scrollTop = 200;
+    scroller.emitScroll();
+
+    expect(scroller.getProperty("--p")).toBe("0");
+    expect(scroller.getAttribute(COLLAPSING_ATTR)).toBeUndefined();
+    expect(subtitle.inert).toBe(false);
+
+    disabledQuery.setMatches(false);
+    expect(scroller.getProperty("--p")).toBe("1");
+    expect(subtitle.inert).toBe(true);
+    cleanup.disconnect();
+  });
+
+  it("clears a finished collapse when the short-window query starts matching", () => {
+    const scroller = createScroller(80);
+    const subtitle: InertTarget = { inert: false };
+    const disabledQuery = createMediaQuery(false);
+    const cleanup = attach({
+      scroller,
+      readSubtitle: () => subtitle,
+      disabledQuery,
+    });
+
+    expect(scroller.getProperty("--p")).toBe("1");
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBe("true");
+    expect(subtitle.inert).toBe(true);
+
+    disabledQuery.setMatches(true);
+
+    expect(scroller.getProperty("--p")).toBe("0");
+    expect(scroller.getAttribute(COLLAPSING_ATTR)).toBeUndefined();
+    expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBeUndefined();
+    expect(subtitle.inert).toBe(false);
+    cleanup.disconnect();
+  });
+
   it("re-measures through refresh when ResizeObserver is unavailable", () => {
     const scroller = createScroller(40);
     let metrics = sampleMetrics();
     const recorded: HeaderMetrics[] = [];
-    const session = attachScrollListCollapse({
+    const session = attachCollapsingHeader({
       scroller,
       measureElements: [],
       readMetrics: () => metrics,

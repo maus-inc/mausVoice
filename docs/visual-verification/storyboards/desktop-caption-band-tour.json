@@ -1,0 +1,1298 @@
+{
+  "name": "desktop-caption-band-tour",
+  "description": "One clip that walks every page the collapsing caption band ships on, in the order requested for the walkthrough: Home first as the plain scrolling page it is, then Dictionary, History, Styles, Help, then Settings with each of its eight sections clicked and scrolled. It is one long clip on purpose, at the requester's ask, and so breaks the fifteen-second rule the review clips follow. Apps renders nothing in the preview and Chats is behind a flag, so neither is reachable from the sidebar.",
+  "url": "http://127.0.0.1:1420/dashboard?previewPopup=hidden",
+  "colorScheme": "dark",
+  "viewport": {
+    "width": 1152,
+    "height": 720
+  },
+  "fps": 30,
+  "captureFps": 60,
+  "settleMs": 1200,
+  "tailMs": 900,
+  "steps": [
+    {
+      "action": "badge",
+      "text": "caption band tour"
+    },
+    {
+      "action": "subtitle",
+      "text": "Home: a plain page, the greeting scrolls away with the cards"
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "wait",
+      "ms": 400
+    },
+    {
+      "action": "screenshot",
+      "label": "home-top"
+    },
+    {
+      "action": "move",
+      "x": 422,
+      "y": 400,
+      "ms": 500
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "screenshot",
+      "label": "home-scrolled"
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -120
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "subtitle",
+      "text": "Dictionary: scroll down, the title shrinks and sticks"
+    },
+    {
+      "action": "move",
+      "selector": "nav[aria-label=\"Dashboard navigation\"] [role=\"button\"]:has-text(\"Dictionary\")",
+      "ms": 450
+    },
+    {
+      "action": "click",
+      "selector": "nav[aria-label=\"Dashboard navigation\"] [role=\"button\"]:has-text(\"Dictionary\")",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 1000
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "screenshot",
+      "label": "dictionary-expanded"
+    },
+    {
+      "action": "move",
+      "x": 760,
+      "y": 420,
+      "ms": 500
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 10
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "screenshot",
+      "label": "dictionary-scrolled"
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -20
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "subtitle",
+      "text": "History: the redesigned cards scroll under the collapsing band"
+    },
+    {
+      "action": "move",
+      "selector": "nav[aria-label=\"Dashboard navigation\"] [role=\"button\"]:has-text(\"History\")",
+      "ms": 450
+    },
+    {
+      "action": "click",
+      "selector": "nav[aria-label=\"Dashboard navigation\"] [role=\"button\"]:has-text(\"History\")",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 1000
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "screenshot",
+      "label": "history-expanded"
+    },
+    {
+      "action": "move",
+      "x": 760,
+      "y": 420,
+      "ms": 500
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 110
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "screenshot",
+      "label": "history-scrolled"
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -120
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "subtitle",
+      "text": "Styles: scroll down"
+    },
+    {
+      "action": "move",
+      "selector": "nav[aria-label=\"Dashboard navigation\"] [role=\"button\"]:has-text(\"Styles\")",
+      "ms": 450
+    },
+    {
+      "action": "click",
+      "selector": "nav[aria-label=\"Dashboard navigation\"] [role=\"button\"]:has-text(\"Styles\")",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 1000
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "screenshot",
+      "label": "styles-expanded"
+    },
+    {
+      "action": "move",
+      "x": 760,
+      "y": 420,
+      "ms": 500
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 10
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "screenshot",
+      "label": "styles-scrolled"
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -20
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "subtitle",
+      "text": "Help: scroll down, the title shrinks and sticks"
+    },
+    {
+      "action": "move",
+      "selector": "nav[aria-label=\"Dashboard navigation\"] [role=\"button\"]:has-text(\"Help\")",
+      "ms": 450
+    },
+    {
+      "action": "click",
+      "selector": "nav[aria-label=\"Dashboard navigation\"] [role=\"button\"]:has-text(\"Help\")",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 1000
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "screenshot",
+      "label": "help-top"
+    },
+    {
+      "action": "move",
+      "x": 760,
+      "y": 420,
+      "ms": 500
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 10
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "screenshot",
+      "label": "help-scrolled"
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -20
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "subtitle",
+      "text": "Settings: open from the sidebar"
+    },
+    {
+      "action": "move",
+      "selector": "nav[aria-label=\"Dashboard navigation\"] [role=\"button\"]:has-text(\"Settings\")",
+      "ms": 450
+    },
+    {
+      "action": "click",
+      "selector": "nav[aria-label=\"Dashboard navigation\"] [role=\"button\"]:has-text(\"Settings\")",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 1000
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "screenshot",
+      "label": "settings-landing"
+    },
+    {
+      "action": "subtitle",
+      "text": "Settings, Overview: click, then scroll down"
+    },
+    {
+      "action": "move",
+      "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/home\"]",
+      "ms": 400
+    },
+    {
+      "action": "click",
+      "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/home\"]",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 700
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "screenshot",
+      "label": "settings-home"
+    },
+    {
+      "action": "move",
+      "x": 760,
+      "y": 420,
+      "ms": 500
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 120
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "screenshot",
+      "label": "settings-home-scrolled"
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -180
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "subtitle",
+      "text": "Settings, Dictation: click, then scroll down"
+    },
+    {
+      "action": "move",
+      "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/dictation\"]",
+      "ms": 400
+    },
+    {
+      "action": "click",
+      "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/dictation\"]",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 700
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "screenshot",
+      "label": "settings-dictation"
+    },
+    {
+      "action": "move",
+      "x": 760,
+      "y": 420,
+      "ms": 500
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 120
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "screenshot",
+      "label": "settings-dictation-scrolled"
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -180
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "subtitle",
+      "text": "Settings, AI and models: click, then scroll down"
+    },
+    {
+      "action": "move",
+      "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/ai-models\"]",
+      "ms": 400
+    },
+    {
+      "action": "click",
+      "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/ai-models\"]",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 700
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "screenshot",
+      "label": "settings-ai-models"
+    },
+    {
+      "action": "move",
+      "x": 760,
+      "y": 420,
+      "ms": 500
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 120
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "screenshot",
+      "label": "settings-ai-models-scrolled"
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -180
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "subtitle",
+      "text": "Settings, Shortcuts: click, then scroll down"
+    },
+    {
+      "action": "move",
+      "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/shortcuts\"]",
+      "ms": 400
+    },
+    {
+      "action": "click",
+      "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/shortcuts\"]",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 700
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "screenshot",
+      "label": "settings-shortcuts"
+    },
+    {
+      "action": "move",
+      "x": 760,
+      "y": 420,
+      "ms": 500
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 120
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "screenshot",
+      "label": "settings-shortcuts-scrolled"
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -180
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "subtitle",
+      "text": "Settings, Appearance: click, then scroll down"
+    },
+    {
+      "action": "move",
+      "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/appearance\"]",
+      "ms": 400
+    },
+    {
+      "action": "click",
+      "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/appearance\"]",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 700
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "screenshot",
+      "label": "settings-appearance"
+    },
+    {
+      "action": "move",
+      "x": 760,
+      "y": 420,
+      "ms": 500
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 120
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "screenshot",
+      "label": "settings-appearance-scrolled"
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -180
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "subtitle",
+      "text": "Settings, Privacy and data: click, then scroll down"
+    },
+    {
+      "action": "move",
+      "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/privacy-data\"]",
+      "ms": 400
+    },
+    {
+      "action": "click",
+      "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/privacy-data\"]",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 700
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "screenshot",
+      "label": "settings-privacy-data"
+    },
+    {
+      "action": "move",
+      "x": 760,
+      "y": 420,
+      "ms": 500
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 120
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "screenshot",
+      "label": "settings-privacy-data-scrolled"
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -180
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "subtitle",
+      "text": "Settings, System: click, then scroll down"
+    },
+    {
+      "action": "move",
+      "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/system\"]",
+      "ms": 400
+    },
+    {
+      "action": "click",
+      "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/system\"]",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 700
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "screenshot",
+      "label": "settings-system"
+    },
+    {
+      "action": "move",
+      "x": 760,
+      "y": 420,
+      "ms": 500
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 120
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "screenshot",
+      "label": "settings-system-scrolled"
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -180
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "subtitle",
+      "text": "Settings, Account: click, then scroll down"
+    },
+    {
+      "action": "move",
+      "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/account\"]",
+      "ms": 400
+    },
+    {
+      "action": "click",
+      "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/account\"]",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 700
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "screenshot",
+      "label": "settings-account"
+    },
+    {
+      "action": "move",
+      "x": 760,
+      "y": 420,
+      "ms": 500
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 170
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 120
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "screenshot",
+      "label": "settings-account-scrolled"
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -260
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "scroll",
+      "dy": -180
+    },
+    {
+      "action": "wait",
+      "ms": 200
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    }
+  ]
+}
