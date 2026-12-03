@@ -1148,7 +1148,7 @@
   "streak_days_incredible": "{streak} dias! Incrível! 🌟",
   "streams_dictation_text_as_you_speak_instead_of_pasting_it_al": "Transmite o texto ditado à medida que fala, em vez de colar tudo ao parar. Aplica-se ao modo Literal nos provedores compatíveis.",
   "style": "Estilo",
-  "style_a_word_a_sentence_or_about_two_sentences_on_your_devic": "Style a word, a sentence, or about two sentences on your device instead of waiting for the post-processing provider. Longer dictations use the provider, and a local style always runs on this device.",
+  "style_a_word_a_sentence_or_about_two_sentences_on_your_devic": "Aplica estilo a uma palavra, uma frase ou cerca de duas frases no teu dispositivo em vez de esperar pelo fornecedor de pós-processamento. Os ditados mais longos usam o fornecedor, e um estilo local é sempre executado neste dispositivo.",
   "style_deleted_but_its_default_setting_could_not_be_saved_cho": "O estilo foi eliminado, mas não foi possível guardar a predefinição. Escolha novamente um estilo predefinido.",
   "style_hotkeys": "Atalhos de estilos",
   "style_to_tune": "Estilo a ajustar",

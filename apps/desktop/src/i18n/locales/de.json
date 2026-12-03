@@ -1148,7 +1148,7 @@
   "streak_days_incredible": "{streak} Tage! Unglaublich! 🌟",
   "streams_dictation_text_as_you_speak_instead_of_pasting_it_al": "Überträgt diktierten Text während des Sprechens, statt alles beim Beenden einzufügen. Gilt für den Verbatim-Modus bei unterstützten Anbietern.",
   "style": "Stil",
-  "style_a_word_a_sentence_or_about_two_sentences_on_your_devic": "Style a word, a sentence, or about two sentences on your device instead of waiting for the post-processing provider. Longer dictations use the provider, and a local style always runs on this device.",
+  "style_a_word_a_sentence_or_about_two_sentences_on_your_devic": "Formatiere ein Wort, einen Satz oder etwa zwei Sätze auf deinem Gerät, statt auf den Post-Processing-Anbieter zu warten. Längere Diktate nutzen den Anbieter, und ein lokaler Stil läuft immer auf diesem Gerät.",
   "style_deleted_but_its_default_setting_could_not_be_saved_cho": "Stil gelöscht, aber die Standardeinstellung konnte nicht gespeichert werden. Wähle erneut einen Standardstil.",
   "style_hotkeys": "Stil-Tastenkürzel",
   "style_to_tune": "Stil zum Anpassen",

@@ -1148,7 +1148,7 @@
   "streak_days_incredible": "{streak} 天！令人難以置信！🌟",
   "streams_dictation_text_as_you_speak_instead_of_pasting_it_al": "一邊說話一邊串流聽寫文字，而不是停止時一次貼上。適用於支援供應商的逐字模式。",
   "style": "樣式",
-  "style_a_word_a_sentence_or_about_two_sentences_on_your_devic": "Style a word, a sentence, or about two sentences on your device instead of waiting for the post-processing provider. Longer dictations use the provider, and a local style always runs on this device.",
+  "style_a_word_a_sentence_or_about_two_sentences_on_your_devic": "在你的裝置上為一個詞、一句話或大約兩句話套用樣式，不必等待後處理供應商。較長的聽寫使用供應商，本機樣式一律在此裝置上執行。",
   "style_deleted_but_its_default_setting_could_not_be_saved_cho": "樣式已刪除，但無法儲存預設設定。請重新選擇預設樣式。",
   "style_hotkeys": "風格快捷鍵",
   "style_to_tune": "要調整的風格",
