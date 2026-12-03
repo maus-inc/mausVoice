@@ -484,28 +484,7 @@ export const HotkeySetting = ({
     setDrafts((previous) => [...previous, { id: createId(), keys: [] }]);
   };
 
-  const handleUpdateBinding = (id: string, keys: string[]) => {
-    if (!drafts.some((draft) => draft.id === id)) {
-      logOnRejection(saveKey(id, keys), "save additional hotkey");
-      return;
-    }
-    // The draft keeps the chord it captured until the write is known to have
-    // landed. Dropping it first would leave nothing on screen when the save
-    // fails and rolls back, so the press the user just made would be lost.
-    setDrafts((previous) =>
-      previous.map((draft) => (draft.id === id ? { ...draft, keys } : draft)),
-    );
-    if (keys.length === 0) return;
-    // The first saved record ends the action's inheritance of its platform
-    // default, so adding a second shortcut to a default-only action would
-    // silently retire the default the primary row is still showing. Keep it as
-    // the primary binding before the new one lands behind it.
-    if (!primaryHotkey && defaultCombos.length > 0) {
-      logOnRejection(
-        saveKey(undefined, defaultCombos[0]),
-        "keep the default hotkey",
-      );
-    }
+  const saveDraftBinding = (id: string, keys: string[]) => {
     logOnRejection(
       saveKey(undefined, keys).then((saved) => {
         if (saved) {
@@ -514,6 +493,39 @@ export const HotkeySetting = ({
       }),
       "save additional hotkey",
     );
+  };
+
+  const updateDraftBinding = (id: string, keys: string[]) => {
+    // The draft keeps the chord it captured until the write is known to have
+    // landed. Dropping it first would leave nothing on screen when the save
+    // fails and rolls back, so the press the user just made would be lost.
+    setDrafts((previous) =>
+      previous.map((draft) => (draft.id === id ? { ...draft, keys } : draft)),
+    );
+    if (keys.length === 0) return;
+    if (primaryHotkey || defaultCombos.length === 0) {
+      saveDraftBinding(id, keys);
+      return;
+    }
+    // The first saved record ends the action's inheritance of its platform
+    // default, so the default the primary row is showing has to be kept before
+    // the new chord lands behind it. The two are one ordered step, not two
+    // independent writes: if keeping the default fails, the chord must not be
+    // saved either, or it would become the only binding and retire the default.
+    logOnRejection(
+      saveKey(undefined, defaultCombos[0]).then((kept) => {
+        if (kept) saveDraftBinding(id, keys);
+      }),
+      "keep the default hotkey",
+    );
+  };
+
+  const handleUpdateBinding = (id: string, keys: string[]) => {
+    if (drafts.some((draft) => draft.id === id)) {
+      updateDraftBinding(id, keys);
+      return;
+    }
+    logOnRejection(saveKey(id, keys), "save additional hotkey");
   };
 
   const handleDeleteBinding = (id: string) => {

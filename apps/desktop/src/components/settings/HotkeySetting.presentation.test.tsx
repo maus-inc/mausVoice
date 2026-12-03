@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { IntlProvider } from "react-intl";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { getAppState, produceAppState, setAppState } from "../../store";
 import {
@@ -13,6 +13,25 @@ import en from "../../i18n/locales/en.json";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import { HotkeySetting } from "./HotkeySetting";
 
+const mocks = vi.hoisted(() => ({
+  save: vi.fn(),
+  remove: vi.fn(),
+  sync: vi.fn(),
+  error: vi.fn(),
+}));
+vi.mock("../../repos", () => ({
+  getHotkeyRepo: () => ({
+    saveHotkey: mocks.save,
+    deleteHotkey: mocks.remove,
+  }),
+}));
+vi.mock("../../actions/app.actions", () => ({
+  showErrorSnackbar: mocks.error,
+}));
+vi.mock("../../utils/keyboard.utils", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/keyboard.utils")>()),
+  syncHotkeyCombosToNative: mocks.sync,
+}));
 vi.mock("@tauri-apps/plugin-os", () => ({ platform: () => "windows" }));
 vi.mock("react-intl", async (importOriginal) => {
   const { reactIntlWithIdsModule } =
@@ -21,6 +40,13 @@ vi.mock("react-intl", async (importOriginal) => {
 });
 
 ensureUiHarness();
+
+beforeEach(() => {
+  mocks.save.mockReset().mockImplementation(() => Promise.resolve());
+  mocks.remove.mockReset().mockImplementation(() => Promise.resolve());
+  mocks.sync.mockReset().mockImplementation(() => Promise.resolve());
+  mocks.error.mockReset();
+});
 
 const renderSetting = (actionName: string) => {
   const host = document.createElement("div");
@@ -170,7 +196,7 @@ it("drops an unsaved additional recorder without writing anything", () => {
   }
 });
 
-it("keeps the inherited default when the first additional chord is recorded", () => {
+it("keeps the inherited default when the first additional chord is recorded", async () => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.hotkeyById = {};
   state.settings.hotkeyIds = [];
@@ -192,16 +218,60 @@ it("keeps the inherited default when the first additional chord is recorded", ()
         state.keysHeld = ["KeyE"];
       }),
     );
-    act(() =>
+    await act(async () => {
       produceAppState((state) => {
         state.keysHeld = [];
-      }),
-    );
+      });
+      // Keeping the default and saving the chord are one ordered step, so the
+      // assertions have to wait for both writes to settle.
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     // The default the primary row was showing must survive as a real binding;
     // the first saved record otherwise ends the action's inheritance of it.
     const combos = getHotkeyCombosForAction(getAppState(), "dictate");
     expect(combos).toContainEqual(defaults[0]);
     expect(combos.length).toBeGreaterThan(1);
+  } finally {
+    cleanup();
+  }
+});
+
+it("does not save the chord when keeping the inherited default fails", async () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.hotkeyById = {};
+  state.settings.hotkeyIds = [];
+  setAppState(state, true);
+  mocks.save.mockImplementation(() => Promise.reject(new Error("disk full")));
+  const { host, cleanup } = renderSetting("dictate");
+  try {
+    const add = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add another"),
+    );
+    act(() => add?.click());
+    const recorders = [...host.querySelectorAll('[role="textbox"]')];
+    const draft = recorders[recorders.length - 1] as HTMLElement;
+    act(() => draft.focus());
+    act(() =>
+      produceAppState((state) => {
+        state.keysHeld = ["KeyE"];
+      }),
+    );
+    await act(async () => {
+      produceAppState((state) => {
+        state.keysHeld = [];
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // Only one write was attempted: the chord must not land on its own, or it
+    // would become the sole binding and retire the default it was added beside.
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    expect(getAppState().settings.hotkeyIds).toEqual([]);
+    // The recorder is still there holding the chord for a retry.
+    expect(host.querySelectorAll('[role="textbox"]').length).toBe(2);
   } finally {
     cleanup();
   }
