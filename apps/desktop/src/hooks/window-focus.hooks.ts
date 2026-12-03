@@ -7,8 +7,7 @@ import { useEffect, useRef } from "react";
  * a window that only becomes visible, because another window moved off it or
  * the desktop switched back to it, fires `visibilitychange` and keeps whatever
  * focus it had. The callback is held in a ref so a caller can pass a fresh
- * closure on every render without re-subscribing the listeners, and so the
- * subscription order of two adjacent effects cannot drop a signal.
+ * closure on every render without re-subscribing the listeners.
  */
 export const useWindowFocusRefresh = (refresh: () => void): void => {
   const latest = useRef(refresh);
