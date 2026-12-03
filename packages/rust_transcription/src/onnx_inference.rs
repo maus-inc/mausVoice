@@ -39,6 +39,7 @@ pub fn transcribe(
     model_path: &Path,
     samples_16k: &[f32],
     language: Option<&str>,
+    abort: Option<&dyn Fn() -> Option<String>>,
 ) -> Result<String, String> {
     if !model.is_onnx() {
         return Err(format!("model '{}' is not an ONNX model", model.as_slug()));
@@ -74,6 +75,11 @@ pub fn transcribe(
     let mut guard = entry
         .lock()
         .map_err(|_| "ONNX model runtime lock poisoned".to_string())?;
+    // A delete can cancel this request while it waits for a runtime another
+    // session is using, so sample the cancel flag once the lock is held.
+    if let Some(message) = abort.and_then(|abort| abort()) {
+        return Err(message);
+    }
     if guard.is_none() {
         // Loading is guarded only by this model's lock. A different model can
         // load or transcribe concurrently without waiting on the cache map.
@@ -82,6 +88,9 @@ pub fn transcribe(
     let loaded = guard
         .as_mut()
         .ok_or_else(|| "ONNX model runtime failed to initialize".to_string())?;
+    if let Some(message) = abort.and_then(|abort| abort()) {
+        return Err(message);
+    }
 
     match (model, loaded) {
         (WhisperModel::ParakeetCtc06B, LoadedModel::ParakeetCtc(runtime)) => runtime
@@ -472,14 +481,14 @@ mod tests {
     #[test]
     fn non_onnx_model_is_rejected_by_inference_and_validation() {
         let fake_path = Path::new("fake/ggml-tiny.bin");
-        assert!(transcribe(WhisperModel::Tiny, fake_path, &[0.1], None).is_err());
+        assert!(transcribe(WhisperModel::Tiny, fake_path, &[0.1], None, None).is_err());
         assert!(validate_model(WhisperModel::Tiny, fake_path).is_err());
     }
 
     #[test]
     fn empty_samples_return_empty_string_cleanly() {
         let fake_path = Path::new("fake/model.onnx");
-        let result = transcribe(WhisperModel::ParakeetCtc06B, fake_path, &[], None);
+        let result = transcribe(WhisperModel::ParakeetCtc06B, fake_path, &[], None, None);
         assert_eq!(result, Ok(String::new()));
     }
 
