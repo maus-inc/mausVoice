@@ -197,6 +197,7 @@ impl VoiceActivationSession {
                 &self.model_path,
                 segment.samples(),
                 self.language.as_deref(),
+                None,
             )?;
             segments.push(VoiceActivationSegment {
                 start_sample,

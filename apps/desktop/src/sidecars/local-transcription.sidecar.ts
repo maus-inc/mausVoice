@@ -19,6 +19,7 @@ type SidecarModelStatusResponse = {
   model: LocalWhisperModel;
   downloaded: boolean;
   valid: boolean;
+  checked: boolean;
   fileBytes: number | null;
   validationError: string | null;
 };
@@ -437,6 +438,7 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
           const result = await this.requestJson<SidecarTranscriptionResponse>(
             `${sessionPath}/finalize`,
             { method: "POST", signal },
+            { retries: 1 },
           );
           getLogger().info(
             `[${this.config.logPrefix}] finalize response received (${result.text.length} chars)`,
@@ -812,8 +814,22 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
       return false;
     }
 
+    // A timeout or a cancel is a decision, not a transient fault. Retrying it
+    // starts a second native inference while the first one is still winding
+    // down, which is how abandoned work used to pile up on a slow CPU.
+    if (
+      error.code === "inference_timeout" ||
+      error.code === "inference_cancelled"
+    ) {
+      return false;
+    }
+
     if (error.status === undefined) {
       return true;
+    }
+
+    if (error.status === 504) {
+      return false;
     }
 
     return error.status >= 500;
