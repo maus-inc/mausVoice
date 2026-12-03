@@ -531,7 +531,9 @@ export const AITranscriptionConfiguration = ({
     // model is selectable by hand so it can be validated, but falling back to
     // one would validate it, reset the other candidate to unchecked, and let
     // the next pass pick that one again.
-    void selectValidLocalTranscriptionFallbackModel().catch(() => {});
+    selectValidLocalTranscriptionFallbackModel().catch((error) => {
+      console.error("Local transcription model fallback failed", error);
+    });
   }, [
     transcription,
     localTranscriptionConfig.modelStatusesLoaded,
