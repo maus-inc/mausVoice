@@ -111,6 +111,31 @@ describe("PauseChunkedPretranscriber", () => {
     );
   });
 
+  it("collects a healthy span that outlasts the cancellation grace", async () => {
+    let calls = 0;
+    const transcribe: ChunkTranscriber = async (samples) => {
+      calls += 1;
+      if (calls === 1) {
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+      }
+      return {
+        text: String(samples.length),
+        metadata: { transcriptionMode: "api", transcriptionDurationMs: 100 },
+        warnings: [],
+      };
+    };
+    const target = new PauseChunkedPretranscriber(RATE, transcribe, CONFIG);
+    feed(target, recording);
+
+    const settled = await target.finish({
+      samples: recording,
+      sampleRate: RATE,
+    });
+
+    expect(settled).not.toBeNull();
+    expect(settled?.text.length).toBeGreaterThan(0);
+  }, 8_000);
+
   it("cuts_committed_by_a_pause_scale_with_its_length", async () => {
     // The cost of cutting at a pause is one billed span per cut, so the rate is
     // worth pinning. An ordinary pause buys exactly one cut: `commit` clears

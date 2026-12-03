@@ -4,10 +4,13 @@
 import argparse
 import json
 import os
+import platform
+import re
 import signal
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import wave
 from pathlib import Path
@@ -85,20 +88,36 @@ def wait_for_health(port: int, timeout: float = 15.0) -> dict:
     raise TimeoutError(f"Sidecar on port {port} did not become healthy in {timeout}s")
 
 
-def start_sidecar(binary: Path, port: int, models_dir: Path) -> subprocess.Popen:
+def start_sidecar(
+    binary: Path,
+    port: int,
+    models_dir: Path,
+    extra_env: dict[str, str] | None = None,
+    log_path: Path | None = None,
+) -> subprocess.Popen:
     """Launch the sidecar binary with the given port and wait for it to become healthy."""
     env = {
         **os.environ,
         "RUST_TRANSCRIPTION_HOST": "127.0.0.1",
         "RUST_TRANSCRIPTION_PORT": str(port),
         "RUST_TRANSCRIPTION_MODELS_DIR": str(models_dir),
+        **(extra_env or {}),
     }
-    proc = subprocess.Popen(
-        [str(binary)],
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    if log_path is not None:
+        with open(log_path, "wb") as log_file:
+            proc = subprocess.Popen(
+                [str(binary)],
+                env=env,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+            )
+    else:
+        proc = subprocess.Popen(
+            [str(binary)],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
     try:
         wait_for_health(port)
     except TimeoutError:
@@ -210,6 +229,229 @@ def run_benchmark(audio_path: Path, binary_dir: Path, models_dir: Path, model: s
             print(f"\nGPU speedup: {cpu_ms / best_gpu:.2f}x ({cpu_ms}ms -> {best_gpu}ms)")
 
 
+def system_info() -> dict:
+    """Describe the machine the benchmark ran on, so results stay comparable."""
+    info = {
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "processor": platform.processor(),
+        "logicalCpus": os.cpu_count(),
+    }
+    try:
+        cpuinfo = Path("/proc/cpuinfo").read_text(encoding="utf-8")
+        model = re.search(r"^model name\s*:\s*(.+)$", cpuinfo, re.MULTILINE)
+        if model:
+            info["cpuModel"] = model.group(1).strip()
+        cores = re.findall(
+            r"^physical id\s*:\s*(\d+)[\s\S]*?^core id\s*:\s*(\d+)",
+            cpuinfo,
+            re.MULTILINE,
+        )
+        if cores:
+            info["physicalCores"] = len(set(cores))
+    except OSError:
+        pass
+    return info
+
+
+def read_proc_metrics(pid: int) -> dict:
+    """Read CPU ticks and peak resident memory for a process from procfs."""
+    metrics = {}
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        fields = stat.rsplit(")", 1)[1].split()
+        metrics["cpuTicks"] = int(fields[11]) + int(fields[12])
+    except (OSError, IndexError, ValueError):
+        pass
+    try:
+        status = Path(f"/proc/{pid}/status").read_text(encoding="utf-8")
+        peak = re.search(r"^VmHWM:\s+(\d+) kB", status, re.MULTILINE)
+        if peak:
+            metrics["peakRssKb"] = int(peak.group(1))
+    except OSError:
+        pass
+    return metrics
+
+
+def available_memory_kb() -> int | None:
+    """Return MemAvailable in kB on Linux, or None when the host does not expose it."""
+    try:
+        meminfo = Path("/proc/meminfo").read_text(encoding="utf-8")
+        match = re.search(r"^MemAvailable:\s+(\d+) kB", meminfo, re.MULTILINE)
+        return int(match.group(1)) if match else None
+    except OSError:
+        return None
+
+
+def thermal_info() -> dict:
+    """Return thermal-zone temperatures and CPU frequencies where Linux exposes them."""
+    result = {}
+    try:
+        temps = [
+            int(path.read_text(encoding="utf-8").strip()) / 1000
+            for path in Path("/sys/class/thermal").glob("thermal_zone*/temp")
+        ]
+        if temps:
+            result["thermalMaxC"] = max(temps)
+    except (OSError, ValueError):
+        pass
+    freqs = []
+    for path in Path("/sys/devices/system/cpu").glob("cpu*/cpufreq/scaling_cur_freq"):
+        try:
+            freqs.append(int(path.read_text(encoding="utf-8").strip()) / 1000)
+        except (OSError, ValueError):
+            pass
+    if freqs:
+        result["cpuFreqMhz"] = {"min": min(freqs), "max": max(freqs)}
+    return result
+
+
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def parse_timings(log_text: str) -> dict:
+    """Extract the sidecar's stage timings and whisper's encoder/decoder split."""
+
+    text = ANSI_ESCAPE.sub("", log_text)
+
+    def number(pattern: str) -> float | None:
+        match = re.search(pattern, text)
+        return float(match.group(1)) if match else None
+
+    def first_number(*patterns: str) -> float | None:
+        for pattern in patterns:
+            value = number(pattern)
+            if value is not None:
+                return value
+        return None
+
+    return {
+        "logThreads": number(r"threads=(\d+)"),
+        "deviceMs": number(r"device_ms=(\d+)"),
+        "contextMs": number(r"context_ms=(\d+)"),
+        "stateMs": number(r"state_ms=(\d+)"),
+        "inferenceMs": number(r"inference_ms=(\d+)"),
+        "encodeMs": first_number(r"encoder_ms=(\d+)", r"encode time\s*=\s*([\d.]+)\s*ms"),
+        "decodeMs": first_number(r"decoder_ms=(\d+)", r"decode time\s*=\s*([\d.]+)\s*ms"),
+        "whisperTotalMs": number(r"total time\s*=\s*([\d.]+)\s*ms"),
+    }
+
+
+def run_thread_sweep(
+    audio_path: Path,
+    binary_dir: Path,
+    models_dir: Path,
+    model: str,
+    threads_list: list[int],
+    json_path: Path | None,
+) -> None:
+    """Run the same audio and model once per inference thread count and record diagnostics."""
+    cpu_bin = binary_dir / "rust-transcription-cpu"
+    if not cpu_bin.exists():
+        sys.exit(
+            f"CPU binary not found: {cpu_bin}\n"
+            "Build with: cargo build --release --bin rust-transcription-cpu"
+        )
+
+    print(f"Loading {audio_path.name}...")
+    samples, sample_rate = load_audio(audio_path)
+    duration = len(samples) / sample_rate
+    print(f"  {len(samples)} samples, {sample_rate} Hz, {duration:.2f}s\n")
+
+    results = []
+    for threads in threads_list:
+        fd, log_name = tempfile.mkstemp(prefix=f"transcription-{threads}t-", suffix=".log")
+        os.close(fd)
+        log_path = Path(log_name)
+        print(f"Starting CPU sidecar with {threads} inference thread(s)...")
+        proc = start_sidecar(
+            cpu_bin,
+            CPU_PORT,
+            models_dir,
+            extra_env={
+                "RUST_TRANSCRIPTION_INFERENCE_THREADS": str(threads),
+                "RUST_TRANSCRIPTION_PRINT_TIMINGS": "1",
+            },
+            log_path=log_path,
+        )
+        try:
+            before = read_proc_metrics(proc.pid)
+            available_before = available_memory_kb()
+            started = time.time()
+            response = transcribe(CPU_PORT, samples, sample_rate, model)
+            wall_seconds = time.time() - started
+            after = read_proc_metrics(proc.pid)
+        finally:
+            stop_sidecar(proc)
+
+        log_text = ""
+        for _ in range(30):
+            log_text = log_path.read_text(encoding="utf-8", errors="replace")
+            if "whisper inference finished" in log_text:
+                break
+            time.sleep(0.1)
+        if os.environ.get("BENCHMARK_KEEP_LOG") != "1":
+            log_path.unlink(missing_ok=True)
+        timings = parse_timings(log_text)
+        if timings["inferenceMs"] is None:
+            timings["inferenceMs"] = response["durationMs"]
+        cpu_seconds = None
+        if "cpuTicks" in before and "cpuTicks" in after:
+            ticks = after["cpuTicks"] - before["cpuTicks"]
+            clock_ticks = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+            cpu_seconds = ticks / clock_ticks
+        results.append(
+            {
+                "threads": threads,
+                "wallMs": round(wall_seconds * 1000),
+                "serverMs": response["durationMs"],
+                "cpuPercent": (
+                    round(cpu_seconds / wall_seconds * 100, 1)
+                    if cpu_seconds is not None and wall_seconds > 0
+                    else None
+                ),
+                "peakRssMb": (
+                    round(after["peakRssKb"] / 1024, 1)
+                    if "peakRssKb" in after
+                    else None
+                ),
+                "availableMemoryMb": (
+                    round(available_before / 1024, 1)
+                    if available_before is not None
+                    else None
+                ),
+                **timings,
+            }
+        )
+        print(f"  server {response['durationMs']}ms, {timings['inferenceMs']}ms inference\n")
+
+    report = {
+        "system": system_info(),
+        "thermal": thermal_info(),
+        "audio": str(audio_path),
+        "model": model,
+        "results": results,
+    }
+    print("=" * 90)
+    print(
+        f"{'Threads':>7} {'Inference':>10} {'Encoder':>9} {'Decoder':>9} "
+        f"{'CPU %':>7} {'Peak RSS':>9} {'Available':>10}"
+    )
+    print("-" * 90)
+    for row in results:
+        print(
+            f"{row['threads']:>7} {row['inferenceMs'] or 0:>9.0f}ms "
+            f"{row['encodeMs'] or 0:>8.0f}ms {row['decodeMs'] or 0:>8.0f}ms "
+            f"{row['cpuPercent'] or 0:>6.1f}% {row['peakRssMb'] or 0:>8.1f}MB "
+            f"{row['availableMemoryMb'] or 0:>9.1f}MB"
+        )
+    print("=" * 90)
+
+    if json_path is not None:
+        json_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        print(f"Wrote {json_path}")
+
+
 def main():
     """Parse CLI arguments and run the benchmark."""
     parser = argparse.ArgumentParser(description="Benchmark CPU vs GPU transcription")
@@ -218,10 +460,38 @@ def main():
     parser.add_argument("--binary-dir", type=Path, default=DEFAULT_BINARY_DIR, help="Directory containing sidecar binaries")
     parser.add_argument("--models-dir", type=Path, default=DEFAULT_MODELS_DIR, help="Directory containing downloaded model files")
     parser.add_argument("--mode", choices=["cpu", "gpu", "both"], default="both", help="Which mode(s) to benchmark (default: both)")
+    parser.add_argument(
+        "--threads",
+        default=None,
+        help="Comma-separated inference thread counts to sweep on CPU, for example 1,2,4",
+    )
+    parser.add_argument(
+        "--json",
+        type=Path,
+        default=None,
+        help="Write the thread sweep report to this JSON file",
+    )
     args = parser.parse_args()
 
     if not args.audio.exists():
         sys.exit(f"Audio file not found: {args.audio}")
+
+    if args.threads:
+        try:
+            threads_list = [int(value) for value in args.threads.split(",") if value.strip()]
+        except ValueError:
+            sys.exit(f"--threads expects comma-separated integers, got {args.threads!r}")
+        if not threads_list:
+            sys.exit("--threads needs at least one integer")
+        run_thread_sweep(
+            args.audio,
+            args.binary_dir,
+            args.models_dir,
+            args.model,
+            threads_list,
+            args.json,
+        )
+        return
 
     modes = ["cpu", "gpu"] if args.mode == "both" else [args.mode]
     run_benchmark(args.audio, args.binary_dir, args.models_dir, args.model, modes)
