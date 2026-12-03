@@ -100,4 +100,47 @@ describe("findProtectedSpans", () => {
       ),
     ).toContain("/etc/hosts");
   });
+
+  it("stops a path at the word that opens the next sentence", () => {
+    const text = "read /etc/hosts Next we can ship today";
+
+    expect(
+      findProtectedSpans(text, []).map((span) =>
+        text.slice(span.start, span.end),
+      ),
+    ).toContain("/etc/hosts");
+  });
+
+  it("protects a one-segment absolute path", () => {
+    const text = "write it to /tmp and tell me";
+
+    expect(
+      findProtectedSpans(text, []).map((span) =>
+        text.slice(span.start, span.end),
+      ),
+    ).toContain("/tmp");
+  });
+
+  it("leaves a slash between two words to the spelling rules", () => {
+    const text = "either and/or 24/7 works";
+
+    expect(
+      findProtectedSpans(text, []).map((span) => span.kinds[0]),
+    ).not.toContain("file-path");
+  });
+
+  it("protects a fenced block longer than four thousand characters", () => {
+    const body = "x".repeat(5000);
+    const text = `here it is\n\`\`\`\n${body}\n\`\`\`\ndone`;
+    const spans = findProtectedSpans(text, []);
+
+    expect(
+      spans.some(
+        (span) =>
+          span.kinds.includes("code") &&
+          span.end - span.start > 4000 &&
+          text.slice(span.start, span.end).includes(body),
+      ),
+    ).toBe(true);
+  });
 });

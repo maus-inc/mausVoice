@@ -4,8 +4,9 @@ import type {
   User,
   UserPreferences,
 } from "@maus-inc/types";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AppState, INITIAL_APP_STATE } from "../state/app.state";
+import { KEYBOARD_LAYOUT_LANGUAGE } from "./language.utils";
 import {
   API_KEY_WARNING_CODES,
   getActiveDictationLanguage,
@@ -15,9 +16,16 @@ import {
   getMyDictationLanguage,
   getMyProfileImage,
   getTranscriptionPrefs,
+  loadMyEffectiveDictationLanguage,
   LOCAL_USER_ID,
   setUserPreferences,
 } from "./user.utils";
+
+const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tauri-apps/api/core")>()),
+  invoke: invokeMock,
+}));
 
 const additionalLanguageHotkey = (language: string): Hotkey => ({
   id: `hotkey-${language}`,
@@ -132,6 +140,22 @@ describe("getActiveDictationLanguage", () => {
         makeState({ activeDictationLanguage: "auto" }),
       ),
     ).toBe("auto");
+  });
+});
+
+describe("loadMyEffectiveDictationLanguage", () => {
+  it("reads the keyboard language when the preference names it", async () => {
+    invokeMock.mockResolvedValue("de-DE");
+    const state = makeState({ primaryLanguage: KEYBOARD_LAYOUT_LANGUAGE });
+
+    await expect(loadMyEffectiveDictationLanguage(state)).resolves.toBe("de");
+  });
+
+  it("falls back to English when the keyboard cannot be read", async () => {
+    invokeMock.mockRejectedValue(new Error("no keyboard"));
+    const state = makeState({ primaryLanguage: KEYBOARD_LAYOUT_LANGUAGE });
+
+    await expect(loadMyEffectiveDictationLanguage(state)).resolves.toBe("en");
   });
 });
 

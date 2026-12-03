@@ -151,18 +151,25 @@ export const getMyDictationLanguage = (state: AppState): string => {
   return getMyPrimaryDictationLanguage(state);
 };
 
+/** The language of the keyboard the operating system reports. */
+export const resolveKeyboardDictationLanguage =
+  async (): Promise<DictationLanguageCode> => {
+    const lang = await invoke<string>("get_keyboard_language").catch((e) => {
+      console.error("Failed to get keyboard language:", e);
+      return "en";
+    });
+    return coerceToDictationLanguage(lang);
+  };
+
 export const loadMyEffectiveDictationLanguage = async (
   state: AppState,
 ): Promise<DictationLanguageCode> => {
-  let lang = getMyDictationLanguage(state);
+  const lang = getMyDictationLanguage(state);
   if (lang === AUTO_LANGUAGE) {
     return AUTO_LANGUAGE;
   }
   if (lang === KEYBOARD_LAYOUT_LANGUAGE) {
-    lang = await invoke<string>("get_keyboard_language").catch((e) => {
-      console.error("Failed to get keyboard language:", e);
-      return "en";
-    });
+    return resolveKeyboardDictationLanguage();
   }
 
   return coerceToDictationLanguage(lang);

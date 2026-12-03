@@ -127,6 +127,9 @@ type AppTargetChanges = Partial<
 const updateAppTarget = (
   id: string,
   changes: AppTargetChanges,
+  // A guarded write decides inside the queued task, against the row as it is
+  // then, so a value written while the task waited is not overwritten.
+  guard?: (existing: AppTarget) => boolean,
 ): Promise<boolean> =>
   enqueueAppTargetWrite(async (lease) => {
     await reconcileAppTarget(id, lease);
@@ -139,6 +142,7 @@ const updateAppTarget = (
       );
       return false;
     }
+    if (guard && !guard(existing)) return true;
     await persistAppTarget(
       {
         id,
@@ -191,8 +195,19 @@ export const clearDeletedToneAssignments = async (
   let cleared = true;
   for (const target of stale) {
     // One failed write must not stop the others, and the caller must not report
-    // success while a target still points at the style that is gone.
-    if (!(await setAppTargetTone(target.id, null))) cleared = false;
+    // success while a target still points at the style that is gone. The guard
+    // reads the row inside the queued write, so a style the person assigned
+    // while this clear waited is kept.
+    const done = await updateAppTarget(
+      target.id,
+      { toneId: null },
+      (existing) => existing.toneId != null && toneIds.has(existing.toneId),
+    ).catch((error: unknown) => {
+      console.error("Failed to clear a deleted app target style", error);
+      showAppTargetSaveError();
+      return false;
+    });
+    if (!done) cleared = false;
   }
   return cleared;
 };

@@ -160,7 +160,10 @@ describe("local style engine", () => {
     // seam is exercised. Anything shorter is a single chunk and never reaches it.
     const input = `${vocabulary.join(" ")} `.repeat(130).trimEnd();
     const output = run(input);
-    const tokens = output.toLowerCase().split(/\s+/u);
+    // Word tokens, so a glued pair carrying a full stop is still caught.
+    const tokens = [...output.toLowerCase().matchAll(/[\p{L}]+/gu)].map(
+      (match) => match[0],
+    );
     expect(tokens.filter((token) => glued.has(token))).toEqual([]);
   });
 

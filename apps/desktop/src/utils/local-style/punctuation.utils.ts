@@ -710,7 +710,8 @@ const cueBoundary = (
     return null;
   }
   const start = tokens[index].start;
-  if (overlapsProtectedSpan(start, start + cue.length, spans)) return null;
+  const cueEnd = tokens[index + cue.length - 1]?.end ?? start + cue.length;
+  if (overlapsProtectedSpan(start, cueEnd, spans)) return null;
   const cut = absorbConjunction(tokens, index, lastBoundary);
   // Dictation often already carries the comma, and a second pass over the
   // engine's own output must not stack another one.
@@ -807,7 +808,8 @@ const isSignOff = (
   index >= tokens.length - 3 &&
   !(
     tokens[index].lower === "thanks" &&
-    THANKS_OBJECT_VERBS.has(tokenWord(tokens, index - 1))
+    (THANKS_OBJECT_VERBS.has(tokenWord(tokens, index - 1)) ||
+      tokenWord(tokens, index + 1) === "to")
   );
 
 const boundaryAt = (
@@ -946,7 +948,11 @@ const assemble = (
         : "";
     const separator = beforeToken + afterAbsorbed;
     out += boundary.mark;
-    out += separator.includes("\n") ? separator.replace(/[^\S\n]+$/u, "") : " ";
+    // A dictated break keeps its newline and loses the spaces around it, so the
+    // mark never leaves a trailing space at the end of a line.
+    out += separator.includes("\n")
+      ? separator.replace(/[^\S\n]+(?=\n)/gu, "").replace(/[^\S\n]+$/u, "")
+      : " ";
     // A boundary that lands inside quoted, code or dictionary text must not
     // change its case: the speaker's own words are what the span protects.
     const insideSpan = spans.some(

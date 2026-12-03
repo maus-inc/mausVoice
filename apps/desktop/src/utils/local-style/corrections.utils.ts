@@ -1388,7 +1388,7 @@ const applyCleanupRules = (
   return text;
 };
 
-const applyPunctuationPasses = (
+const capitalizeSentenceStarts = (
   text: string,
   dictionaryTerms: readonly string[],
   trace: string[],
@@ -1403,17 +1403,31 @@ const applyPunctuationPasses = (
   if (capitalization.applied.length > 0) {
     trace.push("punctuation.sentence-capital");
   }
+  return capitalization.text;
+};
+
+const addQuestionMarks = (
+  text: string,
+  dictionaryTerms: readonly string[],
+  trace: string[],
+): string => {
   const questions = applyLocalEdits(
-    capitalization.text,
-    questionMarkEdits(
-      capitalization.text,
-      findProtectedSpans(capitalization.text, dictionaryTerms),
-    ),
+    text,
+    questionMarkEdits(text, findProtectedSpans(text, dictionaryTerms)),
   );
   if (questions.applied.length > 0) {
     trace.push("punctuation.question-mark");
   }
   return questions.text;
+};
+
+const applyPunctuationPasses = (
+  text: string,
+  dictionaryTerms: readonly string[],
+  trace: string[],
+): string => {
+  const capitalized = capitalizeSentenceStarts(text, dictionaryTerms, trace);
+  return addQuestionMarks(capitalized, dictionaryTerms, trace);
 };
 
 /** Facts about the dictation that the rules need but the profile cannot hold. */
@@ -1481,10 +1495,7 @@ const applyGrammarRules = (
     text = applyRule(text, ARTICLE_RULE, dictionaryTerms, strictness, trace);
   }
   text = restoreBoundaries(text, profile, dictionaryTerms, context, trace);
-  // A structured format finishes the sentences it restored: the formatter
-  // splits on the capital after a terminator, so leaving the speaker's case
-  // alone here would hand it one run-on block.
-  if (profile.grammar.punctuation || profile.format !== "prose") {
+  if (profile.grammar.punctuation) {
     text = applyRule(text, QUARTER_RULE, dictionaryTerms, strictness, trace);
     text = runRules(
       text,
@@ -1494,6 +1505,11 @@ const applyGrammarRules = (
       trace,
     );
     text = applyPunctuationPasses(text, dictionaryTerms, trace);
+  } else if (profile.format !== "prose") {
+    // The formatter finds a sentence by its capital, so a format with the
+    // toggle off still capitalises the starts of the sentences the speaker
+    // marked. Every other punctuation rule waits for the toggle.
+    text = capitalizeSentenceStarts(text, dictionaryTerms, trace);
   }
   return text;
 };

@@ -35,4 +35,31 @@ describe("sentenceSpans", () => {
     expect(isProtectedIndex(spans, text.indexOf("example"))).toBe(true);
     expect(isProtectedIndex(spans, 0)).toBe(false);
   });
+
+  it("does not split at the dot of a title", () => {
+    expect(split("ask dr. smith to call. then ship.")).toEqual([
+      "ask dr. smith to call.",
+      "then ship.",
+    ]);
+  });
+
+  it("does not split at the dot of an initial", () => {
+    expect(split("ask J. smith to sign. then ship.")).toEqual([
+      "ask J. smith to sign.",
+      "then ship.",
+    ]);
+  });
+
+  it("does not split a decimal", () => {
+    expect(split("we measured 3.5 seconds. then we stopped.")).toEqual([
+      "we measured 3.5 seconds.",
+      "then we stopped.",
+    ]);
+  });
+
+  it("does not split a clock time", () => {
+    expect(split("it runs at 3 p.m. then it stops.")).toEqual([
+      "it runs at 3 p.m. then it stops.",
+    ]);
+  });
 });

@@ -45,6 +45,7 @@ import {
 } from "../../actions/user.actions";
 import { getAppState, useAppStore } from "../../store";
 import { applyLocalStyle } from "../../utils/local-style/engine.utils";
+import { isEnglishSanitizeLanguage } from "../../utils/sanitize-language.utils";
 import { getLogger } from "../../utils/log.utils";
 import { visuallyHidden } from "../../styles/a11y";
 import { ConfirmDialog } from "../common/ConfirmDialog";
@@ -872,10 +873,19 @@ const useLocalProfileEditor = () => {
   const customProfileId = parseLocalProfileToneId(selectedToneId);
   const customDefinition = findCustomDefinition(config, customProfileId);
 
-  const profile =
-    resolveLocalStyleProfileForTone(selectedToneId, config, customProfileId) ??
-    resolveLocalStyleProfileForTone(POLISHED_TONE_ID, config) ??
-    null;
+  // A stable profile keeps the preview's memo from recomputing on every
+  // keystroke elsewhere on the page.
+  const profile = useMemo(
+    () =>
+      resolveLocalStyleProfileForTone(
+        selectedToneId,
+        config,
+        customProfileId,
+      ) ??
+      resolveLocalStyleProfileForTone(POLISHED_TONE_ID, config) ??
+      null,
+    [config, customProfileId, selectedToneId],
+  );
 
   const profileOptions = useMemo(
     () => [
@@ -1058,7 +1068,12 @@ const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
   }, [dictationLanguage]);
   const [sample, setSample] = useState(PREVIEW_SAMPLE);
   const preview = useMemo(
-    () => applyLocalStyle(sample, profile, { language }).text,
+    () =>
+      // Local mode leaves a non-English dictation alone, so the preview shows
+      // the sample unchanged rather than formatting text the engine skips.
+      isEnglishSanitizeLanguage(language)
+        ? applyLocalStyle(sample, profile, { language }).text
+        : sample,
     [language, profile, sample],
   );
   return (

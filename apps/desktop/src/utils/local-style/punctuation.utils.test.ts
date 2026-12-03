@@ -228,4 +228,38 @@ describe("restorePunctuation", () => {
       "We shipped the build.\nThen we checked the logs",
     );
   });
+
+  it("keeps the dot of a title inside the sentence", () => {
+    expect(restore("can you ask dr. smith to call")).toBe(
+      "Can you ask dr. smith to call?",
+    );
+  });
+
+  it("does not split a decimal", () => {
+    expect(restore("we measured 3.5 seconds of latency")).toBe(
+      "We measured 3.5 seconds of latency",
+    );
+  });
+
+  it("keeps thanks to inside the clause it belongs to", () => {
+    expect(restore("we shipped the whole thing thanks to you")).toBe(
+      "We shipped the whole thing thanks to you",
+    );
+  });
+
+  it("leaves a list cue alone when its words sit inside a code span", () => {
+    expect(
+      restore("we shipped the build after `that` we checked the logs", {
+        listMode: true,
+      }),
+    ).toBe("We shipped the build after `that` we checked the logs");
+  });
+
+  it("keeps the line break a list cue leaves behind", () => {
+    expect(
+      restore("we shipped the build then\n\nwe checked the logs", {
+        listMode: true,
+      }),
+    ).toBe("We shipped the build.\n\nWe checked the logs");
+  });
 });

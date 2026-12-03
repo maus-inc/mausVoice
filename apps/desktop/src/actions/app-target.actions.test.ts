@@ -1,7 +1,7 @@
 import type { AppTarget } from "@maus-inc/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../state/app.state";
-import { getAppState, setAppState } from "../store";
+import { getAppState, produceAppState, setAppState } from "../store";
 import { LOCAL_USER_ID } from "../utils/user.utils";
 import {
   beginLocalDataClear,
@@ -399,6 +399,32 @@ describe("concurrent app target changes", () => {
       expect.objectContaining({ id: "app", toneId: null }),
       expect.anything(),
     );
+  });
+
+  it("keeps an assignment the person changed while the clear waited", async () => {
+    seedAppTarget(targetWithTone("app", "email"));
+    produceAppState((draft) => {
+      draft.appTargetById.other = targetWithTone("other", "email");
+    });
+    let releaseFirstWrite!: () => void;
+    const firstWrite = new Promise<void>((resolve) => {
+      releaseFirstWrite = resolve;
+    });
+    upsertAppTargetMock.mockImplementationOnce(async (params) => {
+      await firstWrite;
+      return {
+        ...targetWithTone(params.id, params.toneId),
+        name: params.name,
+      };
+    });
+
+    const clearing = clearDeletedToneAssignments(new Set(["email"]));
+    const reassign = setAppTargetTone("other", "default");
+    releaseFirstWrite();
+    await Promise.all([clearing, reassign]);
+
+    expect(getAppState().appTargetById.app.toneId).toBeNull();
+    expect(getAppState().appTargetById.other.toneId).toBe("default");
   });
 
   it("leaves an assignment that points at a style that still exists", async () => {

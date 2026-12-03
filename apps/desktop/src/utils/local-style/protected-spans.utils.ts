@@ -70,6 +70,9 @@ const FILE_EXTENSIONS = [
 const NAME_CHAR = String.raw`\p{L}\p{N}_.-`;
 const NOT_NAME_CHAR_BEFORE = `(?<![${NAME_CHAR}])`;
 
+// Words that open a sentence rather than continue a folder name.
+const PATH_STOP_WORDS = String.raw`(?:Next|Then|Now|So|But|Also|Finally|Please|And|Or|The|This|That|These|Those|We|I|You|He|She|They|It|If|When)\b`;
+
 const FILENAME_RE = new RegExp(
   String.raw`${NOT_NAME_CHAR_BEFORE}[${NAME_CHAR}]+\.(?:${FILE_EXTENSIONS.join("|")})(?![${NAME_CHAR}])`,
   "gu",
@@ -82,7 +85,7 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
     kind: "email",
     pattern: /\b[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+\b/gu,
   },
-  { kind: "code", pattern: /```[\s\S]{1,4000}?```/gu },
+  { kind: "code", pattern: /```[\s\S]*?```/gu },
   { kind: "code", pattern: /`[^`]{1,500}`/gu },
   { kind: "quoted", pattern: /"[^"\n]{1,500}"/gu },
   { kind: "quoted", pattern: /“[^”\n]{1,500}”/gu },
@@ -97,10 +100,20 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
   {
     kind: "file-path",
     // A segment may carry a space before a capitalised word, which is how a
-    // folder like "My Documents" appears, while ordinary prose after a path
-    // stays outside the match.
+    // folder like "My Documents" appears. A word that opens a sentence ends the
+    // match instead, so prose after a path stays outside it.
     pattern: new RegExp(
-      String.raw`(?:[\p{L}]:\\[^\s"'\x60]+|/(?:[${NAME_CHAR}]+(?: [\p{Lu}][${NAME_CHAR}]*)*/)+[${NAME_CHAR}]+(?: [\p{Lu}][${NAME_CHAR}]*)*)`,
+      String.raw`(?:[\p{L}]:\\[^\s"'\x60]+|/(?:[${NAME_CHAR}]+(?: (?!${PATH_STOP_WORDS})[\p{Lu}][${NAME_CHAR}]*)*/)+[${NAME_CHAR}]+(?: (?!${PATH_STOP_WORDS})[\p{Lu}][${NAME_CHAR}]*)*)`,
+      "gu",
+    ),
+  },
+  {
+    kind: "file-path",
+    // A one-segment absolute path such as `/tmp`, which the nested pattern
+    // above cannot match. The lookarounds keep it to a path that starts a
+    // token, so "and/or" and "24/7" stay prose.
+    pattern: new RegExp(
+      String.raw`(?<![${NAME_CHAR}])\/[${NAME_CHAR}]+(?![${NAME_CHAR}/])`,
       "gu",
     ),
   },

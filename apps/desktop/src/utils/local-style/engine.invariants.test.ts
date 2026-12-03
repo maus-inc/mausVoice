@@ -101,6 +101,30 @@ describe("local style invariants", () => {
     expect(text.split("\n")).toHaveLength(2);
   });
 
+  it("adds no question mark the speaker did not mark with punctuation off", () => {
+    const profile = resolveLocalStyleProfile(EMAIL_TONE_ID, {
+      [EMAIL_TONE_ID]: { grammar: { punctuation: false } },
+    });
+    if (!profile) throw new Error("email profile missing");
+    const { text } = applyLocalStyle(
+      "hi team i can send the deck when you want it",
+      profile,
+    );
+    expect(text).not.toContain("?");
+  });
+
+  it("leaves a standalone i alone with punctuation off", () => {
+    const profile = resolveLocalStyleProfile(EMAIL_TONE_ID, {
+      [EMAIL_TONE_ID]: { grammar: { punctuation: false } },
+    });
+    if (!profile) throw new Error("email profile missing");
+    const { text } = applyLocalStyle(
+      "hi team the build is done and i will measure the error rate",
+      profile,
+    );
+    expect(text).toContain("and i will measure");
+  });
+
   it("stays inside a bounded budget on a five minute dictation", () => {
     const sentence =
       "so i think we should move the review to friday and then let me know if that works for you ";
