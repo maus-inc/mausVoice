@@ -1875,9 +1875,9 @@ struct CGRect {
 /// and entries whose bounds cannot be read are skipped.
 ///
 /// The desktop is filtered twice: `WINDOW_LIST_EXCLUDE_DESKTOP` keeps the wallpaper
-/// out at the API, and what survives is reported as [`WindowCover::shell`] so the
-/// shared crate can reject it by flag rather than by extent -- a fullscreen video and a
-/// wallpaper are the same rectangle.
+/// out at the API, and anything still shaped like it is reported as
+/// [`WindowCover::shell`] so the shared crate can reject it by flag rather than by
+/// extent -- a fullscreen video and a wallpaper are the same rectangle.
 unsafe fn foreground_window_at(
     point: (f64, f64),
 ) -> Option<rust_pill_shared::boundary::WindowCover> {

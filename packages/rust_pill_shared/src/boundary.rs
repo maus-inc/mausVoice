@@ -1950,9 +1950,12 @@ pub fn pill_transform(crossing: (f64, f64), window: BoundaryInfluence) -> PillTr
         toward_x: window.toward_x.clamp(-1, 1),
         toward_y: window.toward_y.clamp(-1, 1),
         // Lean is not part of an influence: it describes how the pill is moving, not
-        // where a boundary is. It is applied by the caller through
-        // [`PillTransform::with_lean`], so every existing call site keeps a still
-        // silhouette and nothing here has to invent a motion input it cannot see.
+        // where a boundary is, and an influence is a measurement. A renderer that
+        // draws a body takes both -- [`body_frame`] springs the pair together -- and
+        // `with_lean` adds the lean to a transform built here for the renderers that
+        // paint without a body plan. Building a transform from an influence alone
+        // therefore yields an upright silhouette, which is the right answer: there is
+        // no motion input here to lean from.
         lean_x: 0.0,
         lean_y: 0.0,
         depth_x: window.depth_x.clamp(0.0, 1.0),
