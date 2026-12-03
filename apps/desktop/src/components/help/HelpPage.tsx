@@ -1,4 +1,4 @@
-import { Button, Stack, Typography } from "@mui/material";
+import { Button, Container, Stack } from "@mui/material";
 import type { SxProps, Theme } from "@mui/material/styles";
 import { FormattedMessage } from "react-intl";
 import { useNavigate } from "react-router-dom";
@@ -6,8 +6,13 @@ import { resetTip } from "../../actions/onboarding.actions";
 import { useAppStore } from "../../store";
 import { ink, onDark } from "../../styles/palette";
 import { getIsAssistantModeEnabled } from "../../utils/assistant-mode.utils";
-import { ONBOARDING_TIPS, tipAction } from "../../utils/tips";
-import { DashboardEntryLayout } from "../dashboard/DashboardEntryLayout";
+import {
+  ONBOARDING_TIPS,
+  tipAction,
+  type OnboardingTipId,
+  type TipAction,
+} from "../../utils/tips";
+import { CollapsingHeaderPage } from "../common/CollapsingHeaderPage";
 import {
   TIP_COPY,
   TIP_ICONS,
@@ -47,8 +52,52 @@ const showAgainButtonSx: SxProps<Theme> = (theme) => ({
   },
 });
 
-export default function HelpPage() {
+type TipCopy = (typeof TIP_COPY)[keyof typeof TIP_COPY];
+
+/**
+ * The row under a tip's body: the action that leads to the feature, and for
+ * a dismissed tip the way back. The page decides whether the row exists at
+ * all; this decides only what is in it.
+ */
+const TipActions = ({
+  action,
+  copy,
+  tipId,
+  isDismissed,
+}: {
+  action: TipAction | null;
+  copy: TipCopy;
+  tipId: OnboardingTipId;
+  isDismissed: boolean;
+}) => {
   const navigate = useNavigate();
+  return (
+    <>
+      {action && (
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={() => navigate(action.href)}
+          sx={tipActionButtonSx}
+        >
+          {action.isSetup ? (copy.setupAction ?? copy.action) : copy.action}
+        </Button>
+      )}
+      {isDismissed && (
+        <Button
+          size="small"
+          variant="text"
+          onClick={() => resetTip(tipId)}
+          sx={showAgainButtonSx}
+        >
+          <FormattedMessage defaultMessage="Show again" />
+        </Button>
+      )}
+    </>
+  );
+};
+
+export default function HelpPage() {
   const dismissed = useAppStore((s) => s.local.dismissedTipIds ?? []);
   // The listing shows every tip, including the ones for features that are off.
   // The switch is read here rather than hidden in the card: a tip is how
@@ -58,71 +107,46 @@ export default function HelpPage() {
   const features = { assistantModeEnabled };
 
   return (
-    <DashboardEntryLayout>
-      <Stack spacing={1.5} sx={{ mb: 4 }}>
-        {/* This route's only heading, and the shell renders no `h1`, so
-            `component` supplies the level while `variant` matches the other
-            dashboard page headers (`ScrollListPage`, `SettingsLayout`). */}
-        <Typography variant="h4" component="h1" sx={{ fontWeight: 700 }}>
-          <FormattedMessage defaultMessage="Help and onboarding" />
-        </Typography>
-        <Typography
-          variant="subtitle1"
-          sx={{ color: "text.secondary", maxWidth: "56ch" }}
-        >
-          <FormattedMessage defaultMessage="Short guides for the features first run skips. Dismissed tips can be shown again here." />
-        </Typography>
-      </Stack>
-
-      <Stack spacing={1.5}>
-        {ONBOARDING_TIPS.map((tip) => {
-          const copy = TIP_COPY[tip.id];
-          const isDismissed = dismissed.includes(tip.id);
-          const action = tipAction(tip, features);
-          const hasActions = Boolean(action) || isDismissed;
-          return (
-            <TipCardFrame
-              key={tip.id}
-              icon={TIP_ICONS[tip.id]}
-              title={copy.title}
-              body={copy.body}
-              headingLevel="h2"
-              // Dismissed tips recede onto the canvas with a dashed hairline
-              // rather than dimming the whole card via opacity, keeping copy
-              // and actions legible while separating them from active tips.
-              sx={isDismissed ? dismissedTipCardSx : undefined}
-              actions={
-                hasActions ? (
-                  <>
-                    {action && (
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        onClick={() => navigate(action.href)}
-                        sx={tipActionButtonSx}
-                      >
-                        {action.isSetup
-                          ? (copy.setupAction ?? copy.action)
-                          : copy.action}
-                      </Button>
-                    )}
-                    {isDismissed && (
-                      <Button
-                        size="small"
-                        variant="text"
-                        onClick={() => resetTip(tip.id)}
-                        sx={showAgainButtonSx}
-                      >
-                        <FormattedMessage defaultMessage="Show again" />
-                      </Button>
-                    )}
-                  </>
-                ) : undefined
-              }
-            />
-          );
-        })}
-      </Stack>
-    </DashboardEntryLayout>
+    <CollapsingHeaderPage
+      title={<FormattedMessage defaultMessage="Help and onboarding" />}
+      subtitle={
+        <FormattedMessage defaultMessage="Short guides for the features first run skips. Dismissed tips can be shown again here." />
+      }
+      subtitleSx={{ maxWidth: "56ch" }}
+    >
+      <Container maxWidth="sm" sx={{ pb: 8 }}>
+        <Stack spacing={1.5}>
+          {ONBOARDING_TIPS.map((tip) => {
+            const copy = TIP_COPY[tip.id];
+            const isDismissed = dismissed.includes(tip.id);
+            const action = tipAction(tip, features);
+            const hasActions = Boolean(action) || isDismissed;
+            return (
+              <TipCardFrame
+                key={tip.id}
+                icon={TIP_ICONS[tip.id]}
+                title={copy.title}
+                body={copy.body}
+                headingLevel="h2"
+                // Dismissed tips recede onto the canvas with a dashed hairline
+                // rather than dimming the whole card via opacity, keeping copy
+                // and actions legible while separating them from active tips.
+                sx={isDismissed ? dismissedTipCardSx : undefined}
+                actions={
+                  hasActions ? (
+                    <TipActions
+                      action={action}
+                      copy={copy}
+                      tipId={tip.id}
+                      isDismissed={isDismissed}
+                    />
+                  ) : undefined
+                }
+              />
+            );
+          })}
+        </Stack>
+      </Container>
+    </CollapsingHeaderPage>
   );
 }

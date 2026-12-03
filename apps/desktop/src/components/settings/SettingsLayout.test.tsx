@@ -3,7 +3,7 @@ import { createTheme } from "@mui/material";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { IntlProvider } from "react-intl";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // jsdom has no Tauri platform, and the surface reads it to decide which rows
@@ -97,6 +97,62 @@ describe("SettingsLayout", () => {
   };
 
   const searchInput = () => container.querySelector<HTMLInputElement>("input");
+
+  const nextFrame = () =>
+    new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+
+  // The same tree as `render`, with the router kept in a ref so a test can
+  // navigate without remounting the shell, which is what the app does.
+  const renderInPlace = async (path: string) => {
+    const controls: { navigate: (to: string) => void } = {
+      navigate: () => undefined,
+    };
+    const Probe = () => {
+      controls.navigate = useNavigate();
+      return null;
+    };
+    act(() => {
+      root.render(
+        createElement(
+          IntlProvider,
+          { locale: "en", messages: en },
+          createElement(
+            MemoryRouter,
+            { initialEntries: [path] },
+            // Beside the routes rather than as one, so it renders on every
+            // path and its navigator is live before the first navigation.
+            createElement(Probe),
+            createElement(
+              Routes,
+              null,
+              createElement(
+                Route,
+                {
+                  path: "/dashboard/settings",
+                  element: createElement(SettingsLayout),
+                },
+                createElement(Route, {
+                  index: true,
+                  element: createElement(SettingsEntryRedirect),
+                }),
+                createElement(Route, {
+                  path: ":page",
+                  // A page with one real row, so a deep link to it has
+                  // something to find where a stale one has nothing.
+                  element: createElement("div", {
+                    id: "setting-dictation_hotkey",
+                  }),
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
+    return controls;
+  };
 
   const setQuery = (value: string) => {
     const input = searchInput();
@@ -312,6 +368,13 @@ describe("SettingsLayout", () => {
     expect(container.querySelector("h1")?.textContent).toBe("Account");
   });
 
+  it("names the surface itself while a page the registry does not know resolves", async () => {
+    await render("/dashboard/settings/no-such-page-xyz");
+
+    expect(container.querySelectorAll("h1")).toHaveLength(1);
+    expect(container.querySelector("h1")?.textContent).toBe("Settings");
+  });
+
   it("announces search results and clears the status when search ends", async () => {
     await render("/dashboard/settings/account");
     const status = requireElement(
@@ -424,6 +487,57 @@ describe("SettingsLayout", () => {
     }
   });
 
+  it("returns to the address's row when the results close by hand", async () => {
+    // Typing hides the page for the results, then Escape closes them on the
+    // same address, which names a row. The hash effect does not run, so
+    // without the closing effect the page would come back where the results
+    // had it, and the row the address names would stay out of view.
+    const row = document.createElement("div");
+    row.id = "setting-hands_free_output_delay";
+    const scrollIntoView = vi.fn();
+    row.scrollIntoView = scrollIntoView;
+    document.body.appendChild(row);
+
+    try {
+      await render(
+        "/dashboard/settings/dictation#setting-hands_free_output_delay",
+      );
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+      scrollIntoView.mockClear();
+
+      setQuery("hands-free output");
+      press("Escape");
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+      // A hit closes the results and brings its own row in, so the closing
+      // effect leaves it alone.
+      setQuery("hands-free output");
+      press("Enter");
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+
+      // A closing by hand on the same address brings the row back again.
+      setQuery("hands-free output");
+      press("Escape");
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+
+      expect(scrollIntoView).toHaveBeenCalledTimes(3);
+    } finally {
+      row.remove();
+    }
+  });
+
   it("keeps compact navigation and search together in the sticky rail", async () => {
     await render("/dashboard/settings/appearance");
     const rail = requireElement(
@@ -504,5 +618,205 @@ describe("SettingsLayout", () => {
 
     expect(searchInput()?.value).toBe("");
     expect(railCurrent()).toBe("Appearance");
+  });
+
+  it("names the page from a caption band that sticks while the column scrolls", async () => {
+    await render("/dashboard/settings/appearance");
+
+    const pane = requireElement(
+      container.querySelector("[data-collapsing-header-page]"),
+      "the page pane",
+    );
+    const scroller = requireElement(
+      pane.querySelector("[data-collapsing-header-scroller]"),
+      "the pane scroller",
+    );
+    const band = requireElement(scroller.firstElementChild, "the caption band");
+    const heading = requireElement(
+      container.querySelector("h1"),
+      "the heading",
+    );
+    const rail = requireElement(
+      container.querySelector('nav[aria-label="Settings sections"]'),
+      "the rail",
+    );
+    const frame = requireElement(
+      container.querySelector(".settings-layout-frame"),
+      "the settings frame",
+    );
+
+    // The pane is the reading column: the band and the page scroll inside it,
+    // and the rail is not part of it.
+    expect(band.contains(heading)).toBe(true);
+    expect(band.textContent).toContain("How the pill, the menu bar icon");
+    expect(pane.contains(rail)).toBe(false);
+    expect(getComputedStyle(band).position).toBe("sticky");
+    expect(getComputedStyle(scroller).overflowY).toBe("auto");
+    // The frame has to be as tall as the window pane it is given, or the pane
+    // inside it would grow with its page and never scroll.
+    expect(getComputedStyle(frame).height).toBe("100%");
+    // The band's inset is the column's: a gutter of its own would set the
+    // heading in from the cards below it.
+    const bandContainer = requireElement(
+      heading.closest(".MuiContainer-root"),
+      "the band container",
+    );
+    expect(getComputedStyle(bandContainer).paddingLeft).toBe("0");
+  });
+
+  it("names search results from the band without a description, then restores the page", async () => {
+    await render("/dashboard/settings/appearance");
+
+    const band = () =>
+      requireElement(
+        container.querySelector("[data-collapsing-header-scroller]")
+          ?.firstElementChild,
+        "the caption band",
+      );
+    expect(band().querySelectorAll("[data-header-collapse-anim]")).toHaveLength(
+      2,
+    );
+
+    setQuery("incognito");
+    expect(band().querySelector("h1")?.textContent).toBe("Search settings");
+    expect(band().querySelectorAll("[data-header-collapse-anim]")).toHaveLength(
+      1,
+    );
+
+    setQuery("");
+    expect(band().querySelector("h1")?.textContent).toBe("Appearance");
+    expect(band().querySelectorAll("[data-header-collapse-anim]")).toHaveLength(
+      2,
+    );
+  });
+
+  it("returns the column to the top when the page changes, unless an anchor owns the scroll", async () => {
+    await render("/dashboard/settings/dictation");
+
+    const scroller = requireElement(
+      container.querySelector("[data-collapsing-header-scroller]"),
+      "the pane scroller",
+    );
+    expect(scroller.scrollTop).toBe(0);
+    scroller.scrollTop = 300;
+
+    const account = [...container.querySelectorAll("a")].find(
+      (link) => link.textContent === "Account",
+    );
+    act(() => {
+      requireElement(account, "the Account rail link").dispatchEvent(
+        new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+      );
+    });
+    expect(railCurrent()).toBe("Account");
+    expect(scroller.scrollTop).toBe(0);
+
+    // A search hit navigates to the row's anchor. The shell must leave that
+    // scroll to the anchor rather than snap the column to the top first.
+    setQuery("incognito");
+    scroller.scrollTop = 300;
+    press("Enter");
+    expect(railCurrent()).toBe("Privacy and data");
+    expect(scroller.scrollTop).toBe(300);
+  });
+
+  it("returns the column to the top when a search replaces the page", async () => {
+    await render("/dashboard/settings/dictation");
+    const scroller = requireElement(
+      container.querySelector("[data-collapsing-header-scroller]"),
+      "the pane scroller",
+    );
+    const bandTitle = () =>
+      container.querySelector("[data-collapsing-header-scroller] h1")
+        ?.textContent;
+    scroller.scrollTop = 300;
+
+    // The results are another content under the band. Typed on a scrolled
+    // page, the first matches must not open above the offset the page was
+    // read at, out of sight.
+    setQuery("incognit");
+    expect(bandTitle()).toBe("Search settings");
+    expect(scroller.scrollTop).toBe(0);
+
+    // Typing on narrows the same results, which must stay where they were
+    // scrolled to.
+    scroller.scrollTop = 120;
+    setQuery("incognito");
+    expect(scroller.scrollTop).toBe(120);
+
+    // Clearing the query is the page coming back, and it opens at its top
+    // like any other change of content under the band.
+    scroller.scrollTop = 200;
+    setQuery("");
+    expect(bandTitle()).toBe("Dictation");
+    expect(scroller.scrollTop).toBe(0);
+  });
+
+  it("returns the column to the top for a link to a row the page does not have", async () => {
+    // The shell stays mounted across pages, so this drives the router in
+    // place: scroll Dictation, then follow a stale deep link to Shortcuts.
+    const controls = await renderInPlace("/dashboard/settings/dictation");
+    const scroller = requireElement(
+      container.querySelector("[data-collapsing-header-scroller]"),
+      "the pane scroller",
+    );
+    scroller.scrollTop = 300;
+    act(() => {
+      controls.navigate(
+        "/dashboard/settings/shortcuts#setting-not_on_this_page",
+      );
+    });
+    // One frame for the hash effect's lookup, one for its report to commit.
+    await act(async () => {
+      await nextFrame();
+      await nextFrame();
+    });
+    expect(railCurrent()).toBe("Shortcuts");
+    expect(
+      container.querySelector("[data-collapsing-header-scroller] h1")
+        ?.textContent,
+    ).toBe("Shortcuts");
+    // Nothing on the page owns the scroll, so the previous page's offset must
+    // not survive into this one.
+    expect(scroller.scrollTop).toBe(0);
+
+    // A link to a row that is on the page keeps its own scroll destination.
+    scroller.scrollTop = 300;
+    await act(async () => {
+      controls.navigate(
+        "/dashboard/settings/dictation#setting-dictation_hotkey",
+      );
+      await nextFrame();
+    });
+    expect(scroller.scrollTop).toBe(300);
+  });
+
+  it("returns the column to the top for a hash that names no setting row", async () => {
+    // A hash that is not a setting anchor is never looked up, so it can never
+    // be found: it must not hold the previous page's scroll offset in place.
+    const controls = await renderInPlace("/dashboard/settings/dictation");
+    const scroller = requireElement(
+      container.querySelector("[data-collapsing-header-scroller]"),
+      "the pane scroller",
+    );
+    scroller.scrollTop = 300;
+    act(() => {
+      controls.navigate("/dashboard/settings/appearance#removed-section");
+    });
+    await act(async () => {
+      await nextFrame();
+      await nextFrame();
+    });
+    expect(railCurrent()).toBe("Appearance");
+    expect(scroller.scrollTop).toBe(0);
+
+    // The same hash on the page already on screen resets nothing it does not
+    // own: the reader's position is kept, as for any other page change.
+    scroller.scrollTop = 200;
+    await act(async () => {
+      controls.navigate("/dashboard/settings/appearance#removed-section");
+      await nextFrame();
+    });
+    expect(scroller.scrollTop).toBe(200);
   });
 });
