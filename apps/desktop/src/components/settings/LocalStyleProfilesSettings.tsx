@@ -45,6 +45,7 @@ import {
   setLocalStyleProfiles,
 } from "../../actions/user.actions";
 import { getAppState, useAppStore } from "../../store";
+import { useWindowFocusRefresh } from "../../hooks/window-focus.hooks";
 import { applyLocalStyle } from "../../utils/local-style/engine.utils";
 import { isEnglishSanitizeLanguage } from "../../utils/sanitize-language.utils";
 import { getLogger } from "../../utils/log.utils";
@@ -172,14 +173,13 @@ const tabsSx = (theme: Theme) => ({
   borderColor: "divider",
   "& .MuiTabs-indicator": { height: 2, bgcolor: "text.primary" },
   "& .MuiTab-root": {
-    ...theme.typography.body2,
+    ...theme.typography.labelMedium,
     minHeight: 0,
     minWidth: 0,
     py: 1,
     px: 0,
     mr: 3,
     textTransform: "none",
-    fontWeight: 600,
     color: "text.secondary",
     "&.Mui-selected": { color: "text.primary" },
     "&:last-of-type": { mr: 0 },
@@ -1052,33 +1052,21 @@ const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
   // speaker whose dictations never get it.
   const dictationLanguage = useAppStore(getMyDictationLanguage);
   const [language, setLanguage] = useState<string>(dictationLanguage);
+  const resolve = useCallback(() => {
+    void loadMyEffectiveDictationLanguage(getAppState()).then(
+      (resolved) => setLanguage(resolved),
+      // A failed resolve keeps the language the store already showed.
+      () => undefined,
+    );
+  }, []);
   useEffect(() => {
-    let live = true;
-    const resolve = () => {
-      loadMyEffectiveDictationLanguage(getAppState()).then(
-        (resolved) => {
-          if (live) setLanguage(resolved);
-        },
-        // A failed resolve keeps the language the store already showed.
-        () => undefined,
-      );
-    };
     setLanguage(dictationLanguage);
     resolve();
-    // Following the keyboard layout means the OS, not the store, holds the
-    // answer, so a layout the speaker switched while the app was in the
-    // background is only visible on the next focus.
-    const refresh = () => {
-      if (document.visibilityState === "visible") resolve();
-    };
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      live = false;
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [dictationLanguage]);
+  }, [dictationLanguage, resolve]);
+  // Following the keyboard layout means the OS, not the store, holds the
+  // answer, so a layout the speaker switched while the app was in the
+  // background is only read again on the next focus.
+  useWindowFocusRefresh(resolve);
   const [sample, setSample] = useState(PREVIEW_SAMPLE);
   const preview = useMemo(
     () =>

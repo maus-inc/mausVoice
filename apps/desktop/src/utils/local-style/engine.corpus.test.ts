@@ -160,6 +160,14 @@ const CORRECTION_CASES: CorpusCase[] = [
     input: "the weather is wet. we need to ship today.",
     expected: "The weather is wet. We need to ship today.",
   },
+  {
+    input: "send it to mike at example dot com today",
+    expected: "Send it to mike@example.com today.",
+  },
+  {
+    input: "go to example dot com for the schedule",
+    expected: "Go to example.com for the schedule.",
+  },
 ];
 
 const PROFILE_CASES: CorpusCase[] = [
@@ -399,6 +407,8 @@ const CLEAN_DICTATION = [
   "Please review the attached document.",
   "The meeting is at 3:30 PM.",
   "She said the file is in /tmp/output.log.",
+  "The dot com bubble burst in 2000.",
+  "We bought the domain dot com.",
   "Email support@example.com for help.",
   "The color is blue.",
   "They were late because of traffic.",

@@ -439,90 +439,6 @@ export const REDUNDANT_PHRASES: Array<[RegExp, string]> = [
   [/\bfor the purpose of\b/gi, "for"],
 ];
 
-const SPOKEN_TLD_SOURCE = "com|org|net|io|ai|co|dev|app";
-
-const SYMBOL_MAP: Array<[RegExp, string]> = [
-  [/\bhashtag\b\s*/gi, "#"],
-  [/\bat sign\b\s*/gi, "@"],
-  [/\bnew line\b/gi, "\n"],
-  [/\bnew paragraph\b/gi, "\n\n"],
-];
-
-// Grammar rather than content. In front of "dot" these words make a phrase
-// ("the dot com bubble"), not a domain, and as the local part of a spoken
-// address they are what "at" already said ("look at example.com"), so both
-// address rules refuse them.
-const SPOKEN_ADDRESS_STOPWORDS = new Set([
-  "a",
-  "an",
-  "the",
-  "this",
-  "that",
-  "these",
-  "those",
-  "my",
-  "your",
-  "our",
-  "their",
-  "its",
-  "his",
-  "her",
-  "him",
-  "them",
-  "me",
-  "it",
-  "us",
-  "you",
-  "i",
-  "we",
-  "they",
-  "he",
-  "she",
-  "there",
-  "here",
-  "now",
-  "then",
-  "look",
-  "back",
-  "no",
-  "not",
-  "each",
-  "every",
-  "one",
-  "all",
-  "some",
-  "any",
-]);
-
-// A spoken domain is "<host> dot <tld>". The host is what keeps the space in
-// "example dot com" from becoming "example .com", and it has to be introduced
-// the way an address is: "to", "at", "is", a preposition, or one of the words
-// that name a site. Without that, the host is whatever noun sat in front of
-// "dot" -- the earlier rule that joined the pair on its own wrote
-// "The.com bubble" and "in the.com folder", and matching any two words wrote
-// "we use.com". "dot" is as common as "at", so the frame is the evidence that
-// separates an address from a phrase, exactly as it does for the email rule. A
-// dictation that is only a domain ("example dot com" on its own) therefore keeps
-// its words, which is the price of never inventing one.
-const SPOKEN_DOMAIN_FRAME_SOURCE = "to|is|at|on|from|via|visit|called|named";
-const SPOKEN_DOMAIN_FRAMES: ReadonlySet<string> = new Set(
-  SPOKEN_DOMAIN_FRAME_SOURCE.split("|"),
-);
-const SPOKEN_DOMAIN_RE = new RegExp(
-  String.raw`\b([\p{L}\p{N}][\p{L}\p{N}-]*)\s+dot\s?(${SPOKEN_TLD_SOURCE})\b`,
-  "giu",
-);
-
-// A spoken email address: "<local part> at <domain>.<tld>". "at" is one of the
-// commonest words in English, so the local part must be introduced by a frame
-// that promises an address ("to", "is", "contact"...) and must not itself be a
-// function word, otherwise "look at example.com" would lose its verb.
-const SPOKEN_EMAIL_FRAME_SOURCE = "to|is|contact|reach";
-const SPOKEN_EMAIL_RE = new RegExp(
-  String.raw`\b(${SPOKEN_EMAIL_FRAME_SOURCE})\s+([\p{L}\p{N}._%+-]{2,})\s+at\s+([\p{L}\p{N}-]+\.(?:${SPOKEN_TLD_SOURCE}))\b`,
-  "giu",
-);
-
 export const capitalizeFirst = (s: string): string =>
   s.length === 0 ? s : s[0].toUpperCase() + s.slice(1);
 
@@ -780,54 +696,19 @@ const fixSelfCorrections = (text: string): string => {
   return out.replace(/\s{2,}/g, " ").trim();
 };
 
-/**
- * The last word that ends before `offset`, requiring whitespace between it and
- * the offset. Replaces `/(\S+)\s+$/`, whose greedy capture backtracks
- * super-linearly on a long run of spaces.
- */
-const wordBeforeOffset = (whole: string, offset: number): string => {
-  const head = whole.slice(0, offset);
-  let end = head.length;
-  while (end > 0 && /\s/.test(head.charAt(end - 1))) end -= 1;
-  if (end === head.length) return "";
-  let start = end;
-  while (start > 0 && !/\s/.test(head.charAt(start - 1))) start -= 1;
-  return head.slice(start, end);
-};
-
-const joinSpokenDomains = (text: string): string =>
-  text.replace(
-    SPOKEN_DOMAIN_RE,
-    (
-      match,
-      host: string,
-      tld: string,
-      offset: number,
-      whole: string,
-    ): string => {
-      if (SPOKEN_ADDRESS_STOPWORDS.has(host.toLowerCase())) return match;
-      const frame = wordBeforeOffset(whole, offset)
-        .toLowerCase()
-        .replace(/[^a-z]/g, "");
-      return SPOKEN_DOMAIN_FRAMES.has(frame) ? `${host}.${tld}` : match;
-    },
-  );
-
-const joinSpokenEmails = (text: string): string =>
-  text.replace(
-    SPOKEN_EMAIL_RE,
-    (match, frame: string, localPart: string, domain: string) => {
-      if (SPOKEN_ADDRESS_STOPWORDS.has(localPart.toLowerCase())) return match;
-      return `${frame} ${localPart}@${domain}`;
-    },
-  );
+const SYMBOL_MAP: Array<[RegExp, string]> = [
+  [/\bhashtag\b\s*/gi, "#"],
+  [/\bat sign\b\s*/gi, "@"],
+  [/\bnew line\b/gi, "\n"],
+  [/\bnew paragraph\b/gi, "\n\n"],
+];
 
 const applySymbolReplacements = (text: string): string => {
   let out = text;
   for (const [re, repl] of SYMBOL_MAP) {
     out = out.replace(re, repl);
   }
-  return joinSpokenEmails(joinSpokenDomains(out));
+  return out;
 };
 
 const fixCapitalizationAndPunctuation = (
