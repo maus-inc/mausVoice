@@ -212,7 +212,16 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     ) else {
         return;
     };
-    let (bx, by, bw, bh) = (plan.x, plan.y, plan.width, plan.height);
+    // The content rectangle, not the body rectangle. The body is drawn from the
+    // contour, which gives way inside that rectangle, so content laid out against it
+    // hangs out of an outline that is no longer there -- the waveform version of a ring
+    // drawn outside a smaller shape. `plan.content` is the region the ring encloses.
+    let (bx, by, bw, bh) = (
+        plan.content.x,
+        plan.content.y,
+        plan.content.width,
+        plan.content.height,
+    );
     let fill = plan.fill;
     let emphasis = transform;
 

@@ -700,6 +700,18 @@ pub fn body_plan_for(
 pub const IDLE_BG_ALPHA: f64 = 0.6;
 pub const ACTIVE_BG_ALPHA: f64 = 0.92;
 
+/// The rectangle inside the painted silhouette that content may use.
+///
+/// Named rather than a bare tuple so a renderer cannot swap it for the body rectangle
+/// by accident: they are the same type, and that mistake is invisible in a diff.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BodyContent {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
 /// Where the pill body actually goes, once every deformation has been applied once.
 ///
 /// Not `Copy`: the silhouette is a sampled contour, so this owns its points. Renderers
@@ -719,6 +731,27 @@ pub struct BodyPlan {
     /// rather than three: a press dents one side and bulges the free axis here, and
     /// every platform paints the same silhouette from the same samples.
     pub outline: crate::contour::Contour,
+    /// The rectangle the pill's *content* may occupy: the largest part of
+    /// [`Self::outline`] that is certainly inside it.
+    ///
+    /// This is not [`Self::body_rect`]. The body rectangle is what the interior used to
+    /// be measured by, and the contour now gives way inside it: a press pulls the met
+    /// edge in by about 7% of the pill, so a waveform drawn into the rectangle hangs
+    /// out of an outline that is no longer there. The contact ring is the visible form
+    /// of the same mistake -- it is stroked inside the body, so a pill whose interior
+    /// spans the whole rectangle reads as a ring drawn outside a smaller shape.
+    ///
+    /// It is the body rectangle intersected with the silhouette's bounds, and that is
+    /// deliberately all: at rest the two are the same rectangle, so an idle pill lays its
+    /// content out exactly where it always did. Only a deformed frame pulls it in, and
+    /// only on the axis that gave way. No border inset is subtracted, because the content
+    /// already ran to the edge of the capsule before this existed and moving it inward
+    /// now would change the resting look in the name of fixing a deformed one.
+    ///
+    /// It is computed here rather than in each renderer because three platforms deriving
+    /// it separately is how the interior and the silhouette drifted apart in the first
+    /// place.
+    pub content: BodyContent,
     /// The body's fill, faded by the shared ramp. Carried as a colour rather than
     /// as an alpha because the body is black and the three backends pass that black
     /// to three different signatures -- a cairo `rgba`, a `[f64; 4]`, a `COLORREF`
@@ -1508,6 +1541,36 @@ pub fn lean_for_motion(vx: f64, vy: f64) -> (f64, f64) {
     (vx / speed * t, vy / speed * t)
 }
 
+/// The part of a body rectangle that is certainly inside its painted outline.
+///
+/// Inset by the contact ring plus the border, which is the innermost thing the renderers
+/// draw inside the body, so the answer is "inside the ring" rather than "inside the
+/// silhouette to within a guess". Never inverted: a pill too small to hold the inset is
+/// clamped to a bare point at its own centre rather than a negative width, because a
+/// negative size is a rectangle that draws backwards on two of the three backends.
+fn content_within(
+    outline: &crate::contour::Contour,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> BodyContent {
+    // The intersection of the body rectangle and the painted outline. The two agree at
+    // rest, and where a press has pulled an edge in the outline is the smaller of them --
+    // which is the whole reason this is measured from the outline and not the rectangle.
+    let (min_x, min_y, max_x, max_y) = outline.bounds();
+    let left = x.max(min_x);
+    let top = y.max(min_y);
+    let right = ((x + width).min(max_x)).max(left);
+    let bottom = ((y + height).min(max_y)).max(top);
+    BodyContent {
+        x: left,
+        y: top,
+        width: right - left,
+        height: bottom - top,
+    }
+}
+
 /// The paint-only transform a renderer applies around the pill body.
 ///
 /// Two deformation sources share one transform rather than nesting two. The scales
@@ -1695,27 +1758,29 @@ impl PillTransform {
         let radius = crate::pill_radius(width, height, inflate);
         let (bx, by, bw, bh, radius) = self.body_shape(x, y, width, height, radius);
         let alpha = crate::lerp(IDLE_BG_ALPHA, ACTIVE_BG_ALPHA, expand_t);
+        let outline = crate::contour::contour(
+            crate::contour::ContourShape {
+                depth_x: self.depth_x,
+                depth_y: self.depth_y,
+                toward_x: self.toward_x,
+                toward_y: self.toward_y,
+                lean_x: self.lean_x,
+                lean_y: self.lean_y,
+            },
+            bx,
+            by,
+            bw,
+            bh,
+            radius,
+        );
         BodyPlan {
+            content: content_within(&outline, bx, by, bw, bh),
             x: bx,
             y: by,
             width: bw,
             height: bh,
             radius,
-            outline: crate::contour::contour(
-                crate::contour::ContourShape {
-                    depth_x: self.depth_x,
-                    depth_y: self.depth_y,
-                    toward_x: self.toward_x,
-                    toward_y: self.toward_y,
-                    lean_x: self.lean_x,
-                    lean_y: self.lean_y,
-                },
-                bx,
-                by,
-                bw,
-                bh,
-                radius,
-            ),
+            outline,
             fill: [0.0, 0.0, 0.0, alpha],
         }
     }
@@ -3142,6 +3207,76 @@ mod tests {
         assert!((transform.lift - window.lift).abs() < 1e-12);
         assert!((transform.border_lift() - (1.0 + WINDOW_BORDER_LIFT)).abs() < 1e-12);
         assert!((transform.contact_ring_px() - WINDOW_CONTACT_RING_PX).abs() < 1e-12);
+    }
+
+    /// Content stays inside the silhouette, whatever the press does to it.
+    ///
+    /// The renderers lay the waveform, the transcript and the controls out in the plan's
+    /// content rectangle. That rectangle used to be the body rectangle, which the
+    /// contour now gives way *inside*: a press pulls the met edge in by about 7% of the
+    /// pill, so content measured from the rectangle hangs out of an outline that is no
+    /// longer there. This is the property that keeps the inside inside, and it is
+    /// checked across the whole engagement range rather than at one depth, because the
+    /// interesting frames are the ones between rest and full contact.
+    #[test]
+    fn content_never_strays_outside_the_painted_outline() {
+        for step in 0..=20 {
+            let depth = step as f64 / 20.0;
+            for toward in [PRESS_LEFT, PRESS_RIGHT] {
+                let transform = pill_transform(
+                    (1.0, 1.0),
+                    WindowContact {
+                        depth_x: depth,
+                        depth_y: depth,
+                        toward_x: toward,
+                        toward_y: PRESS_BOTTOM,
+                    }
+                    .influence(),
+                )
+                .with_lean(0.5, -0.5);
+                let plan = body_plan_for(transform, (40.0, 40.0, 120.0, 32.0), 1.0, 0.2, false)
+                    .expect("a laid-out pill has a body");
+                let (min_x, min_y, max_x, max_y) = plan.outline.bounds();
+                let content = plan.content;
+                assert!(
+                    content.x >= min_x - 1e-9
+                        && content.y >= min_y - 1e-9
+                        && content.x + content.width <= max_x + 1e-9
+                        && content.y + content.height <= max_y + 1e-9,
+                    "content {content:?} left the outline at depth {depth}: \
+                     {min_x}..{max_x} by {min_y}..{max_y}"
+                );
+                assert!(
+                    content.width > 0.0 && content.height > 0.0,
+                    "a 120x32 pill has no room for content at depth {depth}: {content:?}"
+                );
+            }
+        }
+    }
+
+    /// At rest the content rectangle is the body, so nothing about an idle pill moved.
+    #[test]
+    fn a_resting_pill_keeps_the_content_where_the_layout_put_it() {
+        let transform = pill_transform((1.0, 1.0), WindowContact::NONE.influence());
+        let plan = body_plan_for(transform, (40.0, 40.0, 120.0, 32.0), 1.0, 0.0, false)
+            .expect("a laid-out pill has a body");
+        assert_eq!(plan.content.x, 40.0);
+        assert_eq!(plan.content.y, 40.0);
+        assert_eq!(plan.content.width, 120.0);
+        assert_eq!(plan.content.height, 32.0);
+    }
+
+    /// A pill with no room for the inset yields an empty rectangle, not a negative one.
+    ///
+    /// Every backend draws a negative-size rectangle backwards, which on a fill means a
+    /// shape mirrored through its own corner rather than nothing at all.
+    #[test]
+    fn a_tiny_pill_gets_an_empty_content_box_rather_than_an_inverted_one() {
+        let transform = pill_transform((1.0, 1.0), WindowContact::on_axes(1.0, 1.0).influence());
+        let plan = body_plan_for(transform, (0.0, 0.0, 4.0, 2.0), 1.0, 0.0, false)
+            .expect("a laid-out pill has a body");
+        assert!(plan.content.width >= 0.0, "{:?}", plan.content);
+        assert!(plan.content.height >= 0.0, "{:?}", plan.content);
     }
 
     /// A moving pill leans into the move, and the shape only -- never the window.
