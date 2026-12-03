@@ -629,6 +629,35 @@ impl TranscriptionEngine {
         Ok(prefix)
     }
 
+    fn lock_creation(
+        &self,
+        deadline: Option<&InferenceDeadline>,
+    ) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+        let Some(deadline) = deadline else {
+            return self
+                .creation_lock
+                .lock()
+                .map_err(|_| "context creation lock poisoned".to_string());
+        };
+        // Validation or another loader can hold the creation lock across a
+        // native load. A deadline-bound request must not block behind it, so
+        // poll the lock and return the abort as soon as the deadline expires.
+        loop {
+            match self.creation_lock.try_lock() {
+                Ok(guard) => return Ok(guard),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if let Some(reason) = deadline.abort_reason() {
+                        return Err(abort_message(reason, self.inference_timeout));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(std::sync::TryLockError::Poisoned(_)) => {
+                    return Err("context creation lock poisoned".to_string());
+                }
+            }
+        }
+    }
+
     fn context_for_model(
         &self,
         model_path: &Path,
@@ -652,10 +681,7 @@ impl TranscriptionEngine {
         // Two concurrent requests for the same model used to both load it, and
         // the loser's context was then dropped. Serialize creation and re-check
         // so the model is loaded once.
-        let creation = self
-            .creation_lock
-            .lock()
-            .map_err(|_| "context creation lock poisoned".to_string())?;
+        let creation = self.lock_creation(deadline)?;
         if let Some(existing) = self.cached_context(&key)? {
             return Ok((existing, true));
         }
@@ -666,10 +692,7 @@ impl TranscriptionEngine {
 
         let params = self.context_params(device)?;
         let Some(deadline) = deadline else {
-            let _creation = self
-                .creation_lock
-                .lock()
-                .map_err(|_| "context creation lock poisoned".to_string())?;
+            let _creation = self.lock_creation(None)?;
             if let Some(existing) = self.cached_context(&key)? {
                 return Ok((existing, true));
             }

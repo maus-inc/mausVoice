@@ -86,7 +86,8 @@ export const YourModelsCard = () => {
   const [
     transcriptionMode,
     transcriptionModel,
-    transcriptionReady,
+    transcriptionDownloaded,
+    transcriptionChecked,
     transcriptionStatusesLoaded,
     transcriptionKey,
     transcriptionDispatches,
@@ -97,7 +98,8 @@ export const YourModelsCard = () => {
     return [
       getEffectiveTranscriptionMode(state),
       model,
-      Boolean(status?.downloaded && status?.checked && status?.valid),
+      Boolean(status?.downloaded),
+      Boolean(status?.checked),
       config.localModelManagement.modelStatusesLoaded,
       apiKeyOf(state, config.selectedApiKeyId),
       // What the app would actually dispatch with, which is not the same thing
@@ -201,7 +203,14 @@ export const YourModelsCard = () => {
 
   // A loaded status that says "not on disk" is the only thing that makes the
   // missing-model word true; before the statuses load, the app does not know.
-  const localModelMissing = transcriptionStatusesLoaded && !transcriptionReady;
+  // A downloaded model that has not been validated yet is on disk, so it names
+  // itself and reports the pending check instead of reading as missing.
+  const localModelMissing =
+    transcriptionStatusesLoaded && !transcriptionDownloaded;
+  const localModelUnchecked =
+    transcriptionStatusesLoaded &&
+    transcriptionDownloaded &&
+    !transcriptionChecked;
   // The catalogue name when this build knows the model, and the raw id when it
   // does not, so a model added ahead of its entry still names itself.
   const localModelName = localModelShortName;
@@ -212,7 +221,12 @@ export const YourModelsCard = () => {
           model: localModelMissing
             ? intl.formatMessage({ defaultMessage: "Not downloaded yet" })
             : localModelName,
-          location: onThisComputer,
+          location: localModelUnchecked
+            ? intl.formatMessage({
+                id: "not_checked_yet",
+                defaultMessage: "Not checked yet.",
+              })
+            : onThisComputer,
         }
       : apiRowOf(transcriptionKey, "transcription", transcriptionDispatches);
 

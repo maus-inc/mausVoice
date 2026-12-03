@@ -307,6 +307,44 @@ describe("HomeSettingsPage", () => {
     );
   });
 
+  it("does not call a downloaded but unchecked model missing", () => {
+    render();
+    act(() => {
+      setAppState((state) => ({
+        ...state,
+        settings: {
+          ...state.settings,
+          aiTranscription: {
+            ...state.settings.aiTranscription,
+            modelSize: "base",
+            localModelManagement: {
+              ...state.settings.aiTranscription.localModelManagement,
+              modelStatusesLoaded: true,
+              modelStatuses: {
+                ...state.settings.aiTranscription.localModelManagement
+                  .modelStatuses,
+                base: {
+                  model: "base",
+                  downloaded: true,
+                  checked: false,
+                  valid: false,
+                  fileBytes: null,
+                  validationError: null,
+                },
+              },
+            },
+          },
+        },
+      }));
+    });
+
+    expect(row("AI transcription")?.textContent).toContain("Whisper Base");
+    expect(row("AI transcription")?.textContent).toContain("Not checked yet.");
+    expect(row("AI transcription")?.textContent).not.toContain(
+      "Not downloaded yet",
+    );
+  });
+
   it("names the provider once one is selected, and says off when none is", () => {
     // Post-processing and the assistant default to off; off is a state the
     // card states, because an empty row would be indistinguishable from a
