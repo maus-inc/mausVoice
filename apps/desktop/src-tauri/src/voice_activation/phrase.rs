@@ -167,19 +167,18 @@ pub fn phrase_span_fraction(text: &str, phrase: &str) -> Option<(f64, f64)> {
     if let Some(start_byte) = word_start_byte {
         words.push((&text[start_byte..], word_start_char, char_pos));
     }
-    if phrase_words.len() > words.len() {
-        return None;
-    }
-    for start in 0..=words.len() - phrase_words.len() {
-        let window = &words[start..start + phrase_words.len()];
-        if window
-            .iter()
-            .map(|word| word.0)
-            .eq(phrase_words.iter().copied())
-        {
-            let begin = window[0].1;
-            let end = window[window.len() - 1].2;
-            return Some((begin as f64 / total as f64, end as f64 / total as f64));
+    if phrase_words.len() <= words.len() {
+        for start in 0..=words.len() - phrase_words.len() {
+            let window = &words[start..start + phrase_words.len()];
+            if window
+                .iter()
+                .map(|word| word.0)
+                .eq(phrase_words.iter().copied())
+            {
+                let begin = window[0].1;
+                let end = window[window.len() - 1].2;
+                return Some((begin as f64 / total as f64, end as f64 / total as f64));
+            }
         }
     }
     // CJK text has no spaces, so a CJK phrase is one "word" and the run match

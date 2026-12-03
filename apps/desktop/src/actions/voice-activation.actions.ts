@@ -394,7 +394,11 @@ export const recordVoiceActivationSample = async (
     await Promise.all(
       overflow.map((stale) =>
         invoke("voice_activation_delete_sample", { id: stale.id }).catch(
-          () => undefined,
+          (error) => {
+            getLogger().warning(
+              `Failed to delete an overflowed voice activation sample: ${error}`,
+            );
+          },
         ),
       ),
     );
@@ -468,7 +472,11 @@ export const clearVoiceActivationSamples = async (): Promise<void> => {
   await Promise.all(
     samples.map((sample) =>
       invoke("voice_activation_delete_sample", { id: sample.id }).catch(
-        () => undefined,
+        (error) => {
+          getLogger().warning(
+            `Failed to delete a voice activation sample: ${error}`,
+          );
+        },
       ),
     ),
   );
