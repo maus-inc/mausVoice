@@ -249,13 +249,13 @@ pub(crate) fn pill_paint_transform(state: &PillState) -> rust_pill_shared::bound
 /// loading, transcript, controls) and registers the pill's click region.
 fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     let expand_t = state.expand_t.get();
-    // One call for the transform and the plan together. The border and the ring read
-    // their emphasis from this same transform, which is the only way they can agree with
-    // a body that is leaning while they are drawn around it.
+    // One call for the transform and the plan together, from the transform this backend
+    // already defines. The border and the ring read their emphasis from that same
+    // transform, which is the only way they can agree with a body that is leaning while
+    // they are drawn around it. The borrows end on the line they are read on, before the
+    // layout is asked for, so a renderer that lays out differently cannot deadlock here.
     let Some((transform, plan)) = rust_pill_shared::boundary::body_frame(
-        state.crossing.borrow().scales(),
-        state.boundary.borrow().influence(),
-        state.boundary.borrow().lean(),
+        pill_paint_transform(state),
         pill_position(state, ww, wh),
         expand_t,
         state.inflate_t.get(),

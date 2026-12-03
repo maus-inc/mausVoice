@@ -1600,16 +1600,20 @@ pub fn lean_for_motion(vx: f64, vy: f64) -> (f64, f64) {
 /// Hidden behind one call, the prologue cannot drift: a renderer that gets a frame gets
 /// the transform the plan was built from, which is the only way its border and its ring
 /// can agree with the body while a lean is running.
+///
+/// The transform is passed in rather than assembled here so each renderer keeps its own
+/// accessor for it -- `pill_paint_transform` is read by the overlays and by the tests too,
+/// and one definition per backend is what stops a second, subtly different transform
+/// existing. The borrow discipline is the caller's either way, and taking the value keeps
+/// the call site's borrows ending before the layout is asked for, the way they did before
+/// the prologue was collapsed.
 pub fn body_frame(
-    crossing: (f64, f64),
-    influence: BoundaryInfluence,
-    lean: (f64, f64),
+    transform: PillTransform,
     laid_out: (f64, f64, f64, f64),
     expand_t: f64,
     inflate: f64,
     typing: bool,
 ) -> Option<(PillTransform, BodyPlan)> {
-    let transform = pill_transform(crossing, influence).with_lean(lean.0, lean.1);
     body_plan_for(transform, laid_out, expand_t, inflate, typing).map(|plan| (transform, plan))
 }
 
@@ -3357,9 +3361,7 @@ mod tests {
     fn the_body_frame_pairs_the_plan_with_the_transform_that_built_it() {
         let influence = WindowContact::on_axes(1.0, 0.4).influence();
         let (transform, plan) = body_frame(
-            (0.95, 1.0),
-            influence,
-            (0.5, -0.25),
+            pill_transform((0.95, 1.0), influence).with_lean(0.5, -0.25),
             (40.0, 40.0, 120.0, 32.0),
             1.0,
             0.0,
@@ -3374,9 +3376,7 @@ mod tests {
         // A typing pill has no body, and the frame has to say so rather than return a
         // transform a renderer would then draw with.
         assert!(body_frame(
-            (1.0, 1.0),
-            influence,
-            (0.0, 0.0),
+            pill_transform((1.0, 1.0), influence),
             (40.0, 40.0, 120.0, 32.0),
             1.0,
             0.0,
