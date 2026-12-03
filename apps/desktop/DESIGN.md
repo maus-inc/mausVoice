@@ -98,7 +98,7 @@ The window does not scroll. The document clips itself in `MuiCssBaseline`, `AppV
 - `AppViewport` takes `height: 100%` and `width: 100%` from the baseline chain rather than `100dvh` and `100vw`. A viewport unit is sized as if no scrollbar exists (`css-values-4`), so it overflows the moment a pane's scrollbar appears.
 - Sighted-silent content imports `visuallyHidden` from `styles/a11y.ts`. It pins the clipped box to `top` and `left`, because an unpinned box keeps its static position, and the last pixel of that position is what made the document scroll (issue #366).
 - The scroll position belongs to the pane. Switching routes resets the incoming pane, and the rail keeps its own position, so one scroll never moves another surface.
-- A page that scrolls keeps its name in view with `CollapsingHeaderPage`. The page opens the pane, the caption band is the pane's first child and the only sticky thing in it, and the title shrinks from `h4` to `h5` as the page scrolls under it. The pane's `scroll-padding-top` is the band's height, so keyboard focus never stops underneath it. Home, Settings and every list page open their own pane; the dashboard shell's content box is not a page's scroller.
+- A page that scrolls keeps its name in view with `CollapsingHeaderPage`. The page opens the pane, the caption band is the pane's first child and the only sticky thing in it, and the title shrinks from `h4` to `h5` as the page scrolls under it. The pane's `scroll-padding-top` is the band's height, so keyboard focus never stops underneath it. Settings, Help and every list page open their own pane. Home alone keeps the dashboard shell's content box as its scroller, by choice, and that box is no other page's scroller.
 
 ## Window controls
 

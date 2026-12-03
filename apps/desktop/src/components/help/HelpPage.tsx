@@ -6,7 +6,12 @@ import { resetTip } from "../../actions/onboarding.actions";
 import { useAppStore } from "../../store";
 import { ink, onDark } from "../../styles/palette";
 import { getIsAssistantModeEnabled } from "../../utils/assistant-mode.utils";
-import { ONBOARDING_TIPS, tipAction } from "../../utils/tips";
+import {
+  ONBOARDING_TIPS,
+  tipAction,
+  type OnboardingTipId,
+  type TipAction,
+} from "../../utils/tips";
 import { CollapsingHeaderPage } from "../common/CollapsingHeaderPage";
 import {
   TIP_COPY,
@@ -47,8 +52,52 @@ const showAgainButtonSx: SxProps<Theme> = (theme) => ({
   },
 });
 
-export default function HelpPage() {
+type TipCopy = (typeof TIP_COPY)[keyof typeof TIP_COPY];
+
+/**
+ * The row under a tip's body: the action that leads to the feature, and for
+ * a dismissed tip the way back. The page decides whether the row exists at
+ * all; this decides only what is in it.
+ */
+const TipActions = ({
+  action,
+  copy,
+  tipId,
+  isDismissed,
+}: {
+  action: TipAction | null;
+  copy: TipCopy;
+  tipId: OnboardingTipId;
+  isDismissed: boolean;
+}) => {
   const navigate = useNavigate();
+  return (
+    <>
+      {action && (
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={() => navigate(action.href)}
+          sx={tipActionButtonSx}
+        >
+          {action.isSetup ? (copy.setupAction ?? copy.action) : copy.action}
+        </Button>
+      )}
+      {isDismissed && (
+        <Button
+          size="small"
+          variant="text"
+          onClick={() => resetTip(tipId)}
+          sx={showAgainButtonSx}
+        >
+          <FormattedMessage defaultMessage="Show again" />
+        </Button>
+      )}
+    </>
+  );
+};
+
+export default function HelpPage() {
   const dismissed = useAppStore((s) => s.local.dismissedTipIds ?? []);
   // The listing shows every tip, including the ones for features that are off.
   // The switch is read here rather than hidden in the card: a tip is how
@@ -85,30 +134,12 @@ export default function HelpPage() {
                 sx={isDismissed ? dismissedTipCardSx : undefined}
                 actions={
                   hasActions ? (
-                    <>
-                      {action && (
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          onClick={() => navigate(action.href)}
-                          sx={tipActionButtonSx}
-                        >
-                          {action.isSetup
-                            ? (copy.setupAction ?? copy.action)
-                            : copy.action}
-                        </Button>
-                      )}
-                      {isDismissed && (
-                        <Button
-                          size="small"
-                          variant="text"
-                          onClick={() => resetTip(tip.id)}
-                          sx={showAgainButtonSx}
-                        >
-                          <FormattedMessage defaultMessage="Show again" />
-                        </Button>
-                      )}
-                    </>
+                    <TipActions
+                      action={action}
+                      copy={copy}
+                      tipId={tip.id}
+                      isDismissed={isDismissed}
+                    />
                   ) : undefined
                 }
               />
