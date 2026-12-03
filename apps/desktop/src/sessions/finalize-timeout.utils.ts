@@ -1,5 +1,8 @@
 import type { TranscriptionSessionResult } from "../types/transcription-session.types";
-import { finalizeTimedOutWarning } from "./finalization-contract";
+import {
+  finalizeFailedWarning,
+  finalizeTimedOutWarning,
+} from "./finalization-contract";
 
 /** The label the stop path gives its own bound, also used to recognise it. */
 export const FINALIZE_TIMEOUT_LABEL = "Transcription finalize";
@@ -34,4 +37,19 @@ export const finalizeTimeoutResult = (
   rawTranscript: null,
   metadata: {},
   warnings: [finalizeTimedOutWarning(timeoutMs)],
+});
+
+/**
+ * The result the stop path keeps when finalization failed for a reason other
+ * than the outer bound: the model would not load, the sidecar returned an error,
+ * or inference failed. The audio is complete, so the row is preserved with a
+ * warning that names the failure instead of the stop path throwing and losing
+ * the recording.
+ */
+export const finalizeFailedResult = (
+  error: unknown,
+): TranscriptionSessionResult => ({
+  rawTranscript: null,
+  metadata: {},
+  warnings: [finalizeFailedWarning(error)],
 });
