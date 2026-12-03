@@ -26,7 +26,7 @@ export const MIN_WAVEFORM_BAR_VALUE = 0.05;
 export const MIN_COMPUTED_BAR_COUNT = 24;
 export const MAX_COMPUTED_BAR_COUNT = 120;
 export const WAVEFORM_BAR_MIN_WIDTH = 2;
-export const WAVEFORM_BAR_MAX_WIDTH = 4;
+export const WAVEFORM_BAR_MAX_WIDTH = 3;
 export const WAVEFORM_BAR_GAP = 2;
 
 export type PlaybackStopReason = "ended" | "stopped" | "replaced";
