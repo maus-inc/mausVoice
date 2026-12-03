@@ -622,13 +622,11 @@ fn frame_tick(
     if let Some(gdk_win) = win_tick.window() {
         input::update_input_region(&gdk_win, state_tick);
     }
-    // Keep frames coming while the silhouette is still different from the last
-    // one drawn. Unconditional `queue_draw` hid this: the pill was repainted for
-    // other reasons, so a boundary shape that changed without a spring moving
-    // looked like it worked -- until the frame rate or the idle policy changed.
-    if state_tick.boundary.borrow().needs_paint() {
-        da.queue_draw();
-    }
+    // Unconditional, because this timer is the only thing that repaints what
+    // `tick` advances: the audio meter, the flame, the banner spring and the
+    // scroll offset all move here and none of them reach GTK any other way. A
+    // gate on the boundary alone left every one of those stale on a visible pill.
+    da.queue_draw();
     ControlFlow::Continue
 }
 
@@ -697,11 +695,6 @@ fn wire_entry_and_keys(wiring: Wiring) {
         let width_before = state_draw.tooltip_width.get();
         let flash_before = input::flash_click_signature(&state_draw);
         draw::draw_all(cr, &state_draw);
-        // What just reached the screen, for the boundary rig's redraw gate. The
-        // shape can change without any spring moving -- reduced motion snaps the
-        // depths straight to their measurement -- so a gate based on velocity
-        // would leave a deformed pill painted after the contact was gone.
-        state_draw.boundary.borrow().mark_painted();
         if let Err(error) = cr.status() {
             let now = Instant::now();
             if last_draw_error
@@ -2993,35 +2986,55 @@ mod painted_deformation_tests {
     use super::*;
     use gtk::cairo;
 
-    /// Paints one frame to an image surface and returns the bounding box of
-    /// everything that differs from the flat backdrop, in user-space pixels.
+    /// A painted frame's pixels, carried out of the GTK thread.
     ///
-    /// This is the only assertion in the crate that checks the *painted* result
-    /// rather than the model that feeds it. The composed transform has two ways to
-    /// go wrong that no unit test on `boundary.rs` can see: a renderer that
-    /// forgets to push it, and a renderer that pushes it twice. Both leave the
-    /// model's own numbers correct.
+    /// A cairo `ImageSurface` is `Rc`-backed and neither `Send` nor `Sync`, so the
+    /// render thread hands back its pixels and the stride instead. Both are plain
+    /// data, and every reader below indexes them the same way: four bytes a pixel,
+    /// ARGB32 in native byte order, so the fourth is alpha.
+    struct RawPixels {
+        pixels: Vec<u8>,
+        stride: usize,
+    }
+
+    // A `Vec` of bytes has no interior mutability and nothing else holds it: the
+    // pixels are produced on the GTK thread and moved out once. That is the whole
+    // reason this is sound, and it is why the surface itself does not travel.
+    unsafe impl Send for RawPixels {}
+
     /// One painted frame, rendered the way the overlay renders it.
     ///
     /// The three readers below -- the silhouette, the ink total and the PNG dump --
     /// all need exactly this, and keeping three copies of it let the capture path and
     /// the assertion path drift apart. The ratio of frames to code is the reason the
     /// setup lives here once.
-    fn render_pill(state: &PillState) -> cairo::ImageSurface {
-        let w = DICTATION_WINDOW_WIDTH;
-        let h = DICTATION_WINDOW_HEIGHT;
-        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).expect("surface");
-        {
-            let cr = cairo::Context::new(&surface).expect("ctx");
-            // No backdrop: the overlay clears itself to transparent with
-            // `Operator::Source`, so coverage is read from the alpha channel. That
-            // is what the window server sees too -- there is no plate behind it.
-            crate::draw::draw_all(&cr, state);
-            // The context holds a reference to the surface, and `data` refuses a
-            // shared surface, so it has to be gone before the pixels are read.
-            drop(cr);
-        }
-        surface
+    fn paint(state: &PillState) -> RawPixels {
+        let (width, height) = (DICTATION_WINDOW_WIDTH, DICTATION_WINDOW_HEIGHT);
+        // `PillState` is a tree of `Cell` and `RefCell`, so it is not `Send` and
+        // cannot be handed to the thread that initialised GTK. The state each test
+        // allocated outlives the test, so its address travels instead and is read
+        // back on the far side. No `Rc` is cloned and nothing is mutated across the
+        // hop: the calling test is blocked until the frame is painted.
+        let address = state as *const PillState as usize;
+        with_gtk(move || {
+            let state = unsafe { &*(address as *const PillState) };
+            let surface =
+                cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).expect("surface");
+            {
+                let cr = cairo::Context::new(&surface).expect("ctx");
+                // No backdrop: the overlay clears itself to transparent with
+                // `Operator::Source`, so coverage is read from the alpha channel.
+                // That is what the window server sees too -- there is no plate
+                // behind it.
+                crate::draw::draw_all(&cr, state);
+                // The context holds a reference to the surface, and `data` refuses
+                // a shared surface, so it has to be gone before the pixels are read.
+                drop(cr);
+            }
+            let stride = surface.stride() as usize;
+            let pixels = surface.data().expect("surface pixels").to_vec();
+            RawPixels { pixels, stride }
+        })
     }
 
     /// The body carries the monitor-crossing scale exactly once.
@@ -3097,12 +3110,23 @@ mod painted_deformation_tests {
         );
     }
 
+    /// The bounding box of everything the pill painted, in surface pixels.
+    ///
+    /// This is the only assertion in the crate that checks the *painted* result
+    /// rather than the model that feeds it. The composed transform has two ways to
+    /// go wrong that no unit test on `boundary.rs` can see: a renderer that
+    /// forgets to push it, and a renderer that pushes it twice. Both leave the
+    /// model's own numbers correct.
+    ///
+    /// This is the only assertion in the crate that checks the *painted* result
+    /// rather than the model that feeds it. The composed transform has two ways to
+    /// go wrong that no unit test on `boundary.rs` can see: a renderer that
+    /// forgets to push it, and a renderer that pushes it twice. Both leave the
+    /// model's own numbers correct.
     fn painted_silhouette(state: &PillState) -> (f64, f64, f64, f64) {
         let w = DICTATION_WINDOW_WIDTH;
         let h = DICTATION_WINDOW_HEIGHT;
-        let mut surface = render_pill(state);
-        let stride = surface.stride() as usize;
-        let data = surface.data().expect("pixels");
+        let RawPixels { pixels: data, stride } = paint(state);
         let (mut x0, mut y0, mut x1, mut y1) = (w as f64, h as f64, -1.0_f64, -1.0_f64);
         for row in 0..h as usize {
             for col in 0..w as usize {
@@ -3134,9 +3158,7 @@ mod painted_deformation_tests {
     fn painted_ink(state: &PillState) -> f64 {
         let w = DICTATION_WINDOW_WIDTH;
         let h = DICTATION_WINDOW_HEIGHT;
-        let mut surface = render_pill(state);
-        let stride = surface.stride() as usize;
-        let data = surface.data().expect("pixels");
+        let RawPixels { pixels: data, stride } = paint(state);
         let mut total = 0.0;
         for row in 0..h as usize {
             for col in 0..w as usize {
@@ -3158,9 +3180,7 @@ mod painted_deformation_tests {
         };
         let w = DICTATION_WINDOW_WIDTH;
         let h = DICTATION_WINDOW_HEIGHT;
-        let mut surface = render_pill(state);
-        let stride = surface.stride() as usize;
-        let data = surface.data().expect("pixels");
+        let RawPixels { pixels: data, stride } = paint(state);
         let mut raw = Vec::with_capacity(stride * h as usize);
         for row in 0..h as usize {
             let start = row * stride;
@@ -3170,6 +3190,8 @@ mod painted_deformation_tests {
         std::fs::create_dir_all(&dir).ok();
         std::fs::write(dir.join(format!("{name}.bgra")), &raw).expect("raw");
     }
+
+
 
     #[test]
     fn dump_the_deformation_states() {
@@ -3420,9 +3442,48 @@ mod painted_deformation_tests {
         );
     }
 
+    /// Runs `body` on the one thread that may touch GTK.
+    ///
+    /// `gtk::init()` records the calling thread in a thread-local, and a second
+    /// call from another thread panics with "Attempted to initialize GTK from two
+    /// different threads". That is a panic, so `.ok()` does not absorb it, and the
+    /// test harness runs each test on its own thread, which is why the painted
+    /// tests cannot each initialise GTK themselves.
+    ///
+    /// The first caller initialises GTK on a thread it starts itself, and every
+    /// caller after that hands the work to that same thread. Separate tests still
+    /// build their own states; only the GTK calls cross over.
+    fn with_gtk<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -> T {
+        use std::sync::{mpsc, Mutex, OnceLock};
+        /// One unit of work for the GTK thread.
+        type Job = Box<dyn FnOnce() + Send>;
+        static OWNER: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
+        let sender = OWNER.get_or_init(|| {
+            let (sender, receiver) = mpsc::channel::<Job>();
+            std::thread::spawn(move || {
+                // Only this thread calls `gtk::init`, and only once.
+                if gtk::init().is_ok() {
+                    crate::font::install_embedded_satoshi();
+                }
+                while let Ok(job) = receiver.recv() {
+                    job();
+                }
+            });
+            Mutex::new(sender)
+        });
+        let (tx, rx) = mpsc::channel();
+        sender
+            .lock()
+            .expect("gtk owner")
+            .send(Box::new(move || {
+                let _ = tx.send(body());
+            }))
+            .expect("gtk owner is alive");
+        rx.recv().expect("gtk owner answered")
+    }
+
     fn recording_state() -> Rc<PillState> {
-        gtk::init().ok();
-        crate::font::install_embedded_satoshi();
+        with_gtk(|| ());
         let state = initial_state(Backend::X11, None);
         // No GTK allocation happens in a unit test, so seed the canvas the way the
         // allocate handler would for a dictation window.

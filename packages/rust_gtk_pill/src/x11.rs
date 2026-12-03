@@ -20,6 +20,8 @@ type XAtom = c_ulong;
 extern "C" {
     fn gdk_x11_display_get_xdisplay(display: *mut c_void) -> *mut XDisplay;
     fn gdk_x11_window_get_xid(window: *mut c_void) -> XWindow;
+    fn gdk_x11_display_error_trap_push(display: *mut XDisplay);
+    fn gdk_x11_display_error_trap_pop(display: *mut XDisplay) -> c_int;
 }
 
 #[link(name = "X11")]
@@ -177,6 +179,71 @@ fn is_desktop_type(types: &[XAtom], desktop_atom: XAtom) -> bool {
 /// How many atoms a type query will read. `_NET_WM_WINDOW_TYPE` is a short list.
 const MAX_WINDOW_TYPE_ATOMS: c_long = 16;
 
+/// How many clients a stacking-list read will take. Long enough for a busy desk,
+/// and the read is one round trip rather than a walk.
+const MAX_CLIENT_LIST_ENTRIES: c_long = 1024;
+
+/// The window a client asked its manager to decorate, or `None`.
+///
+/// A client that wants decorations advertises `WM_STATE` on itself and nowhere
+/// else, and every reparenting manager sets it, so a window that carries it is a
+/// client and one that does not is either a frame or a client that asked for no
+/// decorations. Split out as a pure predicate over the atom id the caller
+/// resolved, so the rule is testable without an X server.
+fn is_client_marker(has_wm_state: bool) -> bool {
+    has_wm_state
+}
+
+/// Where a candidate sits in the manager's own stacking order, or `None`.
+///
+/// The list runs front to back, so the first index is the frontmost client and
+/// the lowest wins when more than one candidate is under the point.
+fn client_rank(client: XWindow, stacking: &[XWindow]) -> Option<usize> {
+    stacking.iter().position(|entry| *entry == client)
+}
+
+/// Whether a candidate stops the walk.
+///
+/// Three answers, kept separate because "not yet a boundary" and "already the
+/// boundary" are different outcomes for the caller: `Some` ends the search with
+/// that cover, `None` means keep going. A candidate that is not at `point`, that
+/// is this process's own window, or whose attributes could not be read is not a
+/// boundary and the walk continues.
+fn cover_verdict(
+    attributes: Option<&XWindowAttributes>,
+    own: Option<XWindow>,
+    client: XWindow,
+    rect: (c_int, c_int, c_int, c_int),
+    point: (f64, f64),
+    is_desktop: bool,
+) -> Option<WindowCover> {
+    let attributes = attributes?;
+    if !is_boundary_window(
+        own,
+        client,
+        attributes.map_state,
+        attributes.width,
+        attributes.height,
+        attributes.override_redirect != 0,
+    ) {
+        return None;
+    }
+    if !rect_contains(rect, point) {
+        return None;
+    }
+    let cover = rust_pill_shared::edge::MonitorRect::without_id(
+        rect.0 as f64,
+        rect.1 as f64,
+        rect.2 as f64,
+        rect.3 as f64,
+    );
+    Some(if is_desktop {
+        WindowCover::shell(cover)
+    } else {
+        WindowCover::of(cover)
+    })
+}
+
 /// The `_NET_WM_WINDOW_TYPE` atoms of a window, or an empty list.
 ///
 /// A window that never set the property, or whose property is in an unexpected
@@ -196,7 +263,11 @@ unsafe fn window_types(xdisplay: *mut XDisplay, window: XWindow) -> Vec<XAtom> {
         let (mut actual_type, mut format) = (0 as XAtom, 0 as c_int);
         let (mut nitems, mut bytes_after) = (0 as c_ulong, 0 as c_ulong);
         let mut data: *mut c_uchar = std::ptr::null_mut();
-        if XGetWindowProperty(
+        // Another application's window can close between the atom lookup and this
+        // read, and an untrapped error ends the process, so the read is trapped and
+        // a window that vanished answers an empty list.
+        let mut guard = ErrorGuard::new(xdisplay);
+        let status = XGetWindowProperty(
             xdisplay,
             window,
             r#type,
@@ -209,9 +280,12 @@ unsafe fn window_types(xdisplay: *mut XDisplay, window: XWindow) -> Vec<XAtom> {
             &mut nitems,
             &mut bytes_after,
             &mut data,
-        ) != 0
-            || data.is_null()
-        {
+        );
+        let errors = guard.finish();
+        if errors != 0 || status != 0 || data.is_null() {
+            if !data.is_null() {
+                XFree(data as *mut c_void);
+            }
             return Vec::new();
         }
         // The server answers 32-bit data as `long`, even where `long` is wider.
@@ -275,10 +349,18 @@ fn rect_contains(rect: (c_int, c_int, c_int, c_int), point: (f64, f64)) -> bool 
 /// can tell "the desktop is under the pill" from "an application is", which is
 /// what a fullscreen window needs.
 ///
-/// Windows on X11 are placed by their window manager, so the child's own `x`/`y`
-/// are relative to its parent and usually zero. `XTranslateCoordinates` converts
-/// the two corners into root space, which keeps the answer correct under a
-/// reparenting window manager and on a monitor with a negative origin.
+/// Under a reparenting window manager a root child is the frame the manager drew
+/// around a client, not the client itself. The frame carries neither the client's
+/// id nor its `_NET_WM_WINDOW_TYPE`, so every candidate is resolved down to the
+/// client first, through `_NET_CLIENT_LIST_STACKING` when the manager publishes it
+/// and otherwise by walking the frame's children to the first one that names a
+/// type. Without that resolution the pill's own toplevel would not be recognised
+/// in its own frame, and a client's desktop type would never be read.
+///
+/// Windows on X11 are placed by their window manager, so a client's own `x`/`y`
+/// are relative to its frame and usually zero. Both rectangles are converted into
+/// root space with `XTranslateCoordinates`, which keeps the answer correct on a
+/// monitor with a negative origin.
 pub(crate) fn application_window_at(
     window: &gtk::Window,
     point: (f64, f64),
@@ -293,20 +375,23 @@ pub(crate) fn application_window_at(
     }
     unsafe {
         let root = XDefaultRootWindow(xdisplay);
-        let (mut root_return, mut parent_return) = (0 as XWindow, 0 as XWindow);
         let (mut children, mut count) = (std::ptr::null_mut::<XWindow>(), 0 as c_uint);
-        if XQueryTree(
-            xdisplay,
-            root,
-            &mut root_return,
-            &mut parent_return,
-            &mut children,
-            &mut count,
-        ) == 0
-            || children.is_null()
-        {
+        if !query_root_children(xdisplay, root, &mut children, &mut count) {
             return None;
         }
+        let desktop_atom = XInternAtom(
+            xdisplay,
+            c"_NET_WM_WINDOW_TYPE_DESKTOP".as_ptr() as *const c_char,
+            0,
+        );
+        let mut search = CandidateQuery {
+            xdisplay,
+            root,
+            point,
+            own,
+            desktop_atom,
+            client_list: client_stacking_list(xdisplay, root),
+        };
         let mut found = None;
         // Back to front: the last child is drawn on top, so it is searched first.
         // The cap has to keep the *top* of the stack, which is the tail of the
@@ -315,53 +400,293 @@ pub(crate) fn application_window_at(
         // more than `MAX` root children, searched a band the frontmost window is
         // never in.
         for index in top_level_indices(count) {
-            let candidate = *children.add(index as usize);
-            let mut attributes = XWindowAttributes::default();
-            if XGetWindowAttributes(xdisplay, candidate, &mut attributes) == 0 {
-                continue;
+            let frame = *children.add(index as usize);
+            if let Some(cover) = search.cover_at(frame) {
+                found = Some(cover);
+                break;
             }
-            if !is_boundary_window(
-                own,
-                candidate,
-                attributes.map_state,
-                attributes.width,
-                attributes.height,
-                attributes.override_redirect != 0,
-            ) {
-                continue;
-            }
-            let (mut left, mut top, mut child) = (0 as c_int, 0 as c_int, 0 as XWindow);
-            if XTranslateCoordinates(
-                xdisplay, candidate, root, 0, 0, &mut left, &mut top, &mut child,
-            ) == 0
-            {
-                continue;
-            }
-            if !rect_contains((left, top, attributes.width, attributes.height), point) {
-                continue;
-            }
-            let rect = rust_pill_shared::edge::MonitorRect::without_id(
-                left as f64,
-                top as f64,
-                attributes.width as f64,
-                attributes.height as f64,
-            );
-            let desktop_atom = XInternAtom(
-                xdisplay,
-                c"_NET_WM_WINDOW_TYPE_DESKTOP".as_ptr() as *const c_char,
-                0,
-            );
-            found = Some(
-                if is_desktop_type(&window_types(xdisplay, candidate), desktop_atom) {
-                    WindowCover::shell(rect)
-                } else {
-                    WindowCover::of(rect)
-                },
-            );
-            break;
         }
         XFree(children as *mut c_void);
         found
+    }
+}
+
+/// GDK's error trap, held for the length of one candidate's queries.
+///
+/// A window can close between `XQueryTree` and the attributes, coordinate, or
+/// property request that follows it. Those requests are asynchronous: the library
+/// returns a status at once and the server answers later, so a vanished window
+/// raises an `XErrorEvent` on the connection after the fact. GDK's handler ends
+/// the process on an error it was not asked to expect, which would take the pill
+/// down because another application quit at the wrong moment.
+///
+/// gdk-sys exposes the trap as a push and a pop around the display, and GDK calls
+/// a pushed handler before the per-display one. `Drop` repeats the pop, so an
+/// early return cannot leave a trap behind and swallow the next error.
+struct ErrorGuard {
+    xdisplay: *mut XDisplay,
+    errors: c_int,
+    popped: bool,
+}
+
+impl ErrorGuard {
+    /// Start trapping on `xdisplay`.
+    fn new(xdisplay: *mut XDisplay) -> Self {
+        unsafe {
+            gdk_x11_display_error_trap_push(xdisplay);
+        }
+        Self {
+            xdisplay,
+            errors: 0,
+            popped: false,
+        }
+    }
+
+    /// Stop trapping and report how many errors arrived meanwhile.
+    fn finish(&mut self) -> c_int {
+        if !self.popped {
+            self.errors = unsafe { gdk_x11_display_error_trap_pop(self.xdisplay) };
+            self.popped = true;
+        }
+        self.errors
+    }
+}
+
+impl Drop for ErrorGuard {
+    fn drop(&mut self) {
+        let _ = self.finish();
+    }
+}
+
+/// The root's children, bottom of the stack first, under an error trap.
+///
+/// Also the one place `XQueryTree` is called for the walk, so the child array is
+/// freed by the caller that allocates it rather than by two branches.
+fn query_root_children(
+    xdisplay: *mut XDisplay,
+    root: XWindow,
+    children: &mut *mut XWindow,
+    count: &mut c_uint,
+) -> bool {
+    let (mut root_return, mut parent_return) = (0 as XWindow, 0 as XWindow);
+    let mut guard = ErrorGuard::new(xdisplay);
+    let queried = unsafe {
+        XQueryTree(
+            xdisplay,
+            root,
+            &mut root_return,
+            &mut parent_return,
+            children,
+            count,
+        )
+    };
+    let errors = guard.finish();
+    let (queried, empty) = (queried != 0, (*children).is_null());
+    errors == 0 && queried && !empty
+}
+
+/// The window ids the manager publishes front to back, or an empty list.
+///
+/// EWMH's `_NET_CLIENT_LIST_STACKING` is the manager's own answer to what is on
+/// top, and it names clients rather than the frames drawn around them. It is
+/// absent without a manager, and a manager does not have to publish it, so an
+/// empty answer means the caller resolves each child through `WM_STATE` instead.
+/// The cap bounds the read; a desktop with more windows than that is searched by
+/// frame order for the remainder.
+fn client_stacking_list(xdisplay: *mut XDisplay, root: XWindow) -> Vec<XWindow> {
+    unsafe {
+        let atom = XInternAtom(
+            xdisplay,
+            c"_NET_CLIENT_LIST_STACKING".as_ptr() as *const c_char,
+            0,
+        );
+        if atom == 0 {
+            return Vec::new();
+        }
+        let (mut actual_type, mut format) = (0 as XAtom, 0 as c_int);
+        let (mut nitems, mut bytes_after) = (0 as c_ulong, 0 as c_ulong);
+        let mut data: *mut c_uchar = std::ptr::null_mut();
+        let mut guard = ErrorGuard::new(xdisplay);
+        let status = XGetWindowProperty(
+            xdisplay,
+            root,
+            atom,
+            0,
+            MAX_CLIENT_LIST_ENTRIES,
+            0,
+            0, // AnyPropertyType
+            &mut actual_type,
+            &mut format,
+            &mut nitems,
+            &mut bytes_after,
+            &mut data,
+        );
+        let errors = guard.finish();
+        let mut list = Vec::new();
+        if errors == 0 && status == 0 && !data.is_null() && format == 32 {
+            // A 32-bit format arrives as one `long` per item, so on a 64-bit build
+            // the payload is twice the item count and has to be read as `c_long`
+            // rather than reinterpreted as `XWindow`.
+            for index in 0..nitems as usize {
+                list.push(if std::mem::size_of::<XWindow>() == 4 {
+                    *data.cast::<XWindow>().add(index)
+                } else {
+                    *data.cast::<c_long>().add(index) as XWindow
+                });
+            }
+        }
+        if !data.is_null() {
+            XFree(data as *mut c_void);
+        }
+        list
+    }
+}
+
+/// Whether `window` carries this client's `WM_STATE`, asked under an error trap.
+unsafe fn has_wm_state(xdisplay: *mut XDisplay, window: XWindow) -> bool {
+    unsafe {
+        let marker = XInternAtom(xdisplay, c"WM_STATE".as_ptr() as *const c_char, 0);
+        if marker == 0 {
+            return false;
+        }
+        let (mut actual_type, mut format) = (0 as XAtom, 0 as c_int);
+        let (mut nitems, mut bytes_after) = (0 as c_ulong, 0 as c_ulong);
+        let mut data: *mut c_uchar = std::ptr::null_mut();
+        let mut guard = ErrorGuard::new(xdisplay);
+        let status = XGetWindowProperty(
+            xdisplay,
+            window,
+            marker,
+            0,
+            0,
+            0, // do not delete: this is another application's property
+            0,
+            &mut actual_type,
+            &mut format,
+            &mut nitems,
+            &mut bytes_after,
+            &mut data,
+        );
+        let errors = guard.finish();
+        if !data.is_null() {
+            XFree(data as *mut c_void);
+        }
+        errors == 0 && status == 0 && actual_type != 0
+    }
+}
+
+/// The client behind a root child, or the child when nothing names one.
+///
+/// Tried in order: the manager's stacking list, the child's own `WM_STATE`, then
+/// the child's immediate descendants for one carrying that marker. A manager that
+/// nests a group window deeper than that leaves the child answered as itself, and
+/// the fallback is what keeps the walk from reporting nothing.
+unsafe fn resolve_client(
+    xdisplay: *mut XDisplay,
+    frame: XWindow,
+    stacking: &[XWindow],
+) -> XWindow {
+    unsafe {
+        if client_rank(frame, stacking).is_some() || is_client_marker(has_wm_state(xdisplay, frame))
+        {
+            return frame;
+        }
+        let (mut root_return, mut parent_return) = (0 as XWindow, 0 as XWindow);
+        let (mut children, mut count) = (std::ptr::null_mut::<XWindow>(), 0 as c_uint);
+        let mut guard = ErrorGuard::new(xdisplay);
+        let queried = XQueryTree(
+            xdisplay,
+            frame,
+            &mut root_return,
+            &mut parent_return,
+            &mut children,
+            &mut count,
+        );
+        let errors = guard.finish();
+        if errors != 0 || queried == 0 || children.is_null() {
+            if !children.is_null() {
+                XFree(children as *mut c_void);
+            }
+            return frame;
+        }
+        let mut client = None;
+        for index in 0..count as usize {
+            let child = *children.add(index);
+            if client_rank(child, stacking).is_some() || is_client_marker(has_wm_state(xdisplay, child))
+            {
+                client = Some(child);
+                break;
+            }
+        }
+        XFree(children as *mut c_void);
+        client.unwrap_or(frame)
+    }
+}
+
+/// The top-left corner of `window` in root space, or `None` if it vanished.
+///
+/// A client's own `x`/`y` are relative to its frame and usually zero, so the
+/// corner is asked of the server rather than read from the attributes.
+fn window_rect(xdisplay: *mut XDisplay, window: XWindow, root: XWindow) -> Option<(c_int, c_int)> {
+    let (mut left, mut top) = (0 as c_int, 0 as c_int);
+    // `XTranslateCoordinates` reports the child under the translated point, which
+    // this query does not use; it needs somewhere to write it.
+    let (mut _child_under, mut child_of_root) = (0 as XWindow, 0 as XWindow);
+    let mut guard = ErrorGuard::new(xdisplay);
+    let ok = unsafe {
+        XTranslateCoordinates(
+            xdisplay,
+            window,
+            root,
+            0,
+            0,
+            &mut left,
+            &mut top,
+            &mut child_of_root,
+        )
+    };
+    let errors = guard.finish();
+    if errors != 0 || ok == 0 {
+        return None;
+    }
+    Some((left, top))
+}
+
+/// The state one candidate needs to answer whether it is the boundary.
+struct CandidateQuery {
+    xdisplay: *mut XDisplay,
+    root: XWindow,
+    point: (f64, f64),
+    own: Option<XWindow>,
+    desktop_atom: XAtom,
+    /// The manager's stacking order, front to back, or empty when it published none.
+    client_list: Vec<XWindow>,
+}
+
+impl CandidateQuery {
+    /// This root child's cover, or `None` when it is not the boundary at `point`.
+    fn cover_at(&self, frame: XWindow) -> Option<WindowCover> {
+        let xdisplay = self.xdisplay;
+        unsafe {
+            let client = resolve_client(xdisplay, frame, &self.client_list);
+            let mut attributes = XWindowAttributes::default();
+            let mut guard = ErrorGuard::new(xdisplay);
+            let ok = XGetWindowAttributes(xdisplay, client, &mut attributes);
+            let errors = guard.finish();
+            if errors != 0 || ok == 0 {
+                return None;
+            }
+            let (left, top) = window_rect(xdisplay, client, self.root)?;
+            let is_desktop = is_desktop_type(&window_types(xdisplay, client), self.desktop_atom);
+            cover_verdict(
+                Some(&attributes),
+                self.own,
+                client,
+                (left, top, attributes.width, attributes.height),
+                self.point,
+                is_desktop,
+            )
+        }
     }
 }
 
@@ -1652,6 +1977,146 @@ mod boundary_window_tests {
         // A corrupt extent must not wrap around into a false hit.
         let absurd = (0, 0, c_int::MAX, c_int::MAX);
         assert!(!rect_contains(absurd, (1e12, 1.0)));
+    }
+}
+
+#[cfg(test)]
+mod client_identity_tests {
+    use super::*;
+
+    #[test]
+    fn a_window_marking_itself_is_the_client() {
+        assert!(is_client_marker(true));
+    }
+
+    #[test]
+    fn a_window_without_the_marker_is_a_frame() {
+        // The manager decorates a client that asked for it; nothing else sets
+        // WM_STATE, so a window without it is either a frame or undecorated.
+        assert!(!is_client_marker(false));
+    }
+
+    #[test]
+    fn the_stacking_list_ranks_the_frontmost_client_lowest() {
+        let stacking = [70_u64, 60, 50];
+        assert_eq!(client_rank(70, &stacking), Some(0));
+        assert_eq!(client_rank(50, &stacking), Some(2));
+    }
+
+    #[test]
+    fn a_client_the_manager_never_listed_has_no_rank() {
+        // A manager that publishes nothing, and a window it does not own, both
+        // answer None so the caller falls back to the marker.
+        assert_eq!(client_rank(42, &[]), None);
+        assert_eq!(client_rank(42, &[70, 60]), None);
+    }
+
+    #[test]
+    fn a_candidate_outside_the_stacking_list_still_resolves_by_marker() {
+        // The list is an optimisation, not the only answer: with no manager, or
+        // one that omits the property, the marker decides.
+        let stacking: [u64; 0] = [];
+        assert_eq!(client_rank(9, &stacking), None);
+        assert!(is_client_marker(true));
+    }
+}
+
+#[cfg(test)]
+mod cover_verdict_tests {
+    use super::*;
+
+    fn attributes(map_state: c_int, width: c_int, height: c_int, override_redirect: c_int) -> XWindowAttributes {
+        XWindowAttributes {
+            map_state,
+            width,
+            height,
+            override_redirect,
+            ..XWindowAttributes::default()
+        }
+    }
+
+    const OWN: XWindow = 100;
+    const CLIENT: XWindow = 200;
+    const VIEWABLE: c_int = 2;
+
+    #[test]
+    fn a_viewable_application_under_the_point_is_the_boundary() {
+        let attrs = attributes(VIEWABLE, 800, 600, 0);
+        let cover = cover_verdict(
+            Some(&attrs),
+            Some(OWN),
+            CLIENT,
+            (0, 0, 800, 600),
+            (10.0, 10.0),
+            false,
+        );
+        assert!(cover.is_some());
+        assert!(!cover.unwrap().is_shell);
+    }
+
+    #[test]
+    fn the_desktop_type_is_reported_as_the_shell() {
+        let attrs = attributes(VIEWABLE, 800, 600, 0);
+        let cover = cover_verdict(
+            Some(&attrs),
+            Some(OWN),
+            CLIENT,
+            (0, 0, 800, 600),
+            (10.0, 10.0),
+            true,
+        );
+        assert!(cover.unwrap().is_shell);
+    }
+
+    #[test]
+    fn our_own_frame_is_not_the_boundary() {
+        // The frame is resolved to the client first, so the comparison is against
+        // the client id rather than the id the root child carries.
+        let attrs = attributes(VIEWABLE, 800, 600, 0);
+        assert!(cover_verdict(
+            Some(&attrs),
+            Some(CLIENT),
+            CLIENT,
+            (0, 0, 800, 600),
+            (10.0, 10.0),
+            false,
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn a_window_the_point_misses_is_not_the_boundary() {
+        let attrs = attributes(VIEWABLE, 800, 600, 0);
+        assert!(cover_verdict(
+            Some(&attrs),
+            Some(OWN),
+            CLIENT,
+            (0, 0, 800, 600),
+            (900.0, 10.0),
+            false,
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn a_popup_is_not_the_boundary() {
+        // Override-redirect windows sit above the manager's clients and are not
+        // edges a user meets: a context menu under the pill must not deform it.
+        let attrs = attributes(VIEWABLE, 200, 100, 1);
+        assert!(cover_verdict(
+            Some(&attrs),
+            Some(OWN),
+            CLIENT,
+            (0, 0, 200, 100),
+            (10.0, 10.0),
+            false,
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn an_unreadable_candidate_does_not_stop_the_walk() {
+        assert!(cover_verdict(None, Some(OWN), CLIENT, (0, 0, 1, 1), (0.0, 0.0), false).is_none());
     }
 }
 
