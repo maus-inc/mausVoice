@@ -1345,6 +1345,7 @@
   "uninstall_the_mausvoice_gpu_app": "Desinstalar la aplicación mausVoice GPU.",
   "unknown": "desconocida",
   "unsaved_changes": "Cambios sin guardar",
+  "up_to_max_clips_are_kept": "Se guardan hasta {max} clips.",
   "up_to_max_clips_are_kept_recording_another_removes_the_oldes": "Se guardan hasta {max} clips. Grabar otro elimina el más antiguo.",
   "update": "Actualizar",
   "update_available": "Actualización disponible",

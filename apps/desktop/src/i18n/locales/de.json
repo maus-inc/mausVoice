@@ -1345,6 +1345,7 @@
   "uninstall_the_mausvoice_gpu_app": "Deinstallieren Sie die mausVoice GPU-App.",
   "unknown": "Unbekannt",
   "unsaved_changes": "Nicht gespeicherte Änderungen",
+  "up_to_max_clips_are_kept": "Bis zu {max} Clips werden behalten.",
   "up_to_max_clips_are_kept_recording_another_removes_the_oldes": "Bis zu {max} Clips werden behalten. Eine neue Aufnahme entfernt die älteste.",
   "update": "Aktualisieren",
   "update_available": "Update verfügbar",

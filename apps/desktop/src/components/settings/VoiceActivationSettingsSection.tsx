@@ -23,7 +23,9 @@ import {
   Stack,
   TextField,
   Typography,
+  type Theme,
 } from "@mui/material";
+import type { SystemStyleObject } from "@mui/system";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { FormattedMessage, type IntlShape, useIntl } from "react-intl";
 
@@ -72,6 +74,17 @@ import { ConfirmDialog } from "../common/ConfirmDialog";
 import { SegmentedControl } from "../common/SegmentedControl";
 import { SettingGroup, SettingRow, SettingToggleRow } from "./SettingRow";
 import { SettingSelect } from "./SettingRowControls";
+
+/**
+ * The dialog is the one floating surface. The cards inside it are in-flow
+ * faces, so they keep the hairline and the level1 fill without the
+ * `premiumSurface` lift that would stack a second elevation on the paper.
+ */
+const dialogCardSx = (theme: Theme): SystemStyleObject<Theme> => ({
+  ...settingsCardSx(theme),
+  boxShadow: "none",
+  ...theme.applyStyles("dark", { boxShadow: "none" }),
+});
 
 const SENSITIVITIES = ["low", "balanced", "high"] as const;
 
@@ -759,11 +772,7 @@ const SavedRecordings = ({
   };
 
   if (samples.length === 0) {
-    return (
-      <RowNote>
-        <FormattedMessage defaultMessage="No recordings yet. Test a phrase to save one." />
-      </RowNote>
-    );
+    return null;
   }
 
   return (
@@ -979,6 +988,37 @@ const RowNote = ({ children }: { children: ReactNode }) => (
 const phraseDisplayValue = (value: string): ReactNode =>
   value.length > 0 ? value : <FormattedMessage defaultMessage="Not set" />;
 
+const RetentionNote = ({
+  retain,
+  empty,
+}: {
+  retain: boolean;
+  empty: boolean;
+}) => {
+  if (!retain) {
+    return (
+      <FormattedMessage defaultMessage="New test clips are not saved while keeping recordings is off. Existing recordings stay until you delete them." />
+    );
+  }
+  if (empty) {
+    return (
+      <>
+        <FormattedMessage
+          defaultMessage="Up to {max} clips are kept."
+          values={{ max: MAX_VOICE_ACTIVATION_SAMPLES }}
+        />{" "}
+        <FormattedMessage defaultMessage="No recordings yet. Test a phrase to save one." />
+      </>
+    );
+  }
+  return (
+    <FormattedMessage
+      defaultMessage="Up to {max} clips are kept. Recording another removes the oldest."
+      values={{ max: MAX_VOICE_ACTIVATION_SAMPLES }}
+    />
+  );
+};
+
 const SavedRecordingsSection = ({
   samples,
   retain,
@@ -993,7 +1033,7 @@ const SavedRecordingsSection = ({
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearError, setClearError] = useState(false);
   return (
-    <Box sx={settingsCardSx}>
+    <Box sx={dialogCardSx}>
       <SettingToggleRow
         settingKey="voice_activation_retain_samples"
         title={
@@ -1009,14 +1049,7 @@ const SavedRecordingsSection = ({
         }
       />
       <RowNote>
-        {retain ? (
-          <FormattedMessage
-            defaultMessage="Up to {max} clips are kept. Recording another removes the oldest."
-            values={{ max: MAX_VOICE_ACTIVATION_SAMPLES }}
-          />
-        ) : (
-          <FormattedMessage defaultMessage="New test clips are not saved while keeping recordings is off. Existing recordings stay until you delete them." />
-        )}
+        <RetentionNote retain={retain} empty={samples.length === 0} />
       </RowNote>
       <SavedRecordings
         samples={samples}
@@ -1078,29 +1111,36 @@ const PhraseFooter = ({
   saveError: string | null;
   usingDefaults: boolean;
   onReset: () => void;
-}) => (
-  <Box sx={{ px: 2, py: 1.5 }}>
-    {!canEnable && !showError ? (
-      <Typography
-        variant="caption"
-        color="text.secondary"
-        sx={{ display: "block", mb: 1 }}
-      >
-        <FormattedMessage defaultMessage="Set both phrases to turn voice activation on." />
-      </Typography>
-    ) : null}
-    {saveError ? (
-      <Alert severity="error" sx={{ mb: 1 }}>
-        {saveError}
-      </Alert>
-    ) : null}
-    {!usingDefaults ? (
-      <Button size="small" color="inherit" onClick={onReset}>
-        <FormattedMessage defaultMessage="Use default phrases" />
-      </Button>
-    ) : null}
-  </Box>
-);
+}) => {
+  const hasContent =
+    (!canEnable && !showError) || saveError !== null || !usingDefaults;
+  if (!hasContent) {
+    return null;
+  }
+  return (
+    <Box sx={{ px: 2, py: 1.5 }}>
+      {!canEnable && !showError ? (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ display: "block", mb: 1 }}
+        >
+          <FormattedMessage defaultMessage="Set both phrases to turn voice activation on." />
+        </Typography>
+      ) : null}
+      {saveError ? (
+        <Alert severity="error" sx={{ mb: 1 }}>
+          {saveError}
+        </Alert>
+      ) : null}
+      {!usingDefaults ? (
+        <Button size="small" color="inherit" onClick={onReset}>
+          <FormattedMessage defaultMessage="Use default phrases" />
+        </Button>
+      ) : null}
+    </Box>
+  );
+};
 
 type VoiceActivationSensitivityValue = (typeof SENSITIVITIES)[number];
 
@@ -1157,7 +1197,7 @@ const EnableCard = ({
   status: string;
   onEnableChange: (next: boolean) => void;
 }) => (
-  <Box sx={settingsCardSx}>
+  <Box sx={dialogCardSx}>
     <SettingToggleRow
       settingKey="voice_activation_enabled"
       title={<FormattedMessage defaultMessage="Hands-free voice activation" />}
@@ -1199,7 +1239,7 @@ const PhrasesTab = ({
   onEdit: (kind: VoiceActivationSampleKind) => void;
   onReset: () => void;
 }) => (
-  <Box sx={settingsCardSx}>
+  <Box sx={dialogCardSx}>
     <SettingRow
       settingKey="voice_activation_start_phrase"
       title={<FormattedMessage defaultMessage="Start phrase" />}
@@ -1255,7 +1295,7 @@ const BehaviorTab = ({
     high: intl.formatMessage({ defaultMessage: "High" }),
   };
   return (
-    <Box sx={settingsCardSx}>
+    <Box sx={dialogCardSx}>
       <SettingRow
         settingKey="voice_activation_sensitivity"
         title={<FormattedMessage defaultMessage="Sensitivity" />}
@@ -1465,6 +1505,7 @@ export const VoiceActivationSettingsSection = () => {
                 },
               ]}
               onChange={setTab}
+              align="center"
               ariaLabel={intl.formatMessage({
                 defaultMessage: "Voice activation sections",
               })}

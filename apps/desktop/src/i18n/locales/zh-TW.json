@@ -1345,6 +1345,7 @@
   "uninstall_the_mausvoice_gpu_app": "卸載 mausVoice GPU 應用程式。",
   "unknown": "未知",
   "unsaved_changes": "未儲存的變更",
+  "up_to_max_clips_are_kept": "最多保留 {max} 個片段。",
   "up_to_max_clips_are_kept_recording_another_removes_the_oldes": "最多保留 {max} 個片段。錄製新片段會移除最舊的片段。",
   "update": "更新",
   "update_available": "有可用更新",
