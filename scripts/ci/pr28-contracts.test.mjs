@@ -4530,14 +4530,19 @@ describe("native gesture adapter contracts", () => {
     assert.match(source.gtkPill, /last_draw_error\.set\(Some\(now\)\)/);
   });
 
-  it("aborts failed Cairo saves before applying frame or crossing transforms", () => {
+  it("aborts failed Cairo saves before applying the frame offset", () => {
     assert.match(
       source.gtkDraw,
       /if cr\.save\(\)\.is_err\(\) \{\s*return;\s*\}\s*cr\.translate\(ox, oy\)/,
     );
+    // The window deformation is not a Cairo transform any more: it is a rectangle
+    // (`PillTransform::body_rect`) so the pressed edge can be held still. The only
+    // surface transform left is the monitor seam, and it is folded into that same
+    // rectangle, so no draw path pushes a centred scale for a window contact.
+    assert.doesNotMatch(source.gtkDraw, /cr\.translate\(dcx, dcy\)/);
     assert.match(
       source.gtkDraw,
-      /if cr\.save\(\)\.is_err\(\) \{\s*return;\s*\}\s*cr\.translate\(dcx, dcy\)/,
+      /let \(bx, by, bw, bh\) = emphasis\.body_rect\(rx, ry, pill_w, pill_h\)/,
     );
   });
 
@@ -4550,9 +4555,19 @@ describe("native gesture adapter contracts", () => {
     assert.match(fixture, /edge_work: None/);
   });
 
-  it("uses centered Windows scaling for both crossing and flash paint", () => {
+  it("draws the Windows body from the shared rect and the flash from a centred scale", () => {
     assert.match(source.windowsGfx, /Matrix3x2::scale_around/);
-    assert.match(source.windowsDraw, /gfx\.scale_around\(dcx, dcy, dsx, dsy\)/);
+    // The body is a rectangle, not a scaled surface, so the pressed edge can stay
+    // where the layout put it (issue #428). The flash is still a centred scale
+    // because it is a separate overlay with no edge to preserve.
+    assert.match(
+      source.windowsDraw,
+      /let \(bx, by, bw, bh\) = emphasis\.body_rect\(rx, ry, pill_w, pill_h\)/,
+    );
+    assert.doesNotMatch(
+      source.windowsDraw,
+      /gfx\.scale_around\(dcx, dcy, transform\.scale_x, transform\.scale_y\)/,
+    );
     assert.match(
       source.windowsDraw,
       /gfx\.scale_around\(center_x, center_y, scale, scale\)/,

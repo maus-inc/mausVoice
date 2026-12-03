@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::ffi::{c_char, c_void};
+use std::ffi::{c_char, c_void, CStr};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
@@ -634,6 +634,10 @@ extern "C" fn draw_rect(this: &Object, _sel: Sel, _dirty: NSRect) {
         let bounds: NSRect = msg_send![this, bounds];
         let gfx_ctx = Ctx::new(cg_ctx);
         draw::draw_all(&gfx_ctx, &ctx.state, bounds.size.width, bounds.size.height);
+        // Record what reached the screen, so the boundary rig's gate can ask
+        // "is this different from what was drawn?" rather than watching a spring
+        // that legitimately stops moving on the frame the landed shape appears.
+        ctx.state.boundary.borrow().mark_painted();
     });
 }
 
@@ -1149,6 +1153,9 @@ fn on_reset_position(ctx: &AppContext, msg: InMessage, dt: f64, now: f64) {
     ctx.state.save_guard.borrow_mut().drag_cancelled();
     ctx.state.selector_placement.borrow_mut().reset();
     ctx.state.crossing.borrow_mut().reset();
+    // The window a boundary was measured against is gone with the placement, so
+    // the shape it produced goes too rather than persisting across the move.
+    ctx.state.boundary.borrow_mut().reset();
     ctx.state
         .anchor
         .set(rust_pill_shared::layout::Anchor::from_reset(
@@ -1669,6 +1676,94 @@ fn crossing_identity(
     )
 }
 
+/// The painted pill's screen rectangle, in the window list's top-down space.
+///
+/// The view is flipped y-down inside a window whose origin is bottom-left y-up,
+/// so the local y has to be measured from the window's *top* before the window's
+/// own origin is added back. The result is then flipped about the primary
+/// display's top edge, exactly as every other published rectangle is.
+///
+/// Pure and separate from the query so the flip can be tested: on a display above
+/// the primary the flip is a translation as well as a reflection, and a rect that
+/// skips it lands in the wrong band of whatever window it is compared against.
+fn pill_screen_rect(
+    frame: NSRect,
+    content_offset: (f64, f64),
+    pill: (f64, f64, f64, f64),
+    primary_top: f64,
+) -> Rect {
+    let (cox, coy) = content_offset;
+    let (px, py, pw, ph) = pill;
+    to_top_down(
+        NSRect::new(
+            NSPoint::new(
+                frame.origin.x + cox + px,
+                frame.origin.y + frame.size.height - (coy + py + ph),
+            ),
+            NSSize::new(pw, ph),
+        ),
+        primary_top,
+    )
+}
+
+/// How far the pill is pressed into an exposed display edge.
+///
+/// Shared shape with the GTK and Windows adapters: the drag clamp stops the pill
+/// one resting gap inside an exposed edge and gives nothing to a hard flick, so
+/// the pill never crosses one and the window measure cannot describe it. The
+/// suppressed travel -- how much further than the resting line the pointer is
+/// pulling -- is the pressure, in units of the gap.
+fn edge_pressure_for(
+    pill: rust_pill_shared::edge::MonitorRect,
+    monitor: rust_pill_shared::edge::MonitorRect,
+) -> rust_pill_shared::boundary::EdgeContact {
+    // No reduced-motion branch here, on purpose. The preference removes the elastic
+    // shape and keeps the indication: `BoundaryInfluence::calm` pins both scales at
+    // 1.0 and still reports `lift` and `contact`, so the border lift and contact
+    // ring survive it. Returning `NONE` here lost the screen-edge press entirely
+    // under the preference while window edges still reported, which is the one
+    // thing the two channels exist to avoid.
+    //
+    // Both axes from the shared crate: a pill pressed into the left edge behaves
+    // like one pressed into the Dock, and the arithmetic cannot drift between the
+    // three platforms. The centre and half-extent arithmetic that used to live here
+    // is `screen_edge_pressure` now, shared with the Windows adapter.
+    rust_pill_shared::boundary::screen_edge_pressure(pill, monitor)
+}
+
+/// The visible frame of the screen the pill's centre is on, in the published
+/// top-down space, or `None` when no screen contains it.
+///
+/// The drag clamp holds the pill inside this rectangle, not inside `frame`: Dock and
+/// menu-bar space is not somewhere the pill may rest. Measuring edge pressure against
+/// the full `frame` therefore made the Dock side of a display silent, because the pill
+/// can never get near `frame`'s edge there, and the press a user aims at the Dock read
+/// as zero. The window half still uses the full frame, because a window reaching under
+/// the menu bar is still a window the pill can meet.
+unsafe fn worked_area_at(cx_up: f64, cy_up: f64) -> Option<Rect> {
+    let screens = screens();
+    let count: usize = msg_send![screens, count];
+    let primary: id = if count > 0 {
+        msg_send![screens, objectAtIndex:0usize]
+    } else {
+        return None;
+    };
+    let pf: NSRect = msg_send![primary, frame];
+    let primary_top = pf.origin.y + pf.size.height;
+    for i in 0..count {
+        let screen: id = msg_send![screens, objectAtIndex:i];
+        let frame: NSRect = msg_send![screen, frame];
+        if cx_up >= frame.origin.x
+            && cx_up < frame.origin.x + frame.size.width
+            && cy_up >= frame.origin.y
+            && cy_up < frame.origin.y + frame.size.height
+        {
+            return Some(to_top_down(screen_visible_frame(screen), primary_top));
+        }
+    }
+    None
+}
+
 /// Full bounds of the screen containing the pill center, plus the center
 /// itself, in top-down points. Drives the crossing detector; the transparent
 /// canvas may straddle a boundary the pill itself has not crossed. Unknown
@@ -1705,6 +1800,259 @@ unsafe fn pill_center_monitor(window: id, state: &PillState) -> (f64, f64, f64, 
     unknown
 }
 
+// The CoreFoundation calls this query walks. `CFRelease` and the UUID helpers are
+// declared beside the display-identity code above.
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFArrayGetCount(array: id) -> isize;
+    fn CFArrayGetValueAtIndex(array: id, index: isize) -> *const c_void;
+    fn CFDictionaryGetValue(dictionary: id, key: *const c_void) -> *const c_void;
+}
+
+/// The window-list flags this query needs: on-screen windows only, ordered front
+/// to back, with the desktop's own elements excluded.
+///
+/// The values are the ones `CGWindow.h` declares (`kCGWindowListOptionOnScreenOnly`
+/// is `1 << 0`, `kCGWindowListExcludeDesktopElements` is `1 << 4`). They are
+/// written out rather than bound because both are enumerators, not exported
+/// symbols.
+const WINDOW_LIST_ON_SCREEN: u32 = 1 << 0;
+const WINDOW_LIST_EXCLUDE_DESKTOP: u32 = 1 << 4;
+/// `kCGNullWindowID`, the `relativeToWindow` that asks for a whole-session list.
+const NULL_WINDOW_ID: u32 = 0;
+/// Window layer of ordinary application windows. Menu bars, status items, the
+/// Dock and the window server's own overlays live in other layers, and none of
+/// them are a window edge the user would recognise meeting the pill.
+const NORMAL_WINDOW_LAYER: i32 = 0;
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> id;
+    fn CGRectMakeWithDictionaryRepresentation(dict: id, rect: *mut CGRect) -> bool;
+    /// The dictionary keys, as the exported `CFStringRef` symbols. They have to
+    /// be these constants: `CFDictionaryGetValue` compares the key by identity
+    /// or content depending on the dictionary's callbacks, and a C string
+    /// literal is not a `CFString` at all.
+    ///
+    /// `CFStringRef` is an opaque pointer, so these are declared `*const c_void`
+    /// rather than `id`. Typed as `id` they needed an `as *const c_void` on
+    /// every use, and that cast is exactly what a real type error hides behind:
+    /// an `id` that was not a `CFString` would have compiled just as silently.
+    static kCGWindowOwnerPID: *const c_void;
+    static kCGWindowLayer: *const c_void;
+    static kCGWindowBounds: *const c_void;
+    static kCGWindowOwnerName: *const c_void;
+}
+
+/// `CGRect` from `CoreGraphics`. Declared here rather than imported so the
+/// layout the window list fills is spelled out: two `f64` points, which is what
+/// `CGRectMakeWithDictionaryRepresentation` writes.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CGRect {
+    origin: NSPoint,
+    size: NSSize,
+}
+
+/// The frontmost ordinary application window containing the pill's painted
+/// centre, in the top-down screen space the window list reports, or `None` when
+/// there is none to report.
+///
+/// `point` is the pill's painted centre in top-down *screen* points, the space
+/// `CGWindowListCopyWindowInfo` reports its bounds in. It is already converted:
+/// the caller builds it from `pill_screen_rect`, which adds the window frame and
+/// applies the primary-display flip. Do not add the window frame back in here --
+/// the point is not window-local, and the host window is a transparent canvas
+/// several times the pill's size, so a point taken from the frame alone would name
+/// a window the pill is not over.
+///
+/// The list is ordered front to back, so the first ordinary window containing
+/// the point is the one on top. Everything that cannot be a boundary is skipped
+/// rather than guessed at: windows in a non-zero layer, any window of this
+/// process, and entries whose bounds cannot be read.
+///
+/// The desktop is handled in two layers, and an earlier comment here described
+/// neither of them. `WINDOW_LIST_EXCLUDE_DESKTOP` is a first pass that keeps the
+/// wallpaper and its elements out of the list at the API. What survives that is
+/// still identified here, by owner name, and reported as
+/// [`WindowCover::shell`]; the shared crate then rejects it through `is_shell` in
+/// `WindowCover::meets` -- by the flag, not by extent. Extent could not do it: a
+/// fullscreen video and a wallpaper are the same rectangle.
+unsafe fn foreground_window_at(
+    point: (f64, f64),
+) -> Option<rust_pill_shared::boundary::WindowCover> {
+    if !point.0.is_finite() || !point.1.is_finite() {
+        return None;
+    }
+    let list = unsafe {
+        CGWindowListCopyWindowInfo(
+            WINDOW_LIST_ON_SCREEN | WINDOW_LIST_EXCLUDE_DESKTOP,
+            NULL_WINDOW_ID,
+        )
+    };
+    if list.is_null() {
+        return None;
+    }
+    // `point` arrives already in the window list's top-down screen space, so it is
+    // used as-is. Adding the window frame back in here would offset it twice.
+    let (probe_x, probe_y) = point;
+    let own_pid = std::process::id() as i32;
+    let mut found = None;
+    let count = unsafe { CFArrayGetCount(list) };
+    for index in 0..count {
+        let dict = unsafe { CFArrayGetValueAtIndex(list, index) } as id;
+        if dict.is_null() {
+            continue;
+        }
+        if !is_boundary_window(
+            unsafe { window_layer(dict) },
+            unsafe { window_owner(dict) },
+            own_pid,
+        ) {
+            continue;
+        }
+        let Some(bounds) = (unsafe { window_bounds(dict) }) else {
+            continue;
+        };
+        if probe_x < bounds.origin.x
+            || probe_x >= bounds.origin.x + bounds.size.width
+            || probe_y < bounds.origin.y
+            || probe_y >= bounds.origin.y + bounds.size.height
+        {
+            continue;
+        }
+        let rect = rust_pill_shared::edge::MonitorRect::without_id(
+            bounds.origin.x,
+            bounds.origin.y,
+            bounds.size.width,
+            bounds.size.height,
+        );
+        // Whether this is the desktop is asked of the owner process, not of the
+        // extent: a fullscreen application covers the monitor exactly as the
+        // wallpaper does and the two need opposite answers.
+        found = Some(
+            if is_desktop_owner_name(&unsafe { window_owner_name(dict) }) {
+                rust_pill_shared::boundary::WindowCover::shell(rect)
+            } else {
+                rust_pill_shared::boundary::WindowCover::of(rect)
+            },
+        );
+        break;
+    }
+    unsafe { CFRelease(list as *const c_void) };
+    found
+}
+
+/// The number stored under an exported `CFStringRef` key, or a value that
+/// matches no window. `CFNumber` is toll-free bridged to `NSNumber`, so
+/// `intValue` reads it without a separate `CFNumberGetValue` call.
+unsafe fn number_at(dict: id, key: *const c_void) -> Option<i32> {
+    let value = unsafe { CFDictionaryGetValue(dict, key) } as id;
+    if value.is_null() {
+        return None;
+    }
+    Some(unsafe { msg_send![value, intValue] })
+}
+
+/// Whether a window-list entry is one the pill can meet a boundary at.
+///
+/// Split out of the walk so the rules are testable without a window server. Each
+/// one rejects a specific way the answer would be wrong:
+///
+/// * any layer but 0, which is where ordinary application windows live: menus,
+///   the menu bar, the Dock, floating panels, screensavers and the wallpaper all
+///   sit at other layers and are not window edges a user meets;
+/// * a negative owner, which is what [`window_owner`] answers for an entry with
+///   no `kCGWindowOwnerPID` -- such an entry cannot be attributed to an
+///   application at all;
+/// * the pill's own process, which would otherwise always be the topmost window
+///   under its own pointer.
+///
+/// Screen-sized windows are not rejected here. A maximised application window
+/// legitimately spans the monitor on one axis, and the desktop is identified by
+/// owner name -- see [`DESKTOP_OWNER_NAMES`] and [`is_desktop_owner_name`] -- and
+/// reported as [`WindowCover::shell`], which the shared model rejects through
+/// `is_shell` in [`WindowCover::meets`]. That rejection is by the flag, not by
+/// extent: a fullscreen video and a wallpaper are the same rectangle, so an extent
+/// test could never have told them apart.
+fn is_boundary_window(layer: i32, owner: i32, own_pid: i32) -> bool {
+    layer == NORMAL_WINDOW_LAYER && owner > 0 && owner != own_pid
+}
+
+/// Window-owner names that belong to the desktop rather than to an application.
+///
+/// Every platform reports the desktop as an ordinary layer-0 window, and it fills
+/// the monitor exactly as a fullscreen application does, so extent cannot separate
+/// them. `kCGWindowOwnerName` can: the desktop is owned by the window server,
+/// while a fullscreen video belongs to the media player that is playing it.
+///
+/// `Finder` must **not** be in this list, and once was. Finder is an ordinary
+/// application: it owns every Finder window, and `kCGWindowOwnerName` is the same
+/// string for a desktop icon window and for a browser-sized folder window. Listing
+/// it made every Finder window read as the shell, so the pill never deformed
+/// against the one application a person is most likely to have open -- a silent
+/// false negative, and exactly the failure the extent rule was replaced to avoid.
+///
+/// The desktop is already gone before this runs: the walk passes
+/// [`WINDOW_LIST_EXCLUDE_DESKTOP`] to `CGWindowListCopyWindowInfo`, which drops
+/// desktop elements at the API. This check is the second line of defence for a
+/// session that hands back a desktop entry anyway; it is deliberately narrow,
+/// because a name that matches nothing here is treated as an application, and
+/// deforming once against a wallpaper is the smaller error than refusing to deform
+/// against a real window.
+const DESKTOP_OWNER_NAMES: [&str; 1] = ["Window Server"];
+
+/// Whether an owner name belongs to the desktop.
+fn is_desktop_owner_name(name: &str) -> bool {
+    DESKTOP_OWNER_NAMES
+        .iter()
+        .any(|desktop| name.trim().eq_ignore_ascii_case(desktop))
+}
+
+/// The window's owner name, or an empty string when the entry carries none.
+unsafe fn window_owner_name(dict: id) -> String {
+    let value = unsafe { CFDictionaryGetValue(dict, kCGWindowOwnerName) } as id;
+    if value.is_null() {
+        return String::new();
+    }
+    // CFString is toll-free bridged to NSString, whose UTF8String is null when the
+    // string cannot be represented as UTF-8 -- in which case there is no name to
+    // compare and "not the desktop" is the right answer.
+    let utf8: *const c_char = unsafe { msg_send![value, UTF8String] };
+    if utf8.is_null() {
+        return String::new();
+    }
+    unsafe { CStr::from_ptr(utf8) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+unsafe fn window_layer(dict: id) -> i32 {
+    unsafe { number_at(dict, kCGWindowLayer) }.unwrap_or(-1)
+}
+
+unsafe fn window_owner(dict: id) -> i32 {
+    unsafe { number_at(dict, kCGWindowOwnerPID) }.unwrap_or(-1)
+}
+
+/// The window's bounds, or `None` when the entry carries none this call can
+/// read. A sheet, a window being torn down and an entry from another user
+/// session can arrive without usable bounds.
+unsafe fn window_bounds(dict: id) -> Option<CGRect> {
+    let value = unsafe { CFDictionaryGetValue(dict, kCGWindowBounds) } as id;
+    if value.is_null() {
+        return None;
+    }
+    let mut rect = CGRect {
+        origin: NSPoint::new(0.0, 0.0),
+        size: NSSize::new(0.0, 0.0),
+    };
+    if !unsafe { CGRectMakeWithDictionaryRepresentation(value, &mut rect) } {
+        return None;
+    }
+    Some(rect)
+}
+
 fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
     // Monitor crossing from the pill center: deformation is paint-only, so
     // hit regions and saved positions never see it. A reduced-motion trigger
@@ -1730,6 +2078,79 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
         state.flash_blue_active.set(true);
         state.flash_blue_elapsed.set(0.0);
     }
+
+    // The application window the pill is over shapes it too, on the same
+    // paint-only terms as the crossing above (issue #428). The monitor's full
+    // bounds, not its visible frame: a window that reaches under the menu bar is
+    // still the window the pill is meeting, and the visible frame would report
+    // that window as off the monitor.
+    //
+    // The query is an IPC round-trip that walks every on-screen window, so it is
+    // gated: only the measurement is polled, and the shape it produces still
+    // springs at frame rate.
+    if state.boundary.borrow().is_due(now) {
+        state.boundary.borrow().note_poll(now);
+        let contact = unsafe {
+            let frame = window_frame(window);
+            // The painted pill, not the canvas, then flipped into the same
+            // top-down space the window list and the monitor rect use. Reading it
+            // bottom-up against a top-down window rect would match the wrong band
+            // of the window, and on a display above the primary the flip is also
+            // a translation, so the two spaces are not interchangeable.
+            let (px, py, pw, ph) =
+                draw::pill_position(state, state.draw_width.get(), state.draw_height.get());
+            let (cox, coy) = state.content_offset();
+            let pill = pill_screen_rect(frame, (cox, coy), (px, py, pw, ph), primary_top_or(frame));
+            let point = (pill.x + pw / 2.0, pill.y + ph / 2.0);
+            let monitor =
+                rust_pill_shared::edge::MonitorRect::without_id(mon_x, mon_y, mon_w, mon_h);
+            // The screen edge the pill is parked against is a boundary too, and it
+            // is often the only one: a full-screen window covers its display
+            // exactly, so there is no window edge for the pill to be inside of. The
+            // two compose rather than layer, so a pill caught between a window edge
+            // and the Dock gets one answer instead of two that fight.
+            let pill_rect = rust_pill_shared::edge::MonitorRect::without_id(
+                pill.x,
+                pill.y,
+                pill.width,
+                pill.height,
+            );
+            // The screen-edge half is measured against the *visible* frame, which is
+            // the rectangle the drag clamp actually holds the pill inside, so a press
+            // aimed at the Dock or the menu bar reports at its real resting line. The
+            // window half keeps the full frame above, because a window that reaches
+            // under the menu bar is still a window the pill can meet.
+            //
+            // Under reduced motion the window half is discarded by `calm()` anyway --
+            // it reports no geometry -- so the walk over every on-screen window is
+            // skipped rather than paid for and thrown away. The screen-edge half is
+            // still measured: that is the half `calm()` keeps, as a border lift and a
+            // contact ring.
+            let work = worked_area_at(point.0, point.1).map_or(monitor, |w| {
+                rust_pill_shared::edge::MonitorRect::without_id(w.x, w.y, w.width, w.height)
+            });
+            rust_pill_shared::boundary::compose_contact(
+                rust_pill_shared::boundary::window_contact(
+                    pill_rect,
+                    if rm {
+                        None
+                    } else {
+                        foreground_window_at(point)
+                    },
+                    monitor,
+                ),
+                edge_pressure_for(pill_rect, work),
+            )
+        };
+        state.boundary.borrow_mut().set_target(contact);
+    }
+    // This view asks for a redraw at the end of every frame, so there is no paint
+    // gate to open here: the shape is read back by the draw pass and the renderer
+    // needs nothing else to keep an in-flight deformation animating.
+    state
+        .boundary
+        .borrow_mut()
+        .advance(SPRING_STIFFNESS, dt, rm);
 
     // Selector side from the live headroom: the selector drops below the
     // pill exactly when the strip above no longer fits it. Draw and hit
@@ -3336,6 +3757,7 @@ unsafe fn setup(
         drag_neighbors: RefCell::new(rust_pill_shared::edge::NeighborBuffer::default()),
         hover_intent: RefCell::new(HoverIntent::new()),
         crossing: RefCell::new(rust_pill_shared::deform::CrossingDeform::new()),
+        boundary: RefCell::new(rust_pill_shared::boundary::BoundaryRig::new()),
         selector_placement: RefCell::new(rust_pill_shared::placement::SelectorPlacement::new()),
         has_saved_position: Cell::new(restored.is_some()),
         saved_x: Cell::new(restored.map_or(0.0, |window| window.origin.x)),
@@ -3456,6 +3878,128 @@ pub(crate) fn run_embedded(receiver: Receiver<InMessage>, saved_position: Option
 #[cfg(test)]
 mod typing_geometry_tests {
     use super::*;
+
+    #[test]
+    fn only_layer_zero_application_windows_are_boundaries() {
+        const OWN: i32 = 4242;
+        // Ordinary application window.
+        assert!(is_boundary_window(0, 900, OWN));
+        // Menu bar (`NSMainMenuWindowLevel`), the Dock, a floating panel, the
+        // wallpaper -- all real windows, none of them an edge to meet.
+        for layer in [-1, 1, 20, 25, -2147483623] {
+            assert!(!is_boundary_window(layer, 900, OWN), "layer {layer}");
+        }
+    }
+
+    #[test]
+    fn a_pill_window_and_an_unattributable_entry_are_not_boundaries() {
+        const OWN: i32 = 4242;
+        // The pill's own process: measuring it would make the pill meet itself.
+        assert!(!is_boundary_window(0, OWN, OWN));
+        // `window_owner` answers -1 when the entry carries no owner pid; an entry
+        // that cannot be attributed to an application is not one to deform against.
+        assert!(!is_boundary_window(0, -1, OWN));
+        assert!(!is_boundary_window(0, 0, OWN));
+    }
+
+    #[test]
+    fn the_pill_screen_rect_agrees_with_the_crossing_probe() {
+        // The crossing detector derives its centre independently
+        // (`pill_center_monitor`). Both describe the same painted pill in the same
+        // top-down space, so a disagreement here means the boundary query is
+        // measuring the wrong rectangle before it ever asks about a window.
+        let frame = NSRect::new(NSPoint::new(-1920.0, 100.0), NSSize::new(460.0, 640.0));
+        let primary_top = 1080.0;
+        let content_offset = (0.0, 96.0);
+        let pill = (48.0, 24.0, 360.0, 96.0);
+        let rect = pill_screen_rect(frame, content_offset, pill, primary_top);
+
+        let cx_up = frame.origin.x + content_offset.0 + pill.0 + pill.2 / 2.0;
+        let cy_up = frame.origin.y + frame.size.height - (content_offset.1 + pill.1 + pill.3 / 2.0);
+        let (_, _, _, _, probe_x, probe_y) = crossing_identity(frame, primary_top, cx_up, cy_up);
+        assert!((rect.x + rect.width / 2.0 - probe_x).abs() < 1e-9);
+        assert!((rect.y + rect.height / 2.0 - probe_y).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_fullscreen_application_is_not_the_desktop() {
+        // The regression: an extent rule cannot tell a fullscreen video from the
+        // wallpaper, and deleting the deformation on every fullscreen app is the
+        // worst false negative this feature can have.
+        for name in ["IINA", "QuickTime Player", "Google Chrome", "steam_osx", ""] {
+            assert!(
+                !is_desktop_owner_name(name),
+                "{name} must read as an application"
+            );
+        }
+    }
+
+    #[test]
+    fn the_desktop_is_identified_by_owner() {
+        assert!(is_desktop_owner_name("Window Server"));
+        // Spacing and case in the owner name are not worth a broken feature.
+        assert!(is_desktop_owner_name("window server"));
+        assert!(is_desktop_owner_name("  Window Server  "));
+    }
+
+    /// Finder owns ordinary windows, so naming it as the shell silently disabled
+    /// the deformation for every Finder window -- the one application a person is
+    /// most likely to have under the pill.
+    #[test]
+    fn finder_windows_are_boundaries_not_the_desktop() {
+        assert!(
+            !is_desktop_owner_name("Finder"),
+            "a Finder window is an application window and must deform"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_owner_name_is_not_the_desktop() {
+        // A window whose name cannot be read, or cannot be represented as UTF-8,
+        // is treated as an application: deforming once against the desktop is a
+        // smaller error than refusing to deform against a real window.
+        assert!(!is_desktop_owner_name(""));
+    }
+
+    #[test]
+    fn the_pill_screen_rect_is_correct_on_a_display_above_the_primary() {
+        // The case I got wrong first time and never tested: above the primary the
+        // flip is a translation as well as a reflection, so a sign error moves the
+        // rectangle by a whole screen height. Frame origin y = +1080 is a display
+        // stacked above a 1080-tall primary.
+        let above = NSRect::new(NSPoint::new(0.0, 1080.0), NSSize::new(460.0, 640.0));
+        let primary_top = 1080.0;
+        let rect = pill_screen_rect(above, (0.0, 0.0), (0.0, 0.0, 10.0, 10.0), primary_top);
+        // A display above the primary has a negative top-down y.
+        assert!(
+            rect.y < 0.0,
+            "a display above the primary must produce a negative y, got {}",
+            rect.y
+        );
+        // And it agrees with the crossing probe, which is the independent statement
+        // of the same geometry.
+        let cx_up = above.origin.x + 5.0;
+        let cy_up = above.origin.y + above.size.height - 5.0;
+        let (_, _, _, _, probe_x, probe_y) = crossing_identity(above, primary_top, cx_up, cy_up);
+        assert!((rect.x + 5.0 - probe_x).abs() < 1e-9);
+        assert!((rect.y + 5.0 - probe_y).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_pill_screen_rect_measures_y_from_the_window_top() {
+        // The view is flipped y-down: a larger local y is *lower* on screen, so it
+        // must produce a larger top-down y. Getting this backwards matches the
+        // mirror-image band of the window, which only shows up near either edge.
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(460.0, 640.0));
+        let high = pill_screen_rect(frame, (0.0, 0.0), (0.0, 0.0, 10.0, 10.0), 1080.0);
+        let low = pill_screen_rect(frame, (0.0, 0.0), (0.0, 600.0, 10.0, 10.0), 1080.0);
+        assert!(
+            low.y > high.y,
+            "a larger local y must paint lower on screen"
+        );
+        // The top edge of the window maps to the window's own top in screen space.
+        assert!((high.y - to_top_down(frame, 1080.0).y).abs() < 1e-9);
+    }
 
     #[test]
     fn crossing_identity_uses_full_screen_bounds_and_preserves_horizontal_coordinates() {

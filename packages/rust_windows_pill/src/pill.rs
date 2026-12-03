@@ -796,6 +796,10 @@ fn on_anim_tick(hwnd: HWND) {
                     state.dirty.set(false);
                     draw::draw_all(gfx, state);
                     update_layered(hwnd, gfx);
+                    // The boundary rig's gate is "differs from what was drawn", so
+                    // this is the only correct place to record a draw: doing it in
+                    // the tick would consume the change before any frame showed it.
+                    state.boundary.borrow().mark_painted();
                 }
                 update_edit_overlay(hwnd, state);
             }
@@ -1184,6 +1188,9 @@ fn on_reset_position(state: &PillState, msg: InMessage) {
     state.pending_restore.set(None);
     state.selector_placement.borrow_mut().reset();
     state.crossing.borrow_mut().reset();
+    // The window a boundary was measured against is gone with the placement, so
+    // the shape it produced goes too rather than persisting across the move.
+    state.boundary.borrow_mut().reset();
     // A reset names its destination, so the anchor carries it.
     state
         .anchor
@@ -2526,6 +2533,7 @@ fn initial_state(
         hover_intent: RefCell::new(HoverIntent::new()),
         selector_placement: RefCell::new(rust_pill_shared::placement::SelectorPlacement::new()),
         crossing: RefCell::new(rust_pill_shared::deform::CrossingDeform::new()),
+        boundary: RefCell::new(rust_pill_shared::boundary::BoundaryRig::new()),
         // A restored window is already parked where the user left it, so the
         // state starts saved. Without this the first cursor tick re-homes the
         // pill to the default corner, undoing the restore 60 ms after launch.
@@ -2997,6 +3005,40 @@ fn monitor_geometry_at(x: f64, y: f64) -> Option<Rect> {
     }
 }
 
+/// The work area of the monitor containing a screen point -- the rectangle the
+/// pill is actually clamped into.
+///
+/// Distinct from [`monitor_geometry_at`], which answers the full monitor bounds
+/// on purpose: monitor *identity* keys off the full rect so a taskbar that
+/// resizes never reads as a crossing. Edge *pressure* is the opposite question.
+/// The drag clamp keeps the pill a safe gap inside the work area, so a pill
+/// pressed against the taskbar side of the screen has nothing to press against in
+/// the full rect -- it is nowhere near `rcMonitor` -- and the edge went silent
+/// exactly where a user pushes hardest. The press has to be measured against the
+/// same rectangle the clamp uses.
+fn monitor_work_area_at(x: f64, y: f64) -> Option<rust_pill_shared::edge::MonitorRect> {
+    if !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    unsafe {
+        let monitor = MonitorFromPoint(
+            POINT {
+                x: x.round() as i32,
+                y: y.round() as i32,
+            },
+            MONITOR_DEFAULTTONULL,
+        );
+        query_monitor_info(monitor).map(|info| {
+            rust_pill_shared::edge::MonitorRect::without_id(
+                info.rcWork.left as f64,
+                info.rcWork.top as f64,
+                (info.rcWork.right - info.rcWork.left) as f64,
+                (info.rcWork.bottom - info.rcWork.top) as f64,
+            )
+        })
+    }
+}
+
 /// Advances the shared crossing-deformation controller once per frame from
 /// the monitor under the pill center. The transparent canvas may straddle a
 /// boundary the pill itself has not crossed, so the window monitor is not
@@ -3034,6 +3076,295 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
         state.flash_blue_active.set(true);
         state.flash_blue_elapsed.set(0.0);
     }
+
+    // The application window the pill is over shapes it as well, on the same
+    // paint-only terms as the crossing above (issue #428). `None` is the
+    // documented answer for a platform that cannot name one, and for the frame
+    // before the first query succeeds; both draw the pill round.
+    // The painted pill, not the window: `rect` is the transparent host canvas,
+    // which is several times the pill's size, so measuring the boundary against
+    // it would report a crossing long before the user sees the pill reach one.
+    // `live_pill_footprint` already carries the content offset and the surface
+    // scale, so the window origin plus that offset is the pill's own top-left.
+    let pill_rect = rust_pill_shared::edge::MonitorRect::without_id(
+        rect.x + offset.0,
+        rect.y + offset.1,
+        size.0,
+        size.1,
+    );
+    // The window query is a round-trip through the window manager, so it is
+    // gated: only the measurement is polled, and the shape it produces still
+    // springs at frame rate.
+    let now = drag_now();
+    if state.boundary.borrow().is_due(now) {
+        state.boundary.borrow().note_poll(now);
+        // SAFETY: the probe is the pill's own on-screen centre and the monitor
+        // rect it was resolved against; both come from live window geometry.
+        let window_rect = unsafe { foreground_window_at(cx, cy) };
+        let monitor_rect = rust_pill_shared::edge::MonitorRect::without_id(
+            monitor.x,
+            monitor.y,
+            monitor.width,
+            monitor.height,
+        );
+        // The screen edge the pill is parked against is a boundary too, and on
+        // Windows it is usually the only one: a maximised window covers its monitor
+        // exactly, so there is no window edge for the pill to be inside of. The
+        // two are composed rather than layered, so a pill caught between a window
+        // edge and the taskbar gets one answer instead of two that fight.
+        // Edge pressure is measured against the work area, the same rectangle
+        // the drag clamp holds the pill inside. Using the full monitor rect made
+        // the taskbar side of every display silent: the pill can never get near
+        // `rcMonitor` there, so the press that a user aims at the taskbar read as
+        // zero. The window half still gets the full rect, because a window that
+        // merely touches the monitor edge is a different question.
+        let work_rect = monitor_work_area_at(cx, cy).unwrap_or(monitor_rect);
+        let contact = rust_pill_shared::boundary::compose_contact(
+            rust_pill_shared::boundary::window_contact(pill_rect, window_rect, monitor_rect),
+            edge_pressure_for(pill_rect, work_rect),
+        );
+        state.boundary.borrow_mut().set_target(contact);
+    }
+    state
+        .boundary
+        .borrow_mut()
+        .advance(SPRING_STIFFNESS, dt, rm);
+    // Ask whether the *shape* changed, not whether the spring is still moving.
+    // `animating()` goes false on the frame the spring lands, which is the frame
+    // that has to paint the landed shape, and reduced motion snaps the depths
+    // straight to their measurement with no spring at all -- so a gate built on
+    // velocity leaves a deformed pill on screen after the contact has gone.
+    if state.boundary.borrow().needs_paint() {
+        state.dirty.set(true);
+    }
+}
+
+/// How far the pill is pressed into an exposed monitor edge.
+///
+/// Shared shape with the GTK adapter: *while edge easing is active* the drag clamp
+/// stops the pill one resting gap inside an exposed edge and gives nothing to a
+/// hard fling, so the pill never crosses one and the window measure cannot describe
+/// it. Easing is not universal: `edge::drag_point` returns the clamped position
+/// unchanged when the work area is too small for the band, and in that fallback the
+/// pill can reach the edge itself. The pressure read here stays correct either way,
+/// because it compares against the same work rectangle the clamp uses. The
+/// suppressed travel --
+/// how much further than the resting line the pointer is pulling -- is the
+/// pressure, read in units of the gap so it is a property of the edge rather than
+/// of the display.
+fn edge_pressure_for(
+    pill: rust_pill_shared::edge::MonitorRect,
+    monitor: rust_pill_shared::edge::MonitorRect,
+) -> rust_pill_shared::boundary::EdgeContact {
+    // Reduced motion is not consulted here, and that is deliberate. The preference
+    // removes the elastic *shape*, not the indication: `BoundaryInfluence::calm`
+    // keeps `lift` and `contact` and pins both scales at 1.0, so a user who asked
+    // for less motion still gets the border lift and the contact ring when the pill
+    // meets the desk edge. Answering `NONE` here threw the press away before the
+    // shared crate could spend it that way, which left the screen edge silent under
+    // the preference while window edges still reported.
+    //
+    // The safe gap is enforced by the drag clamp, which is not a preference, so
+    // nothing here depends on the preference either.
+    //
+    // Both axes come from the shared crate, so a pill pressed into the left edge
+    // behaves like one pressed into the taskbar and the three platforms cannot
+    // drift apart on the resting-line arithmetic. The centre and half-extent
+    // arithmetic that used to live here is `screen_edge_pressure` now, shared with
+    // the macOS adapter.
+    rust_pill_shared::boundary::screen_edge_pressure(pill, monitor)
+}
+
+/// The window classes Windows uses for the desktop itself.
+///
+/// `Progman` is the classic desktop list-view; `WorkerW` is the wallpaper host
+/// that Windows 8 and later create next to it, and the one that holds a child when
+/// the desktop is drawn by a separate process. Both fill the monitor, so an extent
+/// rule cannot tell them from a fullscreen application -- only the class can.
+const DESKTOP_CLASSES: [&str; 2] = ["Progman", "WorkerW"];
+
+/// Whether a window class name is the desktop shell.
+///
+/// Split out as a pure predicate over the name so the rule is testable without a
+/// window manager. A window whose class cannot be read answers `false`: it is
+/// treated as an application, which is the safe direction (see
+/// [`rust_pill_shared::boundary::WindowCover`]).
+fn is_desktop_class(class: &str) -> bool {
+    DESKTOP_CLASSES
+        .iter()
+        .any(|desktop| class.trim_end_matches('\0').eq_ignore_ascii_case(desktop))
+}
+
+/// Whether a window handle names an application the pill can meet at an edge.
+///
+/// Split out of the query so the rules are testable without a window manager.
+/// Each one rejects a specific way the answer would be wrong:
+///
+/// * a zero owner, which is what Windows reports for a handle that has already
+///   been destroyed -- a stale handle would otherwise be measured at `(0, 0)`;
+/// * the pill's own process, which is not an application the user is working in
+///   and would otherwise always be the window under its own pointer;
+/// * an invisible window, which occupies no screen the user can see.
+///
+/// Screen-sized windows are not rejected here. A maximised application window
+/// legitimately spans the monitor, and the desktop is named by its window class
+/// (`DESKTOP_CLASSES`) and reported as `WindowCover::shell`, which the shared
+/// model rejects through `is_shell` in `WindowCover::meets`. That rejection is by
+/// the flag, not by extent: a fullscreen video and a wallpaper are the same
+/// rectangle, so an extent test could not tell them apart.
+fn is_boundary_window(owner: u32, own_pid: u32, visible: bool) -> bool {
+    owner != 0 && owner != own_pid && visible
+}
+
+/// What a z-order walk knows while it is running.
+struct WindowProbe {
+    /// The screen point being asked about, in physical pixels.
+    point: POINT,
+    /// The pill's own process. Every window of ours is skipped.
+    own_pid: u32,
+    /// The first window that answered, once one has.
+    found: Option<HWND>,
+}
+
+/// The application window under `(x, y)`, as a screen rectangle, or `None` when
+/// Windows cannot name one.
+///
+/// **This cannot use `WindowFromPoint`.** The pill's own window is layered,
+/// topmost and opaque over its whole canvas, and it is deliberately not
+/// click-through -- the pill has to receive the clicks that start a drag. So
+/// `WindowFromPoint` answers the pill itself, every time, and the guard that
+/// rejects the pill's own handle then rejects the only answer it ever gives: the
+/// probe never reaches the application underneath, and the deformation never
+/// appears. Three separate reviewers found this and they were all right.
+///
+/// The honest question is not "who is under the point" but "who is under the
+/// point *apart from us*". So this walks the top-level windows in z-order, front
+/// to back, and takes the first one that is visible, not ours, and whose frame
+/// contains the point. The point test happens in screen coordinates against each
+/// window's frame, which is exactly the rectangle the boundary is measured
+/// against -- no per-window coordinate space is involved, so there is nothing to
+/// translate and nothing to get wrong.
+///
+/// Nested windows are covered by the walk itself: a top-level window's frame
+/// contains the point regardless of which child was clicked, so the child that
+/// `WindowFromPoint` used to climb out of never enters the answer.
+/// Deliberately conservative: every candidate is checked for the things that make
+/// it something other than a boundary the user would recognise -- our own window,
+/// an invisible one, a zero-sized one, the desktop itself -- and a point with
+/// nothing behind it answers `None`, which
+/// [`rust_pill_shared::boundary::window_contact`] treats as "no boundary".
+///
+/// The rectangle is returned as-is, unclipped by the monitor, so the shared code
+/// can tell a window that merely touches the monitor edge from one that is
+/// genuinely off it. The shared code is what decides that.
+unsafe fn foreground_window_at(x: f64, y: f64) -> Option<rust_pill_shared::boundary::WindowCover> {
+    if !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    let own_pid = std::process::id();
+    let hwnd = HWND_CELL.with(Cell::get);
+    let mut probe = WindowProbe {
+        point: POINT {
+            x: x.round() as i32,
+            y: y.round() as i32,
+        },
+        own_pid,
+        found: None,
+    };
+    // SAFETY: `EnumWindows` completes its callbacks synchronously, so `probe`
+    // stays borrowed for the whole walk and is released before it is read.
+    unsafe {
+        let _ = EnumWindows(
+            Some(collect_foreground_candidate),
+            LPARAM(&mut probe as *mut _ as isize),
+        );
+    }
+    let target = probe.found?;
+    if target == HWND::default() || target == hwnd {
+        return None;
+    }
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(target, &mut rect) }.is_err() {
+        return None;
+    }
+    let candidate = rust_pill_shared::edge::MonitorRect::without_id(
+        rect.left as f64,
+        rect.top as f64,
+        (rect.right - rect.left) as f64,
+        (rect.bottom - rect.top) as f64,
+    );
+    if candidate.width <= 0.0 || candidate.height <= 0.0 {
+        return None;
+    }
+    // Whether this is the desktop is asked of the class, not of the extent: a
+    // fullscreen application fills the monitor exactly as the desktop does, and
+    // the two need opposite answers.
+    //
+    // A class that cannot be read answers `None` rather than "application". The
+    // safe-direction argument ("deforming against the desktop is the smaller
+    // error") only covers naming an unknown window an application; it does not
+    // cover *guessing* when the handle is already in a state where
+    // `GetClassNameW` fails, because such a handle can also be half-destroyed,
+    // and its rect is then a rectangle from some earlier arrangement of the desk.
+    // No measurement is the honest answer.
+    let class = window_class(target)?;
+    if is_desktop_class(&class) {
+        return Some(rust_pill_shared::boundary::WindowCover::shell(candidate));
+    }
+    Some(rust_pill_shared::boundary::WindowCover::of(candidate))
+}
+
+/// `EnumWindows` callback: remember the first top-level window, front to back,
+/// that is visible, not ours, and covers the probe's point.
+///
+/// Returning `BOOL(0)` stops the enumeration, which is how the walk asks for the
+/// frontmost match instead of collecting every window and sorting afterwards.
+unsafe extern "system" fn collect_foreground_candidate(window: HWND, data: LPARAM) -> BOOL {
+    // SAFETY: `data` is the `&mut WindowProbe` the caller keeps alive for the whole
+    // synchronous enumeration; see `foreground_window_at`.
+    let probe = unsafe { &mut *(data.0 as *mut WindowProbe) };
+    if window == HWND::default() {
+        return BOOL(1);
+    }
+    // A window of ours is skipped and the walk continues. Stopping here would
+    // reproduce the old bug in a new place: the pill's own frame is the first one
+    // the walk sees, and there is always something behind it.
+    let mut owner = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(window, Some(&mut owner));
+    }
+    if !is_boundary_window(owner, probe.own_pid, unsafe {
+        IsWindowVisible(window).as_bool()
+    }) {
+        return BOOL(1);
+    }
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(window, &mut rect) }.is_err() {
+        return BOOL(1);
+    }
+    let inside = probe.point.x >= rect.left
+        && probe.point.x < rect.right
+        && probe.point.y >= rect.top
+        && probe.point.y < rect.bottom;
+    if !inside {
+        return BOOL(1);
+    }
+    probe.found = Some(window);
+    BOOL(0)
+}
+
+/// The window's class name, or `None` when the call fails or answers nothing.
+///
+/// `None` is distinct from an empty name on purpose: the caller has to be able to
+/// tell "this window has no class" (impossible, and therefore a broken handle)
+/// from "the name does not match one I know" (an ordinary application).
+fn window_class(window: HWND) -> Option<String> {
+    let mut buffer = [0u16; 256];
+    let written = unsafe { GetClassNameW(window, &mut buffer) };
+    if written <= 0 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buffer[..written as usize]))
 }
 
 fn advance_crossing(
@@ -4400,5 +4731,97 @@ mod monitor_query_tests {
     #[test]
     fn null_monitor_is_not_a_zero_sized_work_area() {
         assert!(query_monitor_info(HMONITOR::default()).is_none());
+    }
+}
+
+#[cfg(test)]
+mod boundary_window_tests {
+    use super::{is_boundary_window, is_desktop_class};
+
+    /// The regression three reviewers found, and the property the fix turns on.
+    ///
+    /// `WindowFromPoint` answers the topmost window under the point, which is
+    /// always the pill: it is layered, opaque across its canvas, and deliberately
+    /// not click-through, because the pill has to receive the clicks that start a
+    /// drag. Rejecting that answer left the probe with nothing at all, so the pill
+    /// never deformed against anything on Windows. The probe therefore walks the
+    /// z-order and *skips* our own windows instead of stopping at the first one,
+    /// which is only correct if every one of ours is skipped -- the pill's own
+    /// window is only the first of them.
+    #[test]
+    fn every_window_of_our_own_is_skipped_and_the_walk_continues() {
+        let own_pid = 4242;
+        assert!(!is_boundary_window(own_pid, own_pid, true));
+        assert!(is_boundary_window(own_pid + 1, own_pid, true));
+    }
+
+    /// The callback's containment test, with the same bounds arithmetic: the near
+    /// edge is inside and the far edge is outside, so two abutting windows do not
+    /// both claim the boundary between them.
+    #[test]
+    fn the_point_test_takes_the_near_edge_and_rejects_the_far_one() {
+        let within = |px: i32, py: i32, l: i32, t: i32, r: i32, b: i32| {
+            px >= l && px < r && py >= t && py < b
+        };
+        assert!(within(10, 10, 10, 10, 20, 20), "near edge is inside");
+        assert!(!within(20, 10, 10, 10, 20, 20), "far edge is outside");
+        assert!(!within(9, 10, 10, 10, 20, 20));
+        assert!(!within(10, 20, 10, 10, 20, 20));
+    }
+
+    #[test]
+    fn the_windows_desktop_classes_are_the_shell() {
+        assert!(is_desktop_class("Progman"));
+        assert!(is_desktop_class("WorkerW"));
+        // `GetClassNameW` writing a shorter name would otherwise leave the match
+        // dependent on how the buffer happened to be trimmed.
+        assert!(is_desktop_class("Progman\0"));
+    }
+
+    #[test]
+    fn an_application_class_is_not_the_shell() {
+        // A fullscreen application is an application. This is the whole reason the
+        // rule moved off extent: these classes fill the monitor too.
+        for class in [
+            "Chrome_WidgetWin_1",
+            "ApplicationFrameWindow",
+            "SDL_app",
+            "",
+        ] {
+            assert!(
+                !is_desktop_class(class),
+                "{class} must not read as the desktop"
+            );
+        }
+    }
+
+    #[test]
+    fn the_class_match_ignores_case() {
+        // Class names are case-sensitive in Win32, but a mismatch here silently
+        // deletes the feature on one machine, so the comparison is forgiving.
+        assert!(is_desktop_class("progman"));
+        assert!(is_desktop_class("WORKERW"));
+    }
+
+    const OWN_PID: u32 = 4242;
+
+    #[test]
+    fn a_stale_handle_is_never_the_boundary() {
+        // `GetWindowThreadProcessId` answers zero once a window is destroyed, and
+        // that handle would otherwise be measured at the screen origin.
+        assert!(!is_boundary_window(0, OWN_PID, true));
+    }
+
+    #[test]
+    fn the_pills_own_window_is_never_the_boundary() {
+        // Without this the pill meets its own edge every frame and never settles.
+        assert!(!is_boundary_window(OWN_PID, OWN_PID, true));
+        assert!(is_boundary_window(OWN_PID + 1, OWN_PID, true));
+    }
+
+    #[test]
+    fn an_invisible_window_has_no_edge_to_meet() {
+        assert!(!is_boundary_window(OWN_PID + 1, OWN_PID, false));
+        assert!(is_boundary_window(OWN_PID + 1, OWN_PID, true));
     }
 }

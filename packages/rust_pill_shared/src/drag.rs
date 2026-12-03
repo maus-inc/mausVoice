@@ -171,7 +171,7 @@ pub struct DragFrame {
     pub reduced_motion: bool,
     /// Work-area size for edge repulsion, if the platform knows it. `None`
     /// (or a dead size) keeps the existing hard clamp. See
-    /// [`crate::edge::ease_point`].
+    /// [`crate::edge::drag_point`].
     pub edge_work: Option<EdgeWork>,
 }
 
@@ -243,6 +243,16 @@ pub struct DragOutput {
     /// True on the frame a settle completes. Platforms persist the drop point
     /// when they see the Held -> Settling -> settled transition finish.
     pub settled: bool,
+    /// Where the pointer asked the pill to go, clamped to the window's bounds
+    /// but before the edge map had its say, in the same space as `x`/`y`.
+    /// Non-finite when the platform had no pointer this frame.
+    ///
+    /// This exists for edge *pressure*. The gap between this and the emitted
+    /// origin is the travel the edge refused, and it is the honest measure of a
+    /// press: the emitted origin is the mapped one, which saturates at
+    /// [`crate::edge::EDGE_DRAG_FLOOR`] however hard the hand pushes, so a press
+    /// read back from it stops growing at the moment the user presses hardest.
+    pub requested: (f64, f64),
 }
 
 /// How many pointer samples the controller keeps for velocity estimation.
@@ -713,6 +723,7 @@ impl DragController {
             y: self.window_y,
             phase: self.phase,
             settled: false,
+            requested: (f64::NAN, f64::NAN),
         }
     }
 
@@ -740,11 +751,17 @@ impl DragController {
     /// final clamp outranks any easing. Monitor handovers widen the bounds
     /// instead of narrowing them, so crossing a seam never takes that path.
     fn track_held(&mut self, frame: &DragFrame, dt: f64) -> DragOutput {
+        let mut requested = (f64::NAN, f64::NAN);
         let (x, y) = if frame.pointer_x.is_finite() && frame.pointer_y.is_finite() {
             let (cx, cy) = frame.bounds.clamp_point(
                 frame.pointer_x - self.grab_dx,
                 frame.pointer_y - self.grab_dy,
             );
+            // The request is the pointer's origin before the drag map and
+            // the edge spring have their say: edge pressure is the gap
+            // between this and where the window could go, so it cannot be
+            // read back from the applied origin.
+            requested = (cx, cy);
             let bounds = frame.bounds;
             let boxed = (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y);
             let (mx, my) = drag_point(cx, cy, boxed, frame.edge_work);
@@ -806,6 +823,7 @@ impl DragController {
             y,
             phase: DragPhase::Held,
             settled: false,
+            requested,
         }
     }
 
@@ -870,6 +888,7 @@ impl DragController {
                 y: ty,
                 phase: DragPhase::Idle,
                 settled: true,
+                requested: (f64::NAN, f64::NAN),
             };
         }
 
@@ -911,6 +930,7 @@ impl DragController {
                 y: ty,
                 phase: DragPhase::Idle,
                 settled: true,
+                requested: (f64::NAN, f64::NAN),
             };
         }
 
@@ -925,6 +945,7 @@ impl DragController {
             y: cy,
             phase: DragPhase::Settling,
             settled: false,
+            requested: (f64::NAN, f64::NAN),
         }
     }
 
@@ -1500,6 +1521,51 @@ mod tests {
         assert!(
             end < 8.0,
             "the window stopped {end}px from the edge, which is not close"
+        );
+    }
+
+    #[test]
+    fn the_published_request_keeps_the_travel_the_edge_map_refused() {
+        // Edge pressure is read as the gap between the pointer's request and the
+        // origin the map allowed, so the two must never be the same number.
+        // Publishing the mapped origin instead would describe a press of zero at
+        // the moment the hand is pushing hardest.
+        let (mut drag, mut frame) = edge_controller();
+        frame.pointer_x = -6.0;
+        let out = drag.advance(&frame);
+        assert_eq!(out.phase, DragPhase::Held);
+        assert_eq!(
+            out.requested,
+            (0.0, 500.0),
+            "the request is the clamp's answer"
+        );
+        assert!(
+            out.x > crate::edge::EDGE_DRAG_FLOOR,
+            "the map let the window reach the boundary at {}",
+            out.x
+        );
+        assert!(
+            out.x < crate::edge::EDGE_REST_GAP,
+            "the map did not refuse any of the travel: {}",
+            out.x
+        );
+        assert!(
+            out.requested.0 < out.x,
+            "the request must sit outside the mapped origin"
+        );
+    }
+
+    #[test]
+    fn a_release_stops_publishing_a_request_so_the_press_drops() {
+        let (mut drag, mut frame) = edge_controller();
+        frame.pointer_x = -6.0;
+        assert!(drag.advance(&frame).requested.0.is_finite());
+        drag.end_drag(frame.now + FRAME_DT);
+        let released = drag.advance(&free_frame(frame.now + 2.0 * FRAME_DT, FRAME_DT));
+        assert!(
+            released.requested.0.is_nan(),
+            "a released pill still reported a request: {:?}",
+            released.requested
         );
     }
 

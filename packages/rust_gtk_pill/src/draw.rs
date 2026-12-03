@@ -189,23 +189,51 @@ fn paint_pill_attached(
     wh: f64,
     paint: impl FnOnce(&cairo::Context),
 ) {
-    let (dsx, dsy) = state.crossing.borrow().scales();
-    let deformed = dsx != 1.0 || dsy != 1.0;
-    if deformed {
-        let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
-        let (dcx, dcy) = (rx + pill_w / 2.0, ry + pill_h / 2.0);
-        if cr.save().is_err() {
-            return;
-        }
-        cr.translate(dcx, dcy);
-        cr.scale(dsx, dsy);
-        cr.translate(-dcx, -dcy);
+    // The *window* half of the influence is deliberately not scaled here: it is
+    // already in the body rect (`PillTransform::body_rect`), anchored per side so
+    // only the edge that met the window moves. Applying it again would multiply the
+    // same squeeze in twice and, being centre-anchored, cancel the asymmetry that
+    // makes it readable as a dent.
+    //
+    // The monitor-crossing half must still be applied, and this is where the two
+    // part company. A display seam is a whole-pill squish about the pill's centre --
+    // it has no body rect and no anchored side -- so the outlines that hang off the
+    // pill (the long-press ring, the flash) have to carry it or they detach from the
+    // body as the pill is squished across a seam. Dropping the whole transform here
+    // to stop the double squeeze also dropped the seam, which is why the crossing
+    // scale is pushed on its own.
+    let transform = pill_paint_transform(state);
+    let scaled = (transform.crossing_x - 1.0).abs() > f64::EPSILON
+        || (transform.crossing_y - 1.0).abs() > f64::EPSILON;
+    if !scaled {
+        paint(cr);
+        return;
     }
-
+    // Symmetric about the laid-out centre: that is what a seam does, and the body
+    // rect's own one-sided dent is painted inside this transform already.
+    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
+    cr.save().ok();
+    cr.translate(rx + pill_w / 2.0, ry + pill_h / 2.0);
+    cr.scale(transform.crossing_x, transform.crossing_y);
+    cr.translate(-(rx + pill_w / 2.0), -(ry + pill_h / 2.0));
     paint(cr);
-    if deformed {
-        let _ = cr.restore();
-    }
+    cr.restore().ok();
+}
+
+/// The one paint-only transform for this frame.
+///
+/// Both deformation sources are composed into one transform here rather than
+/// applied as two nested ones, so a pill crossing a monitor seam while it
+/// straddles an application window edge gets one push/pop around one body instead
+/// of two, with two origins to keep in agreement. The scales do multiply, by
+/// design: that is what `pill_transform` is for. Nothing here moves the pill --
+/// the transform is pushed around the body and popped again -- which is why hit
+/// regions and saved positions are unaffected (issue #428).
+pub(crate) fn pill_paint_transform(state: &PillState) -> rust_pill_shared::boundary::PillTransform {
+    rust_pill_shared::boundary::pill_transform(
+        state.crossing.borrow().scales(),
+        state.boundary.borrow().influence(),
+    )
 }
 
 /// Renders the pill body and its current content (waveform, paused bar,
@@ -223,51 +251,98 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
         return;
     }
 
-    rounded_rect(cr, rx, ry, pill_w, pill_h, radius);
+    // The window the pill is meeting presses the side it met inward, lifts the
+    // border and adds an inner ring. At rest every term here is exactly the value
+    // this code drew before, so an untouched pill keeps its outline to the pixel.
+    let emphasis = pill_paint_transform(state);
+    let (bx, by, bw, bh) = emphasis.body_rect(rx, ry, pill_w, pill_h);
+    // The radius follows the body's shortest side, so the caps stay true capsules at
+    // any dent depth instead of pinching into a rounded rectangle.
+    let body_radius = radius.min(bw.min(bh) * 0.5);
+
+    rounded_rect(cr, bx, by, bw, bh, body_radius);
     cr.set_source_rgba(0.0, 0.0, 0.0, bg_alpha);
     let _ = cr.fill();
 
     rounded_rect(
         cr,
-        rx + 0.5,
-        ry + 0.5,
-        pill_w - 1.0,
-        pill_h - 1.0,
-        radius - 0.5,
+        bx + 0.5,
+        by + 0.5,
+        bw - 1.0,
+        bh - 1.0,
+        (body_radius - 0.5).max(0.0),
     );
-    cr.set_source_rgba(1.0, 1.0, 1.0, BORDER_ALPHA);
+    cr.set_source_rgba(
+        1.0,
+        1.0,
+        1.0,
+        (BORDER_ALPHA * emphasis.border_lift()).min(1.0),
+    );
     cr.set_line_width(1.0);
     let _ = cr.stroke();
 
+    // The ring's stroke width is constant and its *alpha* carries the depth. A
+    // width that grew with the contact made the ring read as a second border
+    // appearing from nowhere, and the pill's own outline is 1px, so a 1.5px ring
+    // at full contact was half again as heavy as the shape it sits inside.
+    let ring_alpha = CONTACT_RING_ALPHA * emphasis.contact;
+    if ring_alpha > 0.0 {
+        let ring = rust_pill_shared::boundary::WINDOW_CONTACT_RING_PX;
+        rounded_rect(
+            cr,
+            bx + ring / 2.0 + 1.0,
+            by + ring / 2.0 + 1.0,
+            (bw - ring - 2.0).max(1.0),
+            (bh - ring - 2.0).max(1.0),
+            (body_radius - ring / 2.0 - 1.0).max(0.0),
+        );
+        cr.set_source_rgba(1.0, 1.0, 1.0, ring_alpha.min(1.0));
+        cr.set_line_width(ring);
+        let _ = cr.stroke();
+    }
+
+    // Everything inside the pill follows the dented body, not the laid-out rect.
+    // Painting the content into `rx..rx+pill_w` while the body had moved would spill
+    // the waveform, the gradient and the loading dots outside their own outline --
+    // visible as a sliver of content hanging past the pressed edge.
+    let beta = body_radius;
     match state.phase.get() {
         Phase::Recording | Phase::Paused if expand_t > 0.1 => {
             // Crossfade the live waveform into the paused bar. `pause_t` is
             // spring-driven so a pause/resume settles instead of hard-cutting.
             let pause_t = state.pause_t.get();
             if pause_t < 0.999 {
-                draw_waveform(cr, rx, ry, pill_w, pill_h, expand_t, 1.0 - pause_t, state);
+                draw_waveform(cr, bx, by, bw, bh, expand_t, 1.0 - pause_t, state);
             }
             if pause_t > 0.001 {
-                draw_paused_bar(cr, rx, ry, pill_w, pill_h, radius, expand_t, pause_t);
+                draw_paused_bar(cr, bx, by, bw, bh, beta, expand_t, pause_t);
             }
-            draw_edge_gradient(cr, rx, ry, pill_w, pill_h, radius, expand_t);
+            draw_edge_gradient(cr, bx, by, bw, bh, beta, expand_t);
         }
         Phase::Loading if expand_t > 0.1 => {
-            draw_loading(cr, rx, ry, pill_w, pill_h, radius, expand_t, state);
+            draw_loading(cr, bx, by, bw, bh, beta, expand_t, state);
         }
         Phase::Idle if expand_t > 0.5 && (state.hovered.get() || state.assistant_active.get()) => {
-            draw_idle_label(cr, rx, ry, pill_w, pill_h, expand_t, state);
+            draw_idle_label(cr, bx, by, bw, bh, expand_t, state);
         }
         _ => {}
     }
 
-    draw_cancel_flash(cr, rx, ry, pill_w, pill_h, state);
+    draw_cancel_flash(cr, bx, by, bw, bh, state);
 
+    // The click region follows the body exactly.
+    //
+    // It used to be the union of the laid-out rect and the body, which is the
+    // worst of both: a strip of pill that is no longer painted stayed clickable on
+    // one side, while the pressed side -- the part under the user's attention --
+    // could fall outside it. The body rect is what was drawn, so it is what can be
+    // clicked. Nothing else moves: the deformation is paint-only, so an undeformed
+    // pill gets the layout rect back unchanged.
     state.click_regions.borrow_mut().push(ClickRegion {
-        x: rx,
-        y: ry,
-        w: pill_w,
-        h: pill_h,
+        x: bx,
+        y: by,
+        w: bw,
+        h: bh,
         action: ClickAction::Pill,
     });
 }

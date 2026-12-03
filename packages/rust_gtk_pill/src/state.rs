@@ -245,6 +245,17 @@ pub(crate) struct PillState {
     /// Crossing-deformation state machine: squeezes the paint briefly when
     /// the pill changes monitors. See rust_pill_shared::deform.
     pub(crate) crossing: RefCell<rust_pill_shared::deform::CrossingDeform>,
+    /// How the application window under the pill shapes it this frame. Paint
+    /// only, and at rest (`scale_x == scale_y == 1.0`) whenever the platform
+    /// cannot name a window or the user asked for reduced motion.
+    pub(crate) boundary: RefCell<rust_pill_shared::boundary::BoundaryRig>,
+    /// The last answer from the application-window query, cached.
+    ///
+    /// That query is an IPC round-trip and is polled; the screen edge is local
+    /// arithmetic that has to be read every frame or the deformation freezes while
+    /// the pill moves. Holding the window answer here lets the two run at their own
+    /// rates instead of tieing the cheap one to the expensive one.
+    pub(crate) boundary_window: std::cell::Cell<rust_pill_shared::boundary::WindowContact>,
     // Latest hover probe (hit test plus pointer position). Motion, enter,
     // leave, and release handlers only record; the frame tick runs the probe
     // through the controller so bursts coalesce into one decision per frame.
@@ -298,6 +309,14 @@ pub(crate) struct PillState {
     // Last window origin the frame tick applied during an X11 drag, so steady
     // frames skip the X round trip. Seeded out of range to force the first move.
     pub(crate) x11_drag_applied: Cell<(i32, i32)>,
+    /// Where the pointer asked the pill to be put, before the clamp and the edge
+    /// ease, in the same root-pixel space as `x11_drag_applied`.
+    ///
+    /// Edge pressure needs the *refused* travel, and the applied origin cannot
+    /// supply it: the ease has already pulled the pill onto the resting line by
+    /// the time a position is applied, so measuring there reads zero exactly when
+    /// a press is strongest. `(NaN, NaN)` when no pointer has been seen.
+    pub(crate) x11_drag_requested: Cell<(f64, f64)>,
     /// Why this pill has no stored position and where a due placement goes.
     pub(crate) anchor: Cell<rust_pill_shared::layout::Anchor>,
     // PlainWayland draws the pill on a maximized overlay window, so dragging
