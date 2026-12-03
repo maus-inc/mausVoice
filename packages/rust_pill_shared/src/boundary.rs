@@ -518,7 +518,10 @@ fn horizontal_proximity(pill: MonitorRect, window: MonitorRect, band: f64) -> Op
     } else {
         (from_right, PRESS_LEFT)
     };
-    if !(gap > 0.0) || gap >= reach {
+    // `gap <= 0.0` is "not approaching", and a NaN from either rectangle has to
+    // read the same way rather than fall through as a comparison that happens to be
+    // false: a NaN gap would otherwise pass this guard and mint a contact from it.
+    if gap.is_nan() || gap <= 0.0 || gap >= reach {
         return None;
     }
     Some((WINDOW_PROXIMITY_CEIL * smoothstep(1.0 - gap / reach), side))
@@ -540,7 +543,10 @@ fn vertical_proximity(pill: MonitorRect, window: MonitorRect, band: f64) -> Opti
     } else {
         (from_bottom, PRESS_TOP)
     };
-    if !(gap > 0.0) || gap >= reach {
+    // `gap <= 0.0` is "not approaching", and a NaN from either rectangle has to
+    // read the same way rather than fall through as a comparison that happens to be
+    // false: a NaN gap would otherwise pass this guard and mint a contact from it.
+    if gap.is_nan() || gap <= 0.0 || gap >= reach {
         return None;
     }
     Some((WINDOW_PROXIMITY_CEIL * smoothstep(1.0 - gap / reach), side))
@@ -3020,6 +3026,21 @@ mod tests {
         assert_eq!(horizontal_depth(inside, window, band), (0.0, 0));
     }
 
+    /// A proximity measurement must not mint a contact out of a NaN gap.
+    ///
+    /// The guard used to be `!(gap > 0.0)`, which is true for a NaN -- and clippy was
+    /// right to flag the construction, because the negation is what made the NaN case
+    /// work by accident rather than by statement. A rectangle with a NaN origin reaches
+    /// here when a platform hands one over; reading it as "not approaching" is the only
+    /// answer that cannot produce a contact from a number that is not one.
+    #[test]
+    fn a_nan_gap_is_not_an_approach() {
+        let window = MonitorRect::without_id(f64::NAN, 300.0, 800.0, 600.0);
+        let pill = MonitorRect::without_id(100.0, 500.0, 120.0, 32.0);
+        assert_eq!(horizontal_proximity(pill, window, 120.0), None);
+        assert_eq!(vertical_proximity(pill, window, 120.0), None);
+    }
+
     /// The lean is painted, so it has to be able to dirty a frame.
     ///
     /// `same_shape` is what the renderers' redraw gate compares against, and it listed
@@ -3084,7 +3105,6 @@ mod tests {
             toward_y: 0,
             depth_x: f64::NAN,
             depth_y: 0.0,
-            ..BoundaryInfluence::at_rest()
         };
         let t = pill_transform((1.0, 1.0), broken);
         assert!(t.lift.is_finite(), "lift must not be NaN");
