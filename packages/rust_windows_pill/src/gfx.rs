@@ -402,12 +402,12 @@ impl Gfx {
                 return;
             };
             let Ok(sink) = geom.Open() else { return };
-            sink.BeginFigure(
-                vec2(points[0].0 as f32, points[0].1 as f32),
-                D2D1_FIGURE_BEGIN_FILLED,
-            );
+            // `vec2` takes f64 and narrows inside, which is the one place this module
+            // converts: casting at the call site as well produces `f32` arguments for a
+            // signature that wants f64.
+            sink.BeginFigure(vec2(points[0].0, points[0].1), D2D1_FIGURE_BEGIN_FILLED);
             for (x, y) in &points[1..] {
-                sink.AddLine(vec2(*x as f32, *y as f32));
+                sink.AddLine(vec2(*x, *y));
             }
             // Closed, not open: the fill rule treats an open figure as implicitly
             // closed but a stroke does not, so an open one would leave a gap at the

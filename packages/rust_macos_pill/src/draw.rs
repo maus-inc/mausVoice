@@ -1,4 +1,4 @@
-use crate::gfx::{self, Ctx};
+use crate::gfx::{self, trace_contour, Ctx};
 use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 
 use crate::constants::*;
