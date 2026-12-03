@@ -1178,7 +1178,7 @@ export type DictationTake = CancellableDictationTake & {
   cancelled: boolean;
   /**
    * Whether ending this take gives the surface back. Agent mode keeps its refs
-   * across turns so the conversation stays open; a dictation take own its
+   * across turns so the conversation stays open; a dictation take owns its
    * session until its transcript has landed.
    */
   retiresSurface: boolean;
