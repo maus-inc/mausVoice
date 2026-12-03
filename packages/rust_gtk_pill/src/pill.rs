@@ -3471,13 +3471,13 @@ mod painted_deformation_tests {
             Mutex::new(sender)
         });
         let (tx, rx) = mpsc::channel();
-        sender
-            .lock()
-            .expect("gtk owner")
-            .send(Box::new(move || {
-                let _ = tx.send(body());
-            }))
-            .expect("gtk owner is alive");
+        let handle = sender.lock().expect("gtk owner");
+        let job = Box::new(move || {
+            let _ = tx.send(body());
+        });
+        let sent = handle.send(job);
+        drop(handle);
+        sent.expect("gtk owner is alive");
         rx.recv().expect("gtk owner answered")
     }
 

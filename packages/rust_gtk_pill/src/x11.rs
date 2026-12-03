@@ -237,11 +237,10 @@ fn cover_verdict(
         rect.2 as f64,
         rect.3 as f64,
     );
-    Some(if is_desktop {
-        WindowCover::shell(cover)
-    } else {
-        WindowCover::of(cover)
-    })
+    if is_desktop {
+        return Some(WindowCover::shell(cover));
+    }
+    Some(WindowCover::of(cover))
 }
 
 /// The `_NET_WM_WINDOW_TYPE` atoms of a window, or an empty list.
@@ -2081,29 +2080,29 @@ mod cover_verdict_tests {
         // The frame is resolved to the client first, so the comparison is against
         // the client id rather than the id the root child carries.
         let attrs = attributes(VIEWABLE, 800, 600);
-        assert!(cover_verdict(
+        let none = cover_verdict(
             Some(&attrs),
             Some(CLIENT),
             CLIENT,
             (0, 0, 800, 600),
             (10.0, 10.0),
             false,
-        )
-        .is_none());
+        );
+        assert!(none.is_none());
     }
 
     #[test]
     fn a_window_the_point_misses_is_not_the_boundary() {
         let attrs = attributes(VIEWABLE, 800, 600);
-        assert!(cover_verdict(
+        let none = cover_verdict(
             Some(&attrs),
             Some(OWN),
             CLIENT,
             (0, 0, 800, 600),
             (900.0, 10.0),
             false,
-        )
-        .is_none());
+        );
+        assert!(none.is_none());
     }
 
     #[test]
@@ -2111,15 +2110,15 @@ mod cover_verdict_tests {
         // Override-redirect windows sit above the manager's clients and are not
         // edges a user meets: a context menu under the pill must not deform it.
         let attrs = popup(200, 100);
-        assert!(cover_verdict(
+        let none = cover_verdict(
             Some(&attrs),
             Some(OWN),
             CLIENT,
             (0, 0, 200, 100),
             (10.0, 10.0),
             false,
-        )
-        .is_none());
+        );
+        assert!(none.is_none());
     }
 
     #[test]
