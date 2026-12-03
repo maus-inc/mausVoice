@@ -5,8 +5,8 @@ import { FormattedMessage, useIntl } from "react-intl";
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
+  useMemo,
   useState,
   type ReactNode,
 } from "react";
@@ -373,18 +373,21 @@ export const SettingsLayout = () => {
   );
 
   const clearQuery = useCallback(() => setQuery(""), []);
+  const searching = query.trim().length > 0;
   const {
     highlight,
     paneResetKey,
     focusSetting,
     requestFocus,
     cancelPendingFocus,
+    closedByHit,
   } = useSettingsAnchor(
     location.hash,
     activePage?.id,
     availability,
     clearQuery,
     location.pathname,
+    searching,
   );
   useRememberLastSettingsPage(activePage);
   useSearchShortcut(searchInput);
@@ -396,10 +399,9 @@ export const SettingsLayout = () => {
     setQuery("");
   }, [location.pathname]);
 
-  const searchState = useRef({ open: false, hash: "", byHit: false });
   const openHit = (hit: SettingHit) => {
     requestFocus(hit.entry.key);
-    searchState.current.byHit = true;
+    closedByHit();
     setQuery("");
     const target = `${settingsPagePath(hit.entry.page)}#${settingAnchorId(
       hit.entry.key,
@@ -416,41 +418,12 @@ export const SettingsLayout = () => {
     navigate(target);
   };
 
-  const searching = query.trim().length > 0;
   // The results panel is another content under the band, which its title
   // says. Like a page change it opens at the top: typed on a scrolled page,
   // the first matches would otherwise sit above the offset the page was read
   // at. When the page comes back the key is the anchor hook's again, so a
   // live anchor still owns the scroll.
   const paneKey = searching ? "search-results" : paneResetKey;
-  // Closed by hand on a page whose address names a row, the page would come
-  // back at the results' offset while the address still names the row: the
-  // hash effect runs only on a navigation. So the row is brought back into
-  // view. A hit brings its own row in on the way out, so that closing is
-  // left alone.
-  useEffect(() => {
-    const state = searchState.current;
-    if (searching) {
-      if (!state.open) {
-        state.open = true;
-        state.hash = location.hash;
-        state.byHit = false;
-      }
-      return;
-    }
-    if (!state.open) {
-      return;
-    }
-    state.open = false;
-    const anchor = location.hash.replace(/^#/, "");
-    if (
-      !state.byHit &&
-      location.hash === state.hash &&
-      anchor.startsWith("setting-")
-    ) {
-      focusSetting(anchor.slice(8));
-    }
-  }, [searching, location.hash, focusSetting]);
   return (
     <SettingsFocusContext.Provider value={focusSetting}>
       <SettingsHighlightContext.Provider value={highlight}>

@@ -104,9 +104,9 @@ would have to reproduce.
    on does not move them, and clearing the query hands the key back, so the
    page returns at the top unless a live anchor owns the scroll. The hash
    effect runs only on a navigation, so when the results close by hand on an
-   unchanged address that names a row, the page asks the hook for that row
+   unchanged address that names a row, the anchor hook brings that row back
    itself; a hit closes them on its way to a row and brings it in already,
-   so that closing is not asked again.
+   so that closing is left alone.
 10. Below a 420px window height the band does not collapse. The query is one
    named constant that the engine and the shell both read: the engine writes
    no progress there, so the subtitle stays live, and the shell's rule that

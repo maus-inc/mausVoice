@@ -68,6 +68,13 @@ export const useSettingsAnchor = (
    * reset by this hook, which suits a caller that owns no pane.
    */
   pagePath?: string,
+  /**
+   * Whether search results stand in for the page just now. Closed by hand
+   * on an unchanged address that names a row, they would leave the page at
+   * their own offset while the address still names the row, since the hash
+   * effect runs only on a navigation; the hook brings that row back.
+   */
+  searching = false,
 ) => {
   const [highlight, setHighlight] = useState<string | null>(null);
   const { reportAnchorLookup, paneResetKey } = useAnchorScrollOwner(
@@ -132,6 +139,7 @@ export const useSettingsAnchor = (
     },
     [clearQuery],
   );
+  const closedByHit = useSearchCloseAnchor(hash, searching, focusSetting);
 
   const requestFocus = useCallback((key: string) => {
     requestedFocus.current = { key, origin: document.activeElement };
@@ -180,5 +188,48 @@ export const useSettingsAnchor = (
     focusSetting,
     requestFocus,
     cancelPendingFocus,
+    closedByHit,
   };
+};
+
+/**
+ * Brings the addressed row back when the search results close by hand on an
+ * unchanged address that names a row, for a caller whose results stand in
+ * for the page. A hit closes the results on its way to a row and brings it
+ * in already, so it marks that closing through the returned callback, and
+ * the row is not brought in twice.
+ */
+export const useSearchCloseAnchor = (
+  hash: string,
+  searching: boolean,
+  focusSetting: (key: string) => void,
+) => {
+  const state = useRef({ open: false, hash: "", byHit: false });
+  const closedByHit = useCallback(() => {
+    state.current.byHit = true;
+  }, []);
+  useEffect(() => {
+    const current = state.current;
+    if (searching) {
+      if (!current.open) {
+        current.open = true;
+        current.hash = hash;
+        current.byHit = false;
+      }
+      return;
+    }
+    if (!current.open) {
+      return;
+    }
+    current.open = false;
+    const anchor = anchorIdOf(hash);
+    if (
+      !current.byHit &&
+      hash === current.hash &&
+      anchor.startsWith("setting-")
+    ) {
+      focusSetting(anchor.slice("setting-".length));
+    }
+  }, [hash, searching, focusSetting]);
+  return closedByHit;
 };
