@@ -6400,7 +6400,7 @@ mod cpal_impl {
 
         #[test]
         fn a_wake_seed_is_only_taken_at_its_own_rate() {
-            let manager = LocalRecordingManager::new();
+            let manager = LocalRecordingManager::default();
             manager.set_wake_seed(1_000, 48_000, vec![0.25; 4]);
 
             assert!(manager.take_wake_seed_for(16_000).is_none());
