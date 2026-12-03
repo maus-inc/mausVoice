@@ -59,8 +59,8 @@ describe("LocalTranscriptionSidecar abort handling", () => {
         return Promise.resolve(json({ sessionId: "s1" }));
       }
       if (call.endsWith("/finalize")) {
-        expect(init?.signal).toBe(controller.signal);
         controller.abort();
+        expect(init?.signal?.aborted).toBe(true);
         return Promise.reject(new DOMException("aborted", "AbortError"));
       }
       return Promise.resolve(json({}));
@@ -133,8 +133,8 @@ describe("LocalTranscriptionSidecar abort handling", () => {
         return Promise.resolve(json({ sessionId: "s2" }));
       }
       if (call.endsWith("/chunks")) {
-        expect(init?.signal).toBe(controller.signal);
         controller.abort();
+        expect(init?.signal?.aborted).toBe(true);
         return Promise.reject(new DOMException("aborted", "AbortError"));
       }
       return Promise.resolve(json({}));

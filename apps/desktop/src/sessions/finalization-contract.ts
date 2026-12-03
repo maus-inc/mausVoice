@@ -83,7 +83,7 @@ export const finalizeTimedOutWarning = (timeoutMs: number): string =>
  */
 export const finalizeFailedWarning = (error: unknown): string => {
   const raw = error instanceof Error ? error.message : String(error);
-  const reason = raw.split("\n")[0].trim();
+  const reason = raw.split(/\r\n|\r|\n/)[0].trim();
   const capped = reason.length > 240 ? `${reason.slice(0, 237)}...` : reason;
   const intl = getIntl();
   return intl.formatMessage(
@@ -92,7 +92,12 @@ export const finalizeFailedWarning = (error: unknown): string => {
       defaultMessage: "Transcription failed: {reason}.",
     },
     {
-      reason: capped || intl.formatMessage({ defaultMessage: "unknown error" }),
+      reason:
+        capped ||
+        intl.formatMessage({
+          id: "unknown_error",
+          defaultMessage: "unknown error",
+        }),
     },
   );
 };

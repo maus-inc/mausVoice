@@ -352,6 +352,11 @@ impl TranscriptionEngine {
                     .map(|device| device.name)
                     .unwrap_or_else(|_| self.mode.as_str().to_ascii_uppercase())
             };
+            // Device resolution can block. A DELETE or a deadline that lands
+            // while it runs must not turn into a successful empty transcript.
+            if let Some(reason) = deadline.abort_reason() {
+                return Err(abort_message(reason, self.inference_timeout));
+            }
             return Ok(TranscriptionOutput {
                 text: String::new(),
                 inference_device,
