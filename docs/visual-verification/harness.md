@@ -130,7 +130,7 @@ Selectors that survive a copy change, in the order to prefer them:
 | --- | --- |
 | Sidebar entries | `nav[aria-label="Dashboard navigation"] [role="button"]:has-text("History")` |
 | Settings rail | `nav.settings-layout-navigation a[href="/dashboard/settings/system"]` |
-| A transcript's actions | `main button[aria-label="View transcription details"]` |
+| A transcript's actions menu | `[data-transcription-row='transcription-email'] button[aria-haspopup='menu']` |
 | The Home history block | `#home-recent-transcriptions-heading` |
 
 Prefer `href` and `data-*` attributes over visible text: the text is translated, so
