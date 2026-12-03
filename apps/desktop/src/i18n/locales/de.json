@@ -1397,7 +1397,7 @@
   "view_full_prompt": "Vollständige Eingabeaufforderung anzeigen",
   "view_on_github": "Auf GitHub ansehen",
   "view_past_releases": "Frühere Versionen ansehen",
-  "voice_activation": "Voice activation",
+  "voice_activation": "Sprachaktivierung",
   "voice_activation_could_not_start_check_that_the_local_model": "Die Sprachaktivierung konnte nicht starten. Prüfe, ob das lokale Modell heruntergeladen ist und ein Mikrofon verfügbar ist, und versuche es dann erneut.",
   "voice_activation_sections": "Abschnitte der Sprachaktivierung",
   "voice_activation_sensitivity": "Empfindlichkeit der Sprachaktivierung",

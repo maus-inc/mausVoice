@@ -83,6 +83,10 @@ fn normalize_with_map(input: &str, token_index: usize) -> (String, Vec<usize>) {
     let mut map = Vec::with_capacity(composed.len());
     let mut pending_space = false;
     for character in composed.chars() {
+        let character = match character {
+            '\u{2018}' | '\u{2019}' | '\u{02BC}' | '\u{FF07}' => '\'',
+            other => other,
+        };
         let is_separator = !(character.is_alphanumeric() || character == '\'' || character == '-');
         if is_separator {
             pending_space = true;
@@ -121,8 +125,9 @@ pub fn phrase_detected(text: &str, phrase: &str) -> bool {
     }
     // CJK text has no spaces, so a CJK phrase is a single "word" and the run
     // match above never fires. Mirror the substring policy phrase_span_fraction
-    // uses so detection and boundary placement agree.
-    phrase.chars().any(is_cjk) && text.contains(phrase)
+    // uses so detection and boundary placement agree, and ignore whitespace so a
+    // separated phrase still matches an unspaced transcript.
+    phrase.chars().any(is_cjk) && cjk_compact_span(text, phrase).is_some()
 }
 
 /// Character span of the first whole-word run matching `phrase`, as fractions
@@ -178,16 +183,44 @@ pub fn phrase_span_fraction(text: &str, phrase: &str) -> Option<(f64, f64)> {
         }
     }
     // CJK text has no spaces, so a CJK phrase is one "word" and the run match
-    // above never fires. A substring match is safe there because CJK characters
-    // are not part of a Latin word.
+    // above never fires. A whitespace-insensitive match is safe there because
+    // CJK characters are not part of a Latin word.
     if phrase.chars().any(is_cjk) {
-        if let Some(byte_index) = text.find(phrase) {
-            let begin = text[..byte_index].chars().count();
-            let end = begin + phrase.chars().count();
+        if let Some((begin, end)) = cjk_compact_span(text, phrase) {
             return Some((begin as f64 / total as f64, end as f64 / total as f64));
         }
     }
     None
+}
+
+/// Character span of a CJK phrase in `text`, ignoring whitespace on both sides.
+///
+/// CJK text has no spaces, so an ASR transcript can glue the phrase's words
+/// together even when the configured phrase has a separator. Removing whitespace
+/// from both sides lets `你好 世界` match `你好世界`. The returned offsets are
+/// char positions in `text`, so the caller can convert them to fractions.
+fn cjk_compact_span(text: &str, phrase: &str) -> Option<(usize, usize)> {
+    let compact_phrase: String = phrase.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact_phrase.is_empty() {
+        return None;
+    }
+    let mut compact = String::new();
+    let mut map: Vec<usize> = Vec::new();
+    for (char_index, character) in text.chars().enumerate() {
+        if character.is_whitespace() {
+            continue;
+        }
+        let start = compact.len();
+        compact.push(character);
+        for _ in start..compact.len() {
+            map.push(char_index);
+        }
+    }
+    let byte_index = compact.find(&compact_phrase)?;
+    let begin = *map.get(byte_index)?;
+    let end_byte = byte_index + compact_phrase.len();
+    let end = map.get(end_byte.saturating_sub(1)).copied()? + 1;
+    Some((begin, end))
 }
 
 /// Locate a phrase in the recogniser's timed tokens and return its start and end
@@ -298,8 +331,13 @@ mod tests {
     }
 
     #[test]
-    fn normalization_treats_unicode_punctuation_as_separators() {
-        assert_eq!(normalize_phrase("don\u{2019}t stop"), "don t stop");
+    fn normalization_treats_curly_apostrophes_as_apostrophes() {
+        assert_eq!(normalize_phrase("don\u{2019}t stop"), "don't stop");
+        assert_eq!(normalize_phrase("don\u{02BC}t stop"), "don't stop");
+    }
+
+    #[test]
+    fn normalization_treats_other_unicode_punctuation_as_separators() {
         assert_eq!(normalize_phrase("start\u{2013}stop"), "start stop");
     }
 
@@ -317,6 +355,7 @@ mod tests {
     fn phrase_detection_matches_cjk_substrings() {
         assert!(phrase_detected("你好世界", "你好"));
         assert!(phrase_detected("请说停止吧", "停止"));
+        assert!(phrase_detected("你好世界", "你好 世界"));
         assert!(!phrase_detected("hello world", "你好"));
     }
 
@@ -340,6 +379,10 @@ mod tests {
         assert_eq!(start, 0.0);
         assert!((end - 0.5).abs() < 1e-9);
         assert_eq!(phrase_span_fraction("你好世界", "世界"), Some((0.5, 1.0)));
+        assert_eq!(
+            phrase_span_fraction("你好世界", "你好 世界"),
+            Some((0.0, 1.0))
+        );
     }
 
     #[test]

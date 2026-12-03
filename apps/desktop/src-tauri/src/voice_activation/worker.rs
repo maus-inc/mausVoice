@@ -163,6 +163,154 @@ fn prune_maps(maps: &mut Vec<ChunkMap>, sidecar_samples: u64) {
     maps.retain(|map| map.sidecar_start + map.sidecar_len > minimum);
 }
 
+/// Mutable state for one worker thread, kept in a struct so `run` stays a
+/// thin loop and each step reads as a single operation.
+struct Worker {
+    sensitivity: Sensitivity,
+    sample_rate: u32,
+    client: VoiceActivationClient,
+    session_id: String,
+    app: AppHandle,
+    stop: Arc<AtomicBool>,
+    state: Arc<Mutex<VaState>>,
+    recorder: Arc<dyn crate::platform::Recorder>,
+    start_phrase: String,
+    stop_phrase: String,
+    guard_samples: u64,
+    machine: VoiceActivationMachine,
+    ring: DetectionRing,
+    pending: Vec<f32>,
+    maps: Vec<ChunkMap>,
+    sidecar_samples: u64,
+    consecutive_failures: u32,
+    wake_since: Option<Instant>,
+    was_manual: bool,
+}
+
+impl Worker {
+    fn publish(&mut self, event: VaEvent) {
+        publish(&self.app, &self.state, &mut self.machine, event);
+    }
+
+    /// Adds one capture chunk to the detection ring and the sidecar batch, and
+    /// returns true when the batch is large enough to send.
+    fn ingest(&mut self, samples: &[f32], offset: u64) -> bool {
+        // A manual recording owns the microphone. Stop feeding the sidecar and
+        // start a fresh stream so the manual take cannot produce a wake or stop
+        // segment, and resume on a clean timeline when it ends.
+        let manual = self.machine.state() == VaState::Armed && self.recorder.is_recording();
+        if manual != self.was_manual {
+            if manual {
+                self.reset_stream();
+            }
+            self.was_manual = manual;
+        }
+
+        self.ring.push(samples, offset);
+        if !manual {
+            let resampled = resample_linear(samples, self.sample_rate, TARGET_RATE);
+            if !resampled.is_empty() {
+                self.maps.push(ChunkMap {
+                    sidecar_start: self.sidecar_samples,
+                    sidecar_len: resampled.len() as u64,
+                    device_start: offset,
+                    device_len: samples.len() as u64,
+                });
+                self.sidecar_samples += resampled.len() as u64;
+                self.pending.extend_from_slice(&resampled);
+            }
+        }
+        self.pending.len() >= APPEND_BATCH_SAMPLES
+    }
+
+    fn reset_stream(&mut self) {
+        self.pending.clear();
+        self.maps.clear();
+        self.sidecar_samples = 0;
+        self.client.delete(&self.session_id);
+        match self.client.create_stream(self.sensitivity) {
+            Ok(created) => self.session_id = created,
+            Err(error) => {
+                log::warn!("voice activation stream reset failed: {error}");
+                self.record_failure();
+            }
+        }
+    }
+
+    fn flush(&mut self) {
+        let batch = std::mem::take(&mut self.pending);
+        match self.client.append_chunk(&self.session_id, &batch) {
+            Ok(segments) => {
+                if self.consecutive_failures > 0 && self.machine.state() == VaState::Unavailable {
+                    self.publish(VaEvent::Recover);
+                    self.publish(VaEvent::Ready);
+                }
+                self.consecutive_failures = 0;
+                self.process_segments(&segments);
+            }
+            Err(error) => {
+                log::warn!(
+                    "voice activation request failed ({}/{MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES}): {error}",
+                    self.consecutive_failures + 1
+                );
+                self.record_failure();
+            }
+        }
+    }
+
+    fn process_segments(&mut self, segments: &[VoiceActivationSegment]) {
+        for segment in segments {
+            if self.stop.load(Ordering::SeqCst) {
+                break;
+            }
+            process_segment(
+                &self.app,
+                &self.state,
+                &mut self.machine,
+                self.recorder.as_ref(),
+                segment,
+                &self.maps,
+                &self.ring,
+                &self.start_phrase,
+                &self.stop_phrase,
+                self.guard_samples,
+            );
+        }
+    }
+
+    /// Counts one sidecar failure and reports the worker unavailable once the
+    /// threshold is reached, so the UI never shows an armed detector with no
+    /// working audio path.
+    fn record_failure(&mut self) {
+        self.consecutive_failures += 1;
+        if self.consecutive_failures >= MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES
+            && self.machine.state() != VaState::Unavailable
+        {
+            self.consecutive_failures = 0;
+            self.publish(VaEvent::Failed(UnavailableReason::Worker));
+        }
+    }
+
+    fn finish_iteration(&mut self) {
+        prune_maps(&mut self.maps, self.sidecar_samples);
+        reconcile_recording(
+            &self.app,
+            &self.state,
+            &mut self.machine,
+            self.recorder.as_ref(),
+            &mut self.wake_since,
+        );
+    }
+
+    fn shutdown(&mut self) {
+        // Best effort: a disable should not leave a detector and its audio
+        // buffer alive in the sidecar until the idle sweeper catches it.
+        let _ = self.client.finalize(&self.session_id);
+        self.client.delete(&self.session_id);
+        self.publish(VaEvent::Disable);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run(
     sensitivity: Sensitivity,
@@ -170,144 +318,51 @@ fn run(
     stop_phrase: String,
     sample_rate: u32,
     client: VoiceActivationClient,
-    mut session_id: String,
+    session_id: String,
     app: AppHandle,
     receiver: std::sync::mpsc::Receiver<(Vec<f32>, u64)>,
     stop: Arc<AtomicBool>,
     state: Arc<Mutex<VaState>>,
     recorder: Arc<dyn crate::platform::Recorder>,
 ) {
-    let mut machine = VoiceActivationMachine::new(sensitivity);
-    let guard_samples =
-        (sensitivity.profile().guard.as_millis() as u64) * u64::from(sample_rate) / 1000;
-    let mut ring = DetectionRing::new(sample_rate, DETECTION_RING_SECONDS);
-    let mut pending: Vec<f32> = Vec::new();
-    let mut maps: Vec<ChunkMap> = Vec::new();
-    let mut sidecar_samples = 0u64;
-    let mut consecutive_failures = 0u32;
-    let mut wake_since: Option<Instant> = None;
-    let mut was_manual = false;
-    publish(&app, &state, &mut machine, VaEvent::Enable);
-    publish(&app, &state, &mut machine, VaEvent::Ready);
+    let mut worker = Worker {
+        sensitivity,
+        sample_rate,
+        client,
+        session_id,
+        app,
+        stop,
+        state,
+        recorder,
+        start_phrase,
+        stop_phrase,
+        guard_samples: (sensitivity.profile().guard.as_millis() as u64) * u64::from(sample_rate)
+            / 1000,
+        machine: VoiceActivationMachine::new(sensitivity),
+        ring: DetectionRing::new(sample_rate, DETECTION_RING_SECONDS),
+        pending: Vec::new(),
+        maps: Vec::new(),
+        sidecar_samples: 0,
+        consecutive_failures: 0,
+        wake_since: None,
+        was_manual: false,
+    };
+    worker.publish(VaEvent::Enable);
+    worker.publish(VaEvent::Ready);
 
-    while !stop.load(Ordering::SeqCst) {
+    while !worker.stop.load(Ordering::SeqCst) {
         let flush = match receiver.recv_timeout(Duration::from_millis(200)) {
-            Ok((samples, offset)) => {
-                // A manual recording owns the microphone. Stop feeding the
-                // sidecar and start a fresh stream so the manual take cannot
-                // produce a wake or stop segment, and resume on a clean timeline
-                // when it ends.
-                let manual = machine.state() == VaState::Armed && recorder.is_recording();
-                if manual != was_manual {
-                    if manual {
-                        pending.clear();
-                        maps.clear();
-                        sidecar_samples = 0;
-                        client.delete(&session_id);
-                        match client.create_stream(sensitivity) {
-                            Ok(created) => session_id = created,
-                            Err(error) => {
-                                log::warn!("voice activation stream reset failed: {error}");
-                                consecutive_failures += 1;
-                                if consecutive_failures >= MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES
-                                    && machine.state() != VaState::Unavailable
-                                {
-                                    consecutive_failures = 0;
-                                    publish(
-                                        &app,
-                                        &state,
-                                        &mut machine,
-                                        VaEvent::Failed(UnavailableReason::Worker),
-                                    );
-                                }
-                            }
-                        }
-                    }
-                    was_manual = manual;
-                }
-
-                ring.push(&samples, offset);
-                if !manual {
-                    let resampled = resample_linear(&samples, sample_rate, TARGET_RATE);
-                    if !resampled.is_empty() {
-                        maps.push(ChunkMap {
-                            sidecar_start: sidecar_samples,
-                            sidecar_len: resampled.len() as u64,
-                            device_start: offset,
-                            device_len: samples.len() as u64,
-                        });
-                        sidecar_samples += resampled.len() as u64;
-                        pending.extend_from_slice(&resampled);
-                    }
-                }
-                pending.len() >= APPEND_BATCH_SAMPLES
-            }
-            Err(RecvTimeoutError::Timeout) => !pending.is_empty(),
+            Ok((samples, offset)) => worker.ingest(&samples, offset),
+            Err(RecvTimeoutError::Timeout) => !worker.pending.is_empty(),
             Err(RecvTimeoutError::Disconnected) => break,
         };
-
-        if flush && !pending.is_empty() {
-            let batch = std::mem::take(&mut pending);
-            match client.append_chunk(&session_id, &batch) {
-                Ok(segments) => {
-                    if consecutive_failures > 0 && machine.state() == VaState::Unavailable {
-                        publish(&app, &state, &mut machine, VaEvent::Recover);
-                        publish(&app, &state, &mut machine, VaEvent::Ready);
-                    }
-                    consecutive_failures = 0;
-                    for segment in &segments {
-                        if stop.load(Ordering::SeqCst) {
-                            break;
-                        }
-                        process_segment(
-                            &app,
-                            &state,
-                            &mut machine,
-                            recorder.as_ref(),
-                            segment,
-                            &maps,
-                            &ring,
-                            &start_phrase,
-                            &stop_phrase,
-                            guard_samples,
-                        );
-                    }
-                }
-                Err(error) => {
-                    consecutive_failures += 1;
-                    log::warn!(
-                        "voice activation request failed ({consecutive_failures}/{MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES}): {error}"
-                    );
-                    if consecutive_failures >= MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES
-                        && machine.state() != VaState::Unavailable
-                    {
-                        consecutive_failures = 0;
-                        publish(
-                            &app,
-                            &state,
-                            &mut machine,
-                            VaEvent::Failed(UnavailableReason::Worker),
-                        );
-                    }
-                }
-            }
+        if flush {
+            worker.flush();
         }
-
-        prune_maps(&mut maps, sidecar_samples);
-        reconcile_recording(
-            &app,
-            &state,
-            &mut machine,
-            recorder.as_ref(),
-            &mut wake_since,
-        );
+        worker.finish_iteration();
     }
 
-    // Best effort: a disable should not leave a detector and its audio buffer
-    // alive in the sidecar until the idle sweeper catches it.
-    let _ = client.finalize(&session_id);
-    client.delete(&session_id);
-    publish(&app, &state, &mut machine, VaEvent::Disable);
+    worker.shutdown();
 }
 
 #[allow(clippy::too_many_arguments)]

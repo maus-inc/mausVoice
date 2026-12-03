@@ -76,9 +76,12 @@ export type VoiceActivationPhraseError =
  * Apostrophes and hyphens stay because they are part of words such as "don't"
  * and "start-stop".
  */
+const APOSTROPHES = /[\u2018\u2019\u02BC\uFF07]/g;
+
 export const normalizePhrase = (input: string): string =>
   input
     .normalize("NFC")
+    .replace(APOSTROPHES, "'")
     .replace(/[^\p{L}\p{M}\p{N}'-]+/gu, " ")
     .trim()
     .toLowerCase();
@@ -174,32 +177,28 @@ export const trimVoiceActivationPhrases = (
   return { text, stopped };
 };
 
-export type VoiceActivationTranscriptPreferences = {
-  voiceActivationEnabled?: boolean | null;
-  voiceActivationStartPhrase?: string | null;
-  voiceActivationStopPhrase?: string | null;
+export type VoiceActivationPhrases = {
+  startPhrase: string;
+  stopPhrase: string;
 };
 
 /**
- * Trims both phrases from a final transcript when the feature is enabled and
- * both phrases are set. Returns the text unchanged otherwise, so a manual take
- * or a take with a missing phrase never loses words.
+ * Trims the phrases the take was armed with.
+ *
+ * The caller only passes phrases for a take voice activation started, so a
+ * manual take never loses words. Reading the phrases captured at take start,
+ * rather than the current preferences, means disabling the feature or editing a
+ * phrase while the take transcribes cannot leave the spoken phrase behind.
  */
 export const trimVoiceActivationTranscript = (
   transcript: string,
-  preferences: VoiceActivationTranscriptPreferences | null | undefined,
+  phrases: VoiceActivationPhrases | null | undefined,
 ): string => {
-  if (
-    !preferences?.voiceActivationEnabled ||
-    !preferences.voiceActivationStartPhrase ||
-    !preferences.voiceActivationStopPhrase
-  ) {
-    return transcript;
-  }
+  if (!phrases) return transcript;
   return trimVoiceActivationPhrases(
     transcript,
-    preferences.voiceActivationStartPhrase,
-    preferences.voiceActivationStopPhrase,
+    phrases.startPhrase,
+    phrases.stopPhrase,
   ).text;
 };
 

@@ -28,7 +28,10 @@ import {
   isEphemeralSessionActive,
   isPersistenceAllowed,
 } from "../utils/incognito.utils";
-import { trimVoiceActivationTranscript } from "../utils/voice-activation.utils";
+import {
+  trimVoiceActivationTranscript,
+  type VoiceActivationPhrases,
+} from "../utils/voice-activation.utils";
 import {
   coerceToDictationLanguage,
   mapDictationLanguageToWhisperLanguage,
@@ -63,7 +66,6 @@ import { getToneById, getToneConfig } from "../utils/tone.utils";
 import {
   getMyDictationLanguage,
   getMyEffectiveUserId,
-  getMyUserPreferences,
   getMyUserName,
   loadMyEffectiveDictationLanguage,
 } from "../utils/user.utils";
@@ -107,6 +109,9 @@ export type TranscribeAudioInput = {
   /** True only for a recording started by voice activation, so phrase trimming
    *  never touches manual dictation, imported audio or batch sessions. */
   activationOrigin?: boolean;
+  /** Phrases the voice-activated take was armed with. Present only for a take
+   *  voice activation started, so the trim matches what the worker detected. */
+  activationPhrases?: VoiceActivationPhrases | null;
   trace?: PipelineTrace | null;
   /** Optional style id for fast transcription-time styling (no LLM). */
   toneId?: string | null;
@@ -339,10 +344,10 @@ export const transcribeAudio = async (
     `Transcription complete in ${Math.round(transcribeDuration)}ms (${rawTranscript.length} raw chars, ${sanitizedTranscript.length} sanitized chars, mode=${transcribeOutput.metadata?.transcriptionMode ?? "unknown"})`,
   );
 
-  const deliveredTranscript = input.activationOrigin
+  const deliveredTranscript = input.activationPhrases
     ? trimVoiceActivationTranscript(
         sanitizedTranscript,
-        getMyUserPreferences(state),
+        input.activationPhrases,
       )
     : sanitizedTranscript;
 

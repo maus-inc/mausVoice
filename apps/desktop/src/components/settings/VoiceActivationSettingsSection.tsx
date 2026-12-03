@@ -56,6 +56,7 @@ import {
 } from "../../actions/voice-activation.actions";
 import { useAppStore } from "../../store";
 import { getMyUserPreferences } from "../../utils/user.utils";
+import { getLogger } from "../../utils/log.utils";
 import type { AppState } from "../../state/app.state";
 import {
   DEFAULT_VOICE_ACTIVATION_START_PHRASE,
@@ -303,6 +304,8 @@ type PhraseRecorderProps = {
   draftPhrase: string;
   onClose: () => void;
   onUse: (phrase: string) => void;
+  /** Reports how many clips this flow recorded, so the caption counts transient samples too. */
+  onRecordedCount?: (count: number) => void;
 };
 
 const defaultPhraseFor = (kind: VoiceActivationSampleKind): string =>
@@ -371,6 +374,9 @@ const DerivedPhraseField = ({
  */
 const usePhraseRecorderState = (open: boolean) => {
   const panelRef = useRef<HTMLDivElement>(null);
+  // Bumped on open and close, so a capture that finishes after the panel was
+  // closed is discarded and its sample deleted instead of being saved.
+  const generationRef = useRef(0);
   const [busy, setBusy] = useState(false);
   const [recordings, setRecordings] = useState<
     { id: string | null; transcript: string }[]
@@ -379,6 +385,7 @@ const usePhraseRecorderState = (open: boolean) => {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    generationRef.current += 1;
     if (!open) return;
     setRecordings([]);
     setDerived("");
@@ -390,6 +397,7 @@ const usePhraseRecorderState = (open: boolean) => {
 
   return {
     panelRef,
+    generationRef,
     busy,
     setBusy,
     recordings,
@@ -406,15 +414,18 @@ const usePhraseRecording = ({
   draftPhrase,
   onUse,
   onClose,
+  onRecordedCount,
   state,
 }: {
   kind: VoiceActivationSampleKind;
   draftPhrase: string;
   onUse: (phrase: string) => void;
   onClose: () => void;
+  onRecordedCount?: (count: number) => void;
   state: ReturnType<typeof usePhraseRecorderState>;
 }) => {
   const {
+    generationRef,
     busy,
     setBusy,
     recordings,
@@ -431,12 +442,20 @@ const usePhraseRecording = ({
       : defaultPhraseFor(kind);
 
   const record = async () => {
+    const generation = generationRef.current;
     setBusy(true);
     setError(null);
     try {
       const sample = await recordVoiceActivationSample(kind, target);
+      if (generation !== generationRef.current) {
+        if (sample.id) {
+          void deleteVoiceActivationSample(sample.id).catch(() => undefined);
+        }
+        return;
+      }
       const next = [...recordings, { id: sample.id, transcript: sample.heard }];
       setRecordings(next);
+      onRecordedCount?.(next.length);
       setDerived(
         derivePhraseFromTranscripts(next.map((entry) => entry.transcript)),
       );
@@ -459,7 +478,12 @@ const usePhraseRecording = ({
     const ids = recordings
       .map((entry) => entry.id)
       .filter((id): id is string => id !== null);
-    await retagVoiceActivationSamples(ids, phrase).catch(() => undefined);
+    try {
+      await retagVoiceActivationSamples(ids, phrase);
+    } catch (cause) {
+      setError(errorText(cause));
+      return;
+    }
     onUse(phrase);
     onClose();
   };
@@ -523,6 +547,7 @@ const PhraseRecorder = ({
   draftPhrase,
   onClose,
   onUse,
+  onRecordedCount,
 }: PhraseRecorderProps) => {
   const intl = useIntl();
   const titleId = useId();
@@ -532,6 +557,7 @@ const PhraseRecorder = ({
     draftPhrase,
     onUse,
     onClose,
+    onRecordedCount,
     state,
   });
 
@@ -650,12 +676,14 @@ const PhrasePractice = ({
     heard: string;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [transientCount, setTransientCount] = useState(0);
 
   // A result belongs to the phrase it was measured against, so clear it when
   // the phrase changes instead of showing a stale verdict.
   useEffect(() => {
     setOutcome(null);
     setError(null);
+    setTransientCount(0);
   }, [phrase]);
 
   const detectedCount = samples.filter(
@@ -725,7 +753,7 @@ const PhrasePractice = ({
       ) : null}
       <PracticeCaption
         confirmed={confirmed}
-        count={detectedCount}
+        count={Math.max(detectedCount, transientCount)}
         recording={recorderOpen}
       />
       <PhraseRecorder
@@ -734,6 +762,7 @@ const PhrasePractice = ({
         draftPhrase={phrase}
         onClose={() => setRecorderOpen(false)}
         onUse={onPhrase}
+        onRecordedCount={setTransientCount}
       />
     </Stack>
   );
@@ -969,24 +998,21 @@ const SavedRecordings = ({
   );
 };
 
-const pick = <T,>(value: T | null | undefined, fallback: T): T =>
-  value ?? fallback;
-
 const selectVoiceActivationSettings = (state: AppState) => {
   const prefs = getMyUserPreferences(state);
   return {
-    enabled: pick(prefs?.voiceActivationEnabled, false),
+    enabled: prefs?.voiceActivationEnabled ?? false,
     startPhrase: effectiveVoiceActivationStartPhrase(
       prefs?.voiceActivationStartPhrase,
     ),
     stopPhrase: effectiveVoiceActivationStopPhrase(
       prefs?.voiceActivationStopPhrase,
     ),
-    sensitivity: pick(prefs?.voiceActivationSensitivity, "balanced" as const),
-    visual: pick(prefs?.voiceActivationVisualFeedback, true),
-    audible: pick(prefs?.voiceActivationAudibleFeedback, true),
-    retain: pick(prefs?.voiceActivationRetainSamples, true),
-    samplesJson: pick(prefs?.voiceActivationSamples, "[]"),
+    sensitivity: prefs?.voiceActivationSensitivity ?? "balanced",
+    visual: prefs?.voiceActivationVisualFeedback ?? true,
+    audible: prefs?.voiceActivationAudibleFeedback ?? true,
+    retain: prefs?.voiceActivationRetainSamples ?? true,
+    samplesJson: prefs?.voiceActivationSamples ?? "[]",
   };
 };
 
@@ -1369,9 +1395,15 @@ type VoiceActivationSensitivityValue = (typeof SENSITIVITIES)[number];
 const persistPhrase = (
   save: () => Promise<void>,
   setSaveError: (value: string | null) => void,
+  failureMessage: string,
 ) => {
   setSaveError(null);
-  void save().catch((cause) => setSaveError(errorText(cause)));
+  void save().catch((cause) => {
+    getLogger().warning(
+      `voice activation phrase save failed: ${errorText(cause)}`,
+    );
+    setSaveError(failureMessage);
+  });
 };
 
 const persistDraft = (
@@ -1674,6 +1706,16 @@ const SetupChecklist = ({
   const stopReady = isVoiceActivationPhraseUsable(stopDraft);
   const completed = Number(startReady) + Number(stopReady) + Number(enabled);
   const total = 3;
+  const enableHint = canEnable ? (
+    <FormattedMessage defaultMessage="The microphone stays active while this is on." />
+  ) : (
+    <FormattedMessage defaultMessage="Set both phrases before turning this on." />
+  );
+  const enableDetail = enabling ? (
+    <FormattedMessage defaultMessage="Preparing the local speech model. The first run downloads about 226 MB." />
+  ) : (
+    enableHint
+  );
   return (
     <Box sx={dialogCardSx}>
       <Stack sx={{ px: 2, pt: 2, pb: 1 }}>
@@ -1720,15 +1762,7 @@ const SetupChecklist = ({
       <SetupStep
         done={enabled}
         label={<FormattedMessage defaultMessage="Turn on voice activation" />}
-        detail={
-          enabling ? (
-            <FormattedMessage defaultMessage="Preparing the local speech model. The first run downloads about 226 MB." />
-          ) : canEnable ? (
-            <FormattedMessage defaultMessage="The microphone stays active while this is on." />
-          ) : (
-            <FormattedMessage defaultMessage="Set both phrases before turning this on." />
-          )
-        }
+        detail={enableDetail}
         action={
           <Switch
             checked={enabled}
@@ -2023,8 +2057,14 @@ const VoiceActivationDialog = ({
   onTabChange: (tab: VoiceActivationTab) => void;
   onEnableChange: (next: boolean) => void;
 }) => (
-  <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-    <DialogTitle>
+  <Dialog
+    open={open}
+    onClose={onClose}
+    fullWidth
+    maxWidth="sm"
+    aria-labelledby="voice-activation-dialog-title"
+  >
+    <DialogTitle id="voice-activation-dialog-title">
       <FormattedMessage defaultMessage="Voice activation" />
     </DialogTitle>
     <VoiceActivationDialogBody
@@ -2048,9 +2088,17 @@ const useVoiceActivationDrafts = (startPhrase: string, stopPhrase: string) => {
   const [startDraft, setStartDraft] = useSyncedDraft(startPhrase);
   const [stopDraft, setStopDraft] = useSyncedDraft(stopPhrase);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const intl = useIntl();
 
   const savePhrase = (save: () => Promise<void>) =>
-    persistPhrase(save, setSaveError);
+    persistPhrase(
+      save,
+      setSaveError,
+      intl.formatMessage({
+        defaultMessage:
+          "Failed to save voice activation settings. Please try again.",
+      }),
+    );
 
   const saveStart = () =>
     persistDraft(

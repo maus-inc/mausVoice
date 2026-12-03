@@ -13121,11 +13121,14 @@ pub fn voice_activation_stop(
     // Bump first so an in-flight start fails its replace_if_current check.
     service.bump_generation();
     warm.set_audio_tap(None);
-    warm.clear_wake_seed();
     // A take the worker started has no stop phrase detector once the worker is
     // gone, so close it before detaching the tap.
     let active = crate::voice_activation::state::status_owns_take(&service.status());
+    // Stop before clearing the seed. The worker checks its stop flag before it
+    // processes a segment, so a request that was already in flight cannot write
+    // a fresh seed after this clear.
     service.stop();
+    warm.clear_wake_seed();
     if active {
         crate::voice_activation::worker::emit_stop(&app);
     }
@@ -13189,8 +13192,7 @@ fn capture_clip(
     }
     let samples = collected
         .lock()
-        .map(|buffer| buffer.clone())
-        .unwrap_or_default();
+        .map_or_else(|_| Vec::new(), |buffer| buffer.clone());
     Ok(crate::voice_activation::resample::resample_linear(
         &samples, rate, 16_000,
     ))
@@ -13216,8 +13218,7 @@ fn match_phrase(
 fn new_sample_id() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_nanos())
-        .unwrap_or(0);
+        .map_or(0, |elapsed| elapsed.as_nanos());
     format!("s{nanos}")
 }
 

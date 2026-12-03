@@ -6,7 +6,10 @@ import { getAppState } from "../store";
 import { getLocalTranscriptionSidecarManager } from "../sidecars";
 import type { LocalWhisperModel } from "../utils/local-transcription.utils";
 import { getLogger } from "../utils/log.utils";
-import { getMyUserPreferences } from "../utils/user.utils";
+import {
+  getMyUserPreferences,
+  loadMyEffectiveDictationLanguage,
+} from "../utils/user.utils";
 import {
   capVoiceActivationSamples,
   DEFAULT_VOICE_ACTIVATION_START_PHRASE,
@@ -225,11 +228,14 @@ async function startVoiceActivationInner(): Promise<boolean> {
       releaseActivationLease();
       return false;
     }
+    // SenseVoice is multilingual and maps an unsupported code to auto, so the
+    // user's dictation language is safe to pass and non-English phrases work.
+    const language = await loadMyEffectiveDictationLanguage(getAppState());
     await invoke("voice_activation_start", {
       args: {
         sidecarUrl: prepared.sidecarUrl,
         model: prepared.model,
-        language: "en",
+        language,
         startPhrase: config.startPhrase,
         stopPhrase: config.stopPhrase,
         sensitivity: config.sensitivity,

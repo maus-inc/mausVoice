@@ -292,6 +292,9 @@ pub async fn ensure_vad_model(state: &AppState) -> Result<PathBuf, String> {
     let response = state
         .http_client
         .get(VAD_MODEL_URL)
+        // The shared client has no timeout, so a stalled host would hold this
+        // future forever. This bound covers the body read as well.
+        .timeout(std::time::Duration::from_secs(60))
         .send()
         .await
         .map_err(|error| format!("failed to download the VAD model: {error}"))?;

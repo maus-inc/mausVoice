@@ -708,6 +708,15 @@ async fn append_voice_activation_chunk(
                 "voice activation session does not exist",
             )
         })?;
+    // Two seconds at 16 kHz. The worker sends 100 ms batches, so a much larger
+    // chunk is a bug or an abuse and must not be decoded into memory.
+    const MAX_CHUNK_SAMPLES: usize = 32_000;
+    if bytes.len() > MAX_CHUNK_SAMPLES * std::mem::size_of::<f32>() {
+        return Err(ApiError::bad_request(
+            "voice_activation_chunk_too_large",
+            "voice activation chunk exceeds the two second limit",
+        ));
+    }
     let samples = decode_f32le_samples(bytes.as_ref())?;
     let received_samples = samples.len();
     let segments = tokio::task::spawn_blocking(move || {

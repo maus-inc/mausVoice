@@ -37,8 +37,8 @@ describe("normalizePhrase", () => {
     expect(normalizePhrase("start-stop")).toBe("start-stop");
   });
 
-  it("treats Unicode punctuation as a separator like ASCII punctuation", () => {
-    expect(normalizePhrase("don\u2019t stop")).toBe("don t stop");
+  it("normalizes curly apostrophes and keeps other Unicode punctuation as separators", () => {
+    expect(normalizePhrase("don\u2019t stop")).toBe("don't stop");
     expect(normalizePhrase("start\u2013stop")).toBe("start stop");
   });
 
@@ -212,43 +212,24 @@ describe("default phrases", () => {
 });
 
 describe("trimVoiceActivationTranscript", () => {
-  const preferences = {
-    voiceActivationEnabled: true,
-    voiceActivationStartPhrase: "Hey Maus",
-    voiceActivationStopPhrase: "stop listening",
-  };
+  const phrases = { startPhrase: "Hey Maus", stopPhrase: "stop listening" };
 
-  it("trims both phrases when the feature is enabled", () => {
+  it("trims the phrases the take was armed with", () => {
     expect(
       trimVoiceActivationTranscript(
         "Hey Maus, open the pod bay doors, stop listening.",
-        preferences,
+        phrases,
       ),
     ).toBe("open the pod bay doors");
   });
 
-  it("returns the transcript unchanged when the feature is disabled", () => {
+  it("returns the transcript unchanged for a take without captured phrases", () => {
     expect(
-      trimVoiceActivationTranscript("Hey Maus, keep this, stop listening.", {
-        ...preferences,
-        voiceActivationEnabled: false,
-      }),
+      trimVoiceActivationTranscript(
+        "Hey Maus, keep this, stop listening.",
+        null,
+      ),
     ).toBe("Hey Maus, keep this, stop listening.");
-  });
-
-  it("returns the transcript unchanged when a phrase is missing", () => {
-    expect(
-      trimVoiceActivationTranscript("Hey Maus, keep this.", {
-        ...preferences,
-        voiceActivationStopPhrase: null,
-      }),
-    ).toBe("Hey Maus, keep this.");
-  });
-
-  it("returns the transcript unchanged without preferences", () => {
-    expect(trimVoiceActivationTranscript("plain text", null)).toBe(
-      "plain text",
-    );
   });
 });
 

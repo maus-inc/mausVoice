@@ -119,98 +119,128 @@ impl VoiceActivationMachine {
     pub fn reduce(&mut self, event: VaEvent, now: Instant) -> Vec<Effect> {
         let previous = self.state;
         let mut effects = Vec::new();
-
-        match event {
-            VaEvent::Disable | VaEvent::Reset => {
-                self.state = VaState::Disabled;
-                self.last_wake = None;
-                self.last_stop = None;
-                self.last_reason = None;
-            }
-            VaEvent::Enable => {
-                if matches!(
-                    self.state,
-                    VaState::Disabled | VaState::Unavailable | VaState::Recovering
-                ) {
-                    self.state = VaState::Initialising;
-                }
-            }
-            VaEvent::Ready => {
-                if matches!(self.state, VaState::Initialising | VaState::Recovering) {
-                    self.state = VaState::Armed;
-                    self.last_wake = None;
-                    self.last_stop = None;
-                }
-            }
-            VaEvent::WakeDetected { phrase_end_sample } => {
-                if self.state == VaState::Armed
-                    && cooldown_elapsed(self.last_wake, now, self.profile.wake_cooldown)
-                {
-                    self.last_wake = Some(now);
-                    self.state = VaState::WakeDetected;
-                    effects.push(Effect::StartDictation {
-                        keep_from_sample: phrase_end_sample,
-                    });
-                }
-            }
-            VaEvent::StartConfirmed => {
-                if self.state == VaState::WakeDetected {
-                    self.state = VaState::Starting;
-                }
-            }
-            VaEvent::Started => {
-                if matches!(self.state, VaState::WakeDetected | VaState::Starting) {
-                    self.state = VaState::Dictating;
-                }
-            }
-            VaEvent::StopDetected {
-                phrase_start_sample,
-            } => {
-                if self.state == VaState::Dictating
-                    && cooldown_elapsed(self.last_stop, now, self.profile.stop_cooldown)
-                {
-                    self.last_stop = Some(now);
-                    self.state = VaState::StopDetected;
-                    effects.push(Effect::StopDictation {
-                        keep_to_sample: phrase_start_sample,
-                    });
-                }
-            }
-            VaEvent::StopConfirmed => {
-                if self.state == VaState::StopDetected {
-                    self.state = VaState::Finalising;
-                }
-            }
-            VaEvent::Finalised => {
-                if matches!(self.state, VaState::Finalising | VaState::StopDetected) {
-                    self.state = VaState::Armed;
-                }
-            }
-            VaEvent::Failed(reason) => {
-                if self.state != VaState::Disabled {
-                    // A failure while a take is recording must stop it, or the
-                    // microphone keeps recording with no worker left to stop it.
-                    if self.state == VaState::Dictating {
-                        effects.push(Effect::StopDictation {
-                            keep_to_sample: u64::MAX,
-                        });
-                    }
-                    self.last_reason = Some(reason);
-                    self.state = VaState::Unavailable;
-                }
-            }
-            VaEvent::Recover => {
-                if self.state == VaState::Unavailable {
-                    self.state = VaState::Recovering;
-                    effects.push(Effect::Recover);
-                }
-            }
-        }
-
+        self.apply(event, now, &mut effects);
         if self.state != previous {
             effects.push(Effect::StatusChanged);
         }
         effects
+    }
+
+    fn apply(&mut self, event: VaEvent, now: Instant, effects: &mut Vec<Effect>) {
+        match event {
+            VaEvent::Disable | VaEvent::Reset => self.reset(),
+            VaEvent::Enable => self.enable(),
+            VaEvent::Ready => self.ready(),
+            VaEvent::WakeDetected { phrase_end_sample } => {
+                self.wake(phrase_end_sample, now, effects);
+            }
+            VaEvent::StartConfirmed => self.start_confirmed(),
+            VaEvent::Started => self.started(),
+            VaEvent::StopDetected {
+                phrase_start_sample,
+            } => self.stop(phrase_start_sample, now, effects),
+            VaEvent::StopConfirmed => self.stop_confirmed(),
+            VaEvent::Finalised => self.finalised(),
+            VaEvent::Failed(reason) => self.fail(reason, effects),
+            VaEvent::Recover => self.recover(effects),
+        }
+    }
+
+    fn reset(&mut self) {
+        self.state = VaState::Disabled;
+        self.last_wake = None;
+        self.last_stop = None;
+        self.last_reason = None;
+    }
+
+    fn enable(&mut self) {
+        if matches!(
+            self.state,
+            VaState::Disabled | VaState::Unavailable | VaState::Recovering
+        ) {
+            self.state = VaState::Initialising;
+        }
+    }
+
+    fn ready(&mut self) {
+        if matches!(self.state, VaState::Initialising | VaState::Recovering) {
+            self.state = VaState::Armed;
+            self.last_wake = None;
+            self.last_stop = None;
+        }
+    }
+
+    fn wake(&mut self, phrase_end_sample: u64, now: Instant, effects: &mut Vec<Effect>) {
+        if self.state == VaState::Armed
+            && cooldown_elapsed(self.last_wake, now, self.profile.wake_cooldown)
+        {
+            self.last_wake = Some(now);
+            self.state = VaState::WakeDetected;
+            effects.push(Effect::StartDictation {
+                keep_from_sample: phrase_end_sample,
+            });
+        }
+    }
+
+    fn start_confirmed(&mut self) {
+        if self.state == VaState::WakeDetected {
+            self.state = VaState::Starting;
+        }
+    }
+
+    fn started(&mut self) {
+        if matches!(self.state, VaState::WakeDetected | VaState::Starting) {
+            self.state = VaState::Dictating;
+        }
+    }
+
+    fn stop(&mut self, phrase_start_sample: u64, now: Instant, effects: &mut Vec<Effect>) {
+        if self.state == VaState::Dictating
+            && cooldown_elapsed(self.last_stop, now, self.profile.stop_cooldown)
+        {
+            self.last_stop = Some(now);
+            self.state = VaState::StopDetected;
+            effects.push(Effect::StopDictation {
+                keep_to_sample: phrase_start_sample,
+            });
+        }
+    }
+
+    fn stop_confirmed(&mut self) {
+        if self.state == VaState::StopDetected {
+            self.state = VaState::Finalising;
+        }
+    }
+
+    fn finalised(&mut self) {
+        if matches!(self.state, VaState::Finalising | VaState::StopDetected) {
+            self.state = VaState::Armed;
+        }
+    }
+
+    fn fail(&mut self, reason: UnavailableReason, effects: &mut Vec<Effect>) {
+        if self.state == VaState::Disabled {
+            return;
+        }
+        // A take that is recording, or still starting, must stop, or the
+        // microphone keeps recording with no worker left to stop it.
+        if matches!(
+            self.state,
+            VaState::WakeDetected | VaState::Starting | VaState::Dictating
+        ) {
+            effects.push(Effect::StopDictation {
+                keep_to_sample: u64::MAX,
+            });
+        }
+        self.last_reason = Some(reason);
+        self.state = VaState::Unavailable;
+    }
+
+    fn recover(&mut self, effects: &mut Vec<Effect>) {
+        if self.state == VaState::Unavailable {
+            self.state = VaState::Recovering;
+            effects.push(Effect::Recover);
+        }
     }
 }
 
@@ -439,6 +469,24 @@ mod tests {
         );
         machine.reduce(VaEvent::Started, now);
         assert_eq!(machine.state(), VaState::Dictating);
+        let effects = machine.reduce(VaEvent::Failed(UnavailableReason::Worker), now);
+        assert!(effects.contains(&Effect::StopDictation {
+            keep_to_sample: u64::MAX
+        }));
+        assert_eq!(machine.state(), VaState::Unavailable);
+    }
+
+    #[test]
+    fn failure_while_starting_stops_the_take() {
+        let mut machine = machine();
+        let now = Instant::now();
+        machine.reduce(
+            VaEvent::WakeDetected {
+                phrase_end_sample: 1_600,
+            },
+            now,
+        );
+        assert_eq!(machine.state(), VaState::WakeDetected);
         let effects = machine.reduce(VaEvent::Failed(UnavailableReason::Worker), now);
         assert!(effects.contains(&Effect::StopDictation {
             keep_to_sample: u64::MAX

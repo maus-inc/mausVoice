@@ -183,7 +183,12 @@ import {
   getToneIdToUse,
 } from "../../utils/tone.utils";
 import { withTimeout } from "../../utils/timeout.utils";
-import { trimVoiceActivationTranscript } from "../../utils/voice-activation.utils";
+import {
+  effectiveVoiceActivationStartPhrase,
+  effectiveVoiceActivationStopPhrase,
+  trimVoiceActivationTranscript,
+  type VoiceActivationPhrases,
+} from "../../utils/voice-activation.utils";
 import {
   getEffectivePillVisibility,
   getIsDictationUnlocked,
@@ -446,11 +451,11 @@ const logFinalizedTranscript = (
 
 const trimVoiceActivatedResult = (
   result: TranscriptionSessionResult | undefined,
-  preferences: ReturnType<typeof getMyUserPreferences>,
+  phrases: VoiceActivationPhrases | null,
 ): TranscriptionSessionResult | undefined => {
   const transcript = result?.rawTranscript;
   if (!transcript) return result;
-  const trimmed = trimVoiceActivationTranscript(transcript, preferences);
+  const trimmed = trimVoiceActivationTranscript(transcript, phrases);
   return trimmed === transcript
     ? result
     : { ...result, rawTranscript: trimmed };
@@ -1443,6 +1448,7 @@ export const DictationSideEffects = () => {
   const dictationControllerRef = useRef<ActivationController | null>(null);
   const voiceOriginRef = useRef(false);
   const takeVoiceActivatedRef = useRef(false);
+  const takeActivationPhrasesRef = useRef<VoiceActivationPhrases | null>(null);
   const voiceKeepFromSampleRef = useRef<number | null>(null);
   const voiceTakeRefs = useMemo(
     () => ({ origin: voiceOriginRef, keepFromSample: voiceKeepFromSampleRef }),
@@ -2089,7 +2095,7 @@ export const DictationSideEffects = () => {
       const transcribeResult = takeVoiceActivatedRef.current
         ? trimVoiceActivatedResult(
             finalizedResult,
-            getMyUserPreferences(getAppState()),
+            takeActivationPhrasesRef.current,
           )
         : finalizedResult;
       const rawTranscript = transcribeResult?.rawTranscript;
@@ -2531,6 +2537,18 @@ export const DictationSideEffects = () => {
       const voiceActivated = voiceTake.activated;
       takeVoiceActivatedRef.current = voiceActivated;
       const state = getAppState();
+      const activationPreferences = getMyUserPreferences(state);
+      const activationPhrases = voiceActivated
+        ? {
+            startPhrase: effectiveVoiceActivationStartPhrase(
+              activationPreferences?.voiceActivationStartPhrase,
+            ),
+            stopPhrase: effectiveVoiceActivationStopPhrase(
+              activationPreferences?.voiceActivationStopPhrase,
+            ),
+          }
+        : null;
+      takeActivationPhrasesRef.current = activationPhrases;
       assertDictationStartAvailable(
         hasActiveTakeRef.current,
         isStoppingRef.current,
@@ -2606,6 +2624,7 @@ export const DictationSideEffects = () => {
           transcriptPrefs,
           getChunkAdmission,
           voiceActivated,
+          activationPhrases,
         );
         activeSession = session;
         getLogger().info(

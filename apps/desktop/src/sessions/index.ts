@@ -14,6 +14,7 @@ import { DeepgramTranscriptionSession } from "./deepgram-transcription-session";
 import { ElevenLabsTranscriptionSession } from "./elevenlabs-transcription-session";
 import { GladiaTranscriptionSession } from "./gladia-transcription-session";
 import { LocalTranscriptionSession } from "./local-transcription-session";
+import type { VoiceActivationPhrases } from "../utils/voice-activation.utils";
 
 export { AssemblyAITranscriptionSession } from "./assemblyai-transcription-session";
 export { AzureTranscriptionSession } from "./azure-transcription-session";
@@ -98,6 +99,7 @@ export const createTranscriptionSession = (
   prefs: TranscriptionPrefs,
   getAdmission: () => AudioChunkAdmission | null = () => null,
   activationOrigin = false,
+  activationPhrases: VoiceActivationPhrases | null = null,
 ): TranscriptionSession => {
   if (prefs.mode === "api") {
     const plan = CLOUD_TRANSCRIPTION_PLANS[prefs.provider];
@@ -107,10 +109,14 @@ export const createTranscriptionSession = (
   }
 
   if (prefs.mode === "local") {
-    return new LocalTranscriptionSession(getAdmission, activationOrigin);
+    return new LocalTranscriptionSession(
+      getAdmission,
+      activationOrigin,
+      activationPhrases,
+    );
   }
 
-  return new BatchTranscriptionSession(activationOrigin);
+  return new BatchTranscriptionSession(activationOrigin, activationPhrases);
 };
 
 /**

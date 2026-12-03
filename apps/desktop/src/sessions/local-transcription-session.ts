@@ -18,6 +18,7 @@ import {
   collectDictionaryEntries,
 } from "../utils/prompt.utils";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
+import type { VoiceActivationPhrases } from "../utils/voice-activation.utils";
 import {
   listenToAudioChunks,
   matchesAudioChunkAdmission,
@@ -47,6 +48,7 @@ type LocalSessionContext = {
   prompt: string;
   hallucinationFilterEnabled: boolean;
   activationOrigin: boolean;
+  activationPhrases: VoiceActivationPhrases | null;
 };
 
 /**
@@ -91,6 +93,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
   constructor(
     private readonly getAdmission: () => AudioChunkAdmission | null,
     private readonly activationOrigin = false,
+    private readonly activationPhrases: VoiceActivationPhrases | null = null,
   ) {}
 
   // Capture emits chunks as soon as the microphone opens and Tauri does not
@@ -141,6 +144,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
         hallucinationFilterEnabled:
           state.userPrefs?.hallucinationFilterEnabled !== false,
         activationOrigin: this.activationOrigin,
+        activationPhrases: this.activationPhrases,
       };
       const { hallucinationFilterEnabled } = this.context;
 
@@ -156,6 +160,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
         config: LOCAL_PRETRANSCRIPTION,
         hallucinationFilterEnabled,
         activationOrigin: this.context?.activationOrigin ?? false,
+        activationPhrases: this.context?.activationPhrases ?? null,
         selectText: (result) => result.sanitizedTranscript,
       });
       this.pretranscriber = pretranscriber;
@@ -362,6 +367,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
         sampleRate: rate,
         hallucinationFilterEnabled: this.context?.hallucinationFilterEnabled,
         activationOrigin: this.context?.activationOrigin ?? false,
+        activationPhrases: this.context?.activationPhrases ?? null,
         signal: this.abortScope.signal,
       });
       getLogger().info(

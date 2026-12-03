@@ -11,7 +11,7 @@ fn loopback_base_url(base_url: &str) -> Result<String, String> {
         .map_err(|error| format!("invalid voice activation url: {error}"))?;
     let loopback_host = matches!(
         parsed.host_str(),
-        Some("127.0.0.1") | Some("localhost") | Some("::1")
+        Some("127.0.0.1") | Some("localhost") | Some("::1") | Some("[::1]")
     );
     if !matches!(parsed.scheme(), "http" | "https") || !loopback_host {
         return Err("the voice activation sidecar must be a loopback http URL".to_owned());
@@ -243,5 +243,32 @@ impl VoiceActivationClient {
                 self.base_url
             ))
             .send();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::loopback_base_url;
+
+    #[test]
+    fn accepts_ipv4_and_ipv6_loopback() {
+        assert_eq!(
+            loopback_base_url("http://127.0.0.1:8080/").unwrap(),
+            "http://127.0.0.1:8080"
+        );
+        assert_eq!(
+            loopback_base_url("http://localhost:8080").unwrap(),
+            "http://localhost:8080"
+        );
+        assert_eq!(
+            loopback_base_url("http://[::1]:8080/").unwrap(),
+            "http://[::1]:8080"
+        );
+    }
+
+    #[test]
+    fn rejects_non_loopback_hosts() {
+        assert!(loopback_base_url("http://example.com:8080").is_err());
+        assert!(loopback_base_url("ftp://127.0.0.1").is_err());
     }
 }

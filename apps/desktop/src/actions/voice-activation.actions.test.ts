@@ -43,6 +43,10 @@ vi.mock("../i18n", () => ({
   getIntl: () => ({ formatMessage: () => "message" }),
 }));
 vi.mock("./user-actions-core", () => ({ updateUserPreferences: vi.fn() }));
+vi.mock("../utils/user.utils", () => ({
+  getMyUserPreferences: (state: { userPrefs: unknown }) => state.userPrefs,
+  loadMyEffectiveDictationLanguage: () => Promise.resolve("en"),
+}));
 
 import { restoreVoiceActivation } from "./voice-activation.actions";
 

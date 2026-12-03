@@ -248,8 +248,8 @@ that follow it.
   `adopt_warm_stream` drains the seed at the top of the function, so a cold
   start or a rejected warm stream discards it instead of leaking it into the
   next take.
-- The recorder's existing wake boundary still trims the start phrase from the
-  seed, so the trim is applied once, to the larger seed.
+- The worker slices the seed at the phrase boundary, so the recorder does not
+  trim the start phrase again.
 
 A cold path with no warm stream cannot use the seed because it starts a new
 device stream. The seed is dropped, which is the current best effort.
