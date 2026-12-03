@@ -199,12 +199,13 @@ fn pill_paint_transform(state: &PillState) -> rust_pill_shared::boundary::PillTr
 /// loading, transcript, controls) and registers the pill's click region.
 fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     let expand_t = state.expand_t.get();
-    // One transform for the frame, used for the plan and for the emphasis the border
-    // and the ring read from it. Asking for it twice borrowed the same boundary and the
-    // same crossing twice per frame to arrive at the same numbers.
-    let transform = pill_paint_transform(state);
-    let Some(plan) = rust_pill_shared::boundary::body_plan_for(
-        transform,
+    // One call for the transform and the plan together. The border and the ring read
+    // their emphasis from this same transform, which is the only way they can agree with
+    // a body that is leaning while they are drawn around it.
+    let Some((transform, plan)) = rust_pill_shared::boundary::body_frame(
+        state.crossing.borrow().scales(),
+        state.boundary.borrow().influence(),
+        state.boundary.borrow().lean(),
         pill_position(state, ww, wh),
         expand_t,
         state.inflate_t.get(),
@@ -216,14 +217,8 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     // contour, which gives way inside that rectangle, so content laid out against it
     // hangs out of an outline that is no longer there -- the waveform version of a ring
     // drawn outside a smaller shape. `plan.content` is the region the ring encloses.
-    let (bx, by, bw, bh) = (
-        plan.content.x,
-        plan.content.y,
-        plan.content.width,
-        plan.content.height,
-    );
+    let (bx, by, bw, bh) = plan.content.rect();
     let fill = plan.fill;
-    let emphasis = transform;
 
     gfx.fill_contour(&plan.outline, fill);
     // The border follows the silhouette inset by half a pixel, so a dented pill gets
@@ -234,7 +229,7 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
             1.0,
             1.0,
             1.0,
-            (BORDER_ALPHA * emphasis.border_lift()).min(1.0),
+            (BORDER_ALPHA * transform.border_lift()).min(1.0),
         ],
         1.0,
     );
@@ -242,7 +237,7 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     // The ring's stroke width is constant and its alpha carries the depth: a width
     // that grew with the contact read as a second border appearing, and 1.5px is
     // half again as heavy as the 1px outline it sits inside.
-    let ring_alpha = rust_pill_shared::boundary::CONTACT_RING_ALPHA * emphasis.contact;
+    let ring_alpha = rust_pill_shared::boundary::CONTACT_RING_ALPHA * transform.contact;
     if ring_alpha > 0.0 {
         let ring = rust_pill_shared::boundary::WINDOW_CONTACT_RING_PX;
         gfx.stroke_contour(

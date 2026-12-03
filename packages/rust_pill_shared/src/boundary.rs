@@ -712,6 +712,16 @@ pub struct BodyContent {
     pub height: f64,
 }
 
+impl BodyContent {
+    /// The rectangle as the `(x, y, width, height)` tuple every draw helper takes.
+    ///
+    /// The three renderers each used to spell this out field by field, which is five
+    /// identical lines in three files and one more place for them to disagree.
+    pub fn rect(&self) -> (f64, f64, f64, f64) {
+        (self.x, self.y, self.width, self.height)
+    }
+}
+
 /// Where the pill body actually goes, once every deformation has been applied once.
 ///
 /// Not `Copy`: the silhouette is a sampled contour, so this owns its points. Renderers
@@ -1539,6 +1549,31 @@ pub fn lean_for_motion(vx: f64, vy: f64) -> (f64, f64) {
         1.0
     };
     (vx / speed * t, vy / speed * t)
+}
+
+/// Everything a renderer needs before it draws the body, from one call.
+///
+/// The three backends each used to open the same way: ask for the paint transform, ask
+/// for the body plan with it, pull the content rectangle and the fill out of the plan,
+/// and keep a second copy of the transform for the border and the ring. That is fourteen
+/// lines repeated three times, and it drifted exactly as you would expect -- one platform
+/// laid its interior out in `plan.content` and two in the body rectangle, so the same
+/// press spilled content outside the silhouette on one backend and not the others.
+///
+/// Hidden behind one call, the prologue cannot drift: a renderer that gets a frame gets
+/// the transform the plan was built from, which is the only way its border and its ring
+/// can agree with the body while a lean is running.
+pub fn body_frame(
+    crossing: (f64, f64),
+    influence: BoundaryInfluence,
+    lean: (f64, f64),
+    laid_out: (f64, f64, f64, f64),
+    expand_t: f64,
+    inflate: f64,
+    typing: bool,
+) -> Option<(PillTransform, BodyPlan)> {
+    let transform = pill_transform(crossing, influence).with_lean(lean.0, lean.1);
+    body_plan_for(transform, laid_out, expand_t, inflate, typing).map(|plan| (transform, plan))
 }
 
 /// The part of a body rectangle that is certainly inside its painted outline.
@@ -3207,6 +3242,45 @@ mod tests {
         assert!((transform.lift - window.lift).abs() < 1e-12);
         assert!((transform.border_lift() - (1.0 + WINDOW_BORDER_LIFT)).abs() < 1e-12);
         assert!((transform.contact_ring_px() - WINDOW_CONTACT_RING_PX).abs() < 1e-12);
+    }
+
+    /// The one call a renderer makes returns a transform and a plan that agree.
+    ///
+    /// This replaced fourteen identical lines in three backends, which is where the
+    /// interior/silhouette drift came from. The property worth pinning is the one the
+    /// duplication kept breaking: the transform the caller gets back is the one the plan
+    /// was built from, including the lean, so the border and the ring cannot disagree
+    /// with the body they are drawn around.
+    #[test]
+    fn the_body_frame_pairs_the_plan_with_the_transform_that_built_it() {
+        let influence = WindowContact::on_axes(1.0, 0.4).influence();
+        let (transform, plan) = body_frame(
+            (0.95, 1.0),
+            influence,
+            (0.5, -0.25),
+            (40.0, 40.0, 120.0, 32.0),
+            1.0,
+            0.0,
+            false,
+        )
+        .expect("a laid-out pill has a body");
+        // The lean is in both halves, which is the pairing the renderers rely on.
+        assert_eq!((transform.lean_x, transform.lean_y), (0.5, -0.25));
+        let rebuilt = body_plan_for(transform, (40.0, 40.0, 120.0, 32.0), 1.0, 0.0, false)
+            .expect("the same transform must build the same plan");
+        assert_eq!(rebuilt, plan);
+        // A typing pill has no body, and the frame has to say so rather than return a
+        // transform a renderer would then draw with.
+        assert!(body_frame(
+            (1.0, 1.0),
+            influence,
+            (0.0, 0.0),
+            (40.0, 40.0, 120.0, 32.0),
+            1.0,
+            0.0,
+            true,
+        )
+        .is_none());
     }
 
     /// Content stays inside the silhouette, whatever the press does to it.

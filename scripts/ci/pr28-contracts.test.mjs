@@ -3280,8 +3280,18 @@ describe("native gesture adapter contracts", () => {
         ),
         `${platform}:body is painted inside the crossing transform`,
       );
+      // The body composes the crossing into the plan's own transform now: it hands the
+      // crossing scale to `body_frame` instead of wrapping the body in a pushed one.
+      // The guard is therefore "draw_pill pushes no transform of its own", which is the
+      // double-scaling defect it was written for, rather than "it never names the
+      // crossing" -- naming it to compose is the correct thing to do.
       const body = scope(`${platform}Draw`, "fn draw_pill(");
-      assert.doesNotMatch(body, /crossing\.borrow\(\)/);
+      assert.match(body, /boundary::body_frame\(/);
+      assert.doesNotMatch(
+        body,
+        /\.(?:scale|scale_around)\([^)]*crossing_[xy]/,
+        `${platform}: draw_pill pushes the crossing transform as well as composing it`,
+      );
     });
   }
 
@@ -4567,15 +4577,19 @@ describe("native gesture adapter contracts", () => {
     // rectangle. Asserting the tuple here would pin the very thing #428 replaced.
     assert.match(
       source.gtkDraw,
-      /let Some\(plan\) =\s*rust_pill_shared::boundary::body_plan_for\(/,
+      /let Some\(\(transform, plan\)\) =\s*rust_pill_shared::boundary::body_frame\(/,
     );
     // The interior is laid out in `plan.content`, not the body rectangle. The body is
     // drawn from the contour, which gives way inside that rectangle, so content measured
     // from it hangs out of the silhouette -- the same defect as a ring drawn outside a
     // smaller shape, which is what this file already guards for the ring.
+    // The interior is laid out in `plan.content`, not the body rectangle. The body is
+    // drawn from the contour, which gives way inside that rectangle, so content measured
+    // from it hangs out of the silhouette -- the same defect as a ring drawn outside a
+    // smaller shape, which this file already guards for the ring.
     assert.match(
       source.gtkDraw,
-      /let \(bx, by, bw, bh\) = \(\s*plan\.content\.x,\s*plan\.content\.y,\s*plan\.content\.width,\s*plan\.content\.height,\s*\)/,
+      /let \(bx, by, bw, bh\) = plan\.content\.rect\(\);/,
     );
     assert.match(source.gtkDraw, /plan\.outline/);
     assert.match(source.gtkDraw, /pill_position\(state, ww, wh\),/);
@@ -4597,7 +4611,7 @@ describe("native gesture adapter contracts", () => {
     // still a centred scale because it is a separate overlay with no edge to preserve.
     assert.match(
       source.windowsDraw,
-      /let Some\(plan\) =\s*rust_pill_shared::boundary::body_plan_for\(/,
+      /let Some\(\(transform, plan\)\) =\s*rust_pill_shared::boundary::body_frame\(/,
     );
     assert.match(source.windowsDraw, /gfx\.fill_contour\(&plan\.outline, /);
     assert.match(source.windowsDraw, /gfx\.stroke_contour\(\s*&plan\.outline\.inset\(0\.5\)/);
