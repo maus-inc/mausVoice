@@ -3018,8 +3018,8 @@ mod painted_deformation_tests {
         let address = state as *const PillState as usize;
         with_gtk(move || {
             let state = unsafe { &*(address as *const PillState) };
-            let surface =
-                cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).expect("surface");
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height)
+                .expect("surface");
             {
                 let cr = cairo::Context::new(&surface).expect("ctx");
                 // No backdrop: the overlay clears itself to transparent with
@@ -3190,8 +3190,6 @@ mod painted_deformation_tests {
         std::fs::create_dir_all(&dir).ok();
         std::fs::write(dir.join(format!("{name}.bgra")), &raw).expect("raw");
     }
-
-
 
     #[test]
     fn dump_the_deformation_states() {

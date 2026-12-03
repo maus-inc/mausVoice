@@ -612,7 +612,8 @@ unsafe fn resolve_client(
         let mut client = None;
         for index in 0..count as usize {
             let child = *children.add(index);
-            if client_rank(child, stacking).is_some() || is_client_marker(has_wm_state(xdisplay, child))
+            if client_rank(child, stacking).is_some()
+                || is_client_marker(has_wm_state(xdisplay, child))
             {
                 client = Some(child);
                 break;
@@ -627,7 +628,11 @@ unsafe fn resolve_client(
 ///
 /// A client's own `x`/`y` are relative to its frame and usually zero, so the
 /// corner is asked of the server rather than read from the attributes.
-fn window_rect(xdisplay: *mut XDisplay, window: XWindow, root: XWindow) -> Option<(c_int, c_int)> {
+fn window_rect(
+    xdisplay: *mut XDisplay,
+    window: XWindow,
+    root: XWindow,
+) -> Option<(c_int, c_int)> {
     let (mut left, mut top) = (0 as c_int, 0 as c_int);
     // `XTranslateCoordinates` reports the child under the translated point, which
     // this query does not use; it needs somewhere to write it.
@@ -2025,23 +2030,34 @@ mod client_identity_tests {
 mod cover_verdict_tests {
     use super::*;
 
-    fn attributes(map_state: c_int, width: c_int, height: c_int, override_redirect: c_int) -> XWindowAttributes {
-        XWindowAttributes {
-            map_state,
-            width,
-            height,
-            override_redirect,
-            ..XWindowAttributes::default()
-        }
-    }
-
     const OWN: XWindow = 100;
     const CLIENT: XWindow = 200;
     const VIEWABLE: c_int = 2;
 
+    // One argument per field the verdict reads, in the order the struct declares
+    // them, so a caller cannot pass a width where the height belongs.
+    fn attributes(map_state: c_int, width: c_int, height: c_int) -> XWindowAttributes {
+        XWindowAttributes {
+            map_state,
+            width,
+            height,
+            ..XWindowAttributes::default()
+        }
+    }
+
+    fn popup(width: c_int, height: c_int) -> XWindowAttributes {
+        XWindowAttributes {
+            map_state: VIEWABLE,
+            width,
+            height,
+            override_redirect: 1,
+            ..XWindowAttributes::default()
+        }
+    }
+
     #[test]
     fn a_viewable_application_under_the_point_is_the_boundary() {
-        let attrs = attributes(VIEWABLE, 800, 600, 0);
+        let attrs = attributes(VIEWABLE, 800, 600);
         let cover = cover_verdict(
             Some(&attrs),
             Some(OWN),
@@ -2056,7 +2072,7 @@ mod cover_verdict_tests {
 
     #[test]
     fn the_desktop_type_is_reported_as_the_shell() {
-        let attrs = attributes(VIEWABLE, 800, 600, 0);
+        let attrs = attributes(VIEWABLE, 800, 600);
         let cover = cover_verdict(
             Some(&attrs),
             Some(OWN),
@@ -2072,7 +2088,7 @@ mod cover_verdict_tests {
     fn our_own_frame_is_not_the_boundary() {
         // The frame is resolved to the client first, so the comparison is against
         // the client id rather than the id the root child carries.
-        let attrs = attributes(VIEWABLE, 800, 600, 0);
+        let attrs = attributes(VIEWABLE, 800, 600);
         assert!(cover_verdict(
             Some(&attrs),
             Some(CLIENT),
@@ -2086,7 +2102,7 @@ mod cover_verdict_tests {
 
     #[test]
     fn a_window_the_point_misses_is_not_the_boundary() {
-        let attrs = attributes(VIEWABLE, 800, 600, 0);
+        let attrs = attributes(VIEWABLE, 800, 600);
         assert!(cover_verdict(
             Some(&attrs),
             Some(OWN),
@@ -2102,7 +2118,7 @@ mod cover_verdict_tests {
     fn a_popup_is_not_the_boundary() {
         // Override-redirect windows sit above the manager's clients and are not
         // edges a user meets: a context menu under the pill must not deform it.
-        let attrs = attributes(VIEWABLE, 200, 100, 1);
+        let attrs = popup(200, 100);
         assert!(cover_verdict(
             Some(&attrs),
             Some(OWN),
