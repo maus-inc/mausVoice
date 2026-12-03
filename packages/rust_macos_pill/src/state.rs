@@ -312,14 +312,7 @@ impl PillState {
         self.assistant_active.get() || self.assistant_review.borrow().is_some()
     }
 
-    pub(crate) fn owns_surface(&self) -> bool {
-        rust_pill_shared::answerable_surface_owns(
-            self.owns_panel(),
-            self.flash_visible.get(),
-            self.flash_action.borrow().as_deref(),
-            self.flash_reject_action.borrow().as_deref(),
-        )
-    }
+    rust_pill_shared::impl_answerable_surface!();
 
     /// The window mode to lay the content out in.
     ///
