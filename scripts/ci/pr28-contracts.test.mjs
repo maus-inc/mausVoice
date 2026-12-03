@@ -4557,12 +4557,20 @@ describe("native gesture adapter contracts", () => {
     // surface transform left is the monitor seam, and it is folded into that same
     // rectangle, so no draw path pushes a centred scale for a window contact.
     assert.doesNotMatch(source.gtkDraw, /cr\.translate\(dcx, dcy\)/);
-    // Both halves arrive already composed: `body_plan_for` returns the rect the plan
+    // Both halves arrive already composed: `body_plan_for` returns the plan the shape
     // settled on, so nothing here can apply either one a second time.
+    //
+    // It used to return a six-tuple of numbers, and this assertion pinned that shape.
+    // The pill is drawn from a shared contour now -- a press dents one side and bulges
+    // the free axis, which four numbers plus a radius cannot express -- so the plan
+    // owns its silhouette and the renderer walks it instead of rebuilding a rounded
+    // rectangle. Asserting the tuple here would pin the very thing #428 replaced.
     assert.match(
       source.gtkDraw,
-      /let Some\(\(bx, by, bw, bh, body_radius, fill\)\) =\s*rust_pill_shared::boundary::body_plan_for\(/,
+      /let Some\(plan\) =\s*rust_pill_shared::boundary::body_plan_for\(/,
     );
+    assert.match(source.gtkDraw, /let \(bx, by, bw, bh\) = \(plan\.x, plan\.y, plan\.width, plan\.height\)/);
+    assert.match(source.gtkDraw, /plan\.outline/);
     assert.match(source.gtkDraw, /pill_position\(state, ww, wh\),/);
   });
 
@@ -4577,13 +4585,15 @@ describe("native gesture adapter contracts", () => {
 
   it("draws the Windows body from the shared rect and the flash from a centred scale", () => {
     assert.match(source.windowsGfx, /Matrix3x2::scale_around/);
-    // The body is a rectangle, not a scaled surface, so the pressed edge can stay
-    // where the layout put it (issue #428). The flash is still a centred scale
-    // because it is a separate overlay with no edge to preserve.
+    // The body is a contour, not a scaled surface, so the pressed edge can stay where
+    // the layout put it while the opposite side gives way (issue #428). The flash is
+    // still a centred scale because it is a separate overlay with no edge to preserve.
     assert.match(
       source.windowsDraw,
-      /let Some\(\(bx, by, bw, bh, body_radius, fill\)\) =\s*rust_pill_shared::boundary::body_plan_for\(/,
+      /let Some\(plan\) =\s*rust_pill_shared::boundary::body_plan_for\(/,
     );
+    assert.match(source.windowsDraw, /gfx\.fill_contour\(&plan\.outline, /);
+    assert.match(source.windowsDraw, /gfx\.stroke_contour\(\s*&plan\.outline\.inset\(0\.5\)/);
     assert.match(source.windowsDraw, /pill_position\(state, ww, wh\),/);
     assert.doesNotMatch(
       source.windowsDraw,
