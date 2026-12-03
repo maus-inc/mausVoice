@@ -104,19 +104,20 @@ def start_sidecar(
         **(extra_env or {}),
     }
     if log_path is not None:
-        log_file = open(log_path, "wb")  # noqa: SIM115 -- the child owns the fd
-        stdout, stderr = log_file, subprocess.STDOUT
+        with open(log_path, "wb") as log_file:
+            proc = subprocess.Popen(
+                [str(binary)],
+                env=env,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+            )
     else:
-        log_file = None
-        stdout, stderr = subprocess.DEVNULL, subprocess.DEVNULL
-    proc = subprocess.Popen(
-        [str(binary)],
-        env=env,
-        stdout=stdout,
-        stderr=stderr,
-    )
-    if log_file is not None:
-        log_file.close()
+        proc = subprocess.Popen(
+            [str(binary)],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
     try:
         wait_for_health(port)
     except TimeoutError:
@@ -226,6 +227,209 @@ def run_benchmark(audio_path: Path, binary_dir: Path, models_dir: Path, model: s
             cpu_ms = cpu_results[0][2]["durationMs"]
             best_gpu = min(r[2]["durationMs"] for r in gpu_results)
             print(f"\nGPU speedup: {cpu_ms / best_gpu:.2f}x ({cpu_ms}ms -> {best_gpu}ms)")
+
+
+def system_info() -> dict:
+    """Describe the machine the benchmark ran on, so results stay comparable."""
+    info = {
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "processor": platform.processor(),
+        "logicalCpus": os.cpu_count(),
+    }
+    try:
+        cpuinfo = Path("/proc/cpuinfo").read_text(encoding="utf-8")
+        model = re.search(r"^model name\s*:\s*(.+)$", cpuinfo, re.MULTILINE)
+        if model:
+            info["cpuModel"] = model.group(1).strip()
+        cores = re.findall(
+            r"^physical id\s*:\s*(\d+)[\s\S]*?^core id\s*:\s*(\d+)",
+            cpuinfo,
+            re.MULTILINE,
+        )
+        if cores:
+            info["physicalCores"] = len(set(cores))
+    except OSError:
+        pass
+    return info
+
+
+def read_proc_metrics(pid: int) -> dict:
+    """Read CPU ticks and peak resident memory for a process from procfs."""
+    metrics = {}
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        fields = stat.rsplit(")", 1)[1].split()
+        metrics["cpuTicks"] = int(fields[11]) + int(fields[12])
+    except (OSError, IndexError, ValueError):
+        pass
+    try:
+        status = Path(f"/proc/{pid}/status").read_text(encoding="utf-8")
+        peak = re.search(r"^VmHWM:\s+(\d+) kB", status, re.MULTILINE)
+        if peak:
+            metrics["peakRssKb"] = int(peak.group(1))
+    except OSError:
+        pass
+    return metrics
+
+
+def available_memory_kb() -> int | None:
+    """Return MemAvailable in kB on Linux, or None when the host does not expose it."""
+    try:
+        meminfo = Path("/proc/meminfo").read_text(encoding="utf-8")
+        match = re.search(r"^MemAvailable:\s+(\d+) kB", meminfo, re.MULTILINE)
+        return int(match.group(1)) if match else None
+    except OSError:
+        return None
+
+
+def thermal_info() -> dict:
+    """Return thermal-zone temperatures and CPU frequencies where Linux exposes them."""
+    result = {}
+    try:
+        temps = [
+            int(path.read_text(encoding="utf-8").strip()) / 1000
+            for path in Path("/sys/class/thermal").glob("thermal_zone*/temp")
+        ]
+        if temps:
+            result["thermalMaxC"] = max(temps)
+    except (OSError, ValueError):
+        pass
+    freqs = []
+    for path in Path("/sys/devices/system/cpu").glob("cpu*/cpufreq/scaling_cur_freq"):
+        try:
+            freqs.append(int(path.read_text(encoding="utf-8").strip()) / 1000)
+        except (OSError, ValueError):
+            pass
+    if freqs:
+        result["cpuFreqMhz"] = {"min": min(freqs), "max": max(freqs)}
+    return result
+
+
+def parse_timings(log_text: str) -> dict:
+    """Extract the sidecar's stage timings and whisper's encoder/decoder split."""
+
+    def number(pattern: str) -> float | None:
+        match = re.search(pattern, log_text)
+        return float(match.group(1)) if match else None
+
+    return {
+        "threads": number(r"threads=(\d+)"),
+        "deviceMs": number(r"device_ms=(\d+)"),
+        "contextMs": number(r"context_ms=(\d+)"),
+        "stateMs": number(r"state_ms=(\d+)"),
+        "inferenceMs": number(r"inference_ms=(\d+)"),
+        "encodeMs": number(r"encode time\s*=\s*([\d.]+)\s*ms"),
+        "decodeMs": number(r"decode time\s*=\s*([\d.]+)\s*ms"),
+        "whisperTotalMs": number(r"total time\s*=\s*([\d.]+)\s*ms"),
+    }
+
+
+def run_thread_sweep(
+    audio_path: Path,
+    binary_dir: Path,
+    models_dir: Path,
+    model: str,
+    threads_list: list[int],
+    json_path: Path | None,
+) -> None:
+    """Run the same audio and model once per inference thread count and record diagnostics."""
+    cpu_bin = binary_dir / "rust-transcription-cpu"
+    if not cpu_bin.exists():
+        sys.exit(
+            f"CPU binary not found: {cpu_bin}\n"
+            "Build with: cargo build --release --bin rust-transcription-cpu"
+        )
+
+    print(f"Loading {audio_path.name}...")
+    samples, sample_rate = load_audio(audio_path)
+    duration = len(samples) / sample_rate
+    print(f"  {len(samples)} samples, {sample_rate} Hz, {duration:.2f}s\n")
+
+    results = []
+    for threads in threads_list:
+        fd, log_name = tempfile.mkstemp(prefix=f"transcription-{threads}t-", suffix=".log")
+        os.close(fd)
+        log_path = Path(log_name)
+        print(f"Starting CPU sidecar with {threads} inference thread(s)...")
+        proc = start_sidecar(
+            cpu_bin,
+            CPU_PORT,
+            models_dir,
+            extra_env={
+                "RUST_TRANSCRIPTION_INFERENCE_THREADS": str(threads),
+                "RUST_TRANSCRIPTION_PRINT_TIMINGS": "1",
+            },
+            log_path=log_path,
+        )
+        try:
+            before = read_proc_metrics(proc.pid)
+            available_before = available_memory_kb()
+            started = time.time()
+            response = transcribe(CPU_PORT, samples, sample_rate, model)
+            wall_seconds = time.time() - started
+            after = read_proc_metrics(proc.pid)
+            log_text = log_path.read_text(encoding="utf-8", errors="replace")
+        finally:
+            stop_sidecar(proc)
+            log_path.unlink(missing_ok=True)
+
+        timings = parse_timings(log_text)
+        cpu_seconds = None
+        if "cpuTicks" in before and "cpuTicks" in after:
+            ticks = after["cpuTicks"] - before["cpuTicks"]
+            clock_ticks = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+            cpu_seconds = ticks / clock_ticks
+        results.append(
+            {
+                "threads": threads,
+                "wallMs": round(wall_seconds * 1000),
+                "serverMs": response["durationMs"],
+                "cpuPercent": (
+                    round(cpu_seconds / wall_seconds * 100, 1)
+                    if cpu_seconds is not None and wall_seconds > 0
+                    else None
+                ),
+                "peakRssMb": (
+                    round(after["peakRssKb"] / 1024, 1)
+                    if "peakRssKb" in after
+                    else None
+                ),
+                "availableMemoryMb": (
+                    round(available_before / 1024, 1)
+                    if available_before is not None
+                    else None
+                ),
+                **timings,
+            }
+        )
+        print(f"  server {response['durationMs']}ms, {timings['inferenceMs']}ms inference\n")
+
+    report = {
+        "system": system_info(),
+        "thermal": thermal_info(),
+        "audio": str(audio_path),
+        "model": model,
+        "results": results,
+    }
+    print("=" * 90)
+    print(
+        f"{'Threads':>7} {'Inference':>10} {'Encoder':>9} {'Decoder':>9} "
+        f"{'CPU %':>7} {'Peak RSS':>9} {'Available':>10}"
+    )
+    print("-" * 90)
+    for row in results:
+        print(
+            f"{row['threads']:>7} {row['inferenceMs'] or 0:>9.0f}ms "
+            f"{row['encodeMs'] or 0:>8.0f}ms {row['decodeMs'] or 0:>8.0f}ms "
+            f"{row['cpuPercent'] or 0:>6.1f}% {row['peakRssMb'] or 0:>8.1f}MB "
+            f"{row['availableMemoryMb'] or 0:>9.1f}MB"
+        )
+    print("=" * 90)
+
+    if json_path is not None:
+        json_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        print(f"Wrote {json_path}")
 
 
 def main():

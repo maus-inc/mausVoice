@@ -526,11 +526,7 @@ impl TranscriptionEngine {
             return Err(aborted(reason));
         }
 
-        // Opt-in benchmark diagnostics. whisper.cpp writes encoder, decoder
-        // and total timings to stderr, which the benchmark harness parses.
-        if std::env::var_os("RUST_TRANSCRIPTION_PRINT_TIMINGS").is_some() {
-            context.print_timings();
-        }
+        print_benchmark_timings(&context);
 
         let (text, segments) = collect_transcription(&state)?;
         tracing::info!(
@@ -912,6 +908,12 @@ impl TranscriptionEngine {
                 }
             }
         }
+    }
+}
+
+fn print_benchmark_timings(context: &WhisperContext) {
+    if std::env::var_os("RUST_TRANSCRIPTION_PRINT_TIMINGS").is_some() {
+        context.print_timings();
     }
 }
 
