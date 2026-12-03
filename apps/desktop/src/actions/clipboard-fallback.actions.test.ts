@@ -300,6 +300,41 @@ describe("clipboard fallback pill action", () => {
     });
   });
 
+  it("dismisses a fallback toast delivered after a newer output completed", async () => {
+    let releaseDelivery!: () => void;
+    invokeMock.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseDelivery = resolve;
+        }),
+    );
+    const olderGeneration = beginClipboardFallbackOutput();
+    completeClipboardFallbackOutput(olderGeneration);
+    const showing = showClipboardFallbackNotification(
+      "stale transcript",
+      olderGeneration,
+    );
+    await Promise.resolve();
+
+    const newerGeneration = beginClipboardFallbackOutput();
+    completeClipboardFallbackOutput(newerGeneration);
+    releaseDelivery();
+    await showing;
+    await vi.waitFor(() => {
+      expect(
+        nativeToastPayloads().some(
+          (payload) => payload.type === "dismiss_toast",
+        ),
+      ).toBe(true);
+    });
+
+    await copyClipboardFallbackTranscript("clipboard-1");
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "copy_to_clipboard",
+      expect.anything(),
+    );
+  });
+
   it("does not resurrect a fallback after a newer output has completed", async () => {
     const olderOutputGeneration = beginClipboardFallbackOutput();
     const newerOutputGeneration = beginClipboardFallbackOutput();

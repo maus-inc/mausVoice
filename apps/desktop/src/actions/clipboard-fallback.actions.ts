@@ -85,12 +85,18 @@ const publishClipboardCopyNotification = async (
       outputGeneration !== completedClipboardFallbackOutputGeneration ||
       current.nativeToastGeneration !== getNativeToastGeneration()
     ) {
-      const active = activeClipboardCopy;
-      if (
-        active &&
-        active.nativeToastGeneration !== getNativeToastGeneration()
-      ) {
-        clearActiveClipboardCopy(active);
+      if (current.nativeToastGeneration === getNativeToastGeneration()) {
+        // A newer output completed while this toast was queued. It was not
+        // visible when that output dismissed the old toast, so dismiss it now.
+        runToast(dismissToast());
+      } else {
+        const active = activeClipboardCopy;
+        if (
+          active &&
+          active.nativeToastGeneration !== getNativeToastGeneration()
+        ) {
+          clearActiveClipboardCopy(active);
+        }
       }
       return;
     }
