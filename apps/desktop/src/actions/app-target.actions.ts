@@ -10,6 +10,7 @@ import { normalizeAppTargetId } from "../utils/apptarget.utils";
 import { createMutationQueue } from "../utils/mutation-queue";
 import { getEffectiveStylingMode } from "../utils/feature.utils";
 import { getLogger } from "../utils/log.utils";
+import { orNull } from "../utils/nullable.utils";
 import { buildAppIconPath, decodeBase64Icon } from "../utils/storage.utils";
 import {
   getActiveManualToneIds,
@@ -131,33 +132,39 @@ const upsertParamsFor = (
 ): AppTargetUpsertParams => ({
   id: target.id,
   name: target.name,
-  toneId: target.toneId ?? null,
-  iconPath: target.iconPath ?? null,
-  pasteKeybind: target.pasteKeybind ?? null,
-  insertionMethod: target.insertionMethod ?? null,
-  typingSpeedMs: target.typingSpeedMs ?? null,
+  toneId: orNull(target.toneId),
+  iconPath: orNull(target.iconPath),
+  pasteKeybind: orNull(target.pasteKeybind),
+  insertionMethod: orNull(target.insertionMethod),
+  typingSpeedMs: orNull(target.typingSpeedMs),
   ...changes,
 });
+
+const reportUnknownAppTarget = () => {
+  showErrorSnackbar(
+    getIntl().formatMessage({
+      defaultMessage: "This app is not registered.",
+    }),
+  );
+};
+
+const alwaysWrite = () => true;
 
 const updateAppTarget = (
   id: string,
   changes: AppTargetChanges,
   // A guarded write decides inside the queued task, against the row as it is
   // then, so a value written while the task waited is not overwritten.
-  guard?: (existing: AppTarget) => boolean,
+  guard: (existing: AppTarget) => boolean = alwaysWrite,
 ): Promise<boolean> =>
   enqueueAppTargetWrite(async (lease) => {
     await reconcileAppTarget(id, lease);
     const existing = getRec(getAppState().appTargetById, id);
     if (!existing) {
-      showErrorSnackbar(
-        getIntl().formatMessage({
-          defaultMessage: "This app is not registered.",
-        }),
-      );
+      reportUnknownAppTarget();
       return false;
     }
-    if (guard && !guard(existing)) return true;
+    if (!guard(existing)) return true;
     await persistAppTarget(upsertParamsFor(existing, changes), lease);
     return true;
   });
