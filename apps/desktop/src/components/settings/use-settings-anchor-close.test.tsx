@@ -29,18 +29,18 @@ describe("search closing on an anchored Settings page", () => {
     vi.restoreAllMocks();
   });
 
-  const mount = async () => {
+  const mount = () => {
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
     const focus = vi.fn();
-    const render = async (hash: string, searching: boolean) => {
-      await act(async () => {
+    const render = (hash: string, searching: boolean) => {
+      act(() => {
         root.render(createElement(Probe, { hash, searching, focus }));
       });
     };
-    const hit = async () => {
-      await act(async () => {
+    const hit = () => {
+      act(() => {
         container.querySelector("button")?.click();
       });
     };
@@ -51,41 +51,41 @@ describe("search closing on an anchored Settings page", () => {
     return { render, hit, unmount, focus };
   };
 
-  it("brings the addressed row back when the results close by hand", async () => {
-    const { render, hit, unmount, focus } = await mount();
+  it("brings the addressed row back when the results close by hand", () => {
+    const { render, hit, unmount, focus } = mount();
     const hash = "#setting-hands_free_output_delay";
     try {
-      await render(hash, false);
-      await render(hash, true);
-      await render(hash, false);
+      render(hash, false);
+      render(hash, true);
+      render(hash, false);
       expect(focus).toHaveBeenCalledTimes(1);
       expect(focus).toHaveBeenCalledWith("hands_free_output_delay");
 
       // A hit marks its own closing, so the row is not brought in again.
-      await render(hash, true);
-      await hit();
-      await render(hash, false);
+      render(hash, true);
+      hit();
+      render(hash, false);
       expect(focus).toHaveBeenCalledTimes(1);
 
       // The next closing by hand brings the row back again.
-      await render(hash, true);
-      await render(hash, false);
+      render(hash, true);
+      render(hash, false);
       expect(focus).toHaveBeenCalledTimes(2);
     } finally {
       unmount();
     }
   });
 
-  it("leaves a page without a setting anchor, or a changed address, alone", async () => {
-    const { render, unmount, focus } = await mount();
+  it("leaves a page without a setting anchor, or a changed address, alone", () => {
+    const { render, unmount, focus } = mount();
     try {
-      await render("", true);
-      await render("", false);
-      await render("#overview", true);
-      await render("#overview", false);
+      render("", true);
+      render("", false);
+      render("#overview", true);
+      render("#overview", false);
       // A hit that navigates while the results are open changes the address.
-      await render("", true);
-      await render("#setting-hands_free_output_delay", false);
+      render("", true);
+      render("#setting-hands_free_output_delay", false);
       expect(focus).not.toHaveBeenCalled();
     } finally {
       unmount();

@@ -21,6 +21,12 @@ const focusSettingRow = (row: HTMLElement, key: string): void => {
 const anchorIdOf = (hash: string) =>
   hash.startsWith("#") ? hash.slice(1) : hash;
 
+/** The setting key a hash names, or null for a hash in any other form. */
+const settingKeyOf = (hash: string): string | null => {
+  const anchor = anchorIdOf(hash);
+  return anchor.startsWith("setting-") ? anchor.slice("setting-".length) : null;
+};
+
 /**
  * Whether the hash in the address owns the pane's scroll, and so the key the
  * pane resets on. A hash owns the scroll unless the lookup run for that very
@@ -47,13 +53,54 @@ const useAnchorScrollOwner = (hash: string, pagePath?: string) => {
   // Only a setting anchor can own the scroll, and it does until its own
   // lookup says the row is not there. Any other hash is never looked up, so
   // it must not read as a pending anchor: it owns nothing.
-  const isSettingAnchor = anchorIdOf(hash).startsWith("setting-");
+  const isSettingAnchor = settingKeyOf(hash) !== null;
   const anchorFound = judged?.hash === hash ? judged.found : true;
   const owns = isSettingAnchor && anchorFound;
   return {
     reportAnchorLookup,
     paneResetKey: pagePath && !owns ? pagePath : null,
   };
+};
+
+/**
+ * Brings the addressed row back when the search results close by hand on an
+ * unchanged address that names a row, for a caller whose results stand in
+ * for the page. A hit closes the results on its way to a row and brings it
+ * in already, so it marks that closing through the returned callback, and
+ * the row is not brought in twice.
+ */
+export const useSearchCloseAnchor = (
+  hash: string,
+  searching: boolean,
+  focusSetting: (key: string) => void,
+) => {
+  const state = useRef({ open: false, hash: "", byHit: false });
+  const closedByHit = useCallback(() => {
+    state.current.byHit = true;
+  }, []);
+  useEffect(() => {
+    const current = state.current;
+    if (searching) {
+      if (!current.open) {
+        current.open = true;
+        current.hash = hash;
+        current.byHit = false;
+      }
+      return;
+    }
+    if (!current.open) {
+      return;
+    }
+    current.open = false;
+    if (current.byHit || hash !== current.hash) {
+      return;
+    }
+    const key = settingKeyOf(hash);
+    if (key !== null) {
+      focusSetting(key);
+    }
+  }, [hash, searching, focusSetting]);
+  return closedByHit;
 };
 
 /** Scroll and highlight only once the requested row has actually mounted. */
@@ -190,46 +237,4 @@ export const useSettingsAnchor = (
     cancelPendingFocus,
     closedByHit,
   };
-};
-
-/**
- * Brings the addressed row back when the search results close by hand on an
- * unchanged address that names a row, for a caller whose results stand in
- * for the page. A hit closes the results on its way to a row and brings it
- * in already, so it marks that closing through the returned callback, and
- * the row is not brought in twice.
- */
-export const useSearchCloseAnchor = (
-  hash: string,
-  searching: boolean,
-  focusSetting: (key: string) => void,
-) => {
-  const state = useRef({ open: false, hash: "", byHit: false });
-  const closedByHit = useCallback(() => {
-    state.current.byHit = true;
-  }, []);
-  useEffect(() => {
-    const current = state.current;
-    if (searching) {
-      if (!current.open) {
-        current.open = true;
-        current.hash = hash;
-        current.byHit = false;
-      }
-      return;
-    }
-    if (!current.open) {
-      return;
-    }
-    current.open = false;
-    const anchor = anchorIdOf(hash);
-    if (
-      !current.byHit &&
-      hash === current.hash &&
-      anchor.startsWith("setting-")
-    ) {
-      focusSetting(anchor.slice("setting-".length));
-    }
-  }, [hash, searching, focusSetting]);
-  return closedByHit;
 };
