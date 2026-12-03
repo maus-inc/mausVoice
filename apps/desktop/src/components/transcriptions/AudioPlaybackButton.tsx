@@ -2,8 +2,13 @@ import { IconButton } from "@mui/material";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { LoaderCircle, Pause, Play, type LucideIcon } from "lucide-react";
 import { useIntl, type IntlShape } from "react-intl";
-import { spinContinuous, springPop } from "../../styles/motion";
-import { MetalChrome } from "../common/MetalChrome";
+import {
+  cssTransition,
+  duration,
+  spinContinuous,
+  springPop,
+} from "../../styles/motion";
+import { accent, ink, onDark } from "../../styles/palette";
 
 type AudioPlaybackButtonProps = {
   isPlaying: boolean;
@@ -38,6 +43,11 @@ const labelFor = (
     : intl.formatMessage({ defaultMessage: "Play audio" });
 };
 
+/**
+ * The card's primary action: a bare, quiet play glyph rather than a second
+ * machined disc, so the waveform keeps the visual hierarchy (reference:
+ * issue #436 mockup). Interactive affordance lives on hover/press/focus.
+ */
 export const AudioPlaybackButton = ({
   isPlaying,
   isLoading,
@@ -49,49 +59,82 @@ export const AudioPlaybackButton = ({
   const visual = visualFor(Boolean(isLoading), isPlaying);
   const { Icon } = VISUALS[visual];
   return (
-    <MetalChrome variant="circle">
-      <IconButton
-        aria-label={labelFor(intl, Boolean(isLoading), isPlaying)}
-        size="small"
-        onClick={onClick}
-        disabled={disabled}
-        sx={{ p: 0.5 }}
-      >
-        <AnimatePresence mode="popLayout" initial={false}>
+    <IconButton
+      aria-label={labelFor(intl, Boolean(isLoading), isPlaying)}
+      size="small"
+      onClick={onClick}
+      disabled={disabled}
+      sx={(theme) => ({
+        width: 26,
+        height: 26,
+        p: 0,
+        flexShrink: 0,
+        borderRadius: "50%",
+        color: ink(0.8),
+        transition: `${cssTransition("background-color")}, ${cssTransition("color")}, ${cssTransition("transform", duration.instant)}`,
+        "&:hover": {
+          backgroundColor: ink(0.07),
+          color: ink(1),
+        },
+        "&:active": {
+          transform: "scale(0.94)",
+          backgroundColor: ink(0.12),
+        },
+        "&.Mui-disabled": {
+          color: ink(0.3),
+        },
+        "&.Mui-focusVisible": {
+          outline: "2px solid",
+          outlineColor: theme.vars?.palette.chrome ?? accent.light.main,
+          outlineOffset: "2px",
+        },
+        ...theme.applyStyles("dark", {
+          color: onDark(0.85),
+          "&:hover": {
+            backgroundColor: onDark(0.08),
+            color: onDark(1),
+          },
+          "&:active": {
+            backgroundColor: onDark(0.14),
+          },
+          "&.Mui-disabled": {
+            color: onDark(0.3),
+          },
+        }),
+      })}
+    >
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.span
+          key={visual}
+          initial={
+            reduceMotion
+              ? false
+              : { opacity: 0, scale: 0.25, filter: "blur(4px)" }
+          }
+          animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
+          exit={
+            reduceMotion
+              ? undefined
+              : { opacity: 0, scale: 0.25, filter: "blur(4px)" }
+          }
+          transition={springPop}
+          style={{ display: "inline-flex" }}
+        >
           <motion.span
-            key={visual}
-            initial={
-              reduceMotion
-                ? false
-                : { opacity: 0, scale: 0.25, filter: "blur(4px)" }
-            }
-            animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
-            exit={
-              reduceMotion
-                ? undefined
-                : { opacity: 0, scale: 0.25, filter: "blur(4px)" }
-            }
-            transition={springPop}
             style={{ display: "inline-flex" }}
+            animate={
+              visual === "loading" && !reduceMotion
+                ? { rotate: 360 }
+                : undefined
+            }
+            transition={
+              visual === "loading" && !reduceMotion ? spinContinuous : undefined
+            }
           >
-            <motion.span
-              style={{ display: "inline-flex" }}
-              animate={
-                visual === "loading" && !reduceMotion
-                  ? { rotate: 360 }
-                  : undefined
-              }
-              transition={
-                visual === "loading" && !reduceMotion
-                  ? spinContinuous
-                  : undefined
-              }
-            >
-              <Icon size={16} strokeWidth={1.9} />
-            </motion.span>
+            <Icon size={15} strokeWidth={1.7} />
           </motion.span>
-        </AnimatePresence>
-      </IconButton>
-    </MetalChrome>
+        </motion.span>
+      </AnimatePresence>
+    </IconButton>
   );
 };

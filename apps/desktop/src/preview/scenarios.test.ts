@@ -33,7 +33,7 @@ describe("browser preview scenarios", () => {
   it("seeds a representative workspace without any credential material", () => {
     const snapshot = createPreviewScenario("populated");
 
-    expect(snapshot.data.transcriptions).toHaveLength(4);
+    expect(snapshot.data.transcriptions).toHaveLength(5);
     expect(snapshot.data.dailyActivity.length).toBeGreaterThan(0);
     // Every seeded recording has to appear in the activity chart too: a
     // recording on a date the chart has no bucket for has its word count
@@ -64,6 +64,7 @@ describe("browser preview scenarios", () => {
       "transcription-status",
       "transcription-incomplete",
       "transcription-email",
+      "transcription-no-audio",
     ]);
     expect(snapshot.state.settings.apiKeysStatus).toBe("success");
     expect(snapshot.state.settings.apiKeys).toHaveLength(1);

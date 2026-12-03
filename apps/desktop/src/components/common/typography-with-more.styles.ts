@@ -90,12 +90,16 @@ export const resolveHiddenTypographySx = (
   return [baseDisplay, ...styles];
 };
 
+export type OverlaySurface = "level0" | "level1" | "level2" | "level3";
+
 export type ToggleStyleOptions = {
   inline: boolean;
   fontSize: number | string | undefined;
   lineHeight: number | string | undefined;
   inlineToggleRight: number | string | undefined;
   variant: TypographyProps["variant"];
+  /** Surface token the inline toggle's mask paints. Defaults to level0. */
+  overlaySurface?: OverlaySurface;
 };
 
 type ToggleMetrics = {
@@ -122,15 +126,41 @@ const resolveToggleMetrics = (
   };
 };
 
+const LEVEL_FALLBACKS = (theme: Theme): Record<OverlaySurface, string> => ({
+  level0: theme.palette.background.default,
+  level1: theme.palette.background.paper,
+  level2: theme.palette.action.hover,
+  level3: theme.palette.action.selected,
+});
+
 /**
  * The revealed state for the inline control, and for the out-of-flow chip.
  * Declared once each and reused by hover, keyboard focus and touch states so
  * their interaction affordances cannot drift apart.
  */
-const inlineRevealStyles = (theme: Theme, textPrimary: string) => ({
+const overlaySurfaceColor = (
+  theme: Theme,
+  surface: OverlaySurface | undefined = "level0",
+): string => {
+  const key = surface;
+  const fromVars = theme.vars?.palette as unknown as
+    Record<string, unknown> | undefined;
+  const candidate =
+    fromVars?.[key] ??
+    (theme.palette as unknown as Record<string, unknown>)[key];
+  return typeof candidate === "string"
+    ? candidate
+    : LEVEL_FALLBACKS(theme)[key];
+};
+
+const inlineRevealStyles = (
+  theme: Theme,
+  textPrimary: string,
+  surface: OverlaySurface | undefined,
+) => ({
   color: textPrimary,
   textDecorationColor: "currentColor",
-  backgroundColor: theme.vars?.palette.level0 ?? theme.palette.background.paper,
+  backgroundColor: overlaySurfaceColor(theme, surface),
 });
 
 const chipRevealStyles = (theme: Theme, textPrimary: string) => ({
@@ -142,8 +172,10 @@ const inlineToggleStyles = (
   theme: Theme,
   textPrimary: string,
   inlineToggleRight: number | string | undefined,
+  overlaySurface: OverlaySurface | undefined,
 ) => {
-  const inlineReveal = inlineRevealStyles(theme, textPrimary);
+  const surface = overlaySurfaceColor(theme, overlaySurface);
+  const inlineReveal = inlineRevealStyles(theme, textPrimary, overlaySurface);
   return {
     position: "absolute" as const,
     right: inlineToggleRight ?? 0,
@@ -154,11 +186,8 @@ const inlineToggleStyles = (
     // This background doubles as the truncation fade. Keep it painted on
     // reveal (a repaint would double-tone the mask) and signal interactivity
     // with color + underline instead, the link affordance for in-flow text.
-    backgroundColor:
-      theme.vars?.palette.level0 ?? theme.palette.background.paper,
-    boxShadow: `-12px 0 12px ${
-      theme.vars?.palette.level0 ?? theme.palette.background.paper
-    }`,
+    backgroundColor: surface,
+    boxShadow: `-12px 0 12px ${surface}`,
     "&:hover": inlineReveal,
     "&:focus-visible": inlineReveal,
     // Touch devices have no hover state; the resting underline keeps the
@@ -189,8 +218,9 @@ const chipToggleStyles = (theme: Theme, textPrimary: string) => {
   const chipReveal = chipRevealStyles(theme, textPrimary);
   return {
     mt: 0.5,
-    display: "block",
-    ml: "auto",
+    display: "inline-block",
+    // Quiet chip on its own row, flush with the text column it reveals.
+    ml: 0,
     px: 1,
     py: 0.25,
     borderRadius: 0.75,
@@ -235,6 +265,7 @@ export const toggleButtonSx =
             theme,
             metrics.textPrimary,
             options.inlineToggleRight,
+            options.overlaySurface,
           )
         : chipToggleStyles(theme, metrics.textPrimary)),
     };
