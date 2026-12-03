@@ -263,30 +263,36 @@ type PhraseRepeat = { index: number; size: number };
  * span, and a repeat half inside it must stay untouched, exactly as the
  * single-word stutter rule leaves it alone.
  */
-const findPhraseRepeat = (
-  words: readonly string[],
-  parts: readonly string[],
-  offsets: readonly number[],
-  spans: readonly ProtectedSpan[],
-): PhraseRepeat | null => {
+type RepeatSearch = {
+  words: readonly string[];
+  parts: readonly string[];
+  offsets: readonly number[];
+  spans: readonly ProtectedSpan[];
+};
+
+const isCollapsibleRepeat = (
+  search: RepeatSearch,
+  index: number,
+  size: number,
+): boolean => {
+  const { words, parts, offsets, spans } = search;
+  const first = words.slice(index, index + size).map(normalizeWord);
+  const second = words.slice(index + size, index + size * 2).map(normalizeWord);
+  if (first.some((word) => word.length === 0)) return false;
+  if (first.join(" ") !== second.join(" ")) return false;
+  // A dictated paragraph break is a boundary the speaker put there, so the same
+  // words on either side of it are two statements, not one repeat.
+  const seam = parts[index * 2 + size * 2 - 1] ?? "";
+  if (seam.includes("\n")) return false;
+  const { cutStart, cutEnd } = cutRangeOf({ index, size }, offsets, parts);
+  return !spans.some((span) => span.start < cutEnd && cutStart < span.end);
+};
+
+const findPhraseRepeat = (search: RepeatSearch): PhraseRepeat | null => {
+  const { words } = search;
   for (let size = 4; size >= 2; size -= 1) {
     for (let index = 0; index + size * 2 <= words.length; index += 1) {
-      const first = words.slice(index, index + size).map(normalizeWord);
-      const second = words
-        .slice(index + size, index + size * 2)
-        .map(normalizeWord);
-      if (first.some((word) => word.length === 0)) continue;
-      if (first.join(" ") !== second.join(" ")) continue;
-      // A dictated paragraph break is a boundary the speaker put there, so the
-      // same words on either side of it are two statements, not one repeat.
-      const seam = parts[index * 2 + size * 2 - 1] ?? "";
-      if (seam.includes("\n")) continue;
-      const repeat = { index, size };
-      const { cutStart, cutEnd } = cutRangeOf(repeat, offsets, parts);
-      if (spans.some((span) => span.start < cutEnd && cutStart < span.end)) {
-        continue;
-      }
-      return repeat;
+      if (isCollapsibleRepeat(search, index, size)) return { index, size };
     }
   }
   return null;
@@ -299,7 +305,12 @@ const collapseRepeatedPhrase = (
   const parts = text.split(/(\s+)/u);
   const words = parts.filter((_, index) => index % 2 === 0);
   const spans = findProtectedSpans(text, dictionaryTerms);
-  const repeat = findPhraseRepeat(words, parts, offsetsOf(parts), spans);
+  const repeat = findPhraseRepeat({
+    words,
+    parts,
+    offsets: offsetsOf(parts),
+    spans,
+  });
   if (!repeat) return text;
   const { cutStart, cutEnd } = cutRangeOf(repeat, offsetsOf(parts), parts);
   return collapseRepeatedPhrase(
