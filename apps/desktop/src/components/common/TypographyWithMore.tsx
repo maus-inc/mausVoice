@@ -7,6 +7,7 @@ import {
   resolveHiddenTypographySx,
   resolveTypographySx,
   toggleButtonSx,
+  type OverlaySurface,
   type ToggleStyleOptions,
 } from "./typography-with-more.styles";
 
@@ -19,6 +20,23 @@ type TypographyWithMoreProps = TypographyProps & {
   lineHeight?: number | string;
   clampPaddingRight?: number | string;
   inlineToggleRight?: number | string;
+  /** Surface the clamp sits on; the inline toggle's mask paints it. */
+  overlaySurface?: OverlaySurface;
+  /**
+   * Where the expansion toggle sits. `inline` overlays it on the clamp line
+   * (default, unchanged behaviour); `block` renders it as a quiet chip on its
+   * own row below the text in both clamped and expanded states, so it can
+   * never collide with the content it reveals.
+   */
+  togglePlacement?: "inline" | "block";
+  /** Controlled expansion; pair with `onExpandedChange`. */
+  expanded?: boolean;
+  /** Called with the next expansion state (controlled and uncontrolled). */
+  onExpandedChange?: (expanded: boolean) => void;
+  /** Notified when the overflow measurement flips. */
+  onOverflowChange?: (overflowing: boolean) => void;
+  /** Suppress the built-in toggle(s) so the caller can render its own. */
+  hideToggle?: boolean;
 };
 
 type MoreToggleProps = ToggleStyleOptions & {
@@ -109,6 +127,35 @@ const useOverflowMeasurement = (
   return { isOverflowing, measureOverflow };
 };
 
+/** Controlled/uncontrolled expansion, with latest-callback notification. */
+const useControlledExpansion = ({
+  controlledExpanded,
+  initiallyExpanded,
+  onExpandedChange,
+}: {
+  controlledExpanded: boolean | undefined;
+  initiallyExpanded: boolean;
+  onExpandedChange: ((expanded: boolean) => void) | undefined;
+}): { expanded: boolean; toggleExpanded: () => void } => {
+  const [internalExpanded, setInternalExpanded] = useState(initiallyExpanded);
+  // Always notify through the latest callback so the effect below never has
+  // to resubscribe on a parent's inline closure identity.
+  const onExpandedChangeRef = useRef(onExpandedChange);
+  useEffect(() => {
+    onExpandedChangeRef.current = onExpandedChange;
+  }, [onExpandedChange]);
+  const expanded = controlledExpanded ?? internalExpanded;
+  const setExpanded = (next: boolean | ((prev: boolean) => boolean)) => {
+    const value = typeof next === "function" ? next(expanded) : next;
+    if (controlledExpanded === undefined) {
+      setInternalExpanded(value);
+    }
+    onExpandedChangeRef.current?.(value);
+  };
+  const toggleExpanded = () => setExpanded((prev) => !prev);
+  return { expanded, toggleExpanded };
+};
+
 type TypographyWithMoreState = {
   containerRef: RefObject<HTMLDivElement | null>;
   hiddenTypographyRef: RefObject<HTMLElement | null>;
@@ -128,6 +175,10 @@ const useTypographyWithMore = ({
   sx,
   clampPaddingRight,
   inlineToggleRight,
+  togglePlacement,
+  controlledExpanded,
+  onExpandedChange,
+  onOverflowChange,
 }: {
   maxLines: number;
   initiallyExpanded: boolean;
@@ -135,8 +186,16 @@ const useTypographyWithMore = ({
   sx: TypographyProps["sx"];
   clampPaddingRight: number | string | undefined;
   inlineToggleRight: number | string | undefined;
+  togglePlacement: "inline" | "block";
+  controlledExpanded: boolean | undefined;
+  onExpandedChange: ((expanded: boolean) => void) | undefined;
+  onOverflowChange: ((overflowing: boolean) => void) | undefined;
 }): TypographyWithMoreState => {
-  const [expanded, setExpanded] = useState(initiallyExpanded);
+  const { expanded, toggleExpanded } = useControlledExpansion({
+    controlledExpanded,
+    initiallyExpanded,
+    onExpandedChange,
+  });
   const hiddenTypographyRef = useRef<HTMLElement | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -145,6 +204,14 @@ const useTypographyWithMore = ({
     hiddenTypographyRef,
     containerRef,
   );
+
+  const onOverflowChangeRef = useRef(onOverflowChange);
+  useEffect(() => {
+    onOverflowChangeRef.current = onOverflowChange;
+  }, [onOverflowChange]);
+  useEffect(() => {
+    onOverflowChangeRef.current?.(isOverflowing);
+  }, [isOverflowing]);
 
   const clampStyles = useMemo(() => defaultClampStyles(maxLines), [maxLines]);
   const shouldClamp = isOverflowing && !expanded;
@@ -173,12 +240,51 @@ const useTypographyWithMore = ({
     containerRef,
     hiddenTypographyRef,
     expanded,
-    toggleExpanded: () => setExpanded((prev) => !prev),
+    toggleExpanded,
     typographySx,
     hiddenTypographySx,
-    showInlineToggle: isOverflowing && shouldClamp,
-    showBlockToggle: isOverflowing && !shouldClamp,
+    showInlineToggle:
+      togglePlacement === "inline" && isOverflowing && shouldClamp,
+    showBlockToggle:
+      isOverflowing && (togglePlacement === "block" || !shouldClamp),
   };
+};
+
+type ToggleRendererProps = {
+  hidden: boolean;
+  variant: "inline" | "block";
+  show: boolean;
+  options: ToggleStyleOptions;
+  expanded: boolean;
+  moreLabel: ReactNode;
+  lessLabel: ReactNode;
+  onToggle: () => void;
+};
+
+const ToggleRenderer = ({
+  hidden,
+  variant,
+  show,
+  options,
+  expanded,
+  moreLabel,
+  lessLabel,
+  onToggle,
+}: ToggleRendererProps) => {
+  if (hidden || !show) {
+    return null;
+  }
+  return (
+    <MoreToggleSlot
+      {...options}
+      inline={variant === "inline"}
+      show={show}
+      expanded={expanded}
+      moreLabel={moreLabel}
+      lessLabel={lessLabel}
+      onToggle={onToggle}
+    />
+  );
 };
 
 export function TypographyWithMore({
@@ -192,6 +298,12 @@ export function TypographyWithMore({
   lineHeight,
   clampPaddingRight,
   inlineToggleRight,
+  overlaySurface,
+  togglePlacement = "inline",
+  expanded: controlledExpanded,
+  onExpandedChange,
+  onOverflowChange,
+  hideToggle = false,
   ...typographyProps
 }: TypographyWithMoreProps) {
   const state = useTypographyWithMore({
@@ -201,6 +313,10 @@ export function TypographyWithMore({
     sx,
     clampPaddingRight,
     inlineToggleRight,
+    togglePlacement,
+    controlledExpanded,
+    onExpandedChange,
+    onOverflowChange,
   });
   const toggleOptions: ToggleStyleOptions = {
     inline: false,
@@ -208,6 +324,7 @@ export function TypographyWithMore({
     lineHeight,
     inlineToggleRight,
     variant: typographyProps.variant,
+    overlaySurface,
   };
 
   return (
@@ -224,9 +341,10 @@ export function TypographyWithMore({
           {children}
         </Typography>
 
-        <MoreToggleSlot
-          {...toggleOptions}
-          inline
+        <ToggleRenderer
+          hidden={hideToggle || togglePlacement !== "inline"}
+          variant="inline"
+          options={toggleOptions}
           show={state.showInlineToggle}
           expanded={state.expanded}
           moreLabel={moreLabel}
@@ -256,8 +374,10 @@ export function TypographyWithMore({
           </Typography>
         </Box>
       </Box>
-      <MoreToggleSlot
-        {...toggleOptions}
+      <ToggleRenderer
+        hidden={hideToggle}
+        variant="block"
+        options={toggleOptions}
         show={state.showBlockToggle}
         expanded={state.expanded}
         moreLabel={moreLabel}
