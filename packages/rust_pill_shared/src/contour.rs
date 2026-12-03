@@ -122,12 +122,15 @@ impl Contour {
     /// cannot accidentally grow the shape past the body it belongs to.
     pub fn inset(&self, inset: f64) -> Self {
         let source = self.points();
-        if !(inset > 0.0) || !inset.is_finite() || source.len() < 3 {
+        // Positive and finite, written that way round so it reads as the rule it is; a
+        // negated float comparison is `is_nan() || value <= 0.0` and clippy refuses it
+        // on a partial order for exactly that reason.
+        if inset <= 0.0 || !inset.is_finite() || source.len() < 3 {
             return self.clone();
         }
         let count = source.len();
         let mut points = [(0.0, 0.0); CONTOUR_SAMPLES];
-        for index in 0..count {
+        for (index, point) in points.iter_mut().enumerate().take(count) {
             let previous = source[(index + count - 1) % count];
             let current = source[index];
             let next = source[(index + 1) % count];
@@ -140,7 +143,7 @@ impl Contour {
             // distance everywhere instead of pinching at the denser arcs.
             let (tangent_x, tangent_y) = (next.0 - previous.0, next.1 - previous.1);
             let length = (tangent_x * tangent_x + tangent_y * tangent_y).sqrt();
-            points[index] = if length <= f64::EPSILON {
+            *point = if length <= f64::EPSILON {
                 current
             } else {
                 (
@@ -216,10 +219,17 @@ impl ContourShape {
 
     /// Whether this produces the rest shape, so a caller can skip the walk entirely.
     pub fn is_rest(&self) -> bool {
-        !(self.depth_x > 0.0)
-            && !(self.depth_y > 0.0)
-            && !(self.lean_x.abs() > 0.0)
-            && !(self.lean_y.abs() > 0.0)
+        // Written as a positive predicate per field rather than as negated comparisons:
+        // `!(value > 0.0)` on a float is `is_nan() || value <= 0.0`, which clippy flags
+        // as `neg_cmp_op_on_partial_ord` because the two are easy to confuse. NaN is
+        // already impossible here -- `sanitised` has replaced every non-finite field
+        // before this is called -- so the plain reading is also the correct one.
+        !self.is_engaged() && self.lean_x.abs() <= 0.0 && self.lean_y.abs() <= 0.0
+    }
+
+    /// Whether either axis is pressed at all, ignoring lean.
+    fn is_engaged(&self) -> bool {
+        self.depth_x > 0.0 || self.depth_y > 0.0
     }
 }
 
@@ -247,8 +257,10 @@ pub fn contour(shape: ContourShape, x: f64, y: f64, w: f64, h: f64, radius: f64)
         };
     }
     let (w, h) = (w.max(1.0), h.max(1.0));
+    // `clamp` without the non-finite guard would panic on a NaN radius; the guard is
+    // what makes a malformed input produce a square-cornered pill instead of a crash.
     let radius = if radius.is_finite() {
-        radius.max(0.0).min(w.min(h) * 0.5)
+        radius.clamp(0.0, w.min(h) * 0.5)
     } else {
         0.0
     };
@@ -264,7 +276,10 @@ pub fn contour(shape: ContourShape, x: f64, y: f64, w: f64, h: f64, radius: f64)
     };
 
     let mut points = [(0.0, 0.0); CONTOUR_SAMPLES];
-    for index in 0..CONTOUR_SAMPLES {
+    // Iterated mutably rather than indexed by a counter: the index is needed for the
+    // angle, so this is `enumerate` over the output buffer instead of a range over the
+    // same constant.
+    for (index, point) in points.iter_mut().enumerate() {
         // Clockwise from the right-hand midpoint, the winding the renderers already
         // draw the capsule in, so a fill and a stroke come out as they did before.
         let theta = index as f64 / CONTOUR_SAMPLES as f64 * 2.0 * PI;
@@ -283,7 +298,7 @@ pub fn contour(shape: ContourShape, x: f64, y: f64, w: f64, h: f64, radius: f64)
             px += lean.0 * (sample.y / half.1).clamp(-1.0, 1.0);
             py += lean.1 * (sample.x / half.0).clamp(-1.0, 1.0);
         }
-        points[index] = (centre.0 + px, centre.1 + py);
+        *point = (centre.0 + px, centre.1 + py);
     }
     Contour {
         points,
