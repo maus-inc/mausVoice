@@ -55,7 +55,7 @@ export const shortcutBaseline = (id: string): Hotkey | undefined =>
   shortcutBaselines.get(id)?.value;
 
 /** Record a new durable value once the repo has actually kept it. */
-export const setShortcutBaseline = (id: string, value: Hotkey | undefined) => {
+export const setShortcutBaseline = (id: string, value?: Hotkey) => {
   const entry = shortcutBaselines.get(id);
   if (entry) entry.value = value;
 };

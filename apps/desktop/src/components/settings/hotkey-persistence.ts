@@ -140,7 +140,7 @@ export const useHotkeyPersistence = (actionName: string) => {
       await enqueueHotkeyWrite(async () => {
         try {
           await getHotkeyRepo().deleteHotkey(id, releaseWrite.lease);
-          setShortcutBaseline(id, undefined);
+          setShortcutBaseline(id);
           setOnboardingSavedHotkey(id);
           await synchronizeSavedHotkeys();
         } catch (error) {
