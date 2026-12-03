@@ -8,6 +8,7 @@ import {
   ensureUiHarness,
   setMatchMedia,
 } from "../../../test/helpers/jsdom-ui-harness";
+import { requireElement } from "../../../test/helpers/dom";
 import { THEME_PROVIDER_CONFIG, theme } from "../../theme";
 
 vi.mock("react-intl", async (importOriginal) => {
@@ -103,26 +104,42 @@ describe("HelpPage tip cards", () => {
     );
   });
 
-  it("uses the shared dashboard heading scale and second-level headings for tips", async () => {
+  it("gives the page one heading, in the caption band every page shares, and second-level headings for tips", async () => {
     await renderPage();
-    const heading = container.querySelector("h1");
-    expect(heading?.textContent).toBe("Help and onboarding");
-    expect(heading?.classList.contains("MuiTypography-h4")).toBe(true);
+    const headings = container.querySelectorAll("h1");
+    expect(headings).toHaveLength(1);
+    // The band's visible title is the collapsed `h5` that the shell scales
+    // up to the `h4` size, as on the list pages and Settings.
+    expect(headings[0]?.textContent).toBe("Help and onboarding");
+    expect(headings[0]?.classList.contains("MuiTypography-h5")).toBe(true);
     expect(container.querySelectorAll("h2")).toHaveLength(5);
   });
 
-  it("centers content in the shared small dashboard container without a nested scroll wrapper", async () => {
+  it("scrolls in the shared page pane under the caption band, in the small column, with one scrollbar", async () => {
     await renderPage();
-    const layoutContainer = container.querySelector(".MuiContainer-maxWidthSm");
-    expect(layoutContainer).not.toBeNull();
-    expect(layoutContainer?.contains(container.querySelector("h1"))).toBe(true);
-    expect(tipCards().every((card) => layoutContainer?.contains(card))).toBe(
-      true,
+    const page = container.querySelector("[data-collapsing-header-page]");
+    expect(page).not.toBeNull();
+    const pane = requireElement(
+      container.querySelector("[data-collapsing-header-scroller]"),
+      "the page pane",
     );
+    expect(pane.contains(container.querySelector("h1"))).toBe(true);
+    // The column is the one the entry layout used: the band and the cards
+    // share the `sm` width.
+    const column = requireElement(
+      pane.querySelector(":scope > .MuiContainer-maxWidthSm"),
+      "the content column",
+    );
+    expect(
+      container.querySelector("h1")?.closest(".MuiContainer-maxWidthSm"),
+    ).not.toBeNull();
+    expect(tipCards().every((card) => column.contains(card))).toBe(true);
 
-    const hasNestedScrollContainer = [
+    // One scrollbar per direction: the pane is the page's only scroll
+    // container, so the dashboard's `main` has nothing left to scroll.
+    const scrollContainers = [
       ...container.querySelectorAll<HTMLElement>("*"),
-    ].some((element) => {
+    ].filter((element) => {
       const style = getComputedStyle(element);
       return (
         style.overflow === "auto" ||
@@ -131,7 +148,7 @@ describe("HelpPage tip cards", () => {
         style.overflowY === "scroll"
       );
     });
-    expect(hasNestedScrollContainer).toBe(false);
+    expect(scrollContainers).toEqual([pane]);
   });
 
   it("renders the supporting description in secondary text color", async () => {

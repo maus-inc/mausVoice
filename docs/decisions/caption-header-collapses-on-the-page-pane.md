@@ -136,9 +136,17 @@ would have to reproduce.
   fills the 800px minimum window is the only case. The review finding that
   first named this limit was about the Home greeting with a long first name,
   and Home no longer has the band, so that case cannot arise.
-- Help is the last page that scrolls in `main`. It is an entry page and can
-  adopt the shell in a small change of its own; it is left out here to keep
-  this change to the surfaces asked for.
+- Help is the last page that scrolled in `main`, and it adopts the shell
+  too. Its heading and description move into the band, the tip cards run
+  under it in the same `sm` column, and the pane is the page's one scroller,
+  which is what `DESIGN.md` asks of a route. The page's test used to pin
+  "no nested scroll wrapper"; what it guarded against is a second scrollbar,
+  and it now pins that instead: the pane is the only scroll container and
+  `main` has nothing left to scroll. Home is the one dashboard route with a
+  page header that still scrolls in `main`, by the owner's choice. Chats has
+  no caption header to collapse: it is a conversation list beside a
+  conversation, and its only headings are a small label and the empty
+  state's greeting.
 - The list pages inherit the `scroll-padding-top` fix and the 8px alignment
   fix without any change to their own code.
 

@@ -436,7 +436,7 @@
     },
     {
       "action": "subtitle",
-      "text": "Help: scrolls in the dashboard main, no caption band"
+      "text": "Help: scroll down, the title shrinks and sticks"
     },
     {
       "action": "move",
