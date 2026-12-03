@@ -235,7 +235,7 @@ const renderHistoryItem = (
           variant="caption"
           sx={{
             display: "block",
-            pt: 1.5,
+            pt: 1,
             pb: 0.25,
             color: "text.secondary",
             fontWeight: 600,

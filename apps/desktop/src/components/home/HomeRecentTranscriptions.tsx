@@ -77,16 +77,16 @@ export const HomeRecentTranscriptions = () => {
       <Typography
         id="home-recent-transcriptions-heading"
         variant="h6"
-        sx={{ fontWeight: 600, mb: 1.5 }}
+        sx={{ fontWeight: 600, mb: 1 }}
       >
         <FormattedMessage defaultMessage="Recent transcriptions" />
       </Typography>
       {topIds.length > 0 ? (
         <>
           {topIds.map((id) => (
-            <TranscriptionRow key={id} id={id} compactTranscript />
+            <TranscriptionRow key={id} id={id} />
           ))}
-          <Box sx={{ display: "flex", justifyContent: "center", mt: 1.5 }}>
+          <Box sx={{ display: "flex", justifyContent: "center", mt: 0.5 }}>
             <Chip
               label={<FormattedMessage defaultMessage="View all" />}
               variant="outlined"
