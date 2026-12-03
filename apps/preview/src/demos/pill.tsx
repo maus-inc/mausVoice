@@ -1,5 +1,4 @@
 /** Pill-adjacent & app-bound demos — faithful recreations (see registry notes). */
-import EditIcon from "@mui/icons-material/Edit";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import { useState } from "react";
 import { MenuPopoverBuilder } from "@desktop/components/common/MenuPopover";
@@ -151,12 +150,6 @@ export const AudioPlayerPillDemo = () => (
       </State>
       <State label="no duration (0:00)">
         <AudioPlayerPillPreview durationMs={null} />
-      </State>
-      <State label="with actions">
-        <AudioPlayerPillPreview
-          durationMs={30000}
-          actions={<EditIcon fontSize="small" color="secondary" />}
-        />
       </State>
     </Matrix>
   </DemoSection>

@@ -426,6 +426,14 @@ fn register_pill_view_class() -> &'static Class {
             mouse_entered as extern "C" fn(&Object, Sel, id),
         );
         decl.add_method(
+            sel!(mouseMoved:),
+            mouse_moved as extern "C" fn(&Object, Sel, id),
+        );
+        decl.add_method(
+            sel!(cursorUpdate:),
+            cursor_update as extern "C" fn(&Object, Sel, id),
+        );
+        decl.add_method(
             sel!(mouseExited:),
             mouse_exited as extern "C" fn(&Object, Sel, id),
         );
@@ -598,8 +606,18 @@ extern "C" fn mouse_down(_this: &Object, _sel: Sel, event: id) {
                 ctx.state.pointer_down.set(true);
                 ctx.state.long_press_active.set(true);
                 ctx.state.long_press_elapsed.set(0.0);
-                ctx.state.long_press_start_x.set(view_loc.x);
-                ctx.state.long_press_start_y.set(view_loc.y);
+                // The drag slop is a distance in the window, measured against
+                // `tick_long_press`, which subtracts the window's origin from
+                // the global pointer. `view_loc` is the flipped view's space,
+                // where y runs the other way and differs from the window's by
+                // most of the height, so a press anywhere but the middle would
+                // arm the drag on the first tick without the pointer moving.
+                ctx.state.long_press_start_x.set(loc.x);
+                ctx.state.long_press_start_y.set(loc.y);
+                // Through `set_drag_cursor` rather than a closed hand written
+                // here, so the press, the entry and the interior motion all name
+                // the cursor from one rule and cannot drift apart.
+                set_drag_cursor(&ctx.state, view_loc.x, view_loc.y);
                 // The guard is armed where the drag actually arms, in
                 // `tick_long_press`. Arming it here would clear a previous drop's
                 // hold on every click, including a click that never becomes a drag,
@@ -625,6 +643,52 @@ extern "C" fn draw_rect(this: &Object, _sel: Sel, _dirty: NSRect) {
 
 extern "C" fn mouse_entered(_this: &Object, _sel: Sel, _event: id) {}
 
+/// Names the cursor for a pointer position in view coordinates. The pill body
+/// is a drag handle, so the hand is open over it, closed for the whole of a
+/// held gesture (the pointer routinely leaves the body once the window is
+/// moving under it), and the arrow elsewhere in the (rectangular, partly
+/// transparent) window.
+///
+/// There is deliberately no `[NSApp isActive]` guard here, though it looks like
+/// the tidy thing to add: the panel is
+/// `NSWindowStyleMaskNonactivatingPanel`, whose whole point is to take input
+/// without activating the app, so the app is normally *inactive* for the entire
+/// gesture. A guard on it would suppress every cursor this function exists to
+/// set.
+unsafe fn set_drag_cursor(state: &PillState, x: f64, y: f64) {
+    let cursor: id = if state.pointer_down.get() {
+        msg_send![class!(NSCursor), closedHandCursor]
+    } else if input::is_on_pill_at(state, x, y) {
+        msg_send![class!(NSCursor), openHandCursor]
+    } else {
+        msg_send![class!(NSCursor), arrowCursor]
+    };
+    let _: () = msg_send![cursor, set];
+}
+
+extern "C" fn cursor_update(this: &Object, _sel: Sel, event: id) {
+    with_ctx(|ctx| unsafe {
+        let loc: NSPoint = msg_send![event, locationInWindow];
+        let view_loc = convert_point_to_view((this as *const Object).cast_mut(), loc);
+        set_drag_cursor(&ctx.state, view_loc.x, view_loc.y);
+    });
+}
+
+/// Names the cursor for interior motion.
+///
+/// `cursorUpdate:` is an entry notification, so it does not repeat while the
+/// pointer stays inside a large tracking area: a pointer that arrives in the
+/// transparent padding around the body and then moves onto the body would keep
+/// the arrow. The event carries the position, so interior motion asks the same
+/// question the entry path does.
+extern "C" fn mouse_moved(this: &Object, _sel: Sel, event: id) {
+    with_ctx(|ctx| unsafe {
+        let loc: NSPoint = msg_send![event, locationInWindow];
+        let view_loc = convert_point_to_view((this as *const Object).cast_mut(), loc);
+        set_drag_cursor(&ctx.state, view_loc.x, view_loc.y);
+    });
+}
+
 extern "C" fn mouse_exited(_this: &Object, _sel: Sel, _event: id) {
     with_ctx(|ctx| {
         // Dragging the pill drags its window, so the pointer routinely crosses
@@ -632,6 +696,14 @@ extern "C" fn mouse_exited(_this: &Object, _sel: Sel, _event: id) {
         // collapse the pill under the user's own drag.
         if ctx.state.pointer_down.get() {
             return;
+        }
+        // The hand has to open as the pointer leaves. The motion area reports
+        // entry and interior motion, and nothing reports an exit, so a pointer
+        // that leaves an unpressed pill would keep the open hand over whatever
+        // it moved onto until that target sets a cursor of its own.
+        unsafe {
+            let arrow: id = msg_send![class!(NSCursor), arrowCursor];
+            let _: () = msg_send![arrow, set];
         }
         // Leaving the tracking area is decisive: exit now instead of waiting
         // out the grace, and reset the controller so it cannot disagree.
@@ -657,9 +729,17 @@ extern "C" fn mouse_up(_this: &Object, _sel: Sel, event: id) {
         if !was_dragging && !ctx.state.drag_cancelled.get() {
             unsafe {
                 let loc: NSPoint = msg_send![event, locationInWindow];
-                let view_loc = convert_point_to_view(_this as *const _ as *mut _, loc);
+                let view_loc = convert_point_to_view((_this as *const Object).cast_mut(), loc);
                 input::handle_click(&ctx.state, view_loc.x, view_loc.y);
             }
+        }
+
+        // The hand is open again unless the drag carried the pointer off the
+        // body; the tracking area will not fire again while it stays inside.
+        unsafe {
+            let loc: NSPoint = msg_send![event, locationInWindow];
+            let view_loc = convert_point_to_view((_this as *const Object).cast_mut(), loc);
+            set_drag_cursor(&ctx.state, view_loc.x, view_loc.y);
         }
 
         // Hover was pinned for the duration of the gesture; now that the
@@ -692,12 +772,29 @@ extern "C" fn update_tracking_areas(this: &Object, _sel: Sel) {
             let _: () = msg_send![this, removeTrackingArea:area];
         }
 
-        // Add new tracking area for the full bounds
+        // Two areas, because one set of bits cannot ask for both. Both cover
+        // the visible rect, so the rectangle argument is ignored.
         let bounds: NSRect = msg_send![this, bounds];
-        let options: usize = 0x01 | 0x02 | 0x10 | 0x20;
-        // NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways | NSTrackingInVisibleRect
+
+        // Motion and hover: NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved
+        // | NSTrackingActiveAlways | NSTrackingInVisibleRect. Always-active is
+        // the point — 0x10 and 0x20 are the first-responder and key-window bits
+        // and this panel refuses to become key, so an area built from those is
+        // never active and delivers nothing at all.
+        let moves: usize = 0x01 | 0x02 | 0x80 | 0x200;
         let area: id = msg_send![class!(NSTrackingArea), alloc];
-        let area: id = msg_send![area, initWithRect:bounds options:options owner:this userInfo:nil];
+        let area: id = msg_send![area, initWithRect:bounds options:moves owner:this userInfo:nil];
+        let _: () = msg_send![this, addTrackingArea:area];
+
+        // Entry, for the cursor: NSTrackingCursorUpdate |
+        // NSTrackingActiveInActiveApp | NSTrackingInVisibleRect. It cannot ride
+        // on the area above, because NSTrackingArea.h says of
+        // NSTrackingActiveAlways: "Not supported for NSTrackingCursorUpdate."
+        // What this buys is the pointer resting still over the pill as the app
+        // becomes active, which no motion event reports.
+        let cursor: usize = 0x04 | 0x40 | 0x200;
+        let area: id = msg_send![class!(NSTrackingArea), alloc];
+        let area: id = msg_send![area, initWithRect:bounds options:cursor owner:this userInfo:nil];
         let _: () = msg_send![this, addTrackingArea:area];
 
         // Call super
@@ -1502,6 +1599,17 @@ fn release_pointer_if_button_up(state: &PillState, window: id) {
     }
     let now = drag_now();
     end_drag(state, window, now);
+    // Nothing has named the cursor since the press, and the release that would
+    // have done it never arrived, so ask the pointer where it is. Without this
+    // the hand stays closed until the next mouse event, and a pointer resting
+    // over the pill produces none.
+    unsafe {
+        let mouse_screen: NSPoint = msg_send![class!(NSEvent), mouseLocation];
+        let mouse_win: NSPoint = msg_send![window, convertPointFromScreen:mouse_screen];
+        let view: id = msg_send![window, contentView];
+        let mouse_view: NSPoint = msg_send![view, convertPoint:mouse_win fromView:nil];
+        set_drag_cursor(state, mouse_view.x, mouse_view.y);
+    }
 }
 
 fn update_hover(view: id, ctx: &AppContext) {
@@ -2363,65 +2471,75 @@ fn tick_long_press(state: &PillState, window: id, dt: f64) {
         return;
     }
 
-    // Cancel if mouse moved too far from start position (all coords in screen space).
-    unsafe {
-        let mouse = mouse_location();
-        let origin = window_frame(window).origin;
-        let start_screen_x = origin.x + state.long_press_start_x.get();
-        let start_screen_y = origin.y + state.long_press_start_y.get();
-        let dx = mouse.x - start_screen_x;
-        let dy = mouse.y - start_screen_y;
-        if (dx * dx + dy * dy) > LONG_PRESS_MOVE_THRESHOLD * LONG_PRESS_MOVE_THRESHOLD {
-            state.long_press_active.set(false);
-            state.long_press_elapsed.set(0.0);
-            return;
-        }
-    }
-
     let elapsed = state.long_press_elapsed.get() + dt;
     state.long_press_elapsed.set(elapsed);
 
-    if elapsed >= LONG_PRESS_DURATION {
-        state.long_press_active.set(false);
-        state.long_press_elapsed.set(0.0);
-        // Enter drag mode directly (skip balloon pop for snappy interaction).
-        state.dragging.set(true);
-        state.drag_cancelled.set(false);
-        // A drag is in flight from here, so a display change from now on makes the
-        // drop suspect. This also discards the previous gesture's deadline, which
-        // belongs to a drop this drag supersedes.
-        state.save_guard.borrow_mut().drag_started();
-        // A save still owed from the previous gesture belongs to a drop the user
-        // has already made. Left armed, the frame loop's retry would fire during
-        // this drag and store the window while it is moving -- a position nobody
-        // chose. This gesture will produce its own drop.
-        state.drag_save_due.set(None);
-        // A drop still recorded belongs to the gesture that just ended. Left behind,
-        // it would be written in place of the next one.
-        state.drop_frame.set(None);
-        // Confirm the arm with the expanding halo, on the exact frame it fires.
-        state.ring.arm();
+    // Two ways to arm, and movement is one of them. The hand that pushes the
+    // pill before the hold completes is asking to move it, so the press is a
+    // drag from the moment it crosses the slop -- waiting out the hold first
+    // meant a press-and-drag never dragged at all.
+    let moved = unsafe {
+        let mouse = mouse_location();
+        let origin = window_frame(window).origin;
+        rust_pill_shared::moved_past_drag_slop(
+            (
+                state.long_press_start_x.get(),
+                state.long_press_start_y.get(),
+            ),
+            (mouse.x - origin.x, mouse.y - origin.y),
+        )
+    };
 
-        // Anchor the drag to the point the user grabbed so the pill tracks the
-        // cursor 1:1 instead of jumping to centre itself under the pointer.
-        unsafe {
-            let mouse = mouse_location();
-            let origin = window_frame(window).origin;
-            // Arm the shared controller with the grab point, and seed it
-            // with the arm sample so a quick release still has velocity data.
-            let now = drag_now();
-            state.drag_motion.borrow_mut().begin_drag(
-                mouse.x - origin.x,
-                mouse.y - origin.y,
-                origin.x,
-                origin.y,
-                now,
-            );
-            state
-                .drag_motion
-                .borrow_mut()
-                .push_sample(mouse.x, mouse.y, now);
-        }
+    if moved || elapsed >= LONG_PRESS_DURATION {
+        arm_drag(state, window);
+    }
+}
+
+/// Turn the held press into a drag.
+///
+/// Both ways in come through here: the still hand that completes the hold, and
+/// the pushing hand that crosses the drag slop. One function means the two
+/// cannot disagree about what arming a drag does.
+fn arm_drag(state: &PillState, window: id) {
+    state.long_press_active.set(false);
+    state.long_press_elapsed.set(0.0);
+    // Enter drag mode directly (skip balloon pop for snappy interaction).
+    state.dragging.set(true);
+    state.drag_cancelled.set(false);
+    // A drag is in flight from here, so a display change from now on makes the
+    // drop suspect. This also discards the previous gesture's deadline, which
+    // belongs to a drop this drag supersedes.
+    state.save_guard.borrow_mut().drag_started();
+    // A save still owed from the previous gesture belongs to a drop the user
+    // has already made. Left armed, the frame loop's retry would fire during
+    // this drag and store the window while it is moving -- a position nobody
+    // chose. This gesture will produce its own drop.
+    state.drag_save_due.set(None);
+    // A drop still recorded belongs to the gesture that just ended. Left behind,
+    // it would be written in place of the next one.
+    state.drop_frame.set(None);
+    // Confirm the arm with the expanding halo, on the exact frame it fires.
+    state.ring.arm();
+
+    // Anchor the drag to the point the user grabbed so the pill tracks the
+    // cursor 1:1 instead of jumping to centre itself under the pointer.
+    unsafe {
+        let mouse = mouse_location();
+        let origin = window_frame(window).origin;
+        // Arm the shared controller with the grab point, and seed it
+        // with the arm sample so a quick release still has velocity data.
+        let now = drag_now();
+        state.drag_motion.borrow_mut().begin_drag(
+            mouse.x - origin.x,
+            mouse.y - origin.y,
+            origin.x,
+            origin.y,
+            now,
+        );
+        state
+            .drag_motion
+            .borrow_mut()
+            .push_sample(mouse.x, mouse.y, now);
     }
 }
 
@@ -2485,7 +2603,7 @@ fn resolve_placement(
     state: &PillState,
     screen: id,
     frame: NSRect,
-    monitor_frames: &[rust_pill_shared::edge::MonitorRect],
+    displays: &[rust_pill_shared::edge::MonitorRect],
     seam_point: (f64, f64),
     dragging: bool,
 ) -> (
@@ -2498,14 +2616,12 @@ fn resolve_placement(
         let full = ns_rect_to_monitor_rect(frame);
         let work_area = ns_rect_to_monitor_rect(visible);
         let region = if dragging {
-            state.drag_motion.borrow_mut().resolve_drag_region(
-                full,
-                work_area,
-                monitor_frames,
-                seam_point,
-            )
+            state
+                .drag_motion
+                .borrow_mut()
+                .resolve_drag_region(full, work_area, displays, seam_point)
         } else {
-            rust_pill_shared::edge::drag_region(full, work_area, monitor_frames, seam_point)
+            rust_pill_shared::edge::drag_region(full, work_area, displays, seam_point)
         };
         (visible, region.bounds, region.edge_mask)
     }
@@ -2681,13 +2797,19 @@ fn reposition_window(window: id, state: &PillState, dt: f64, now: f64) {
         // Resolve monitor bounds in Cocoa's global point space. A connected
         // neighbor opens only its shared edge; the visible frame remains the
         // clamp on exposed edges to keep the Dock and menu bar clear.
-        let monitor_frames: Vec<rust_pill_shared::edge::MonitorRect> = (0..count)
-            .map(|i| {
-                let screen: id = msg_send![screens, objectAtIndex:i];
-                let frame: NSRect = msg_send![screen, frame];
-                ns_rect_to_monitor_rect(frame)
-            })
-            .collect();
+        //
+        // The display list is refilled in place rather than rebuilt: this runs on
+        // every frame of a held drag, where a fresh `Vec` per frame is a heap
+        // allocation per frame. A display is never its own seam neighbour, so
+        // pushing all of them, the pill's own screen included, resolves the same
+        // seams as filtering it out first.
+        let mut neighbors = state.drag_neighbors.borrow_mut();
+        neighbors.clear();
+        for i in 0..count {
+            let screen: id = msg_send![screens, objectAtIndex:i];
+            let frame: NSRect = msg_send![screen, frame];
+            neighbors.push(ns_rect_to_monitor_rect(frame));
+        }
         let seam_point = footprint_center(win_frame.origin.x, win_frame.origin.y);
         let mut chosen = None;
         for i in 0..count {
@@ -2737,8 +2859,11 @@ fn reposition_window(window: id, state: &PillState, dt: f64, now: f64) {
                 .anchor
                 .set(rust_pill_shared::layout::Anchor::ResetAtCurrent);
         }
+        // One line on purpose: `scripts/ci/pr28-contracts.test.mjs` reads this
+        // call to prove the cursor reset is spent before the placement lands.
+        let displays = neighbors.as_slice();
         let (visible, drag_region, edge_mask) =
-            resolve_placement(state, screen, frame, &monitor_frames, seam_point, dragging);
+            resolve_placement(state, screen, frame, displays, seam_point, dragging);
 
         // Keep the work-area clamp on exposed sides, but use the full display
         // edge on shared seams so the grab point can cross without resistance.
@@ -3396,6 +3521,12 @@ unsafe fn setup(
     let view: id = msg_send![view, initWithFrame:rect];
     let _: () = msg_send![view, setWantsLayer:YES];
     window.setContentView_(view);
+    // AppKit installs tracking areas by calling this on the view once it has a
+    // window, and every cursor the pill sets comes from one of them. Asking now
+    // means the areas exist from the first frame instead of from whenever the
+    // first layout pass happens to arrive. The method removes what it finds
+    // before adding, so the later calls AppKit makes do not stack.
+    let _: () = msg_send![view, updateTrackingAreas];
 
     // From this point the pill reacts to displays appearing, disappearing,
     // moving and rescaling instead of being stranded by them.
@@ -3623,6 +3754,7 @@ unsafe fn setup(
         dragging: Cell::new(false),
         drag_cancelled: Cell::new(false),
         drag_motion: RefCell::new(DragController::new()),
+        drag_neighbors: RefCell::new(rust_pill_shared::edge::NeighborBuffer::default()),
         hover_intent: RefCell::new(HoverIntent::new()),
         crossing: RefCell::new(rust_pill_shared::deform::CrossingDeform::new()),
         boundary: RefCell::new(rust_pill_shared::boundary::BoundaryRig::new()),

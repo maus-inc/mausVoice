@@ -29,16 +29,14 @@ const STYLES_DIR = new URL("apps/desktop/src/styles/", REPO_ROOT);
 
 /**
  * Surfaces allowed to keep a hardcoded CSS transition time, each with the
- * reason it is an exception rather than drift. Empty today: the #406 pass
- * routed every product surface through the tokens. A new entry here is a
- * sentence someone has to justify, exactly like the icon-coverage exception
- * list — it is not a place to silence the guard for convenience.
+ * reason it is an exception rather than drift. Empty except the TitleBar
+ * caption button. A new entry here is a sentence someone has to justify,
+ * exactly like the icon-coverage exception list — it is not a place to
+ * silence the guard for convenience.
  */
 const EXCEPTIONS: Record<string, string> = {
   "components/root/TitleBar.tsx":
     "CaptionButton uses CSS custom property --duration-fast so prefers-reduced-motion collapses it to 1ms via tokens.css (guarded by TitleBar.test.tsx).",
-  "components/transcriptions/AudioWaveformBars.tsx":
-    "Audio playback veil tracks linear playback progress with duration.fast and linear easing (guarded by AudioWaveformBars.test.tsx).",
 };
 
 /**

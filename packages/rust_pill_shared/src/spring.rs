@@ -1,11 +1,11 @@
-//! Critically damped spring integrator shared by the three pill renderers.
+//! Spring integrator shared by the three pill renderers.
 //!
 //! Every transition on the pill (expand, tooltip, panel, buttons, flash,
-//! window size) runs through one of the two step functions here, so the same
-//! stiffness draws the same curve on every platform at every frame rate. The
-//! spring is critically damped (damping ratio 1). From rest it approaches its
-//! target without overshoot; callers supplying launch velocity must bound
-//! that trajectory separately.
+//! window size) runs through one of the step functions here, so the same
+//! stiffness draws the same curve on every platform at every frame rate.
+//! [`spring_integrate`] is critically damped (damping ratio 1) and approaches
+//! its target from rest without overshoot; callers supplying launch velocity
+//! must bound that trajectory separately.
 //!
 //! Long frames integrate in substeps of at most [`SUBSTEP`], which keeps the
 //! curve nearly frame-rate independent: one long frame lands within a

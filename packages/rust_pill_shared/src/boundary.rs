@@ -38,8 +38,8 @@ use crate::spring::spring_01;
 
 /// Engagement depth that reaches full deformation, as a fraction of the
 /// window's shorter side. The window is usually smaller than a display, so the
-/// band is measured against the window rather than against the monitor work
-/// area the way [`crate::edge::EDGE_BAND_FRACTION`] is.
+/// band is measured against the window rather than in the edge system's fixed
+/// pixels ([`crate::edge::EDGE_REST_GAP`]).
 pub const WINDOW_BAND_FRACTION: f64 = 0.05;
 
 /// Floor for that band, in px, so a small utility window still has a usable
@@ -561,9 +561,9 @@ pub fn window_contact(
 /// The monitor edge the pill is pressed against, in the pill's own coordinate
 /// space.
 ///
-/// The pill cannot cross an exposed monitor edge: [`crate::edge::ease_axis`]
-/// clamps it to a resting line `gap` inside the edge, and a fast fling only gets
-/// closer, never past. So the depth a window edge reports -- how far the pill has
+/// The pill cannot cross an exposed monitor edge: [`crate::edge::drag_point`]
+/// turns the last of the travel into rubber band, so a fast fling gets closer,
+/// never past. So the depth a window edge reports -- how far the pill has
 /// travelled *past* the edge -- is structurally zero here, and reusing it would
 /// describe a contact that can never happen. What the clamp does produce is a
 /// pill sitting on that line with the pointer still pushing into it, and that

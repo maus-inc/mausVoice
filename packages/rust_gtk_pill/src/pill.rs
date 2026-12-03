@@ -766,20 +766,80 @@ fn clear_pin_if_released(state: &Rc<PillState>, window: &gtk::Window, mask: gdk:
     }
 }
 
-/// A long press becomes a drag once the pointer travels far enough; past that
-/// threshold the gesture is cancelled and the cancel flash marks it.
-fn cancel_long_press_if_moved(state: &Rc<PillState>, mx: f64, my: f64) {
+/// Whether the pill can be dragged out of the press it is holding: only from
+/// the idle body. Typing, a transcript under review and assistant mode all own
+/// the surface, and a drag would pull it out from under whatever is waiting for
+/// an answer.
+fn drag_available(state: &PillState) -> bool {
+    state.phase.get() == Phase::Idle && !state.assistant_active.get()
+}
+
+/// Turn the held press into a drag.
+///
+/// Both ways in come through here: the still hand that completes the hold, and
+/// the pushing hand that crosses the drag slop on the first motion event. One
+/// function means the two cannot disagree about what arming a drag does.
+fn arm_drag(state: &PillState) {
+    state.long_press_active.set(false);
+    state.long_press_elapsed.set(0.0);
+    state.dragging.set(true);
+    // A press that was refused and then armed later must not carry the refusal
+    // into the gesture: the release would read as a cancelled click. macOS and
+    // Windows clear it here too.
+    state.drag_cancelled.set(false);
+    state.x11_release_persisted.set(false);
+    // A save still owed from the previous gesture belongs to a drop the user
+    // has already made. Left armed, the frame loop's retry would fire during
+    // this drag and store the window while it is moving -- a position nobody
+    // chose. The owed drop was for a gesture that is over, and this one will
+    // produce its own.
+    state.drag_save_due.set(None);
+    // Every drag starts by clearing the "a layout change interrupted this"
+    // latch. Without this the latch set during one interrupted drag outlived
+    // it and refused every later save, so a pill that once had a display pulled
+    // out from under it silently stopped remembering its position at all.
+    state.save_guard.borrow_mut().drag_started();
+    // Re-read the application window on the next frame. The query is polled on
+    // an interval, so without this the first frames of a drag would be shaped by
+    // a measurement up to half a second old -- the pill would arrive at a window
+    // edge either already pressed into it or still visibly round, at exactly the
+    // moment the user is watching it move.
+    state.boundary.borrow_mut().invalidate();
+    // Confirm the arm with the expanding halo, on the exact frame it fires.
+    state.ring.arm();
+}
+
+/// A press that travels past the drag slop becomes a drag where it stands.
+///
+/// The hand that pushes the pill is asking to move it; making it wait out the
+/// hold first meant the plain press-and-drag gesture never dragged at all, it
+/// only flashed the cancel ring. Movement is the other way into `arm_drag`,
+/// not a way out of it.
+fn arm_drag_if_moved(state: &Rc<PillState>, mx: f64, my: f64) {
     if !state.long_press_active.get() {
         return;
     }
-    let dx = mx - state.long_press_start_x.get();
-    let dy = my - state.long_press_start_y.get();
-    if (dx * dx + dy * dy) > LONG_PRESS_MOVE_THRESHOLD * LONG_PRESS_MOVE_THRESHOLD {
-        state.long_press_active.set(false);
-        state.long_press_elapsed.set(0.0);
-        state.drag_cancelled.set(true);
-        state.cancel_flash.set(CANCEL_FLASH_DURATION);
+    if !rust_pill_shared::moved_past_drag_slop(
+        (
+            state.long_press_start_x.get(),
+            state.long_press_start_y.get(),
+        ),
+        (mx, my),
+    ) {
+        return;
     }
+    if drag_available(state) {
+        arm_drag(state);
+        return;
+    }
+    // The press cannot become a drag right now: a transcript landed under it,
+    // or the pill is typing. Say so with the cancel ring rather than ignoring a
+    // hand that is already pushing the pill, and keep the release from reading
+    // as a click on the body. This is the only cancel left in the gesture.
+    state.long_press_active.set(false);
+    state.long_press_elapsed.set(0.0);
+    state.drag_cancelled.set(true);
+    state.cancel_flash.set(CANCEL_FLASH_DURATION);
 }
 
 /// While dragging on Wayland, record the newest pointer sample; the frame tick
@@ -794,6 +854,82 @@ fn record_drag_sample_if_dragging(state: &Rc<PillState>, mx: f64, my: f64) {
             .drag_motion
             .borrow_mut()
             .push_sample(mx, my, drag_clock_now());
+    }
+}
+
+/// Apply a press on the pill body.
+///
+/// The wiring keeps the closure and this keeps the decision: whether the press
+/// landed on the body, and everything that follows from it. It is a function
+/// because it is the one part of the press closure with nesting in it, and the
+/// event wiring reads better as wiring.
+fn begin_press(
+    state: &Rc<PillState>,
+    entry: &gtk::Entry,
+    window: &gtk::Window,
+    backend: Backend,
+    x: f64,
+    y: f64,
+) {
+    state.drag_cancelled.set(false);
+    if state.is_typing() {
+        if backend == Backend::X11 {
+            x11::force_keyboard_focus(window);
+        }
+        entry.grab_focus();
+    }
+    if !input::is_on_pill_at(state, x, y) {
+        return;
+    }
+    if state.drag_motion.borrow_mut().interrupt_settle() {
+        persist_drag_position(window, state);
+    }
+    state.pointer_down.set(true);
+    state.long_press_active.set(true);
+    state.long_press_elapsed.set(0.0);
+    state.long_press_start_x.set(x);
+    state.long_press_start_y.set(y);
+    state.drag_cursor_x.set(x);
+    state.drag_cursor_y.set(y);
+    state
+        .drag_press_offset
+        .set(x11::physical_grab_offset((x, y), window.scale_factor()));
+    // Seed the Wayland sample so the first drag frame has a sane pointer even
+    // if no motion event arrived since the press.
+    state.drag_last_x.set(x);
+    state.drag_last_y.set(y);
+    if let Some(gdk_window) = window.window() {
+        // The button is the state the hand is named from, and it is set above,
+        // so the same call the motion path makes is the right one here: the
+        // pill has not armed as a drag yet and the hand still closes on the
+        // press.
+        input::refresh_drag_cursor(&gdk_window, state, x, y);
+    }
+}
+
+/// End the gesture and re-probe the pointer now that the button is up.
+fn finish_release(state: &Rc<PillState>, window: &gtk::Window, x: f64, y: f64) {
+    let was_dragging = state.dragging.get();
+    // End the gesture and persist the dropped position (if still dragging)
+    // through the shared teardown, so the button-release path and the frame-tick
+    // missed-release backstop cannot drift apart.
+    clear_pointer_pin(state, window);
+    if !was_dragging && !state.drag_cancelled.get() {
+        input::handle_click(state, x, y);
+    }
+    // Hover was pinned for the duration of the gesture; re-probe against the
+    // cursor's real position now that the pointer is free. The frame tick
+    // applies it (with exit grace), so releasing outside fades out instead of
+    // snapping off.
+    state
+        .hover_probed
+        .set(input::is_over_pill_area(state, x, y));
+    state.hover_probe_x.set(x);
+    state.hover_probe_y.set(y);
+    if let Some(gdk_window) = window.window() {
+        // The button is already up by the time this runs, so this reopens the
+        // hand over the body and drops it in the padding.
+        input::refresh_drag_cursor(&gdk_window, state, x, y);
     }
 }
 
@@ -838,6 +974,11 @@ fn wire_events(wiring: Wiring) {
         state_enter.hover_probe_y.set(my);
         if let Some(gdk_win) = win.window() {
             input::set_expanded_input_region(&gdk_win, &state_enter);
+            // The cursor is named here as well as on motion: a pointer can
+            // arrive and then stay still, and the window it left may have been
+            // setting the default arrow. Motion alone leaves that until the
+            // hand twitches.
+            input::refresh_drag_cursor(&gdk_win, &state_enter, mx, my);
         }
         glib::Propagation::Proceed
     });
@@ -862,7 +1003,14 @@ fn wire_events(wiring: Wiring) {
         state_motion.hover_probe_x.set(mx);
         state_motion.hover_probe_y.set(my);
 
-        cancel_long_press_if_moved(&state_motion, mx, my);
+        // The input shape is padded past the body for hover, so the cursor is
+        // named from the pointer every time it moves rather than set once on
+        // the window: a hand in the padding would sit over transparent canvas.
+        if let Some(gdk_win) = win_motion.window() {
+            input::refresh_drag_cursor(&gdk_win, &state_motion, mx, my);
+        }
+
+        arm_drag_if_moved(&state_motion, mx, my);
 
         // While dragging on Wayland, record the newest pointer sample; the frame
         // tick applies it through the shared controller (newest wins, so a
@@ -890,34 +1038,8 @@ fn wire_events(wiring: Wiring) {
     let win_press = window.clone();
     let backend_press = backend;
     window.connect_button_press_event(move |_, event| {
-        state_press.drag_cancelled.set(false);
         let (x, y) = event.position();
-        let is_typing = state_press.is_typing();
-        if is_typing {
-            if backend_press == Backend::X11 {
-                x11::force_keyboard_focus(&win_press);
-            }
-            entry_press.grab_focus();
-        }
-        if input::is_on_pill_at(&state_press, x, y) {
-            if state_press.drag_motion.borrow_mut().interrupt_settle() {
-                persist_drag_position(&win_press, &state_press);
-            }
-            state_press.pointer_down.set(true);
-            state_press.long_press_active.set(true);
-            state_press.long_press_elapsed.set(0.0);
-            state_press.long_press_start_x.set(x);
-            state_press.long_press_start_y.set(y);
-            state_press.drag_cursor_x.set(x);
-            state_press.drag_cursor_y.set(y);
-            state_press
-                .drag_press_offset
-                .set(x11::physical_grab_offset((x, y), win_press.scale_factor()));
-            // Seed the Wayland sample so the first drag frame has a sane
-            // pointer even if no motion event arrived since the press.
-            state_press.drag_last_x.set(x);
-            state_press.drag_last_y.set(y);
-        }
+        begin_press(&state_press, &entry_press, &win_press, backend_press, x, y);
         glib::Propagation::Proceed
     });
 
@@ -944,26 +1066,8 @@ fn wire_events(wiring: Wiring) {
             }
         }
         last_click.set(Some(now));
-        let was_dragging = state_click.dragging.get();
-        // End the gesture and persist the dropped position (if still dragging)
-        // through the shared teardown, so the button-release path and the
-        // frame-tick missed-release backstop cannot drift apart.
-        clear_pointer_pin(&state_click, &win_click);
-        if !was_dragging && !state_click.drag_cancelled.get() {
-            let (x, y) = event.position();
-            input::handle_click(&state_click, x, y);
-        }
-
-        // Hover was pinned for the duration of the gesture; re-probe against
-        // the cursor's real position now that the pointer is free. The frame
-        // tick applies it (with exit grace), so releasing outside fades out
-        // instead of snapping off.
-        let (rx, ry) = event.position();
-        state_click
-            .hover_probed
-            .set(input::is_over_pill_area(&state_click, rx, ry));
-        state_click.hover_probe_x.set(rx);
-        state_click.hover_probe_y.set(ry);
+        let (x, y) = event.position();
+        finish_release(&state_click, &win_click, x, y);
         glib::Propagation::Proceed
     });
 
@@ -1075,6 +1179,7 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         drag_cursor_y: Cell::new(0.0),
         drag_press_offset: Cell::new((0.0, 0.0)),
         drag_motion: RefCell::new(rust_pill_shared::drag::DragController::new()),
+        drag_neighbors: RefCell::new(rust_pill_shared::edge::NeighborBuffer::default()),
         drag_last_x: Cell::new(0.0),
         drag_last_y: Cell::new(0.0),
         hover_intent: RefCell::new(rust_pill_shared::hover::HoverIntent::new()),
@@ -1340,6 +1445,9 @@ pub fn run(receiver: Receiver<InMessage>, restored_position: Option<ParkedWindow
     if backend == Backend::X11 {
         let state_realize = state.clone();
         window.connect_realize(move |window| {
+            // A realized window starts with no cursor, so the cached state has to
+            // forget what the last one was showing.
+            input::forget_drag_cursor();
             x11::setup_x11_window(window, state_realize.clone());
             seed_layout_baseline(window, &state_realize);
         });
@@ -1751,6 +1859,17 @@ fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
     state.long_press_active.set(false);
     state.long_press_elapsed.set(0.0);
     state.pointer_down.set(false);
+    // The hand is only held while the pill is. Every path that ends a gesture
+    // runs through here, including the frame-tick backstop that no release
+    // event reaches, so the cursor cannot be left closed. The next motion, or
+    // a release that knows where it landed, names it again.
+    if let Some(gdk_window) = window.window() {
+        // The cache is forgotten with the cursor, not just bypassed: a cache that
+        // still says "closed hand" over a window showing the arrow would skip the
+        // `set_cursor` that puts the hand back on the next event.
+        input::forget_drag_cursor();
+        gdk_window.set_cursor(None);
+    }
 }
 
 thread_local! {
@@ -2224,12 +2343,11 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
 
 /// How far the pill is pressed into an exposed monitor edge.
 ///
-/// While edge easing is active the drag clamp stops the pill
-/// [`rust_pill_shared::edge::EDGE_REST_GAP`] inside an exposed edge and gives up
-/// nothing to a hard fling, so the pill never *crosses* one -- which is why the
-/// window measure cannot describe it. That is not unconditional: `edge::ease_axis`
-/// returns the clamped position unchanged when the work area is too small for the
-/// easing band, and there the pill can reach the edge itself.
+/// While the drag map is active the held pill is stopped short of an exposed
+/// edge and gives up nothing to a hard fling, so the pill never *crosses* one --
+/// which is why the window measure cannot describe it. That is not unconditional:
+/// `edge::drag_point` returns the clamped position unchanged when the work area is
+/// too small for the easing band, and there the pill can reach the edge itself.
 ///
 /// What the clamp leaves, while it is easing, is the gap between where the pointer
 /// put the pill and where the edge allowed it, and that suppressed travel is the
@@ -2241,11 +2359,12 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
 /// cross, and pressing it would fight the monitor-crossing deformation.
 ///
 /// The measurement is taken from the *pointer's request*, not from where the pill
-/// ended up, and that is the whole correctness of the thing. [`ease_axis`] exists
-/// to pull a pill held against an edge back onto the resting line, so by the time
-/// the position is applied the centre is sitting exactly on the line and any
-/// pressure read from it is structurally zero -- strongest press, no response.
-/// What the ease refuses is available only in the request that it refused.
+/// ended up, and that is the whole correctness of the thing.
+/// [`rust_pill_shared::edge::drag_point`] refuses the last of the travel and the
+/// dwell springs the pill back onto the resting line, so a pressure read from the
+/// applied position is close to zero at best and exactly zero once it settles --
+/// strongest press, no response. What the map refuses is available only in the
+/// request that it refused.
 fn screen_edge_contact(
     window: &gtk::Window,
     state: &PillState,
@@ -2407,6 +2526,11 @@ fn release_pointer_if_button_up(window: &gtk::Window, state: &PillState) {
             .set(input::is_over_pill_area(state, x as f64, y as f64));
         state.hover_probe_x.set(x as f64);
         state.hover_probe_y.set(y as f64);
+        // The teardown dropped the hand to the default cursor, and a pointer
+        // that never moved will not send the motion event that would name it
+        // again. This is the one path with a release no event knows about, so
+        // it names the cursor from where the pointer actually is.
+        input::refresh_drag_cursor(&gdk_window, state, x as f64, y as f64);
     }
 }
 
@@ -2654,7 +2778,7 @@ fn tick_long_press(state: &PillState, dt: f64) {
         return;
     }
 
-    if state.phase.get() != Phase::Idle || state.assistant_active.get() {
+    if !drag_available(state) {
         state.long_press_active.set(false);
         state.long_press_elapsed.set(0.0);
         return;
@@ -2663,29 +2787,7 @@ fn tick_long_press(state: &PillState, dt: f64) {
     let elapsed = state.long_press_elapsed.get() + dt;
     state.long_press_elapsed.set(elapsed);
     if elapsed >= LONG_PRESS_DURATION {
-        state.long_press_active.set(false);
-        state.long_press_elapsed.set(0.0);
-        state.dragging.set(true);
-        state.x11_release_persisted.set(false);
-        // A save still owed from the previous gesture belongs to a drop the user
-        // has already made. Left armed, the frame loop's retry would fire during
-        // this drag and store the window while it is moving -- a position nobody
-        // chose. The owed drop was for a gesture that is over, and this one will
-        // produce its own.
-        state.drag_save_due.set(None);
-        // Every drag starts by clearing the "a layout change interrupted this"
-        // latch. Without this the latch set during one interrupted drag outlived
-        // it and refused every later save, so a pill that once had a display pulled
-        // out from under it silently stopped remembering its position at all.
-        state.save_guard.borrow_mut().drag_started();
-        // Re-read the application window on the next frame. The query is polled on
-        // an interval, so without this the first frames of a drag would be shaped by
-        // a measurement up to half a second old -- the pill would arrive at a window
-        // edge either already pressed into it or still visibly round, at exactly the
-        // moment the user is watching it move.
-        state.boundary.borrow_mut().invalidate();
-        // Confirm the arm with the expanding halo, on the exact frame it fires.
-        state.ring.arm();
+        arm_drag(state);
     }
 }
 

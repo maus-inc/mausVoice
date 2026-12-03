@@ -1932,18 +1932,36 @@ pub trait RingSink {
     fn set_arm_pulse(&self, value: f64);
 }
 
-/// Total hold time before the drag gesture arms. Tuned to the 350-600ms band so
-/// the gesture feels deliberate without making the user wait.
+/// Total hold time after which a still hand arms the drag. Tuned to the
+/// 350-600ms band so the gesture feels deliberate without making the user wait.
+///
+/// It is not a gate in front of the drag: a press that moves is a drag already
+/// at [`DRAG_SLOP`], and the hold is the forgiving way in for a hand that lands
+/// and stays put before pulling.
 pub const LONG_PRESS_DURATION: f64 = 0.45;
 
 /// Grace period before any long-press affordance is drawn. A normal click is
 /// far shorter than this, so quick taps never flash the progress outline.
 pub const LONG_PRESS_HOLD_DELAY: f64 = 0.12;
 
-/// Distance the pointer may travel before the hold stops counting as a press. A
-/// normal click stays far inside this, so a small hand tremor never cancels the
-/// ring.
-pub const LONG_PRESS_MOVE_THRESHOLD: f64 = 8.0;
+/// Distance a press may travel before it is a drag rather than a click.
+///
+/// Eight pixels is the slop GTK itself uses to tell its own drags from clicks,
+/// and it is far more than a hand holding a mouse button still. Past it the
+/// gesture is a drag on every platform, armed there and then instead of waiting
+/// for [`LONG_PRESS_DURATION`]: pressing the pill and pushing it is the everyday
+/// way to move it, and a hand that is still travelling at 200ms has not made a
+/// mistake.
+pub const DRAG_SLOP: f64 = 8.0;
+
+/// Whether a press that started at `start` and is now at `now` has travelled far
+/// enough to be a drag. Both points are in the same space, which each platform
+/// picks (window coordinates), so only the distance matters here.
+pub fn moved_past_drag_slop(start: (f64, f64), now: (f64, f64)) -> bool {
+    let dx = now.0 - start.0;
+    let dy = now.1 - start.1;
+    dx * dx + dy * dy > DRAG_SLOP * DRAG_SLOP
+}
 
 /// How far the long-press outline has filled, from 0 to 1.
 ///
@@ -2866,6 +2884,42 @@ mod tests {
             let p = hold_progress(t, HOLD_DELAY, DURATION);
             assert!(p >= prev - 1e-12, "regressed at t={t}: {p} < {prev}");
             prev = p;
+        }
+    }
+
+    #[test]
+    fn a_still_hand_never_crosses_the_drag_slop() {
+        // A click with a tremor is still a click: every offset inside the slop
+        // has to stay on the click side, in any direction.
+        for (dx, dy) in [
+            (0.0, 0.0),
+            (DRAG_SLOP, 0.0),
+            (-DRAG_SLOP, 0.0),
+            (0.0, DRAG_SLOP),
+            (DRAG_SLOP * 0.7, DRAG_SLOP * 0.7),
+        ] {
+            assert!(
+                !moved_past_drag_slop((100.0, 100.0), (100.0 + dx, 100.0 + dy)),
+                "({dx}, {dy}) should still be a press"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pushing_hand_crosses_the_drag_slop_in_any_direction() {
+        // The other side of the same line: the drag must not depend on which
+        // way the hand went, and the diagonal is measured as a distance rather
+        // than per axis (8px right and 8px up is 11.3px of travel).
+        for (dx, dy) in [
+            (DRAG_SLOP + 0.5, 0.0),
+            (-(DRAG_SLOP + 0.5), 0.0),
+            (0.0, -(DRAG_SLOP + 0.5)),
+            (DRAG_SLOP * 0.75, DRAG_SLOP * 0.75),
+        ] {
+            assert!(
+                moved_past_drag_slop((100.0, 100.0), (100.0 + dx, 100.0 + dy)),
+                "({dx}, {dy}) should be a drag"
+            );
         }
     }
 

@@ -240,7 +240,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => on_wm_displaychange(hwnd),
         WM_DPICHANGED => on_wm_dpichanged(hwnd, lparam),
         WM_MOUSEMOVE => on_wm_mousemove(lparam),
-        WM_SETCURSOR => on_wm_setcursor(lparam),
+        WM_SETCURSOR => on_wm_setcursor(hwnd, lparam),
         WM_LBUTTONDOWN => on_wm_lbuttondown(hwnd, lparam),
         WM_LBUTTONUP => on_wm_lbuttonup(hwnd, lparam),
         WM_CAPTURECHANGED => on_wm_capturechanged(hwnd),
@@ -458,42 +458,82 @@ unsafe fn on_wm_dpichanged(hwnd: HWND, lparam: LPARAM) -> LRESULT {
     LRESULT(0)
 }
 
+/// The cursor the pill wants for a point given in client coordinates.
+///
+/// One rule, used by both the move handler and the set-cursor handler: an input
+/// field takes the beam, the body takes the four-way move cursor because it is
+/// the drag handle, a selector takes the hand, and everything else the arrow —
+/// except during a gesture, when the body is still what is being moved and the
+/// pointer routinely leaves it while the window follows.
+unsafe fn cursor_at(state: &PillState, client_x: f64, client_y: f64) -> PCWSTR {
+    let (raw_x, raw_y) = state.pointer_to_canvas(client_x, client_y);
+    let (ox, oy) = state.content_offset();
+    let x = raw_x - ox;
+    let y = raw_y - oy;
+    let regions = state.click_regions.borrow();
+    let hit = regions.iter().rev().find(|r| r.contains(x, y));
+    match hit {
+        Some(r) if matches!(r.action, ClickAction::InputField) => IDC_IBEAM,
+        // The body carries its own region, so it has to be matched before the
+        // generic arm or the four-way cursor never shows over the one surface
+        // that is a drag handle.
+        Some(r) if matches!(r.action, ClickAction::Pill) => IDC_SIZEALL,
+        Some(_) => IDC_HAND,
+        // The body is the drag handle. The four-way cursor is the platform's
+        // word for a surface you move, and without it the arm of the pill reads
+        // as static chrome until the first click.
+        None => {
+            if state.pointer_down.get() || input::is_on_pill_at(state, raw_x, raw_y) {
+                IDC_SIZEALL
+            } else {
+                IDC_ARROW
+            }
+        }
+    }
+}
+
 /// Handles `WM_MOUSEMOVE`.
 unsafe fn on_wm_mousemove(lparam: LPARAM) -> LRESULT {
-    let raw_x = (lparam.0 & 0xFFFF) as i16 as f64;
-    let raw_y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f64;
+    let client_x = (lparam.0 & 0xFFFF) as i16 as f64;
+    let client_y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f64;
     STATE.with(|s| {
         if let Some(ref state) = *s.borrow() {
-            let (raw_x, raw_y) = state.pointer_to_canvas(raw_x, raw_y);
+            let (raw_x, raw_y) = state.pointer_to_canvas(client_x, client_y);
             let (ox, oy) = state.content_offset();
-            let x = raw_x - ox;
-            let y = raw_y - oy;
-            state.mouse_x.set(x);
-            state.mouse_y.set(y);
-            let regions = state.click_regions.borrow();
-            let hit = regions.iter().rev().find(|r| r.contains(x, y));
-            let cursor_id = match hit {
-                Some(r) if matches!(r.action, ClickAction::InputField) => IDC_IBEAM,
-                Some(_) => IDC_HAND,
-                None => IDC_ARROW,
-            };
-            unsafe {
-                SetCursor(LoadCursorW(None, cursor_id).ok());
-            }
+            state.mouse_x.set(raw_x - ox);
+            state.mouse_y.set(raw_y - oy);
+            let cursor_id = cursor_at(state, client_x, client_y);
+            SetCursor(LoadCursorW(None, cursor_id).ok());
         }
     });
     LRESULT(0)
 }
 
 /// Handles `WM_SETCURSOR`.
-unsafe fn on_wm_setcursor(lparam: LPARAM) -> LRESULT {
+///
+/// The class carries `IDC_ARROW` as its cursor, so `DefWindowProc` would put the
+/// arrow back on every set-cursor cycle. Eating the message is what stops that,
+/// and the cursor is named here as well as on the move so the first cycle after
+/// the pointer enters is already right: Windows sends `WM_SETCURSOR` before the
+/// `WM_MOUSEMOVE` that would otherwise be the first thing to name it.
+unsafe fn on_wm_setcursor(hwnd: HWND, lparam: LPARAM) -> LRESULT {
     let hit_test = (lparam.0 & 0xFFFF) as i16;
-    if hit_test == 1 {
-        // HTCLIENT
-        LRESULT(1)
-    } else {
-        LRESULT(0)
+    if hit_test != 1 {
+        // HTCLIENT is 1; everything else is a non-client area this window does
+        // not draw, so the default handling is right for it.
+        return LRESULT(0);
     }
+    let mut point = POINT::default();
+    let _ = GetCursorPos(&mut point);
+    // `GetCursorPos` answers in screen space, as it does on the release path.
+    let _ = ScreenToClient(hwnd, &mut point);
+    STATE.with(|s| {
+        if let Some(ref state) = *s.borrow() {
+            let cursor_id = cursor_at(state, point.x as f64, point.y as f64);
+            SetCursor(LoadCursorW(None, cursor_id).ok());
+        }
+    });
+    LRESULT(1)
 }
 
 /// Handles `WM_LBUTTONDOWN`.
@@ -1938,7 +1978,8 @@ fn enumerate_work_areas_with_identity() -> Option<Vec<MonitorRect>> {
     // the pill may be, so asking for the full monitor rect puts the taskbar and
     // the dock back inside the space this function promises to exclude, and a
     // saved work-area record stops matching the same display on the next launch.
-    enumerate_displays(true).map(|snapshot| snapshot.monitors)
+    let mut areas = Vec::new();
+    enumerate_displays(true, true, &mut areas).then_some(areas)
 }
 
 /// Whether a gesture still owns the window, so its frame is not a saved position.
@@ -2487,6 +2528,8 @@ fn initial_state(
         drag_cursor_y: Cell::new(0.0),
         drag_motion: RefCell::new(DragController::new()),
         last_monitor_topology: RefCell::new(None),
+        monitor_scratch: RefCell::new(Vec::new()),
+        drag_neighbors: RefCell::new(rust_pill_shared::edge::NeighborBuffer::default()),
         hover_intent: RefCell::new(HoverIntent::new()),
         selector_placement: RefCell::new(rust_pill_shared::placement::SelectorPlacement::new()),
         crossing: RefCell::new(rust_pill_shared::deform::CrossingDeform::new()),
@@ -2598,8 +2641,8 @@ fn monitor_rect(rect: RECT) -> rust_pill_shared::edge::MonitorRect {
 /// hysteresis, the work area for placement. Two callbacks meant the identity token
 /// was attached in one and forgotten in the other, which is exactly how restore
 /// ended up matching geometry only.
-struct MonitorEnumeration {
-    monitors: Vec<MonitorRect>,
+struct MonitorEnumeration<'a> {
+    monitors: &'a mut Vec<MonitorRect>,
     failed: bool,
     /// Use the work area rather than the whole monitor.
     work_area: bool,
@@ -2637,19 +2680,31 @@ unsafe extern "system" fn collect_monitor_rect(
     BOOL(1)
 }
 
-/// Run one enumeration. `work_area` selects the rectangle, `identities` the token.
-fn enumerate_displays(work_area: bool) -> Option<MonitorEnumeration> {
+/// Run one enumeration into `out`, which keeps its allocation for the next one.
+/// `work_area` selects the rectangle and `identities` attaches the display
+/// token, which costs a device-name string per monitor. Only the restore and
+/// reconcile paths need that token: seam detection compares rectangles, and
+/// `MonitorRect` equality ignores the token, so the per-frame drag enumeration
+/// asks for rectangles alone and allocates nothing. Returns false when the
+/// enumeration failed or found nothing, and leaves `out` empty in that case so a
+/// caller cannot read a partial list as an arrangement.
+fn enumerate_displays(work_area: bool, identities: bool, out: &mut Vec<MonitorRect>) -> bool {
+    out.clear();
     let mut snapshot = MonitorEnumeration {
-        monitors: Vec::new(),
+        monitors: out,
         failed: false,
         work_area,
-        identities: true,
+        identities,
     };
     let data = LPARAM(&mut snapshot as *mut _ as isize);
     // SAFETY: EnumDisplayMonitors completes callbacks synchronously, so `data`
     // remains a valid pointer to `snapshot` for the entire enumeration.
     let succeeded = unsafe { EnumDisplayMonitors(None, None, Some(collect_monitor_rect), data) };
-    (succeeded.as_bool() && !snapshot.failed && !snapshot.monitors.is_empty()).then_some(snapshot)
+    let complete = succeeded.as_bool() && !snapshot.failed && !snapshot.monitors.is_empty();
+    if !complete {
+        snapshot.monitors.clear();
+    }
+    complete
 }
 
 /// Enumerate a complete monitor snapshot in virtual-screen pixel coordinates.
@@ -2659,50 +2714,64 @@ fn enumerate_displays(work_area: bool) -> Option<MonitorEnumeration> {
 /// `false` asks for `rcMonitor`, not `rcWork`, because these rects feed drag
 /// seam detection and a seam is the shared edge of two monitor extents. Two
 /// work areas can be separated by a taskbar and never touch, which would erase
-/// the seam. Restore and reconcile are the callers that need `rcWork`, and
+/// the seam. It also asks for rectangles without display tokens: this runs on
+/// every held drag frame, and a token costs a device-name string per monitor.
+/// Restore and reconcile are the callers that need `rcWork` and the token, and
 /// `enumerate_work_areas_with_identity` is theirs.
-fn enumerate_monitor_topology(current: MonitorRect) -> Option<Vec<MonitorRect>> {
-    enumerate_displays(false)
-        .filter(|snapshot| snapshot.monitors.contains(&current))
-        .map(|snapshot| snapshot.monitors)
+fn enumerate_monitor_topology(current: MonitorRect, scratch: &mut Vec<MonitorRect>) -> bool {
+    enumerate_displays(false, false, scratch) && scratch.contains(&current)
 }
 
-fn retain_monitor_topology(
-    last_known: &mut Option<Vec<MonitorRect>>,
+/// Refresh the cached arrangement from `scratch`, which the enumeration wrote
+/// into. A snapshot that is missing the pill's own monitor is not an
+/// arrangement this pill can reason about, so the last complete one stands in
+/// for it; `known` is only written when the arrangement actually differs, which
+/// is what keeps the per-frame path free of copies.
+fn refresh_monitor_topology(
+    known: &mut Option<Vec<MonitorRect>>,
     current: MonitorRect,
-    enumerated: Option<Vec<MonitorRect>>,
-) -> Vec<MonitorRect> {
-    if let Some(snapshot) = enumerated.filter(|snapshot| snapshot.contains(&current)) {
-        *last_known = Some(snapshot.clone());
-        return snapshot;
+    scratch: &[MonitorRect],
+    enumerated: bool,
+) {
+    if !enumerated {
+        return;
     }
-
-    last_known
+    match known {
+        Some(cached) => {
+            if cached.as_slice() != scratch {
+                cached.clear();
+                cached.extend_from_slice(scratch);
+            }
+        }
+        None => *known = Some(scratch.to_vec()),
+    }
+    debug_assert!(known
         .as_ref()
+        .is_some_and(|snapshot| snapshot.contains(&current)));
+}
+
+/// Ask the drag for a fresh arrangement without giving up the buffer.
+///
+/// Clearing in place keeps the allocation that the first successful frame of the
+/// drag then fills. An empty snapshot opens no seam, which is what
+/// `usable_topology` already treats as "no arrangement", so a drag that starts
+/// and cannot enumerate behaves like one that has never seen a display.
+fn reset_monitor_topology(known: &mut Option<Vec<MonitorRect>>) {
+    known.get_or_insert_with(Vec::new).clear();
+}
+
+/// The arrangement a drag may read seams from.
+///
+/// A drag outlives the arrangement it started in. A failed enumeration keeps
+/// the last complete snapshot, and that snapshot was written while the pill was
+/// on another display. A cache that does not contain the pill's own monitor
+/// describes an arrangement the drag is no longer part of, and one of its stale
+/// rectangles can still look adjacent, which opens a seam toward a display that
+/// is not there any more. Such a cache is ignored rather than read.
+fn usable_topology(known: Option<&[MonitorRect]>, current: MonitorRect) -> &[MonitorRect] {
+    known
         .filter(|snapshot| snapshot.contains(&current))
-        .cloned()
-        .unwrap_or_else(|| vec![current])
-}
-
-/// Return every monitor except the current one. This intentionally includes
-/// non-adjacent monitors so partial-overlap hysteresis can survive the pill
-/// center briefly leaving a neighbor's shared span.
-fn other_monitor_rects(current: MonitorRect, topology: &[MonitorRect]) -> Vec<MonitorRect> {
-    topology
-        .iter()
-        .copied()
-        .filter(|monitor| *monitor != current)
-        .collect()
-}
-
-fn drag_monitor_neighbors(state: &PillState, current: MonitorRect) -> Vec<MonitorRect> {
-    let enumerated = enumerate_monitor_topology(current);
-    let topology = retain_monitor_topology(
-        &mut state.last_monitor_topology.borrow_mut(),
-        current,
-        enumerated,
-    );
-    other_monitor_rects(current, &topology)
+        .unwrap_or_default()
 }
 
 fn drag_placement(
@@ -2730,11 +2799,22 @@ fn drag_placement(
             visible_pill_centre((current.left as f64, current.top as f64), (offset, size));
         let area = if state.dragging.get() {
             let current_monitor = monitor_rect(info.rcMonitor);
-            let neighbors = drag_monitor_neighbors(state, current_monitor);
+            {
+                let mut scratch = state.monitor_scratch.borrow_mut();
+                let enumerated = enumerate_monitor_topology(current_monitor, &mut scratch);
+                let mut known = state.last_monitor_topology.borrow_mut();
+                refresh_monitor_topology(&mut known, current_monitor, &scratch, enumerated);
+            }
+            let known = state.last_monitor_topology.borrow();
+            let mut buffer = state.drag_neighbors.borrow_mut();
+            let neighbors = buffer.refill(
+                current_monitor,
+                usable_topology(known.as_deref(), current_monitor),
+            );
             state.drag_motion.borrow_mut().resolve_drag_region(
                 current_monitor,
                 work_rect,
-                &neighbors,
+                neighbors,
                 (center_x, center_y),
             )
         } else {
@@ -3064,7 +3144,7 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
 /// Shared shape with the GTK adapter: *while edge easing is active* the drag clamp
 /// stops the pill one resting gap inside an exposed edge and gives nothing to a
 /// hard fling, so the pill never crosses one and the window measure cannot describe
-/// it. Easing is not universal: `edge::ease_axis` returns the clamped position
+/// it. Easing is not universal: `edge::drag_point` returns the clamped position
 /// unchanged when the work area is too small for the band, and in that fallback the
 /// pill can reach the edge itself. The pressure read here stays correct either way,
 /// because it compares against the same work rectangle the clamp uses. The
@@ -3309,82 +3389,95 @@ fn tick_long_press(state: &PillState, dt: f64) {
         return;
     }
 
-    // Cancel if mouse moved too far from start position (screen coords)
-    unsafe {
-        let mut cursor = POINT::default();
-        let _ = GetCursorPos(&mut cursor);
-        // Compare in screen coords — convert start position to screen coords
-        // The start position is in window-relative coords, so get window origin
-        let mut rect = RECT::default();
-        let _ = GetWindowRect(HWND_CELL.with(Cell::get), &mut rect);
-        let start_screen_x = rect.left as f64 + state.long_press_start_x.get();
-        let start_screen_y = rect.top as f64 + state.long_press_start_y.get();
-        let dx = cursor.x as f64 - start_screen_x;
-        let dy = cursor.y as f64 - start_screen_y;
-        if (dx * dx + dy * dy) > LONG_PRESS_MOVE_THRESHOLD * LONG_PRESS_MOVE_THRESHOLD {
-            state.long_press_active.set(false);
-            state.long_press_elapsed.set(0.0);
-            return;
-        }
-    }
-
     let elapsed = state.long_press_elapsed.get() + dt;
     state.long_press_elapsed.set(elapsed);
 
-    if elapsed >= LONG_PRESS_DURATION {
-        state.long_press_active.set(false);
-        state.long_press_elapsed.set(0.0);
-        // Enter drag mode directly (skip balloon pop for snappy interaction).
-        state.dragging.set(true);
-        *state.last_monitor_topology.borrow_mut() = None;
-        state.drag_cancelled.set(false);
-        // A save still owed from the previous gesture belongs to a drop the user
-        // has already made. Left armed, the frame loop's retry would fire during
-        // this drag and store the window while it is moving -- a position nobody
-        // chose. This gesture will produce its own drop.
-        state.drag_save_due.set(None);
-        // The previous gesture's recorded drop goes with its deadline. Left behind,
-        // a destroy before this drag settles would have `write_drag_position` consume
-        // it and store the place the user moved away from, not where they are.
-        state.drop_record.set(None);
-        // A display change while this drag is held makes the drop suspect, so the
-        // guard has to know a drag is in flight before the change arrives.
-        state.save_guard.borrow_mut().drag_started();
-        state.drag_started_at.set(Some(drag_now()));
-        // Confirm the arm with the expanding halo, on the exact frame it fires.
-        state.ring.arm();
-        unsafe {
-            let mut cursor = POINT::default();
-            let _ = GetCursorPos(&mut cursor);
-            state.drag_cursor_x.set(cursor.x as f64);
-            state.drag_cursor_y.set(cursor.y as f64);
-
-            // Anchor the drag to the point the user grabbed so the pill does
-            // not jump to have its centre snap under the cursor.
-            let hwnd = HWND_CELL.with(Cell::get);
-            let mut rect = RECT::default();
-            let _ = GetWindowRect(hwnd, &mut rect);
-
-            // Arm the shared controller with the grab point, and seed it
-            // with the arm sample so a quick release still has velocity data.
-            let now = drag_now();
-            state.drag_motion.borrow_mut().begin_drag(
+    let hwnd = HWND_CELL.with(Cell::get);
+    // Two ways to arm, and movement is one of them. The hand that pushes the
+    // pill before the hold completes is asking to move it, so the press is also
+    // a drag from the moment it crosses the slop: waiting out the hold first
+    // meant a press-and-drag never dragged at all, it only reset the hold.
+    let moved = unsafe {
+        let mut cursor = POINT::default();
+        let _ = GetCursorPos(&mut cursor);
+        // The start position is in window-relative coordinates, so the window
+        // origin is added to put both points in the same space.
+        let mut rect = RECT::default();
+        let _ = GetWindowRect(hwnd, &mut rect);
+        rust_pill_shared::moved_past_drag_slop(
+            (
+                state.long_press_start_x.get(),
+                state.long_press_start_y.get(),
+            ),
+            (
                 cursor.x as f64 - rect.left as f64,
                 cursor.y as f64 - rect.top as f64,
-                rect.left as f64,
-                rect.top as f64,
-                now,
-            );
-            state
-                .drag_motion
-                .borrow_mut()
-                .push_sample(cursor.x as f64, cursor.y as f64, now);
+            ),
+        )
+    };
 
-            // Take an OS-level pointer capture so we keep receiving mouse
-            // input (and, critically, the button release) even when the
-            // pointer travels outside the pill window while dragging.
-            let _ = SetCapture(hwnd);
-        }
+    if moved || elapsed >= LONG_PRESS_DURATION {
+        arm_drag(hwnd, state);
+    }
+}
+
+/// Turn the held press into a drag.
+///
+/// Both ways in come through here: the still hand that completes the hold, and
+/// the pushing hand that crosses the drag slop. One function means the two
+/// cannot disagree about what arming a drag does.
+fn arm_drag(hwnd: HWND, state: &PillState) {
+    state.long_press_active.set(false);
+    state.long_press_elapsed.set(0.0);
+    // Enter drag mode directly (skip balloon pop for snappy interaction).
+    state.dragging.set(true);
+    reset_monitor_topology(&mut state.last_monitor_topology.borrow_mut());
+    state.drag_cancelled.set(false);
+    // A save still owed from the previous gesture belongs to a drop the user
+    // has already made. Left armed, the frame loop's retry would fire during
+    // this drag and store the window while it is moving -- a position nobody
+    // chose. This gesture will produce its own drop.
+    state.drag_save_due.set(None);
+    // The previous gesture's recorded drop goes with its deadline. Left behind,
+    // a destroy before this drag settles would have `write_drag_position` consume
+    // it and store the place the user moved away from, not where they are.
+    state.drop_record.set(None);
+    // A display change while this drag is held makes the drop suspect, so the
+    // guard has to know a drag is in flight before the change arrives.
+    state.save_guard.borrow_mut().drag_started();
+    state.drag_started_at.set(Some(drag_now()));
+    // Confirm the arm with the expanding halo, on the exact frame it fires.
+    state.ring.arm();
+    unsafe {
+        let mut cursor = POINT::default();
+        let _ = GetCursorPos(&mut cursor);
+        state.drag_cursor_x.set(cursor.x as f64);
+        state.drag_cursor_y.set(cursor.y as f64);
+
+        // Anchor the drag to the point the user grabbed so the pill does
+        // not jump to have its centre snap under the cursor.
+        let mut rect = RECT::default();
+        let _ = GetWindowRect(hwnd, &mut rect);
+
+        // Arm the shared controller with the grab point, and seed it
+        // with the arm sample so a quick release still has velocity data.
+        let now = drag_now();
+        state.drag_motion.borrow_mut().begin_drag(
+            cursor.x as f64 - rect.left as f64,
+            cursor.y as f64 - rect.top as f64,
+            rect.left as f64,
+            rect.top as f64,
+            now,
+        );
+        state
+            .drag_motion
+            .borrow_mut()
+            .push_sample(cursor.x as f64, cursor.y as f64, now);
+
+        // Take an OS-level pointer capture so we keep receiving mouse
+        // input (and, critically, the button release) even when the
+        // pointer travels outside the pill window while dragging.
+        let _ = SetCapture(hwnd);
     }
 }
 
@@ -3525,6 +3618,25 @@ fn end_drag(hwnd: HWND, state: &PillState, persist_position: bool) -> bool {
     unsafe {
         if GetCapture() == hwnd {
             let _ = ReleaseCapture();
+        }
+    }
+
+    // A release can land off the body, and no WM_MOUSEMOVE follows to replace
+    // the size-all cursor the held drag was showing. Hand the cursor back when
+    // the pointer is off the pill; over the body the next move re-arms it, so
+    // this only corrects the case that has no next move.
+    unsafe {
+        let mut point = POINT::default();
+        let _ = GetCursorPos(&mut point);
+        // `GetCursorPos` answers in screen space and `pointer_to_canvas` only
+        // undoes the content scale, so the window origin has to come off first.
+        // Without it the hit test is offset by wherever the pill happens to sit,
+        // and a pill away from the screen origin leaves the arrow up over its own
+        // body until the next move corrects it.
+        let _ = ScreenToClient(hwnd, &mut point);
+        let (cx, cy) = state.pointer_to_canvas(point.x as f64, point.y as f64);
+        if !input::is_on_pill_at(state, cx, cy) {
+            SetCursor(LoadCursorW(None, IDC_ARROW).ok());
         }
     }
 
@@ -4359,13 +4471,120 @@ mod tests {
             id: None,
         };
         let mut last_known = Some(vec![current, neighbor, non_adjacent]);
+        let scratch = Vec::new();
 
-        let topology = retain_monitor_topology(&mut last_known, current, None);
+        refresh_monitor_topology(&mut last_known, current, &scratch, false);
 
-        assert_eq!(topology, vec![current, neighbor, non_adjacent]);
         assert_eq!(
-            other_monitor_rects(current, &topology),
-            vec![neighbor, non_adjacent]
+            last_known,
+            Some(vec![current, neighbor, non_adjacent]),
+            "a failed enumeration must not erase the arrangement"
+        );
+        let mut buffer = rust_pill_shared::edge::NeighborBuffer::default();
+        assert_eq!(
+            buffer.refill(current, last_known.as_deref().unwrap_or(&[])),
+            [neighbor, non_adjacent],
+            "the reused buffer keeps the non-adjacent displays"
+        );
+    }
+
+    #[test]
+    fn a_cached_arrangement_without_the_pill_monitor_opens_no_seam() {
+        // The cache was written while the pill sat on the left display. The drag
+        // has since crossed to the right one and the enumeration failed there, so
+        // the left display still sits next to the pill in stale coordinates. Read
+        // as an arrangement, it would open a seam toward a display the drag is no
+        // longer on.
+        let left = MonitorRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+            id: None,
+        };
+        let right = MonitorRect {
+            x: 1920.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+            id: None,
+        };
+        let stale = [left];
+        let mut buffer = rust_pill_shared::edge::NeighborBuffer::default();
+
+        assert_eq!(
+            buffer.refill(right, usable_topology(Some(&stale), right)),
+            [] as [MonitorRect; 0],
+            "a cache without the pill's own monitor must not open a seam"
+        );
+    }
+
+    #[test]
+    fn a_cached_arrangement_with_the_pill_monitor_still_opens_its_seam() {
+        let left = MonitorRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+            id: None,
+        };
+        let right = MonitorRect {
+            x: 1920.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+            id: None,
+        };
+        let known = [left, right];
+        let mut buffer = rust_pill_shared::edge::NeighborBuffer::default();
+
+        assert_eq!(
+            buffer.refill(right, usable_topology(Some(&known), right)),
+            [left],
+            "an arrangement that still contains the pill keeps its seam"
+        );
+    }
+
+    #[test]
+    fn a_cache_cleared_for_a_new_drag_keeps_its_allocation() {
+        // Drag start asks for a fresh arrangement. Clearing the cached list in
+        // place costs nothing; dropping it would allocate again on the first
+        // successful frame of every drag.
+        let current = MonitorRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+            id: None,
+        };
+        let right = MonitorRect {
+            x: 1920.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 900.0,
+            id: None,
+        };
+        let mut last_known = Some(vec![current, right]);
+        let pointer = last_known.as_ref().map(|known| known.as_ptr());
+        reset_monitor_topology(&mut last_known);
+
+        assert!(
+            last_known.as_ref().is_some_and(|known| known.is_empty()),
+            "the buffer is kept and emptied, not dropped"
+        );
+        assert_eq!(
+            usable_topology(last_known.as_deref(), current),
+            [] as [MonitorRect; 0]
+        );
+
+        let scratch = vec![current, right];
+        refresh_monitor_topology(&mut last_known, current, &scratch, true);
+
+        assert_eq!(last_known, Some(vec![current, right]));
+        assert_eq!(
+            last_known.as_ref().map(|known| known.as_ptr()),
+            pointer,
+            "the cleared cache reuses its allocation"
         );
     }
 
@@ -4393,11 +4612,44 @@ mod tests {
             id: None,
         };
         let mut last_known = Some(vec![current, removed]);
+        let scratch = vec![current, connected];
 
-        let topology =
-            retain_monitor_topology(&mut last_known, current, Some(vec![current, connected]));
+        refresh_monitor_topology(&mut last_known, current, &scratch, true);
 
-        assert_eq!(other_monitor_rects(current, &topology), vec![connected]);
+        assert_eq!(last_known, Some(vec![current, connected]));
+        let mut buffer = rust_pill_shared::edge::NeighborBuffer::default();
+        assert_eq!(
+            buffer.refill(current, last_known.as_deref().unwrap_or(&[])),
+            [connected],
+            "a complete enumeration replaces a removed display"
+        );
+    }
+
+    #[test]
+    fn an_unchanged_arrangement_keeps_the_cached_allocation() {
+        // The per-frame drag path calls this on every frame. Reallocating only
+        // when the arrangement actually changes is what keeps it free.
+        let current = MonitorRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+            id: None,
+        };
+        let right = MonitorRect {
+            x: 1920.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 900.0,
+            id: None,
+        };
+        let mut last_known = Some(vec![current, right]);
+        let pointer = last_known.as_ref().map(|known| known.as_ptr());
+        let scratch = vec![current, right];
+
+        refresh_monitor_topology(&mut last_known, current, &scratch, true);
+
+        assert_eq!(last_known.as_ref().map(|known| known.as_ptr()), pointer);
     }
 
     #[test]
@@ -4410,11 +4662,17 @@ mod tests {
             id: None,
         };
         let mut last_known = None;
+        let scratch = Vec::new();
 
-        let topology = retain_monitor_topology(&mut last_known, current, None);
+        refresh_monitor_topology(&mut last_known, current, &scratch, false);
 
-        assert_eq!(topology, vec![current]);
         assert_eq!(last_known, None);
+        let mut buffer = rust_pill_shared::edge::NeighborBuffer::default();
+        assert_eq!(
+            buffer.refill(current, last_known.as_deref().unwrap_or(&[])),
+            [] as [MonitorRect; 0],
+            "with no arrangement there is no seam to open"
+        );
     }
 
     #[test]

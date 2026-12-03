@@ -198,6 +198,12 @@ pub(crate) struct PillState {
     /// partial enumeration must not look like a monitor hot-unplug to the seam
     /// tracker and clear its hysteresis latch.
     pub(crate) last_monitor_topology: RefCell<Option<Vec<rust_pill_shared::edge::MonitorRect>>>,
+    /// Scratch buffer the per-frame drag path enumerates the arrangement into.
+    /// Owned here so a held drag allocates nothing while it runs.
+    pub(crate) monitor_scratch: RefCell<Vec<rust_pill_shared::edge::MonitorRect>>,
+    /// Neighbours of the pill's display, refilled in place once per drag frame
+    /// for the shared seam resolver. See `rust_pill_shared::edge::NeighborBuffer`.
+    pub(crate) drag_neighbors: RefCell<rust_pill_shared::edge::NeighborBuffer>,
     /// Hover-intent state machine: dwells before arming hover and lingers
     /// through a grace before exiting, so fast pass-throughs never flicker
     /// the pill. See rust_pill_shared::hover.

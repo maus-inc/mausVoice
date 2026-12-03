@@ -128,6 +128,40 @@ hiding a control entirely.
 - Do not animate a property that triggers layout on every frame when a transform will
   do. `riseVariants` animates `y` and `scale`, not `top` and `height`.
 
+## Native pill drag
+
+The pill is the only surface that follows a pointer for a living, so it carries the
+clearest version of the rules above. `packages/rust_pill_shared/src/edge.rs` holds two
+maps and `drag.rs` holds one spring.
+
+`drag_point` is the held map: 1:1 with the pointer until the last 12px before an edge,
+where a rubber band runs from `EDGE_REST_GAP` 12px down to `EDGE_DRAG_FLOOR` 6px with
+unit slope at the line and an asymptote at the floor. A pointer on the screen boundary
+puts the window 6.2px out, so the hand keeps moving and the pill keeps answering.
+`rest_point` is where a pill belongs, 12px from every exposed edge.
+
+The return is the only spring in the held path, and it runs on a displacement between
+the two maps, never on the window position. Stiffness 140, critically damped, slower
+than Material 3's slow-spatial spring on purpose. Its target is zero while the pointer
+moves; after `EDGE_DWELL` 0.16s of stillness the target becomes the distance to the
+resting line and the window eases there in 0.77s of travel. Moving again zeroes the
+target, so the displacement decays instead of snapping. A stiffer spring covers the
+same distance in fewer frames and reads as a correction rather than motion.
+
+Stillness is `EDGE_STILL_RADIUS`, a 1px disc around the point the pointer came to rest
+at, not a speed: a rattling hand stays inside it and the return runs once. Movement
+stops the return only when it leaves the disc before `EDGE_DWELL` expires, so a hand at
+about 6px/s is out of it inside two frames and one slower than that is treated as resting
+until it moves. A release uses the settle
+spring at `SETTLE_STIFFNESS` 220 and lands on `rest_point` from the window's own
+velocity, so a release mid-return continues it. Reduced motion places both maps
+directly, with no spring in the held path and no glide on release.
+
+`node scripts/verify/pill-harness.mjs record docs/visual-verification/pill-scenarios/drag-to-edge.json`
+drives a drag with real pointer events on a headless display, which covers the
+single-display case. It cannot change the display under the pill, so the multi-monitor
+cases still need a real screen.
+
 ## Review checklist
 
 Before calling motion work done:
@@ -139,6 +173,7 @@ Before calling motion work done:
 - [ ] Frequent and keyboard-driven surfaces stayed immediate
 - [ ] A hover-only affordance has a resting state under `noHoverQuery`
 - [ ] The motion is interruptible and retraces on reversal
+- [ ] A drag tracks the pointer 1:1 and any spring in it runs on a displacement, not on the window position
 - [ ] `motion.test.ts` and `motion.noHover.test.ts` still pass, and a new token has a new test
 
 ## Skill routing for motion

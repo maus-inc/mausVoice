@@ -1,17 +1,27 @@
-//! Edge repulsion shared by the three pill renderers.
+//! Edge behaviour shared by the three pill renderers.
 //!
-//! Each monitor edge owns an activation band [`EDGE_BAND_FRACTION`] of the
-//! work area deep. Outside the band the pill tracks 1:1; inside, a cubic ease
-//! pulls it toward a [`EDGE_REST_GAP`] resting line. Matching slope at the
-//! band boundary makes entry invisible, and monotonicity prevents reversal
-//! or rebound. Fast flings compress the ease but remain clamped at the edge.
+//! There are two lines and one gap between them. A settled pill rests
+//! [`EDGE_REST_GAP`] from every exposed work-area edge. A held drag may push
+//! into that gap, because the pointer can reach the boundary and the window has
+//! to keep following it, until the window is [`EDGE_DRAG_FLOOR`] from the edge.
+//! The last pixels of that travel are a rubber band, so the pill keeps moving
+//! with the hand and gives less and less of it. When the hand stops, or lets
+//! go, the window springs back to the resting line.
 //!
-//! The ease is a pure function of position and velocity, not an integrator,
-//! so it is frame-rate independent by construction: no substeps, stall
-//! clamping, or snap thresholds. Reduced motion uses the full ease without
-//! speed modulation, preserving the safe gap with no moving parts.
+//! Both maps are pure functions of position, never of speed. They are not
+//! integrators, so they are frame-rate independent by construction: no
+//! substeps, stall clamping, or snap thresholds. An earlier field compressed
+//! its pull on a fast fling, keyed to the pointer's speed. That made the map
+//! depend on history rather than position, and two defects followed. A held
+//! pill crept inward on its own the moment the sample ring's velocity estimate
+//! decayed, up to `EDGE_REST_GAP` away from a pointer that had not moved, so
+//! the grab point slid out from under the cursor. A slow drag and a fast fling
+//! to the same pointer position also landed the pill in two different places.
+//! Both break the contract that the pill follows the pointer, so the
+//! resistance is distance only and every approach to the same point maps to one
+//! origin.
 //!
-//! Easing runs on the window origin against bounds already adjusted for the
+//! The maps run on the window origin against bounds already adjusted for the
 //! visible pill footprint; an origin on a bound places the pill edge at the
 //! work-area edge without footprint math here. During a drag, adjacent-monitor
 //! seams replace only the connected edge's work-area bound with a center-
@@ -20,21 +30,22 @@
 //! ends the seam exception: settling uses work-area bounds and returns the
 //! pill fully on-screen.
 
-/// Band depth as a fraction of the work-area dimension on that axis.
-pub const EDGE_BAND_FRACTION: f64 = 0.05;
-/// Resting gap from each work-area edge, in logical pixels.
+/// Resting gap from each exposed work-area edge, in logical pixels. This is
+/// where the window belongs and where the drag spring puts it back.
 pub const EDGE_REST_GAP: f64 = 12.0;
-/// Velocity scale controlling compression, in px/s. Increasing speed toward an edge
-/// reduces the pull down to EDGE_MIN_BLEND; it never turns the edge pull off.
-pub const EDGE_FLING_SPEED: f64 = 2500.0;
-/// Slowest ease blend. Even the fastest fling keeps this much pull toward
-/// the resting line, so the band always resists at least a little.
-pub const EDGE_MIN_BLEND: f64 = 0.25;
+/// Closest a held drag may travel to a work-area edge, in logical pixels. The
+/// pointer can reach the boundary, so the window has to be allowed nearer than
+/// [`EDGE_REST_GAP`] or the last few pixels of pointer travel would move
+/// nothing. Six pixels is the measured compromise: the window gets to 6.22px
+/// on the boundary, close enough that the pill visibly reaches the edge, and
+/// far enough that it never looks like it is being swallowed by it.
+pub const EDGE_DRAG_FLOOR: f64 = 6.0;
 const MONITOR_SEAM_TOLERANCE: f64 = 1.0;
 
-/// Work-area size in the platform's drag space. The band is a fraction of
-/// these; non-finite or non-positive dimensions disable the ease and leave
-/// the existing hard clamp in charge.
+/// Work-area size in the platform's drag space, plus which sides are exposed.
+/// The maps read the bounds and the mask, so these sizes only reach
+/// [`EdgeWork::active`], which turns both maps off for a dead work area and
+/// leaves the hard clamp in charge.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EdgeWork {
     pub width: f64,
@@ -157,6 +168,65 @@ impl MonitorRect {
 pub struct DragRegion {
     pub bounds: MonitorRect,
     pub edge_mask: EdgeMask,
+}
+
+/// Reusable list of the other displays around the one the pill is on.
+///
+/// The seam resolver runs once per frame while a drag is held, and the three
+/// renderers each used to rebuild this list with a fresh `Vec` on every frame.
+/// The list belongs to the renderer's state instead, and [`NeighborBuffer::refill`]
+/// replaces its contents in place, so a drag allocates nothing per frame once
+/// the buffer has grown to the widest arrangement it has seen. A renderer that
+/// does not own one of these cannot keep that promise.
+#[derive(Debug, Default, Clone)]
+pub struct NeighborBuffer {
+    rects: Vec<MonitorRect>,
+}
+
+impl NeighborBuffer {
+    /// Empty the list for a frame, keeping its allocation.
+    ///
+    /// This is the form for a platform that reads one display at a time and
+    /// cannot describe the arrangement as one slice, which is what GDK and
+    /// Cocoa both hand a renderer.
+    pub fn clear(&mut self) {
+        self.rects.clear();
+    }
+
+    /// Append one display. [`NeighborBuffer::refill`] is the bulk form.
+    pub fn push(&mut self, monitor: MonitorRect) {
+        self.rects.push(monitor);
+    }
+
+    /// Replace the contents with every topology entry except `current` and
+    /// return the list to hand to [`drag_region`] or [`SeamTracker::resolve`].
+    ///
+    /// Excluding `current` is what the seam code wants, and it is done here so
+    /// the renderers do not each carry their own copy of the rule. A rectangle
+    /// whose geometry is missing or dead is dropped by the seam code itself, so
+    /// it is not filtered here.
+    pub fn refill(&mut self, current: MonitorRect, topology: &[MonitorRect]) -> &[MonitorRect] {
+        self.rects.clear();
+        self.rects.extend(
+            topology
+                .iter()
+                .copied()
+                .filter(|monitor| *monitor != current),
+        );
+        &self.rects
+    }
+
+    pub fn as_slice(&self) -> &[MonitorRect] {
+        &self.rects
+    }
+
+    pub fn len(&self) -> usize {
+        self.rects.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rects.is_empty()
+    }
 }
 
 /// Resolve which sides of a monitor connect to another monitor at the current
@@ -454,73 +524,61 @@ fn overlaps_at(point: f64, a0: f64, a1: f64, b0: f64, b1: f64) -> bool {
         && point <= overlap_end + MONITOR_SEAM_TOLERANCE
 }
 
-/// Ease one axis toward its resting line. `pos` is the clamped window
-/// origin, `vel` its velocity (positive away from `min`), `min`/`max` the
-/// drag bounds, and `dim` the work-area size on this axis. Returns a position
-/// inside `[min, max]`.
-pub fn ease_axis(pos: f64, vel: f64, min: f64, max: f64, dim: f64) -> f64 {
-    ease_axis_with_edges(pos, vel, min, max, dim, true, true)
-}
-
-fn ease_axis_with_edges(
-    pos: f64,
-    vel: f64,
-    min: f64,
-    max: f64,
-    dim: f64,
-    ease_min: bool,
-    ease_max: bool,
-) -> f64 {
-    if !pos.is_finite() || !vel.is_finite() || !min.is_finite() || !max.is_finite() {
+/// The resting position for one axis: never nearer an exposed edge than
+/// [`EDGE_REST_GAP`].
+///
+/// This is the whole of the resting rule. A pill that is settled, or that has
+/// been let go, sits on the line and nowhere nearer the boundary; a work area
+/// too short to hold a line on both sides falls back to the hard clamp.
+fn rest_axis_between_edges(pos: f64, min: f64, max: f64, rest_min: bool, rest_max: bool) -> f64 {
+    if !pos.is_finite() || !min.is_finite() || !max.is_finite() {
         return pos;
     }
-    let span = (max - min).max(0.0);
-    let band = dim * EDGE_BAND_FRACTION;
-    if !band.is_finite() || band <= EDGE_REST_GAP || band * 2.0 >= span {
-        return pos;
+    // Reversed bounds are a work area narrower than the pill, which no clamp
+    // can satisfy and which `f64::clamp` panics on. Collapse to the near edge.
+    if max <= min {
+        return min;
     }
-    let from_min = pos - min;
-    let from_max = max - pos;
-    let eased = match (ease_min, ease_max) {
-        (true, true) if from_min < from_max => ease_side(pos, vel, min, band, -1.0),
-        (true, true) => ease_side(pos, vel, max, band, 1.0),
-        (true, false) => ease_side(pos, vel, min, band, -1.0),
-        (false, true) => ease_side(pos, vel, max, band, 1.0),
-        (false, false) => pos,
+    // A line needs one gap of room per exposed side. Where there is room for
+    // less than that the line cannot exist, so the axis falls back to the hard
+    // clamp instead of pushing the pill past the far edge to honour it. A span
+    // that fits the gaps exactly does have room: two lines meet in the middle,
+    // and one exposed side has its gap all the way along.
+    let needed = match (rest_min, rest_max) {
+        (true, true) => 2.0 * EDGE_REST_GAP,
+        (true, false) | (false, true) => EDGE_REST_GAP,
+        (false, false) => 0.0,
     };
-    eased.clamp(min, min + span)
-}
-
-/// Ease against one edge. `edge` is the bounds value on that side, `dir` is
-/// -1 for the minimum edge and +1 for the maximum edge.
-fn ease_side(pos: f64, vel: f64, edge: f64, band: f64, dir: f64) -> f64 {
-    // `dir` points out of the work area, so `e` is positive inside either
-    // edge band and `vel * dir` is the speed moving toward that edge.
-    let e = (edge - pos) * dir;
-    if e < 0.0 || e >= band {
-        return pos;
+    let span = max - min;
+    if span < needed {
+        return pos.clamp(min, max);
     }
-    let rise = band - EDGE_REST_GAP;
-    let transition = band.min(3.0 * rise);
-    let start = band - transition;
-    let s = ((e - start) / transition).clamp(0.0, 1.0);
-    let rest =
-        EDGE_REST_GAP + (3.0 * rise - transition) * s * s + (transition - 2.0 * rise) * s * s * s;
-    let toward_edge = (vel * dir).max(0.0);
-    let blend = if toward_edge.is_finite() {
-        (1.0 - toward_edge / EDGE_FLING_SPEED).clamp(EDGE_MIN_BLEND, 1.0)
-    } else {
-        1.0
-    };
-    edge - dir * (e + (rest - e) * blend)
+    let mut out = pos;
+    if rest_min {
+        out = out.max(min + EDGE_REST_GAP);
+    }
+    if rest_max {
+        out = out.min(max - EDGE_REST_GAP);
+    }
+    out.clamp(min, max)
 }
 
-/// Ease a clamped window origin against the enabled work-area edges.
-pub fn ease_point(
+/// One axis of the resting map, for tests and for callers that hold a single
+/// dimension.
+pub fn rest_axis(pos: f64, min: f64, max: f64) -> f64 {
+    rest_axis_between_edges(pos, min, max, true, true)
+}
+
+/// Where a pill belongs: the clamped origin, rested on the line of every
+/// exposed edge.
+///
+/// [`drag_point`] is the held map and this is the resting map. The held map can
+/// travel to [`EDGE_DRAG_FLOOR`] from a worked edge, this one stops at
+/// [`EDGE_REST_GAP`], and the distance between them is the displacement the
+/// drag gives back when the hand stops or lets go.
+pub fn rest_point(
     x: f64,
     y: f64,
-    vx: f64,
-    vy: f64,
     bounds: (f64, f64, f64, f64),
     work: Option<EdgeWork>,
 ) -> (f64, f64) {
@@ -529,24 +587,90 @@ pub fn ease_point(
     };
     let (min_x, min_y, max_x, max_y) = bounds;
     (
-        ease_axis_with_edges(
-            x,
-            vx,
-            min_x,
-            max_x,
-            work.width,
-            work.edges.left,
-            work.edges.right,
-        ),
-        ease_axis_with_edges(
-            y,
-            vy,
-            min_y,
-            max_y,
-            work.height,
-            work.edges.top,
-            work.edges.bottom,
-        ),
+        rest_axis_between_edges(x, min_x, max_x, work.edges.left, work.edges.right),
+        rest_axis_between_edges(y, min_y, max_y, work.edges.top, work.edges.bottom),
+    )
+}
+
+/// Soft travel past the resting line, used while a drag is held.
+///
+/// A held drag reaches the screen boundary with the pointer, so the resting
+/// gap cannot be a wall: the window is allowed into the gap and the resistance
+/// grows as it goes. The curve is `reach * tanh(t / reach)`, where `t` is how
+/// far past the resting line the window wants to be and `reach` is the gap
+/// minus [`EDGE_DRAG_FLOOR`].
+///
+/// Two properties matter. The slope at the resting line is 1, so the handover
+/// from free tracking has no kink: the window keeps following the pointer at
+/// the same rate for the first pixel and then gives less and less. And the
+/// travel never reaches `reach`, so the window approaches the edge
+/// asymptotically and never touches it, which is the iOS rubber-band shape
+/// (`(1 - 1 / (1 + x * c / d)) * d`) with unit slope at the bound instead of
+/// resistance from the first pixel.
+fn drag_side(pos: f64, edge: f64, dir: f64) -> f64 {
+    let reach = EDGE_REST_GAP - EDGE_DRAG_FLOOR;
+    let rest_line = edge - dir * EDGE_REST_GAP;
+    let past = (rest_line - pos) * -dir;
+    if past <= 0.0 {
+        return pos;
+    }
+    let travelled = reach * (past / reach).tanh();
+    rest_line + dir * travelled
+}
+
+fn drag_axis_between_edges(pos: f64, min: f64, max: f64, ease_min: bool, ease_max: bool) -> f64 {
+    if !pos.is_finite() || !min.is_finite() || !max.is_finite() {
+        return pos;
+    }
+    // Reversed bounds are a work area narrower than the pill, which no clamp can
+    // satisfy and which `f64::clamp` panics on. Collapse to the near edge, as the
+    // resting map does.
+    if max <= min {
+        return min;
+    }
+    // The map is measured from a resting line one gap inside each exposed edge,
+    // so it needs one gap of room per side. Below that the two lines cross and
+    // "which edge is nearer" flips on a sub-pixel move, which throws the window
+    // across the work area. Where the room is not there, the hard clamp is the
+    // honest answer -- the same trade [`rest_axis_between_edges`] makes.
+    let needed = match (ease_min, ease_max) {
+        (true, true) => 2.0 * EDGE_REST_GAP,
+        (true, false) | (false, true) => EDGE_REST_GAP,
+        (false, false) => 0.0,
+    };
+    if max - min < needed {
+        return pos.clamp(min, max);
+    }
+    let from_min = pos - min;
+    let from_max = max - pos;
+    match (ease_min, ease_max) {
+        (true, true) if from_min < from_max => drag_side(pos, min, -1.0),
+        (true, true) => drag_side(pos, max, 1.0),
+        (true, false) => drag_side(pos, min, -1.0),
+        (false, true) => drag_side(pos, max, 1.0),
+        (false, false) => pos,
+    }
+}
+
+/// The held-drag target for a clamped window origin: free in the middle of the
+/// work area, and soft against an enabled edge, where it may travel to
+/// [`EDGE_DRAG_FLOOR`] from the boundary. [`rest_point`] is the resting map,
+/// which stops at [`EDGE_REST_GAP`]; the difference between the two is the
+/// displacement a drag's spring smooths and, on a dwell or a release, gives
+/// back.
+pub fn drag_point(
+    x: f64,
+    y: f64,
+    bounds: (f64, f64, f64, f64),
+    work: Option<EdgeWork>,
+) -> (f64, f64) {
+    let Some(work) = work.filter(EdgeWork::active) else {
+        return (x, y);
+    };
+    let (min_x, min_y, max_x, max_y) = bounds;
+    (
+        drag_axis_between_edges(x, min_x, max_x, work.edges.left, work.edges.right),
+        drag_axis_between_edges(y, min_y, max_y, work.edges.top, work.edges.bottom),
     )
 }
 
@@ -587,28 +711,139 @@ mod tests {
         );
     }
     const DIM: f64 = 1920.0;
-    const BAND: f64 = DIM * EDGE_BAND_FRACTION;
 
     #[test]
-    fn outside_the_band_tracks_raw() {
-        assert_eq!(
-            ease_axis(MIN + BAND + 50.0, 0.0, MIN, MAX, DIM),
-            MIN + BAND + 50.0
+    fn the_drag_map_leaves_the_resting_line_with_unit_slope() {
+        let line = EDGE_REST_GAP;
+        let step = 0.01;
+        let near = drag_axis(EDGE_REST_GAP - step);
+        let slope = (line - near) / step;
+        assert!(
+            (slope - 1.0).abs() < 1e-6,
+            "the drag map left the resting line at a slope of {slope}"
         );
-        assert_eq!(ease_axis(MIN + BAND, 0.0, MIN, MAX, DIM), MIN + BAND);
+        assert_eq!(drag_axis(line + 5.0), line + 5.0);
     }
 
     #[test]
-    fn at_the_edge_rests_on_the_gap_line() {
-        assert_eq!(ease_axis(MIN, 0.0, MIN, MAX, DIM), MIN + EDGE_REST_GAP);
+    fn the_drag_map_can_reach_very_close_to_the_edge_without_touching_it() {
+        // The pointer can reach the boundary, so the map has to let the window
+        // follow it as far as the floor: at a pointer on the edge the window
+        // sits about 6px inside it, never on it and never past the floor.
+        let at_edge = drag_axis(0.0);
+        assert!(
+            at_edge >= EDGE_DRAG_FLOOR,
+            "the window reached {at_edge}, past the floor"
+        );
+        assert!(
+            at_edge < EDGE_REST_GAP,
+            "the window stayed at the resting gap instead of travelling"
+        );
+        assert!(
+            at_edge <= EDGE_DRAG_FLOOR + 0.5,
+            "the window stopped {at_edge}px from the edge, which is not close"
+        );
+    }
+
+    #[test]
+    fn the_drag_map_is_monotone_and_never_crosses_the_resting_line() {
+        let mut previous = f64::NEG_INFINITY;
+        for step in 0..=2000 {
+            let pos = step as f64 * 0.01;
+            let mapped = drag_axis(pos);
+            assert!(
+                mapped >= previous - 1e-12,
+                "the drag map reversed at {pos}: {previous} -> {mapped}"
+            );
+            assert!(
+                mapped <= EDGE_REST_GAP.max(pos) + 1e-12,
+                "the drag map pushed past the resting line at {pos}"
+            );
+            previous = mapped;
+        }
+    }
+
+    /// One axis of the held map over the test work area, min edge only.
+    fn drag_axis(pos: f64) -> f64 {
+        drag_axis_between_edges(pos, MIN, MAX, true, false)
+    }
+
+    #[test]
+    fn a_settled_pill_sits_on_the_resting_line() {
+        assert_eq!(rest_axis(MIN, MIN, MAX), MIN + EDGE_REST_GAP);
+        assert_eq!(rest_axis(MAX, MIN, MAX), MAX - EDGE_REST_GAP);
+        assert_eq!(rest_axis(MIN + 500.0, MIN, MAX), MIN + 500.0);
     }
 
     #[test]
     fn disabled_edge_remains_direct_while_the_opposite_edge_still_resists() {
-        let x = ease_axis_with_edges(1.0, 0.0, 0.0, MAX, DIM, false, true);
-        assert_eq!(x, 1.0);
-        let right = ease_axis_with_edges(MAX - 1.0, 0.0, 0.0, MAX, DIM, false, true);
-        assert!(right <= MAX - EDGE_REST_GAP && right > MAX - BAND);
+        assert_eq!(rest_axis_between_edges(1.0, 0.0, MAX, false, true), 1.0);
+        assert_eq!(
+            rest_axis_between_edges(MAX - 1.0, 0.0, MAX, false, true),
+            MAX - EDGE_REST_GAP
+        );
+        assert_eq!(
+            rest_axis_between_edges(1.0, 0.0, MAX, true, false),
+            EDGE_REST_GAP
+        );
+    }
+
+    #[test]
+    fn neighbor_buffer_excludes_the_current_display_and_reuses_its_allocation() {
+        let current = MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
+        let right = MonitorRect::without_id(1920.0, 0.0, 1920.0, 1080.0);
+        let above = MonitorRect::without_id(200.0, -1080.0, 1280.0, 1080.0);
+        let topology = [current, right, above];
+        let mut buffer = NeighborBuffer::default();
+        assert_eq!(
+            buffer.refill(current, &topology),
+            [right, above],
+            "the display the pill is on is not its own neighbour"
+        );
+        let capacity = buffer.as_slice().as_ptr();
+        for _ in 0..1_000 {
+            buffer.refill(current, &topology);
+        }
+        assert_eq!(
+            buffer.as_slice().as_ptr(),
+            capacity,
+            "refilling reallocated; the per-frame path would allocate"
+        );
+        assert_eq!(buffer.len(), 2);
+        assert!(!buffer.is_empty());
+        assert_eq!(buffer.refill(current, &[current]), &[] as &[MonitorRect]);
+        assert!(buffer.is_empty());
+
+        // The streaming form a platform uses when it reads one display at a
+        // time must reuse the same allocation as the bulk one.
+        let capacity = buffer.as_slice().as_ptr();
+        for _ in 0..1_000 {
+            buffer.clear();
+            buffer.push(right);
+            buffer.push(above);
+        }
+        assert_eq!(buffer.as_slice().as_ptr(), capacity);
+        assert_eq!(buffer.as_slice(), [right, above]);
+    }
+
+    /// The SeamTracker and `drag_region` treat a rectangle that touches the
+    /// monitored edge as a neighbour. A display touches none of its own edges,
+    /// so passing the whole topology, itself included, resolves the same seams
+    /// as passing the filtered list. That is what makes the buffer's filter an
+    /// optimisation rather than a semantic, and it is why a caller that hands
+    /// over every display still gets the right mask.
+    #[test]
+    fn a_display_is_never_its_own_seam_neighbor() {
+        let current = MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
+        let right = MonitorRect::without_id(1920.0, 0.0, 1280.0, 1080.0);
+        let work = MonitorRect::without_id(0.0, 0.0, 1920.0, 1040.0);
+        let with_self = drag_region(current, work, &[current, right], (1919.0, 800.0));
+        let filtered = drag_region(current, work, &[right], (1919.0, 800.0));
+        assert_eq!(with_self.edge_mask, filtered.edge_mask);
+        assert_eq!(with_self.bounds, filtered.bounds);
+        assert!(with_self.edge_mask.top);
+        assert!(with_self.edge_mask.bottom);
+        assert!(!with_self.edge_mask.right);
     }
 
     #[test]
@@ -623,11 +858,9 @@ mod tests {
         assert_eq!(region.bounds.bottom(), 1080.0);
         assert!(!region.edge_mask.bottom);
         assert!(region.edge_mask.top);
-        let point = ease_point(
+        let point = rest_point(
             900.0,
             1075.0,
-            0.0,
-            0.0,
             (
                 region.bounds.x,
                 region.bounds.y,
@@ -714,11 +947,9 @@ mod tests {
         assert_eq!(region.bounds.bottom(), work.bottom());
 
         let seam_x = region.bounds.right() - 1.0;
-        let (eased_x, eased_y) = ease_point(
+        let (eased_x, eased_y) = drag_point(
             seam_x,
             region.bounds.y,
-            0.0,
-            0.0,
             (
                 region.bounds.x,
                 region.bounds.y,
@@ -961,155 +1192,120 @@ mod tests {
     }
 
     #[test]
-    fn both_inner_edge_bands_preserve_the_resting_gap() {
-        let left = ease_axis(MIN + 1.0, 0.0, MIN, MAX, DIM);
-        let right = ease_axis(MAX - 1.0, 0.0, MIN, MAX, DIM);
+    fn both_inner_edges_preserve_the_resting_gap() {
+        let left = rest_axis(MIN + 1.0, MIN, MAX);
+        let right = rest_axis(MAX - 1.0, MIN, MAX);
         assert!(left >= MIN + EDGE_REST_GAP);
         assert!(right <= MAX - EDGE_REST_GAP);
         assert!((left + right - MIN - MAX).abs() < 1e-9);
-        assert_eq!(ease_side(MIN - 1.0, 0.0, MIN, BAND, -1.0), MIN - 1.0);
-        assert_eq!(ease_side(MAX + 1.0, 0.0, MAX, BAND, 1.0), MAX + 1.0);
     }
 
+    /// The resting map only ever moves a position away from an edge, never
+    /// toward one, and never past the middle of the work area.
     #[test]
-    fn ease_is_monotone_across_the_band() {
-        let mut last = f64::NEG_INFINITY;
-        for step in 0..=200 {
-            let pos = MIN + BAND * step as f64 / 200.0;
-            let eased = ease_axis(pos, 0.0, MIN, MAX, DIM);
-            assert!(eased >= last, "ease reversed at {pos}");
+    fn the_resting_map_only_pushes_inward() {
+        let mut previous = f64::NEG_INFINITY;
+        for step in 0..=2000 {
+            let pos = MIN + DIM * step as f64 / 2000.0;
+            let rested = rest_axis(pos, MIN, MAX);
+            assert!(rested >= previous, "the resting map reversed at {pos}");
             assert!(
-                (MIN..=MIN + BAND).contains(&eased),
-                "ease left the band at {pos}"
+                (rested - pos).abs() <= EDGE_REST_GAP + 1e-12,
+                "the resting map moved {pos} by more than the gap, to {rested}"
             );
-            last = eased;
+            assert!(
+                (MIN + EDGE_REST_GAP - 1e-12..=MAX - EDGE_REST_GAP + 1e-12).contains(&rested),
+                "the resting map left the resting range at {pos}: {rested}"
+            );
+            previous = rested;
         }
     }
 
+    /// The map depends on position alone, so walking toward the edge and back
+    /// returns every position to the value it had on the way in. A map that
+    /// also read speed failed this: the same pointer position resolved to two
+    /// different origins depending on how fast the pointer got there, which is
+    /// what let a held pill drift away from a stationary pointer.
     #[test]
-    fn ease_is_monotone_at_fling_speed() {
-        let mut last = f64::NEG_INFINITY;
-        for i in 0..=100 {
-            let pos = MIN + BAND * i as f64 / 100.0;
-            let eased = ease_axis(pos, -5000.0, MIN, MAX, DIM);
-            assert!(eased >= last, "fling ease reversed at {pos}");
-            last = eased;
+    fn the_map_round_trips_without_reading_history() {
+        let step = DIM / 400.0;
+        let positions: Vec<f64> = (0..=400).map(|i| MIN + step * f64::from(i)).collect();
+        let forwards: Vec<f64> = positions
+            .iter()
+            .map(|&pos| rest_axis(pos, MIN, MAX))
+            .collect();
+        let backwards: Vec<f64> = positions
+            .iter()
+            .rev()
+            .map(|&pos| rest_axis(pos, MIN, MAX))
+            .collect();
+        let reversed: Vec<f64> = backwards.iter().rev().copied().collect();
+        assert_eq!(forwards, reversed, "the same position mapped two ways");
+    }
+
+    #[test]
+    fn the_resting_line_holds_at_every_size() {
+        for width in [24.0, 25.0, 300.0, 1080.0, 1920.0, 4320.0] {
+            // A width too narrow to hold two lines keeps the hard clamp. A
+            // width that fits them exactly has room, and both lines meet at the
+            // middle, so the pill rests there whatever it is dragged to.
+            let fits = width >= 2.0 * EDGE_REST_GAP;
+            let expected_at_edge = if fits { EDGE_REST_GAP } else { 0.0 };
+            assert_eq!(
+                rest_axis(0.0, 0.0, width),
+                expected_at_edge,
+                "width {width}"
+            );
+            assert_eq!(
+                rest_axis(width, 0.0, width),
+                if fits { width - EDGE_REST_GAP } else { width },
+                "width {width}"
+            );
+            assert_eq!(
+                rest_axis(width * 0.5, 0.0, width),
+                width * 0.5,
+                "the middle of a {width}px axis must track the hand"
+            );
         }
-    }
-
-    #[test]
-    fn fast_flings_compress_deeper_than_slow_drags() {
-        let pos = MIN + 4.0;
-        let slow = ease_axis(pos, -50.0, MIN, MAX, DIM);
-        let fast = ease_axis(pos, -2400.0, MIN, MAX, DIM);
-        assert!(
-            fast < slow,
-            "fast {fast} should compress deeper than slow {slow}"
-        );
-        assert!(fast >= MIN, "fling must stay clamped");
-    }
-
-    #[test]
-    fn outward_motion_eases_fully() {
-        let pos = MIN + 4.0;
-        assert_eq!(
-            ease_axis(pos, 300.0, MIN, MAX, DIM),
-            ease_axis(pos, 0.0, MIN, MAX, DIM)
-        );
     }
 
     #[test]
     fn right_edge_mirrors_left() {
-        assert_eq!(ease_axis(MAX, 0.0, MIN, MAX, DIM), MAX - EDGE_REST_GAP);
-        assert_eq!(ease_axis(MAX - BAND, 0.0, MIN, MAX, DIM), MAX - BAND);
-        let pos = MAX - 4.0;
-        assert!(ease_axis(pos, 2400.0, MIN, MAX, DIM) > ease_axis(pos, 50.0, MIN, MAX, DIM));
-    }
-
-    #[test]
-    fn both_edges_interpolate_between_raw_position_and_full_rest_pull() {
-        for (position, direction) in [(MIN + 4.0, -1.0), (MAX - 4.0, 1.0)] {
-            let full = ease_axis(position, 0.0, MIN, MAX, DIM);
-            for speed in [0.0, 1000.0, EDGE_FLING_SPEED, 5000.0] {
-                let blend = (1.0 - speed / EDGE_FLING_SPEED).clamp(EDGE_MIN_BLEND, 1.0);
-                let expected = position + (full - position) * blend;
-                let actual = ease_axis(position, direction * speed, MIN, MAX, DIM);
-                assert!((actual - expected).abs() < 1e-9);
-            }
-            assert_eq!(
-                ease_axis(position, -direction * 5000.0, MIN, MAX, DIM),
-                full
+        for offset in [0.0, 1.0, 4.0, 20.0, 60.0, 300.0] {
+            let from_left = rest_axis(MIN + offset, MIN, MAX) - MIN;
+            let from_right = MAX - rest_axis(MAX - offset, MIN, MAX);
+            assert!(
+                (from_left - from_right).abs() < 1e-9,
+                "left {from_left} and right {from_right} do not mirror at {offset}"
             );
-        }
-    }
-
-    #[test]
-    fn band_boundary_joins_raw_tracking_with_unit_slope() {
-        let epsilon = 0.0001;
-        for dim in [260.0, 300.0, 1920.0] {
-            let band = dim * EDGE_BAND_FRACTION;
-            for velocity in [-3000.0, 0.0, 3000.0] {
-                let left = (ease_axis(band, velocity, 0.0, dim, dim)
-                    - ease_axis(band - epsilon, velocity, 0.0, dim, dim))
-                    / epsilon;
-                let right = (ease_axis(dim - band + epsilon, velocity, 0.0, dim, dim)
-                    - ease_axis(dim - band, velocity, 0.0, dim, dim))
-                    / epsilon;
-                assert!(
-                    (left - 1.0).abs() < 0.001,
-                    "left slope {left}, dimension {dim}"
-                );
-                assert!(
-                    (right - 1.0).abs() < 0.001,
-                    "right slope {right}, dimension {dim}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn narrow_bands_stay_monotone_and_keep_the_resting_gap() {
-        for dim in [241.0, 260.0, 300.0, 359.0] {
-            let band = dim * EDGE_BAND_FRACTION;
-            let mut previous = EDGE_REST_GAP;
-            for i in 0..=1000 {
-                let result = ease_axis(band * i as f64 / 1000.0, 0.0, 0.0, dim, dim);
-                assert!(result >= previous - 1e-9);
-                assert!(result >= EDGE_REST_GAP - 1e-9 && result <= band + 1e-9);
-                previous = result;
-            }
         }
     }
 
     #[test]
     fn tiny_work_area_falls_back_to_hard_clamp() {
-        assert_eq!(ease_axis(100.0, 0.0, 0.0, 200.0, 200.0), 100.0);
+        assert_eq!(rest_axis(20.0, 0.0, 20.0), 20.0);
+        assert_eq!(rest_axis_between_edges(20.0, 0.0, 20.0, true, false), 20.0);
     }
 
     #[test]
     fn garbage_input_returns_position_untouched() {
-        assert!(ease_axis(f64::NAN, 0.0, MIN, MAX, DIM).is_nan());
-        assert_eq!(ease_axis(100.0, 0.0, MIN, MAX, f64::NAN), 100.0);
-        assert_eq!(ease_axis(100.0, 0.0, MIN, MAX, 0.0), 100.0);
-        assert_eq!(ease_axis(100.0, 0.0, MIN, MAX, -50.0), 100.0);
+        assert!(rest_axis(f64::NAN, MIN, MAX).is_nan());
+        assert_eq!(rest_axis(100.0, f64::NAN, MAX), 100.0);
+        assert_eq!(rest_axis(100.0, MIN, f64::INFINITY), 100.0);
     }
 
     #[test]
-    fn point_eases_corners_per_axis() {
-        let (x, y) = ease_point(
-            0.0,
-            0.0,
+    fn point_rests_corners_per_axis() {
+        let (x, y) = rest_point(
             0.0,
             0.0,
             (MIN, MIN, MAX, MAX),
             Some(EdgeWork::all(DIM, DIM)),
         );
         assert_eq!((x, y), (MIN + EDGE_REST_GAP, MIN + EDGE_REST_GAP));
-        let (x, y) = ease_point(
+        let (x, y) = rest_point(
             500.0,
             500.0,
-            0.0,
-            0.0,
             (MIN, MIN, MAX, MAX),
             Some(EdgeWork::all(DIM, DIM)),
         );
@@ -1118,14 +1314,36 @@ mod tests {
 
     #[test]
     fn point_without_work_size_is_identity() {
-        assert_eq!(
-            ease_point(4.0, 4.0, 0.0, 0.0, (MIN, MIN, MAX, MAX), None),
-            (4.0, 4.0)
-        );
+        assert_eq!(rest_point(4.0, 4.0, (MIN, MIN, MAX, MAX), None), (4.0, 4.0));
         let dead = EdgeWork::all(0.0, DIM);
         assert_eq!(
-            ease_point(4.0, 4.0, 0.0, 0.0, (MIN, MIN, MAX, MAX), Some(dead)),
+            rest_point(4.0, 4.0, (MIN, MIN, MAX, MAX), Some(dead)),
             (4.0, 4.0)
+        );
+    }
+
+    /// A work area narrower than the pill hands the resting map reversed
+    /// bounds. `f64::clamp` panics on those, so the axis has to collapse to
+    /// the near edge instead of asking it.
+    #[test]
+    fn reversed_bounds_collapse_instead_of_panicking() {
+        assert!(rest_axis(5.0, 100.0, 50.0).is_finite());
+        assert!(rest_axis(5.0, 100.0, 50.0) <= 100.0);
+    }
+
+    /// One exposed side in a work area with no room for the line still has to
+    /// come back finite and inside the work area, rather than pushing the pill
+    /// past the far edge to honour a line it cannot reach.
+    #[test]
+    fn one_exposed_side_in_a_narrow_work_area_stays_inside() {
+        let rested = rest_axis_between_edges(3.0, 0.0, 8.0, true, false);
+        assert!((0.0..=8.0).contains(&rested), "the axis left the work area");
+        // The line cannot exist in an 8px work area, so the axis keeps the
+        // position it came in with instead of being shoved to the far edge to
+        // honour a line it cannot reach.
+        assert!(
+            rested < 7.0,
+            "the axis was shoved to the far edge for a line that cannot fit"
         );
     }
 }

@@ -1,5 +1,6 @@
 import { Box } from "@mui/material";
-import { duration, reducedMotionQuery } from "../../styles/motion";
+import { useMemo } from "react";
+import { ink, onDark } from "../../styles/palette";
 
 type AudioWaveformBarsProps = {
   values: number[];
@@ -7,49 +8,50 @@ type AudioWaveformBarsProps = {
   progressPercent: number;
 };
 
-/** Decorative waveform and progress overlay; the parent owns slider semantics. */
+/**
+ * Decorative waveform. The parent owns the slider semantics; the bars only
+ * paint progress by colouring the played prefix with the theme primary and
+ * the unplayed remainder with a quiet ink, so progress reads on any surface
+ * the pill is placed against.
+ */
 export const AudioWaveformBars = ({
   values,
   barWidth,
   progressPercent,
-}: AudioWaveformBarsProps) => (
-  <>
-    <Box
-      sx={{
-        position: "absolute",
-        inset: 0,
-        pointerEvents: "none",
-      }}
-    >
-      <Box
-        sx={(theme) => ({
-          position: "absolute",
-          top: 0,
-          bottom: 0,
-          left: 0,
-          right: 0,
-          backgroundColor:
-            theme.vars?.palette.level1 ?? theme.palette.background.paper,
-          opacity: 0.5,
-          transform: `translateX(${progressPercent}%)`,
-          transition: `transform ${duration.fast}s linear`,
-          [`@media ${reducedMotionQuery}`]: { transition: "none" },
-        })}
-      />
-    </Box>
-    {values
-      .map((value, position) => ({ value, id: `wave-bar-${position}` }))
-      .map(({ value, id }) => (
-        <Box
-          key={id}
-          sx={(theme) => ({
-            flex: "0 0 auto",
-            width: `${barWidth}px`,
-            borderRadius: theme.spacing(0.25),
-            backgroundColor: theme.vars?.palette.primary.main,
-            height: `${Math.round(35 + value * 55)}%`,
-          })}
-        />
-      ))}
-  </>
-);
+}: AudioWaveformBarsProps) => {
+  // Regenerate only when the bar count changes (a different clip was loaded);
+  // otherwise per-bar identity stays stable across renders. The bars never
+  // reorder, so length is the whole identity problem.
+  const barKeys = useMemo(
+    () => Array.from({ length: values.length }, () => crypto.randomUUID()),
+    [values.length],
+  );
+  const clamped = Math.min(Math.max(progressPercent, 0), 100) / 100;
+  const playedBars = Math.floor(clamped * values.length);
+  return (
+    <>
+      {values.map((value, position) => {
+        const played = position < playedBars;
+        return (
+          <Box
+            key={barKeys[position]}
+            sx={(theme) => ({
+              flex: "0 0 auto",
+              width: `${barWidth}px`,
+              borderRadius: 999,
+              height: `${Math.round(28 + value * 56)}%`,
+              backgroundColor: played
+                ? theme.vars?.palette.primary.main
+                : ink(0.5),
+              ...theme.applyStyles("dark", {
+                backgroundColor: played
+                  ? theme.vars?.palette.primary.main
+                  : onDark(0.38),
+              }),
+            })}
+          />
+        );
+      })}
+    </>
+  );
+};

@@ -18,15 +18,16 @@ combine and no answer to the question. Adding the monitor edge made it urgent.
 There is also a measurement problem underneath it. An applied window edge is
 measured as *depth crossed*: how far the pill has travelled past the edge line. An
 exposed monitor edge cannot be measured that way at all, because the pill is never
-allowed to cross it. `edge::ease_axis` pulls the pill one `EDGE_REST_GAP` inside and a
-hard fling gets no closer. This is a property of the easing path, not a guarantee: a work
-area too small to fit `EDGE_REST_GAP` on both sides of the pill takes the hard-clamp
-fallback instead, and there the pill can reach the edge. The pressure arithmetic reads the
-same work rectangle either way, so its answer stays correct in that case even though the
-resting gap does not hold. Depth crossed is therefore structurally zero
-against every exposed edge, and reusing the window measure would describe a contact
-that cannot happen -- the deformation would never fire on the screen edge no matter
-how hard the user dragged into it.
+allowed to cross it. `edge::drag_point` turns the last of the travel into rubber
+band, so a hard fling gets no closer than `EDGE_DRAG_FLOOR`. This is a property of
+the easing path, not a guarantee: a work area too small to fit `EDGE_REST_GAP` on
+both sides of the pill takes the hard-clamp fallback instead, and there the pill
+can reach the edge. The pressure arithmetic reads the same work rectangle either
+way, so its answer stays correct in that case even though the resting gap does not
+hold. Depth crossed is therefore structurally zero against every exposed edge, and
+reusing the window measure would describe a contact that cannot happen -- the
+deformation would never fire on the screen edge no matter how hard the user dragged
+into it.
 
 ## Decision
 
@@ -46,9 +47,12 @@ which is the common case and the exact instability the brief calls out. Adding t
 monitor edge as a *window rectangle* instead was rejected too -- it would be one
 more thing to query and still report zero depth, since the pill cannot cross it.
 
-Reduced motion answers `NONE` for the monitor edge. The safe gap is enforced by the
-drag clamp, which is not a preference, so dropping the elastic shape loses nothing
-a user asked to keep.
+Reduced motion keeps the monitor edge's indication and drops its elastic shape:
+`WindowContact::calm` pins both scales at 1.0 and still reports the lift and the
+contact, so the border survives the preference. The safe gap is enforced by the
+drag clamp, which is not a preference either, so nothing a user asked to keep is
+lost. Answering `NONE` here was the first version, and it left the screen edge
+silent while window edges still reported.
 
 ## Consequences
 

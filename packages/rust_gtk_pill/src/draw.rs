@@ -92,8 +92,37 @@ pub(crate) fn draw_all(cr: &cairo::Context, state: &PillState) {
 /// drag-inflation overshoot, and non-X11 backends translate the draw position
 /// by the drag offset (X11 moves the real toplevel instead).
 pub(crate) fn pill_position(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f64, f64) {
-    let expand_t = state.expand_t.get();
     let inflate = state.inflate_t.get();
+    let dip = if state.long_press_active.get() {
+        rust_pill_shared::press_dip(state.long_press_elapsed.get(), inflate)
+    } else {
+        0.0
+    };
+    pill_position_scaled(state, ww, wh, inflate, dip)
+}
+
+/// Where the pill sits once the hand is off it: no grab inflate and no press
+/// dip.
+///
+/// The geometry that decides the edge floor and the resting line has to describe
+/// the pill the user leaves behind, not the one they are holding. A dumped grab
+/// inflates the pill by [`DRAG_INFLATE_SCALE`], which moves its left edge outward
+/// by half the growth while the toplevel stays where it was; measuring the drop
+/// against the inflated footprint therefore parks the pill a dozen pixels further
+/// out than the line it is supposed to land on, and the pill then visibly jumps
+/// inward as the inflate decays.
+pub(crate) fn pill_position_at_rest(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f64, f64) {
+    pill_position_scaled(state, ww, wh, 0.0, 0.0)
+}
+
+fn pill_position_scaled(
+    state: &PillState,
+    ww: f64,
+    wh: f64,
+    inflate: f64,
+    dip: f64,
+) -> (f64, f64, f64, f64) {
+    let expand_t = state.expand_t.get();
     let base_w = lerp(MIN_PILL_WIDTH, EXPANDED_PILL_WIDTH, expand_t);
     let base_h = lerp(MIN_PILL_HEIGHT, EXPANDED_PILL_HEIGHT, expand_t);
 
@@ -105,11 +134,6 @@ pub(crate) fn pill_position(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f
     // A brief anticipation dip on press: the pill "gives" a little before it
     // inflates, so the press registers physically. It decays in ~70ms and is
     // suppressed as soon as the inflate spring takes over.
-    let dip = if state.long_press_active.get() {
-        rust_pill_shared::press_dip(state.long_press_elapsed.get(), inflate)
-    } else {
-        0.0
-    };
     let scale = (1.0 + inflate * DRAG_INFLATE_SCALE) * (1.0 - dip);
     let pill_w = base_w * scale;
     let pill_h = base_h * scale;

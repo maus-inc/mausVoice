@@ -200,6 +200,10 @@ pub(crate) struct PillState {
     /// and the release settle spring. The frame tick advances it while a drag
     /// is held or settling; see rust_pill_shared::drag.
     pub(crate) drag_motion: RefCell<rust_pill_shared::drag::DragController>,
+    /// The connected displays, refilled in place once per frame for the shared
+    /// seam resolver so a held drag allocates nothing. See
+    /// `rust_pill_shared::edge::NeighborBuffer`.
+    pub(crate) drag_neighbors: RefCell<rust_pill_shared::edge::NeighborBuffer>,
     /// Hover-intent state machine: dwells before arming hover and lingers
     /// through a grace before exiting, so fast pass-throughs never flicker
     /// the pill. See rust_pill_shared::hover.

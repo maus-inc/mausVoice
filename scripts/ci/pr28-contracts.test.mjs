@@ -1001,7 +1001,7 @@ describe("PR28 ring-alpha render-loop policy", () => {
     for (const marker of [
       "fn on_reset_position(",
       "fn on_forget_position(",
-      "fn tick_long_press(",
+      "fn arm_drag(",
     ]) {
       assert.match(
         scope("macApp", marker),
@@ -1071,12 +1071,7 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // A drop the guard refused leaves `drop_record` recorded for the frame loop's
     // retry. Left behind when a new drag starts, a destroy before this gesture
     // settles would store the place the user moved away from.
-    const arm = source.windowsPill.slice(
-      source.windowsPill.indexOf("elapsed >= LONG_PRESS_DURATION"),
-      source.windowsPill.indexOf(
-        "arm_pulse.set(rust_pill_shared::pulse_armed())",
-      ),
-    );
+    const arm = scope("windowsPill", "fn arm_drag(");
     assert.match(
       arm,
       /state\.drop_record\.set\(None\)/,
@@ -1360,6 +1355,164 @@ describe("PR28 ring-alpha render-loop policy", () => {
     assert.ok(
       resolveAt > spend,
       "macOS: the cursor reset is spent after the placement it belongs to",
+    );
+  });
+
+  it("splits the macOS tracking areas so the cursor area is not always-active", () => {
+    // The panel refuses key status, so an area built from the responder or
+    // key-window bits is never active and delivers nothing at all. The motion
+    // area therefore asks for NSTrackingActiveAlways (0x80) -- and
+    // NSTrackingArea.h says of that bit: "Not supported for
+    // NSTrackingCursorUpdate." A single area asking for both gets no
+    // `cursorUpdate:` whatsoever, which is what this split exists to stop.
+    const areas = [
+      ...source.macApp.matchAll(/let (moves|cursor): usize = ([^;]+);/g),
+    ].map(([, name, expr]) => ({
+      name,
+      bits: [...expr.matchAll(/0x[0-9a-fA-F]+/g)]
+        .map((hit) => Number.parseInt(hit[0], 16))
+        .sort((a, b) => a - b),
+    }));
+    assert.deepEqual(
+      areas.map((area) => area.name),
+      ["moves", "cursor"],
+      "macOS: the tracking areas are not the two the header's rules require",
+    );
+    const [moves, cursor] = areas;
+    assert.deepEqual(
+      moves.bits,
+      [0x01, 0x02, 0x80, 0x200],
+      "macOS: the motion area lost its always-active or in-visible-rect bit, or kept a key-window one",
+    );
+    assert.deepEqual(
+      cursor.bits,
+      [0x04, 0x40, 0x200],
+      "macOS: the cursor area is not cursor-update plus active-in-active-app",
+    );
+    assert.ok(
+      !moves.bits.includes(0x04),
+      "macOS: NSTrackingCursorUpdate rides on an always-active area, which AppKit never delivers",
+    );
+  });
+
+  it("names the macOS cursor on interior motion, not only on entry", () => {
+    // `cursorUpdate:` is an entry notification and does not repeat inside an
+    // area that covers the whole partly transparent window, so a pointer that
+    // arrives in the padding and then moves onto the body would keep the arrow.
+    assert.match(
+      source.macApp,
+      /decl\.add_method\(\s*sel!\(mouseMoved:\),\s*mouse_moved as extern "C" fn/,
+      "macOS: mouseMoved: is not registered, so interior motion names nothing",
+    );
+    assert.match(
+      source.macApp,
+      /extern "C" fn mouse_moved\([^)]*\)\s*\{[\s\S]*?set_drag_cursor\(&ctx\.state/,
+      "macOS: interior motion does not go through the cursor the entry path uses",
+    );
+  });
+
+  it("names the GTK cursor from the position the backstop finds", () => {
+    // The frame-tick backstop is the one release no event knows about, and it
+    // tears the gesture down, which drops the cursor to the default. A pointer
+    // that is still over the pill sends no motion afterwards, so nothing would
+    // put the open hand back unless this path names it from the position it
+    // already queried.
+    const backstop = scope("gtkPill", "fn release_pointer_if_button_up(");
+    assert.match(backstop, /clear_pointer_pin\(state, window\)/);
+    const probe = backstop.indexOf("hover_probe_y.set");
+    const name = backstop.indexOf("refresh_drag_cursor(");
+    assert.ok(probe > 0 && name > probe, "GTK: the backstop leaves the hand cleared");
+  });
+
+  it("measures the macOS drag slop in the window's own space", () => {
+    // `mouse_down` converts the press into the flipped view for the hit test,
+    // and the tick subtracts the window's origin from the global pointer. Storing
+    // the view point and comparing it with the window point puts the two a
+    // window's height apart, so the slop is "exceeded" before the pointer moves
+    // and every press on the body becomes a drag.
+    const down = scope("macApp", 'extern "C" fn mouse_down(');
+    assert.match(down, /long_press_start_x\.set\(loc\.x\)/);
+    assert.match(down, /long_press_start_y\.set\(loc\.y\)/);
+    assert.doesNotMatch(down, /long_press_start_[xy]\.set\(view_loc\.[xy]\)/);
+    const tick = scope("macApp", "fn tick_long_press(");
+    assert.match(tick, /mouse\.y - origin\.y/);
+    assert.match(tick, /mouse\.x - origin\.x/);
+  });
+
+  it("opens the hand when the pointer leaves an unpressed pill", () => {
+    // The motion area reports entry and interior motion and reports no exit, so
+    // nothing else puts the arrow back: the open hand would follow the pointer
+    // onto the desktop and stay there until the next target sets a cursor.
+    const exited = scope("macApp", 'extern "C" fn mouse_exited(');
+    const arrow = exited.indexOf("arrowCursor");
+    assert.ok(arrow > 0, "macOS: leaving the pill leaves the open hand behind");
+    assert.ok(
+      arrow < exited.indexOf("hover_intent"),
+      "macOS: the arrow is named after the hover state is torn down",
+    );
+  });
+
+  it("names the Windows cursor on the set-cursor cycle, not only on the move", () => {
+    // `SetCursor` only holds while the thread owns mouse input, and Microsoft's
+    // own guidance puts the reliable call in `WM_SETCURSOR` with `TRUE` returned
+    // so `DefWindowProc` does not reapply the class cursor. The class cursor is
+    // `IDC_ARROW` here, so eating the message is load-bearing rather than tidy.
+    const setCursor = scope("windowsPill", "unsafe fn on_wm_setcursor(");
+    assert.match(setCursor, /ScreenToClient\(hwnd, &mut point\)/);
+    assert.match(
+      setCursor,
+      /cursor_at\(state, point\.x as f64, point\.y as f64\)/,
+    );
+    assert.match(
+      setCursor,
+      /SetCursor\(LoadCursorW\(None, cursor_id\)\.ok\(\)\)/,
+    );
+    assert.match(setCursor, /LRESULT\(1\)/);
+    assert.match(
+      source.windowsPill,
+      /hCursor: unsafe \{ LoadCursorW\(None, IDC_ARROW\)/,
+      "Windows: the class no longer carries the arrow cursor the eaten message protects against",
+    );
+  });
+
+  it("installs the macOS tracking areas at launch instead of waiting for a layout", () => {
+    // AppKit calls `updateTrackingAreas` once the view has a window, and every
+    // macOS cursor comes from the areas it installs. Relying on that call means
+    // the cursor behaviour starts whenever the first layout pass happens to
+    // arrive, which is not a thing to leave to chance.
+    const launch = source.macApp.slice(
+      source.macApp.indexOf("window.setContentView_(view)"),
+    );
+    assert.match(
+      launch.slice(0, 600),
+      /msg_send!\[view, updateTrackingAreas\]/,
+      "macOS: the tracking areas are left for AppKit to install on its own schedule",
+    );
+  });
+
+  it("names the macOS cursor when the release event never arrives", () => {
+    // `mouseUp:` can be lost to another process or a session lock, and the tick
+    // backstop that clears `pointer_down` has no event to read a position from,
+    // so it asks the pointer. Without it the closed hand outlives the gesture
+    // until the next mouse event, and a resting pointer sends none.
+    const backstop = scope("macApp", "fn release_pointer_if_button_up(");
+    const clear = backstop.indexOf("end_drag(state, window, now)");
+    const name = backstop.indexOf("set_drag_cursor(state,");
+    assert.ok(
+      clear > 0 && name > clear,
+      "macOS: the backstop clears the press without naming the cursor",
+    );
+    assert.match(backstop, /msg_send!\[class!\(NSEvent\), mouseLocation\]/);
+  });
+
+  it("converts the Windows release point to client coordinates before hit-testing it", () => {
+    // `pointer_to_canvas` only undoes the content scale, so a screen point
+    // tested as a client one misses the body by the window's own origin: off the
+    // screen origin the arrow stayed up over the pill until the next move.
+    assert.match(
+      source.windowsPill,
+      /let _ = ScreenToClient\(hwnd, &mut point\);\s*let \(cx, cy\) = state\.pointer_to_canvas\(/,
+      "Windows: the release hit test runs on screen coordinates",
     );
   });
 
@@ -1823,33 +1976,84 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // loop to retry. That retry belongs to the gesture the user already finished.
     // If it survives into the next drag it fires mid-move and stores the window
     // wherever it happens to be, which is a position nobody chose -- so each
-    // backend disarms it at the moment drag begins. The one place they can all
-    // agree on is the long-press arm, which is the only way into a drag.
+    // backend disarms it at the moment drag begins. Both ways into a drag (the
+    // hold completing and the hand moving) go through one arm function, so the
+    // disarm is written once per crate rather than once per entry point.
     for (const name of ["gtkPill", "macPill", "windowsPill"]) {
-      const pill = source[name];
-      // Anchor on the arm branch and the pulse that confirms it: both are inside
-      // `elapsed >= LONG_PRESS_DURATION`, so the slice is exactly the transition
-      // into drag. Nothing earlier in the file can satisfy the search.
-      const from = pill.indexOf("elapsed >= LONG_PRESS_DURATION");
-      // The arm confirmation moved behind `RingState::arm`, which sets the
-      // same pulse the inline call used to, so the slice ends at either.
-      const armCall = /\.ring\.arm\(\)/gu;
-      armCall.lastIndex = Math.max(0, from);
-      const armed = armCall.exec(pill);
-      const to = armed
-        ? armed.index
-        : pill.indexOf("arm_pulse.set(rust_pill_shared::pulse_armed())", from);
-      assert.ok(
-        from >= 0 && to > from,
-        `${name}: the arm branch is not recognisable`,
-      );
-      const arm = pill.slice(from, to);
+      const arm = scope(name, "fn arm_drag(");
+      assert.ok(arm.startsWith("fn arm_drag("), `${name}: no single arm`);
       assert.match(
         arm,
         /drag_save_due\.set\(None\)/,
         `${name}: an owed save from the previous drag survives into this one`,
       );
+      // Nothing may reach the drag state without passing through it.
+      assert.match(
+        scope(name, "fn tick_long_press("),
+        /\barm_drag\(/,
+        `${name}: the hold arms the drag without going through arm_drag`,
+      );
     }
+  });
+
+  it("starts the drag when the hand moves, not only when it waits", () => {
+    // Pressing the pill and pushing it is the everyday way to move it: the hand
+    // lands and leaves in one motion, and nobody waits out a 450ms hold before
+    // pushing. Reading that movement as a cancel meant the plain press-and-push
+    // gesture never dragged at all -- the hold was dropped, the cancel ring
+    // flashed, and the pill sat still while the pointer crossed the screen. On
+    // the pill harness the pill never left the bottom centre for the whole
+    // travel. The hold is what makes the gesture forgiving (a still hand, then
+    // a drag), not a gate in front of it, so movement past the slop arms the
+    // drag there and then, and the two triggers share one arm function.
+    //
+    // The slop is what a click's tremor stays inside; past it the press is a
+    // drag. Eight pixels is the threshold GTK itself uses to tell a click from
+    // its own drags.
+    assert.match(source.sharedPill, /pub const DRAG_SLOP: f64 = 8\.0;/);
+    assert.match(source.sharedPill, /pub fn moved_past_drag_slop\(/);
+    for (const name of ["gtkPill", "macPill", "windowsPill"]) {
+      assert.match(
+        source[name],
+        /rust_pill_shared::moved_past_drag_slop\(/,
+        `${name}: a press that moves never becomes a drag`,
+      );
+      // The arm can never be a cancellation: a cancel here is what made the
+      // gesture disappear, and the arm function is the one place that decides.
+      const arm = scope(name, "fn arm_drag(");
+      assert.match(arm, /\.ring\.arm\(\)/, `${name}: the arm is unconfirmed`);
+      assert.doesNotMatch(
+        arm,
+        /drag_cancelled\.set\(true\)/,
+        `${name}: the arm cancels the gesture it just started`,
+      );
+      assert.match(
+        arm,
+        /drag_started\(\)/,
+        `${name}: the arm does not tell the save guard a drag is in flight`,
+      );
+    }
+    // GTK reaches the arm from the motion event rather than the frame clock, so
+    // its entry point is its own; it must arm through the shared function.
+    assert.match(scope("gtkPill", "fn arm_drag_if_moved("), /\barm_drag\(/);
+  });
+
+  it("says no with the ring when a press cannot become a drag", () => {
+    // A press that lands while the pill is typing, reviewing a transcript or
+    // talking to the assistant cannot become a drag. Movement there has to say
+    // so: the cancel ring is that answer, and the gesture must not read as a
+    // click on release. It is the only cancel left in the gesture, which is why
+    // the ring still has one.
+    const moved = scope("gtkPill", "fn arm_drag_if_moved(");
+    assert.match(moved, /drag_available\(/);
+    assert.match(moved, /cancel_flash\.set\(/);
+    assert.match(moved, /drag_cancelled\.set\(true\)/);
+    // The tick clears the hold silently when the pill leaves the idle body, so
+    // the flash belongs to the hand, not to every phase change.
+    assert.doesNotMatch(
+      scope("gtkPill", "fn tick_long_press("),
+      /cancel_flash\.set\(/,
+    );
   });
 
   it("confirms the arm with a pulse that survives the ring's own alpha", () => {
@@ -3033,6 +3237,7 @@ describe("native gesture adapter contracts", () => {
   });
 
   it("recovers invalid spring state without propagating it through integration", () => {
+    // The guard lives in the pure step that every cell-based spring delegates to.
     const pure = scope("sharedSpring", "pub fn spring_integrate(");
     assert.match(
       pure,
@@ -3230,7 +3435,13 @@ describe("native gesture adapter contracts", () => {
       source.gtkPill,
       /drag_press_offset\.set\(x11::physical_grab_offset/,
     );
-    assert.match(source.gtkPill, /win_press\.scale_factor\(\)/);
+    // The press surface is `begin_press`'s own `window`, which the press closure
+    // hands to it: the grab offset has to come off the surface that was pressed,
+    // not off the monitor the pill is being dragged to.
+    assert.match(
+      source.gtkPill,
+      /fn begin_press\([\s\S]*?window: &gtk::Window[\s\S]*?physical_grab_offset\(\(x, y\), window\.scale_factor\(\)\)/,
+    );
     assert.equal(
       (source.gtkX11.match(/state\.drag_press_offset\.get\(\)/g) ?? []).length,
       2,
@@ -3856,14 +4067,27 @@ describe("native gesture adapter contracts", () => {
     // The pill lives inside the work area. Asking for `rcMonitor` put the taskbar
     // and the dock back into the space the pill may occupy, so restore could park
     // it behind them and a saved work-area record stopped matching its display.
+    // The call gained an output buffer, because the per-frame drag path fills a
+    // reused `Vec` instead of collecting a new one every frame. The flag still
+    // decides work area versus full monitor rect, so the assertion reads the flag
+    // and stops at the argument separator.
     const marker = "fn enumerate_work_areas_with_identity";
     const fn = scope("windowsPill", marker);
     assert.match(
       fn,
-      /enumerate_displays\(true\)/,
-      "windowsPill: the work-area enumeration asks for full monitor rects",
+      /enumerate_displays\(true\s*,\s*true\s*,/,
+      "windowsPill: the work-area enumeration asks for full monitor rects and keeps the display identity restore reads",
     );
-    assert.doesNotMatch(fn, /enumerate_displays\(false\)/);
+    assert.doesNotMatch(fn, /enumerate_displays\(false\s*,/);
+    // The drag path is the other caller, and it must not pay for the identity:
+    // a device-name string per monitor on every frame of a held drag. The two
+    // flags are asserted together because the first one alone leaves the drag
+    // free to start asking for tokens again.
+    assert.match(
+      scope("windowsPill", "fn enumerate_monitor_topology"),
+      /enumerate_displays\(false\s*,\s*false\s*,/,
+      "windowsPill: the drag enumeration reads rectangles without display identities",
+    );
   });
 
   it("fails a reset whose stored record survived the clear", () => {
@@ -4440,9 +4664,9 @@ describe("native gesture adapter contracts", () => {
     const settle = source.sharedDrag
       .split("fn track_settle(")[1]
       .split("fn estimate_velocity(")[0];
-    assert.equal(settle.match(/ease_point\(/g)?.length, 1);
+    assert.equal(settle.match(/rest_point\(/g)?.length, 1);
     const integration = settle.split("let (x, mut vx)")[1];
-    assert.doesNotMatch(integration, /ease_point\(/);
+    assert.doesNotMatch(integration, /rest_point\(/);
     assert.match(integration, /clamp_point\(x, y\)/);
   });
 

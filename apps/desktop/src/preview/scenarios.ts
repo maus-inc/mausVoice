@@ -334,6 +334,21 @@ const previewTranscriptions: Transcription[] = [
     transcriptionMode: "local",
     transcriptionDurationMs: 1_140,
   },
+  {
+    // Older row whose audio reference was cleared by managed-audio cleanup.
+    // Kept so the row can be checked without a player and without a
+    // Retranscribe entry in its menus.
+    id: "transcription-no-audio",
+    createdAt: previewDateDaysAgo(6, 9, 30),
+    createdByUserId: LOCAL_USER_ID,
+    transcript:
+      "Remind the design team to review the new onboarding flow before Friday's review.",
+    isDeleted: false,
+    modelSize: "small",
+    inferenceDevice: "CPU",
+    transcriptionMode: "local",
+    transcriptionDurationMs: 880,
+  },
 ];
 
 const previewConversations: Conversation[] = [
