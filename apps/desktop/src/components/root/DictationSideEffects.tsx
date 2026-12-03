@@ -98,6 +98,7 @@ import {
   type SessionAudioIntake,
 } from "./dictation-recording-intake";
 import { createSystemVolumeDim } from "./dictation-volume-dim";
+import { createDictationStopGate } from "./dictation-stop-gate";
 import {
   assertDictationStartAvailable,
   attemptSurvivedNoClear,
@@ -173,7 +174,15 @@ import {
   startPipelineTrace,
   type PipelineTrace,
 } from "../../utils/pipeline-trace";
-import { resolvePillBodyClickIntent } from "../../utils/pill-click.utils";
+import {
+  resolveDictationInteractable,
+  resolvePillBodyClickIntent,
+} from "../../utils/pill-click.utils";
+import {
+  createDictationLifecycleLog,
+  recordDictationLifecycle,
+  type DictationLifecycleTrace,
+} from "../../utils/dictation-lifecycle";
 import { resolvePillWindowSize } from "../../utils/pill-window-size.utils";
 import { captureFaultNotice } from "../../utils/capture-fault-notice.utils";
 import {
@@ -310,6 +319,7 @@ export type HandleEmptyResultInput = {
   refreshMember: () => void;
   /** Clears Transcribing before the background History write is scheduled. */
   sendIdle?: () => Promise<void>;
+  lifecycle?: DictationLifecycleTrace | null;
   createdAt?: string;
   persistAllowedAtCapture?: boolean;
 };
@@ -462,6 +472,7 @@ const queueFailedTranscriptionHistory = (
       warnings: recoveryWarnings,
       remoteStatus: null,
       remoteDeviceId: null,
+      lifecycle: input.lifecycle,
       createdAt: input.createdAt,
       persistAllowedAtCapture,
     },
@@ -630,6 +641,11 @@ export type PostTranscriptInput = {
   ) => Promise<StoreTranscriptionOutput>;
   /** Pipeline timing marks threaded through to History storage. */
   trace?: PipelineTrace | null;
+  /**
+   * Lifecycle trace for this utterance, so the steps taken after delivery are
+   * attributable to the recording that produced them.
+   */
+  lifecycle?: DictationLifecycleTrace | null;
   /** Utterance end time. History rows must not stamp the delayed write. */
   createdAt?: string;
   persistAllowedAtCapture?: boolean;
@@ -839,6 +855,7 @@ const enqueueStopPathHistory = (
       remoteStatus: args.remoteStatus,
       remoteDeviceId: args.remoteDeviceId,
       trace: ctx.input.trace ?? null,
+      lifecycle: ctx.input.lifecycle ?? null,
       createdAt: ctx.input.createdAt,
       persistAllowedAtCapture: ctx.input.persistAllowedAtCapture,
     },
@@ -977,6 +994,7 @@ const createPostProcessStopResponse = async (
   getLogger().verbose(
     `Post-processing complete: transcript=${transcript ? `${transcript.length} chars` : "empty"}, warnings=${postProcessWarnings.length}`,
   );
+  recordDictationLifecycle(input.lifecycle, "finalization-completed");
   if (shouldSendIdle) {
     await input.sendIdle();
   }
@@ -1222,7 +1240,10 @@ export const DictationSideEffects = () => {
   const providerWarningTimerRef = useRef<NodeJS.Timeout | null>(null);
   const providerAutoStopTimerRef = useRef<NodeJS.Timeout | null>(null);
   const cancelPromptTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const isStoppingRef = useRef(false);
+  // The stop gate is the single answer to "may a new recording start yet". It
+  // also owns when the pill may be told to go idle, so the two cannot drift.
+  const stopGateRef = useRef(createDictationStopGate());
+  const lifecycleLogRef = useRef(createDictationLifecycleLog());
   const isPausedRef = useRef(false);
   const phaseBookkeeperRef = useRef(createPhaseBookkeeper());
   const pipelineTraceRef = useRef<PipelineTrace | null>(null);
@@ -1255,8 +1276,22 @@ export const DictationSideEffects = () => {
     (state) => state.pendingPillReview !== null,
   );
   const isDictationUnlocked = useAppStore(getIsDictationUnlocked);
-  const isDictationInteractable =
-    isDictationUnlocked && !isStopping && !hasPendingReview;
+  // Drives the hotkey props, which are re-grabbed on every render. A click does
+  // not wait for that render, so the listeners read `canAcceptDictationInput`.
+  const isDictationInteractable = resolveDictationInteractable({
+    isDictationUnlocked,
+    isStopping,
+    hasPendingReview,
+  });
+  const canAcceptDictationInput = useCallback(
+    (): boolean =>
+      resolveDictationInteractable({
+        isDictationUnlocked: getIsDictationUnlocked(getAppState()),
+        isStopping: stopGateRef.current.isHeld(),
+        hasPendingReview: getAppState().pendingPillReview !== null,
+      }),
+    [],
+  );
   const pillVisibility = useAppStore((state) =>
     getEffectivePillVisibility(state.userPrefs?.dictationPillVisibility),
   );
@@ -1466,8 +1501,55 @@ export const DictationSideEffects = () => {
     }
   }, []);
 
+  /**
+   * The only way an idle phase reaches the pill.
+   *
+   * Every finalization path ends by asking for idle, and each of them used to
+   * send it directly. That is how the pill came to advertise a ready, clickable
+   * idle while the stop was still tearing down and a start was still refused:
+   * the phase went out at the first of those paths, the gate opened at the last.
+   * Routing them all through the stop gate makes the ordering a property of the
+   * mechanism instead of a property of each call site, so a finalization path
+   * added later cannot reintroduce the gap.
+   */
+  const publishIdle = useCallback(async () => {
+    const log = lifecycleLogRef.current;
+    log.record("idle-requested");
+    if (stopGateRef.current.requestIdle() === "defer") {
+      log.record("idle-deferred");
+      return;
+    }
+    // `set_phase` is dispatched before this returns, and the phase bookkeeper
+    // records it as the last phase sent, so the step is true once issued. A
+    // failed write retries and logs inside `sendPhaseToPill`.
+    const publishing = sendPhaseToPill("idle");
+    log.record("idle-published");
+    await publishing;
+  }, [sendPhaseToPill]);
+
+  /**
+   * Open the recording-start gate and pay the idle the pill is owed.
+   *
+   * The order is the fix. The gate opens first, so the phase that tells the user
+   * the pill is ready cannot arrive before the app can honour a click on it. The
+   * idle phase is dispatched without being awaited, so the stop handoff and the
+   * deferred History write do not sit behind an IPC round trip.
+   */
+  const releaseStopGate = useCallback(() => {
+    const idleWasHeld = stopGateRef.current.release();
+    lifecycleLogRef.current.record(
+      "stop-gate-released",
+      idleWasHeld ? "idle-follows" : "no-idle-pending",
+    );
+    setIsStopping(false);
+    if (idleWasHeld) void publishIdle();
+  }, [publishIdle]);
+
   // Idle-reconciliation heartbeat: if nothing is recording and the pill was
   // not last told to idle, re-send idle so a dropped phase IPC self-heals.
+  // It goes through `publishIdle` for the same reason every other path does: a
+  // heartbeat that jumped the stop gate would recreate the lost-click window on
+  // a timer, which is the hardest version of it to reproduce.
   useEffect(() => {
     if (!isMainWindow) return;
     const interval = setInterval(() => {
@@ -1478,10 +1560,10 @@ export const DictationSideEffects = () => {
       if (phaseBookkeeperRef.current.getLastSent() === "idle") {
         return;
       }
-      sendPhaseToPill("idle");
+      void publishIdle();
     }, PHASE_HEARTBEAT_INTERVAL_MS);
     return () => clearInterval(interval);
-  }, [sendPhaseToPill]);
+  }, [publishIdle]);
 
   // Dictation backlog drain poll: while a session is active and there is a
   // non-empty backlog, periodically probe whether the user has focused an
@@ -1559,7 +1641,9 @@ export const DictationSideEffects = () => {
       } catch (error) {
         getLogger().warning(`Strategy cleanup failed during abort: ${error}`);
       }
-      await sendPhaseToPill("idle");
+      // Deferred while a stop owns the gate, so an abort that runs inside one
+      // cannot publish idle ahead of it either.
+      await publishIdle();
       await stopNative;
       await strategyCleanup;
 
@@ -1581,7 +1665,7 @@ export const DictationSideEffects = () => {
       clearUtteranceToneSnapshots,
       hardResetHotkeyState,
       invalidateRecordingOperation,
-      sendPhaseToPill,
+      publishIdle,
       systemVolumeDim,
       intl,
     ],
@@ -1624,6 +1708,7 @@ export const DictationSideEffects = () => {
           sendPhaseToPill("loading"),
           invokeStopRecording(),
         ]);
+        lifecycleLogRef.current.record("native-stopped");
         getLogger().verbose(
           `Recording stopped (samples=${outAudio?.samples?.length ?? 0})`,
         );
@@ -1718,6 +1803,7 @@ export const DictationSideEffects = () => {
             createdAt,
             persistAllowedAtCapture,
             trace: pipelineTraceRef.current,
+            lifecycle: lifecycleLogRef.current.trace(),
           });
           if (stored.transcription) {
             // The scheduler returns once its claim is written and the delivery
@@ -1769,6 +1855,7 @@ export const DictationSideEffects = () => {
             remoteStatus: null,
             remoteDeviceId: null,
             trace: pipelineTraceRef.current,
+            lifecycle: lifecycleLogRef.current.trace(),
             createdAt,
             persistAllowedAtCapture,
           },
@@ -1789,18 +1876,19 @@ export const DictationSideEffects = () => {
           ?.reviewBeforeInsert
           ? REVIEW_HANDLE_TRANSCRIPT_TIMEOUT_MS
           : HANDLE_TRANSCRIPT_TIMEOUT_MS,
-        sendIdle: () => sendPhaseToPill("idle"),
+        sendIdle: publishIdle,
         storeTranscriptionFn: storeTranscription,
         refreshMember,
         showToast,
         persistReviewedTranscript,
         persistTranscriptNow,
         trace: pipelineTraceRef.current,
+        lifecycle: lifecycleLogRef.current.trace(),
         createdAt,
         persistAllowedAtCapture,
       });
     },
-    [sendPhaseToPill],
+    [publishIdle],
   );
 
   const finalizeAndPostProcess = useCallback(
@@ -1837,7 +1925,8 @@ export const DictationSideEffects = () => {
           showToast,
           storeTranscriptionFn: storeTranscription,
           refreshMember,
-          sendIdle: () => sendPhaseToPill("idle"),
+          sendIdle: publishIdle,
+          lifecycle: lifecycleLogRef.current.trace(),
           createdAt,
           persistAllowedAtCapture,
         });
@@ -1936,7 +2025,7 @@ export const DictationSideEffects = () => {
         persistAllowedAtCapture,
       });
     },
-    [processFinalizedRecording, sendPhaseToPill],
+    [processFinalizedRecording, publishIdle],
   );
 
   const stopRecordingRaw = useCallback(async (): Promise<RawStopResp> => {
@@ -2000,21 +2089,22 @@ export const DictationSideEffects = () => {
       }
       audioIntakeSubscriptionFailedRef.current = false;
       // Phase convergence: every stop path (success, error, watchdog
-      // timeout) must return the pill to idle.
-      await sendPhaseToPill("idle");
+      // timeout) must return the pill to idle. The request is recorded here and
+      // published by `releaseStopGate`, so this cannot beat the gate open.
+      await publishIdle();
     }
   }, [
     captureStopRecordingInfo,
     clearRecordingTimers,
     clearUtteranceToneSnapshots,
     finalizeAndPostProcess,
-    sendPhaseToPill,
+    publishIdle,
     systemVolumeDim,
     intl,
   ]);
 
   const stopRecording = useCallback(async () => {
-    if (isStoppingRef.current) {
+    if (stopGateRef.current.isHeld()) {
       getLogger().info("stopRecording skipped (already stopping)");
       return;
     }
@@ -2027,7 +2117,8 @@ export const DictationSideEffects = () => {
     }
 
     getLogger().info("stopRecording entered");
-    isStoppingRef.current = true;
+    stopGateRef.current.hold();
+    lifecycleLogRef.current.record("stop-requested");
     setIsStopping(true);
     pipelineTraceRef.current = startPipelineTrace();
     markPipeline(pipelineTraceRef.current, "stopped");
@@ -2074,12 +2165,14 @@ export const DictationSideEffects = () => {
       // Timers must be cleared even when the transcribe chain fails or the
       // watchdog fires, so no stale auto-stop can fire into the next session.
       clearRecordingTimers();
+      // The controller goes idle before the gate opens, so a click that the pill
+      // invites from the idle phase published below lands on an idle activation
+      // rather than a controller that is still stopping.
       hardResetHotkeyState();
-      isStoppingRef.current = false;
-      setIsStopping(false);
       // Finalize has already read the snapshots. Drop them so a later
       // session cannot inherit this utterance's tone if start is raced.
       clearUtteranceToneSnapshots();
+      releaseStopGate();
     }
     // History persistence runs only now that the gate above is open. The pill
     // has shown idle since before storage began, so a start clicked during a
@@ -2097,6 +2190,7 @@ export const DictationSideEffects = () => {
     clearUtteranceToneSnapshots,
     hardResetHotkeyState,
     invalidateRecordingOperation,
+    releaseStopGate,
     stopRecordingRaw,
     setIsStopping,
     intl,
@@ -2336,9 +2430,11 @@ export const DictationSideEffects = () => {
       claim: (operation: number) => void,
     ) => {
       const state = getAppState();
+      lifecycleLogRef.current.beginAttempt();
+      lifecycleLogRef.current.record("start-requested", `mode=${mode}`);
       assertDictationStartAvailable(
         hasActiveTakeRef.current,
-        isStoppingRef.current,
+        stopGateRef.current.isHeld(),
         { current: state.activeRecordingMode, requested: mode },
       );
       const clearGeneration = getLocalDataClearGeneration();
@@ -2347,6 +2443,7 @@ export const DictationSideEffects = () => {
       let activeSession: TranscriptionSession | null = null;
       try {
         claim(operationId);
+        lifecycleLogRef.current.record("start-admitted", `op=${operationId}`);
         audioIntakeSubscriptionFailedRef.current = false;
         audioIntakeRef.current = null;
         const language = resolveDictationLanguage(requestedLanguage, state);
@@ -2594,7 +2691,7 @@ export const DictationSideEffects = () => {
               startupAudioBuffer.reset();
               audioForwardingReady = true;
             },
-            isStopping: () => isStoppingRef.current,
+            isStopping: () => stopGateRef.current.isHeld(),
             sendPillStageText,
             stopRecording,
             providerStartupRef,
@@ -2881,7 +2978,7 @@ export const DictationSideEffects = () => {
     clearRecordingTimers();
     hardResetHotkeyState();
     releaseAudioIntake(audioChunkUnlistenRef);
-    void sendPhaseToPill("idle");
+    void publishIdle();
     if (hadTake) {
       void abortRecordingIntake(
         audioChunkUnlistenRef,
@@ -2981,10 +3078,10 @@ export const DictationSideEffects = () => {
   const getRecordingControlTarget = useCallback(() => {
     const session = sessionRef.current;
     const strategy = strategyRef.current;
-    if (!session || !strategy || isStoppingRef.current) return null;
+    if (!session || !strategy || stopGateRef.current.isHeld()) return null;
     const operation = recordingOperationRef.current;
     const isCurrent = () =>
-      !isStoppingRef.current &&
+      !stopGateRef.current.isHeld() &&
       operation === recordingOperationRef.current &&
       session === sessionRef.current &&
       strategy === strategyRef.current;
@@ -3084,22 +3181,34 @@ export const DictationSideEffects = () => {
   });
 
   useTauriListen<void>("on-click-dictate", () => {
+    if (!isMainWindow) return;
+    const log = lifecycleLogRef.current;
+    log.record("pill-click-received");
+    // Read live rather than from the last render: a native click does not wait
+    // for React to commit the stop that just released its gate, and a render
+    // that is one frame behind used to turn that click into nothing.
     const intent = resolvePillBodyClickIntent({
       isMainWindow,
-      isDictationInteractable,
+      isDictationInteractable: canAcceptDictationInput(),
       isPaused: isPausedRef.current,
     });
+    if (intent === "ignore") {
+      log.record("pill-click-rejected", "dictation-not-interactable");
+      getLogger().warning(
+        "Pill click ignored: dictation is still stopping, locked, or under review",
+      );
+      return;
+    }
+    log.record("pill-click-accepted", `intent=${intent}`);
     if (intent === "resume") {
       logResumeFailure(resumeDictation());
       return;
     }
-    if (intent === "toggle") {
-      debouncedToggle("dictation", dictationController);
-    }
+    debouncedToggle("dictation", dictationController);
   });
 
   useTauriListen<void>("on-click-agent-talk", () => {
-    if (isMainWindow && isDictationInteractable) {
+    if (isMainWindow && canAcceptDictationInput()) {
       debouncedToggle("agent", agentController);
     }
   });

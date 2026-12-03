@@ -40,6 +40,55 @@ const captureBody = () =>
     "const processFinalizedRecording",
   );
 
+const publishIdleBody = () =>
+  bodyBetween(
+    "const publishIdle = useCallback(",
+    "const releaseStopGate = useCallback(",
+  );
+const releaseStopGateBody = () =>
+  bodyBetween(
+    "const releaseStopGate = useCallback(",
+    "// Idle-reconciliation heartbeat",
+  );
+
+/**
+ * The idle phase is the one signal that tells the user the pill is ready, and
+ * the stop gate is the only thing that may hold it back. These checks pin the
+ * wiring rather than the behaviour: the behaviour is covered from the outside in
+ * `DictationSideEffects.idle-handoff.test.ts`, and this is what stops a new
+ * finalization path from going around it.
+ */
+describe("idle phase publication", () => {
+  it("sends idle from exactly one place", () => {
+    // Every extra call site is a path that can publish an idle the stop gate has
+    // not approved, which is the defect this guards against. Patching one of
+    // them was never the fix.
+    const occurrences = source.match(/sendPhaseToPill\("idle"\)/g) ?? [];
+    expect(occurrences).toHaveLength(1);
+    expect(publishIdleBody()).toContain('sendPhaseToPill("idle")');
+  });
+
+  it("asks the stop gate before it publishes", () => {
+    expect(publishIdleBody()).toContain("requestIdle()");
+    expect(publishIdleBody()).toContain('=== "defer"');
+  });
+
+  it("opens the gate before it publishes the owed idle", () => {
+    const body = releaseStopGateBody();
+    // The order is the fix: a phase that reaches the pill first would invite a
+    // click the app still refuses.
+    expect(body.indexOf(".release()")).toBeGreaterThanOrEqual(0);
+    expect(body.indexOf(".release()")).toBeLessThan(
+      body.indexOf("publishIdle()"),
+    );
+  });
+
+  it("keeps the stop gate as the only stopping flag", () => {
+    // Two flags is how the pill's phase and the start guard drifted apart.
+    expect(source).not.toContain("isStoppingRef");
+  });
+});
+
 describe("stop path pill ordering", () => {
   it("labels 'Finalizing audio' before stopRecording enters the stop chain", () => {
     const body = stopRecordingBody();
