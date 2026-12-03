@@ -581,11 +581,7 @@ unsafe fn has_wm_state(xdisplay: *mut XDisplay, window: XWindow) -> bool {
 /// the child's immediate descendants for one carrying that marker. A manager that
 /// nests a group window deeper than that leaves the child answered as itself, and
 /// the fallback is what keeps the walk from reporting nothing.
-unsafe fn resolve_client(
-    xdisplay: *mut XDisplay,
-    frame: XWindow,
-    stacking: &[XWindow],
-) -> XWindow {
+unsafe fn resolve_client(xdisplay: *mut XDisplay, frame: XWindow, stacking: &[XWindow]) -> XWindow {
     unsafe {
         if client_rank(frame, stacking).is_some() || is_client_marker(has_wm_state(xdisplay, frame))
         {
@@ -628,11 +624,7 @@ unsafe fn resolve_client(
 ///
 /// A client's own `x`/`y` are relative to its frame and usually zero, so the
 /// corner is asked of the server rather than read from the attributes.
-fn window_rect(
-    xdisplay: *mut XDisplay,
-    window: XWindow,
-    root: XWindow,
-) -> Option<(c_int, c_int)> {
+fn window_rect(xdisplay: *mut XDisplay, window: XWindow, root: XWindow) -> Option<(c_int, c_int)> {
     let (mut left, mut top) = (0 as c_int, 0 as c_int);
     // `XTranslateCoordinates` reports the child under the translated point, which
     // this query does not use; it needs somewhere to write it.
