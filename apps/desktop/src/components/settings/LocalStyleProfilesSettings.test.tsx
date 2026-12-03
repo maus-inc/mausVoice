@@ -20,9 +20,7 @@ const {
   setLocalStyleProfilesMock: vi.fn(
     (_config: LocalStyleProfilesConfig): Promise<void> => Promise.resolve(),
   ),
-  invokeMock: vi.fn((_command: string): Promise<unknown> =>
-    Promise.resolve(undefined),
-  ),
+  invokeMock: vi.fn((_command: string): Promise<unknown> => Promise.resolve()),
 }));
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => {
