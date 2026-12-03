@@ -22,7 +22,7 @@ update in that file. `motion.test.ts` and `motion.noHover.test.ts` cover the mod
 | --------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | Immediate | Keyboard actions, hotkey capture, menus, list activation, tab and content switching | `hotkey-recorder`, conversation list activation, settings navigation, `KeyPressSimulator` | Jump cut. Keep focus and selection synchronous with the action                                                     |
 | Feedback  | A small state change that benefits from acknowledgement                             | microphone press, copy-confirm, toggle thumb, disclosure chevron, `AppFab`                | `duration.fast` or `duration.base`, or `pressTransition` for a press                                               |
-| Spatial   | Showing where a surface came from or which region changed                           | caption overlay entry, composer expand, `scrollListCollapse`, onboarding tooltip          | `riseVariants` with `springSnappy`, or `springLayout` for a morph                                                  |
+| Spatial   | Showing where a surface came from or which region changed                           | caption overlay entry, composer expand, `collapsingHeader`, onboarding tooltip            | `riseVariants` with `springSnappy`, or `springLayout` for a morph                                                  |
 | Progress  | A real operation whose duration is unknown                                          | transcription in flight, sidecar warm-up, model load                                      | Show honest activity. No fake completion, no repeated attention grab, no motion that continues after the work ends |
 
 ## Shared timing
@@ -116,6 +116,15 @@ Use the shared hook. Do not call `useMediaQuery` with `noHoverQuery` in a list i
 It assumes hover when the environment cannot answer the query, which is the safe
 default: a caller that only reveals on hover then keeps its resting state rather than
 hiding a control entirely.
+
+## Short windows
+
+`collapsingHeaderDisabledQuery` is `(max-height: 420px)`. Under it a collapsing caption
+band scrolls away with the page instead of sticking, because an expanded band would
+cover every focusable row. The engine and the page shell both read that one string:
+the engine writes no progress under it, and the shell keys its layout rule on it. A
+query that only suppresses the drawing of a scroll-driven state leaves the state itself
+in place, which is how a visible subtitle once went `inert` while it was still on screen.
 
 ## Input, frequency and interruption
 

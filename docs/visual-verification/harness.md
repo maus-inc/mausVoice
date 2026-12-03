@@ -71,6 +71,7 @@ node scripts/verify/ui-harness.mjs storyboards
 | `desktop-home-odometer.json` | Home, the Simulate a dictation button, the totals rolling after a dictation, and rolling again |
 | `desktop-settings-tour-a.json` | Settings from the sidebar, then Overview, Dictation, AI and models, Shortcuts |
 | `desktop-settings-tour-b.json` | Overview, then Appearance, Privacy and data, System, Account |
+| `desktop-caption-band-tour.json` | One long clip: Home as the plain page it is, Dictionary, History, Styles, Help, then every Settings section clicked and scrolled. It breaks the fifteen-second rule on purpose, for a walkthrough that asked for one video |
 
 The tour is two clips because of the fifteen-second rule, not because it is two
 flows. Record both when the change is the settings surface.
