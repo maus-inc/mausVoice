@@ -1839,6 +1839,7 @@ dependencies = [
  "ureq 3.4.0",
  "uuid",
  "whisper-rs",
+ "windows-sys 0.52.0",
  "zip",
 ]
 

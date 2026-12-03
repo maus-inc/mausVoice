@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   FINALIZATION_BOUNDS,
   LONGEST_PROVIDER_FINALIZE_BOUND_MS,
 } from "./finalization-bounds";
 import {
+  finalizeFailedWarning,
   finalizeTimedOutWarning,
   isUnconfirmedSettlement,
   unconfirmedFinalizationWarning,
@@ -84,5 +85,40 @@ describe("finalizeTimedOutWarning", () => {
 
   it("rounds a sub-second bound rather than printing a fraction", () => {
     expect(finalizeTimedOutWarning(500)).toContain("within 1 seconds");
+  });
+});
+
+describe("finalizeFailedWarning", () => {
+  it("keeps the provider message when it is present", () => {
+    expect(finalizeFailedWarning(new Error("sidecar timed out"))).toContain(
+      "sidecar timed out",
+    );
+  });
+
+  it("falls back to a translated message when the error message is empty", () => {
+    expect(finalizeFailedWarning(new Error(""))).toContain("unknown error");
+  });
+
+  it("uses the catalog key for the empty-error fallback", () => {
+    vi.stubGlobal("navigator", { languages: ["pt-BR"], language: "pt-BR" });
+    try {
+      expect(finalizeFailedWarning(new Error(""))).toContain(
+        "erro desconhecido",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps only the first line when the reason contains a bare carriage return", () => {
+    expect(finalizeFailedWarning(new Error("first\rsecond"))).toBe(
+      "Transcription failed: first.",
+    );
+  });
+
+  it("does not double the reason's terminal period", () => {
+    expect(finalizeFailedWarning(new Error("model failed to load."))).toBe(
+      "Transcription failed: model failed to load.",
+    );
   });
 });

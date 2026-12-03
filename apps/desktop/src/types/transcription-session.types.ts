@@ -21,6 +21,12 @@ export interface TranscriptionSession {
   onBeforeRecordingStart?(): Promise<void>;
   onRecordingStart(sampleRate: number, signal?: AbortSignal): Promise<void>;
   finalize(audio: StopRecordingResponse): Promise<TranscriptionSessionResult>;
+  /**
+   * Stops an in-flight finalize. The application's outer bound calls this when
+   * it stops waiting, so the provider request is aborted and a local sidecar can
+   * cancel native inference instead of leaving it running with no owner.
+   */
+  cancel?(): void;
   cleanup(): void;
   /** Whether the session exposes committed interim transcript segments to the UI. */
   supportsStreaming(): boolean;

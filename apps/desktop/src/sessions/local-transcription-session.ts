@@ -220,15 +220,30 @@ export class LocalTranscriptionSession implements TranscriptionSession {
 
     try {
       const pretranscribed = await this.finishPretranscription(audio, warnings);
-      if (pretranscribed) return pretranscribed;
-      // Cancelled mid-finalize: the session is already torn down.
+      // A cancelled finalize discards whatever the spans produced. The check
+      // sits before the return so a span that settled after the abort does not
+      // resurrect a result the user already gave up on.
       if (pretranscriber?.isDisposed || this.abortScope.isAborted) {
         return discarded();
       }
+      if (pretranscribed) return pretranscribed;
       return await this.transcribeWholeRecording(audio, warnings, discarded);
     } finally {
       this.cleanup();
     }
+  }
+
+  cancel(): void {
+    getLogger().info(
+      "[local-session] finalize cancelled by the outer bound; aborting the request and pretranscription spans",
+    );
+    // `finalize` owns teardown in its `finally`. Disposing the pretranscriber
+    // aborts span requests that are queued or in flight, so the next recording
+    // does not queue behind native inference for a finalize nobody waits for.
+    // The whole-recording path is covered by the abort scope, which rejects the
+    // sidecar request and triggers the session DELETE.
+    this.pretranscriber?.dispose();
+    this.abortScope.abort();
   }
 
   cleanup(): void {
@@ -383,14 +398,22 @@ export class LocalTranscriptionSession implements TranscriptionSession {
 
   /**
    * Mirrors the readiness check the sidecar performs before any request, so a
-   * missing model is downloaded while the user is still speaking.
+   * missing model is downloaded while the user is still speaking. The presence
+   * check skips validation on purpose: validating loads a full whisper context,
+   * and doing that on every recording start loaded the model once to validate
+   * and again to infer. The inference path validates once and now reuses that
+   * context.
    */
   private async warmModel(settings: SettingsTranscriptionState): Promise<void> {
     const manager = getLocalTranscriptionSidecarManager();
     const model = normalizeLocalWhisperModel(settings.modelSize);
     const preferGpu = isGpuPreferredTranscriptionDevice(settings.device);
-    const status = await manager.getModelStatus({ model, preferGpu });
-    if (!status.downloaded || !status.valid) {
+    const status = await manager.getModelStatus({
+      model,
+      preferGpu,
+      validate: false,
+    });
+    if (!status.downloaded) {
       await manager.downloadModel({ model, preferGpu });
     }
   }
