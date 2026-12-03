@@ -81,6 +81,10 @@ const CLEAN_CASES: CorpusCase[] = [
     expected: "The U.S. government announced a change.",
   },
   {
+    input: "use the draft e.g. the short one.",
+    expected: "Use the draft e.g. the short one.",
+  },
+  {
     input: 'He said "i am fine".',
     expected: 'He said "i am fine".',
   },

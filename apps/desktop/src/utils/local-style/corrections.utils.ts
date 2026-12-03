@@ -29,6 +29,7 @@ import type {
 import { applyLocalEdits } from "./edits.utils";
 import { localStyleConfidenceFloor } from "./profiles.utils";
 import { restorePunctuation } from "./punctuation.utils";
+import { isAbbreviationDot } from "./sentences.utils";
 import type { SentenceSpan } from "./sentences.utils";
 import { isProtectedIndex, sentenceSpans } from "./sentences.utils";
 import type { ProtectedSpan, ProtectedSpanKind } from "./protected-spans.utils";
@@ -885,46 +886,6 @@ const PUNCTUATION_RULES: ReadonlyArray<PatternRule> = [
   },
 ];
 
-const SENTENCE_ABBREVIATIONS: ReadonlySet<string> = new Set([
-  "a.m.",
-  "approx.",
-  "dept.",
-  "dr.",
-  "e.g.",
-  "est.",
-  "etc.",
-  "fig.",
-  "i.e.",
-  "inc.",
-  "jr.",
-  "ltd.",
-  "max.",
-  "min.",
-  "mr.",
-  "mrs.",
-  "ms.",
-  "no.",
-  "p.m.",
-  "p.",
-  "pp.",
-  "prof.",
-  "sr.",
-  "st.",
-  "u.k.",
-  "u.s.",
-  "vol.",
-  "vs.",
-]);
-
-const tokenBeforeTerminator = (
-  text: string,
-  terminatorIndex: number,
-): string => {
-  let start = terminatorIndex + 1;
-  while (start > 0 && !/\s/u.test(text[start - 1] ?? "")) start -= 1;
-  return text.slice(start, terminatorIndex + 1).toLowerCase();
-};
-
 /**
  * Capitalize a sentence start even when the speaker's next word arrived
  * lowercase. The shared splitter requires a capital to see a boundary, so
@@ -961,8 +922,7 @@ const terminatorCapitalEdits = (
   for (const match of text.matchAll(/([.!?…。！？])(\s+)([a-z])/gu)) {
     const terminatorIndex = match.index;
     if (isProtectedIndex(spans, terminatorIndex)) continue;
-    const token = tokenBeforeTerminator(text, terminatorIndex);
-    if (SENTENCE_ABBREVIATIONS.has(token)) continue;
+    if (match[1] === "." && isAbbreviationDot(text, terminatorIndex)) continue;
     pushCapitalEdit(
       edits,
       spans,

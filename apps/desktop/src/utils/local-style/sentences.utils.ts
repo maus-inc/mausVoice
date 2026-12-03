@@ -22,8 +22,11 @@ const ABBREVIATIONS: ReadonlySet<string> = new Set([
   "mr",
   "mrs",
   "ms",
+  "max",
+  "min",
   "mt",
   "no",
+  "pp",
   "prof",
   "rd",
   "sr",
@@ -52,8 +55,28 @@ const wordBefore = (text: string, index: number): string => {
   return text.slice(start, index);
 };
 
-const endsAbbreviation = (text: string, index: number): boolean => {
-  if (isClockTime(text, index)) return true;
+/** Shortenings whose own dots would each look like the end of a sentence. */
+const MULTI_DOT_ABBREVIATIONS = ["a.k.a.", "e.g.", "i.e.", "u.k.", "u.s."];
+
+const endsMultiDotAbbreviation = (text: string, index: number): boolean => {
+  const from = Math.max(0, index - 6);
+  const window = text.slice(from, index + 5).toLowerCase();
+  const offset = index - from;
+  return MULTI_DOT_ABBREVIATIONS.some((abbreviation) => {
+    let start = window.indexOf(abbreviation);
+    while (start !== -1) {
+      if (start < offset && offset < start + abbreviation.length) return true;
+      start = window.indexOf(abbreviation, start + 1);
+    }
+    return false;
+  });
+};
+
+/** Whether the dot at `index` closes an abbreviation rather than a sentence. */
+export const isAbbreviationDot = (text: string, index: number): boolean => {
+  if (isClockTime(text, index) || endsMultiDotAbbreviation(text, index)) {
+    return true;
+  }
   const word = wordBefore(text, index);
   if (!word) return false;
   // A single capital is an initial: "J. Smith".
@@ -78,7 +101,8 @@ export const sentenceSpans = (
     if (isProtectedIndex(protectedSpans, match.index)) continue;
     if (
       match[0] === "." &&
-      (isDecimalPoint(text, match.index) || endsAbbreviation(text, match.index))
+      (isDecimalPoint(text, match.index) ||
+        isAbbreviationDot(text, match.index))
     ) {
       continue;
     }

@@ -62,4 +62,21 @@ describe("sentenceSpans", () => {
       "it runs at 3 p.m. then it stops.",
     ]);
   });
+
+  it("does not split a two-dot shortening", () => {
+    expect(split("use the draft e.g. the short one. then send it.")).toEqual([
+      "use the draft e.g. the short one.",
+      "then send it.",
+    ]);
+    expect(split("send it i.e. the short one. then stop.")).toEqual([
+      "send it i.e. the short one.",
+      "then stop.",
+    ]);
+  });
+
+  it("keeps a line whose only dot belongs to a shortening whole", () => {
+    expect(split("we met in the u.s. then we flew home.")).toEqual([
+      "we met in the u.s. then we flew home.",
+    ]);
+  });
 });
