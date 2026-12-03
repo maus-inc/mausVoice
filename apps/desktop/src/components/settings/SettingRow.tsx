@@ -561,6 +561,16 @@ export const SettingToggleRow = ({
 };
 
 /**
+ * The card treatment for a dangerous group: the error colour at a low alpha,
+ * taken from the theme channel so it follows the palette in both schemes rather
+ * than naming a red.
+ */
+const dangerCardSx = (theme: Theme): SystemStyleObject<Theme> => ({
+  borderColor: `rgb(${theme.vars?.palette?.error.mainChannel} / 0.35)`,
+  bgcolor: `rgb(${theme.vars?.palette?.error.mainChannel} / 0.04)`,
+});
+
+/**
  * A card of rows with no heading, for a group whose name is already in view.
  *
  * It exists so the panel that draws its sections inside a dialog does not
@@ -649,16 +659,6 @@ const groupActionSx: SxProps<Theme> = (theme) => ({
 });
 
 /**
- * The card treatment for a dangerous group: the error colour at a low alpha,
- * taken from the theme channel so it follows the palette in both schemes rather
- * than naming a red.
- */
-const dangerCardSx = (theme: Theme): SystemStyleObject<Theme> => ({
-  borderColor: `rgb(${theme.vars?.palette?.error.mainChannel} / 0.35)`,
-  bgcolor: `rgb(${theme.vars?.palette?.error.mainChannel} / 0.04)`,
-});
-
-/**
  * A titled card of rows. The card supplies the enclosure and the shared
  * control column does the alignment, so groups read as groups without relying
  * on whitespace alone.
@@ -668,6 +668,33 @@ const dangerCardSx = (theme: Theme): SystemStyleObject<Theme> => ({
  * still drew its heading and a two-pixel empty enclosure under it, which reads
  * as a stray rule at the foot of the page.
  */
+/** The heading line of a group, with its action on the same baseline. */
+const SettingGroupHeading = ({
+  title,
+  description,
+  danger,
+  action,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  danger?: boolean;
+  action?: ReactNode;
+}) => (
+  <Box sx={groupHeadingRowSx}>
+    <Typography
+      // A destructive group is presented as a label rather than as an equal of
+      // the section headings above it. Same words, different weight: the
+      // difference is the signal, and it costs the page no extra space.
+      variant={danger ? "caption" : "h6"}
+      component="h2"
+      sx={groupHeadingSx(Boolean(danger), Boolean(description))}
+    >
+      {title}
+    </Typography>
+    {action && <Box sx={groupActionSx}>{action}</Box>}
+  </Box>
+);
+
 export const SettingGroup = ({
   title,
   description,
@@ -683,19 +710,12 @@ export const SettingGroup = ({
 
   return (
     <Box component="section" sx={{ mb: flush ? 0 : 4 }}>
-      <Box sx={groupHeadingRowSx}>
-        <Typography
-          // A destructive group is presented as a label rather than as an equal
-          // of the section headings above it. Same words, different weight: the
-          // difference is the signal, and it costs the page no extra space.
-          variant={danger ? "caption" : "h6"}
-          component="h2"
-          sx={groupHeadingSx(Boolean(danger), Boolean(description))}
-        >
-          {title}
-        </Typography>
-        {action && <Box sx={groupActionSx}>{action}</Box>}
-      </Box>
+      <SettingGroupHeading
+        title={title}
+        description={description}
+        danger={danger}
+        action={action}
+      />
       {description && (
         <Typography
           variant="body2"

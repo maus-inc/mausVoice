@@ -115,6 +115,39 @@ export type LocalStyleProfilesUpdate =
   | LocalStyleProfilesConfig
   | ((current: LocalStyleProfilesConfig) => LocalStyleProfilesConfig);
 
+/** The tone ids that pointed at a custom profile this edit no longer holds. */
+const removedLocalToneIds = (
+  previous: LocalStyleProfilesConfig,
+  next: LocalStyleProfilesConfig,
+): Set<string> =>
+  new Set(
+    previous.custom
+      .filter(
+        (profile) =>
+          !next.custom.some((candidate) => candidate.id === profile.id),
+      )
+      .map((profile) => localProfileToneId(profile.id)),
+  );
+
+/**
+ * Clear a stored tone id that selected a profile this edit removed. The holder
+ * may carry either field; the helper touches only the ids it is given.
+ */
+const clearRemovedToneIds = (
+  holder: {
+    activeToneId?: string | null;
+    selectedToneId?: string | null;
+  },
+  removed: ReadonlySet<string>,
+): void => {
+  if (holder.activeToneId && removed.has(holder.activeToneId)) {
+    holder.activeToneId = null;
+  }
+  if (holder.selectedToneId && removed.has(holder.selectedToneId)) {
+    holder.selectedToneId = null;
+  }
+};
+
 /**
  * Persist the whole local profile config and resynthesize the tones the style
  * picker reads. A local profile has no prompt, so it is never sent to a
@@ -139,39 +172,20 @@ export const setLocalStyleProfiles = (
           ? update(draft.settings.localStyleProfiles)
           : update,
       );
-      resolved.removedToneIds = new Set(
-        draft.settings.localStyleProfiles.custom
-          .filter(
-            (profile) =>
-              !resolved.normalized.custom.some(
-                (next) => next.id === profile.id,
-              ),
-          )
-          .map((profile) => localProfileToneId(profile.id)),
+      resolved.removedToneIds = removedLocalToneIds(
+        draft.settings.localStyleProfiles,
+        resolved.normalized,
       );
       draft.settings.localStyleProfiles = resolved.normalized;
       applyLocalProfileTones(draft);
-      if (
-        draft.userPrefs?.activeToneId &&
-        resolved.removedToneIds.has(draft.userPrefs.activeToneId)
-      ) {
-        draft.userPrefs.activeToneId = null;
+      if (draft.userPrefs) {
+        clearRemovedToneIds(draft.userPrefs, resolved.removedToneIds);
       }
-      if (
-        draft.tones.selectedToneId &&
-        resolved.removedToneIds.has(draft.tones.selectedToneId)
-      ) {
-        draft.tones.selectedToneId = null;
-      }
+      clearRemovedToneIds(draft.tones, resolved.removedToneIds);
     },
     (preferences) => {
       preferences.localStyleProfiles = JSON.stringify(resolved.normalized);
-      if (
-        preferences.activeToneId &&
-        resolved.removedToneIds.has(preferences.activeToneId)
-      ) {
-        preferences.activeToneId = null;
-      }
+      clearRemovedToneIds(preferences, resolved.removedToneIds);
     },
   ).then(async () => {
     await clearDeletedToneAssignments(resolved.removedToneIds);

@@ -434,6 +434,38 @@ describe("LocalStyleProfilesSettings", () => {
     }
   });
 
+  it("stops marking a section once its values match the defaults again", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {
+          default: { cleanup: { fillers: true }, grammar: { spelling: false } },
+        },
+        custom: [],
+      };
+    });
+    render();
+
+    const tabs = Array.from(
+      container.querySelectorAll<HTMLElement>('[role="tab"]'),
+    );
+    const corrections = must(
+      tabs.find((candidate) =>
+        candidate.textContent?.startsWith("Corrections"),
+      ) ?? null,
+      "corrections tab",
+    );
+    const grammar = must(
+      tabs.find((candidate) => candidate.textContent?.startsWith("Grammar")) ??
+        null,
+      "grammar tab",
+    );
+
+    // Filler removal defaults to on, so an override that names it and leaves it
+    // on is not a change, and the dot would point at nothing.
+    expect(corrections.textContent).not.toContain("customized");
+    expect(grammar.textContent).toContain("customized");
+  });
+
   it("stores correction strictness for the style being tuned", () => {
     seed();
     render();
@@ -493,6 +525,48 @@ describe("LocalStyleProfilesSettings", () => {
 
     expect(invokeMock).toHaveBeenCalledTimes(2);
     // German is not English, so the engine leaves the sample as it is.
+    expect(previewText()).toBe(sample);
+  });
+
+  it("ignores a language lookup that a later one replaced", async () => {
+    seed((draft) => {
+      draft.dictationLanguageOverride = KEYBOARD_LAYOUT_LANGUAGE;
+    });
+    const pending: Array<(language: string) => void> = [];
+    invokeMock.mockImplementation(
+      () => new Promise<string>((resolve) => pending.push(resolve)),
+    );
+    await act(async () => {
+      render();
+      await Promise.resolve();
+    });
+
+    const sample = must(
+      container.querySelector<HTMLTextAreaElement>("textarea"),
+      "sample dictation",
+    ).value;
+    const previewText = () =>
+      Array.from(container.querySelectorAll("p"))
+        .map((paragraph) => paragraph.textContent ?? "")
+        .find((text) => text.toLowerCase().includes("friday")) ?? "";
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await Promise.resolve();
+    });
+    expect(pending).toHaveLength(2);
+
+    // The newer request answers first and settles the preview on German, then
+    // the older request answers with English and must not undo it.
+    await act(async () => {
+      pending[1]?.("de");
+      await Promise.resolve();
+    });
+    await act(async () => {
+      pending[0]?.("en");
+      await Promise.resolve();
+    });
+
     expect(previewText()).toBe(sample);
   });
 });

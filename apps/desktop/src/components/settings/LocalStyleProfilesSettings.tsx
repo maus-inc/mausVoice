@@ -35,6 +35,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
   type SyntheticEvent,
@@ -66,6 +67,7 @@ import {
   getBuiltInLocalProfileToneIds,
   localProfileToneId,
   parseLocalProfileToneId,
+  resolveLocalStyleProfile,
   resolveLocalStyleProfileForTone,
 } from "../../utils/local-style/profiles.utils";
 import { createId } from "../../utils/id.utils";
@@ -141,29 +143,62 @@ type LocalSection = "corrections" | "grammar" | "writing";
 
 const LOCAL_SECTIONS: LocalSection[] = ["corrections", "grammar", "writing"];
 
-/** Whether a section holds a value that differs from the style's own defaults. */
+const sectionValues = (
+  profile: LocalStyleProfile,
+  section: LocalSection,
+): unknown[] => {
+  switch (section) {
+    case "corrections":
+      return [profile.strictness, profile.cleanup];
+    case "grammar":
+      return [profile.grammar];
+    case "writing":
+      return [
+        profile.register,
+        profile.concision,
+        profile.contractions,
+        profile.spellingVariant,
+        profile.paragraphs,
+        profile.listMarker,
+        profile.headings,
+      ];
+  }
+};
+
+/** One level deep is all the profile needs, since every nested value is a flag. */
+const sameValue = (left: unknown, right: unknown): boolean => {
+  if (left === right) return true;
+  if (
+    typeof left !== "object" ||
+    left === null ||
+    typeof right !== "object" ||
+    right === null
+  ) {
+    return false;
+  }
+  const a = left as Record<string, unknown>;
+  const b = right as Record<string, unknown>;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  return [...keys].every((key) => a[key] === b[key]);
+};
+
+/**
+ * Whether a section holds a value that differs from the style's own defaults.
+ *
+ * The comparison runs on the resolved profile, not on which keys the stored
+ * overrides happen to name. Switching a setting off and back on leaves the
+ * stored key behind with the default value, and a dot that answered "was this
+ * key ever written" would keep claiming a change the reader cannot find.
+ */
 const sectionIsCustomized = (
-  overrides: LocalStyleProfileOverrides,
+  profile: LocalStyleProfile,
+  base: LocalStyleProfile | null,
   section: LocalSection,
 ): boolean => {
-  const values: Record<LocalSection, unknown[]> = {
-    corrections: [overrides.strictness, overrides.cleanup],
-    grammar: [overrides.grammar],
-    writing: [
-      overrides.register,
-      overrides.concision,
-      overrides.contractions,
-      overrides.spellingVariant,
-      overrides.paragraphs,
-      overrides.listMarker,
-      overrides.headings,
-    ],
-  };
-  return values[section].some(
-    (value) =>
-      value != null &&
-      (typeof value !== "object" || Object.keys(value).length > 0),
-  );
+  if (!base) return false;
+  const values = sectionValues(profile, section);
+  const defaults = sectionValues(base, section);
+  return values.some((value, index) => !sameValue(value, defaults[index]));
 };
 
 const cardFooterSx = {
@@ -900,6 +935,14 @@ const useLocalProfileEditor = () => {
     [config, customProfileId, selectedToneId],
   );
 
+  // The dot and the reset link answer "does this profile still differ from the
+  // style it is built on", so the comparison needs that style with none of the
+  // overrides applied.
+  const baseProfile = useMemo(() => {
+    const baseToneId = customDefinition?.baseToneId ?? selectedToneId;
+    return resolveLocalStyleProfile(baseToneId);
+  }, [customDefinition, selectedToneId]);
+
   const profileOptions = useMemo(
     () => [
       ...getBuiltInLocalProfileToneIds().map((toneId) => ({
@@ -1031,6 +1074,7 @@ const useLocalProfileEditor = () => {
     setSelectedToneId,
     customDefinition,
     profile,
+    baseProfile,
     profileOptions,
     updateProfile,
     createProfile,
@@ -1059,12 +1103,17 @@ const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
   // speaker whose dictations never get it.
   const dictationLanguage = useAppStore(getMyDictationLanguage);
   const [language, setLanguage] = useState<string>(dictationLanguage);
+  // The lookup can finish after a later one, when the OS answers the older
+  // request last, so a result only lands if it belongs to the newest request.
+  const generation = useRef(0);
   const resolve = useCallback(() => {
-    void loadMyEffectiveDictationLanguage(getAppState()).then(
-      (resolved) => setLanguage(resolved),
+    const request = ++generation.current;
+    loadMyEffectiveDictationLanguage(getAppState())
+      .then((resolved) => {
+        if (request === generation.current) setLanguage(resolved);
+      })
       // A failed resolve keeps the language the store already showed.
-      () => undefined,
-    );
+      .catch(() => undefined);
   }, []);
   useEffect(() => {
     setLanguage(dictationLanguage);
@@ -1144,14 +1193,13 @@ const LocalPrivacyCard = () => (
 
 const profileFlags = (
   config: LocalStyleProfilesConfig,
-  selectedToneId: string,
-  customDefinition: LocalStyleProfileDefinition | undefined,
   profile: LocalStyleProfile,
+  base: LocalStyleProfile | null,
 ) => ({
   atProfileLimit: config.custom.length >= LOCAL_PROFILE_LIMIT,
-  hasOverrides: customDefinition
-    ? Object.keys(customDefinition.overrides).length > 0
-    : Object.keys(config.builtIn[selectedToneId] ?? {}).length > 0,
+  hasOverrides: LOCAL_SECTIONS.some((section) =>
+    sectionIsCustomized(profile, base, section),
+  ),
   showsListMarker: profile.format === "bullets" || profile.format === "notes",
 });
 
@@ -1164,6 +1212,7 @@ export const LocalStyleProfilesSettings = () => {
     setSelectedToneId,
     customDefinition,
     profile,
+    baseProfile,
     profileOptions,
     updateProfile,
     createProfile,
@@ -1180,16 +1229,13 @@ export const LocalStyleProfilesSettings = () => {
   const selectedName = profileOptionLabel(profileOptions, selectedToneId);
   const { atProfileLimit, hasOverrides, showsListMarker } = profileFlags(
     config,
-    selectedToneId,
-    customDefinition,
     profile,
+    baseProfile,
   );
-  const overrides =
-    customDefinition?.overrides ?? config.builtIn[selectedToneId] ?? {};
   const customized: Record<LocalSection, boolean> = {
-    corrections: sectionIsCustomized(overrides, "corrections"),
-    grammar: sectionIsCustomized(overrides, "grammar"),
-    writing: sectionIsCustomized(overrides, "writing"),
+    corrections: sectionIsCustomized(profile, baseProfile, "corrections"),
+    grammar: sectionIsCustomized(profile, baseProfile, "grammar"),
+    writing: sectionIsCustomized(profile, baseProfile, "writing"),
   };
   const sectionContent: Record<LocalSection, ReactNode> = {
     corrections: (

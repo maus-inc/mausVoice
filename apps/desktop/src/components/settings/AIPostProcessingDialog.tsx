@@ -6,7 +6,7 @@ import {
   DialogContent,
   Typography,
 } from "@mui/material";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type MutableRefObject } from "react";
 import { FormattedMessage } from "react-intl";
 import { produceAppState, useAppStore } from "../../store";
 import { cssTransition } from "../../styles/motion";
@@ -25,14 +25,19 @@ import { AIPostProcessingConfiguration } from "./AIPostProcessingConfiguration";
  * cue: it exists only while there is something under it, and it disappears at
  * the end so the final row is never dimmed.
  *
- * The observer is attached from the body's own ref callback rather than an
- * effect. The dialog mounts its body only while it is open, and an effect that
- * runs when `open` flips still sees an empty ref, because the portal children
- * commit later; the ref callback runs when the node is actually there.
+ * The observers are attached from the ref callbacks rather than an effect. The
+ * dialog mounts its body only while it is open, and an effect that runs when
+ * `open` flips still sees an empty ref, because the portal children commit
+ * later; the ref callback runs when the node is actually there. Both the
+ * scroller and the body are observed: the body growing is one way the distance
+ * below the fold changes, and the scroller shrinking when the window does is
+ * the other, and a cue that outlives the content reads as a live control.
  */
 const useMoreBelow = () => {
   const [moreBelow, setMoreBelow] = useState(false);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const scrollerObserver = useRef<ResizeObserver | null>(null);
+  const bodyObserver = useRef<ResizeObserver | null>(null);
 
   const sync = useCallback(() => {
     const scroller = scrollerRef.current;
@@ -44,28 +49,67 @@ const useMoreBelow = () => {
     setMoreBelow(remaining > 1);
   }, []);
 
-  const attachScroller = useCallback(
-    (node: HTMLDivElement | null) => {
-      scrollerRef.current = node;
+  // React calls a ref callback again with null when the node unmounts or is
+  // replaced, so the previous observer is disconnected there rather than
+  // returned as a cleanup. Both React versions call it, and a ref that returned
+  // nothing keeps the callback a plain `void` function.
+  const observe = useCallback(
+    (
+      node: HTMLDivElement | null,
+      slot: MutableRefObject<ResizeObserver | null>,
+    ) => {
+      slot.current?.disconnect();
+      slot.current = null;
+      if (!node) {
+        return;
+      }
+      slot.current = new ResizeObserver(sync);
+      slot.current.observe(node);
       sync();
     },
     [sync],
   );
 
+  const attachScroller = useCallback(
+    (node: HTMLDivElement | null) => {
+      scrollerRef.current = node;
+      observe(node, scrollerObserver);
+    },
+    [observe],
+  );
+
   const attachBody = useCallback(
     (node: HTMLDivElement | null) => {
-      if (!node) {
-        return;
-      }
-      const observer = new ResizeObserver(sync);
-      observer.observe(node);
-      return () => observer.disconnect();
+      observe(node, bodyObserver);
     },
-    [sync],
+    [observe],
   );
 
   return { attachScroller, attachBody, moreBelow, sync };
 };
+
+/** The configuration surface, kept out of the dialog so its JSX stays shallow. */
+const PostProcessingDialogBody = ({
+  attachBody,
+}: {
+  attachBody: (node: HTMLDivElement | null) => void;
+}) => (
+  <Box
+    ref={attachBody}
+    sx={{
+      display: "flex",
+      flexDirection: "column",
+      alignItems: "flex-start",
+      gap: 3,
+      width: "100%",
+    }}
+  >
+    <Typography variant="body1" sx={{ color: "text.secondary" }}>
+      <FormattedMessage defaultMessage="Tell mausVoice how to enhance your transcripts after they are created." />
+    </Typography>
+    <AIPostProcessingConfiguration />
+  </Box>
+);
 
 export const AIPostProcessingDialog = () => {
   const open = useAppStore(
@@ -101,27 +145,7 @@ export const AIPostProcessingDialog = () => {
         }}
       >
         <DialogContent ref={attachScroller} onScroll={sync} dividers>
-          <Box
-            ref={attachBody}
-            sx={{
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "flex-start",
-              gap: 3,
-              width: "100%",
-            }}
-          >
-            <Typography
-              variant="body1"
-              sx={{
-                color: "text.secondary",
-              }}
-            >
-              <FormattedMessage defaultMessage="Tell mausVoice how to enhance your transcripts after they are created." />
-            </Typography>
-
-            <AIPostProcessingConfiguration />
-          </Box>
+          <PostProcessingDialogBody attachBody={attachBody} />
         </DialogContent>
         <Box
           aria-hidden

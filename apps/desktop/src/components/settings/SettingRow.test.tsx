@@ -183,7 +183,7 @@ describe("SettingRow", () => {
             description="Why it exists"
             icon={<span data-testid="toggle-glyph" />}
             checked
-            onChange={() => {}}
+            onChange={() => undefined}
           />
         </SettingGroup>
       </ThemeProvider>,
