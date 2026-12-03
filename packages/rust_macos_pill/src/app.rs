@@ -1731,16 +1731,20 @@ fn edge_pressure_for(
     rust_pill_shared::boundary::screen_edge_pressure(pill, monitor)
 }
 
-/// The visible frame of the screen the pill's centre is on, in the published
-/// top-down space, or `None` when no screen contains it.
+/// The screen containing a point, with that screen's frame and the primary
+/// display's top edge.
 ///
-/// The drag clamp holds the pill inside this rectangle, not inside `frame`: Dock and
-/// menu-bar space is not somewhere the pill may rest. Measuring edge pressure against
-/// the full `frame` therefore made the Dock side of a display silent, because the pill
-/// can never get near `frame`'s edge there, and the press a user aims at the Dock read
-/// as zero. The window half still uses the full frame, because a window reaching under
-/// the menu bar is still a window the pill can meet.
-unsafe fn worked_area_at(cx_up: f64, cy_up: f64) -> Option<Rect> {
+/// Every screen query on this view asks the same two questions in the same order:
+/// which display contains the point, and how far the primary display reaches up, so
+/// that bottom-left y-up geometry can be flipped into the top-down space the rest of
+/// this file works in. Answering them once keeps the crossing detector and the edge
+/// pressure measuring against the same display -- they used to carry a copy of this
+/// walk each, and a copy is how the two silently stop agreeing about which screen the
+/// pill is on.
+///
+/// The caller applies its own projection: the crossing detector wants the full frame,
+/// the edge pressure wants [`screen_visible_frame`].
+unsafe fn screen_containing(cx_up: f64, cy_up: f64) -> Option<(id, NSRect, f64)> {
     let screens = screens();
     let count: usize = msg_send![screens, count];
     let primary: id = if count > 0 {
@@ -1758,10 +1762,24 @@ unsafe fn worked_area_at(cx_up: f64, cy_up: f64) -> Option<Rect> {
             && cy_up >= frame.origin.y
             && cy_up < frame.origin.y + frame.size.height
         {
-            return Some(to_top_down(screen_visible_frame(screen), primary_top));
+            return Some((screen, frame, primary_top));
         }
     }
     None
+}
+
+/// The visible frame of the screen the pill's centre is on, in the published
+/// top-down space, or `None` when no screen contains it.
+///
+/// The drag clamp holds the pill inside this rectangle, not inside `frame`: Dock and
+/// menu-bar space is not somewhere the pill may rest. Measuring edge pressure against
+/// the full `frame` therefore made the Dock side of a display silent, because the pill
+/// can never get near `frame`'s edge there, and the press a user aims at the Dock read
+/// as zero. The window half still uses the full frame, because a window reaching under
+/// the menu bar is still a window the pill can meet.
+unsafe fn worked_area_at(cx_up: f64, cy_up: f64) -> Option<Rect> {
+    let (screen, _, primary_top) = screen_containing(cx_up, cy_up)?;
+    Some(to_top_down(screen_visible_frame(screen), primary_top))
 }
 
 /// Full bounds of the screen containing the pill center, plus the center
@@ -1777,27 +1795,12 @@ unsafe fn pill_center_monitor(window: id, state: &PillState) -> (f64, f64, f64, 
     // View is flipped y-down; the window origin is bottom-left y-up.
     let cx_up = frame.origin.x + cox + px + pw / 2.0;
     let cy_up = frame.origin.y + frame.size.height - (coy + py + ph / 2.0);
-    let screens = screens();
-    let count: usize = msg_send![screens, count];
-    let primary: id = if count > 0 {
-        msg_send![screens, objectAtIndex:0usize]
-    } else {
-        return unknown;
-    };
-    let pf: NSRect = msg_send![primary, frame];
-    let primary_top = pf.origin.y + pf.size.height;
-    for i in 0..count {
-        let screen: id = msg_send![screens, objectAtIndex:i];
-        let frame: NSRect = msg_send![screen, frame];
-        if cx_up >= frame.origin.x
-            && cx_up < frame.origin.x + frame.size.width
-            && cy_up >= frame.origin.y
-            && cy_up < frame.origin.y + frame.size.height
-        {
-            return crossing_identity(frame, primary_top, cx_up, cy_up);
-        }
+    // The full frame, not the visible one: crossing is about the display the pill
+    // sits on, and a window reaching under the menu bar still crosses.
+    match screen_containing(cx_up, cy_up) {
+        Some((_, frame, primary_top)) => crossing_identity(frame, primary_top, cx_up, cy_up),
+        None => unknown,
     }
-    unknown
 }
 
 // The CoreFoundation calls this query walks. `CFRelease` and the UUID helpers are
@@ -2139,7 +2142,18 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
                     },
                     monitor,
                 ),
-                edge_pressure_for(pill_rect, work),
+                // The drag frame's own measurement when a drag is live, because it is
+                // the only version measured from the pointer's request rather than
+                // from the eased origin. Outside a drag nothing is being pressed, so
+                // the applied rectangle is the right -- and only -- answer.
+                {
+                    let pressed = state.drag_edge_contact.get();
+                    if pressed == rust_pill_shared::boundary::EdgeContact::NONE {
+                        edge_pressure_for(pill_rect, work)
+                    } else {
+                        pressed
+                    }
+                },
             )
         };
         state.boundary.borrow_mut().set_target(contact);
@@ -2627,6 +2641,21 @@ fn resolve_placement(
     }
 }
 
+/// A monitor rectangle as the drag controller sees it.
+///
+/// `clamp_bounds` builds `DragBounds` from the work area by subtracting the window
+/// origin, so the controller's space is the top-down one shifted up by the window's
+/// own height. The pressure measurement has to happen in that same space, otherwise
+/// its "pill centre" is compared with a rectangle from a different frame of
+/// reference -- and on a display above the primary the two differ by more than a
+/// translation.
+fn monitor_rect_to_drag_space(
+    rect: rust_pill_shared::edge::MonitorRect,
+    win_h: f64,
+) -> rust_pill_shared::edge::MonitorRect {
+    rust_pill_shared::edge::MonitorRect::without_id(rect.x, rect.y - win_h, rect.width, rect.height)
+}
+
 /// The drag bounds for this frame.
 ///
 /// In dictation mode the OS window is a fixed transparent canvas, so the clamp
@@ -2908,6 +2937,10 @@ fn reposition_window(window: id, state: &PillState, dt: f64, now: f64) {
                     bounds,
                     visible,
                     edges: edge_work_mask,
+                    // The same rectangle `bounds` was built from, expressed in the
+                    // window-origin space the controller reports a request in.
+                    work: monitor_rect_to_drag_space(clamp_frame, win_h),
+                    footprint: (pw, ph),
                     dragging,
                     settling,
                 },
@@ -2939,6 +2972,14 @@ struct DragTick {
     bounds: rust_pill_shared::drag::DragBounds,
     visible: NSRect,
     edges: rust_pill_shared::edge::EdgeMask,
+    /// The work area the `bounds` were built from, in the **window-origin space**
+    /// the drag controller works in. Kept beside `bounds` on purpose: the request
+    /// the controller reports is a window origin in that space, so measuring it
+    /// against a rectangle taken from anywhere else would compare a top-down point
+    /// with a bottom-up one.
+    work: rust_pill_shared::edge::MonitorRect,
+    /// The painted pill's size in that same space.
+    footprint: (f64, f64),
     dragging: bool,
     settling: bool,
 }
@@ -2963,6 +3004,19 @@ fn drive_drag_frame(window: id, state: &PillState, tick: DragTick) {
         held: tick.dragging,
         reduced_motion: reduced_motion(),
     });
+    // The pointer's request, before the clamp and the ease had their say. Screen-edge
+    // pressure is the travel the boundary refused, and the applied origin cannot
+    // report it: the ease is clamped at the resting line, so the window stops moving
+    // while the hand keeps pushing and a measurement of the window reads zero at full
+    // press. Measured here, where the work area and the request are the same space.
+    state.drag_requested.set(output.requested);
+    state
+        .drag_edge_contact
+        .set(rust_pill_shared::boundary::requested_edge_pressure(
+            output.requested,
+            (tick.footprint.0 / 2.0, tick.footprint.1 / 2.0),
+            tick.work,
+        ));
     unsafe { set_window_origin(window, NSPoint::new(output.x, output.y)) };
     if tick.settling && output.settled {
         persist_drag_position(state, window);
@@ -3753,6 +3807,8 @@ unsafe fn setup(
         long_press_start_y: Cell::new(0.0),
         dragging: Cell::new(false),
         drag_cancelled: Cell::new(false),
+        drag_requested: Cell::new((f64::NAN, f64::NAN)),
+        drag_edge_contact: Cell::new(rust_pill_shared::boundary::EdgeContact::NONE),
         drag_motion: RefCell::new(DragController::new()),
         drag_neighbors: RefCell::new(rust_pill_shared::edge::NeighborBuffer::default()),
         hover_intent: RefCell::new(HoverIntent::new()),

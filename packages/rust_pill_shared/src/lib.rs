@@ -900,7 +900,7 @@ pub fn ease_out_expo(t: f64) -> f64 {
     }
 }
 
-fn lerp(a: f64, b: f64, t: f64) -> f64 {
+pub fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 

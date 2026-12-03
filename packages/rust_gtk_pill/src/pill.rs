@@ -3032,6 +3032,79 @@ mod painted_deformation_tests {
         surface
     }
 
+    /// The body carries the monitor-crossing scale exactly once.
+    ///
+    /// `PillTransform::body_rect` applies `crossing_x`/`crossing_y` about the
+    /// laid-out centre itself, so the body must be painted outside the crossing
+    /// transform. It used to be painted *inside* it as well, which multiplied the
+    /// seam squish in twice: the painted pill came out narrower than `body_rect`
+    /// said, and `body_rect` is what the click region and the platform re-home both
+    /// read.
+    ///
+    /// Written against painted pixels, not against the transform, because both
+    /// versions computed the correct scale and only one applied it once -- the
+    /// difference exists only in the surface.
+    #[test]
+    fn a_seam_crossing_squeezes_the_body_once_not_twice() {
+        let state = recording_state();
+        let resting = painted_silhouette(&state).2;
+
+        // A real crossing: two side-by-side displays, and the pill carried from the
+        // left one to the right one at a speed inside the trigger band. Poking the
+        // scales directly would test the renderer against a state it never sees.
+        // Seeded on the left display: one frame with no movement, which sets the
+        // "before" position the crossing is measured against.
+        let mut frame = rust_pill_shared::deform::CrossingFrame {
+            monitor_x: 0.0,
+            monitor_y: 0.0,
+            monitor_width: 1920.0,
+            monitor_height: 1080.0,
+            pill_cx: 1900.0,
+            pill_cy: 500.0,
+            now: 0.0,
+            dt: 1.0 / 60.0,
+            stiffness: SPRING_STIFFNESS,
+            reduced_motion: false,
+        };
+        state.crossing.borrow_mut().advance(&frame);
+        // One frame later the pill is on the right-hand display and 100 px further
+        // right, which is a 6000 px/s crossing -- the same recipe the shared
+        // crossing tests use, because a slow drift deliberately does not trigger.
+        frame.monitor_x = 1920.0;
+        frame.pill_cx = 2000.0;
+        frame.now = 1.0 / 60.0;
+        state.crossing.borrow_mut().advance(&frame);
+        // Let the impulse settle into the shape the renderer is actually handed. The
+        // shape is read straight after this frame, before the squeeze decays: the
+        // crossing is an impulse, not a state, so looping here to "settle" it just
+        // advances the clock until the spring is back at rest.
+        for step in 2..8 {
+            frame.now = step as f64 / 60.0;
+            state.crossing.borrow_mut().advance(&frame);
+        }
+
+        let transform = crate::draw::pill_paint_transform(&state);
+        assert!(
+            (transform.crossing_x - 1.0).abs() > 1e-6 || (transform.crossing_y - 1.0).abs() > 1e-6,
+            "the crossing never engaged, so this test would pass vacuously: {transform:?}"
+        );
+
+        let (rx, ry, pw, ph) =
+            draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
+        let (_, _, bw, _) = transform.body_rect(rx, ry, pw, ph);
+        let painted = painted_silhouette(&state).2;
+        assert!(
+            (painted - bw).abs() <= 2.0,
+            "painted width {painted} must match body_rect's {bw}; applying the \
+             crossing transform a second time would paint {:.1}",
+            bw * transform.crossing_x
+        );
+        assert!(
+            painted < resting - 1.0,
+            "a seam crossing must actually narrow the body: {painted} vs resting {resting}"
+        );
+    }
+
     fn painted_silhouette(state: &PillState) -> (f64, f64, f64, f64) {
         let w = DICTATION_WINDOW_WIDTH;
         let h = DICTATION_WINDOW_HEIGHT;

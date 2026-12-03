@@ -2523,6 +2523,8 @@ fn initial_state(
         long_press_start_x: Cell::new(0.0),
         long_press_start_y: Cell::new(0.0),
         dragging: Cell::new(false),
+        drag_requested: Cell::new((f64::NAN, f64::NAN)),
+        drag_edge_contact: Cell::new(rust_pill_shared::boundary::EdgeContact::NONE),
         drag_cancelled: Cell::new(false),
         drag_cursor_x: Cell::new(0.0),
         drag_cursor_y: Cell::new(0.0),
@@ -2774,10 +2776,23 @@ fn usable_topology(known: Option<&[MonitorRect]>, current: MonitorRect) -> &[Mon
         .unwrap_or_default()
 }
 
-fn drag_placement(
-    hwnd: HWND,
-    state: &PillState,
-) -> Option<(DragBounds, POINT, RECT, rust_pill_shared::edge::EdgeWork)> {
+/// The drag geometry for one frame, all in screen top-down pixels.
+///
+/// `work` and `footprint` are carried out alongside the bounds because edge pressure
+/// has to be measured in the same space the bounds -- and therefore the controller's
+/// requested origin -- are expressed in.
+struct DragPlacement {
+    bounds: DragBounds,
+    cursor: POINT,
+    current: RECT,
+    work: rust_pill_shared::edge::EdgeWork,
+    /// The work area rectangle the bounds were built from.
+    work_rect: MonitorRect,
+    /// The painted pill's size.
+    footprint: (f64, f64),
+}
+
+fn drag_placement(hwnd: HWND, state: &PillState) -> Option<DragPlacement> {
     unsafe {
         let mut cursor = POINT::default();
         let _ = GetCursorPos(&mut cursor);
@@ -2851,7 +2866,14 @@ fn drag_placement(
             height: work_rect.height,
             edges: area.edge_mask,
         };
-        Some((bounds, cursor, current, work))
+        Some(DragPlacement {
+            bounds,
+            cursor,
+            current,
+            work,
+            work_rect,
+            footprint: size,
+        })
     }
 }
 
@@ -2865,9 +2887,17 @@ fn tick_drag_frame(hwnd: HWND, state: &PillState, dt: f64) {
     if !dragging && !settling {
         return;
     }
-    let Some((bounds, cursor, current, work)) = drag_placement(hwnd, state) else {
+    let Some(placement) = drag_placement(hwnd, state) else {
         return;
     };
+    let DragPlacement {
+        bounds,
+        cursor,
+        current,
+        work,
+        work_rect,
+        footprint,
+    } = placement;
     let output = state.drag_motion.borrow_mut().advance(&DragFrame {
         pointer_x: cursor.x as f64,
         pointer_y: cursor.y as f64,
@@ -2878,6 +2908,18 @@ fn tick_drag_frame(hwnd: HWND, state: &PillState, dt: f64) {
         held: dragging,
         reduced_motion: reduced_motion(),
     });
+    // Keep the pointer's own request before the applied origin is the only trace
+    // of it. Screen-edge pressure is the gap between this and where the window was
+    // allowed to go; the applied origin has already been eased onto the resting
+    // line, so reading pressure back from it reports zero at full press.
+    state.drag_requested.set(output.requested);
+    state
+        .drag_edge_contact
+        .set(rust_pill_shared::boundary::requested_edge_pressure(
+            output.requested,
+            (footprint.0 / 2.0, footprint.1 / 2.0),
+            work_rect,
+        ));
     let x = output.x.round() as i32;
     let y = output.y.round() as i32;
     let _ = move_window(hwnd, x, y, current.left, current.top);
@@ -3119,9 +3161,21 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
         // zero. The window half still gets the full rect, because a window that
         // merely touches the monitor edge is a different question.
         let work_rect = monitor_work_area_at(cx, cy).unwrap_or(monitor_rect);
+        // While a drag is live the pressure comes from the drag frame's own
+        // measurement, which is taken from the pointer's request before the clamp and
+        // the ease moved the window. Measuring the applied rectangle here reads zero
+        // at full press: the ease is clamped at the resting line, so the window stops
+        // moving while the hand keeps pushing. Outside a drag nothing is being
+        // pressed, so the applied rectangle is the right answer.
+        let pressed = state.drag_edge_contact.get();
+        let edge = if pressed == rust_pill_shared::boundary::EdgeContact::NONE {
+            edge_pressure_for(pill_rect, work_rect)
+        } else {
+            pressed
+        };
         let contact = rust_pill_shared::boundary::compose_contact(
             rust_pill_shared::boundary::window_contact(pill_rect, window_rect, monitor_rect),
-            edge_pressure_for(pill_rect, work_rect),
+            edge,
         );
         state.boundary.borrow_mut().set_target(contact);
     }

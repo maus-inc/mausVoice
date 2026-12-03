@@ -22,8 +22,6 @@ pub(crate) const EXPANDED_PILL_HEIGHT: f64 = 32.0;
 /// derived from the pill's live geometry (`draw::pill_radius`) so the corner
 /// rounding stays locked to the shortest side while the pill grows.
 pub(crate) const EXPANDED_RADIUS: f64 = 16.0;
-pub(crate) const IDLE_BG_ALPHA: f64 = 0.6;
-pub(crate) const ACTIVE_BG_ALPHA: f64 = 0.92;
 pub(crate) const BORDER_ALPHA: f64 = 0.3;
 
 /// The contact ring's alpha, shared with the two other renderers so that the

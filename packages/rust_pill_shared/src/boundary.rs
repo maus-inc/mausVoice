@@ -583,6 +583,92 @@ pub struct EdgeContact {
     pub depth_max_y: f64,
 }
 
+impl Default for EdgeContact {
+    /// The same value as [`EdgeContact::NONE`]. Written through `NONE` so the two
+    /// cannot drift; `Cell<EdgeContact>` in a derived `Default` state struct needs
+    /// this trait, and rest is the only sane default for a measurement nobody made.
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+/// The pill's laid-out rectangle.
+///
+/// `expand_t` is carried alongside it because the background fade is a function of
+/// the same animation the rectangle is: passing them separately is how a caller ends
+/// up drawing an expanded body at a collapsed opacity.
+#[derive(Clone, Copy, Debug)]
+pub struct BodyLayout {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// Expansion progress, which drives both the rectangle above and the fade below.
+    pub expand_t: f64,
+}
+
+/// The pill body for this frame, ready to draw, or `None` when the panel replaces it.
+///
+/// This is the whole prologue of a pill body -- skip the panel case, lay the pill out,
+/// apply the deformations once, pick the radius at the deformed size, fade the fill --
+/// with the one genuinely per-platform input (`pill_position`, which differs by how
+/// each backend moves its toplevel) passed in. It returns a flat tuple rather than
+/// [`BodyPlan`] because every caller destructures it immediately at the top of a draw
+/// function, and a named struct there would only add a second place for the field
+/// order to be written down.
+///
+/// `typing` is the caller's `is_typing()`: a typing pill is a panel, not a body.
+#[allow(clippy::too_many_arguments)]
+pub fn body_plan_for(
+    transform: PillTransform,
+    laid_out: (f64, f64, f64, f64),
+    expand_t: f64,
+    inflate: f64,
+    typing: bool,
+) -> Option<(f64, f64, f64, f64, f64, f64)> {
+    if typing {
+        return None;
+    }
+    let (x, y, width, height) = laid_out;
+    let plan = transform.body_plan(
+        BodyLayout {
+            x,
+            y,
+            width,
+            height,
+            expand_t,
+        },
+        inflate,
+    );
+    Some((
+        plan.x,
+        plan.y,
+        plan.width,
+        plan.height,
+        plan.radius,
+        plan.bg_alpha,
+    ))
+}
+
+/// Body background opacity at rest and when expanded, shared by every renderer.
+///
+/// These live beside the plan that consumes them rather than in each platform's
+/// `constants.rs`: three copies of the same pair is what let one renderer fade a body
+/// the other two drew solid.
+pub const IDLE_BG_ALPHA: f64 = 0.6;
+pub const ACTIVE_BG_ALPHA: f64 = 0.92;
+
+/// Where the pill body actually goes, once every deformation has been applied once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BodyPlan {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub radius: f64,
+    pub bg_alpha: f64,
+}
+
 impl EdgeContact {
     pub const NONE: Self = Self {
         depth_min_x: 0.0,
@@ -698,6 +784,43 @@ pub fn screen_edge_pressure(pill: MonitorRect, work: MonitorRect) -> EdgeContact
     work_area_pressure(
         (pill.x + pill.width / 2.0, pill.y + pill.height / 2.0),
         (pill.width / 2.0, pill.height / 2.0),
+        work,
+        crate::edge::EDGE_REST_GAP,
+    )
+}
+
+/// Screen-edge pressure measured from the pointer's *request* rather than from
+/// where the window was allowed to go.
+///
+/// `requested` is the pointer minus the grab offset, clamped to the drag bounds --
+/// what the hand asked for, before the edge ease pulled it onto the resting line.
+/// Its centre is the centre of a pill that *would* be there, so the half-extent
+/// is added on the way in, exactly as the window origin would be.
+///
+/// This is the only honest measure of a press, and the difference is not subtle:
+/// the ease is clamped at the resting line, so once the pill is parked against an
+/// edge the applied origin stops moving while the hand keeps pushing. Measuring
+/// the applied rectangle therefore reads zero at the moment the press is
+/// strongest, and reads the *previous* frame's travel the rest of the time. GTK
+/// has always measured this way; Windows and macOS measured the applied rectangle
+/// and now share this.
+///
+/// A non-finite request means no drag frame has run this gesture, which is not a
+/// press.
+pub fn requested_edge_pressure(
+    requested: (f64, f64),
+    half_extent: (f64, f64),
+    work: MonitorRect,
+) -> EdgeContact {
+    if !requested.0.is_finite() || !requested.1.is_finite() {
+        return EdgeContact::NONE;
+    }
+    if !half_extent.0.is_finite() || !half_extent.1.is_finite() {
+        return EdgeContact::NONE;
+    }
+    work_area_pressure(
+        (requested.0 + half_extent.0, requested.1 + half_extent.1),
+        half_extent,
         work,
         crate::edge::EDGE_REST_GAP,
     )
@@ -1153,11 +1276,19 @@ pub struct PillTransform {
     pub scale_y: f64,
     /// The monitor-crossing scale alone, 1.0 when the pill is not on a seam.
     ///
-    /// Only this one is applied as a centred surface transform. A display seam is a
-    /// whole-pill squish about the pill's own centre, which is what it looks like
-    /// when half the pill hangs over the edge of one screen. The window deformation
-    /// is the opposite: it must leave the far edge exactly where the layout put it,
-    /// so it cannot be expressed as a transform about a centre.
+    /// [`Self::body_rect`] has already applied this, so the body must be painted
+    /// without it. The renderer pushes it only around outlines that are drawn from
+    /// the laid-out rectangle instead of the body rect -- the long-press ring, the
+    /// flash -- because a display seam is a whole-pill squish about the pill's own
+    /// centre, which is what it looks like when half the pill hangs over the edge of
+    /// one screen. That transform reproduces the seam exactly for a surface that has
+    /// not been scaled yet, and applying it to the body as well scaled the seam
+    /// twice: an over-deformed pill whose painted bounds no longer matched
+    /// `body_rect`, which the click region and the platform re-home both read.
+    ///
+    /// The window deformation is the opposite shape: it must leave the far edge
+    /// exactly where the layout put it, so it cannot be expressed as a transform
+    /// about a centre and only `body_rect` can carry it.
     pub crossing_x: f64,
     pub crossing_y: f64,
     /// 0..1 emphasis for the renderer's raised layer.
@@ -1263,6 +1394,55 @@ impl PillTransform {
         let (x, bw) = self.about_laid_out_centre(x, bw, rx, pill_w, self.crossing_x);
         let (y, bh) = self.about_laid_out_centre(y, bh, ry, pill_h, self.crossing_y);
         (x, y, bw, bh)
+    }
+
+    /// The body rectangle and the radius its corners should use.
+    ///
+    /// The radius cannot be decided before the rectangle is: it follows the body's
+    /// shortest side, so a dented pill keeps true capsule caps at any press depth
+    /// instead of pinching toward a rounded rectangle. Every renderer needs those two
+    /// answers together and none of them needs one without the other, so they are
+    /// returned as a pair rather than recomputed around each platform's drawing call.
+    pub fn body_shape(
+        &self,
+        rx: f64,
+        ry: f64,
+        pill_w: f64,
+        pill_h: f64,
+        radius: f64,
+    ) -> (f64, f64, f64, f64, f64) {
+        let (bx, by, bw, bh) = self.body_rect(rx, ry, pill_w, pill_h);
+        (bx, by, bw, bh, radius.min(bw.min(bh) * 0.5))
+    }
+
+    /// Every answer the pill body needs before a platform can draw it.
+    ///
+    /// Collected here because the three renderers were computing it identically and
+    /// drifting apart is the failure mode that matters: the rectangle is read by the
+    /// click region and by the platform re-home while the radius is read by the fill,
+    /// the border and the contact ring, so a renderer that got one of them right and
+    /// the other wrong painted a pill whose clickable area did not match its outline.
+    /// Nesting the crossing transform around the body is the same bug from the other
+    /// side -- `body_rect` has already applied it, so a caller must not re-apply it,
+    /// which is why the plan carries the rect rather than a transform to push.
+    pub fn body_plan(&self, laid_out: BodyLayout, inflate: f64) -> BodyPlan {
+        let BodyLayout {
+            x,
+            y,
+            width,
+            height,
+            expand_t,
+        } = laid_out;
+        let radius = crate::pill_radius(width, height, inflate);
+        let (bx, by, bw, bh, radius) = self.body_shape(x, y, width, height, radius);
+        BodyPlan {
+            x: bx,
+            y: by,
+            width: bw,
+            height: bh,
+            radius,
+            bg_alpha: crate::lerp(IDLE_BG_ALPHA, ACTIVE_BG_ALPHA, expand_t),
+        }
     }
 
     /// Scales one axis of a rect about the centre of the *laid-out* rect.
@@ -1459,6 +1639,49 @@ mod tests {
         // The top edge is the other sign on the same axis.
         let ceiling = EdgeContact::of_pressure(0.0, 0.0, EDGE_PRESS_SPAN, 0.0);
         assert_eq!(ceiling.axes().1, (1.0, PRESS_LEFT));
+    }
+
+    /// A press must strengthen as the hand keeps pushing, and the applied rectangle
+    /// cannot report that: the ease is clamped at the resting line, so the window
+    /// stops moving while the pointer does not.
+    #[test]
+    fn requested_edge_pressure_reads_the_travel_the_boundary_refused() {
+        let work = MonitorRect::without_id(0.0, 0.0, 1920.0, 1040.0);
+        let half = (60.0, 16.0);
+        // The resting line: the ease holds the window one gap inside the edge, and
+        // a request that asks for exactly that is not yet a press.
+        let gap = crate::edge::EDGE_REST_GAP;
+        let at_rest = requested_edge_pressure((gap, 500.0), half, work);
+        assert_eq!(at_rest, EdgeContact::NONE, "resting must not report");
+
+        // Pushing further into the edge is refused travel, and that is the press.
+        let deeper = requested_edge_pressure((gap - gap, 500.0), half, work);
+        assert!(
+            deeper.depth_min_x > 0.0,
+            "a request past the resting line must report: {deeper:?}"
+        );
+        assert!(
+            deeper.depth_min_x > at_rest.depth_min_x,
+            "pushing harder must read stronger"
+        );
+
+        // The applied-origin measure at the resting line is zero *by construction*,
+        // which is exactly why it cannot be used mid-press.
+        let applied = screen_edge_pressure(
+            MonitorRect::without_id(gap, 500.0, half.0 * 2.0, half.1 * 2.0),
+            work,
+        );
+        assert_eq!(
+            applied,
+            EdgeContact::NONE,
+            "the applied rectangle is pinned at the resting line"
+        );
+
+        // No drag frame yet is not a press.
+        assert_eq!(
+            requested_edge_pressure((f64::NAN, f64::NAN), half, work),
+            EdgeContact::NONE
+        );
     }
 
     #[test]

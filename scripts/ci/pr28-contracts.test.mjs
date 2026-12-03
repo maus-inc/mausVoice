@@ -3252,17 +3252,34 @@ describe("native gesture adapter contracts", () => {
   ]) {
     it(`keeps ${platform} pill outlines inside the same crossing paint transform`, () => {
       const draw = source[`${platform}Draw`];
+      const flat = draw.replace(/\s+/g, " ");
       const overlays =
         platform === "gtk"
-          ? ["draw_pill", "draw_flash_blue"]
-          : ["draw_pill", "draw_flash_blue", "draw_long_press_ring"];
+          ? ["draw_flash_blue"]
+          : ["draw_flash_blue", "draw_long_press_ring"];
+      // Only the overlays take the crossing transform. They are drawn around the
+      // pill's own centre, so the half of the deformation that keeps the shared
+      // seam pinned can be expressed as a transform around that centre.
       for (const overlay of overlays) {
         const expected = `paint_pill_attached(${context}, state, ww, wh, |${context}| { ${overlay}(${context}, state, ww, wh); });`;
-        assert.ok(
-          draw.replace(/\s+/g, " ").includes(expected),
-          `${platform}:${overlay}`,
-        );
+        assert.ok(flat.includes(expected), `${platform}:${overlay}`);
       }
+      // The body must NOT. `PillTransform::body_rect` already applies the crossing
+      // scale about the laid-out centre, so wrapping the body too applied it twice:
+      // the pill painted narrower than the rectangle the click region and the
+      // platform re-home read. Painting it flat keeps one source of truth for where
+      // the body is.
+      assert.ok(
+        flat.includes(`draw_pill(${context}, state, ww, wh);`),
+        `${platform}:body is not painted flat`,
+      );
+      assert.doesNotMatch(
+        flat,
+        new RegExp(
+          `paint_pill_attached\\(${context}, state, ww, wh, \\|${context}\\| \\{\\s*draw_pill\\(`,
+        ),
+        `${platform}:body is painted inside the crossing transform`,
+      );
       const body = scope(`${platform}Draw`, "fn draw_pill(");
       assert.doesNotMatch(body, /crossing\.borrow\(\)/);
     });
@@ -4540,10 +4557,13 @@ describe("native gesture adapter contracts", () => {
     // surface transform left is the monitor seam, and it is folded into that same
     // rectangle, so no draw path pushes a centred scale for a window contact.
     assert.doesNotMatch(source.gtkDraw, /cr\.translate\(dcx, dcy\)/);
+    // Both halves arrive already composed: `body_plan_for` returns the rect the plan
+    // settled on, so nothing here can apply either one a second time.
     assert.match(
       source.gtkDraw,
-      /let \(bx, by, bw, bh\) = emphasis\.body_rect\(rx, ry, pill_w, pill_h\)/,
+      /let Some\(\(bx, by, bw, bh, body_radius, bg_alpha\)\) =\s*rust_pill_shared::boundary::body_plan_for\(/,
     );
+    assert.match(source.gtkDraw, /pill_position\(state, ww, wh\),/);
   });
 
   it("initializes the optional edge policy in the subframe native fixture", () => {
@@ -4562,8 +4582,9 @@ describe("native gesture adapter contracts", () => {
     // because it is a separate overlay with no edge to preserve.
     assert.match(
       source.windowsDraw,
-      /let \(bx, by, bw, bh\) = emphasis\.body_rect\(rx, ry, pill_w, pill_h\)/,
+      /let Some\(\(bx, by, bw, bh, body_radius, bg_alpha\)\) =\s*rust_pill_shared::boundary::body_plan_for\(/,
     );
+    assert.match(source.windowsDraw, /pill_position\(state, ww, wh\),/);
     assert.doesNotMatch(
       source.windowsDraw,
       /gfx\.scale_around\(dcx, dcy, transform\.scale_x, transform\.scale_y\)/,

@@ -36,9 +36,11 @@ pub(crate) fn draw_all(ctx: &Ctx, state: &PillState, view_w: f64, view_h: f64) {
         draw_flame(ctx, state, ww, wh);
     }
 
-    paint_pill_attached(ctx, state, ww, wh, |ctx| {
-        draw_pill(ctx, state, ww, wh);
-    });
+    // No transform around the body: it is the one surface that already carries the
+    // crossing scale, because `PillTransform::body_rect` applies
+    // `crossing_x`/`crossing_y` about the laid-out centre itself. Pushing the
+    // crossing transform here as well scaled a seam twice.
+    draw_pill(ctx, state, ww, wh);
 
     if state.flash_blue_active.get() {
         paint_pill_attached(ctx, state, ww, wh, |ctx| {
@@ -189,25 +191,16 @@ fn pill_paint_transform(state: &PillState) -> rust_pill_shared::boundary::PillTr
 /// loading, transcript, controls) and registers the pill's click region.
 fn draw_pill(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     let expand_t = state.expand_t.get();
-    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
-
-    let bg_alpha = gfx::lerp(IDLE_BG_ALPHA, ACTIVE_BG_ALPHA, expand_t);
-    let radius = pill_radius(pill_w, pill_h, state.inflate_t.get());
-
-    // Typing (and a transcript under review) replaces the pill body with the
-    // panel and its entry.
-    if state.is_typing() {
+    let Some((bx, by, bw, bh, body_radius, bg_alpha)) = rust_pill_shared::boundary::body_plan_for(
+        pill_paint_transform(state),
+        pill_position(state, ww, wh),
+        expand_t,
+        state.inflate_t.get(),
+        state.is_typing(),
+    ) else {
         return;
-    }
-
-    // The window the pill is meeting presses the side it met inward, lifts the
-    // border and adds an inner ring. At rest every term is exactly the value this
-    // code drew before, so an untouched pill keeps its outline to the pixel.
+    };
     let emphasis = pill_paint_transform(state);
-    let (bx, by, bw, bh) = emphasis.body_rect(rx, ry, pill_w, pill_h);
-    // The radius follows the body's shortest side, so the caps stay true capsules at
-    // any dent depth instead of pinching into a rounded rectangle.
-    let body_radius = radius.min(bw.min(bh) * 0.5);
 
     gfx::rounded_rect(ctx, bx, by, bw, bh, body_radius);
     ctx.set_source_rgba(0.0, 0.0, 0.0, bg_alpha);
@@ -2097,8 +2090,8 @@ fn draw_paused(
     fade: f64,
     state: &PillState,
 ) {
-    ctx.save();
     let radius = pill_radius(pill_w, pill_h, state.inflate_t.get());
+    ctx.save();
     gfx::rounded_rect(ctx, rx, ry, pill_w, pill_h, radius);
     ctx.clip();
 

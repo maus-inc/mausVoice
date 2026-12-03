@@ -190,6 +190,19 @@ pub(crate) struct PillState {
     pub(crate) drag_cancelled: Cell<bool>,
     pub(crate) drag_cursor_x: Cell<f64>,
     pub(crate) drag_cursor_y: Cell<f64>,
+    /// Where the pointer asked the window to go this frame, before the drag's
+    /// clamp and the edge ease had their say, as a window origin. Non-finite when
+    /// no drag frame has run.
+    ///
+    /// Screen-edge pressure lives in the gap between this and where the window was
+    /// allowed to go. Reading it back from the applied origin measures the *eased*
+    /// position, which the ease has already pulled onto its resting line, so the
+    /// press reads as zero at exactly the moment it is strongest.
+    pub(crate) drag_requested: Cell<(f64, f64)>,
+    /// Screen-edge pressure measured from that request, refreshed every drag frame.
+    /// The spatial tick composes this instead of measuring the applied rectangle,
+    /// which the edge ease has already pulled onto its resting line.
+    pub(crate) drag_edge_contact: Cell<rust_pill_shared::boundary::EdgeContact>,
     /// Shared drag-motion controller: owns pointer samples, release velocity,
     /// and the release settle spring. The frame loop advances it while a drag
     /// is held or settling; see rust_pill_shared::drag.
