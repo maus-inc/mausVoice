@@ -594,19 +594,14 @@ pub fn rest_point(
 
 /// Soft travel past the resting line, used while a drag is held.
 ///
-/// A held drag reaches the screen boundary with the pointer, so the resting
-/// gap cannot be a wall: the window is allowed into the gap and the resistance
-/// grows as it goes. The curve is `reach * tanh(t / reach)`, where `t` is how
-/// far past the resting line the window wants to be and `reach` is the gap
-/// minus [`EDGE_DRAG_FLOOR`].
+/// A held drag reaches the boundary with the pointer, so the resting gap cannot be a
+/// wall: the window is allowed into the gap and the resistance grows. The curve is
+/// `reach * tanh(t / reach)`, where `t` is how far past the resting line the window
+/// wants to be and `reach` is the gap minus [`EDGE_DRAG_FLOOR`].
 ///
-/// Two properties matter. The slope at the resting line is 1, so the handover
-/// from free tracking has no kink: the window keeps following the pointer at
-/// the same rate for the first pixel and then gives less and less. And the
-/// travel never reaches `reach`, so the window approaches the edge
-/// asymptotically and never touches it, which is the iOS rubber-band shape
-/// (`(1 - 1 / (1 + x * c / d)) * d`) with unit slope at the bound instead of
-/// resistance from the first pixel.
+/// The slope at the resting line is 1, so the handover from free tracking has no kink,
+/// and the travel never reaches `reach`, so the window approaches the edge
+/// asymptotically and never touches it.
 fn drag_side(pos: f64, edge: f64, dir: f64) -> f64 {
     let reach = EDGE_REST_GAP - EDGE_DRAG_FLOOR;
     let rest_line = edge - dir * EDGE_REST_GAP;

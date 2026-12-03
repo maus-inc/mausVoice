@@ -2343,28 +2343,20 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
 
 /// How far the pill is pressed into an exposed monitor edge.
 ///
-/// While the drag map is active the held pill is stopped short of an exposed
-/// edge and gives up nothing to a hard fling, so the pill never *crosses* one --
-/// which is why the window measure cannot describe it. That is not unconditional:
-/// `edge::drag_point` returns the clamped position unchanged when the work area is
-/// too small for the easing band, and there the pill can reach the edge itself.
+/// A held pill is stopped short of an exposed edge and gives up nothing to a hard
+/// fling, so it never crosses one and the window measure cannot describe it. What the
+/// clamp leaves while easing is the gap between where the pointer put the pill and
+/// where the edge allowed it, and that suppressed travel is the pressure.
 ///
-/// What the clamp leaves, while it is easing, is the gap between where the pointer
-/// put the pill and where the edge allowed it, and that suppressed travel is the
-/// pressure.
+/// The comparison uses the same work-area rectangle the clamp uses, offset by the
+/// resting gap, so the two cannot disagree about where the edge is. Only exposed sides
+/// count: a seam between screens is something the pill may cross, and pressing it would
+/// fight the crossing deformation.
 ///
-/// The comparison is against the same work-area rectangle the clamp uses, offset
-/// by the resting gap, so the two can never disagree about where the edge is.
-/// Only exposed sides count: a seam between two screens is something the pill may
-/// cross, and pressing it would fight the monitor-crossing deformation.
-///
-/// The measurement is taken from the *pointer's request*, not from where the pill
-/// ended up, and that is the whole correctness of the thing.
-/// [`rust_pill_shared::edge::drag_point`] refuses the last of the travel and the
-/// dwell springs the pill back onto the resting line, so a pressure read from the
-/// applied position is close to zero at best and exactly zero once it settles --
-/// strongest press, no response. What the map refuses is available only in the
-/// request that it refused.
+/// The measurement comes from the pointer's request, not from where the pill ended up.
+/// `drag_point` refuses the last of the travel and the dwell springs the pill onto the
+/// resting line, so a pressure read from the applied position is near zero at best and
+/// exactly zero once it settles -- strongest press, no response.
 fn screen_edge_contact(
     window: &gtk::Window,
     state: &PillState,
@@ -3795,11 +3787,9 @@ mod painted_deformation_tests {
 
     /// A press must gain emphasis, not lose it.
     ///
-    /// Every part of this was individually defensible and the sum was wrong: the
-    /// body shrinks by 6% when it meets a window, the border brightens, and the
-    /// ring was dimmer than the border it sat inside. Measured on the pixels, full
-    /// contact painted *less* ink than rest, so the resting pill was the loudest
-    /// state and the press was the quiet one. Total ink is the right measure here
+    /// Each part was defensible and the sum was wrong: the body shrinks by 6% on
+    /// contact, the border brightens, and the ring was dimmer than the border it sat
+    /// inside, so full contact painted less ink than rest. Total ink is the measure
     /// because it is what the eye integrates over the whole glyph.
     /// The contact ring has to be the brightest thing in the pill, not the dullest.
     ///

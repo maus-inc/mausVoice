@@ -1857,30 +1857,22 @@ struct CGRect {
     size: NSSize,
 }
 
-/// The frontmost ordinary application window containing the pill's painted
-/// centre, in the top-down screen space the window list reports, or `None` when
-/// there is none to report.
+/// The frontmost ordinary application window containing the pill's painted centre,
+/// in the top-down screen space the window list reports, or `None` when there is none.
 ///
-/// `point` is the pill's painted centre in top-down *screen* points, the space
-/// `CGWindowListCopyWindowInfo` reports its bounds in. It is already converted:
-/// the caller builds it from `pill_screen_rect`, which adds the window frame and
-/// applies the primary-display flip. Do not add the window frame back in here --
-/// the point is not window-local, and the host window is a transparent canvas
-/// several times the pill's size, so a point taken from the frame alone would name
-/// a window the pill is not over.
+/// `point` is already converted: the caller builds it from `pill_screen_rect`, which
+/// adds the window frame and applies the primary-display flip. Do not add the frame
+/// back in -- the host window is a transparent canvas several times the pill's size, so
+/// a point taken from the frame alone would name a window the pill is not over.
 ///
-/// The list is ordered front to back, so the first ordinary window containing
-/// the point is the one on top. Everything that cannot be a boundary is skipped
-/// rather than guessed at: windows in a non-zero layer, any window of this
-/// process, and entries whose bounds cannot be read.
+/// The list is ordered front to back, so the first ordinary window containing the
+/// point is the one on top. Windows in a non-zero layer, any window of this process,
+/// and entries whose bounds cannot be read are skipped.
 ///
-/// The desktop is handled in two layers, and an earlier comment here described
-/// neither of them. `WINDOW_LIST_EXCLUDE_DESKTOP` is a first pass that keeps the
-/// wallpaper and its elements out of the list at the API. What survives that is
-/// still identified here, by owner name, and reported as
-/// [`WindowCover::shell`]; the shared crate then rejects it through `is_shell` in
-/// `WindowCover::meets` -- by the flag, not by extent. Extent could not do it: a
-/// fullscreen video and a wallpaper are the same rectangle.
+/// The desktop is filtered twice: `WINDOW_LIST_EXCLUDE_DESKTOP` keeps the wallpaper
+/// out at the API, and what survives is reported as [`WindowCover::shell`] so the
+/// shared crate can reject it by flag rather than by extent -- a fullscreen video and a
+/// wallpaper are the same rectangle.
 unsafe fn foreground_window_at(
     point: (f64, f64),
 ) -> Option<rust_pill_shared::boundary::WindowCover> {
@@ -1960,49 +1952,31 @@ unsafe fn number_at(dict: id, key: *const c_void) -> Option<i32> {
 /// Whether a window-list entry is one the pill can meet a boundary at.
 ///
 /// Split out of the walk so the rules are testable without a window server. Each
-/// one rejects a specific way the answer would be wrong:
+/// rejects a specific way the answer would be wrong: any layer but 0 (where menus,
+/// the Dock, panels and the wallpaper live), a negative owner (an entry with no
+/// `kCGWindowOwnerPID` cannot be attributed to an application), and the pill's own
+/// process, which is otherwise always the topmost window under its own pointer.
 ///
-/// * any layer but 0, which is where ordinary application windows live: menus,
-///   the menu bar, the Dock, floating panels, screensavers and the wallpaper all
-///   sit at other layers and are not window edges a user meets;
-/// * a negative owner, which is what [`window_owner`] answers for an entry with
-///   no `kCGWindowOwnerPID` -- such an entry cannot be attributed to an
-///   application at all;
-/// * the pill's own process, which would otherwise always be the topmost window
-///   under its own pointer.
-///
-/// Screen-sized windows are not rejected here. A maximised application window
-/// legitimately spans the monitor on one axis, and the desktop is identified by
-/// owner name -- see [`DESKTOP_OWNER_NAMES`] and [`is_desktop_owner_name`] -- and
-/// reported as [`WindowCover::shell`], which the shared model rejects through
-/// `is_shell` in [`WindowCover::meets`]. That rejection is by the flag, not by
-/// extent: a fullscreen video and a wallpaper are the same rectangle, so an extent
-/// test could never have told them apart.
+/// Screen-sized windows are not rejected here. A maximised window legitimately spans
+/// the monitor on one axis, and the desktop is rejected by owner name through
+/// [`DESKTOP_OWNER_NAMES`] rather than by extent.
 fn is_boundary_window(layer: i32, owner: i32, own_pid: i32) -> bool {
     layer == NORMAL_WINDOW_LAYER && owner > 0 && owner != own_pid
 }
 
 /// Window-owner names that belong to the desktop rather than to an application.
 ///
-/// Every platform reports the desktop as an ordinary layer-0 window, and it fills
-/// the monitor exactly as a fullscreen application does, so extent cannot separate
-/// them. `kCGWindowOwnerName` can: the desktop is owned by the window server,
-/// while a fullscreen video belongs to the media player that is playing it.
+/// The desktop fills the monitor exactly as a fullscreen application does, so extent
+/// cannot separate them; `kCGWindowOwnerName` can, because the desktop is owned by the
+/// window server and a fullscreen video belongs to the player.
 ///
-/// `Finder` must **not** be in this list, and once was. Finder is an ordinary
-/// application: it owns every Finder window, and `kCGWindowOwnerName` is the same
-/// string for a desktop icon window and for a browser-sized folder window. Listing
-/// it made every Finder window read as the shell, so the pill never deformed
-/// against the one application a person is most likely to have open -- a silent
-/// false negative, and exactly the failure the extent rule was replaced to avoid.
-///
-/// The desktop is already gone before this runs: the walk passes
-/// [`WINDOW_LIST_EXCLUDE_DESKTOP`] to `CGWindowListCopyWindowInfo`, which drops
-/// desktop elements at the API. This check is the second line of defence for a
-/// session that hands back a desktop entry anyway; it is deliberately narrow,
-/// because a name that matches nothing here is treated as an application, and
-/// deforming once against a wallpaper is the smaller error than refusing to deform
-/// against a real window.
+/// `Finder` must not be listed, and once was. Finder owns every Finder window under
+/// the same owner name, so listing it made every folder window read as the shell and
+/// the pill never deformed against the application a person is most likely to have
+/// open. The desktop is normally dropped at the API by
+/// [`WINDOW_LIST_EXCLUDE_DESKTOP`]; this is the second line of defence, kept narrow
+/// because a name that matches nothing here is treated as an application, and deforming
+/// once against a wallpaper is the smaller error than refusing a real window.
 const DESKTOP_OWNER_NAMES: [&str; 1] = ["Window Server"];
 
 /// Whether an owner name belongs to the desktop.

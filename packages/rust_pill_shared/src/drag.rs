@@ -1,50 +1,27 @@
 //! Native drag-motion controller shared by the three pill renderers.
 //!
-//! Every platform feeds the same inputs once per frame: the newest pointer
-//! position, the elapsed time, and the allowed range for the window top-left
-//! computed from the monitor work area. The controller answers with the window
-//! position for that frame.
+//! Platforms feed the same inputs each frame: the newest pointer position, the
+//! elapsed time, and the allowed range for the window top-left from the monitor work
+//! area. The controller answers with the window position for that frame.
 //!
-//! While the drag is held the window tracks the pointer 1:1 with no spring in
-//! the path, so the pill can never trail the cursor. The only motion applied
-//! while held is the edge field from [`crate::edge`], which is a function of
-//! distance to the work-area edges and therefore resolves the same pointer
-//! position to the same origin however the pointer got there. Spring motion
-//! applies only to the release settle: a short velocity-aware glide that runs
-//! on the frame clock and is cancelled the moment a new drag begins. Platforms
-//! own the work-area bounds, applying the output position, and persisting the
-//! drop point; this module owns samples, release velocity, and settle physics,
-//! so all three pills move identically and stay testable without a display.
+//! While held, the window tracks the pointer 1:1 with no spring in the path, so the
+//! pill cannot trail the cursor. The only motion while held is the [`crate::edge`]
+//! field, which is a function of distance to the edges and therefore resolves the same
+//! pointer position to the same origin however the pointer got there. Spring motion
+//! applies only to the release settle. Platforms own the work-area bounds, applying the
+//! output and persisting the drop; this module owns samples, release velocity and
+//! settle physics, so all three pills move identically and stay testable without a
+//! display.
 //!
-//! "Move identically" is exactly that. It does not extend to WHERE a drag may
-//! start, which each platform decides in its own `input.rs`, and where the three
-//! currently disagree in a way nobody chose:
-//!
-//!   * GTK gates on the painted rect from `draw::pill_position`, whose height is
-//!     `lerp(MIN_PILL_HEIGHT, EXPANDED_PILL_HEIGHT, expand_t)` -- 6 px when
-//!     collapsed, since `MIN_PILL_HEIGHT` is 6.0. The pointer has to be on the
-//!     pill.
-//!   * Windows and macOS gate on `PILL_AREA_HEIGHT`, 48.0 in both, measured up
-//!     from the bottom of a window that is `DICTATION_WINDOW_HEIGHT` = 86 tall
-//!     -- so the band is `y` 38..86 while the pill itself is a 6 px strip near
-//!     the bottom. Roughly 36 px of transparent window above the pill will arm
-//!     a long-press drag, and neither platform sets a window region that would
-//!     reject the off-content hit.
-//!
-//! Those four constants were read rather than taken from a description:
-//! `MIN_PILL_HEIGHT` 6.0 and `DICTATION_WINDOW_HEIGHT` 86 are identical in all three crates,
-//! `PILL_AREA_HEIGHT` 48.0 exists in two of the three.
-//!
-//! Neither is obviously wrong -- a deliberate finger-sized target for a 6 px pill
-//! is defensible, and the macOS panel may reject off-content hits -- but they cannot both
-//! be the intent, and the difference predates this branch rather than being introduced by
-//! it. It is written down here because this is the file a reader opens to find out whether
-//! the three are meant to match, and until now the answer looked like "yes, everywhere".
-//!
-//! Unifying it is a UX decision, not a refactor: shrinking the 48 px band makes the Windows
-//! and macOS pills harder to grab, and widening GTK's to match makes clicks on empty space
-//! above the pill start a drag. Neither can be checked from here -- all three are behind
-//! platform gates -- so the fix belongs with someone who can use all three.
+//! Where a drag may *start* is not shared and the three disagree. GTK gates on the
+//! painted rect, whose height is 6 px when collapsed. Windows and macOS gate on
+//! `PILL_AREA_HEIGHT`, 48.0, measured up from the bottom of an 86 px window, so about
+//! 36 px of transparent window above the pill arms a long-press drag. Neither is
+//! obviously wrong, and the difference predates this branch, but they cannot both be
+//! the intent. Unifying it is a UX decision rather than a refactor -- shrinking the band
+//! makes Windows and macOS harder to grab, widening GTK's makes clicks on empty space
+//! start a drag -- and it is left open here because this is the file a reader opens to
+//! find out whether the three are meant to match.
 
 use crate::edge::{
     drag_point, rest_point, DragRegion, EdgeMask, EdgeWork, MonitorRect, SeamTracker,
@@ -266,24 +243,19 @@ const VELOCITY_WINDOW: f64 = 0.12;
 /// change can hand a huge `dt` to one frame; clamping keeps the spring (and
 /// the velocity estimate) from exploding on it.
 const MAX_DT: f64 = 0.05;
-/// How far the pointer may wander from the point where it stopped, in logical
-/// pixels, and still count as resting there.
+/// How far the pointer may wander from where it stopped, in logical pixels, and still
+/// count as resting there.
 ///
-/// Stillness is containment, not speed. A hand on a mouse rattles by a pixel
-/// when it is holding still, and a speed test has to choose between firing on
-/// that rattle and ignoring a slow deliberate creep. Either choice fails
-/// visibly: the first makes the window twitch back and forth while the hand is
-/// parked, the second takes the window away from a hand that is still moving.
-/// A disc is the thing a person would name, it needs no window of history, and
-/// it is frame-rate independent because it is a distance.
+/// Stillness is containment, not speed. A hand on a mouse rattles by a pixel when it is
+/// holding still, and a speed test has to choose between firing on that rattle and
+/// ignoring a slow deliberate creep. A disc needs no history window and is frame-rate
+/// independent because it is a distance.
 ///
-/// One pixel is the measured compromise. A hand rattling by a pixel stays
-/// inside the disc, so the return runs instead of toggling every frame. A
-/// deliberate move leaves it in a couple of frames, so the return cannot fire
-/// under a moving hand. A creep slower than about 6px/s cannot be told apart
-/// from a resting hand by any threshold, so it counts as resting; that is why
-/// the return is cancellable, and why moving again hands the window straight
-/// back to the drag map.
+/// One pixel is the measured compromise: a rattle stays inside it, so the return runs
+/// instead of toggling every frame; a deliberate move leaves it in a couple of frames,
+/// so the return cannot fire under a moving hand. A creep slower than about 6 px/s
+/// cannot be told from a resting hand by any threshold, which is why the return is
+/// cancellable.
 const EDGE_STILL_RADIUS: f64 = 1.0;
 /// How long the pointer has to rest inside [`EDGE_STILL_RADIUS`] before the
 /// window eases back to the resting line. Long enough to read as intent rather
@@ -730,26 +702,21 @@ impl DragController {
     /// Direct tracking, a soft edge, and a spring that gives the edge back.
     ///
     /// The window follows the pointer exactly, minus the grab offset, with one
-    /// correction: within [`crate::edge::EDGE_REST_GAP`] of an exposed edge it
-    /// is placed by the drag map, which lets it travel to
-    /// [`crate::edge::EDGE_DRAG_FLOOR`] from the boundary and no nearer. The map
-    /// is the constraint, so the window can never cross the floor no matter how
-    /// fast the hand moves; it leaves the resting line with slope one, so the
-    /// handover from free tracking has no kink.
+    /// correction: within [`crate::edge::EDGE_REST_GAP`] of an exposed edge the drag map
+    /// places it, letting it travel to [`crate::edge::EDGE_DRAG_FLOOR`] and no nearer. The
+    /// map is the constraint, so the window cannot cross the floor however fast the hand
+    /// moves, and it leaves the resting line with slope one so the handover has no kink.
     ///
-    /// On top of that sits `edge_x`/`edge_y`, a spring-carried displacement that
-    /// only ever moves the window away from the boundary. While the hand keeps
-    /// moving its target is zero, so free dragging stays frame-exact. Once the
-    /// pointer has been still for [`EDGE_DWELL`] the target becomes the
-    /// distance from the drag map to the resting map, and the window eases onto
-    /// the line where it belongs. Move again and the target returns to zero
-    /// and the displacement decays rather than snapping, which is what makes
-    /// the pull feel magnetic instead of sticky.
+    /// `edge_x`/`edge_y` is a spring-carried displacement that only moves the window away
+    /// from the boundary. While the hand moves its target is zero, so free dragging stays
+    /// frame-exact; after [`EDGE_DWELL`] still it becomes the distance from the drag map to
+    /// the resting map and the window eases onto the line. Moving again decays the
+    /// displacement rather than snapping it, which is what makes the pull feel magnetic
+    /// instead of sticky.
     ///
-    /// A work area that changes under the drag still moves the window in one
-    /// step, because a window that is off-screen cannot be animated, and the
-    /// final clamp outranks any easing. Monitor handovers widen the bounds
-    /// instead of narrowing them, so crossing a seam never takes that path.
+    /// A work area that changes under the drag moves the window in one step, because a
+    /// window that is off-screen cannot be animated and the final clamp outranks any
+    /// easing. Monitor handovers widen the bounds rather than narrowing them.
     fn track_held(&mut self, frame: &DragFrame, dt: f64) -> DragOutput {
         let mut requested = (f64::NAN, f64::NAN);
         let (x, y) = if frame.pointer_x.is_finite() && frame.pointer_y.is_finite() {
@@ -1322,11 +1289,8 @@ mod tests {
     /// it at `to` for `hold_frames` frames. Returns the output of every frame,
     /// the hold included.
     fn sweep_to(from: f64, to: f64, speed: f64, hold_frames: usize) -> Vec<(f64, f64)> {
-        // `Default` is `Self::new()` for this type (see the impl above), so the
-        // two spellings are the same constructor. This one is spelled `default`
-        // because an argument-less `new()` reads as a defaulted value to the
-        // reviewer that flags it on every push, and re-arguing a cosmetic note
-        // once per push costs more than the one word does.
+        // `Default` is `Self::new()` here; `default` is spelled out because an
+        // argument-less `new()` reads as a defaulted value to some linters.
         let mut drag = DragController::default();
         drag.begin_drag(0.0, 0.0, from, 500.0, 0.0);
         let mut now = 0.0;

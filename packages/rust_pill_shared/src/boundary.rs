@@ -1,35 +1,17 @@
 //! Environmental boundary influence shared by the three pill renderers.
 //!
-//! Issue #428 asks for the pill to react to the surfaces it meets, not only to
-//! the monitor it sits on. Two of those surfaces are already shared:
-//! [`crate::edge`] repels the pill from a monitor edge and [`crate::deform`]
-//! gives it an impulse when it crosses a monitor seam. This module covers the
-//! third: the rectangle of the application window underneath the pill.
+//! Issue #428 asks for the pill to react to the surfaces it meets, not only to the
+//! monitor it sits on. [`crate::edge`] covers the monitor edge and [`crate::deform`]
+//! the seam crossing; this module covers the application window underneath the pill.
 //!
-//! The contract mirrors the other two in the one way that matters. **Position
-//! is never changed here.** The drag controller owns where the pill is, and it
-//! tracks the pointer 1:1 while held; nothing in this module can introduce a
-//! lag, a snap, or a grab-offset error, because nothing in this module moves
-//! anything. It answers only how the pill *looks* as it crosses a window edge:
-//! a squeeze along the axis being crossed, a small stretch on the perpendicular
-//! axis, and two 0..1 emphasis channels the renderer spends on its own layers
-//! (a temporary lift, and an interaction contact tint).
+//! Position never changes here. The drag controller owns that and tracks the pointer
+//! 1:1 while held, so the output is paint-only: a squeeze along the crossed axis, a
+//! perpendicular stretch, and two 0..1 emphasis channels the renderer spends on its
+//! own layers. Hit regions, saved positions and selection state never see it.
 //!
-//! That makes the output paint-only, exactly like [`crate::deform`]: hit
-//! regions, saved positions and selection state never see it.
-//!
-//! Reduced motion is a hard gate rather than a scale factor. It answers
-//! [`WindowContact::NONE`], which is the same answer the monitor crossing gives,
-//! so a user who asked for less motion loses the elastic deformation and keeps
-//! every constraint and every 1:1 tracking guarantee.
-//!
-//! Nothing here is platform-specific. The platforms differ in where the window
-//! rectangle comes from and in whether they can supply one at all; a platform
-//! that cannot (Wayland compositors own placement and expose no absolute window
-//! geometry) passes `None` and gets [`WindowContact::NONE`], which is the clean
-//! fallback issue #428 asks for. That is why [`window_contact`] takes an
-//! `Option`: the "unsupported" answer is a value in the type, not a branch a
-//! caller has to remember to write.
+//! The platforms differ only in where the window rectangle comes from and whether
+//! they can supply one. A platform that cannot -- Wayland owns placement and exposes
+//! no absolute window geometry -- passes `None` and gets [`WindowContact::NONE`].
 
 use std::cell::Cell;
 
@@ -66,21 +48,17 @@ pub const WINDOW_STRETCH: f64 = 0.07;
 
 /// How often a renderer re-reads the application window.
 ///
-/// The query behind it is an IPC round-trip to the window server -- on macOS
-/// `CGWindowListCopyWindowInfo` walks every on-screen window, and Apple's own
-/// documentation warns against calling it frequently -- so it is deliberately not
-/// a per-frame cost. Two reads a second is far slower than a window can be switched
-/// and far faster than a user notices, and the shape itself still animates at frame
-/// rate because only the *target* comes from the query.
+/// The query is an IPC round-trip to the window server -- on macOS
+/// `CGWindowListCopyWindowInfo` walks every on-screen window, and Apple warns against
+/// calling it frequently -- so it is deliberately not a per-frame cost. Two reads a
+/// second is far slower than a window can be switched and far faster than a user
+/// notices, and the shape still animates at frame rate because only the target comes
+/// from the query.
 ///
-/// Deliberately the same value as [`crate::layout::LAYOUT_POLL_SECONDS`]: both are
-/// "how often may this process ask the window server a question it does not have to
-/// answer every frame", and the two drifting apart would only ever be an accident.
-/// Deriving one from the other keeps them equal without a second number to notice.
-///
-/// A pill is stationary most of the time, which is the case this optimises for.
-/// The drag case is handled by [`BoundaryRig::invalidate`] rather than by a shorter
-/// interval.
+/// The same value as [`crate::layout::LAYOUT_POLL_SECONDS`]: both answer "how often may
+/// this process ask the window server a question it need not answer every frame", and
+/// deriving one keeps them equal without a second number to notice. The drag case is
+/// handled by [`BoundaryRig::invalidate`], not by a shorter interval.
 pub const WINDOW_POLL_SECONDS: f64 = crate::layout::LAYOUT_POLL_SECONDS;
 
 /// How often to re-read the window while the shape is still easing.
@@ -213,16 +191,11 @@ impl WindowContact {
 
     /// The same engagement, spent without moving the silhouette.
     ///
-    /// This is the reduced-motion answer, and it is deliberately not
-    /// [`BoundaryInfluence::at_rest`]. A user who asked for less motion still needs
-    /// to know the pill has met a window; what they asked to be spared is the shape
-    /// changing while they are not the one moving it. So the two emphasis channels
-    /// -- a brighter border and a contact ring, both static for as long as the
-    /// contact lasts -- carry the indication and the scales stay exactly 1.0.
-    ///
-    /// Nothing here interpolates, so there is no motion to remove: the border
-    /// arrives at the same instant the contact does and leaves at the same instant
-    /// it ends.
+    /// The reduced-motion answer, deliberately not [`BoundaryInfluence::at_rest`]: a
+    /// user who asked for less motion still needs to know the pill met a window. What
+    /// they asked to be spared is the shape changing while they are not the one moving
+    /// it, so the two static emphasis channels carry the indication and the scales stay
+    /// at 1.0. Nothing interpolates, so there is no motion to remove.
     pub fn calm(&self) -> BoundaryInfluence {
         let x = self.depth_x.clamp(0.0, 1.0);
         let y = self.depth_y.clamp(0.0, 1.0);
@@ -323,16 +296,12 @@ impl BoundaryInfluence {
 
     /// Whether two paint states would render identically.
     ///
-    /// A renderer's redraw gate needs "would this frame look the same as the last
-    /// one I drew?", and that is not the same question as
-    /// [`BoundaryRig::animating`]. `animating` reports a *live* spring and goes
-    /// false the moment the shape lands -- which is exactly when the final frame
-    /// still has to be painted. Comparing against what was last drawn answers both
-    /// cases: a settling spring, and a shape that was snapped straight to its
-    /// target by reduced motion with no spring to observe at all.
-    ///
-    /// The comparison is by value with a tolerance, so a shape that has landed
-    /// reads as unchanged even though the spring's last step left a hair of motion.
+    /// A renderer's redraw gate needs "would this frame look the same as the last one
+    /// I drew?", which is not [`BoundaryRig::animating`]: that reports a live spring and
+    /// goes false the moment the shape lands, exactly when the final frame still has to
+    /// be painted. Comparing against what was last drawn also covers a shape snapped to
+    /// its target by reduced motion, where there is no spring to observe. The tolerance
+    /// lets a landed shape read as unchanged despite the spring's last hair of motion.
     pub fn same_shape(&self, other: Self) -> bool {
         const EPSILON: f64 = 1e-3;
         (self.scale_x - other.scale_x).abs() < EPSILON
@@ -477,22 +446,14 @@ fn horizontal_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, 
     } else {
         0.0
     };
-    // The deeper crossing wins, and which edge it was sets the direction.
+    // The deeper crossing wins, and which edge it was sets the direction. Each arm reads
+    // exactly 0.0 when the pill is crossing the *other* edge, so at most one is the
+    // quantity in question; both are positive together only when the pill is wider than
+    // the window and covering it, where both are saturated.
     //
-    // Why the larger of two such different measurements is the right one: each arm
-    // reads exactly 0.0 when the pill is crossing the *other* edge, so at most one
-    // of them is the quantity in question. Coming in through the left edge, the pill
-    // is wholly left of `window.right()`, so the second arm is 0 and the first is the
-    // penetration. Coming in through the right edge, or leaving through it, the pill
-    // is wholly right of `window.x`, so the first arm is 0 and the second is the
-    // trailing overlap. Both arms can only be positive together when the pill is
-    // wider than the window and covering it, where either answer is defensible and
-    // both are saturated.
-    //
-    // The asymmetry between the arms is therefore load-bearing, not a slip: the right
-    // arm deliberately measures the trailing overlap rather than
-    // `pill.right() - window.right()`, which would read the same as the first arm
-    // while the pill was still arriving and pin the contact at full on first touch.
+    // The right arm measures the trailing overlap, not `pill.right() - window.right()`,
+    // which would match the left arm while the pill was still arriving and pin the
+    // contact at full on first touch.
     let (depth, side) = if past_left_edge > past_right_edge {
         (normalised(past_left_edge, band), PRESS_RIGHT)
     } else {
@@ -532,24 +493,18 @@ fn vertical_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, i8
 
 /// How much the window under the pill is shaping it this frame.
 ///
-/// `pill` is the painted pill rectangle -- the thing the user sees -- not the
-/// transparent host window the platform renders it inside. The host window is
-/// several times the pill's size, so passing it here would have the pill "cross"
-/// every edge long before it visibly reached one.
+/// `pill` is the painted pill rectangle, not the transparent host window it is rendered
+/// inside; the host is several times the pill's size, so passing it would have the pill
+/// "cross" every edge long before it visibly reached one. `window` is the frontmost
+/// application window in the same space, or `None` when the platform cannot supply one.
+/// `monitor` is only used to reject a snapshot that is not self-consistent, because a
+/// window rectangle from a different space would otherwise read as a boundary somewhere
+/// on the desk.
 ///
-/// `window` is the frontmost application window in the same coordinate space, or
-/// `None` when the platform cannot supply one. `monitor` is the full bounds of
-/// the monitor owning the pill centre; it is only used to reject a snapshot that
-/// is not self-consistent, because a window rectangle from a different space
-/// would otherwise be read as a boundary somewhere on the desk.
-///
-/// This answers geometry only, and takes no reduced-motion flag, because the flag
-/// never changed the answer: the depths still have to be known by anyone drawing
-/// the shape directly. What reduced motion removes is the *elastic* part, and that
-/// lives in [`boundary_influence`] -- which picks [`WindowContact::calm`] over
-/// [`WindowContact::influence`]. The parameter that used to sit here was ignored
-/// by every branch, which made the signature read as though motion were being
-/// honoured when the caller had to honour it somewhere else.
+/// This answers geometry only and takes no reduced-motion flag: the depths are needed by
+/// anyone drawing the shape directly. What the preference removes is the elastic part,
+/// and that lives in [`boundary_influence`], which picks [`WindowContact::calm`] over
+/// [`WindowContact::influence`].
 pub fn window_contact(
     pill: MonitorRect,
     window: Option<WindowCover>,
@@ -780,20 +735,15 @@ pub fn work_area_pressure(
     EdgeContact::of_pressure(px_min, px_max, py_min, py_max)
 }
 
-/// The screen-edge pressure for a pill rectangle against a work area.
+/// Screen-edge pressure for a pill rectangle against a work area.
 ///
-/// This is the whole of what the adapters did around `work_area_pressure`: take a
-/// rectangle, take the pill's centre and half-extents from it, and measure against
-/// the edge system's own resting gap. Windows and macOS had these three lines each,
-/// which is exactly the shape of duplication that lets one platform quietly stop
-/// agreeing with the other. GTK keeps its own path because it measures from the
-/// pointer's *request* rather than from where the pill ended up -- that difference is
-/// load-bearing for the screen edge and is documented there.
+/// Windows and macOS had these three lines each, which is the shape of duplication that
+/// lets one platform quietly stop agreeing with the other. GTK keeps its own path
+/// because it measures from the pointer's request rather than from where the pill ended
+/// up, which is a different question and is documented there.
 ///
-/// Reduced motion is not a parameter. The preference removes the elastic shape and
-/// keeps the indication (`BoundaryInfluence::calm`), so an adapter that answered
-/// `EdgeContact::NONE` under it silently dropped the press; every platform did that
-/// until this became the shared entry point.
+/// Reduced motion is not a parameter: the preference removes the elastic shape and keeps
+/// the indication, so answering `NONE` here would silently drop the press.
 pub fn screen_edge_pressure(pill: MonitorRect, work: MonitorRect) -> EdgeContact {
     work_area_pressure(
         (pill.x + pill.width / 2.0, pill.y + pill.height / 2.0),
@@ -803,24 +753,20 @@ pub fn screen_edge_pressure(pill: MonitorRect, work: MonitorRect) -> EdgeContact
     )
 }
 
-/// Screen-edge pressure measured from the pointer's *request* rather than from
-/// where the window was allowed to go.
+/// Screen-edge pressure measured from the pointer's request rather than from where the
+/// window was allowed to go.
 ///
-/// `requested` is the pointer minus the grab offset, clamped to the drag bounds --
-/// what the hand asked for, before the edge ease pulled it onto the resting line.
-/// Its centre is the centre of a pill that *would* be there, so the half-extent
-/// is added on the way in, exactly as the window origin would be.
+/// `requested` is the pointer minus the grab offset, clamped to the drag bounds: what
+/// the hand asked for, before the edge ease pulled it onto the resting line. Its centre
+/// is the centre of a pill that *would* be there, so the half-extent is added on the way
+/// in, as the window origin would be.
 ///
-/// This is the only honest measure of a press, and the difference is not subtle:
-/// the ease is clamped at the resting line, so once the pill is parked against an
-/// edge the applied origin stops moving while the hand keeps pushing. Measuring
-/// the applied rectangle therefore reads zero at the moment the press is
-/// strongest, and reads the *previous* frame's travel the rest of the time. GTK
-/// has always measured this way; Windows and macOS measured the applied rectangle
-/// and now share this.
+/// This is the only honest measure of a press. The ease is clamped at the resting line,
+/// so once the pill is parked against an edge the applied origin stops moving while the
+/// hand keeps pushing: measuring the applied rectangle reads zero at the moment the press
+/// is strongest, and the previous frame's travel the rest of the time.
 ///
-/// A non-finite request means no drag frame has run this gesture, which is not a
-/// press.
+/// A non-finite request means no drag frame has run this gesture, which is not a press.
 pub fn requested_edge_pressure(
     requested: (f64, f64),
     half_extent: (f64, f64),
@@ -1335,18 +1281,13 @@ impl PillTransform {
 
     /// The pill's body rectangle for this frame, in the layout's coordinates.
     ///
-    /// This is the geometry every renderer draws the body from, so a shape decision
-    /// taken here is taken once rather than three times. Two things happen:
-    ///
-    /// * the axis that met an edge compresses by the window squeeze, anchored on the
-    ///   **far** edge, so only the side that met the window moves. Anchoring at the
-    ///   centre instead moved both ends and cancelled the asymmetry: measured on
-    ///   painted pixels, pressing left and pressing right produced identical frames;
-    /// * the perpendicular axis grows, because material pushed out of the dent has to
-    ///   go somewhere.
-    ///
-    /// At rest this returns the laid-out rect unchanged, which is what keeps an idle
-    /// pill pixel-exact.
+    /// Every renderer draws the body from this, so the shape decision is made once
+    /// rather than three times. The axis that met an edge compresses, anchored on the
+    /// far edge so only the side that met the window moves -- anchoring at the centre
+    /// moved both ends and cancelled the asymmetry, which measured as identical frames
+    /// for a left press and a right press. The perpendicular axis grows, because
+    /// material pushed out of the dent has to go somewhere. At rest the laid-out rect
+    /// comes back unchanged, which is what keeps an idle pill pixel-exact.
     pub fn body_rect(&self, rx: f64, ry: f64, pill_w: f64, pill_h: f64) -> (f64, f64, f64, f64) {
         let w = if pill_w.is_finite() {
             pill_w.max(0.0)
@@ -2364,15 +2305,12 @@ mod tests {
 
     /// Contact must be the same on both horizontal edges.
     ///
-    /// The suite only ever pushed the pill through a window's *left* edge, so the
-    /// mirrored direction was never exercised -- and two reviewers read the
-    /// right-hand formula as inverted. It is not: both sides report how much of the
-    /// pill has crossed the edge, saturating at the band, which makes them exact
-    /// mirrors while the pill is arriving. What they saw is the *departing* case: a
-    /// pill sliding on past the far edge keeps full contact until its trailing side
-    /// enters, then decays. That is correct -- the pill is still straddling the
-    /// line -- and it is what this test now pins, in both directions, so the next
-    /// reader does not have to re-derive it from a review thread.
+    /// Both sides report how much of the pill has crossed the edge, saturating at the
+    /// band, so they are exact mirrors while the pill is arriving. They diverge only
+    /// when departing: a pill sliding on past the far edge holds full contact until its
+    /// trailing side enters, then decays. The right-hand arm is not an inverted
+    /// formula -- it measures the trailing overlap -- and this test pins both directions
+    /// so the next reader does not have to re-derive it.
     #[test]
     fn both_horizontal_edges_measure_the_same_way() {
         let window = rect(0.0, 0.0, 400.0, 600.0);
@@ -2622,9 +2560,8 @@ mod tests {
 
     #[test]
     fn a_settled_pill_keeps_its_exact_outline() {
-        // The resting look is load-bearing: an idle pill is on screen all day, and a
-        // dent that never quite returned to zero would leave every user with a
-        // subtly deformed pill.
+        // An idle pill is on screen all day, so a dent that never quite returns to
+        // zero leaves every user with a subtly deformed pill.
         let rest = pill_transform((1.0, 1.0), WindowContact::NONE.influence());
         assert_eq!(
             rest.body_rect(40.0, 5.0, 120.0, 32.0),
@@ -2879,12 +2816,10 @@ mod trailing_overlap_tests {
     /// Why the right-hand arm measures the trailing overlap rather than
     /// `pill.right() - window.right()`.
     ///
-    /// A review suggested replacing it with that symmetric overhang. Measured, the
-    /// two forms are not interchangeable: the symmetric one is already at 1.0 on
-    /// the first pixel of contact and stays there, which is the "jumps to full
-    /// deformation on first contact" the same review was arguing against. The
-    /// overlap form ramps with the penetration and only reaches full contact when
-    /// the band is used up.
+    /// The symmetric overhang is not interchangeable, and measuring it shows why: it is
+    /// already at 1.0 on the first pixel of contact and stays there -- the jump to full
+    /// deformation on first contact. The overlap form ramps with penetration and only
+    /// reaches full contact when the band is used up.
     ///
     /// Leaving through the same edge is the other half: while the pill still
     /// overlaps the window it holds full contact, and the symmetric form is what

@@ -3210,22 +3210,10 @@ fn edge_pressure_for(
     pill: rust_pill_shared::edge::MonitorRect,
     monitor: rust_pill_shared::edge::MonitorRect,
 ) -> rust_pill_shared::boundary::EdgeContact {
-    // Reduced motion is not consulted here, and that is deliberate. The preference
-    // removes the elastic *shape*, not the indication: `BoundaryInfluence::calm`
-    // keeps `lift` and `contact` and pins both scales at 1.0, so a user who asked
-    // for less motion still gets the border lift and the contact ring when the pill
-    // meets the desk edge. Answering `NONE` here threw the press away before the
-    // shared crate could spend it that way, which left the screen edge silent under
-    // the preference while window edges still reported.
-    //
-    // The safe gap is enforced by the drag clamp, which is not a preference, so
-    // nothing here depends on the preference either.
-    //
-    // Both axes come from the shared crate, so a pill pressed into the left edge
-    // behaves like one pressed into the taskbar and the three platforms cannot
-    // drift apart on the resting-line arithmetic. The centre and half-extent
-    // arithmetic that used to live here is `screen_edge_pressure` now, shared with
-    // the macOS adapter.
+    // Reduced motion is not consulted here. The preference removes the elastic shape,
+    // not the indication: `calm` keeps `lift` and `contact` and pins both scales at 1.0,
+    // so the border lift and contact ring still show. Answering `NONE` here threw the
+    // press away before the shared crate could spend it that way.
     rust_pill_shared::boundary::screen_edge_pressure(pill, monitor)
 }
 
@@ -3251,21 +3239,14 @@ fn is_desktop_class(class: &str) -> bool {
 
 /// Whether a window handle names an application the pill can meet at an edge.
 ///
-/// Split out of the query so the rules are testable without a window manager.
-/// Each one rejects a specific way the answer would be wrong:
+/// Split out of the query so the rules are testable without a window manager. Each
+/// rejects a specific way the answer would be wrong: a zero owner (what Windows reports
+/// for a destroyed handle, which would otherwise be measured at `(0, 0)`), the pill's own
+/// process, and an invisible window.
 ///
-/// * a zero owner, which is what Windows reports for a handle that has already
-///   been destroyed -- a stale handle would otherwise be measured at `(0, 0)`;
-/// * the pill's own process, which is not an application the user is working in
-///   and would otherwise always be the window under its own pointer;
-/// * an invisible window, which occupies no screen the user can see.
-///
-/// Screen-sized windows are not rejected here. A maximised application window
-/// legitimately spans the monitor, and the desktop is named by its window class
-/// (`DESKTOP_CLASSES`) and reported as `WindowCover::shell`, which the shared
-/// model rejects through `is_shell` in `WindowCover::meets`. That rejection is by
-/// the flag, not by extent: a fullscreen video and a wallpaper are the same
-/// rectangle, so an extent test could not tell them apart.
+/// Screen-sized windows are not rejected here. A maximised window legitimately spans the
+/// monitor, and the desktop is named by its window class and reported as
+/// `WindowCover::shell`, which the shared model rejects by flag rather than by extent.
 fn is_boundary_window(owner: u32, own_pid: u32, visible: bool) -> bool {
     owner != 0 && owner != own_pid && visible
 }
@@ -3283,34 +3264,20 @@ struct WindowProbe {
 /// The application window under `(x, y)`, as a screen rectangle, or `None` when
 /// Windows cannot name one.
 ///
-/// **This cannot use `WindowFromPoint`.** The pill's own window is layered,
-/// topmost and opaque over its whole canvas, and it is deliberately not
-/// click-through -- the pill has to receive the clicks that start a drag. So
-/// `WindowFromPoint` answers the pill itself, every time, and the guard that
-/// rejects the pill's own handle then rejects the only answer it ever gives: the
-/// probe never reaches the application underneath, and the deformation never
-/// appears. Three separate reviewers found this and they were all right.
+/// This cannot use `WindowFromPoint`. The pill's own window is layered, topmost and
+/// opaque over its whole canvas, and it is deliberately not click-through because it
+/// has to receive the clicks that start a drag. `WindowFromPoint` therefore answers
+/// the pill itself every time, and the guard that rejects the pill's own handle then
+/// rejects the only answer it ever gives.
 ///
-/// The honest question is not "who is under the point" but "who is under the
-/// point *apart from us*". So this walks the top-level windows in z-order, front
-/// to back, and takes the first one that is visible, not ours, and whose frame
-/// contains the point. The point test happens in screen coordinates against each
-/// window's frame, which is exactly the rectangle the boundary is measured
-/// against -- no per-window coordinate space is involved, so there is nothing to
-/// translate and nothing to get wrong.
-///
-/// Nested windows are covered by the walk itself: a top-level window's frame
-/// contains the point regardless of which child was clicked, so the child that
-/// `WindowFromPoint` used to climb out of never enters the answer.
-/// Deliberately conservative: every candidate is checked for the things that make
-/// it something other than a boundary the user would recognise -- our own window,
-/// an invisible one, a zero-sized one, the desktop itself -- and a point with
-/// nothing behind it answers `None`, which
-/// [`rust_pill_shared::boundary::window_contact`] treats as "no boundary".
-///
-/// The rectangle is returned as-is, unclipped by the monitor, so the shared code
-/// can tell a window that merely touches the monitor edge from one that is
-/// genuinely off it. The shared code is what decides that.
+/// So this walks the top-level windows front to back and takes the first that is
+/// visible, not ours, and whose frame contains the point. The point test is in screen
+/// coordinates against each window's frame, which is the rectangle the boundary is
+/// measured against, so no per-window space is involved. A top-level frame contains
+/// the point whichever child was clicked, so nested windows need no special case.
+/// Nothing behind the point answers `None`, which the shared code reads as no
+/// boundary. The rectangle is returned unclipped so the shared code can tell a window
+/// that merely touches the monitor edge from one that is off it.
 unsafe fn foreground_window_at(x: f64, y: f64) -> Option<rust_pill_shared::boundary::WindowCover> {
     if !x.is_finite() || !y.is_finite() {
         return None;
@@ -4798,16 +4765,13 @@ mod monitor_query_tests {
 mod boundary_window_tests {
     use super::{is_boundary_window, is_desktop_class};
 
-    /// The regression three reviewers found, and the property the fix turns on.
+    /// The property the walk turns on.
     ///
-    /// `WindowFromPoint` answers the topmost window under the point, which is
-    /// always the pill: it is layered, opaque across its canvas, and deliberately
-    /// not click-through, because the pill has to receive the clicks that start a
-    /// drag. Rejecting that answer left the probe with nothing at all, so the pill
-    /// never deformed against anything on Windows. The probe therefore walks the
-    /// z-order and *skips* our own windows instead of stopping at the first one,
-    /// which is only correct if every one of ours is skipped -- the pill's own
-    /// window is only the first of them.
+    /// `WindowFromPoint` answers the topmost window under the point, which is always the
+    /// pill: layered, opaque across its canvas, and deliberately not click-through. The
+    /// walk therefore skips our own windows rather than stopping at the first one, which
+    /// is only correct if every one of ours is skipped -- the pill's own window is only
+    /// the first of them.
     #[test]
     fn every_window_of_our_own_is_skipped_and_the_walk_continues() {
         let own_pid = 4242;

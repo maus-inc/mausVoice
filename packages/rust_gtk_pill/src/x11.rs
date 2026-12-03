@@ -228,21 +228,15 @@ unsafe fn window_types(xdisplay: *mut XDisplay, window: XWindow) -> Vec<XAtom> {
 
 /// Whether a root child is a window the pill can meet a boundary at.
 ///
-/// Split out of the walk so the rules are testable without an X server. Each one
-/// rejects a specific way the answer would be wrong:
+/// Split out of the walk so the rules are testable without an X server. Each rejects a
+/// specific way the answer would be wrong: the pill's own toplevel, an unmapped or
+/// iconified window, a zero-extent window, and an override-redirect window -- menus,
+/// tooltips and drag icons are override-redirect children of the root, so without that
+/// last rule a context menu passing under the pill would read as a window edge.
 ///
-/// * the pill's own toplevel, which is a root child like any other and would
-///   otherwise always be the topmost window under the pill;
-/// * an unmapped or iconified window, which occupies no screen the user can see;
-/// * a zero-extent window, which cannot have an edge to meet;
-/// * an override-redirect window. Menus, tooltips, dropdowns and drag icons are
-///   override-redirect children of the root, so without this a context menu
-///   passing under the pill would read as a window edge.
-///
-/// Screen-sized windows are deliberately still accepted. The desktop is identified
-/// by its `_NET_WM_WINDOW_TYPE_DESKTOP`, not by its extent, because a fullscreen
-/// application covers the monitor exactly as the desktop does and the two need
-/// opposite answers.
+/// Screen-sized windows are still accepted. The desktop is identified by its
+/// `_NET_WM_WINDOW_TYPE_DESKTOP` rather than its extent, because a fullscreen application
+/// covers the monitor exactly as the desktop does and the two need opposite answers.
 #[allow(clippy::too_many_arguments)]
 fn is_boundary_window(
     own: Option<XWindow>,
@@ -789,30 +783,19 @@ pub(crate) fn tick_drag_frame(window: &gtk::Window, state: &PillState, now: f64,
 
 /// The footprint a placement is measured against.
 ///
-/// A held pill is measured as it is drawn, because that is the pill the hand
-/// is pushing against the edge. Once the hand is off, the footprint that decides
-/// where it comes to rest is the deflated one: the grab inflate grows the pill
-/// about its centre, so a drop measured against the inflated rect parks it
-/// roughly half a growth further out than the resting line, and the pill then
-/// jumps inward as the inflate decays.
+/// A held pill is measured as drawn, because that is what the hand pushes against
+/// the edge. Once the hand is off, the deflated footprint decides where it rests:
+/// the grab inflate grows the pill about its centre, so a drop measured against the
+/// inflated rect parks it half a growth further out and it then jumps inward as the
+/// inflate decays.
 ///
-/// The rule is the GTK adapter's own, not a shared one. Here the toplevel is a
-/// fixed-size transparent canvas with the pill drawn inside it, so the grab
-/// inflate grows the pill within a canvas that does not grow with it, and the
-/// canvas under a held pill sits further out than the one the pill occupies once
-/// the hand is off. Neither other adapter can reach that state: the Windows pill
-/// moves its window with `SWP_NOSIZE` and resizes only for `WM_DPICHANGED`, and
-/// macOS parks a canvas several times the pill's size, moving it with
-/// `setFrameOrigin` and resolving the drop from the painted rect rather than the
-/// window. Both store a rect no inflate touches, and neither needs this choice.
-///
-/// Swapping the footprint in a single frame is also what the drop transient in
-/// the `drag-to-edge` recording comes from: the canvas is re-clamped for the
-/// deflated pill while the pill is still drawn inflated, so the visible left edge
-/// travels back out past the resting line before the inflate decay carries it in.
-/// Interpolating this footprint by the inflate that is on screen was measured and
-/// rejected: it removes the dip and parks the pill about eight pixels further in,
-/// because the bounds this feeds also encode where the pill comes to rest.
+/// This is GTK's own rule. The toplevel here is a fixed-size transparent canvas, so
+/// the inflate grows the pill inside a canvas that does not grow with it. The Windows
+/// pill moves its window with `SWP_NOSIZE` and resizes only for `WM_DPICHANGED`;
+/// macOS parks a canvas several times the pill's size and resolves the drop from the
+/// painted rect. Neither can reach this state. Interpolating the footprint by the
+/// inflate on screen was measured and rejected: it removes the drop transient but
+/// parks the pill about eight pixels further in.
 fn placement_footprint(
     held: (f64, f64, f64, f64),
     rest: (f64, f64, f64, f64),

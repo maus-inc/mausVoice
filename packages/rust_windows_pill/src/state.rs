@@ -199,9 +199,8 @@ pub(crate) struct PillState {
     /// position, which the ease has already pulled onto its resting line, so the
     /// press reads as zero at exactly the moment it is strongest.
     pub(crate) drag_requested: Cell<(f64, f64)>,
-    /// Screen-edge pressure measured from that request, refreshed every drag frame.
-    /// The spatial tick composes this instead of measuring the applied rectangle,
-    /// which the edge ease has already pulled onto its resting line.
+    /// Pressure measured from that request, refreshed every drag frame, because the
+    /// applied rectangle sits on the resting line.
     pub(crate) drag_edge_contact: Cell<rust_pill_shared::boundary::EdgeContact>,
     /// Shared drag-motion controller: owns pointer samples, release velocity,
     /// and the release settle spring. The frame loop advances it while a drag
@@ -214,8 +213,7 @@ pub(crate) struct PillState {
     /// Scratch buffer the per-frame drag path enumerates the arrangement into.
     /// Owned here so a held drag allocates nothing while it runs.
     pub(crate) monitor_scratch: RefCell<Vec<rust_pill_shared::edge::MonitorRect>>,
-    /// Neighbours of the pill's display, refilled in place once per drag frame
-    /// for the shared seam resolver. See `rust_pill_shared::edge::NeighborBuffer`.
+    /// Neighbours of the pill's display, refilled in place each drag frame.
     pub(crate) drag_neighbors: RefCell<rust_pill_shared::edge::NeighborBuffer>,
     /// Hover-intent state machine: dwells before arming hover and lingers
     /// through a grace before exiting, so fast pass-throughs never flicker
