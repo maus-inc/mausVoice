@@ -19,11 +19,11 @@ const ABBREVIATIONS: ReadonlySet<string> = new Set([
   "inc",
   "jr",
   "ltd",
+  "max",
+  "min",
   "mr",
   "mrs",
   "ms",
-  "max",
-  "min",
   "mt",
   "no",
   "pp",
@@ -58,7 +58,10 @@ const wordBefore = (text: string, index: number): string => {
 /** Shortenings whose own dots would each look like the end of a sentence. */
 const MULTI_DOT_ABBREVIATIONS = ["a.k.a.", "e.g.", "i.e.", "u.k.", "u.s."];
 
-const endsMultiDotAbbreviation = (text: string, index: number): boolean => {
+const belongsToMultiDotAbbreviation = (
+  text: string,
+  index: number,
+): boolean => {
   const from = Math.max(0, index - 6);
   const window = text.slice(from, index + 5).toLowerCase();
   const offset = index - from;
@@ -74,7 +77,7 @@ const endsMultiDotAbbreviation = (text: string, index: number): boolean => {
 
 /** Whether the dot at `index` closes an abbreviation rather than a sentence. */
 export const isAbbreviationDot = (text: string, index: number): boolean => {
-  if (isClockTime(text, index) || endsMultiDotAbbreviation(text, index)) {
+  if (isClockTime(text, index) || belongsToMultiDotAbbreviation(text, index)) {
     return true;
   }
   const word = wordBefore(text, index);
