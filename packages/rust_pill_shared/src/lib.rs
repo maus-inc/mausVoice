@@ -8,6 +8,7 @@
 
 pub mod boundary;
 pub mod clock;
+pub mod contour;
 pub mod deform;
 pub mod drag;
 pub mod edge;

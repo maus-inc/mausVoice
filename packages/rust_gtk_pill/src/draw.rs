@@ -246,7 +246,7 @@ pub(crate) fn pill_paint_transform(state: &PillState) -> rust_pill_shared::bound
 /// loading, transcript, controls) and registers the pill's click region.
 fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     let expand_t = state.expand_t.get();
-    let Some((bx, by, bw, bh, body_radius, fill)) = rust_pill_shared::boundary::body_plan_for(
+    let Some(plan) = rust_pill_shared::boundary::body_plan_for(
         pill_paint_transform(state),
         pill_position(state, ww, wh),
         expand_t,
@@ -255,20 +255,21 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     ) else {
         return;
     };
+    let (bx, by, bw, bh) = (plan.x, plan.y, plan.width, plan.height);
+    let fill = plan.fill;
     let emphasis = pill_paint_transform(state);
 
-    rounded_rect(cr, bx, by, bw, bh, body_radius);
+    trace_contour(cr, &plan.outline);
     cr.set_source_rgba(fill[0], fill[1], fill[2], fill[3]);
     let _ = cr.fill();
 
-    rounded_rect(
-        cr,
-        bx + 0.5,
-        by + 0.5,
-        bw - 1.0,
-        bh - 1.0,
-        (body_radius - 0.5).max(0.0),
-    );
+    // The outline is the same silhouette inset by half a pixel, so a deformed pill
+    // does not get a border of uneven thickness where the dent is deepest. The ring
+    // and the border both walk the contour rather than a rounded rectangle: a shape
+    // that gives way with a rectangular border drawn over it reads as a rectangle
+    // moving inside a rectangle.
+    let border = inset_outline(&plan.outline, 0.5);
+    trace_contour(cr, &border);
     cr.set_source_rgba(
         1.0,
         1.0,
@@ -285,14 +286,8 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     let ring_alpha = rust_pill_shared::boundary::CONTACT_RING_ALPHA * emphasis.contact;
     if ring_alpha > 0.0 {
         let ring = rust_pill_shared::boundary::WINDOW_CONTACT_RING_PX;
-        rounded_rect(
-            cr,
-            bx + ring / 2.0 + 1.0,
-            by + ring / 2.0 + 1.0,
-            (bw - ring - 2.0).max(1.0),
-            (bh - ring - 2.0).max(1.0),
-            (body_radius - ring / 2.0 - 1.0).max(0.0),
-        );
+        let ring_outline = inset_outline(&plan.outline, ring / 2.0 + 1.0);
+        trace_contour(cr, &ring_outline);
         cr.set_source_rgba(1.0, 1.0, 1.0, ring_alpha.min(1.0));
         cr.set_line_width(ring);
         let _ = cr.stroke();
@@ -302,7 +297,7 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     // Painting the content into `rx..rx+pill_w` while the body had moved would spill
     // the waveform, the gradient and the loading dots outside their own outline --
     // visible as a sliver of content hanging past the pressed edge.
-    let beta = body_radius;
+    let beta = plan.radius;
     match state.phase.get() {
         Phase::Recording | Phase::Paused if expand_t > 0.1 => {
             // Crossfade the live waveform into the paused bar. `pause_t` is
@@ -2548,6 +2543,37 @@ fn wrap_text(cr: &cairo::Context, text: &str, max_width: f64) -> Vec<String> {
 }
 
 // ── Utility ───────────────────────────────────────────────────────
+
+/// Walk a shared contour into the current cairo path.
+///
+/// The contour arrives already sampled in the layout's space, so this is the only
+/// place the GTK renderer decides how a pill is shaped; it no longer calls
+/// `rounded_rect` for the body at all.
+fn trace_contour(cr: &cairo::Context, outline: &rust_pill_shared::contour::Contour) {
+    let points = outline.points();
+    let Some((first, rest)) = points.split_first() else {
+        return;
+    };
+    cr.new_sub_path();
+    cr.move_to(first.0, first.1);
+    for (x, y) in rest {
+        cr.line_to(*x, *y);
+    }
+    cr.close_path();
+}
+
+/// The same silhouette pulled in by `inset` toward the point it encloses.
+///
+/// Used for the border and the contact ring, which are drawn inside the body rather
+/// than around it. A uniform inset along each sample's own radial direction is the
+/// same construction the fill uses, so a dented outline stays dented at the same
+/// place instead of the inset filling the dent back in.
+fn inset_outline(
+    outline: &rust_pill_shared::contour::Contour,
+    inset: f64,
+) -> rust_pill_shared::contour::Contour {
+    outline.inset(inset)
+}
 
 fn rounded_rect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
     let r = r.min(w / 2.0).min(h / 2.0);

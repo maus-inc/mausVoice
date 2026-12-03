@@ -1,0 +1,671 @@
+//! The pill's silhouette, as a contour instead of a rectangle with corners.
+//!
+//! The deformation the pill carries today changes the *box* it is drawn in: a press
+//! squeezes one side of a rounded rectangle. That is a rigid shape being resized,
+//! which is why it reads as a pill changing size rather than as material giving way.
+//! Issue #428 asks for the other thing: a silhouette that changes continuously,
+//! compresses, stretches, leans and recovers.
+//!
+//! The representation is one sampled closed contour: the capsule the renderers already
+//! paint, displaced along its own inward and outward normals. Three properties make it
+//! usable on all three renderers:
+//!
+//! - It is a `Vec<(f64, f64)>` in the layout's own coordinate space, so a renderer
+//!   walks it with the path primitives it already has. No renderer learns a new curve
+//!   API, and none of them invents its own motion.
+//! - The sample count is fixed, so the per-frame cost is flat. Every sample is one
+//!   closed-form ray cast, with no iteration.
+//! - At rest the displacement is exactly zero, so the contour *is* the capsule the
+//!   pill paints today, sampled. An idle pill does not change shape at all.
+//!
+//! Why a perturbed capsule rather than a superellipse or a spline: the pill is a
+//! capsule -- a rectangle inflated by a disc -- and a capsule's end caps are true
+//! semicircles joined to straight runs, which is a shape no single superellipse
+//! reproduces at the pill's real proportions. Displacing the capsule along its normal
+//! keeps every property the renderers already rely on (the extremes stay on the box,
+//! the caps stay circular) while letting the profile be any smooth function of angle.
+//!
+//! Borrowed from the Liquid Glass interaction language and reimplemented here: the
+//! material is treated as continuous and incompressible, so a push has to go
+//! somewhere. A side that is pressed dents, and the free perpendicular axis bulges to
+//! take up the volume, with both lobes smooth in angle so the silhouette never has a
+//! crease where one ends and the other begins.
+
+use std::f64::consts::PI;
+
+/// How many points one contour carries.
+///
+/// Even and a multiple of four, so every quadrant gets the same samples and the four
+/// axis extremes are always hit exactly. At the smallest pill (32px tall) a sample
+/// step is about 2px along the cap, which is below the visible curvature of a 16px
+/// arc and keeps the whole path a fixed 48-segment walk on every platform.
+pub const CONTOUR_SAMPLES: usize = 48;
+
+/// The most a pressed side dents, as a fraction of the body's half-extent on that
+/// axis, at full engagement.
+///
+/// Small on purpose. The pill is 32px tall at its collapsed size, so a 6% dent on the
+/// short axis is about 1px: visible as a shape giving way, invisible as content
+/// moving. The same fraction on the long axis is about 3.6px, which is the difference
+/// between a pill and a pill being pushed.
+pub const CONTOUR_DENT: f64 = 0.075;
+
+/// The most the free perpendicular axis bulges, as a fraction of its half-extent.
+///
+/// Slightly larger than the dent, because the short axis is where the volume is
+/// visible: a dent on the long axis pushes out the short one, and the pill reads as
+/// fattening rather than thinning.
+pub const CONTOUR_BULGE: f64 = 0.10;
+
+/// The most a lean may displace a sample, as a fraction of the body's short side.
+pub const CONTOUR_MAX_LEAN: f64 = 0.09;
+
+/// A closed silhouette in the layout's coordinate space.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Contour {
+    points: Vec<(f64, f64)>,
+}
+
+impl Contour {
+    /// The points, in order. The closing edge is implicit.
+    pub fn points(&self) -> &[(f64, f64)] {
+        &self.points
+    }
+
+    /// Walk the contour with `segment` called once per edge, closing edge last.
+    ///
+    /// A renderer's `line_to` loop is this function; keeping the closing edge here
+    /// means no renderer has to remember to add it, which is the one edge a hand-written
+    /// loop drops and a fill rule then hides while a stroke shows it.
+    pub fn for_each_segment(&self, mut segment: impl FnMut((f64, f64), (f64, f64))) {
+        if self.points.len() < 2 {
+            return;
+        }
+        for index in 0..self.points.len() {
+            let from = self.points[index];
+            let to = self.points[(index + 1) % self.points.len()];
+            segment(from, to);
+        }
+    }
+
+    /// The same silhouette pulled `inset` toward its centre.
+    ///
+    /// The renderers draw the border and the contact ring *inside* the body, so they
+    /// need the body's shape slightly smaller. Displacing each sample along the normal
+    /// of its two neighbours keeps the inset following the dent rather than filling it
+    /// back in, which a bounding-box inset does.
+    ///
+    /// A non-positive or non-finite inset returns the outline unchanged, so a caller
+    /// cannot accidentally grow the shape past the body it belongs to.
+    pub fn inset(&self, inset: f64) -> Self {
+        if !(inset > 0.0) || !inset.is_finite() || self.points.len() < 3 {
+            return self.clone();
+        }
+        let count = self.points.len();
+        let mut points = Vec::with_capacity(count);
+        for index in 0..count {
+            let previous = self.points[(index + count - 1) % count];
+            let current = self.points[index];
+            let next = self.points[(index + 1) % count];
+            // The tangent through the neighbours, turned a quarter turn, is the inward
+            // normal for a contour wound the way this one is: screen space has y
+            // growing downward, so the turning direction is the other way round from a
+            // mathematical axes set. Getting this sign wrong grows the shape instead of
+            // shrinking it, which is exactly what the ring would then draw. Normalising
+            // per sample keeps adjacent samples parallel, so the inset is the same
+            // distance everywhere instead of pinching at the denser arcs.
+            let (tangent_x, tangent_y) = (next.0 - previous.0, next.1 - previous.1);
+            let length = (tangent_x * tangent_x + tangent_y * tangent_y).sqrt();
+            if length <= f64::EPSILON {
+                points.push(current);
+                continue;
+            }
+            points.push((
+                current.0 - tangent_y / length * inset,
+                current.1 + tangent_x / length * inset,
+            ));
+        }
+        Self { points }
+    }
+
+    /// The bounding box of the sampled points.
+    ///
+    /// Not the laid-out rectangle, and deliberately not what drives the hit region:
+    /// the contour is a paint-time shape and the clickable area stays the body
+    /// rectangle, so a deformed pill never moves where the user can click.
+    pub fn bounds(&self) -> (f64, f64, f64, f64) {
+        let mut min_x = f64::INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        for (x, y) in &self.points {
+            min_x = min_x.min(*x);
+            min_y = min_y.min(*y);
+            max_x = max_x.max(*x);
+            max_y = max_y.max(*y);
+        }
+        (min_x, min_y, max_x, max_y)
+    }
+}
+
+/// What the silhouette is being asked to do this frame.
+///
+/// Every field is already normalised by the caller, so this type does no measuring and
+/// holds no history: the same input always produces the same contour, which is what
+/// lets a renderer draw from it at frame rate and a test assert on it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ContourShape {
+    /// Engagement per axis, 0..1, the same depths the body rectangle is built from.
+    pub depth_x: f64,
+    pub depth_y: f64,
+    /// The side being pressed per axis: `-1`, `+1`, or `0`.
+    pub toward_x: i8,
+    pub toward_y: i8,
+    /// Lean along each axis, `-1..1`.
+    ///
+    /// A positive x leans the material toward larger x, which is what travelling right
+    /// along a boundary looks like. Read only while something is engaged, so reduced
+    /// motion (which zeroes both depths) cannot leave a leaning shape behind.
+    pub lean_x: f64,
+    pub lean_y: f64,
+}
+
+impl ContourShape {
+    /// Nothing engaged: the rest silhouette.
+    pub const REST: Self = Self {
+        depth_x: 0.0,
+        depth_y: 0.0,
+        toward_x: 0,
+        toward_y: 0,
+        lean_x: 0.0,
+        lean_y: 0.0,
+    };
+
+    /// Whether this produces the rest shape, so a caller can skip the walk entirely.
+    pub fn is_rest(&self) -> bool {
+        !(self.depth_x > 0.0) && !(self.depth_y > 0.0)
+    }
+}
+
+/// One sample of the capsule: a point, and the outward unit normal there.
+struct CapsuleSample {
+    x: f64,
+    y: f64,
+    normal_x: f64,
+    normal_y: f64,
+}
+
+/// Build the silhouette for one frame.
+///
+/// `x`, `y`, `w`, `h` and `radius` are the body the renderers already compute, so the
+/// contour sits in the same box the hit region and the platform re-home read. The
+/// contour never leaves that box by more than the bulge it is entitled to: deformation
+/// changes the shape, not the footprint, which is what keeps a paint-time effect from
+/// moving the clickable area.
+pub fn contour(shape: ContourShape, x: f64, y: f64, w: f64, h: f64, radius: f64) -> Contour {
+    if !(w.is_finite() && h.is_finite()) {
+        return Contour { points: Vec::new() };
+    }
+    let (w, h) = (w.max(1.0), h.max(1.0));
+    let radius = if radius.is_finite() {
+        radius.max(0.0).min(w.min(h) * 0.5)
+    } else {
+        0.0
+    };
+    let shape = sanitised(shape);
+    let engaged = !shape.is_rest();
+    let half = (w / 2.0, h / 2.0);
+    let centre = (x + half.0, y + half.1);
+    let lean = if engaged {
+        let reach = (w.min(h) * CONTOUR_MAX_LEAN).max(0.0);
+        (shape.lean_x * reach, shape.lean_y * reach)
+    } else {
+        (0.0, 0.0)
+    };
+
+    let mut points = Vec::with_capacity(CONTOUR_SAMPLES);
+    for index in 0..CONTOUR_SAMPLES {
+        // Clockwise from the right-hand midpoint, the winding the renderers already
+        // draw the capsule in, so a fill and a stroke come out as they did before.
+        let theta = index as f64 / CONTOUR_SAMPLES as f64 * 2.0 * PI;
+        let (sin, cos) = theta.sin_cos();
+        let sample = capsule_sample(half, radius, cos, sin);
+        let mut px = sample.x;
+        let mut py = sample.y;
+        if engaged {
+            // The dent and the bulge are both expressed along the outward normal, so
+            // the profile stays smooth where the two lobes meet.
+            let push = displacement(&shape, half, sample.normal_x, sample.normal_y);
+            px += sample.normal_x * push;
+            py += sample.normal_y * push;
+            // A lean displaces the material along the axis it travels on, weighted by
+            // the perpendicular coordinate, so the silhouette tilts instead of sliding.
+            px += lean.0 * (sample.y / half.1).clamp(-1.0, 1.0);
+            py += lean.1 * (sample.x / half.0).clamp(-1.0, 1.0);
+        }
+        points.push((centre.0 + px, centre.1 + py));
+    }
+    Contour { points }
+}
+
+/// Clamp the shape into the range the sampling math is defined on.
+fn sanitised(shape: ContourShape) -> ContourShape {
+    let unit = |value: f64| {
+        if value.is_finite() {
+            value.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    let signed = |value: i8| value.signum();
+    let lean = |value: f64| {
+        if value.is_finite() {
+            value.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    ContourShape {
+        depth_x: unit(shape.depth_x),
+        depth_y: unit(shape.depth_y),
+        toward_x: signed(shape.toward_x),
+        toward_y: signed(shape.toward_y),
+        lean_x: lean(shape.lean_x),
+        lean_y: lean(shape.lean_y),
+    }
+}
+
+/// The signed displacement along the outward normal for a sample facing
+/// `(normal_x, normal_y)`.
+///
+/// Negative pushes the surface in (a dent), positive pushes it out (a bulge). Both
+/// lobes are squared cosines of the angle to the axis they belong to, which is C1 at
+/// every point including the axis itself, so no sample can land on a crease.
+fn displacement(shape: &ContourShape, half: (f64, f64), normal_x: f64, normal_y: f64) -> f64 {
+    let mut push = 0.0;
+    // The pressed axis dents on the side it was pressed from, and only there.
+    let push_x = shape.depth_x;
+    if push_x > 0.0 {
+        let reach = (normal_x * f64::from(shape.toward_x)).max(0.0);
+        push -= CONTOUR_DENT * half.0 * push_x * reach * reach;
+    }
+    let push_y = shape.depth_y;
+    if push_y > 0.0 {
+        let reach = (normal_y * f64::from(shape.toward_y)).max(0.0);
+        push -= CONTOUR_DENT * half.1 * push_y * reach * reach;
+    }
+    // The free perpendicular axis bulges, scaled by how much volume the dents are
+    // taking up. An axis that is itself pressed has nowhere to give, so it never both
+    // dents and bulges: the same rule `body_rect` applies to the box.
+    if push_y > 0.0 && push_x <= 0.0 {
+        let reach = (normal_x.abs()).min(1.0);
+        push += CONTOUR_BULGE * half.0 * push_y * reach * reach;
+    }
+    if push_x > 0.0 && push_y <= 0.0 {
+        let reach = (normal_y.abs()).min(1.0);
+        push += CONTOUR_BULGE * half.1 * push_x * reach * reach;
+    }
+    push
+}
+
+/// Cast a ray from the centre in direction `(cos, sin)` against the capsule, and
+/// return the boundary point with its outward normal.
+///
+/// The capsule is the Minkowski sum of an inner rectangle with a disc, so the exact
+/// boundary distance is the largest `t` for which the point at `t` is exactly `radius`
+/// from the inner rectangle. That is a quadratic per region, solved directly rather
+/// than iterated: a straight run is one division, a cap is one square root.
+fn capsule_sample(half: (f64, f64), radius: f64, cos: f64, sin: f64) -> CapsuleSample {
+    let inner = ((half.0 - radius).max(0.0), (half.1 - radius).max(0.0));
+    let ax = cos.abs();
+    let ay = sin.abs();
+    let sign_x = if cos < 0.0 { -1.0 } else { 1.0 };
+    let sign_y = if sin < 0.0 { -1.0 } else { 1.0 };
+
+    // The straight run on each axis is the stretch of the ray that reaches the box
+    // edge before the cap: on x that is `t = half.0 / ax` while the far coordinate is
+    // still inside the inner band.
+    let side_x = if ax > f64::EPSILON {
+        let t = half.0 / ax;
+        (t * ay <= inner.1).then_some(t)
+    } else {
+        None
+    };
+    let side_y = if ay > f64::EPSILON {
+        let t = half.1 / ay;
+        (t * ax <= inner.0).then_some(t)
+    } else {
+        None
+    };
+    if let Some(t) = side_x {
+        return CapsuleSample {
+            x: t * cos,
+            y: t * sin,
+            normal_x: sign_x,
+            normal_y: 0.0,
+        };
+    }
+    if let Some(t) = side_y {
+        return CapsuleSample {
+            x: t * cos,
+            y: t * sin,
+            normal_x: 0.0,
+            normal_y: sign_y,
+        };
+    }
+
+    // Otherwise the ray meets a cap: the point where it is `radius` from the corner of
+    // the inner rectangle. Solving |t*u - inner|^2 = radius^2 for the positive root.
+    let quadratic_b = ax * inner.0 + ay * inner.1;
+    let inner_sq = inner.0 * inner.0 + inner.1 * inner.1;
+    let discriminant = (quadratic_b * quadratic_b - inner_sq + radius * radius).max(0.0);
+    let t = quadratic_b + discriminant.sqrt();
+    let offset_x = t * ax - inner.0;
+    let offset_y = t * ay - inner.1;
+    let length = (offset_x * offset_x + offset_y * offset_y).sqrt();
+    if length <= f64::EPSILON {
+        return CapsuleSample {
+            x: t * cos,
+            y: t * sin,
+            normal_x: sign_x * ax,
+            normal_y: sign_y * ay,
+        };
+    }
+    CapsuleSample {
+        x: t * cos,
+        y: t * sin,
+        normal_x: sign_x * offset_x / length,
+        normal_y: sign_y * offset_y / length,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const W: f64 = 120.0;
+    const H: f64 = 32.0;
+
+    fn rest() -> Contour {
+        contour(ContourShape::REST, 0.0, 0.0, W, H, H / 2.0)
+    }
+
+    fn pressed(shape: ContourShape) -> Contour {
+        contour(shape, 0.0, 0.0, W, H, H / 2.0)
+    }
+
+    /// The silhouette a renderer walks has one point per sample and a closing edge.
+    #[test]
+    fn a_contour_closes_on_itself() {
+        let shape = rest();
+        assert_eq!(shape.points().len(), CONTOUR_SAMPLES);
+        let mut segments = 0;
+        shape.for_each_segment(|_, _| segments += 1);
+        // Every point has exactly one outgoing edge, including the last one back to
+        // the first: a missing closing edge leaves a gap the fill rule papers over and
+        // a stroke shows.
+        assert_eq!(segments, CONTOUR_SAMPLES);
+    }
+
+    /// At rest the contour is the capsule, exactly, on all four extremes.
+    ///
+    /// This is the property that keeps an idle pill pixel-identical: the samples land
+    /// on the box at the axis midpoints and on the arc radius at the corners, which is
+    /// the path both cairo and Direct2D produced before this file existed.
+    #[test]
+    fn the_rest_contour_is_the_capsule() {
+        let (min_x, min_y, max_x, max_y) = rest().bounds();
+        assert!((min_x - 0.0).abs() < 1e-9, "left {min_x}");
+        assert!((min_y - 0.0).abs() < 1e-9, "top {min_y}");
+        assert!((max_x - W).abs() < 1e-9, "right {max_x}");
+        assert!((max_y - H).abs() < 1e-9, "bottom {max_y}");
+    }
+
+    /// Every rest sample sits on the capsule boundary, not inside or outside it.
+    ///
+    /// Checked against the definition rather than against the code that produced it:
+    /// the distance from each point to the inner rectangle must be the cap radius.
+    #[test]
+    fn every_rest_sample_is_on_the_capsule_boundary() {
+        let radius = H / 2.0;
+        let inner = ((W / 2.0 - radius).max(0.0), (H / 2.0 - radius).max(0.0));
+        let (cx, cy) = (W / 2.0, H / 2.0);
+        for (x, y) in rest().points() {
+            let dx = (x - cx).abs() - inner.0;
+            let dy = (y - cy).abs() - inner.1;
+            let distance = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt();
+            assert!(
+                (distance - radius).abs() < 1e-6,
+                "sample ({x}, {y}) is {distance} from the inner rect, not {radius}"
+            );
+        }
+    }
+
+    /// A press dents the side it was pressed from and leaves the far side alone.
+    #[test]
+    fn a_press_dents_one_side_only() {
+        let shape = pressed(ContourShape {
+            depth_x: 1.0,
+            toward_x: 1,
+            ..ContourShape::REST
+        });
+        let (min_x, _, max_x, _) = shape.bounds();
+        // Pressed toward larger x, so the right-hand extreme gives way and the left one
+        // stays exactly where the layout put it.
+        assert!(max_x < W - 1.0, "the pressed side did not dent: {max_x}");
+        assert!(
+            (min_x - 0.0).abs() < 1e-9,
+            "the far side moved, which a dent must not do: {min_x}"
+        );
+    }
+
+    /// The free perpendicular axis bulges to take up the volume.
+    #[test]
+    fn the_free_axis_bulges_while_the_pressed_one_dents() {
+        let shape = pressed(ContourShape {
+            depth_x: 1.0,
+            toward_x: 1,
+            ..ContourShape::REST
+        });
+        let (_, min_y, _, max_y) = shape.bounds();
+        // Pressed on x, so y is free and grows on both sides: the pill fattens.
+        assert!(min_y < -0.5, "the top did not bulge: {min_y}");
+        assert!(max_y > H + 0.5, "the bottom did not bulge: {max_y}");
+    }
+
+    /// A pill wedged on both axes compresses on both and bulges on neither.
+    ///
+    /// This is the corner case: there is no free axis to give into, so the shape must
+    /// not grow in the one place it should look most squeezed.
+    #[test]
+    fn a_two_axis_press_grows_on_neither_axis() {
+        let shape = pressed(ContourShape {
+            depth_x: 1.0,
+            depth_y: 1.0,
+            toward_x: 1,
+            toward_y: 1,
+            ..ContourShape::REST
+        });
+        let (_, min_y, max_x, max_y) = shape.bounds();
+        assert!(max_x < W, "the pressed x did not dent: {max_x}");
+        assert!(min_y >= -1e-9, "the pressed y bulged the top: {min_y}");
+        assert!(
+            max_y <= H + 1e-9,
+            "the pressed y bulged the bottom: {max_y}"
+        );
+    }
+
+    /// Engagement ramps continuously from nothing, so no frame can jump.
+    ///
+    /// Sampled across the whole range: adjacent engagement steps must stay within a
+    /// pixel of each other, which is what "no discontinuity when a boundary enters
+    /// influence" means in measurable terms.
+    #[test]
+    fn engagement_ramps_without_a_jump() {
+        let mut previous: Option<Contour> = None;
+        let mut steps = 0;
+        for index in 0..=40 {
+            let depth = index as f64 / 40.0;
+            let shape = pressed(ContourShape {
+                depth_x: depth,
+                toward_x: 1,
+                ..ContourShape::REST
+            });
+            if let Some(before) = previous {
+                for (a, b) in before.points().iter().zip(shape.points()) {
+                    let moved = ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
+                    assert!(
+                        moved < 1.0,
+                        "a {:.3} engagement step moved a sample {moved} at depth {depth}",
+                        depth - 0.025
+                    );
+                }
+            }
+            previous = Some(shape);
+            steps += 1;
+        }
+        assert_eq!(steps, 41);
+    }
+
+    /// Lean tilts the silhouette and leaves its footprint where the layout put it.
+    #[test]
+    fn lean_tilts_without_growing_the_box() {
+        let leaning = pressed(ContourShape {
+            depth_y: 1.0,
+            toward_y: 1,
+            lean_x: 1.0,
+            ..ContourShape::REST
+        });
+        let (min_x, _, max_x, _) = leaning.bounds();
+        // Two things are allowed to take a sample past the box on this axis, and only
+        // those two: the bulge the free axis is entitled to, and the lean shear. The
+        // bound is their sum, so a shape that grew for any other reason fails here.
+        let bulge = CONTOUR_BULGE * (W / 2.0);
+        let reach = W.min(H) * CONTOUR_MAX_LEAN + 1e-6;
+        let allowed = bulge + reach;
+        assert!(
+            min_x >= -allowed,
+            "leaned past the box on the left: {min_x}"
+        );
+        assert!(
+            max_x <= W + allowed,
+            "leaned past the box on the right: {max_x}"
+        );
+        // And the two ends must move in opposite directions, which a translation
+        // cannot do. Comparing the top and bottom rows of samples.
+        let top: Vec<_> = leaning
+            .points()
+            .iter()
+            .filter(|(_, y)| *y < H * 0.25)
+            .collect();
+        let bottom: Vec<_> = leaning
+            .points()
+            .iter()
+            .filter(|(_, y)| *y > H * 0.75)
+            .collect();
+        let mean = |row: &[&(f64, f64)]| {
+            row.iter().map(|(x, _)| *x).sum::<f64>() / row.len().max(1) as f64
+        };
+        assert!(
+            (mean(&top) - mean(&bottom)).abs() > 1.0,
+            "the ends did not tilt apart"
+        );
+    }
+
+    /// Reduced motion passes zeroed depths and must get the rest contour exactly.
+    #[test]
+    fn a_reduced_motion_frame_is_the_rest_contour() {
+        // The caller zeroes the depths and leaves the lean in place, which is the case
+        // that must not reshape the outline: a user who asked for less motion must not
+        // see a leaning pill.
+        let calm = pressed(ContourShape {
+            toward_x: 1,
+            lean_x: 1.0,
+            ..ContourShape::REST
+        });
+        assert_eq!(calm, rest());
+    }
+
+    /// An inset pulls the silhouette inward by the distance it was given.
+    ///
+    /// The border and the contact ring are drawn inside the body, so an inset that grew
+    /// the shape would put them outside it. Checked on the extremes, where the distance
+    /// is unambiguous.
+    #[test]
+    fn an_inset_pulls_the_outline_inward() {
+        let outer = rest();
+        let inner = outer.inset(0.5);
+        let (omin_x, omin_y, omax_x, omax_y) = outer.bounds();
+        let (imin_x, imin_y, imax_x, imax_y) = inner.bounds();
+        assert!(
+            (imin_x - omin_x - 0.5).abs() < 0.02,
+            "left moved to {imin_x}"
+        );
+        assert!(
+            (imin_y - omin_y - 0.5).abs() < 0.02,
+            "top moved to {imin_y}"
+        );
+        assert!(
+            (omax_x - imax_x - 0.5).abs() < 0.02,
+            "right moved to {imax_x}"
+        );
+        assert!(
+            (omax_y - imax_y - 0.5).abs() < 0.02,
+            "bottom moved to {imax_y}"
+        );
+        // A dented outline must stay dented: an inset of a pressed pill is not the inset
+        // of a rest pill.
+        let pressed = pressed(ContourShape {
+            depth_x: 1.0,
+            toward_x: 1,
+            ..ContourShape::REST
+        });
+        assert_ne!(pressed.inset(0.5), inner);
+    }
+
+    /// An inset that would grow the shape, or is malformed, is refused.
+    #[test]
+    fn a_non_positive_inset_is_refused() {
+        let outer = rest();
+        for inset in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(outer.inset(inset), outer, "inset {inset}");
+        }
+    }
+
+    /// A degenerate box produces no points rather than NaN coordinates.
+    ///
+    /// The renderers call this every frame, including on the frame the density or the
+    /// arrangement changes and a size has not been measured yet.
+    #[test]
+    fn a_malformed_box_produces_no_points() {
+        for (w, h) in [
+            (f64::NAN, 32.0),
+            (120.0, f64::INFINITY),
+            (f64::NEG_INFINITY, f64::NAN),
+        ] {
+            assert!(contour(ContourShape::REST, 0.0, 0.0, w, h, 4.0)
+                .points()
+                .is_empty());
+        }
+        // A zero box still yields finite points: the renderers hit this on the frame a
+        // pill is first allocated, and a NaN there paints a corrupted surface.
+        let tiny = contour(ContourShape::REST, 0.0, 0.0, 0.0, 0.0, 0.0);
+        assert_eq!(tiny.points().len(), CONTOUR_SAMPLES);
+        assert!(tiny
+            .points()
+            .iter()
+            .all(|(x, y)| x.is_finite() && y.is_finite()));
+    }
+
+    /// A square pill stays inside its box, which a cap radius of half the side makes
+    /// degenerate: the inner rectangle collapses to a point.
+    #[test]
+    fn a_square_pill_does_not_fold_through_itself() {
+        let shape = contour(ContourShape::REST, 0.0, 0.0, 32.0, 32.0, 16.0);
+        let (min_x, min_y, max_x, max_y) = shape.bounds();
+        assert!((min_x - 0.0).abs() < 1e-9, "left {min_x}");
+        assert!((min_y - 0.0).abs() < 1e-9, "top {min_y}");
+        assert!((max_x - 32.0).abs() < 1e-9, "right {max_x}");
+        assert!((max_y - 32.0).abs() < 1e-9, "bottom {max_y}");
+    }
+}

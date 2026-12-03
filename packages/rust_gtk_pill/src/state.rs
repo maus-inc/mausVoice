@@ -395,6 +395,71 @@ impl PillState {
         }
     }
 
+    /// Whether this frame has anything new to show.
+    ///
+    /// The GTK frame timer used to queue a draw unconditionally, because gating on the
+    /// boundary shape alone left the audio meter, the flame, the banner spring and the
+    /// scroll offset stale: none of them reaches the canvas any other way. That made
+    /// the pill repaint at frame rate forever, including at rest, which is the cost
+    /// issue #428 rules out ("no unnecessary redraw after deformation finishes").
+    ///
+    /// This is the accurate version of that gate: every animation the tick advances,
+    /// plus the boundary shape, plus the phase-driven loops that never stop while they
+    /// run. It is deliberately permissive. A missed term costs a stale frame, which is
+    /// the bug the unconditional redraw was papering over, so anything that moves the
+    /// canvas belongs here and the tests below name what does.
+    pub(crate) fn needs_frame(&self) -> bool {
+        if self.phase.get() != Phase::Idle {
+            return true;
+        }
+        if self.assistant_active.get() || self.assistant_review.borrow().is_some() {
+            return true;
+        }
+        if self.dragging.get() || self.long_press_active.get() || self.ring.locate_active() {
+            return true;
+        }
+        if self.ring.alpha() > 0.0 || self.ring.arm_t() > 0.0 {
+            return true;
+        }
+        if rust_pill_shared::pulse_is_running(self.ring.arm_pulse()) {
+            return true;
+        }
+        if self.flame_active.get() || self.fireworks_active.get() {
+            return true;
+        }
+        if self.flash_visible.get() || self.flash_blue_active.get() {
+            return true;
+        }
+        if self.transcript_opacity.get() > 0.001 || self.transcript_has_message.get() {
+            return true;
+        }
+        // The springs the tick advances. Any one of these still moving is a frame.
+        let moving = [
+            self.expand_velocity.get(),
+            self.tooltip_velocity.get(),
+            self.panel_open_velocity.get(),
+            self.kb_button_velocity.get(),
+            self.pause_velocity.get(),
+            self.cancel_velocity.get(),
+            self.flash_velocity.get(),
+            self.inflate_velocity.get(),
+            self.draw_w_velocity.get(),
+            self.draw_h_velocity.get(),
+            self.drag_label_velocity.get(),
+        ];
+        if moving.iter().any(|velocity| *velocity != 0.0) {
+            return true;
+        }
+        if self.selector_placement.borrow().blend_velocity() != 0.0 {
+            return true;
+        }
+        // The two shape sources: a display seam and a window boundary.
+        if self.crossing.borrow().animating() || self.boundary.borrow().needs_frame() {
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn content_offset(&self) -> (f64, f64) {
         content_origin(
             self.alloc_width.get(),

@@ -622,11 +622,15 @@ fn frame_tick(
     if let Some(gdk_win) = win_tick.window() {
         input::update_input_region(&gdk_win, state_tick);
     }
-    // Unconditional, because this timer is the only thing that repaints what
-    // `tick` advances: the audio meter, the flame, the banner spring and the
-    // scroll offset all move here and none of them reach GTK any other way. A
-    // gate on the boundary alone left every one of those stale on a visible pill.
-    da.queue_draw();
+    // This timer is the only thing that repaints what `tick` advances: the audio
+    // meter, the flame, the banner spring and the scroll offset all move here and
+    // none of them reach GTK any other way. So the gate has to name every one of
+    // them, which is what `needs_frame` does; gating on the boundary shape alone left
+    // them stale, and drawing unconditionally repainted a resting pill at frame rate
+    // forever. Issue #428 rules out the second one by name.
+    if state_tick.needs_frame() {
+        da.queue_draw();
+    }
     ControlFlow::Continue
 }
 
@@ -695,6 +699,10 @@ fn wire_entry_and_keys(wiring: Wiring) {
         let width_before = state_draw.tooltip_width.get();
         let flash_before = input::flash_click_signature(&state_draw);
         draw::draw_all(cr, &state_draw);
+        // What just reached the screen, for the boundary rig's redraw gate. Recorded
+        // here and not in the tick: marking before the draw pass consumes the change
+        // and the deformed frame is then considered painted and never redrawn.
+        state_draw.boundary.borrow().mark_painted();
         if let Err(error) = cr.status() {
             let now = Instant::now();
             if last_draw_error

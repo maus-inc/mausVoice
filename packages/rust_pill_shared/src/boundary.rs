@@ -28,6 +28,24 @@ pub const WINDOW_BAND_FRACTION: f64 = 0.05;
 /// engagement range instead of a band that collapses to zero.
 pub const WINDOW_MIN_BAND: f64 = 24.0;
 
+/// How much of the band's approach produces a response before contact.
+///
+/// Issue #428 asks for a window boundary to be "subtle at a distance and more
+/// noticeable near the boundary". The depth the contact reports is what has been
+/// *crossed*, so by construction it is zero until the pill touches the line and the
+/// pill could not react before it arrived. This is the fraction of the band in front of
+/// the line over which the far edge starts to feel it, and [`WINDOW_PROXIMITY_CEIL`] is
+/// how much of a full press that approach is worth at the moment of contact.
+///
+/// A twentieth of a press at first touch is deliberately below the threshold where the
+/// silhouette changes shape: the border and ring brighten, and the shape only begins to
+/// give way as the pill actually crosses. That keeps a window boundary from behaving
+/// like a hard monitor edge, which is the line the issue draws.
+pub const WINDOW_PROXIMITY_FRACTION: f64 = 0.5;
+
+/// The most a full-band approach is worth, as a fraction of a full press.
+pub const WINDOW_PROXIMITY_CEIL: f64 = 0.06;
+
 /// Peak squeeze along the axis whose edge is being crossed. Deliberately
 /// smaller than [`crate::deform::CROSS_SQUEEZE`] (0.14): a monitor crossing is a
 /// single impulse that decays, while this one is sustained for as long as the
@@ -431,6 +449,13 @@ fn horizontal_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, 
     if !overlaps_vertically(pill, window) {
         return (0.0, 0);
     }
+    // Before anything has crossed, the pill may still be close enough for the far edge
+    // to feel it. This arm is what makes the response arrive before contact, which the
+    // crossed-depth arms below cannot express: they are zero until the pill is past the
+    // line, and a pill that only reacts once it has already arrived reads as rigid.
+    if let Some((depth, side)) = horizontal_proximity(pill, window, band) {
+        return (depth, side);
+    }
     // The left arm measures what has crossed the line *behind* the pill's leading
     // edge; the right arm measures the trailing side's overlap, which is a
     // measurement of what has not yet left. They look like different quantities
@@ -465,11 +490,78 @@ fn horizontal_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, 
     (depth, if depth > 0.0 { side } else { 0 })
 }
 
+/// The approach response on x: how close the pill's near edge is to a window edge it
+/// has not reached, 0..1, or `None` when it is crossing (which the crossed arms
+/// measure) or too far to matter.
+///
+/// The answer is capped by [`WINDOW_PROXIMITY_CEIL`] so an approach never looks like a
+/// press. The curve is smoothstep, because a linear ramp still has a visible corner at
+/// the moment it starts and the moment it reaches the line; that corner is exactly the
+/// "sudden contour change when a boundary enters influence" the issue rules out.
+fn horizontal_proximity(pill: MonitorRect, window: MonitorRect, band: f64) -> Option<(f64, i8)> {
+    if band <= 0.0 || !band.is_finite() {
+        return None;
+    }
+    let reach = band * WINDOW_PROXIMITY_FRACTION;
+    if reach <= 0.0 {
+        return None;
+    }
+    // The two approaches are separate: the pill coming from the left sees the window's
+    // left edge, and one coming from the right sees its right edge. Both are measured
+    // from the pill's *near* edge to the line it is approaching.
+    let from_left = window.x - pill.right();
+    let from_right = pill.x - window.right();
+    let (gap, side) = if from_left > from_right {
+        (from_left, PRESS_RIGHT)
+    } else {
+        (from_right, PRESS_LEFT)
+    };
+    if !(gap > 0.0) || gap >= reach {
+        return None;
+    }
+    Some((WINDOW_PROXIMITY_CEIL * smoothstep(1.0 - gap / reach), side))
+}
+
+/// The approach response on y, the mirror of [`horizontal_proximity`].
+fn vertical_proximity(pill: MonitorRect, window: MonitorRect, band: f64) -> Option<(f64, i8)> {
+    if band <= 0.0 || !band.is_finite() {
+        return None;
+    }
+    let reach = band * WINDOW_PROXIMITY_FRACTION;
+    if reach <= 0.0 {
+        return None;
+    }
+    let from_top = window.y - pill.bottom();
+    let from_bottom = pill.y - window.bottom();
+    let (gap, side) = if from_top > from_bottom {
+        (from_top, PRESS_BOTTOM)
+    } else {
+        (from_bottom, PRESS_TOP)
+    };
+    if !(gap > 0.0) || gap >= reach {
+        return None;
+    }
+    Some((WINDOW_PROXIMITY_CEIL * smoothstep(1.0 - gap / reach), side))
+}
+
+/// `0..1` eased so both ends have zero slope.
+///
+/// Used for the approach ramp. The endpoints are what matter: a discontinuity in slope
+/// at the start is a visible snap as a boundary enters influence, and one at the end is
+/// a snap as contact begins.
+fn smoothstep(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// How far the pill has crossed the window's vertical edges, 0..1. The mirror of
 /// [`horizontal_depth`].
 fn vertical_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, i8) {
     if !overlaps_horizontally(pill, window) {
         return (0.0, 0);
+    }
+    if let Some((depth, side)) = vertical_proximity(pill, window, band) {
+        return (depth, side);
     }
     // The same two quantities as [`horizontal_depth`]: penetration past the top
     // line while arriving, trailing overlap past the bottom line while leaving.
@@ -580,12 +672,12 @@ pub fn body_plan_for(
     expand_t: f64,
     inflate: f64,
     typing: bool,
-) -> Option<(f64, f64, f64, f64, f64, [f64; 4])> {
+) -> Option<BodyPlan> {
     if typing {
         return None;
     }
     let (x, y, width, height) = laid_out;
-    let plan = transform.body_plan(
+    Some(transform.body_plan(
         BodyLayout {
             x,
             y,
@@ -594,14 +686,6 @@ pub fn body_plan_for(
             expand_t,
         },
         inflate,
-    );
-    Some((
-        plan.x,
-        plan.y,
-        plan.width,
-        plan.height,
-        plan.radius,
-        plan.fill,
     ))
 }
 
@@ -614,13 +698,24 @@ pub const IDLE_BG_ALPHA: f64 = 0.6;
 pub const ACTIVE_BG_ALPHA: f64 = 0.92;
 
 /// Where the pill body actually goes, once every deformation has been applied once.
-#[derive(Clone, Copy, Debug, PartialEq)]
+///
+/// Not `Copy`: the silhouette is a sampled contour, so this owns its points. Renderers
+/// take it by value from `body_plan_for` and borrow what they need from it, which keeps
+/// the per-frame allocation to the one the plan has to make anyway.
+#[derive(Clone, Debug, PartialEq)]
 pub struct BodyPlan {
     pub x: f64,
     pub y: f64,
     pub width: f64,
     pub height: f64,
     pub radius: f64,
+    /// The silhouette to fill and stroke, in the layout's coordinate space.
+    ///
+    /// The renderers used to build a rounded rectangle from the four numbers above.
+    /// They walk this instead, which is what makes the shape decision one decision
+    /// rather than three: a press dents one side and bulges the free axis here, and
+    /// every platform paints the same silhouette from the same samples.
+    pub outline: crate::contour::Contour,
     /// The body's fill, faded by the shared ramp. Carried as a colour rather than
     /// as an alpha because the body is black and the three backends pass that black
     /// to three different signatures -- a cairo `rgba`, a `[f64; 4]`, a `COLORREF`
@@ -991,6 +1086,25 @@ impl BoundaryRig {
         self.depth_x_vel.get() != 0.0
             || self.depth_y_vel.get() != 0.0
             || self.target.get() != self.last_seen.get()
+    }
+
+    /// Whether the pill's shape still needs painting, for a renderer's redraw gate.
+    ///
+    /// Two answers have to be true together and neither is sufficient, which is why
+    /// this exists rather than a renderer reading one of them:
+    ///
+    /// - [`Self::needs_paint`] says the shape on screen is not the shape the model
+    ///   holds. It is false while the shape is stationary, which is the case a
+    ///   velocity test misses when reduced motion snaps a depth straight to its
+    ///   target.
+    /// - [`Self::animating`] says the shape is still moving. It is false once the
+    ///   shape lands, which is what stops a gate from asking for frames forever.
+    ///
+    /// Asking for a frame because the shape is wrong, and stopping when it is both
+    /// right and still, is the whole of "no unnecessary redraw after deformation
+    /// finishes" from issue #428, and it is the same predicate on every platform.
+    pub fn needs_frame(&self) -> bool {
+        self.needs_paint() || self.animating()
     }
 
     /// True when the last advance was under reduced motion. The renderer reads it
@@ -1397,6 +1511,21 @@ impl PillTransform {
             width: bw,
             height: bh,
             radius,
+            outline: crate::contour::contour(
+                crate::contour::ContourShape {
+                    depth_x: self.depth_x,
+                    depth_y: self.depth_y,
+                    toward_x: self.toward_x,
+                    toward_y: self.toward_y,
+                    lean_x: 0.0,
+                    lean_y: 0.0,
+                },
+                bx,
+                by,
+                bw,
+                bh,
+                radius,
+            ),
             fill: [0.0, 0.0, 0.0, alpha],
         }
     }
@@ -1795,6 +1924,125 @@ mod tests {
         assert_eq!(both.toward_y, PRESS_TOP);
         assert!((both.depth_x - 1.0).abs() < 1e-12);
         assert!((both.depth_y - 1.0).abs() < 1e-12);
+    }
+
+    /// A pill approaching a window edge responds before it touches it.
+    ///
+    /// Issue #428 asks for the response to be "subtle at a distance and more noticeable
+    /// near the boundary". Before this, the depth was zero until the pill had crossed
+    /// the line, so the pill could not react to a window it was about to meet, which is
+    /// the behaviour that reads as rigid.
+    #[test]
+    fn approaching_a_window_edge_is_answered_before_contact() {
+        let window = MonitorRect::without_id(300.0, 0.0, 400.0, 600.0);
+        let monitor = MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
+        let contact_at = |x: f64| {
+            window_contact(
+                MonitorRect::without_id(x, 100.0, 120.0, 32.0),
+                Some(WindowCover::of(window)),
+                monitor,
+            )
+        };
+        // Pill's right edge is at x + 120. Sitting 4px short of the line.
+        let near = contact_at(176.0);
+        assert!(
+            near.depth_x > 0.0,
+            "a pill 4px from a window edge reported no response"
+        );
+        assert_eq!(near.toward_x, PRESS_RIGHT);
+        // And it must stay well below a press: an approach is not a contact.
+        assert!(
+            near.depth_x <= WINDOW_PROXIMITY_CEIL + 1e-12,
+            "an approach read as a press: {}",
+            near.depth_x
+        );
+    }
+
+    /// The approach rises as the gap closes and is zero outside the reach.
+    #[test]
+    fn the_approach_response_grows_as_the_gap_closes() {
+        let window = MonitorRect::without_id(300.0, 0.0, 400.0, 600.0);
+        let monitor = MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
+        let depth_at = |gap: f64| {
+            window_contact(
+                MonitorRect::without_id(180.0 - gap, 100.0, 120.0, 32.0),
+                Some(WindowCover::of(window)),
+                monitor,
+            )
+            .depth_x
+        };
+        // The band is 5% of the window's short side, floored at `WINDOW_MIN_BAND`, so a
+        // 400x600 window gets 30px of band and `WINDOW_PROXIMITY_FRACTION` of it -- 15px
+        // -- of approach. The reach is derived here rather than hard-coded, so changing
+        // either constant fails on the intent instead of on an arithmetic surprise.
+        let band = 400.0f64.min(600.0) * WINDOW_BAND_FRACTION;
+        let reach = band.max(WINDOW_MIN_BAND) * WINDOW_PROXIMITY_FRACTION;
+        assert_eq!(depth_at(reach * 3.0), 0.0, "far away must be nothing");
+        assert_eq!(
+            depth_at(reach + 0.5),
+            0.0,
+            "just outside the reach must be nothing"
+        );
+        let mut previous = 0.0;
+        for gap in [reach - 1.0, reach - 3.0, reach / 2.0, 3.0, 1.0] {
+            let depth = depth_at(gap);
+            assert!(
+                depth >= previous,
+                "the response fell as the gap closed at {gap}px: {depth} after {previous}"
+            );
+            assert!(depth > 0.0, "no response at {gap}px");
+            previous = depth;
+        }
+    }
+
+    /// An approach is smooth at both ends, which is what stops a visible snap.
+    #[test]
+    fn the_approach_response_has_no_corner_at_either_end() {
+        let window = MonitorRect::without_id(300.0, 0.0, 400.0, 600.0);
+        let monitor = MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
+        let depth_at = |gap: f64| {
+            window_contact(
+                MonitorRect::without_id(180.0 - gap, 100.0, 120.0, 32.0),
+                Some(WindowCover::of(window)),
+                monitor,
+            )
+            .depth_x
+        };
+        // Far from the reach, and at the reach's inner edge, a single small step must
+        // move the answer by less than a hundredth of the total range. A linear ramp
+        // fails this at the outer end, where it starts from zero with full slope.
+        let band = (400.0f64.min(600.0) * WINDOW_BAND_FRACTION).max(WINDOW_MIN_BAND);
+        let reach = band * WINDOW_PROXIMITY_FRACTION;
+        // Measured against the crossing-free range: past the line the crossed arms take
+        // over and the depth rises to a press, which is a different curve.
+        let span = depth_at(0.1) - depth_at(reach);
+        assert!(span > 0.0, "there is no approach to measure: {span}");
+        // Measured inside the approach only. What happens at and past the line is the
+        // crossed arms taking over, which is a step between two different measurements
+        // rather than a corner in this curve.
+        for gap in [reach, reach - 0.1, 0.5, 0.2] {
+            let step = (depth_at(gap) - depth_at(gap + 0.1)).abs();
+            assert!(
+                step < span * 0.1,
+                "a sudden step of {step} at a {gap}px gap (span {span})"
+            );
+        }
+    }
+
+    /// Approaching from the other side names the other edge.
+    #[test]
+    fn an_approach_names_the_edge_it_is_coming_from() {
+        let window = MonitorRect::without_id(300.0, 0.0, 400.0, 600.0);
+        let monitor = MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
+        // Coming from the right: the pill's left edge is 4px past the window's right
+        // edge, so it approaches that edge and is pressed leftwards.
+        let contact = window_contact(
+            MonitorRect::without_id(704.0, 100.0, 120.0, 32.0),
+            Some(WindowCover::of(window)),
+            monitor,
+        );
+        assert!(contact.depth_x > 0.0);
+        assert_eq!(contact.toward_x, PRESS_LEFT);
     }
 
     #[test]

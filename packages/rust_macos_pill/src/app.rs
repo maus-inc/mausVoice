@@ -1317,9 +1317,14 @@ fn finish_frame(ctx: &AppContext, dt: f64, now: f64) {
     // Reset/rehome must finish before the detector seeds its next sample.
     tick_spatial_feedback(ctx.window, &ctx.state, dt, now);
 
-    // Request redraw
-    unsafe {
-        let _: () = msg_send![ctx.view, setNeedsDisplay:YES];
+    // Request a redraw only when the frame has something new to show. The display
+    // link ticks at the refresh rate, so asking every time repainted a resting pill
+    // sixty times a second; the predicate names every animation this tick advances, so
+    // gate it rather than the individual call sites.
+    if ctx.state.needs_frame() {
+        unsafe {
+            let _: () = msg_send![ctx.view, setNeedsDisplay:YES];
+        }
     }
 }
 

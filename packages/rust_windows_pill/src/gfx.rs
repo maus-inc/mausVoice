@@ -380,6 +380,74 @@ impl Gfx {
         }
     }
 
+    /// Build one Direct2D geometry from a sampled contour and hand it to `paint`.
+    ///
+    /// The pill body is a shared contour rather than a rounded rectangle, so the two
+    /// primitives that draw it are geometry-based: a fill and a stroke along the same
+    /// sampled path the GTK and macOS renderers walk. Creation can fail for real
+    /// reasons (device loss, resource exhaustion) on a call that runs every frame, so a
+    /// failure skips the paint instead of panicking: a missing body for one frame is
+    /// invisible beside taking the overlay down.
+    fn with_contour_geometry(
+        &self,
+        outline: &rust_pill_shared::contour::Contour,
+        paint: impl FnOnce(&ID2D1PathGeometry),
+    ) {
+        let points = outline.points();
+        if points.len() < 3 {
+            return;
+        }
+        unsafe {
+            let Ok(geom) = self.factory.CreatePathGeometry() else {
+                return;
+            };
+            let Ok(sink) = geom.Open() else { return };
+            sink.BeginFigure(
+                vec2(points[0].0 as f32, points[0].1 as f32),
+                D2D1_FIGURE_BEGIN_FILLED,
+            );
+            for (x, y) in &points[1..] {
+                sink.AddLine(vec2(*x as f32, *y as f32));
+            }
+            // Closed, not open: the fill rule treats an open figure as implicitly
+            // closed but a stroke does not, so an open one would leave a gap at the
+            // point the contour started from.
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            if sink.Close().is_err() {
+                return;
+            }
+            paint(&geom);
+        }
+    }
+
+    pub(crate) fn fill_contour(
+        &self,
+        outline: &rust_pill_shared::contour::Contour,
+        rgba: [f64; 4],
+    ) {
+        let brush = self.brush(rgba);
+        self.with_contour_geometry(outline, |geom| unsafe {
+            self.rt.FillGeometry(geom, &brush, None);
+        });
+    }
+
+    pub(crate) fn stroke_contour(
+        &self,
+        outline: &rust_pill_shared::contour::Contour,
+        rgba: [f64; 4],
+        width: f64,
+    ) {
+        let brush = self.brush(rgba);
+        self.with_contour_geometry(outline, |geom| unsafe {
+            self.rt.DrawGeometry(
+                geom,
+                &brush,
+                width as f32,
+                self.round_stroke_style().as_ref(),
+            );
+        });
+    }
+
     pub(crate) fn fill_rounded_rect(&self, x: f64, y: f64, w: f64, h: f64, r: f64, rgba: [f64; 4]) {
         let r = r.min(w / 2.0).min(h / 2.0);
         let brush = self.brush(rgba);

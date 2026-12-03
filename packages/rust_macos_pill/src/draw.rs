@@ -191,7 +191,7 @@ fn pill_paint_transform(state: &PillState) -> rust_pill_shared::boundary::PillTr
 /// loading, transcript, controls) and registers the pill's click region.
 fn draw_pill(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     let expand_t = state.expand_t.get();
-    let Some((bx, by, bw, bh, body_radius, fill)) = rust_pill_shared::boundary::body_plan_for(
+    let Some(plan) = rust_pill_shared::boundary::body_plan_for(
         pill_paint_transform(state),
         pill_position(state, ww, wh),
         expand_t,
@@ -200,9 +200,12 @@ fn draw_pill(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     ) else {
         return;
     };
+    let (bx, by, bw, bh) = (plan.x, plan.y, plan.width, plan.height);
+    let body_radius = plan.radius;
+    let fill = plan.fill;
     let emphasis = pill_paint_transform(state);
 
-    gfx::rounded_rect(ctx, bx, by, bw, bh, body_radius);
+    trace_contour(ctx, &plan.outline);
     ctx.set_source_rgba(fill[0], fill[1], fill[2], fill[3]);
     ctx.fill();
 
@@ -231,14 +234,10 @@ fn draw_pill(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         _ => {}
     }
 
-    gfx::rounded_rect(
-        ctx,
-        bx + 0.5,
-        by + 0.5,
-        bw - 1.0,
-        bh - 1.0,
-        (body_radius - 0.5).max(0.0),
-    );
+    // The outline follows the same silhouette inset by half a pixel, so the border is
+    // an even thickness on a dented pill instead of a rounded rectangle drawn over a
+    // shape that has given way.
+    trace_contour(ctx, &plan.outline.inset(0.5));
     ctx.set_source_rgba(
         1.0,
         1.0,
@@ -254,14 +253,7 @@ fn draw_pill(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     let ring_alpha = rust_pill_shared::boundary::CONTACT_RING_ALPHA * emphasis.contact;
     if ring_alpha > 0.0 {
         let ring = rust_pill_shared::boundary::WINDOW_CONTACT_RING_PX;
-        gfx::rounded_rect(
-            ctx,
-            bx + ring / 2.0 + 1.0,
-            by + ring / 2.0 + 1.0,
-            (bw - ring - 2.0).max(1.0),
-            (bh - ring - 2.0).max(1.0),
-            (body_radius - ring / 2.0 - 1.0).max(0.0),
-        );
+        trace_contour(ctx, &plan.outline.inset(ring / 2.0 + 1.0));
         ctx.set_source_rgba(1.0, 1.0, 1.0, ring_alpha.min(1.0));
         ctx.set_line_width(ring);
         ctx.stroke();

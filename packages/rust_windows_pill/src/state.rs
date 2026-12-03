@@ -432,6 +432,13 @@ impl PillState {
         if self.crossing.borrow().animating() {
             return true;
         }
+        // The boundary deformation is a shape of its own: a dent that has been measured
+        // but not yet painted, or a spring still settling toward it. Without this term
+        // the frame that had to show a reduced-motion snap was never asked for, because
+        // nothing was moving and nothing else was dirty.
+        if self.boundary.borrow().needs_frame() {
+            return true;
+        }
         if self.panel_open_velocity.get() != 0.0 {
             return true;
         }
