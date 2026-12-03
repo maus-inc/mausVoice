@@ -3018,17 +3018,18 @@ mod painted_deformation_tests {
         let address = state as *const PillState as usize;
         with_gtk(move || {
             let state = unsafe { &*(address as *const PillState) };
-            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height)
+            let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height)
                 .expect("surface");
             {
+                // `data` below takes a mutable borrow, so the context cannot keep
+                // holding one to the surface: it is dropped before the pixels are
+                // read, which is the same reason the context is scoped here.
                 let cr = cairo::Context::new(&surface).expect("ctx");
                 // No backdrop: the overlay clears itself to transparent with
                 // `Operator::Source`, so coverage is read from the alpha channel.
                 // That is what the window server sees too -- there is no plate
                 // behind it.
                 crate::draw::draw_all(&cr, state);
-                // The context holds a reference to the surface, and `data` refuses
-                // a shared surface, so it has to be gone before the pixels are read.
                 drop(cr);
             }
             let stride = surface.stride() as usize;

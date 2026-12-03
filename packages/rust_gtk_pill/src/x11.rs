@@ -384,7 +384,7 @@ pub(crate) fn application_window_at(
             c"_NET_WM_WINDOW_TYPE_DESKTOP".as_ptr() as *const c_char,
             0,
         );
-        let mut search = CandidateQuery {
+        let search = CandidateQuery {
             xdisplay,
             root,
             point,
