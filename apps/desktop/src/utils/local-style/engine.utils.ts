@@ -90,6 +90,10 @@ const isAlreadyStructuredList = (
   return lines.length > 0 && lines.every((line) => LIST_LINE_RE.test(line));
 };
 
+/** Notes carry `Notes` and `Actions` lines, and a second pass must not add them twice. */
+const hasNoteHeadings = (text: string): boolean =>
+  text.split("\n").some((line) => NOTE_HEADING_RE.test(line.trim()));
+
 const applyParagraphMode = (
   text: string,
   mode: LocalStyleProfile["paragraphs"],
@@ -174,7 +178,9 @@ export const applyLocalStyle = (
   if (profile.format === "bullets") {
     formatted = applyListMarker(formatted, profile.listMarker);
   } else if (profile.format === "notes") {
-    if (noteHeadings && !alreadyStructured) {
+    // A dictation that is all actions is still a list, so the heading check is
+    // about the headings themselves rather than about the list shape.
+    if (noteHeadings && !hasNoteHeadings(formatted)) {
       formatted = applyNoteHeadings(formatted);
     }
     formatted = applyListMarker(formatted, profile.listMarker);

@@ -17,6 +17,7 @@ import {
 import {
   LOCAL_PROFILE_LIMIT,
   LOCAL_PROFILE_NAME_MAX_LENGTH,
+  LOCAL_PROFILE_SCAN_LIMIT,
   type LocalCleanupOptions,
   type LocalGrammarOptions,
   type LocalStyleProfile,
@@ -256,11 +257,6 @@ const localStyleProfileDefinitionSchema = z.object({
   overrides: localStyleProfileOverridesSchema.default({}),
 });
 
-const localStyleProfilesConfigShape = z.object({
-  builtIn: z.unknown().optional(),
-  custom: z.array(z.unknown()).optional(),
-});
-
 export const emptyLocalStyleProfilesConfig = (): LocalStyleProfilesConfig => ({
   builtIn: {},
   custom: [],
@@ -275,14 +271,18 @@ export const emptyLocalStyleProfilesConfig = (): LocalStyleProfilesConfig => ({
 export const normalizeLocalStyleProfilesConfig = (
   value: unknown,
 ): LocalStyleProfilesConfig => {
-  const parsed = localStyleProfilesConfigShape.safeParse(value);
-  if (!parsed.success) return emptyLocalStyleProfilesConfig();
-  const builtIn = normalizeLocalStyleProfileOverridesByTone(
-    parsed.data.builtIn,
-  );
+  const record =
+    typeof value === "object" && value !== null
+      ? (value as Record<string, unknown>)
+      : {};
+  const builtIn = normalizeLocalStyleProfileOverridesByTone(record.builtIn);
+  // A stored value can be hand-edited, so each half parses on its own. A bad
+  // custom list must not discard the built-in overrides beside it, and the scan
+  // is bounded so an oversized list cannot cost more than the limit it feeds.
+  const stored = Array.isArray(record.custom) ? record.custom : [];
   const seen = new Set<string>();
   const custom: LocalStyleProfileDefinition[] = [];
-  for (const raw of parsed.data.custom ?? []) {
+  for (const raw of stored.slice(0, LOCAL_PROFILE_SCAN_LIMIT)) {
     if (custom.length >= LOCAL_PROFILE_LIMIT) break;
     const definition = localStyleProfileDefinitionSchema.safeParse(raw);
     if (!definition.success) continue;

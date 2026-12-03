@@ -9,6 +9,8 @@
 export const LOCAL_PROFILE_NAME_MAX_LENGTH = 120;
 /** Upper bound on stored profiles, so a hand-edited config cannot stall a load. */
 export const LOCAL_PROFILE_LIMIT = 100;
+/** How many stored entries the normalizer reads, so a bad list stays bounded. */
+export const LOCAL_PROFILE_SCAN_LIMIT = LOCAL_PROFILE_LIMIT * 4;
 
 export type LocalStyleFormat =
   "prose" | "email" | "chat" | "prompt" | "bullets" | "notes";

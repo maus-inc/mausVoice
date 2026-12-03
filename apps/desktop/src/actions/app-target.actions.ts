@@ -183,14 +183,18 @@ export const setAppTargetTone = async (
  */
 export const clearDeletedToneAssignments = async (
   toneIds: ReadonlySet<string>,
-): Promise<void> => {
-  if (toneIds.size === 0) return;
+): Promise<boolean> => {
+  if (toneIds.size === 0) return true;
   const stale = Object.values(getAppState().appTargetById).filter(
     (target) => target.toneId != null && toneIds.has(target.toneId),
   );
+  let cleared = true;
   for (const target of stale) {
-    await setAppTargetTone(target.id, null);
+    // One failed write must not stop the others, and the caller must not report
+    // success while a target still points at the style that is gone.
+    if (!(await setAppTargetTone(target.id, null))) cleared = false;
   }
+  return cleared;
 };
 
 export const setAppTargetPasteKeybind = async (

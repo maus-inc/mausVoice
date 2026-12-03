@@ -203,4 +203,29 @@ describe("restorePunctuation", () => {
     );
     expect(restore(once)).toBe(once);
   });
+
+  it("leaves the first character of a protected span alone", () => {
+    expect(restore("http://example.com is down")).toBe(
+      "http://example.com is down",
+    );
+  });
+
+  it("reads a bare auxiliary and determiner as a command, not a question", () => {
+    expect(restore("do the dishes")).toBe("Do the dishes");
+    expect(restore("do the dishes need washing")).toBe(
+      "Do the dishes need washing?",
+    );
+  });
+
+  it("keeps a thanks the speaker is saying inside the sentence", () => {
+    expect(restore("i just wanted to say thanks for the help today")).toBe(
+      "I just wanted to say thanks for the help today",
+    );
+  });
+
+  it("drops the absorbed conjunction before a dictated break", () => {
+    expect(restore("we shipped the build\nand then we checked the logs")).toBe(
+      "We shipped the build.\nThen we checked the logs",
+    );
+  });
 });

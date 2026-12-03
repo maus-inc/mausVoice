@@ -29,6 +29,8 @@ import type {
 import { applyLocalEdits } from "./edits.utils";
 import { localStyleConfidenceFloor } from "./profiles.utils";
 import { restorePunctuation } from "./punctuation.utils";
+import type { SentenceSpan } from "./sentences.utils";
+import { isProtectedIndex, sentenceSpans } from "./sentences.utils";
 import type { ProtectedSpan, ProtectedSpanKind } from "./protected-spans.utils";
 import {
   findProtectedSpans,
@@ -930,11 +932,6 @@ const tokenBeforeTerminator = (
  * every multi-sentence format folded it into one. Abbreviations are left alone
  * because "e.g. this" is not a new sentence.
  */
-const isProtectedIndex = (
-  spans: readonly ProtectedSpan[],
-  index: number,
-): boolean => spans.some((span) => index >= span.start && index < span.end);
-
 const capitalEdit = (start: number, letter: string): LocalEdit => ({
   start,
   end: start + 1,
@@ -1022,25 +1019,6 @@ const QUESTION_OPENER_RE = new RegExp(
   String.raw`^(?:(?:${AUXILIARY_OPENERS})\s+(?:${QUESTION_SUBJECTS})\b|(?:${WH_OPENERS})\s+(?:${WH_AUXILIARIES})\b)`,
   "iu",
 );
-
-type SentenceSpan = { start: number; end: number };
-
-const sentenceSpans = (
-  text: string,
-  protectedSpans: readonly ProtectedSpan[] = [],
-): SentenceSpan[] => {
-  const spans: SentenceSpan[] = [];
-  let start = 0;
-  for (const match of text.matchAll(/[.!?…。！？]/gu)) {
-    if (isProtectedIndex(protectedSpans, match.index)) continue;
-    const end = match.index + 1;
-    spans.push({ start, end });
-    start = end;
-    while (start < text.length && /\s/u.test(text[start] ?? "")) start += 1;
-  }
-  if (start < text.length) spans.push({ start, end: text.length });
-  return spans;
-};
 
 const QUESTION_MARK_EDIT = {
   ruleId: "punctuation.question-mark",

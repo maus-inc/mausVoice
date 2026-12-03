@@ -337,6 +337,19 @@ describe("local style engine", () => {
     expect(applyLocalStyle(dictated, profile).text).toBe(dictated);
   });
 
+  it("heads a notes dictation that is all action items", () => {
+    const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
+      [NOTES_TONE_ID]: { headings: true, listMarker: "bullet" },
+    });
+    if (!profile) throw new Error("notes profile missing");
+    const text = applyLocalStyle(
+      "- [ ] Call mom\n- [ ] Send the invoice",
+      profile,
+    ).text;
+    expect(text).toBe("Actions\n- [ ] Call mom\n- [ ] Send the invoice");
+    expect(applyLocalStyle(text, profile).text).toBe(text);
+  });
+
   it("formats bullets", () => {
     const result = applyLocalStyleToTone(
       "buy milk. call mom. send the invoice.",
@@ -478,6 +491,17 @@ describe("local style profiles", () => {
       ],
     });
     expect(normalized.custom.map((profile) => profile.id)).toEqual(["safe"]);
+  });
+
+  it("keeps built-in overrides when the custom list is not an array", () => {
+    const normalized = normalizeLocalStyleProfilesConfig({
+      builtIn: { [POLISHED_TONE_ID]: { concision: "strong" } },
+      custom: "not a list",
+    });
+    expect(normalized.builtIn[POLISHED_TONE_ID]).toEqual({
+      concision: "strong",
+    });
+    expect(normalized.custom).toEqual([]);
   });
 
   it("caps the number of stored profiles", () => {

@@ -171,6 +171,34 @@ describe("writing style switch channels share one state transition", () => {
     expect(getAppState().appTargetById.mail.toneId).toBeNull();
   });
 
+  it("clears an app assignment even when the default save fails", async () => {
+    produceAppState((draft) => {
+      draft.userPrefs = { activeToneId: "email" } as NonNullable<
+        typeof draft.userPrefs
+      >;
+      draft.appTargetById.mail = {
+        id: "mail",
+        name: "Mail",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        toneId: "email",
+        iconPath: null,
+        pasteKeybind: null,
+        insertionMethod: null,
+        typingSpeedMs: null,
+      };
+    });
+    setPreferencesMock.mockRejectedValueOnce(new Error("disk unavailable"));
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    try {
+      await deleteTone("email");
+      expect(getAppState().appTargetById.mail.toneId).toBeNull();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
   it("persists the cleared default when deleting the active style", async () => {
     produceAppState((draft) => {
       draft.userPrefs = { activeToneId: "email" } as NonNullable<

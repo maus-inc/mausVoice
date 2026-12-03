@@ -150,7 +150,9 @@ export const setLocalStyleProfiles = (
         preferences.activeToneId = null;
       }
     },
-  ).then(() => clearDeletedToneAssignments(removedToneIds));
+  ).then(async () => {
+    await clearDeletedToneAssignments(removedToneIds);
+  });
 };
 
 export const setLocalStyleProfileOverrides = (

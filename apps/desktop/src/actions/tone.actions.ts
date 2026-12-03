@@ -117,6 +117,12 @@ export const deleteTone = async (id: string): Promise<void> =>
         }
       }, lease);
 
+      // The assignment cleanup belongs to the delete itself, so a failed
+      // default-style save cannot leave an app pointing at a deleted style.
+      const assignmentsCleared = await clearDeletedToneAssignments(
+        new Set([id]),
+      );
+
       try {
         await updateUserPreferences(
           (preferences) => {
@@ -141,8 +147,9 @@ export const deleteTone = async (id: string): Promise<void> =>
         return;
       }
 
-      await clearDeletedToneAssignments(new Set([id]));
-      showSnackbar("Tone deleted successfully", { mode: "success" });
+      if (assignmentsCleared) {
+        showSnackbar("Tone deleted successfully", { mode: "success" });
+      }
     } catch (error) {
       console.error("Failed to delete tone", error);
       showErrorSnackbar(

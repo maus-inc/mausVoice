@@ -4,6 +4,7 @@ import {
   findProtectedSpans,
   overlapsProtectedSpan,
 } from "./protected-spans.utils";
+import { isProtectedIndex, sentenceSpans } from "./sentences.utils";
 
 type Token = { start: number; end: number; lower: string };
 
@@ -276,7 +277,7 @@ const SUBORDINATORS: ReadonlySet<string> = new Set([
   "think",
   "thought",
   "wish",
-  "Wished",
+  "wished",
   "wonder",
   "wondered",
   "as",
@@ -548,6 +549,40 @@ const sentenceStartOf = (
 const tokenWord = (tokens: readonly Token[], index: number): string =>
   tokens[index]?.lower ?? "";
 
+/** Auxiliaries that also open an imperative, so "do the dishes" is a command. */
+const AUXILIARY_IMPERATIVES: ReadonlySet<string> = new Set(["do", "have"]);
+
+const DETERMINERS: ReadonlySet<string> = new Set([
+  "a",
+  "an",
+  "her",
+  "his",
+  "its",
+  "my",
+  "our",
+  "that",
+  "the",
+  "their",
+  "these",
+  "this",
+  "those",
+  "your",
+]);
+
+/**
+ * "do the dishes" is a command with an object, not an inverted question. Only a
+ * bare auxiliary, determiner and noun reads that way, so "do the dishes need
+ * washing" stays a question.
+ */
+const opensImperativeObject = (
+  tokens: readonly Token[],
+  start: number,
+  end: number,
+): boolean =>
+  end - start === 3 &&
+  AUXILIARY_IMPERATIVES.has(tokenWord(tokens, start)) &&
+  DETERMINERS.has(tokenWord(tokens, start + 1));
+
 /** "how many are there": a degree word between the wh-word and the auxiliary. */
 const opensDegreeQuestion = (tokens: readonly Token[], at: number): boolean =>
   DEGREE_WORDS.has(tokenWord(tokens, at)) &&
@@ -565,6 +600,7 @@ const opensQuestion = (
   end: number,
 ): boolean => {
   if (end - start < 2) return false;
+  if (opensImperativeObject(tokens, start, end)) return false;
   const first = tokenWord(tokens, start);
   if (AUXILIARIES.has(first)) {
     return QUESTION_SUBJECTS.has(tokenWord(tokens, start + 1));
@@ -748,6 +784,18 @@ const listImperativeSplit = (
   return !overlapsProtectedSpan(start, verbStart, spans);
 };
 
+/** Verbs that take "thanks" as their object, so it is not a closing there. */
+const THANKS_OBJECT_VERBS: ReadonlySet<string> = new Set([
+  "express",
+  "give",
+  "owe",
+  "said",
+  "say",
+  "says",
+  "send",
+  "sent",
+]);
+
 /** A closing such as "thanks" only closes near the end of the dictation. */
 const isSignOff = (
   tokens: readonly Token[],
@@ -756,7 +804,11 @@ const isSignOff = (
 ): boolean =>
   sinceBoundary >= 5 &&
   SIGN_OFFS.has(tokens[index].lower) &&
-  index >= tokens.length - 3;
+  index >= tokens.length - 3 &&
+  !(
+    tokens[index].lower === "thanks" &&
+    THANKS_OBJECT_VERBS.has(tokenWord(tokens, index - 1))
+  );
 
 const boundaryAt = (
   text: string,
@@ -881,9 +933,20 @@ const assemble = (
     if (boundary.mark !== ",") out = out.replace(/[,;:]$/u, "");
     // A dictated paragraph break is a pause the speaker made. Collapsing it to
     // a space would merge two paragraphs, so the mark goes before the break.
-    const separator = text.slice(cut, boundary.textStart);
+    // The conjunction the cut absorbed is dropped either way, or the break
+    // would carry it into the new sentence.
+    const tokenStart = tokens[boundary.index].start;
+    const absorbed = tokens[boundary.index];
+    // The cut walked back over the whitespace before the token, so that run is
+    // read here and a break the speaker dictated survives the cut.
+    const beforeToken = text.slice(cut, tokenStart);
+    const afterAbsorbed =
+      absorbed.end <= boundary.textStart
+        ? text.slice(absorbed.end, boundary.textStart)
+        : "";
+    const separator = beforeToken + afterAbsorbed;
     out += boundary.mark;
-    out += separator.includes("\n") ? separator : " ";
+    out += separator.includes("\n") ? separator.replace(/[^\S\n]+$/u, "") : " ";
     // A boundary that lands inside quoted, code or dictionary text must not
     // change its case: the speaker's own words are what the span protects.
     const insideSpan = spans.some(
@@ -950,48 +1013,34 @@ const addLeadingAdverbialComma = (
   return `${sentence.slice(0, tokens[0].end)},${after}`;
 };
 
-const sentenceSpans = (text: string): Array<{ start: number; end: number }> => {
-  const spans: Array<{ start: number; end: number }> = [];
-  let start = 0;
-  let cursor = 0;
-  while (cursor < text.length) {
-    if (!/[.!?]/u.test(text.charAt(cursor))) {
-      cursor += 1;
-      continue;
-    }
-    let end = cursor + 1;
-    while (end < text.length && /\s/u.test(text.charAt(end))) end += 1;
-    spans.push({ start, end });
-    start = end;
-    cursor = end;
-  }
-  if (start < text.length) spans.push({ start, end: text.length });
-  return spans;
-};
-
 const withSentenceCommas = (
   text: string,
   capitalize: boolean,
   spans: readonly ProtectedSpan[],
 ): { text: string; changed: boolean } => {
   let changed = false;
-  const rebuilt = sentenceSpans(text)
-    .map((span) => {
-      const original = text.slice(span.start, span.end);
-      // A comma that lands on quoted, code or dictionary text would rewrite the
-      // speaker's own words, so the sentence keeps the punctuation it arrived
-      // with.
-      const isProtected = (start: number, end: number): boolean =>
-        overlapsProtectedSpan(span.start + start, span.start + end, spans);
-      const next = addLeadingAdverbialComma(
-        addGreetingComma(original, capitalize, isProtected),
-        isProtected,
-      );
-      if (next !== original) changed = true;
-      return next;
-    })
-    .join("");
-  return { text: rebuilt, changed };
+  const parts: string[] = [];
+  let cursor = 0;
+  // The splitter leaves the whitespace between sentences out of every span, so
+  // the gap is copied through rather than rebuilt from a join.
+  for (const span of sentenceSpans(text, spans)) {
+    parts.push(text.slice(cursor, span.start));
+    const original = text.slice(span.start, span.end);
+    // A comma that lands on quoted, code or dictionary text would rewrite the
+    // speaker's own words, so the sentence keeps the punctuation it arrived
+    // with.
+    const isProtected = (start: number, end: number): boolean =>
+      overlapsProtectedSpan(span.start + start, span.start + end, spans);
+    const next = addLeadingAdverbialComma(
+      addGreetingComma(original, capitalize, isProtected),
+      isProtected,
+    );
+    if (next !== original) changed = true;
+    parts.push(next);
+    cursor = span.end;
+  }
+  parts.push(text.slice(cursor));
+  return { text: parts.join(""), changed };
 };
 
 /**
@@ -1035,15 +1084,20 @@ export const restorePunctuation = (
     spans,
     options.listMode ?? false,
   );
-  const assembled = capitalize
-    ? capitalizeAt(assemble(trimmed, tokens, boundaries, capitalize, spans), 0)
-    : assemble(trimmed, tokens, boundaries, capitalize, spans);
+  const assembled = assemble(trimmed, tokens, boundaries, capitalize, spans);
+  const capitalized =
+    capitalize && !isProtectedIndex(spans, 0)
+      ? capitalizeAt(assembled, 0)
+      : assembled;
   const sentences = withSentenceCommas(
-    assembled,
+    capitalized,
     capitalize,
     findProtectedSpans(assembled, dictionaryTerms),
   );
-  const spansAfter = sentenceSpans(sentences.text);
+  const spansAfter = sentenceSpans(
+    sentences.text,
+    findProtectedSpans(sentences.text, dictionaryTerms),
+  );
   const lastSpan = spansAfter.at(-1);
   const tail = lastSpan
     ? sentences.text.slice(lastSpan.start, lastSpan.end)
