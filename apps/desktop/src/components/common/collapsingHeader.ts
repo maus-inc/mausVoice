@@ -1,4 +1,7 @@
-import { reducedMotionQuery } from "../../styles/motion";
+import {
+  collapsingHeaderDisabledQuery,
+  reducedMotionQuery,
+} from "../../styles/motion";
 
 export type HeaderMetrics = {
   collapsedHeight: number;
@@ -17,7 +20,18 @@ export const INITIAL_HEADER_METRICS: HeaderMetrics = {
 };
 
 export const COLLAPSING_ATTR = "data-collapsing";
-export const COLLAPSE_ANIM_ATTR = "data-scroll-list-collapse-anim";
+/**
+ * Set once the subtitle has faded out, at half the collapse. Anything in the
+ * subtitle must leave the tab order and the pointer by then, since it is
+ * clipped and invisible but still in the tree.
+ */
+export const SUBTITLE_HIDDEN_ATTR = "data-subtitle-hidden";
+/** The collapse progress at which the subtitle's `clamp(0, 1 - 2p, 1)` reaches zero. */
+const SUBTITLE_HIDDEN_AT = 0.5;
+export const COLLAPSE_ANIM_ATTR = "data-header-collapse-anim";
+
+/** The least the engine needs of the subtitle it takes out of reach. */
+export type InertTarget = { inert: boolean };
 
 export type CollapseScroller = {
   scrollTop: number;
@@ -45,22 +59,42 @@ type ResizeObserverLike = {
 
 type ResizeObserverCtor = new (callback: () => void) => ResizeObserverLike;
 
-export type AttachScrollListCollapseOptions = {
+export type AttachCollapsingHeaderOptions = {
   scroller: CollapseScroller;
+  /**
+   * Reads the visible subtitle, which is marked `inert` once it has faded
+   * out so a control inside it never stays a tab stop while it is clipped
+   * and invisible. Read on every write rather than taken once at attach: the
+   * shell renders the subtitle conditionally, so the node can be replaced
+   * while the band is collapsed, and the one there now is the one to mark.
+   */
+  readSubtitle?: () => InertTarget | null;
   measureElements: readonly (Element | null | undefined)[];
   readMetrics: () => HeaderMetrics;
   onMetrics: (metrics: HeaderMetrics) => void;
   prefersReducedMotion?: () => boolean;
   mediaQuery?: CollapseMediaQuery | null;
+  /**
+   * The window query under which the band must not collapse at all. Matches
+   * the page shell's rule for the same breakpoint; the engine writes no
+   * progress and no subtitle state while it matches.
+   */
+  disabledQuery?: CollapseMediaQuery | null;
   /** Pass `null` to skip ResizeObserver (tests / no-RO fallback). */
   resizeObserver?: ResizeObserverCtor | null;
   requestFrame?: (callback: FrameRequestCallback) => number;
   cancelFrame?: (handle: number) => void;
 };
 
-export type ScrollListCollapseHandle = {
+export type CollapsingHeaderHandle = {
   disconnect: () => void;
   refresh: () => void;
+  /**
+   * Re-applies the subtitle's hidden state to the node the getter returns now.
+   * The shell calls it after a commit that mounts or replaces the subtitle,
+   * which can happen with no scroll to follow.
+   */
+  syncSubtitle: () => void;
   /** Increments on every measure so callers can skip a redundant refresh. */
   readonly generation: number;
 };
@@ -68,45 +102,90 @@ export type ScrollListCollapseHandle = {
 /**
  * Maps scroll position to collapse progress in [0, 1].
  * Reduced-motion users snap: expanded only while parked at the top.
+ * A band that must not collapse has no progress at any scroll position: it
+ * scrolls away expanded instead, so its subtitle stays visible and live.
  */
 export function collapseProgress(
   scrollTop: number,
   collapseDistance: number,
   reducedMotion = false,
+  disabled = false,
 ): number {
+  if (disabled) {
+    return 0;
+  }
   if (collapseDistance <= 0) {
     return 1;
   }
   if (reducedMotion) {
     return scrollTop > 0 ? 1 : 0;
   }
-  if (scrollTop <= 0) {
-    return 0;
-  }
-  return Math.min(scrollTop / collapseDistance, 1);
+  return Math.min(Math.max(scrollTop, 0) / collapseDistance, 1);
 }
+
+/**
+ * How many lines a title of `height` takes up at `lineHeight` each. Without a
+ * usable line height the title counts as one line, which leaves the plain
+ * height-for-height comparison.
+ */
+const lineCount = (height: number, lineHeight: number | undefined): number => {
+  if (
+    height <= 0 ||
+    lineHeight === undefined ||
+    !Number.isFinite(lineHeight) ||
+    lineHeight <= 0
+  ) {
+    return 1;
+  }
+  return Math.max(1, Math.round(height / lineHeight));
+};
 
 export function measureHeaderMetrics(rects: {
   expandedHeader: number;
   collapsedHeader: number;
   expandedTitle: number;
   collapsedTitle: number;
+  /** Each title clone's computed line height, when the caller can read it. */
+  expandedTitleLineHeight?: number;
+  collapsedTitleLineHeight?: number;
 }): HeaderMetrics {
   const collapsedHeight = Math.max(rects.collapsedHeader, 0);
-  const collapseDistance = Math.max(
-    rects.expandedHeader - rects.collapsedHeader,
-    0,
-  );
   const collapsedTitleHeight = Math.max(rects.collapsedTitle, 0);
-  const titleHeightDelta = Math.max(
-    rects.expandedTitle - rects.collapsedTitle,
+  // The visible title is the collapsed size laid out at the band's full
+  // width, so it wraps exactly as the collapsed clone does. The expanded
+  // clone is wider per glyph and can wrap where the visible title will not.
+  // That is another line, not a bigger size: both titles are compared per
+  // line, and the expanded band leaves out the lines only the clone took, or
+  // the scale paints a one-line title past the band and the band keeps a gap
+  // for a line that never shows.
+  const expandedLines = lineCount(
+    rects.expandedTitle,
+    rects.expandedTitleLineHeight,
+  );
+  const collapsedLines = lineCount(
+    rects.collapsedTitle,
+    rects.collapsedTitleLineHeight,
+  );
+  const expandedLineHeight = Math.max(rects.expandedTitle, 0) / expandedLines;
+  const collapsedLineHeight = collapsedTitleHeight / collapsedLines;
+  const spareLines = Math.max(expandedLines - collapsedLines, 0);
+  const collapseDistance = Math.max(
+    rects.expandedHeader -
+      spareLines * expandedLineHeight -
+      rects.collapsedHeader,
     0,
   );
   // Visible title is the collapsed (h5) size and scales UP to the expanded
   // (h4) size, so the ratio is expanded/collapsed — not the inverse.
   const rawScale =
-    collapsedTitleHeight > 0 ? rects.expandedTitle / collapsedTitleHeight : 1;
+    collapsedLineHeight > 0 ? expandedLineHeight / collapsedLineHeight : 1;
   const titleScale = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1;
+  // What the visible title grows by when it is painted at the expanded size:
+  // as many lines as it wraps to, each at the expanded line height.
+  const titleHeightDelta = Math.max(
+    expandedLineHeight * collapsedLines - collapsedTitleHeight,
+    0,
+  );
 
   return {
     collapsedHeight,
@@ -176,6 +255,7 @@ export function collapseSpacerExpr(
 
 function resolveMediaQuery(
   provided: CollapseMediaQuery | null | undefined,
+  query: string,
 ): CollapseMediaQuery | null {
   if (provided !== undefined) {
     return provided;
@@ -183,8 +263,32 @@ function resolveMediaQuery(
   if (typeof globalThis.matchMedia !== "function") {
     return null;
   }
-  return globalThis.matchMedia(reducedMotionQuery);
+  return globalThis.matchMedia(query);
 }
+
+/**
+ * Holds one value the engine writes to the DOM, and writes it only when it
+ * changes. `invalidate` forces the next `set` to write, for a case where the
+ * same value means something new.
+ */
+const lastWritten = <T>(write: (value: T) => void) => {
+  let last: { value: T } | null = null;
+  return {
+    get current(): T | null {
+      return last?.value ?? null;
+    },
+    set(value: T) {
+      if (last?.value === value) {
+        return;
+      }
+      last = { value };
+      write(value);
+    },
+    invalidate() {
+      last = null;
+    },
+  };
+};
 
 function resolveResizeObserver(
   provided: ResizeObserverCtor | null | undefined,
@@ -206,49 +310,82 @@ function resolveResizeObserver(
  * `measureElements`) and never observes the scroller, so header-height changes
  * cannot re-enter the measure path.
  */
-export function attachScrollListCollapse({
+export function attachCollapsingHeader({
   scroller,
+  readSubtitle,
   measureElements,
   readMetrics,
   onMetrics,
   prefersReducedMotion: prefersReducedMotionOption,
   mediaQuery: mediaQueryOption,
+  disabledQuery: disabledQueryOption,
   resizeObserver,
   requestFrame = globalThis.requestAnimationFrame.bind(globalThis),
   cancelFrame = globalThis.cancelAnimationFrame.bind(globalThis),
-}: AttachScrollListCollapseOptions): ScrollListCollapseHandle {
-  const mediaQuery = resolveMediaQuery(mediaQueryOption);
+}: AttachCollapsingHeaderOptions): CollapsingHeaderHandle {
+  const mediaQuery = resolveMediaQuery(mediaQueryOption, reducedMotionQuery);
+  const disabledQuery = resolveMediaQuery(
+    disabledQueryOption,
+    collapsingHeaderDisabledQuery,
+  );
   const prefersReducedMotion =
     prefersReducedMotionOption ?? (() => mediaQuery?.matches ?? false);
 
   let collapseDistance = 0;
-  let lastProgress: number | null = null;
-  let lastCollapsing: boolean | null = null;
+  const progress = lastWritten<number>((value) => {
+    scroller.style.setProperty("--p", `${value}`);
+  });
+  const collapsing = lastWritten<boolean>((value) => {
+    if (value) {
+      scroller.setAttribute(COLLAPSING_ATTR, "true");
+    } else {
+      scroller.removeAttribute(COLLAPSING_ATTR);
+    }
+  });
+  const subtitleHidden = lastWritten<boolean>((value) => {
+    if (value) {
+      scroller.setAttribute(SUBTITLE_HIDDEN_ATTR, "true");
+    } else {
+      scroller.removeAttribute(SUBTITLE_HIDDEN_ATTR);
+    }
+  });
+  let lastSubtitle: InertTarget | null = null;
   let scrollFrame = 0;
   let measureFrame = 0;
   let hasScrollFrame = false;
   let hasMeasureFrame = false;
   let generation = 0;
 
+  const syncSubtitle = () => {
+    // Read on every call, not only when the hidden state flips: a subtitle
+    // mounted while the band is collapsed enters a state that was already
+    // written, and no later scroll need come to write it again.
+    const currentSubtitle = readSubtitle?.() ?? null;
+    if (currentSubtitle !== lastSubtitle) {
+      if (lastSubtitle) {
+        lastSubtitle.inert = false;
+      }
+      lastSubtitle = currentSubtitle;
+    }
+    if (currentSubtitle) {
+      currentSubtitle.inert = subtitleHidden.current === true;
+    }
+  };
+
   const writeProgress = () => {
-    const progress = collapseProgress(
+    const next = collapseProgress(
       scroller.scrollTop,
       collapseDistance,
       prefersReducedMotion(),
+      disabledQuery?.matches === true,
     );
-    const collapsing = progress > 0 && progress < 1;
-    if (lastProgress !== progress) {
-      lastProgress = progress;
-      scroller.style.setProperty("--p", `${progress}`);
-    }
-    if (lastCollapsing !== collapsing) {
-      lastCollapsing = collapsing;
-      if (collapsing) {
-        scroller.setAttribute(COLLAPSING_ATTR, "true");
-      } else {
-        scroller.removeAttribute(COLLAPSING_ATTR);
-      }
-    }
+    progress.set(next);
+    collapsing.set(next > 0 && next < 1);
+    // The subtitle's opacity is clamp(0, 1 - 2p, 1), so it is fully gone at
+    // the midpoint. The same threshold that fades it out takes it out of
+    // reach, so nothing invisible is ever a tab stop.
+    subtitleHidden.set(next >= SUBTITLE_HIDDEN_AT);
+    syncSubtitle();
   };
 
   const measure = () => {
@@ -281,15 +418,18 @@ export function attachScrollListCollapse({
     });
   };
 
-  const handleMotionChange = () => {
-    lastProgress = null;
+  const handleQueryChange = () => {
+    // The same progress can mean a different band under a new query, so the
+    // custom property is written again even if the value has not moved.
+    progress.invalidate();
     writeProgress();
   };
 
   measure();
 
   scroller.addEventListener("scroll", handleScroll, { passive: true });
-  mediaQuery?.addEventListener("change", handleMotionChange);
+  mediaQuery?.addEventListener("change", handleQueryChange);
+  disabledQuery?.addEventListener("change", handleQueryChange);
 
   const ResizeObserverImpl = resolveResizeObserver(resizeObserver);
 
@@ -314,12 +454,14 @@ export function attachScrollListCollapse({
 
   return {
     refresh: measure,
+    syncSubtitle,
     get generation() {
       return generation;
     },
     disconnect: () => {
       scroller.removeEventListener("scroll", handleScroll);
-      mediaQuery?.removeEventListener("change", handleMotionChange);
+      mediaQuery?.removeEventListener("change", handleQueryChange);
+      disabledQuery?.removeEventListener("change", handleQueryChange);
       observer?.disconnect();
       removeWindowResize?.();
       if (hasScrollFrame) {

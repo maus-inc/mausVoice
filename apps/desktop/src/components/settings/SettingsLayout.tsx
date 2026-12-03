@@ -1,14 +1,15 @@
 import { isComposingKey } from "../common/ime-keyboard";
 import { Search } from "lucide-react";
-import {
-  Box,
-  InputAdornment,
-  Stack,
-  TextField,
-  Typography,
-} from "@mui/material";
+import { Box, InputAdornment, Stack, TextField } from "@mui/material";
 import { FormattedMessage, useIntl } from "react-intl";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   Link,
   Navigate,
@@ -22,9 +23,11 @@ import {
   SETTINGS_PAGES,
   searchSettings,
   type SettingHit,
+  type SettingsPageId,
 } from "../../utils/settings-registry";
 import { visuallyHidden } from "../../styles/a11y";
 import { cssTransition } from "../../styles/motion";
+import { CollapsingHeaderPage } from "../common/CollapsingHeaderPage";
 import { useSettingsAvailability } from "./settings-availability";
 import { SETTINGS_PAGE_COPY } from "./settings-page-copy";
 import {
@@ -43,6 +46,17 @@ import { SettingsSearchResults } from "./SettingsSearchResults";
 import { settingSearchGlyphProps } from "./setting-row-chassis";
 
 const settingsWideLayoutQuery = "@container settings-layout (min-width: 680px)";
+
+/**
+ * The reading column is already inset by the split's padding, so the band
+ * carries no gutter of its own: a heading set in from the cards below it
+ * reads as belonging to something else.
+ */
+const settingsBandContainerProps = {
+  maxWidth: false,
+  disableGutters: true,
+} as const;
+const settingsDescriptionSx = { maxWidth: "72ch" };
 
 /**
  * Rail entry for one page. Links, not buttons: each page is a route, the
@@ -157,59 +171,6 @@ const useSettingsActivePage = () => {
   return SETTINGS_PAGES.find((page) => page.id === pageMatch?.params.page);
 };
 
-const SettingsContent = ({
-  searching,
-  hits,
-  openHit,
-  activePage,
-}: {
-  searching: boolean;
-  hits: SettingHit[];
-  openHit: (hit: SettingHit) => void;
-  activePage: ReturnType<typeof useSettingsActivePage>;
-}) => {
-  if (searching) {
-    return (
-      <>
-        <Box component="h1" sx={visuallyHidden}>
-          <FormattedMessage defaultMessage="Search settings" />
-        </Box>
-        <SettingsSearchResults hits={hits} onSelect={openHit} />
-      </>
-    );
-  }
-  // Every page starts on the same line. This block used to take `auto` margins
-  // so a short page centred in the window, which meant the heading sat at a
-  // different height on every page and Shortcuts, the shortest of them, floated
-  // halfway down the window while the long pages started at the top. A
-  // settings surface is a place you move around in, and a title that jumps
-  // between pages makes the same surface look like a different one.
-  //
-  // The heading and the page still travel as one block: the heading names the
-  // page below it, and a page that scrolled under a fixed heading would make
-  // the two read as unrelated. The gap after the header is wider than the gap
-  // between groups, so the header belongs to the whole page rather than to the
-  // first group.
-  return (
-    <Box sx={{ width: "100%" }}>
-      {activePage && (
-        <Box sx={{ mb: 5 }}>
-          <Typography variant="h4" component="h1" sx={{ fontWeight: 700 }}>
-            {SETTINGS_PAGE_COPY[activePage.id].title}
-          </Typography>
-          <Typography
-            variant="body1"
-            sx={{ color: "text.secondary", mt: 1, maxWidth: "72ch" }}
-          >
-            {SETTINGS_PAGE_COPY[activePage.id].description}
-          </Typography>
-        </Box>
-      )}
-      <Outlet />
-    </Box>
-  );
-};
-
 const handleSearchKeyDown = (
   event: React.KeyboardEvent,
   {
@@ -245,6 +206,159 @@ const handleSearchKeyDown = (
   }
 };
 
+type SettingsRailProps = {
+  query: string;
+  activePageId: string | undefined;
+  searchInput: React.RefObject<HTMLInputElement | null>;
+  onQueryChange: (value: string) => void;
+  onSearchKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void;
+};
+
+/**
+ * Search and the page links. Sticky above the reading column in the wide
+ * layout, wrapped above it in the compact one; either way it never scrolls
+ * with the page it names.
+ */
+const SettingsRail = ({
+  query,
+  activePageId,
+  searchInput,
+  onQueryChange,
+  onSearchKeyDown,
+}: SettingsRailProps) => {
+  const intl = useIntl();
+  return (
+    <Stack
+      className="settings-layout-rail"
+      spacing={2}
+      sx={{
+        width: "100%",
+        flexShrink: 0,
+        position: "sticky",
+        top: 0,
+        // Selected segmented buttons can have their own stacking order;
+        // the sticky rail must remain above the scrolled page controls.
+        zIndex: 10,
+        bgcolor: "background.default",
+        alignSelf: "flex-start",
+        [settingsWideLayoutQuery]: {
+          // At 680px of page space, 208px plus the 32px gap leaves a
+          // 416px reading column after the 24px outer inset.
+          width: 208,
+        },
+      }}
+    >
+      <TextField
+        inputRef={searchInput}
+        className="settings-layout-search"
+        sx={{
+          width: "100%",
+          maxWidth: 360,
+          "& input::placeholder": {
+            color: "text.secondary",
+            opacity: 1,
+          },
+        }}
+        fullWidth
+        size="small"
+        value={query}
+        onChange={(event) => onQueryChange(event.target.value)}
+        onKeyDown={onSearchKeyDown}
+        placeholder={intl.formatMessage({
+          defaultMessage: "Search settings",
+        })}
+        slotProps={{
+          htmlInput: {
+            "aria-label": intl.formatMessage({
+              defaultMessage: "Search settings",
+            }),
+          },
+          input: {
+            startAdornment: (
+              <InputAdornment position="start">
+                <Search {...settingSearchGlyphProps} />
+              </InputAdornment>
+            ),
+          },
+        }}
+      />
+      <Stack
+        className="settings-layout-navigation"
+        component="nav"
+        aria-label={intl.formatMessage({
+          defaultMessage: "Settings sections",
+        })}
+        direction="row"
+        spacing={0.25}
+        useFlexGap
+        sx={{
+          flexWrap: "wrap",
+          pb: 0.5,
+          [settingsWideLayoutQuery]: {
+            flexDirection: "column",
+            flexWrap: "nowrap",
+            pb: 0,
+          },
+        }}
+      >
+        {SETTINGS_PAGES.map((page) => (
+          <SettingsRailLink
+            key={page.id}
+            pageId={page.id}
+            selected={page.id === activePageId}
+          />
+        ))}
+      </Stack>
+    </Stack>
+  );
+};
+
+/**
+ * The band names what sits under it: the page, or the results while a query
+ * is open. A page name the registry does not know is on its way to the entry
+ * redirect, so the surface's own name stands in for that one frame.
+ */
+const SettingsBandTitle = ({
+  searching,
+  pageId,
+}: {
+  searching: boolean;
+  pageId: SettingsPageId | undefined;
+}) => {
+  if (searching) {
+    return <FormattedMessage defaultMessage="Search settings" />;
+  }
+  if (!pageId) {
+    return <FormattedMessage defaultMessage="Settings" />;
+  }
+  return SETTINGS_PAGE_COPY[pageId].title;
+};
+
+/** The page's description, which the results view has no use for. */
+const settingsBandDescription = (
+  searching: boolean,
+  pageId: SettingsPageId | undefined,
+): ReactNode =>
+  searching || !pageId ? undefined : SETTINGS_PAGE_COPY[pageId].description;
+
+/** Announces how many settings a query found, without showing the count. */
+const SearchStatus = ({
+  searching,
+  count,
+}: {
+  searching: boolean;
+  count: number;
+}) => (
+  <Box component="span" role="status" sx={visuallyHidden}>
+    {searching && (
+      <FormattedMessage
+        defaultMessage="{count, plural, =0 {No settings found.} one {# setting found.} other {# settings found.}}"
+        values={{ count }}
+      />
+    )}
+  </Box>
+);
+
 export const SettingsLayout = () => {
   const intl = useIntl();
   const location = useLocation();
@@ -259,8 +373,22 @@ export const SettingsLayout = () => {
   );
 
   const clearQuery = useCallback(() => setQuery(""), []);
-  const { highlight, focusSetting, requestFocus, cancelPendingFocus } =
-    useSettingsAnchor(location.hash, activePage?.id, availability, clearQuery);
+  const searching = query.trim().length > 0;
+  const {
+    highlight,
+    paneResetKey,
+    focusSetting,
+    requestFocus,
+    cancelPendingFocus,
+    closedByHit,
+  } = useSettingsAnchor(
+    location.hash,
+    activePage?.id,
+    availability,
+    clearQuery,
+    location.pathname,
+    searching,
+  );
   useRememberLastSettingsPage(activePage);
   useSearchShortcut(searchInput);
 
@@ -273,6 +401,7 @@ export const SettingsLayout = () => {
 
   const openHit = (hit: SettingHit) => {
     requestFocus(hit.entry.key);
+    closedByHit();
     setQuery("");
     const target = `${settingsPagePath(hit.entry.page)}#${settingAnchorId(
       hit.entry.key,
@@ -289,8 +418,12 @@ export const SettingsLayout = () => {
     navigate(target);
   };
 
-  const searching = query.trim().length > 0;
-
+  // The results panel is another content under the band, which its title
+  // says. Like a page change it opens at the top: typed on a scrolled page,
+  // the first matches would otherwise sit above the offset the page was read
+  // at. When the page comes back the key is the anchor hook's again, so a
+  // live anchor still owns the scroll.
+  const paneKey = searching ? "search-results" : paneResetKey;
   return (
     <SettingsFocusContext.Provider value={focusSetting}>
       <SettingsHighlightContext.Provider value={highlight}>
@@ -299,6 +432,7 @@ export const SettingsLayout = () => {
           sx={{
             width: "100%",
             minWidth: 0,
+            height: "100%",
             containerName: "settings-layout",
             containerType: "inline-size",
           }}
@@ -317,114 +451,64 @@ export const SettingsLayout = () => {
               // The inset belongs here rather than to the shell, because the
               // shell is shared with every other route.
               p: { xs: 0, sm: 1.5 },
+              height: "100%",
               [settingsWideLayoutQuery]: {
                 flexDirection: "row",
                 gap: 4,
               },
             }}
           >
-            <Stack
-              className="settings-layout-rail"
-              spacing={2}
+            <SettingsRail
+              query={query}
+              activePageId={activePage?.id}
+              searchInput={searchInput}
+              onQueryChange={(next) => {
+                cancelPendingFocus();
+                setQuery(next);
+              }}
+              onSearchKeyDown={(event) =>
+                handleSearchKeyDown(event, { hits, setQuery, openHit })
+              }
+            />
+            <SearchStatus searching={searching} count={hits.length} />
+            <Box
               sx={{
+                flexGrow: 1,
+                minWidth: 0,
                 width: "100%",
-                flexShrink: 0,
-                position: "sticky",
-                top: 0,
-                // Selected segmented buttons can have their own stacking order;
-                // the sticky rail must remain above the scrolled page controls.
-                zIndex: 10,
-                bgcolor: "background.default",
-                alignSelf: "flex-start",
-                [settingsWideLayoutQuery]: {
-                  // At 680px of page space, 208px plus the 32px gap leaves a
-                  // 416px reading column after the 24px outer inset.
-                  width: 208,
-                },
+                minHeight: 0,
+                [settingsWideLayoutQuery]: { alignSelf: "stretch" },
               }}
             >
-              <TextField
-                inputRef={searchInput}
-                className="settings-layout-search"
-                sx={{
-                  width: "100%",
-                  maxWidth: 360,
-                  "& input::placeholder": {
-                    color: "text.secondary",
-                    opacity: 1,
-                  },
-                }}
-                fullWidth
-                size="small"
-                value={query}
-                onChange={(event) => {
-                  cancelPendingFocus();
-                  setQuery(event.target.value);
-                }}
-                onKeyDown={(event) =>
-                  handleSearchKeyDown(event, { hits, setQuery, openHit })
-                }
-                placeholder={intl.formatMessage({
-                  defaultMessage: "Search settings",
-                })}
-                slotProps={{
-                  htmlInput: {
-                    "aria-label": intl.formatMessage({
-                      defaultMessage: "Search settings",
-                    }),
-                  },
-                  input: {
-                    startAdornment: (
-                      <InputAdornment position="start">
-                        <Search {...settingSearchGlyphProps} />
-                      </InputAdornment>
-                    ),
-                  },
-                }}
-              />
-              <Stack
-                className="settings-layout-navigation"
-                component="nav"
-                aria-label={intl.formatMessage({
-                  defaultMessage: "Settings sections",
-                })}
-                direction="row"
-                spacing={0.25}
-                useFlexGap
-                sx={{
-                  flexWrap: "wrap",
-                  pb: 0.5,
-                  [settingsWideLayoutQuery]: {
-                    flexDirection: "column",
-                    flexWrap: "nowrap",
-                    pb: 0,
-                  },
-                }}
-              >
-                {SETTINGS_PAGES.map((page) => (
-                  <SettingsRailLink
-                    key={page.id}
-                    pageId={page.id}
-                    selected={page.id === activePage?.id}
+              {/* Every page starts on the same line. The heading used to take
+                  `auto` margins so a short page centred in the window, which
+                  meant the heading sat at a different height on every page and
+                  Shortcuts, the shortest of them, floated halfway down the
+                  window while the long pages started at the top. The heading
+                  still belongs to the page it names: it shrinks and sticks
+                  rather than scrolling away from it. */}
+              <CollapsingHeaderPage
+                title={
+                  <SettingsBandTitle
+                    searching={searching}
+                    pageId={activePage?.id}
                   />
-                ))}
-              </Stack>
-            </Stack>
-            <Box component="span" role="status" sx={visuallyHidden}>
-              {searching && (
-                <FormattedMessage
-                  defaultMessage="{count, plural, =0 {No settings found.} one {# setting found.} other {# settings found.}}"
-                  values={{ count: hits.length }}
-                />
-              )}
-            </Box>
-            <Box sx={{ flexGrow: 1, minWidth: 0, width: "100%" }}>
-              <SettingsContent
-                searching={searching}
-                hits={hits}
-                openHit={openHit}
-                activePage={activePage}
-              />
+                }
+                subtitle={settingsBandDescription(searching, activePage?.id)}
+                subtitleSx={settingsDescriptionSx}
+                headerContainerProps={settingsBandContainerProps}
+                // The shell stays mounted across pages, so a new page would
+                // otherwise open at the previous one's scroll position. The
+                // anchor hook says who owns the scroll: a live anchor, or the
+                // page when there is none or the link is stale.
+                resetKey={paneKey}
+              >
+                {searching ? (
+                  <SettingsSearchResults hits={hits} onSelect={openHit} />
+                ) : (
+                  <Outlet />
+                )}
+              </CollapsingHeaderPage>
             </Box>
           </Stack>
         </Box>
