@@ -83,6 +83,28 @@ export const normalizePhrase = (input: string): string =>
     .trim()
     .toLowerCase();
 
+type PhraseProblem = "empty" | "too-short" | "too-long" | "no-letters";
+
+/** The first problem with one normalized phrase, or null when it is usable. */
+const phraseProblem = (normalized: string): PhraseProblem | null => {
+  if (!normalized) return "empty";
+  const length = [...normalized].length;
+  if (length < MIN_VOICE_ACTIVATION_PHRASE_CHARS) return "too-short";
+  if (length > MAX_VOICE_ACTIVATION_PHRASE_CHARS) return "too-long";
+  if (!/[\p{L}\p{N}]/u.test(normalized)) return "no-letters";
+  return null;
+};
+
+/**
+ * Whether one phrase is usable on its own, ignoring the other phrase.
+ *
+ * The setup checklist marks each step done as its phrase becomes usable, and
+ * the phrase inputs mark only the field that is wrong, so both read the same
+ * rule the pair validation uses instead of re-deriving it.
+ */
+export const isVoiceActivationPhraseUsable = (value: string): boolean =>
+  phraseProblem(normalizePhrase(value)) === null;
+
 /** Returns the first problem with the pair, or null when it is usable. */
 export const validateVoiceActivationPhrases = (
   start: string,
@@ -90,27 +112,13 @@ export const validateVoiceActivationPhrases = (
 ): VoiceActivationPhraseError | null => {
   const normalizedStart = normalizePhrase(start);
   const normalizedStop = normalizePhrase(stop);
-  if (!normalizedStart) return "empty-start";
-  if (!normalizedStop) return "empty-stop";
-  const startLength = [...normalizedStart].length;
-  const stopLength = [...normalizedStop].length;
-  if (
-    startLength < MIN_VOICE_ACTIVATION_PHRASE_CHARS ||
-    stopLength < MIN_VOICE_ACTIVATION_PHRASE_CHARS
-  ) {
-    return "too-short";
+  const startProblem = phraseProblem(normalizedStart);
+  if (startProblem) {
+    return startProblem === "empty" ? "empty-start" : startProblem;
   }
-  if (
-    startLength > MAX_VOICE_ACTIVATION_PHRASE_CHARS ||
-    stopLength > MAX_VOICE_ACTIVATION_PHRASE_CHARS
-  ) {
-    return "too-long";
-  }
-  if (
-    !/[\p{L}\p{N}]/u.test(normalizedStart) ||
-    !/[\p{L}\p{N}]/u.test(normalizedStop)
-  ) {
-    return "no-letters";
+  const stopProblem = phraseProblem(normalizedStop);
+  if (stopProblem) {
+    return stopProblem === "empty" ? "empty-stop" : stopProblem;
   }
   if (normalizedStart === normalizedStop) return "same";
   return null;

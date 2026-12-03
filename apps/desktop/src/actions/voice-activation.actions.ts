@@ -250,6 +250,22 @@ function startVoiceActivation(): Promise<boolean> {
   return startInFlight;
 }
 
+/**
+ * Re-arms the worker after a restart.
+ *
+ * The preference survives the process, the worker does not, so startup has to
+ * start recognition again. Without this the toggle reads on while nothing
+ * listens. A failed start leaves the preference alone, because the model or the
+ * microphone may not be ready yet, and the status chip reports the real state.
+ */
+export const restoreVoiceActivation = async (): Promise<void> => {
+  if (!isVoiceActivationEnabled()) return;
+  const started = await startVoiceActivation();
+  if (!started) {
+    getLogger().warning("Voice activation could not be restored on startup.");
+  }
+};
+
 export type VoiceActivationTestResult = {
   heard: string;
   detected: boolean;

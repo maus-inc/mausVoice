@@ -7,6 +7,7 @@ import {
   derivePhraseFromTranscripts,
   effectiveVoiceActivationStartPhrase,
   effectiveVoiceActivationStopPhrase,
+  isVoiceActivationPhraseUsable,
   MAX_VOICE_ACTIVATION_SAMPLES,
   normalizePhrase,
   parseVoiceActivationSamples,
@@ -66,6 +67,16 @@ describe("validateVoiceActivationPhrases", () => {
     expect(validateVoiceActivationPhrases("a".repeat(65), "stop")).toBe(
       "too-long",
     );
+  });
+});
+
+describe("isVoiceActivationPhraseUsable", () => {
+  it("accepts a usable phrase and rejects each invalid shape", () => {
+    expect(isVoiceActivationPhraseUsable("hey maus")).toBe(true);
+    expect(isVoiceActivationPhraseUsable("  ")).toBe(false);
+    expect(isVoiceActivationPhraseUsable("a")).toBe(false);
+    expect(isVoiceActivationPhraseUsable("---")).toBe(false);
+    expect(isVoiceActivationPhraseUsable("a".repeat(65))).toBe(false);
   });
 });
 

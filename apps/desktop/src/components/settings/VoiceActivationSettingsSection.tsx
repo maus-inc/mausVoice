@@ -1,5 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
+  ChevronDown,
+  Circle,
+  CircleCheck,
   Eye,
   Gauge,
   HardDrive,
@@ -11,6 +14,9 @@ import {
   Volume2,
 } from "lucide-react";
 import {
+  Accordion,
+  AccordionDetails,
+  AccordionSummary,
   Alert,
   Box,
   Button,
@@ -20,7 +26,9 @@ import {
   DialogContent,
   DialogTitle,
   IconButton,
+  LinearProgress,
   Stack,
+  Switch,
   TextField,
   Typography,
   type Theme,
@@ -55,6 +63,7 @@ import {
   derivePhraseFromTranscripts,
   effectiveVoiceActivationStartPhrase,
   effectiveVoiceActivationStopPhrase,
+  isVoiceActivationPhraseUsable,
   MAX_VOICE_ACTIVATION_PHRASE_CHARS,
   MAX_VOICE_ACTIVATION_SAMPLES,
   MIN_VOICE_ACTIVATION_PHRASE_CHARS,
@@ -66,6 +75,11 @@ import {
   type VoiceActivationSampleKind,
 } from "../../utils/voice-activation.utils";
 import {
+  controlColumnSx,
+  rowSx,
+  SettingRowLabel,
+  SettingRowText,
+  SettingRowValue,
   settingsCardSx,
   settingsRowLeadingSlotFloor,
   settingGlyphProps,
@@ -280,7 +294,7 @@ type PhrasePracticeProps = {
 
 const MIN_PHRASE_SAMPLES = 3;
 
-type PhraseRecorderDialogProps = {
+type PhraseRecorderProps = {
   kind: VoiceActivationSampleKind;
   open: boolean;
   /** The typed phrase, used only as the target for the detection report. */
@@ -299,15 +313,16 @@ const defaultPhraseFor = (kind: VoiceActivationSampleKind): string =>
  * derived from what the model heard, and the user can edit it before saving.
  * This is the recording-based configuration flow, separate from typing.
  */
-const PhraseRecorderDialog = ({
+const PhraseRecorder = ({
   kind,
   open,
   draftPhrase,
   onClose,
   onUse,
-}: PhraseRecorderDialogProps) => {
+}: PhraseRecorderProps) => {
   const intl = useIntl();
   const titleId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [recordings, setRecordings] = useState<
     { id: string | null; transcript: string }[]
@@ -320,6 +335,9 @@ const PhraseRecorderDialog = ({
     setRecordings([]);
     setDerived("");
     setError(null);
+    // The panel opens below the phrase controls inside a scrolling dialog, so
+    // bring it into view or the click looks like it did nothing.
+    panelRef.current?.scrollIntoView({ block: "start" });
   }, [open]);
 
   const trimmedDraft = draftPhrase.trim();
@@ -373,88 +391,99 @@ const PhraseRecorderDialog = ({
       ? intl.formatMessage({ defaultMessage: "Record the start phrase" })
       : intl.formatMessage({ defaultMessage: "Record the stop phrase" });
 
+  if (!open) return null;
+
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      fullWidth
-      maxWidth="sm"
+    <Box
+      ref={panelRef}
+      role="region"
       aria-labelledby={titleId}
+      sx={(theme) => ({
+        ...dialogCardSx(theme),
+        p: 2,
+        mt: 1,
+        bgcolor: "level2",
+      })}
     >
-      <DialogTitle id={titleId}>{title}</DialogTitle>
-      <DialogContent>
-        <Stack spacing={1.5} sx={{ pt: 0.5 }}>
-          <Typography variant="body2" color="text.secondary">
-            <FormattedMessage defaultMessage="Say the phrase three times. The phrase is read from what the local model hears, and you can edit it before saving." />
-          </Typography>
-          <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
-            <Button
-              variant="contained"
-              size="small"
-              onClick={() => void record()}
-              disabled={busy}
-            >
-              {busy ? (
-                <FormattedMessage defaultMessage="Recording..." />
-              ) : (
-                <FormattedMessage defaultMessage="Record sample" />
-              )}
-            </Button>
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              aria-live="polite"
-            >
-              <FormattedMessage
-                defaultMessage="Recorded {count} of {min} samples."
-                values={{ count: recordings.length, min: MIN_PHRASE_SAMPLES }}
-              />
-            </Typography>
-          </Stack>
-          {recordings.map((entry, index) => (
-            <Typography
-              key={`${entry.id ?? "transient"}-${index}`}
-              variant="caption"
-              color="text.secondary"
-            >
-              <FormattedMessage
-                defaultMessage="Sample {index}: {text}"
-                values={{
-                  index: index + 1,
-                  text:
-                    entry.transcript ||
-                    intl.formatMessage({ defaultMessage: "Nothing heard" }),
-                }}
-              />
-            </Typography>
-          ))}
-          {enough ? (
-            <TextField
-              label={intl.formatMessage({ defaultMessage: "Phrase" })}
-              value={derived}
-              onChange={(event) => setDerived(event.target.value)}
-              size="small"
-              fullWidth
-              slotProps={{
-                htmlInput: { maxLength: MAX_VOICE_ACTIVATION_PHRASE_CHARS },
-              }}
-              helperText={
-                <FormattedMessage defaultMessage="Edit the phrase if the model heard it wrong." />
-              }
+      <Stack spacing={1.5}>
+        <Typography id={titleId} variant="subtitle2">
+          {title}
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          <FormattedMessage defaultMessage="Say the phrase three times. The phrase is read from what the local model hears, and you can edit it before saving." />
+        </Typography>
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+          <Button
+            variant="contained"
+            size="small"
+            onClick={() => void record()}
+            disabled={busy}
+          >
+            {busy ? (
+              <FormattedMessage defaultMessage="Recording..." />
+            ) : (
+              <FormattedMessage defaultMessage="Record sample" />
+            )}
+          </Button>
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            aria-live="polite"
+          >
+            <FormattedMessage
+              defaultMessage="Recorded {count} of {min} samples."
+              values={{ count: recordings.length, min: MIN_PHRASE_SAMPLES }}
             />
-          ) : null}
-          {error ? <Alert severity="error">{error}</Alert> : null}
+          </Typography>
         </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>
+        {recordings.map((entry, index) => (
+          <Typography
+            key={`${entry.id ?? "transient"}-${index}`}
+            variant="caption"
+            color="text.secondary"
+          >
+            <FormattedMessage
+              defaultMessage="Sample {index}: {text}"
+              values={{
+                index: index + 1,
+                text:
+                  entry.transcript ||
+                  intl.formatMessage({ defaultMessage: "Nothing heard" }),
+              }}
+            />
+          </Typography>
+        ))}
+        {enough ? (
+          <TextField
+            label={intl.formatMessage({ defaultMessage: "Phrase" })}
+            value={derived}
+            onChange={(event) => setDerived(event.target.value)}
+            size="small"
+            fullWidth
+            slotProps={{
+              htmlInput: { maxLength: MAX_VOICE_ACTIVATION_PHRASE_CHARS },
+            }}
+            helperText={
+              <FormattedMessage defaultMessage="Edit the phrase if the model heard it wrong." />
+            }
+          />
+        ) : null}
+        {error ? <Alert severity="error">{error}</Alert> : null}
+      </Stack>
+      <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end" }}>
+        <Button size="small" onClick={onClose}>
           <FormattedMessage defaultMessage="Cancel" />
         </Button>
-        <Button onClick={() => void use()} disabled={!canUse}>
+        <Button
+          size="small"
+          variant="contained"
+          onClick={() => void use()}
+          disabled={!canUse}
+        >
           <FormattedMessage defaultMessage="Use this phrase" />
         </Button>
-      </DialogActions>
-    </Dialog>
+      </Stack>
+    </Box>
   );
 };
 
@@ -513,6 +542,16 @@ const PhrasePractice = ({
   // while voice activation is on or a test is running.
   const recordDisabled = enabled || running;
   const confirmed = detectedCount >= MIN_PHRASE_SAMPLES;
+  let blockedReason: string | null = null;
+  if (enabled) {
+    blockedReason = intl.formatMessage({
+      defaultMessage: "Turn off voice activation to test or record a phrase.",
+    });
+  } else if (phrase.trim().length === 0) {
+    blockedReason = intl.formatMessage({
+      defaultMessage: "Set a phrase first.",
+    });
+  }
 
   return (
     <Stack spacing={0.5}>
@@ -545,23 +584,30 @@ const PhrasePractice = ({
         ) : null}
         <PracticeError message={error} />
       </Stack>
-      <Typography
-        variant="caption"
-        color={confirmed ? "success.main" : "text.secondary"}
-      >
-        {confirmed ? (
-          <FormattedMessage
-            defaultMessage="Confirmed with {count} samples."
-            values={{ count: detectedCount }}
-          />
-        ) : (
-          <FormattedMessage
-            defaultMessage="Recorded {count} of {min} samples."
-            values={{ count: detectedCount, min: MIN_PHRASE_SAMPLES }}
-          />
-        )}
-      </Typography>
-      <PhraseRecorderDialog
+      {blockedReason ? (
+        <Typography variant="caption" color="text.secondary">
+          {blockedReason}
+        </Typography>
+      ) : null}
+      {recorderOpen ? null : (
+        <Typography
+          variant="caption"
+          color={confirmed ? "success.main" : "text.secondary"}
+        >
+          {confirmed ? (
+            <FormattedMessage
+              defaultMessage="Confirmed with {count} samples."
+              values={{ count: detectedCount }}
+            />
+          ) : (
+            <FormattedMessage
+              defaultMessage="Recorded {count} of {min} samples."
+              values={{ count: detectedCount, min: MIN_PHRASE_SAMPLES }}
+            />
+          )}
+        </Typography>
+      )}
+      <PhraseRecorder
         kind={kind}
         open={recorderOpen}
         draftPhrase={phrase}
@@ -860,9 +906,8 @@ const PhraseInput = ({
   />
 );
 
-type PhraseDialogProps = {
+type PhraseAccordionProps = {
   kind: VoiceActivationSampleKind;
-  open: boolean;
   title: ReactNode;
   description: ReactNode;
   value: string;
@@ -874,12 +919,21 @@ type PhraseDialogProps = {
   enabled: boolean;
   samples: VoiceActivationSample[];
   onPhrase: (phrase: string) => void;
-  onClose: () => void;
+  expanded: boolean;
+  onExpandedChange: (expanded: boolean) => void;
 };
 
-const PhraseDialog = ({
+/**
+ * One phrase, edited in place.
+ *
+ * The phrase editor used to open a second dialog from the settings dialog, and
+ * the record flow opened a third. Nested modals lose the surrounding context
+ * and make Escape ambiguous, so the editor is a disclosure inside the same
+ * card instead: the summary states the current phrase and the panel holds the
+ * input, the test and the recorder.
+ */
+const PhraseAccordion = ({
   kind,
-  open,
   title,
   description,
   value,
@@ -891,39 +945,86 @@ const PhraseDialog = ({
   enabled,
   samples,
   onPhrase,
-  onClose,
-}: PhraseDialogProps) => (
-  <Dialog open={open} onClose={onClose} fullWidth maxWidth="xs">
-    <DialogTitle>{title}</DialogTitle>
-    <DialogContent>
-      <Stack spacing={1.5} sx={{ pt: 0.5 }}>
-        <Typography variant="body2" color="text.secondary">
-          {description}
-        </Typography>
-        <PhraseInput
-          value={value}
-          onChange={onChange}
-          onBlur={onBlur}
-          placeholder={placeholder}
-          ariaLabel={ariaLabel}
-          invalid={invalid}
-        />
-        <PhrasePractice
-          kind={kind}
-          phrase={value}
-          enabled={enabled}
-          samples={samples}
-          onPhrase={onPhrase}
-        />
-      </Stack>
-    </DialogContent>
-    <DialogActions>
-      <Button onClick={onClose}>
-        <FormattedMessage defaultMessage="Done" />
-      </Button>
-    </DialogActions>
-  </Dialog>
-);
+  expanded,
+  onExpandedChange,
+}: PhraseAccordionProps) => {
+  const id = useId();
+  return (
+    <Accordion
+      data-phrase-kind={kind}
+      expanded={expanded}
+      onChange={(_event, next) => onExpandedChange(next)}
+      disableGutters
+      square
+      elevation={0}
+      sx={{
+        bgcolor: "transparent",
+        boxShadow: "none",
+        borderRadius: 0,
+        "&:before": { display: "none" },
+        "&.Mui-expanded": { m: 0 },
+      }}
+    >
+      <AccordionSummary
+        id={`${id}-summary`}
+        aria-controls={`${id}-panel`}
+        expandIcon={<ChevronDown size={20} strokeWidth={1.9} />}
+        sx={{
+          ...rowSx,
+          minHeight: 56,
+          "&.Mui-expanded": { minHeight: 56 },
+          "& .MuiAccordionSummary-content": {
+            m: 0,
+            alignItems: "center",
+            gap: 2,
+          },
+          "& .MuiAccordionSummary-content.Mui-expanded": { m: 0 },
+          "& .MuiAccordionSummary-expandIconWrapper": {
+            color: "text.secondary",
+          },
+        }}
+      >
+        <SettingRowLabel
+          icon={
+            kind === "start" ? (
+              <Play {...settingGlyphProps} />
+            ) : (
+              <Square {...settingGlyphProps} />
+            )
+          }
+        >
+          <SettingRowText
+            title={title}
+            description={description}
+            rootComponent="span"
+          />
+        </SettingRowLabel>
+        <Box sx={controlColumnSx}>
+          <SettingRowValue value={phraseDisplayValue(value)} />
+        </Box>
+      </AccordionSummary>
+      <AccordionDetails id={`${id}-panel`} sx={{ px: 2, pt: 0, pb: 2 }}>
+        <Stack spacing={1.5}>
+          <PhraseInput
+            value={value}
+            onChange={onChange}
+            onBlur={onBlur}
+            placeholder={placeholder}
+            ariaLabel={ariaLabel}
+            invalid={invalid}
+          />
+          <PhrasePractice
+            kind={kind}
+            phrase={value}
+            enabled={enabled}
+            samples={samples}
+            onPhrase={onPhrase}
+          />
+        </Stack>
+      </AccordionDetails>
+    </Accordion>
+  );
+};
 
 const EnableAlerts = ({
   enableError,
@@ -1226,7 +1327,15 @@ const PhrasesTab = ({
   saveError,
   canEnable,
   usingDefaults,
-  onEdit,
+  enabled,
+  samples,
+  expandedPhrase,
+  onExpandedChange,
+  onStartChange,
+  onStopChange,
+  onStartBlur,
+  onStopBlur,
+  onPhrase,
   onReset,
 }: {
   startDraft: string;
@@ -1236,42 +1345,230 @@ const PhrasesTab = ({
   saveError: string | null;
   canEnable: boolean;
   usingDefaults: boolean;
-  onEdit: (kind: VoiceActivationSampleKind) => void;
+  enabled: boolean;
+  samples: VoiceActivationSample[];
+  expandedPhrase: VoiceActivationSampleKind | null;
+  onExpandedChange: (kind: VoiceActivationSampleKind | null) => void;
+  onStartChange: (value: string) => void;
+  onStopChange: (value: string) => void;
+  onStartBlur: () => void;
+  onStopBlur: () => void;
+  onPhrase: (kind: VoiceActivationSampleKind, phrase: string) => void;
   onReset: () => void;
+}) => {
+  const intl = useIntl();
+  // A pair-level error such as `same` marks both fields; a one-sided error
+  // marks only the phrase that fails, so the red border points at the fix.
+  const invalidStart =
+    showError &&
+    (error === "same" || !isVoiceActivationPhraseUsable(startDraft));
+  const invalidStop =
+    showError &&
+    (error === "same" || !isVoiceActivationPhraseUsable(stopDraft));
+  return (
+    <Box sx={dialogCardSx}>
+      <PhraseAccordion
+        kind="start"
+        title={<FormattedMessage defaultMessage="Start phrase" />}
+        description={
+          <FormattedMessage defaultMessage="Say this to begin dictating." />
+        }
+        value={startDraft}
+        onChange={onStartChange}
+        onBlur={onStartBlur}
+        placeholder={intl.formatMessage({ defaultMessage: "Hey Maus" })}
+        ariaLabel={intl.formatMessage({ defaultMessage: "Start phrase" })}
+        invalid={invalidStart}
+        enabled={enabled}
+        samples={samples}
+        onPhrase={(phrase) => onPhrase("start", phrase)}
+        expanded={expandedPhrase === "start"}
+        onExpandedChange={(next) => onExpandedChange(next ? "start" : null)}
+      />
+      <PhraseAccordion
+        kind="stop"
+        title={<FormattedMessage defaultMessage="Stop phrase" />}
+        description={
+          <FormattedMessage defaultMessage="Say this to finish dictating." />
+        }
+        value={stopDraft}
+        onChange={onStopChange}
+        onBlur={onStopBlur}
+        placeholder={intl.formatMessage({
+          defaultMessage: "Stop listening",
+        })}
+        ariaLabel={intl.formatMessage({ defaultMessage: "Stop phrase" })}
+        invalid={invalidStop}
+        enabled={enabled}
+        samples={samples}
+        onPhrase={(phrase) => onPhrase("stop", phrase)}
+        expanded={expandedPhrase === "stop"}
+        onExpandedChange={(next) => onExpandedChange(next ? "stop" : null)}
+      />
+      <PhraseErrorCaption error={showError ? error : null} />
+      <PhraseFooter
+        canEnable={canEnable}
+        showError={showError}
+        saveError={saveError}
+        usingDefaults={usingDefaults}
+        onReset={onReset}
+      />
+    </Box>
+  );
+};
+
+const SetupStep = ({
+  done,
+  label,
+  detail,
+  action,
+}: {
+  done: boolean;
+  label: ReactNode;
+  detail?: ReactNode;
+  action?: ReactNode;
 }) => (
-  <Box sx={dialogCardSx}>
-    <SettingRow
-      settingKey="voice_activation_start_phrase"
-      title={<FormattedMessage defaultMessage="Start phrase" />}
-      description={
-        <FormattedMessage defaultMessage="Say this to begin dictating." />
-      }
-      icon={<Play {...settingGlyphProps} />}
-      value={phraseDisplayValue(startDraft)}
-      action={{ label: <FormattedMessage defaultMessage="Edit" /> }}
-      onClick={() => onEdit("start")}
-    />
-    <SettingRow
-      settingKey="voice_activation_stop_phrase"
-      title={<FormattedMessage defaultMessage="Stop phrase" />}
-      description={
-        <FormattedMessage defaultMessage="Say this to finish dictating." />
-      }
-      icon={<Square {...settingGlyphProps} />}
-      value={phraseDisplayValue(stopDraft)}
-      action={{ label: <FormattedMessage defaultMessage="Edit" /> }}
-      onClick={() => onEdit("stop")}
-    />
-    <PhraseErrorCaption error={showError ? error : null} />
-    <PhraseFooter
-      canEnable={canEnable}
-      showError={showError}
-      saveError={saveError}
-      usingDefaults={usingDefaults}
-      onReset={onReset}
-    />
-  </Box>
+  <Stack
+    direction="row"
+    spacing={1.5}
+    sx={{ alignItems: "center", px: 2, py: 1.25 }}
+  >
+    {done ? (
+      <CircleCheck
+        size={22}
+        strokeWidth={1.9}
+        color="var(--app-palette-chrome)"
+      />
+    ) : (
+      <Circle
+        size={22}
+        strokeWidth={1.9}
+        color="var(--app-palette-text-disabled)"
+      />
+    )}
+    <Box sx={{ flex: 1, minWidth: 0 }}>
+      <Typography
+        variant="body2"
+        sx={{
+          textDecoration: done ? "line-through" : "none",
+          color: done ? "text.secondary" : "text.primary",
+          fontWeight: done ? 400 : 600,
+        }}
+      >
+        {label}
+      </Typography>
+      {detail ? (
+        <Typography variant="caption" color="text.secondary">
+          {detail}
+        </Typography>
+      ) : null}
+    </Box>
+    {action}
+  </Stack>
 );
+
+const SetupChecklist = ({
+  startDraft,
+  stopDraft,
+  enabled,
+  canEnable,
+  enableError,
+  status,
+  onEditStart,
+  onEditStop,
+  onEnableChange,
+}: {
+  startDraft: string;
+  stopDraft: string;
+  enabled: boolean;
+  canEnable: boolean;
+  enableError: boolean;
+  status: string;
+  onEditStart: () => void;
+  onEditStop: () => void;
+  onEnableChange: (next: boolean) => void;
+}) => {
+  const intl = useIntl();
+  const startReady = isVoiceActivationPhraseUsable(startDraft);
+  const stopReady = isVoiceActivationPhraseUsable(stopDraft);
+  const completed = Number(startReady) + Number(stopReady) + Number(enabled);
+  const total = 3;
+  return (
+    <Box sx={dialogCardSx}>
+      <Stack sx={{ px: 2, pt: 2, pb: 1 }}>
+        <Stack
+          direction="row"
+          sx={{ justifyContent: "space-between", alignItems: "baseline" }}
+        >
+          <Typography variant="subtitle2" component="h3">
+            <FormattedMessage defaultMessage="Set up voice activation" />
+          </Typography>
+          <Typography variant="caption" color="text.secondary">
+            <FormattedMessage
+              defaultMessage="{completed} of {total}"
+              values={{ completed, total }}
+            />
+          </Typography>
+        </Stack>
+        <LinearProgress
+          variant="determinate"
+          value={(completed / total) * 100}
+          sx={{ mt: 1, height: 6, borderRadius: 3 }}
+        />
+      </Stack>
+      <SetupStep
+        done={startReady}
+        label={<FormattedMessage defaultMessage="Choose a start phrase" />}
+        detail={phraseDisplayValue(startDraft)}
+        action={
+          <Button size="small" onClick={onEditStart}>
+            <FormattedMessage defaultMessage="Edit" />
+          </Button>
+        }
+      />
+      <SetupStep
+        done={stopReady}
+        label={<FormattedMessage defaultMessage="Choose a stop phrase" />}
+        detail={phraseDisplayValue(stopDraft)}
+        action={
+          <Button size="small" onClick={onEditStop}>
+            <FormattedMessage defaultMessage="Edit" />
+          </Button>
+        }
+      />
+      <SetupStep
+        done={enabled}
+        label={<FormattedMessage defaultMessage="Turn on voice activation" />}
+        detail={
+          canEnable ? (
+            <FormattedMessage defaultMessage="The microphone stays active while this is on." />
+          ) : (
+            <FormattedMessage defaultMessage="Set both phrases before turning this on." />
+          )
+        }
+        action={
+          <Switch
+            checked={enabled}
+            onChange={(event) => onEnableChange(event.target.checked)}
+            disabled={!canEnable}
+            slotProps={{
+              input: {
+                "aria-label": intl.formatMessage({
+                  defaultMessage: "Turn on voice activation",
+                }),
+              },
+            }}
+          />
+        }
+      />
+      <EnableAlerts
+        enableError={enableError}
+        enabled={enabled}
+        status={status}
+      />
+    </Box>
+  );
+};
 
 const BehaviorTab = ({
   sensitivity,
@@ -1361,7 +1658,7 @@ export const VoiceActivationSettingsSection = () => {
   const [stopDraft, setStopDraft] = useSyncedDraft(stopPhrase);
   const [enableError, setEnableError] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [editingPhrase, setEditingPhrase] =
+  const [expandedPhrase, setExpandedPhrase] =
     useState<VoiceActivationSampleKind | null>(null);
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<VoiceActivationTab>("phrases");
@@ -1370,7 +1667,10 @@ export const VoiceActivationSettingsSection = () => {
   const canEnable = error === null;
   const dirty = startDraft !== startPhrase || stopDraft !== stopPhrase;
   const showError = shouldShowPhraseError(error, dirty, startDraft, stopDraft);
-  const invalid = showError && Boolean(error);
+  // Behavior only exists while the detector runs, so the tab is disabled
+  // until the switch is on and the selection falls back to Phrases.
+  const activeTab: VoiceActivationTab =
+    tab === "behavior" && !enabled ? "phrases" : tab;
   const usingDefaults =
     startDraft === DEFAULT_VOICE_ACTIVATION_START_PHRASE &&
     stopDraft === DEFAULT_VOICE_ACTIVATION_STOP_PHRASE;
@@ -1420,7 +1720,17 @@ export const VoiceActivationSettingsSection = () => {
         saveError={saveError}
         canEnable={canEnable}
         usingDefaults={usingDefaults}
-        onEdit={setEditingPhrase}
+        enabled={enabled}
+        samples={samples}
+        expandedPhrase={expandedPhrase}
+        onExpandedChange={setExpandedPhrase}
+        onStartChange={setStartDraft}
+        onStopChange={setStopDraft}
+        onStartBlur={saveStart}
+        onStopBlur={saveStop}
+        onPhrase={(kind, phrase) =>
+          kind === "start" ? editStart(phrase) : editStop(phrase)
+        }
         onReset={resetPhrases}
       />
     ),
@@ -1481,15 +1791,35 @@ export const VoiceActivationSettingsSection = () => {
         </DialogTitle>
         <DialogContent>
           <Stack spacing={2}>
-            <EnableCard
-              enabled={enabled}
-              canEnable={canEnable}
-              enableError={enableError}
-              status={status}
-              onEnableChange={onEnableChange}
-            />
+            {enabled ? (
+              <EnableCard
+                enabled={enabled}
+                canEnable={canEnable}
+                enableError={enableError}
+                status={status}
+                onEnableChange={onEnableChange}
+              />
+            ) : (
+              <SetupChecklist
+                startDraft={startDraft}
+                stopDraft={stopDraft}
+                enabled={enabled}
+                canEnable={canEnable}
+                enableError={enableError}
+                status={status}
+                onEditStart={() => {
+                  setExpandedPhrase("start");
+                  setTab("phrases");
+                }}
+                onEditStop={() => {
+                  setExpandedPhrase("stop");
+                  setTab("phrases");
+                }}
+                onEnableChange={onEnableChange}
+              />
+            )}
             <SegmentedControl
-              value={tab}
+              value={activeTab}
               options={[
                 {
                   value: "phrases",
@@ -1498,6 +1828,7 @@ export const VoiceActivationSettingsSection = () => {
                 {
                   value: "behavior",
                   label: intl.formatMessage({ defaultMessage: "Behavior" }),
+                  disabled: !enabled,
                 },
                 {
                   value: "recordings",
@@ -1510,7 +1841,16 @@ export const VoiceActivationSettingsSection = () => {
                 defaultMessage: "Voice activation sections",
               })}
             />
-            {tabContent[tab]}
+            {!enabled ? (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ textAlign: "center" }}
+              >
+                <FormattedMessage defaultMessage="Turn on voice activation to change how it behaves." />
+              </Typography>
+            ) : null}
+            {tabContent[activeTab]}
           </Stack>
         </DialogContent>
         <DialogActions>
@@ -1519,43 +1859,6 @@ export const VoiceActivationSettingsSection = () => {
           </Button>
         </DialogActions>
       </Dialog>
-
-      <PhraseDialog
-        kind="start"
-        open={editingPhrase === "start"}
-        title={<FormattedMessage defaultMessage="Start phrase" />}
-        description={
-          <FormattedMessage defaultMessage="Say this to begin dictating." />
-        }
-        value={startDraft}
-        onChange={setStartDraft}
-        onBlur={saveStart}
-        placeholder={intl.formatMessage({ defaultMessage: "Hey Maus" })}
-        ariaLabel={intl.formatMessage({ defaultMessage: "Start phrase" })}
-        invalid={invalid}
-        enabled={enabled}
-        samples={samples}
-        onPhrase={editStart}
-        onClose={() => setEditingPhrase(null)}
-      />
-      <PhraseDialog
-        kind="stop"
-        open={editingPhrase === "stop"}
-        title={<FormattedMessage defaultMessage="Stop phrase" />}
-        description={
-          <FormattedMessage defaultMessage="Say this to finish dictating." />
-        }
-        value={stopDraft}
-        onChange={setStopDraft}
-        onBlur={saveStop}
-        placeholder={intl.formatMessage({ defaultMessage: "Stop listening" })}
-        ariaLabel={intl.formatMessage({ defaultMessage: "Stop phrase" })}
-        invalid={invalid}
-        enabled={enabled}
-        samples={samples}
-        onPhrase={editStop}
-        onClose={() => setEditingPhrase(null)}
-      />
     </>
   );
 };
