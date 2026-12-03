@@ -242,8 +242,15 @@ const StyleHotkeyRowView = ({
         useFlexGap
         sx={{ alignItems: "center", flexWrap: "wrap" }}
       >
-        <Box sx={{ flex: 1, minWidth: 120 }}>
-          <Typography variant="body1" sx={{ fontWeight: 600 }}>
+        {/* A style name is the user's own text, so it can be one long unbroken
+            word. Without a break rule it paints past its column and over the
+            recorder; minWidth 0 lets the column shrink instead of holding the
+            word's full width. */}
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography
+            variant="body1"
+            sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
+          >
             {row.toneName}
           </Typography>
         </Box>

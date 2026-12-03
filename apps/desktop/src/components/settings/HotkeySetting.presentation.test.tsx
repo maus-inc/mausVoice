@@ -187,8 +187,16 @@ it("keeps the inherited default when the first additional chord is recorded", ()
     act(() => draft.focus());
     // The recorder reads the keys the native listener reports held, so the
     // chord is driven through that same seam rather than a synthetic DOM event.
-    act(() => produceAppState((state) => void (state.keysHeld = ["KeyE"])));
-    act(() => produceAppState((state) => void (state.keysHeld = [])));
+    act(() =>
+      produceAppState((state) => {
+        state.keysHeld = ["KeyE"];
+      }),
+    );
+    act(() =>
+      produceAppState((state) => {
+        state.keysHeld = [];
+      }),
+    );
     // The default the primary row was showing must survive as a real binding;
     // the first saved record otherwise ends the action's inheritance of it.
     const combos = getHotkeyCombosForAction(getAppState(), "dictate");
