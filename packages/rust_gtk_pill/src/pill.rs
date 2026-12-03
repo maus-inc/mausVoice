@@ -3695,14 +3695,18 @@ mod painted_deformation_tests {
             "and so must the height: {h} vs {want_h}"
         );
         // The direction is still asserted independently of the model, so a model and a
-        // renderer that drifted together would not pass: a pressed edge squeezes the
-        // axis it was pressed on and pushes the free axis out.
+        // renderer that drifted together would not pass: a pressed edge narrows the axis
+        // it was pressed on and pushes the free axis out. The free axis grows by more
+        // than the rectangle would carry, because the contour bulges as well as
+        // stretches, so the bound here is the layout rather than the old percentage.
         assert!(
-            w < pw * (1.0 - WINDOW_SQUEEZE) + 1.0,
+            w < pw * (1.0 - WINDOW_SQUEEZE) + 2.0,
             "the pressed axis must narrow: {w} vs the layout's {pw}"
         );
+        // Against the layout height, not the crossed-axis expectation: `h` reaches ~37.7
+        // against a 32px layout, and any threshold between 32 and 37.7 makes the point.
         assert!(
-            h > ph,
+            h > ph + 3.0,
             "the free axis must be pushed out: {h} vs the layout's {ph}"
         );
         // Paint-only: the body scales about its own centre, so neither edge wanders
@@ -3737,8 +3741,10 @@ mod painted_deformation_tests {
             (h - want_h).abs() <= 2.0,
             "and so must the height: {h} vs {want_h}"
         );
+        // The width is the discriminating axis here, and it lands on the layout squeeze
+        // to within the border stroke.
         assert!(
-            (w - pw * (1.0 - WINDOW_SQUEEZE)).abs() <= 8.0,
+            (w - pw * (1.0 - WINDOW_SQUEEZE)).abs() <= 2.0,
             "corner width {w} vs the layout squeeze {}",
             pw * (1.0 - WINDOW_SQUEEZE)
         );
