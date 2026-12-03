@@ -172,3 +172,45 @@ it("leaves a successful save in place and syncs the native listener", async () =
     cleanup();
   }
 });
+
+it("restores the durable binding after two consecutive failed saves", async () => {
+  seed([{ id: "h1", keys: ["KeyA"] }]);
+  mocks.save.mockImplementation(() => Promise.reject(new Error("disk full")));
+  const { api, cleanup } = mountApi("dictate");
+  try {
+    await act(async () => {
+      const first = api.current?.saveKey("h1", ["KeyB"]);
+      const second = api.current?.saveKey("h1", ["KeyC"]);
+      await Promise.allSettled([first, second]);
+    });
+    // Neither edit reached disk. Restoring the store's current value would
+    // leave the first unsaved edit on screen instead of the durable binding.
+    expect(getAppState().hotkeyById["h1"]?.keys).toEqual(["KeyA"]);
+  } finally {
+    cleanup();
+  }
+});
+
+it("undoes a failed save back to the last write that actually persisted", async () => {
+  seed([{ id: "h1", keys: ["KeyA"] }]);
+  let call = 0;
+  mocks.save.mockImplementation(() => {
+    call += 1;
+    return call === 1
+      ? Promise.resolve()
+      : Promise.reject(new Error("disk full"));
+  });
+  const { api, cleanup } = mountApi("dictate");
+  try {
+    await act(async () => {
+      const first = api.current?.saveKey("h1", ["KeyB"]);
+      const second = api.current?.saveKey("h1", ["KeyC"]);
+      await Promise.allSettled([first, second]);
+    });
+    // The first save is on disk, so the undo lands on it rather than on the
+    // value the row had before either edit.
+    expect(getAppState().hotkeyById["h1"]?.keys).toEqual(["KeyB"]);
+  } finally {
+    cleanup();
+  }
+});

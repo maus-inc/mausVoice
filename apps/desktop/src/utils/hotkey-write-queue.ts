@@ -27,6 +27,51 @@ export const enqueueHotkeyWrite = <T>(write: () => Promise<T>): Promise<T> => {
   return result;
 };
 
+// The durable value a binding had before the current run of optimistic writes
+// began, and how many of those writes are still in flight. A failed write
+// restores this rather than the store's current value: after two failed saves
+// in a row the store holds the first unsaved edit, and restoring that would
+// leave a binding on screen that never reached disk.
+const shortcutBaselines = new Map<
+  string,
+  { value: Hotkey | undefined; pending: number }
+>();
+
+/** Join the run of writes for a binding, seeding it from the durable value. */
+export const beginShortcutBaseline = (
+  id: string,
+  current: Hotkey | undefined,
+): void => {
+  const entry = shortcutBaselines.get(id);
+  if (entry) {
+    entry.pending += 1;
+    return;
+  }
+  shortcutBaselines.set(id, { value: current, pending: 1 });
+};
+
+/** What the binding last held on disk, for a write that has to be undone. */
+export const shortcutBaseline = (id: string): Hotkey | undefined =>
+  shortcutBaselines.get(id)?.value;
+
+/** Record a new durable value once the repo has actually kept it. */
+export const setShortcutBaseline = (id: string, value: Hotkey | undefined) => {
+  const entry = shortcutBaselines.get(id);
+  if (entry) entry.value = value;
+};
+
+/** Whether this is the last write in flight, so an undo would be the final word. */
+export const isLastShortcutWrite = (id: string): boolean =>
+  (shortcutBaselines.get(id)?.pending ?? 0) <= 1;
+
+/** Leave the run of writes; the next one seeds a fresh baseline. */
+export const endShortcutBaseline = (id: string): void => {
+  const entry = shortcutBaselines.get(id);
+  if (!entry) return;
+  entry.pending -= 1;
+  if (entry.pending <= 0) shortcutBaselines.delete(id);
+};
+
 // Transaction bookkeeping lives with the shared queue because saves can
 // outlive a component or a store reset. It is not persisted or UI state.
 const onboardingWrites = new Map<

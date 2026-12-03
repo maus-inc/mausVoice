@@ -31,35 +31,55 @@ const joinLabels = (labels: ShortcutConflictLabel[]): ReactNode =>
  * single press may trigger, instead of a generic note that some shortcuts
  * overlap. The glyph and the wording are shared so the warning reads the same
  * in the shortcuts dialog, the style hotkeys and the language hotkeys.
+ *
+ * The region stays mounted and only its content swaps, so a conflict detected
+ * while focus is still on the recorder is announced rather than appearing in
+ * silence. It is hidden rather than unmounted when there is nothing to say:
+ * a display:none child generates no box, so the surrounding Stack's spacing is
+ * unchanged. The accent stays on the glyph; the sentence itself is set in the
+ * body ink because the warning hue clears 3:1 against the light paper but not
+ * the 4.5:1 a caption needs, in either scheme.
  */
 export const ShortcutConflictWarning = ({
   labels,
 }: {
   labels: ShortcutConflictLabel[];
 }) => {
-  if (labels.length === 0) return null;
+  const hasConflict = labels.length > 0;
   return (
     <Box
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
       sx={{
-        display: "flex",
+        display: hasConflict ? "flex" : "none",
         alignItems: "flex-start",
         gap: 0.75,
-        color: "warning.main",
         maxWidth: "100%",
       }}
     >
       <Box
         component="span"
         aria-hidden
-        sx={{ display: "inline-flex", flexShrink: 0, mt: "2px" }}
+        sx={{
+          display: "inline-flex",
+          flexShrink: 0,
+          mt: "2px",
+          color: "warning.main",
+        }}
       >
         <TriangleAlert size={16} strokeWidth={1.9} />
       </Box>
-      <Typography variant="caption" sx={{ overflowWrap: "anywhere" }}>
-        <FormattedMessage
-          defaultMessage="Overlaps with {actions}. One press may trigger more than one action."
-          values={{ actions: joinLabels(labels) }}
-        />
+      <Typography
+        variant="caption"
+        sx={{ overflowWrap: "anywhere", color: "text.primary" }}
+      >
+        {hasConflict ? (
+          <FormattedMessage
+            defaultMessage="Overlaps with {actions}. One press may trigger more than one action."
+            values={{ actions: joinLabels(labels) }}
+          />
+        ) : null}
       </Typography>
     </Box>
   );

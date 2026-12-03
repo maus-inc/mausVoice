@@ -6,10 +6,14 @@ import { produceAppState, useAppStore } from "../../store";
 import { upsertHotkey } from "../../utils/app.utils";
 import { createId } from "../../utils/id.utils";
 import {
+  beginShortcutBaseline,
+  endShortcutBaseline,
   enqueueHotkeyWrite,
+  isLastShortcutWrite,
   markOptimisticHotkeyWrite,
-  optimisticHotkeyRevision,
+  setShortcutBaseline,
   setOnboardingSavedHotkey,
+  shortcutBaseline,
 } from "../../utils/hotkey-write-queue";
 import { beginLocalDataWrite } from "../../utils/local-data-write-gate";
 import { syncHotkeyCombosToNative } from "../../utils/keyboard.utils";
@@ -25,10 +29,12 @@ import { syncHotkeyCombosToNative } from "../../utils/keyboard.utils";
  *
  * A write that never reached disk is also taken back out of the store, so a
  * failed save does not leave a row showing a binding the listener never got.
- * The undo is skipped when a newer write for the same action has already
- * published: that write owns the row, and restoring the older snapshot would
- * discard it. The native side needs no undo of its own because it is only told
- * about a binding after the repo has kept it.
+ * It restores the last durable value, not the store's current one: after two
+ * failed saves in a row the store holds the first unsaved edit, and restoring
+ * that would keep a phantom binding on screen. While another write for the same
+ * binding is still in flight the undo is left to it, because that write either
+ * succeeds or restores the same durable value. The native side needs no undo of
+ * its own because it is only told about a binding after the repo has kept it.
  */
 export const useHotkeyPersistence = (actionName: string) => {
   const intl = useIntl();
@@ -63,10 +69,12 @@ export const useHotkeyPersistence = (actionName: string) => {
       );
       return;
     }
-    const previous = useAppStore.getState().hotkeyById[newValue.id];
+    beginShortcutBaseline(
+      newValue.id,
+      useAppStore.getState().hotkeyById[newValue.id],
+    );
     try {
       markOptimisticHotkeyWrite(newValue.actionName, newValue.id);
-      const revision = optimisticHotkeyRevision(newValue.actionName);
       produceAppState(
         (draft) => upsertHotkey(draft, newValue),
         releaseWrite.lease,
@@ -74,13 +82,15 @@ export const useHotkeyPersistence = (actionName: string) => {
       await enqueueHotkeyWrite(async () => {
         try {
           await getHotkeyRepo().saveHotkey(newValue, releaseWrite.lease);
+          setShortcutBaseline(newValue.id, newValue);
           setOnboardingSavedHotkey(newValue.id, newValue);
           await synchronizeSavedHotkeys();
         } catch (error) {
-          if (optimisticHotkeyRevision(newValue.actionName) === revision) {
+          if (isLastShortcutWrite(newValue.id)) {
+            const durable = shortcutBaseline(newValue.id);
             produceAppState((draft) => {
-              if (previous) {
-                upsertHotkey(draft, previous);
+              if (durable) {
+                upsertHotkey(draft, durable);
                 return;
               }
               Reflect.deleteProperty(draft.hotkeyById, newValue.id);
@@ -90,6 +100,8 @@ export const useHotkeyPersistence = (actionName: string) => {
             }, releaseWrite.lease);
           }
           throw error;
+        } finally {
+          endShortcutBaseline(newValue.id);
         }
       });
     } catch (error) {
@@ -116,9 +128,9 @@ export const useHotkeyPersistence = (actionName: string) => {
     }
     const previous = useAppStore.getState().hotkeyById[id];
     const action = previous?.actionName;
+    beginShortcutBaseline(id, previous);
     try {
       if (action) markOptimisticHotkeyWrite(action, id);
-      const revision = action ? optimisticHotkeyRevision(action) : undefined;
       produceAppState((draft) => {
         Reflect.deleteProperty(draft.hotkeyById, id);
         draft.settings.hotkeyIds = draft.settings.hotkeyIds.filter(
@@ -128,20 +140,20 @@ export const useHotkeyPersistence = (actionName: string) => {
       await enqueueHotkeyWrite(async () => {
         try {
           await getHotkeyRepo().deleteHotkey(id, releaseWrite.lease);
+          setShortcutBaseline(id, undefined);
           setOnboardingSavedHotkey(id);
           await synchronizeSavedHotkeys();
         } catch (error) {
-          if (
-            previous &&
-            action &&
-            optimisticHotkeyRevision(action) === revision
-          ) {
+          const durable = shortcutBaseline(id);
+          if (durable && isLastShortcutWrite(id)) {
             produceAppState(
-              (draft) => upsertHotkey(draft, previous),
+              (draft) => upsertHotkey(draft, durable),
               releaseWrite.lease,
             );
           }
           throw error;
+        } finally {
+          endShortcutBaseline(id);
         }
       });
     } catch (error) {
