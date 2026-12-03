@@ -119,7 +119,7 @@ const requestedAudio = (): number[] =>
     (call) => (call[0] as { samples: Float32Array }).samples.length,
   );
 
-let modelStatus: { downloaded: boolean; valid: boolean };
+let modelStatus: { downloaded: boolean; valid: boolean; checked: boolean };
 
 const setFilter = (enabled: boolean) => {
   setAppState({
@@ -135,7 +135,7 @@ beforeEach(() => {
   mocks.order.length = 0;
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   setFilter(true);
-  modelStatus = { downloaded: true, valid: true };
+  modelStatus = { downloaded: true, valid: true, checked: true };
   mocks.listen.mockImplementation(async () => {
     mocks.order.push("listen");
     return mocks.unlisten;
@@ -146,7 +146,7 @@ beforeEach(() => {
   });
   mocks.downloadModel.mockImplementation(async () => {
     mocks.order.push("downloadModel");
-    return { downloaded: true, valid: true };
+    return { downloaded: true, valid: true, checked: true };
   });
   mocks.transcribeAudio.mockImplementation(async ({ samples }) => {
     mocks.order.push("transcribe");
@@ -176,13 +176,14 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     expect(mocks.getModelStatus).toHaveBeenCalledWith({
       model: normalizeLocalWhisperModel(settings.modelSize),
       preferGpu: isGpuPreferredTranscriptionDevice(settings.device),
+      validate: false,
     });
     expect(mocks.downloadModel).not.toHaveBeenCalled();
     expect(mocks.order).toEqual(["getModelStatus", "listen"]);
   });
 
   it("downloads a missing model while the user is still speaking", async () => {
-    modelStatus = { downloaded: false, valid: false };
+    modelStatus = { downloaded: false, valid: false, checked: false };
     const session = makeSession();
     await session.onRecordingStart(RATE);
 
@@ -204,7 +205,7 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
   });
 
   it("downloads a missing model after subscribing, not before", async () => {
-    modelStatus = { downloaded: false, valid: false };
+    modelStatus = { downloaded: false, valid: false, checked: false };
     const session = makeSession();
     await session.onBeforeRecordingStart();
 
@@ -379,6 +380,68 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     expect(result.rawTranscript).toBeNull();
     expect(mocks.transcribeAudio).toHaveBeenCalledTimes(3);
     expect(requestedAudio()).not.toContain(recording.length);
+  });
+
+  it("aborts the in-flight request when the outer bound cancels the session", async () => {
+    const session = makeSession();
+    await session.onRecordingStart(RATE);
+
+    // Short enough that no span is cut, so finalize takes the whole-recording
+    // path, which is the request the outer bound has to cancel.
+    const short = segment(5, true, 9);
+    let observedSignal: AbortSignal | undefined;
+    mocks.transcribeAudio.mockImplementation(
+      ({ signal }: { signal?: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          observedSignal = signal;
+          signal?.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          );
+        }),
+    );
+
+    const pending = session.finalize({ samples: short, sampleRate: RATE });
+    await vi.waitFor(() => expect(observedSignal).toBeDefined());
+
+    session.cancel();
+    // The abort is what reaches the sidecar: the request rejects, its cleanup
+    // sends DELETE, and the server signals the native inference to stop.
+    expect(observedSignal?.aborted).toBe(true);
+
+    const result = await pending;
+    expect(result.rawTranscript).toBeNull();
+  });
+
+  it("aborts a committed span when the outer bound cancels the session", async () => {
+    const session = makeSession();
+    await session.onRecordingStart(RATE);
+    streamRecording(recording);
+
+    let spanSignal: AbortSignal | undefined;
+    let spanStarted = false;
+    mocks.transcribeAudio.mockImplementation(({ samples, signal }) => {
+      if (!spanStarted) {
+        spanStarted = true;
+        spanSignal = signal;
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          );
+        });
+      }
+      return Promise.resolve(spanResult(samples));
+    });
+
+    const pending = session.finalize({ samples: recording, sampleRate: RATE });
+    await vi.waitFor(() => expect(spanStarted).toBe(true));
+
+    session.cancel();
+    // Disposing the pretranscriber is what reaches a span that `finish` is
+    // still awaiting; aborting only the session scope leaves it running.
+    expect(spanSignal?.aborted).toBe(true);
+
+    const result = await pending;
+    expect(result.rawTranscript).toBeNull();
   });
 
   it("keeps recording when the audio_chunk listener fails to attach", async () => {

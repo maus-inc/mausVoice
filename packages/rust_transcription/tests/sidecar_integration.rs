@@ -30,6 +30,7 @@ struct HealthResponse {
 struct ModelStatusResponse {
     downloaded: bool,
     valid: bool,
+    checked: bool,
     validation_error: Option<String>,
 }
 
@@ -328,24 +329,30 @@ async fn cpu_sidecar_rejects_invalid_device_id(
     let sidecar = RunningSidecar::start_cpu().await?;
     tokio::fs::write(sidecar.model_path(TINY_MODEL_FILENAME), b"fake model bytes").await?;
 
-    let response = sidecar
-        .client
-        .post(sidecar.url("/v1/transcriptions"))
-        .json(&TranscribeRequest {
-            model: "tiny".to_string(),
-            samples: vec![0.1_f32, -0.1_f32, 0.0_f32],
-            sample_rate: 16_000,
-            language: Some("en".to_string()),
-            initial_prompt: None,
-            device_id: Some("cpu:999".to_string()),
-        })
-        .send()
-        .await?;
+    for device_id in ["cpu:999", "timed out", "cancelled"] {
+        let response = sidecar
+            .client
+            .post(sidecar.url("/v1/transcriptions"))
+            .json(&TranscribeRequest {
+                model: "tiny".to_string(),
+                samples: vec![0.1_f32, -0.1_f32, 0.0_f32],
+                sample_rate: 16_000,
+                language: Some("en".to_string()),
+                initial_prompt: None,
+                device_id: Some(device_id.to_string()),
+            })
+            .send()
+            .await?;
 
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    let body = response.json::<ApiErrorEnvelope>().await?;
-    assert_eq!(body.error.code, "invalid_device");
-    assert!(body.error.message.contains("unsupported deviceId"));
+        assert_eq!(
+            response.status(),
+            StatusCode::BAD_REQUEST,
+            "device id {device_id}"
+        );
+        let body = response.json::<ApiErrorEnvelope>().await?;
+        assert_eq!(body.error.code, "invalid_device");
+        assert!(body.error.message.contains("unsupported deviceId"));
+    }
 
     Ok(())
 }
@@ -444,6 +451,7 @@ async fn cpu_sidecar_delete_model_removes_model_and_partial_fragments(
     let status = response.json::<ModelStatusResponse>().await?;
     assert!(!status.downloaded);
     assert!(!status.valid);
+    assert!(!status.checked);
 
     assert!(!model_path.exists(), "expected model file to be deleted");
     assert!(
@@ -506,6 +514,101 @@ async fn cpu_sidecar_end_to_end_download_and_transcribe(
     run_model_end_to_end(&sidecar, "tiny").await
 }
 
+#[tokio::test]
+#[ignore = "downloads tiny model and forces the inference deadline"]
+async fn cpu_sidecar_inference_timeout_returns_504(
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let sidecar =
+        RunningSidecar::start_cpu_with_env(&[("RUST_TRANSCRIPTION_INFERENCE_TIMEOUT_MS", "1000")])
+            .await?;
+    download_model_and_wait(&sidecar, "tiny").await?;
+
+    let (clip, sample_rate) = load_wav_as_f32_mono(&audio_asset_path("test.wav")?, 10)?;
+    // Repeat the clip so the decoder cannot finish inside the one second
+    // deadline on a fast machine.
+    let samples: Vec<f32> = clip.iter().copied().cycle().take(clip.len() * 10).collect();
+
+    let response = sidecar
+        .client
+        .post(sidecar.url("/v1/transcriptions"))
+        .timeout(TRANSCRIPTION_TIMEOUT)
+        .json(&TranscribeRequest {
+            model: "tiny".to_string(),
+            samples,
+            sample_rate,
+            language: Some("en".to_string()),
+            initial_prompt: None,
+            device_id: None,
+        })
+        .send()
+        .await?;
+
+    assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+    let body = response.json::<ApiErrorEnvelope>().await?;
+    assert_eq!(body.error.code, "inference_timeout");
+    assert!(body.error.message.contains("timed out"));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "downloads tiny model and forces the finalize inference deadline"]
+async fn cpu_sidecar_finalize_inference_timeout_returns_504(
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let sidecar =
+        RunningSidecar::start_cpu_with_env(&[("RUST_TRANSCRIPTION_INFERENCE_TIMEOUT_MS", "1000")])
+            .await?;
+    download_model_and_wait(&sidecar, "tiny").await?;
+
+    let (clip, sample_rate) = load_wav_as_f32_mono(&audio_asset_path("test.wav")?, 10)?;
+    let samples: Vec<f32> = clip.iter().copied().cycle().take(clip.len() * 10).collect();
+
+    let session = sidecar
+        .client
+        .post(sidecar.url("/v1/transcriptions/sessions"))
+        .json(&CreateTranscriptionSessionRequest {
+            model: "tiny".to_string(),
+            sample_rate,
+            language: Some("en".to_string()),
+            initial_prompt: None,
+            device_id: Some("cpu:0".to_string()),
+        })
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<CreateTranscriptionSessionResponse>()
+        .await?;
+
+    sidecar
+        .client
+        .post(sidecar.url(&format!(
+            "/v1/transcriptions/sessions/{}/chunks",
+            session.session_id
+        )))
+        .header("Content-Type", "application/octet-stream")
+        .body(encode_f32le_samples(&samples))
+        .send()
+        .await?
+        .error_for_status()?;
+
+    // This is the exact route the desktop uses at stop. The one-shot test above
+    // covers the deadline, and this one proves finalize inherits it.
+    let response = sidecar
+        .client
+        .post(sidecar.url(&format!(
+            "/v1/transcriptions/sessions/{}/finalize",
+            session.session_id
+        )))
+        .timeout(TRANSCRIPTION_TIMEOUT)
+        .send()
+        .await?;
+
+    assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+    let body = response.json::<ApiErrorEnvelope>().await?;
+    assert_eq!(body.error.code, "inference_timeout");
+    assert!(body.error.message.contains("timed out"));
+    Ok(())
+}
+
 /// Regression test for the fabricated-ONNX defect: synthetic bytes that are
 /// not a valid ONNX graph must be rejected by model validation (which now runs
 /// through ONNX Runtime). Previously any non-empty file was reported valid and
@@ -544,6 +647,10 @@ async fn cpu_sidecar_rejects_invalid_onnx_model(
     assert!(
         !status.valid,
         "synthetic bytes must NOT be reported valid once validation runs through ONNX Runtime"
+    );
+    assert!(
+        status.checked,
+        "validate=true must report the model as checked"
     );
     assert!(status.validation_error.is_some());
 
@@ -622,7 +729,11 @@ async fn download_model_and_wait(
         .json::<ModelStatusResponse>()
         .await?;
 
-    assert!(status.downloaded, "expected {} to be downloaded", slug);
+    assert!(status.downloaded, "expected {slug} to be downloaded");
+    assert!(
+        status.checked,
+        "validate=true must report the model as checked"
+    );
     assert!(
         status.valid,
         "expected {} to be valid: {:?}",
@@ -682,8 +793,7 @@ async fn run_model_end_to_end(
     assert_eq!(response.inference_device, "CPU");
     assert!(
         !response.text.trim().is_empty(),
-        "{} produced an empty transcript",
-        slug
+        "{slug} produced an empty transcript"
     );
     Ok(())
 }

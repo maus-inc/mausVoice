@@ -1,7 +1,7 @@
 use std::io::ErrorKind;
 use std::path::Path as FsPath;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -10,11 +10,15 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::streaming_sessions::{FinalizeClaim, FinalizeResult, TranscriptionSessionRegistry};
+
 use crate::downloads::DownloadArtifact;
 use crate::errors::ApiError;
 use crate::models::WhisperModel;
 use crate::state::AppState;
-use crate::transcription::{ComputeDevice, TranscriptionInput, TranscriptionSegment};
+use crate::transcription::{
+    ComputeDevice, InferenceCancel, ModelValidationError, TranscriptionInput, TranscriptionSegment,
+};
 
 pub fn create_router(state: AppState) -> Router {
     Router::new()
@@ -112,6 +116,10 @@ struct ModelStatusResponse {
     model: WhisperModel,
     downloaded: bool,
     valid: bool,
+    /// Whether `valid` came from an actual validation pass. A list request that
+    /// skips validation reports `checked: false` and leaves `valid` false so a
+    /// presence check cannot be mistaken for a passing validation.
+    checked: bool,
     file_bytes: Option<u64>,
     validation_error: Option<String>,
 }
@@ -364,6 +372,10 @@ async fn delete_model(
         }
     }
 
+    // Drop the cached native context with the file, or a deleted model keeps
+    // its weights resident until eviction or sidecar exit.
+    state.transcriber.evict_context(&model_path);
+
     // For ONNX models, also remove the rest of the artifact set and any
     // in-progress auxiliary fragments in the model-specific directory.
     if model.is_onnx() {
@@ -476,24 +488,105 @@ fn segments_to_response(segments: &[TranscriptionSegment]) -> Vec<SegmentRespons
         .collect()
 }
 
+/// Cancels native inference when the handler future is dropped.
+///
+/// Axum drops the handler future when the client disconnects. A `DELETE` is
+/// still the explicit path, but a crashed or non-desktop client never sends
+/// one, and a `spawn_blocking` task keeps running after its future is gone.
+/// The guard sets the same abort flag the deadline callback samples.
+struct CancelOnDrop {
+    cancel: InferenceCancel,
+    /// Set for a finalize that owns an in-flight session. A dropped handler
+    /// must also release that entry and wake any request that joined it,
+    /// otherwise a retry would wait for a result nobody will produce.
+    session: Option<(TranscriptionSessionRegistry, Uuid, WhisperModel)>,
+}
+
+impl CancelOnDrop {
+    fn new(cancel: InferenceCancel) -> Self {
+        Self {
+            cancel,
+            session: None,
+        }
+    }
+
+    fn for_session(
+        cancel: InferenceCancel,
+        registry: TranscriptionSessionRegistry,
+        session_id: Uuid,
+        model: WhisperModel,
+    ) -> Self {
+        Self {
+            cancel,
+            session: Some((registry, session_id, model)),
+        }
+    }
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+        if let Some((registry, session_id, model)) = self.session.take() {
+            match tokio::runtime::Handle::try_current() {
+                Ok(handle) => {
+                    handle.spawn(async move {
+                        registry
+                            .fail(
+                                session_id,
+                                model,
+                                "request was cancelled before inference finished".to_string(),
+                            )
+                            .await;
+                    });
+                }
+                Err(error) => {
+                    // An axum handler always drops inside its runtime. This
+                    // branch is defensive for a future caller; the waiter has
+                    // its own timeout and the in-flight entry expires.
+                    tracing::warn!(
+                        %error,
+                        %session_id,
+                        "a cancelled finalize could not be released because no Tokio runtime is current"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn finalize_result_response(result: FinalizeResult) -> TranscribeResponse {
+    TranscribeResponse {
+        text: result.text,
+        model: result.model,
+        inference_device: result.inference_device,
+        duration_ms: result.duration_ms,
+        segments: segments_to_response(&result.segments),
+    }
+}
+
 async fn transcribe(
     State(state): State<AppState>,
     Json(request): Json<TranscribeRequest>,
 ) -> Result<Json<TranscribeResponse>, ApiError> {
     let model_path = ensure_model_downloaded(&state, request.model).await?;
 
+    let cancel = InferenceCancel::default();
+    let _cancel_guard = CancelOnDrop::new(cancel.clone());
     let started = Instant::now();
-    let output = run_transcription_request(TranscriptionRequestParams {
-        state: &state,
-        model: request.model,
-        model_path,
-        samples: request.samples,
-        sample_rate: request.sample_rate,
-        language: request.language,
-        initial_prompt: request.initial_prompt,
-        device_id: request.device_id,
-        hallucination_filter_enabled: request.hallucination_filter_enabled,
-    })
+    let output = run_transcription_request(
+        TranscriptionRequestParams {
+            state: &state,
+            model: request.model,
+            model_path,
+            samples: request.samples,
+            sample_rate: request.sample_rate,
+            language: request.language,
+            initial_prompt: request.initial_prompt,
+            device_id: request.device_id,
+            hallucination_filter_enabled: request.hallucination_filter_enabled,
+        },
+        cancel,
+    )
     .await?;
 
     Ok(Json(TranscribeResponse {
@@ -559,9 +652,9 @@ async fn finalize_transcription_session(
     Path(path): Path<TranscriptionSessionPath>,
 ) -> Result<Json<TranscribeResponse>, ApiError> {
     let session_id = parse_session_id(&path.session_id)?;
-    let session = state
+    let claim = state
         .transcription_sessions
-        .take(session_id)
+        .take_for_finalize(session_id)
         .await
         .ok_or_else(|| {
             ApiError::not_found(
@@ -570,28 +663,88 @@ async fn finalize_transcription_session(
             )
         })?;
 
-    let model_path = ensure_model_downloaded(&state, session.model).await?;
-    let started = Instant::now();
-    let output = run_transcription_request(TranscriptionRequestParams {
-        state: &state,
-        model: session.model,
-        model_path,
-        samples: session.samples,
-        sample_rate: session.sample_rate,
-        language: session.language,
-        initial_prompt: session.initial_prompt,
-        device_id: session.device_id,
-        hallucination_filter_enabled: session.hallucination_filter_enabled,
-    })
-    .await?;
+    match claim {
+        // The first request finished; a retry replays its result, or the same
+        // failure, instead of starting a second inference.
+        FinalizeClaim::Complete(Ok(result), _) => Ok(Json(finalize_result_response(result))),
+        FinalizeClaim::Complete(Err(error), model) => Err(map_transcription_error(model, error)),
+        // The first request is still running. Join it rather than starting a
+        // second native run, which is how retries used to double the work.
+        FinalizeClaim::Wait(receiver, model) => {
+            let wait = state.transcriber.inference_timeout() + Duration::from_secs(5);
+            match tokio::time::timeout(wait, receiver).await {
+                Ok(Ok(Ok(result))) => Ok(Json(finalize_result_response(result))),
+                Ok(Ok(Err(error))) => Err(map_transcription_error(model, error)),
+                Ok(Err(_)) => Err(ApiError::internal(
+                    "transcription_failed",
+                    "finalize result channel closed",
+                )),
+                Err(_) => Err(ApiError::gateway_timeout(
+                    "inference_timeout",
+                    "inference timed out while waiting for the original request",
+                )),
+            }
+        }
+        FinalizeClaim::Run(session, cancel) => {
+            let model = session.model;
+            let _cancel_guard = CancelOnDrop::for_session(
+                cancel.clone(),
+                state.transcription_sessions.clone(),
+                session_id,
+                model,
+            );
+            let model_path = match ensure_model_downloaded(&state, model).await {
+                Ok(path) => path,
+                Err(error) => {
+                    state
+                        .transcription_sessions
+                        .fail(session_id, model, "model is not available".to_string())
+                        .await;
+                    return Err(error);
+                }
+            };
+            let started = Instant::now();
+            let output = run_transcription_request(
+                TranscriptionRequestParams {
+                    state: &state,
+                    model,
+                    model_path,
+                    samples: session.samples,
+                    sample_rate: session.sample_rate,
+                    language: session.language,
+                    initial_prompt: session.initial_prompt,
+                    device_id: session.device_id,
+                    hallucination_filter_enabled: session.hallucination_filter_enabled,
+                },
+                cancel,
+            )
+            .await;
 
-    Ok(Json(TranscribeResponse {
-        text: output.text,
-        model: session.model,
-        inference_device: output.inference_device,
-        duration_ms: started.elapsed().as_millis(),
-        segments: segments_to_response(&output.segments),
-    }))
+            match output {
+                Ok(output) => {
+                    let result = FinalizeResult {
+                        model,
+                        text: output.text,
+                        inference_device: output.inference_device,
+                        segments: output.segments,
+                        duration_ms: started.elapsed().as_millis(),
+                    };
+                    state
+                        .transcription_sessions
+                        .complete(session_id, model, result.clone())
+                        .await;
+                    Ok(Json(finalize_result_response(result)))
+                }
+                Err(error) => {
+                    state
+                        .transcription_sessions
+                        .fail(session_id, model, error.message().to_string())
+                        .await;
+                    Err(error)
+                }
+            }
+        }
+    }
 }
 
 async fn delete_transcription_session(
@@ -697,6 +850,7 @@ struct TranscriptionRequestParams<'a> {
 
 async fn run_transcription_request(
     params: TranscriptionRequestParams<'_>,
+    cancel: InferenceCancel,
 ) -> Result<crate::transcription::TranscriptionOutput, ApiError> {
     let TranscriptionRequestParams {
         state,
@@ -711,16 +865,19 @@ async fn run_transcription_request(
     } = params;
     state
         .transcriber
-        .transcribe(TranscriptionInput {
-            model,
-            model_path,
-            samples,
-            sample_rate,
-            language,
-            initial_prompt,
-            device_id,
-            hallucination_filter_enabled,
-        })
+        .transcribe(
+            TranscriptionInput {
+                model,
+                model_path,
+                samples,
+                sample_rate,
+                language,
+                initial_prompt,
+                device_id,
+                hallucination_filter_enabled,
+            },
+            cancel,
+        )
         .await
         .map_err(|error| map_transcription_error(model, error))
 }
@@ -786,6 +943,7 @@ async fn read_model_status(
             model,
             downloaded: false,
             valid: false,
+            checked: false,
             file_bytes,
             validation_error,
         });
@@ -795,7 +953,8 @@ async fn read_model_status(
         return Ok(ModelStatusResponse {
             model,
             downloaded: true,
-            valid: true,
+            valid: false,
+            checked: false,
             file_bytes,
             validation_error: None,
         });
@@ -806,13 +965,28 @@ async fn read_model_status(
             model,
             downloaded: true,
             valid,
+            checked: true,
             file_bytes,
             validation_error: None,
         }),
-        Err(err) => Ok(ModelStatusResponse {
+        // A timeout is not a failed validation. The load keeps running, so the
+        // model stays selectable and the next refresh reports the real result.
+        Err(ModelValidationError::TimedOut(duration)) => Ok(ModelStatusResponse {
             model,
             downloaded: true,
             valid: false,
+            checked: false,
+            file_bytes,
+            validation_error: Some(format!(
+                "model validation exceeded {}s; the model is still loading",
+                duration.as_secs()
+            )),
+        }),
+        Err(ModelValidationError::Failed(err)) => Ok(ModelStatusResponse {
+            model,
+            downloaded: true,
+            valid: false,
+            checked: true,
             file_bytes,
             validation_error: Some(err),
         }),
@@ -890,6 +1064,15 @@ async fn remove_partial_model_downloads(
 fn map_transcription_error(model: WhisperModel, error: String) -> ApiError {
     let lower = error.to_ascii_lowercase();
 
+    // Match the engine's exact abort messages, not a substring: a device id or
+    // model path that happens to contain "timed out" must stay a 400.
+    if lower.starts_with("inference timed out") {
+        return ApiError::gateway_timeout("inference_timeout", error);
+    }
+    if lower.starts_with("inference cancelled") {
+        return ApiError::client_closed("inference_cancelled", error);
+    }
+
     if lower.contains("sample")
         || lower.contains("language")
         || lower.contains("prompt")
@@ -922,6 +1105,59 @@ mod tests {
     use crate::config::SidecarConfig;
 
     use super::*;
+
+    #[tokio::test]
+    async fn dropping_the_cancel_guard_cancels_the_inference() {
+        let cancel = InferenceCancel::default();
+        {
+            let _guard = CancelOnDrop::new(cancel.clone());
+        }
+        assert!(cancel.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn a_dropped_finalize_releases_its_session_and_wakes_waiters() {
+        use crate::streaming_sessions::BufferedTranscriptionSessionInput;
+
+        let registry = TranscriptionSessionRegistry::default();
+        let session_id = registry
+            .create(BufferedTranscriptionSessionInput {
+                model: WhisperModel::Tiny,
+                sample_rate: 16_000,
+                language: None,
+                initial_prompt: None,
+                device_id: None,
+                hallucination_filter_enabled: false,
+            })
+            .await;
+        let Some(FinalizeClaim::Run(_, cancel)) = registry.take_for_finalize(session_id).await
+        else {
+            panic!("expected a run claim");
+        };
+        let Some(FinalizeClaim::Wait(receiver, _)) = registry.take_for_finalize(session_id).await
+        else {
+            panic!("expected a wait claim");
+        };
+
+        {
+            let _guard = CancelOnDrop::for_session(
+                cancel.clone(),
+                registry.clone(),
+                session_id,
+                WhisperModel::Tiny,
+            );
+        }
+
+        let result = receiver.await.expect("waiter must be notified");
+        assert!(result.is_err());
+        assert!(cancel.is_cancelled());
+        match registry.take_for_finalize(session_id).await {
+            Some(FinalizeClaim::Complete(Err(error), WhisperModel::Tiny)) => {
+                assert!(error.contains("cancelled"));
+            }
+            _ => panic!("expected the cancelled outcome to be replayable"),
+        }
+    }
 
     #[test]
     fn transcription_requests_keep_filter_defaults_and_opt_out() {

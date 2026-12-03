@@ -141,7 +141,12 @@ export const isLocalTranscriptionModelSelectable = (
   model: LocalWhisperModel,
 ): boolean => {
   const status = transcription.localModelManagement.modelStatuses[model];
-  return !!status?.downloaded && !!status?.valid;
+  // An unchecked model is selectable because selecting it triggers validation.
+  // A model that was checked and failed is not.
+  if (!status?.downloaded) {
+    return false;
+  }
+  return !status.checked || status.valid;
 };
 
 export const INITIAL_SETTINGS_STATE: SettingsState = {

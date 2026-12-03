@@ -60,6 +60,7 @@ pub struct DownloadArtifact {
 }
 
 impl DownloadArtifact {
+    #[cfg(test)]
     pub fn new(url: String, destination: PathBuf) -> Self {
         Self::new_verified(url, destination, MAX_MODEL_ARTIFACT_BYTES, None)
     }

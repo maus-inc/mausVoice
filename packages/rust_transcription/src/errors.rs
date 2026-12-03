@@ -34,6 +34,30 @@ impl ApiError {
             message: message.into(),
         }
     }
+
+    /// The sidecar's own inference deadline fired. 504 rather than 500 so the
+    /// renderer can tell a slow machine from a broken one.
+    pub fn gateway_timeout(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::GATEWAY_TIMEOUT,
+            code,
+            message: message.into(),
+        }
+    }
+
+    /// The client went away before inference finished. 499 is the de facto
+    /// client-closed-request code; 408 would claim the server timed out.
+    pub fn client_closed(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::from_u16(499).unwrap_or(StatusCode::BAD_REQUEST),
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn message(&self) -> &str {
+        &self.message
+    }
 }
 
 #[derive(Serialize)]

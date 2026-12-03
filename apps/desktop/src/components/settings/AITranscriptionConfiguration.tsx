@@ -22,6 +22,7 @@ import {
   resumeLocalTranscriptionModelDownload,
   cancelLocalTranscriptionModelDownload,
   refreshLocalTranscriptionModelStatuses,
+  selectValidLocalTranscriptionFallbackModel,
 } from "../../actions/settings-local-transcription.actions";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import {
@@ -168,13 +169,16 @@ const ModelStatusText = ({
   downloading,
   paused,
   selectable,
+  checked,
   validationError,
 }: {
   downloading: boolean;
   paused: boolean;
   selectable: boolean;
+  checked: boolean;
   validationError: string | null;
 }) => {
+  const intl = useIntl();
   if (downloading) {
     return <FormattedMessage defaultMessage="Downloading..." />;
   }
@@ -182,7 +186,16 @@ const ModelStatusText = ({
     return <FormattedMessage defaultMessage="Paused" />;
   }
   if (selectable) {
-    return <FormattedMessage defaultMessage="Downloaded" />;
+    return checked ? (
+      <FormattedMessage defaultMessage="Downloaded" />
+    ) : (
+      <>
+        {intl.formatMessage({
+          id: "not_checked_yet",
+          defaultMessage: "Not checked yet.",
+        })}
+      </>
+    );
   }
   return <>{validationError}</>;
 };
@@ -192,6 +205,7 @@ type ModelMetaTextProps = {
   downloading: boolean;
   paused: boolean;
   selectable: boolean;
+  checked: boolean;
   validationError: string | null;
 };
 
@@ -200,6 +214,7 @@ const ModelMetaText = ({
   downloading,
   paused,
   selectable,
+  checked,
   validationError,
 }: ModelMetaTextProps) => {
   return (
@@ -223,6 +238,7 @@ const ModelMetaText = ({
           downloading={downloading}
           paused={paused}
           selectable={selectable}
+          checked={checked}
           validationError={validationError}
         />
       </Typography>
@@ -512,7 +528,7 @@ export const AITranscriptionConfiguration = ({
     }
 
     void refreshLocalTranscriptionModelStatuses();
-  }, [effectiveMode, transcription.device]);
+  }, [effectiveMode, transcription.device, modelValue]);
 
   useEffect(() => {
     if (
@@ -526,15 +542,13 @@ export const AITranscriptionConfiguration = ({
       return;
     }
 
-    const fallbackModel = LOCAL_MODEL_OPTIONS.find((option) =>
-      isLocalTranscriptionModelSelectable(transcription, option.value),
-    )?.value;
-
-    if (!fallbackModel || fallbackModel === modelValue) {
-      return;
-    }
-
-    void setPreferredTranscriptionModelSize(fallbackModel).catch(() => {});
+    // Only a validated candidate may be chosen automatically. An unchecked
+    // model is selectable by hand so it can be validated, but falling back to
+    // one would validate it, reset the other candidate to unchecked, and let
+    // the next pass pick that one again.
+    selectValidLocalTranscriptionFallbackModel().catch((error) => {
+      console.error("Local transcription model fallback failed", error);
+    });
   }, [
     transcription,
     localTranscriptionConfig.modelStatusesLoaded,
@@ -588,23 +602,21 @@ export const AITranscriptionConfiguration = ({
         return;
       }
 
-      void (async () => {
+      (async () => {
         const statuses = await deleteLocalTranscriptionModel(model);
-        if (modelValue !== model || !statuses) {
+        const currentModel = normalizeLocalWhisperModel(
+          useAppStore.getState().settings.aiTranscription.modelSize,
+        );
+        if (currentModel !== model || !statuses) {
           return;
         }
 
-        const fallbackModel = LOCAL_MODEL_OPTIONS.find(
-          (option) =>
-            statuses[option.value]?.downloaded && statuses[option.value]?.valid,
-        )?.value;
-
-        if (fallbackModel) {
-          await setPreferredTranscriptionModelSize(fallbackModel);
-        }
-      })();
+        await selectValidLocalTranscriptionFallbackModel();
+      })().catch((error) => {
+        console.error("Local transcription model delete failed", error);
+      });
     },
-    [localTranscriptionConfig.modelDeletes, modelValue],
+    [localTranscriptionConfig.modelDeletes],
   );
 
   const getModelRowState = (option: LocalModelOption) => {
@@ -694,6 +706,7 @@ export const AITranscriptionConfiguration = ({
             downloading={downloading}
             paused={paused}
             selectable={selectable}
+            checked={Boolean(status?.checked)}
             validationError={status?.validationError || null}
           />
         </Box>
@@ -753,6 +766,7 @@ export const AITranscriptionConfiguration = ({
                 downloading={downloading}
                 paused={paused}
                 selectable={selectable}
+                checked={Boolean(status?.checked)}
                 validationError={status?.validationError || null}
               />
             </Box>
