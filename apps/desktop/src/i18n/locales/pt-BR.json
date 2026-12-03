@@ -1278,6 +1278,7 @@
   "title": "Título",
   "to_dictate": "ditar",
   "today": "Hoje",
+  "tone_deleted_successfully": "Estilo excluído com sucesso",
   "tonename_is_your_only_active_style": "\"{toneName}\" é o seu único estilo ativo",
   "toolname_failed": "{toolName} falhou",
   "toolname_needs_approval": "{toolName} precisa de aprovação",

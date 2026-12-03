@@ -1278,6 +1278,7 @@
   "title": "標題",
   "to_dictate": "口述",
   "today": "今天",
+  "tone_deleted_successfully": "樣式已刪除",
   "tonename_is_your_only_active_style": "\"{toneName}\" 是您唯一啟用的樣式",
   "toolname_failed": "{toolName} 失敗",
   "toolname_needs_approval": "{toolName} 需要核准",

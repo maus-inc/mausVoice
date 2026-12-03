@@ -1278,6 +1278,7 @@
   "title": "标题",
   "to_dictate": "语音输入",
   "today": "今天",
+  "tone_deleted_successfully": "样式已删除",
   "tonename_is_your_only_active_style": "\"{toneName}\" 是您唯一的活跃风格",
   "toolname_failed": "{toolName} 失败",
   "toolname_needs_approval": "{toolName} 需要批准",

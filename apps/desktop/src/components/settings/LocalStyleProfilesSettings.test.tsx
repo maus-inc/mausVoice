@@ -9,16 +9,26 @@ import {
   type LocalStyleProfilesConfig,
 } from "../../utils/local-style/local-style.types";
 
-const { setLocalStyleProfileOverridesMock, setLocalStyleProfilesMock } =
-  vi.hoisted(() => ({
-    setLocalStyleProfileOverridesMock: vi.fn(
-      (_toneId: string, _overrides: unknown): Promise<void> =>
-        Promise.resolve(),
-    ),
-    setLocalStyleProfilesMock: vi.fn(
-      (_config: LocalStyleProfilesConfig): Promise<void> => Promise.resolve(),
-    ),
-  }));
+const {
+  setLocalStyleProfileOverridesMock,
+  setLocalStyleProfilesMock,
+  invokeMock,
+} = vi.hoisted(() => ({
+  setLocalStyleProfileOverridesMock: vi.fn(
+    (_toneId: string, _overrides: unknown): Promise<void> => Promise.resolve(),
+  ),
+  setLocalStyleProfilesMock: vi.fn(
+    (_config: LocalStyleProfilesConfig): Promise<void> => Promise.resolve(),
+  ),
+  invokeMock: vi.fn((_command: string): Promise<unknown> =>
+    Promise.resolve(undefined),
+  ),
+}));
+
+vi.mock("@tauri-apps/api/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tauri-apps/api/core")>();
+  return { ...actual, invoke: invokeMock };
+});
 
 vi.mock("react-intl", async (importOriginal) => {
   const { reactIntlMockModule } =
@@ -37,6 +47,7 @@ vi.mock("../../actions/user.actions", async (importOriginal) => {
 });
 
 import { INITIAL_APP_STATE } from "../../state/app.state";
+import { KEYBOARD_LAYOUT_LANGUAGE } from "../../utils/language.utils";
 import { setAppState } from "../../store";
 import {
   LocalStyleProfilesSettings,
@@ -428,5 +439,38 @@ describe("LocalStyleProfilesSettings", () => {
       "default",
       expect.objectContaining({ strictness: "conservative" }),
     );
+  });
+
+  it("re-reads the keyboard layout when the window regains focus", async () => {
+    seed((draft) => {
+      draft.dictationLanguageOverride = KEYBOARD_LAYOUT_LANGUAGE;
+    });
+    invokeMock.mockResolvedValue("en");
+    await act(async () => {
+      render();
+      await Promise.resolve();
+    });
+
+    const sample = must(
+      container.querySelector<HTMLTextAreaElement>("textarea"),
+      "sample dictation",
+    ).value;
+    const previewText = () =>
+      Array.from(container.querySelectorAll("p"))
+        .map((paragraph) => paragraph.textContent ?? "")
+        .find((text) => text.toLowerCase().includes("friday")) ?? "";
+
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(previewText()).not.toBe(sample);
+
+    invokeMock.mockResolvedValue("de");
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await Promise.resolve();
+    });
+
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    // German is not English, so the engine leaves the sample as it is.
+    expect(previewText()).toBe(sample);
   });
 });

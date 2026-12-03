@@ -1278,6 +1278,7 @@
   "title": "Titel",
   "to_dictate": "diktieren",
   "today": "Heute",
+  "tone_deleted_successfully": "Stil erfolgreich gelöscht",
   "tonename_is_your_only_active_style": "\"{toneName}\" ist dein einziger aktiver Stil",
   "toolname_failed": "{toolName} fehlgeschlagen",
   "toolname_needs_approval": "{toolName} benötigt Genehmigung",

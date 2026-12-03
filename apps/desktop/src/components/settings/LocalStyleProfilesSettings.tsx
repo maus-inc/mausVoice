@@ -6,6 +6,7 @@ import {
   Tabs,
   TextField,
   Typography,
+  type Theme,
 } from "@mui/material";
 import {
   Baseline,
@@ -165,12 +166,13 @@ const cardFooterSx = {
   py: 1,
 } as const;
 
-const tabsSx = {
+const tabsSx = (theme: Theme) => ({
   minHeight: 0,
   borderBottom: 1,
   borderColor: "divider",
   "& .MuiTabs-indicator": { height: 2, bgcolor: "text.primary" },
   "& .MuiTab-root": {
+    ...theme.typography.body2,
     minHeight: 0,
     minWidth: 0,
     py: 1,
@@ -178,13 +180,11 @@ const tabsSx = {
     mr: 3,
     textTransform: "none",
     fontWeight: 600,
-    fontSize: 13.5,
-    lineHeight: 1.4,
     color: "text.secondary",
     "&.Mui-selected": { color: "text.primary" },
     "&:last-of-type": { mr: 0 },
   },
-} as const;
+});
 
 const customizedDotSx = {
   display: "inline-block",
@@ -1054,16 +1054,29 @@ const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
   const [language, setLanguage] = useState<string>(dictationLanguage);
   useEffect(() => {
     let live = true;
+    const resolve = () => {
+      loadMyEffectiveDictationLanguage(getAppState()).then(
+        (resolved) => {
+          if (live) setLanguage(resolved);
+        },
+        // A failed resolve keeps the language the store already showed.
+        () => undefined,
+      );
+    };
     setLanguage(dictationLanguage);
-    loadMyEffectiveDictationLanguage(getAppState()).then(
-      (resolved) => {
-        if (live) setLanguage(resolved);
-      },
-      // A failed resolve keeps the language the store already showed.
-      () => undefined,
-    );
+    resolve();
+    // Following the keyboard layout means the OS, not the store, holds the
+    // answer, so a layout the speaker switched while the app was in the
+    // background is only visible on the next focus.
+    const refresh = () => {
+      if (document.visibilityState === "visible") resolve();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
     return () => {
       live = false;
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
     };
   }, [dictationLanguage]);
   const [sample, setSample] = useState(PREVIEW_SAMPLE);

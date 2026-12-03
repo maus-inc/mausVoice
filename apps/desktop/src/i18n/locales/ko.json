@@ -1278,6 +1278,7 @@
   "title": "제목",
   "to_dictate": "지시하기",
   "today": "오늘",
+  "tone_deleted_successfully": "스타일이 삭제되었습니다",
   "tonename_is_your_only_active_style": "\"{toneName}\"은(는) 현재 활성화된 유일한 스타일입니다.",
   "toolname_failed": "{toolName} 실패",
   "toolname_needs_approval": "{toolName} 승인 필요",

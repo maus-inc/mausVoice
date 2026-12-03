@@ -148,7 +148,12 @@ export const deleteTone = async (id: string): Promise<void> =>
       }
 
       if (assignmentsCleared) {
-        showSnackbar("Tone deleted successfully", { mode: "success" });
+        showSnackbar(
+          getIntl().formatMessage({
+            defaultMessage: "Tone deleted successfully",
+          }),
+          { mode: "success" },
+        );
       }
     } catch (error) {
       console.error("Failed to delete tone", error);
