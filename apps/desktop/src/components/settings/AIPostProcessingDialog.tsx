@@ -33,7 +33,6 @@ import { AIPostProcessingConfiguration } from "./AIPostProcessingConfiguration";
 const useMoreBelow = () => {
   const [moreBelow, setMoreBelow] = useState(false);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
-  const observerRef = useRef<ResizeObserver | null>(null);
 
   const sync = useCallback(() => {
     const scroller = scrollerRef.current;
@@ -55,14 +54,12 @@ const useMoreBelow = () => {
 
   const attachBody = useCallback(
     (node: HTMLDivElement | null) => {
-      observerRef.current?.disconnect();
-      observerRef.current = null;
       if (!node) {
         return;
       }
       const observer = new ResizeObserver(sync);
       observer.observe(node);
-      observerRef.current = observer;
+      return () => observer.disconnect();
     },
     [sync],
   );
