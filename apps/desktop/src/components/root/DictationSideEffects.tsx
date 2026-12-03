@@ -101,6 +101,10 @@ import {
 import { createSystemVolumeDim } from "./dictation-volume-dim";
 import { createDictationStopGate } from "./dictation-stop-gate";
 import {
+  createDictationTakeRegistry,
+  type CancellableDictationTake,
+} from "./dictation-take-registry";
+import {
   createDictationDeliveryQueue,
   shouldDetachFinalize,
   type DictationDeliverySlot,
@@ -1142,7 +1146,7 @@ type StopContext = {
  * microphone stopped, so the work that continues afterwards cannot be pointed
  * at a newer recording that started in the meantime.
  */
-export type DictationTake = {
+export type DictationTake = CancellableDictationTake & {
   /** This take's place in the order its text may reach the field. */
   slot: DictationDeliverySlot;
   /** 1-based order of the take, for logs. */
@@ -1167,6 +1171,11 @@ export type DictationTake = {
   reviewBeforeInsert: boolean;
   /** True when the pill was released before this take was finalized. */
   detached: boolean;
+  /**
+   * Set when the user cancels while this take is still finalizing. The take
+   * keeps its session and its slot, but it must not deliver or persist.
+   */
+  cancelled: boolean;
   /**
    * Whether ending this take gives the surface back. Agent mode keeps its refs
    * across turns so the conversation stays open; a dictation take own its
@@ -1298,6 +1307,12 @@ export const DictationSideEffects = () => {
   const deliveryQueueRef = useRef(createDictationDeliveryQueue());
   /** Monotonic take number, so logs can pair a take with its delivery. */
   const takeSequenceRef = useRef(0);
+  /** Takes that have been captured and are not finished yet. */
+  const takeRegistryRef = useRef(
+    createDictationTakeRegistry<DictationTake>((error) =>
+      getLogger().warning(`Could not cancel a take's finalize: ${error}`),
+    ),
+  );
   const lifecycleLogRef = useRef(createDictationLifecycleLog());
   const isPausedRef = useRef(false);
   const phaseBookkeeperRef = useRef(createPhaseBookkeeper());
@@ -2078,6 +2093,10 @@ export const DictationSideEffects = () => {
         appTargetToneId: appTarget?.toneId ?? null,
       });
       const transcribeResult = await transcription;
+      if (take.cancelled) {
+        getLogger().info("dictation take cancelled before delivery");
+        return { shouldContinue: false };
+      }
       markPipeline(take.pipelineTrace, "audioFinalized");
       if (!take.pipelineTrace?.marks.transcribed) {
         markPipeline(take.pipelineTrace, "transcribed");
@@ -2104,6 +2123,23 @@ export const DictationSideEffects = () => {
   );
 
   /**
+   * Cancel every take that is still finalizing.
+   *
+   * The pill is idle while a transcript is being produced, so the cancel
+   * shortcut can arrive when there is no recording left to abort. The audio was
+   * already captured and belongs to a take, and cancelling has to reach that
+   * take: its session is asked to stop, its place in the delivery order is given
+   * back so the next utterance is not blocked by work nobody wants, and the
+   * take itself skips delivery and persistence.
+   *
+   * Returns true when at least one take was cancelled.
+   */
+  const cancelInFlightTakes = useCallback(
+    (): boolean => takeRegistryRef.current.cancelAll() > 0,
+    [],
+  );
+
+  /**
    * Run the detached part of a stop: wait for the utterance in front of this
    * one, finalize, deliver, and give back everything the take owns.
    *
@@ -2115,8 +2151,10 @@ export const DictationSideEffects = () => {
     async (take: DictationTake): Promise<RawStopResp> => {
       const waitedFrom = performance.now();
       let res: RawStopResp = { shouldContinue: false };
+      takeRegistryRef.current.add(take);
       try {
         await take.slot.barrier;
+        if (take.cancelled) return res;
         recordDictationLifecycle(
           take.lifecycle,
           "delivery-barrier-open",
@@ -2138,6 +2176,7 @@ export const DictationSideEffects = () => {
         );
         res = { shouldContinue: false, abortMessage: String(error) };
       } finally {
+        takeRegistryRef.current.remove(take);
         if (take.retiresSurface) {
           try {
             take.session.cleanup();
@@ -2315,6 +2354,7 @@ export const DictationSideEffects = () => {
         isAgentMode,
         reviewBeforeInsert,
         detached,
+        cancelled: false,
         retiresSurface: !isAgentMode,
       };
       return { status: "captured", take };
@@ -3046,7 +3086,14 @@ export const DictationSideEffects = () => {
     if (cancelPromptTimerRef.current) {
       clearCancelPromptTimer();
       runToast(dismissToast());
-      void abortRecording();
+      // With the pill released there is no recording left to abort, but a
+      // transcript may still be in flight. Cancelling has to reach that take,
+      // or the words the user just cancelled appear anyway.
+      if (getAppState().activeRecordingMode !== null) {
+        void abortRecording();
+        return;
+      }
+      if (!cancelInFlightTakes()) void abortRecording();
       return;
     }
 
@@ -3070,7 +3117,7 @@ export const DictationSideEffects = () => {
     }).catch((error) => {
       getLogger().error(`Failed to show cancel transcription toast: ${error}`);
     });
-  }, [intl]);
+  }, [cancelInFlightTakes, intl]);
 
   useEffect(() => {
     const previous = new Set(

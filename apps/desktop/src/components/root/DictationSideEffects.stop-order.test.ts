@@ -31,7 +31,7 @@ const stopRecordingBody = () =>
   );
 const beginDictationTakeBody = () =>
   bodyBetween(
-    "const beginDictationTake = useCallback(",
+    "const beginDictationTake =",
     "const stopRecording = useCallback(",
   );
 const runDictationTakeBody = () =>
@@ -170,6 +170,18 @@ describe("detached finalize", () => {
   it("reserves this take's place in the delivery order before the gate opens", () => {
     const body = beginDictationTakeBody();
     expect(body).toContain("deliveryQueueRef.current.reserve()");
+  });
+
+  it("lets the cancel shortcut reach a take that is still finalizing", () => {
+    // The pill is idle while the transcript is produced, so the shortcut has no
+    // recording left to abort. Without this, the words the user cancelled would
+    // still be inserted.
+    const body = bodyBetween(
+      "const promptCancelTranscription = useCallback(",
+      "}, [cancelInFlightTakes, intl]);",
+    );
+    expect(body).toContain("cancelInFlightTakes()");
+    expect(body).toContain("activeRecordingMode !== null");
   });
 
   it("gives a new take the delivery barrier it must not insert past", () => {

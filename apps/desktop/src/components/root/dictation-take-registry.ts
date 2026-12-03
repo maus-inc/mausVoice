@@ -1,0 +1,68 @@
+/**
+ * The takes that have been captured and are not finished yet.
+ *
+ * Once a stop releases the pill, the recording is over but the utterance is not:
+ * its audio is being transcribed and its text has not been inserted. The cancel
+ * shortcut can still arrive in that window, and it has nothing left to abort --
+ * the pills and the activation controller are idle. It has to reach the take that
+ * owns the audio instead.
+ *
+ * A take that is cancelled keeps its session (which is asked to stop) and its
+ * place in the delivery order (which is given back), but it must not deliver or
+ * persist. Releasing the slot at cancel time is what keeps a cancelled utterance
+ * from blocking the one recorded after it.
+ */
+
+export type CancellableDictationTake = {
+  /** Set by the registry; the take's finalize path checks it before delivering. */
+  cancelled: boolean;
+  /** Aborts the provider request or the local inference behind the finalize. */
+  session: { cancel?: () => void };
+  /** This take's place in the delivery order. */
+  slot: { release: () => void };
+};
+
+export type DictationTakeRegistry<Take extends CancellableDictationTake> = {
+  add: (take: Take) => void;
+  remove: (take: Take) => void;
+  /**
+   * Cancel every unfinished take.
+   *
+   * Returns how many were cancelled, so a caller can tell "there was nothing
+   * left to cancel" from "the cancel landed".
+   */
+  cancelAll: () => number;
+  /** Unfinished takes, for a caller that has to report on them. */
+  size: () => number;
+};
+
+export const createDictationTakeRegistry = <
+  Take extends CancellableDictationTake,
+>(
+  onCancelError?: (error: unknown) => void,
+): DictationTakeRegistry<Take> => {
+  const takes = new Set<Take>();
+  return {
+    add: (take) => {
+      takes.add(take);
+    },
+    remove: (take) => {
+      takes.delete(take);
+    },
+    cancelAll: () => {
+      const pending = [...takes];
+      for (const take of pending) {
+        if (take.cancelled) continue;
+        take.cancelled = true;
+        try {
+          take.session.cancel?.();
+        } catch (error) {
+          onCancelError?.(error);
+        }
+        take.slot.release();
+      }
+      return pending.length;
+    },
+    size: () => takes.size,
+  };
+};

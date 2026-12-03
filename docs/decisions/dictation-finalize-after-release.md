@@ -84,6 +84,11 @@ recording is live is skipped instead of repainting a working pill as ready.
   instead of argued about.
 - A finished take can report a failure (a toast) while a newer recording is
   running. The toast is the honest signal; the recording is unaffected.
+- Cancel had to follow the work. The shortcut used to abort a recording that was
+  still open for the whole finalize; it now finds an idle pill instead, so it
+  reaches the unfinished takes directly: their sessions are asked to stop, their
+  slots are released, and they skip delivery and persistence. Without that, the
+  words the user cancelled would arrive anyway.
 - Named gap: the idle pill shows a `Transcribing` stage label but no queue
   indicator. A caller that wants "one transcript still in flight" in the UI needs
   a surface that reads `deliveryQueue.pending()`, which exists and is unused by

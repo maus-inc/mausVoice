@@ -1,0 +1,91 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  createDictationTakeRegistry,
+  type CancellableDictationTake,
+} from "./dictation-take-registry";
+
+const createTake = (overrides: Partial<CancellableDictationTake> = {}) => ({
+  cancelled: false,
+  session: { cancel: vi.fn() },
+  slot: { release: vi.fn() },
+  ...overrides,
+});
+
+describe("dictation take registry", () => {
+  it("marks the take cancelled so its finalize path skips delivery", () => {
+    const registry = createDictationTakeRegistry();
+    const take = createTake();
+    registry.add(take);
+
+    expect(registry.cancelAll()).toBe(1);
+
+    expect(take.cancelled).toBe(true);
+    expect(take.session.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives the delivery slot back so the next utterance is not blocked", () => {
+    // A cancelled take never delivers, so holding its place in the queue would
+    // stall the text of the recording the user made after it.
+    const registry = createDictationTakeRegistry();
+    const take = createTake();
+    registry.add(take);
+
+    registry.cancelAll();
+
+    expect(take.slot.release).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports that there was nothing to cancel", () => {
+    // The cancel shortcut falls back to aborting a recording when this returns
+    // zero, which is the case where the user cancelled during capture.
+    const registry = createDictationTakeRegistry();
+    expect(registry.cancelAll()).toBe(0);
+  });
+
+  it("cancels once, however many times the shortcut is confirmed", () => {
+    const registry = createDictationTakeRegistry();
+    const take = createTake();
+    registry.add(take);
+
+    registry.cancelAll();
+    registry.cancelAll();
+
+    expect(take.session.cancel).toHaveBeenCalledTimes(1);
+    expect(take.slot.release).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps cancelling even when one session refuses to stop", () => {
+    const onCancelError = vi.fn();
+    const registry = createDictationTakeRegistry(onCancelError);
+    const failing = createTake({
+      session: {
+        cancel: () => {
+          throw new Error("sidecar already exited");
+        },
+      },
+    });
+    const healthy = createTake();
+    registry.add(failing);
+    registry.add(healthy);
+
+    expect(registry.cancelAll()).toBe(2);
+
+    expect(onCancelError).toHaveBeenCalledTimes(1);
+    expect(healthy.cancelled).toBe(true);
+    expect(healthy.slot.release).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets a take once it has finished, so a later cancel misses it", () => {
+    const registry = createDictationTakeRegistry();
+    const take = createTake();
+    registry.add(take);
+    expect(registry.size()).toBe(1);
+
+    registry.remove(take);
+
+    expect(registry.size()).toBe(0);
+    expect(registry.cancelAll()).toBe(0);
+    expect(take.cancelled).toBe(false);
+    expect(take.slot.release).not.toHaveBeenCalled();
+  });
+});
