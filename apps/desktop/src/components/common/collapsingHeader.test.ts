@@ -70,8 +70,8 @@ describe("header geometry", () => {
     expect(titleScaleRange(metrics.titleScale)).toBeCloseTo(40 / 28 - 1);
   });
 
-  // Home in a narrow pane with a long greeting: the h4 clone wraps to two
-  // lines where the h5 fits on one. Measured in the app: 84 and 32.
+  // A narrow pane with a long title: the h4 clone wraps to two lines where
+  // the h5 fits on one. Measured in the app: 84 and 32.
   const wrappedExpanded = {
     expandedHeader: 175,
     collapsedHeader: 48,
@@ -111,8 +111,8 @@ describe("header geometry", () => {
   });
 
   it("counts a line box taller than its line height as one line", () => {
-    // Home's greeting sets the name in the display font, which lifts the h4
-    // line box to 43.6px against a 42px line height: measured in the app.
+    // A title can set a word in the display font, which lifts the h4 line
+    // box to 43.6px against a 42px line height: measured in the app.
     // Rounding reads that as the one line it is; a ceiling would halve the
     // scale and shrink the title as the band expands.
     const metrics = measureHeaderMetrics({

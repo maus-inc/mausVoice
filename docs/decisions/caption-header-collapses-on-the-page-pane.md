@@ -1,24 +1,36 @@
-# Every scrolling page keeps its caption in view, on a pane the page owns
+# List and Settings pages keep their caption in view, on a pane the page owns
 
 Date: 2026-12-01
-Status: accepted
+Status: accepted, amended 2026-12-03
+
+## Amendment, 2026-12-03
+
+Home does not adopt the band. Its adoption shipped in the first cut of this
+change and was withdrawn before merge at the product owner's request: on a
+dashboard of cards and lists the shrinking greeting read as unnecessary and
+unattractive, where on a list or a settings page it keeps the page's name in
+view over content that otherwise has none. Home stays on `DashboardEntryLayout`
+and scrolls in the dashboard shell's `main` as it did before. Everything below
+that describes the shell, the engine, Settings and the list pages still holds.
+Passages that presented Home as a caller are revised in place, and the two
+shell props that existed only for Home, `titleSx` and `subtitleMeasure`, are
+removed with it. The Home-only consequences are kept, struck through, because
+they explain the rules that were built for it and that other callers inherit.
 
 ## Context
 
 The Dictionary, History, Styles and Apps pages have a caption title that
-shrinks and sticks to the top while the list scrolls under it. Home and
-Settings did not. On Home the greeting and the hotkey hint scrolled away
-entirely; on Settings the page name and its description did the same while
-the rail beside them stayed put, so a long page lost the name of the page it
-was.
+shrinks and sticks to the top while the list scrolls under it. Settings did
+not: the page name and its description scrolled away while the rail beside
+them stayed put, so a long page lost the name of the page it was. Home never
+had a caption to keep, and is out of scope (see the amendment).
 
 The mechanism lived inside `ScrollListPage`, which is a list: rows, an empty
-or loading state, a pager. Home is a dashboard of grids and sections and
-Settings is a persistent shell around routed pages. Neither is a list, so
-neither could adopt the component, and copying the collapse into each would
-have made three owners of one motion.
+or loading state, a pager. Settings is a persistent shell around routed
+pages, not a list, so it could not adopt the component, and copying the
+collapse into it would have made two owners of one motion.
 
-Both pages also scrolled in the dashboard shell's `main`, not in a pane of
+Settings also scrolled in the dashboard shell's `main`, not in a pane of
 their own. The band has to be the first child of the element that scrolls and
 the only sticky thing in it. `main` cannot host that for Settings: its two
 columns would need the band to cover one of them, and the shell resets
@@ -37,17 +49,14 @@ would have to reproduce.
    that keeps `scrollHeight` constant through the collapse, and the two hidden
    measure clones. The clones are `visibility: hidden` for the tab order and
    `opacity: 0` for the paint: visibility is inherited and a descendant can
-   set itself visible again, which the 3D keycap legend does, and under a
-   collapsed Home band its keycaps showed through the clone over the list.
-   Callers own the body's width and gutters, because the three adopters
-   differ: lists centre rows at `sm`, Settings has no gutter, Home centres a
-   620px frame.
+   set itself visible again, as the 3D keycap legend does, and a legend showed
+   through the clone over the page under the band while the first cut was
+   being measured.
+   Callers own the body's width and gutters, because the adopters
+   differ: lists centre rows at `sm`, Settings has no gutter.
 3. The band's inner container takes `headerContainerProps`. The measure clones
-   share them, so a band measured is the band drawn. Home passes the frame's
-   own geometry, the 620px column inside the body container's 24px gutters,
-   which is what keeps the greeting over the left edge of the cards at every
-   width in both collapse states. Only the banner, the getting-started list
-   and the recent transcriptions step a further 28px in.
+   share them, so a band measured is the band drawn. Settings passes the
+   reading column's own geometry, and the list pages pass `maxWidth: "sm"`.
 4. Settings opens the pane in its reading column. The frame and the split
    stack are `height: 100%`; the column is `minHeight: 0` and stretches in the
    wide layout. The heading and description move into the band as title and
@@ -79,8 +88,9 @@ would have to reproduce.
    Settings drops its description for the results view and mounts a new node
    when the query clears, and that node can arrive while the band is
    collapsed with no scroll to follow. It enters the state already written.
-   Home's subtitle carries a button, and without this a keyboard user could tab
-   to a control that was clipped and invisible.
+   The rule matters most for a subtitle that carries a control, which the
+   first Home cut did: without it a keyboard user could tab to a button that
+   was clipped and invisible.
 9. The pane resets on the page unless a live anchor owns the scroll. Settings
    asks its anchor hook, which judges each hash by a lookup run for that
    hash: a row on the page keeps its own scroll destination, a stale deep
@@ -97,9 +107,10 @@ would have to reproduce.
    collapsed clone does and never as the expanded clone, which is wider per
    glyph. Each clone's computed line height is read with its height, so an
    expanded clone that wraps counts as another line, not a bigger size.
-   Before, Home in German at the 800px minimum painted the greeting at 2.6
-   times, past the band. The expanded band also leaves out the lines only the
-   clone took, so no gap is kept for a line that never shows.
+   The rule was found on a long localized title in an 800px window, which an
+   earlier cut of the shell painted at 2.6 times, past the band. The expanded
+   band also leaves out the lines only the clone took, so no gap is kept for
+   a line that never shows.
 
 ## Consequences
 
@@ -108,19 +119,21 @@ would have to reproduce.
   non-collapsing header.
 - Settings' heading line box starts 8px lower than before, on the band's
   `pt: 1`, which is the rhythm the list pages already use.
-- Home's greeting gains a real `h1`. It was an `h4` with no `h1` on the page.
-- Home's title-to-hint gap is the shell's 12px, where it was 4px. The gap
-  under the hint, to the cards, is unchanged at 28px.
+- ~~Home's greeting gains a real `h1`. It was an `h4` with no `h1` on the
+  page.~~ Withdrawn with Home's adoption.
+- ~~Home's title-to-hint gap is the shell's 12px, where it was 4px. The gap
+  under the hint, to the cards, is unchanged at 28px.~~ Withdrawn with it.
 - A title that nearly fills its column at the collapsed size is painted at
   the expanded line height, which is about seven percent narrower than the
-  `h4` glyphs, so it still fits where the `h4` clone wrapped. A greeting that
-  runs past the column needs a first name of thirteen characters or more in
-  German, Spanish or Portuguese at the 800px minimum window. It is left
-  clipped at the band's edge rather than truncated: headings wrap everywhere
-  else in the app, and the greeting carries the person's name.
-- Help is the last page that scrolls in `main`. It is an entry page like Home
-  and can adopt the shell in a small change of its own; it is left out here
-  to keep this change to the two surfaces asked for.
+  `h4` glyphs, so it still fits where the `h4` clone wrapped. A title that
+  runs past the column anyway is left clipped at the band's edge rather than
+  truncated: headings wrap everywhere else in the app, and a page name that
+  fills the 800px minimum window is the only case. The review finding that
+  first named this limit was about the Home greeting with a long first name,
+  and Home no longer has the band, so that case cannot arise.
+- Help is the last page that scrolls in `main`. It is an entry page and can
+  adopt the shell in a small change of its own; it is left out here to keep
+  this change to the surfaces asked for.
 - The list pages inherit the `scroll-padding-top` fix and the 8px alignment
   fix without any change to their own code.
 
@@ -129,14 +142,15 @@ would have to reproduce.
 - Sticking the band to the dashboard shell's `main`. The band must span the
   scroller, and Settings' rail is a sibling column that is itself sticky; two
   sticky children of one scroller compete for the same top edge.
-- A numeric `maxWidth` on the band's `Container` for Home. MUI types
-  `maxWidth` as a breakpoint or `false`, and a breakpoint cannot express a
-  668px column with 24px gutters. The shell takes container props and Home
-  sets both in `sx`.
-- A band inset of its own for Home. The first cut gave the band the 28px
-  inset the banner and the lists use, which put the greeting 28px inside the
-  cards' edge on a 668px canvas and wider, and 4px inside below it, because
-  the band centred in the canvas while the frame centred in the body's gutters.
+- A numeric `maxWidth` on the band's `Container`, tried for the first Home
+  cut. MUI types `maxWidth` as a breakpoint or `false`, and a breakpoint
+  cannot express a 668px column with 24px gutters. The shell takes container
+  props and the caller set both in `sx`.
+- A band inset of its own for Home, in that same cut. It gave the band the
+  28px inset the banner and the lists use, which put the greeting 28px inside
+  the cards' edge on a 668px canvas and wider, and 4px inside below it,
+  because the band centred in the canvas while the frame centred in the
+  body's gutters.
 - Per-element `scroll-margin-top` on focusable rows instead of the pane's
   `scroll-padding-top`. It has to be set on every focusable node the page
   ever renders, and rows mount after the band measures. The pane-level inset

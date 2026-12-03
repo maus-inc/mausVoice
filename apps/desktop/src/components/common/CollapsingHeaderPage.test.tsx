@@ -157,10 +157,10 @@ describe("CollapsingHeaderPage", () => {
   });
 
   it("reads a wrapped expanded title per line, from the clones' line heights", () => {
-    // Home in a narrow pane with a long greeting: the h4 clone wraps to two
-    // lines of 42px where the h5 fits on one of 32px, and the expanded band
-    // is 175px for it. jsdom reports a unitless line-height, so the px read
-    // the engine relies on stands in for the engine's computed value.
+    // A narrow pane with a long title: the h4 clone wraps to two lines of
+    // 42px where the h5 fits on one of 32px, and the expanded band is 175px
+    // for it. jsdom reports a unitless line-height, so the px read the
+    // engine relies on stands in for the engine's computed value.
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
       function (this: HTMLElement) {
         const isContainer = this.classList.contains("MuiContainer-root");
@@ -317,23 +317,6 @@ describe("CollapsingHeaderPage", () => {
     expect(requireElement(subtitle(), "the late subtitle").inert).toBe(true);
   });
 
-  it("renders the measure stand-in in the clone and the subtitle in the band", () => {
-    render({ subtitleMeasure: <span>stand-in</span> });
-
-    const cloneRoot = requireElement(
-      container.querySelector('[aria-hidden="true"]'),
-      "the measure clones",
-    );
-    const band = requireElement(
-      scroller().firstElementChild,
-      "the caption band",
-    );
-    expect(cloneRoot.textContent).toContain("stand-in");
-    expect(cloneRoot.textContent).not.toContain("How the pill looks.");
-    expect(band.textContent).toContain("How the pill looks.");
-    expect(band.textContent).not.toContain("stand-in");
-  });
-
   it("keeps the clones from painting even when a descendant sets itself visible", () => {
     render();
 
@@ -341,24 +324,12 @@ describe("CollapsingHeaderPage", () => {
       container.querySelector('[aria-hidden="true"]'),
       "the measure clones",
     );
-    // Visibility is inherited, so a descendant can undo it: the 3D keycap
-    // legend does, and it showed through the clone under a collapsed Home
+    // Visibility is inherited, so a descendant can undo it: a 3D keycap
+    // legend does, and one showed through the clone over the page below the
     // band. Opacity groups the subtree, and nothing inside can lift that.
     expect(getComputedStyle(cloneRoot).visibility).toBe("hidden");
     expect(getComputedStyle(cloneRoot).opacity).toBe("0");
     expect(getComputedStyle(cloneRoot).pointerEvents).toBe("none");
-  });
-
-  it("keeps the title weight a caller asks for at every collapse state", () => {
-    render({ titleSx: { fontWeight: 500 } });
-
-    const weights = [
-      ...container.querySelectorAll(".MuiTypography-h5, .MuiTypography-h4"),
-    ]
-      .filter((element) => element.textContent === "Appearance")
-      .map((element) => getComputedStyle(element).fontWeight);
-    expect(weights).toHaveLength(3);
-    expect(new Set(weights)).toEqual(new Set(["500"]));
   });
 
   describe("resetKey", () => {

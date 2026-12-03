@@ -950,7 +950,7 @@ Patch-only → DashboardMenu + TitleBar.
 
 - Status: **reused** — all real components.
 - Source of truth: \`PageLayout.tsx\`, \`SplitLayout.tsx\`, \`Section.tsx\`, \`SettingSection.tsx\`, \`FadingScrollArea.tsx\`, \`CollapsingHeaderPage.tsx\` (+ \`collapsingHeader.ts\`), \`ScrollListPage.tsx\`.
-- Used in: Home and Settings (CollapsingHeader); Apps/Dictionary/Styling/Transcriptions pages (ScrollList, which is CollapsingHeaderPage plus rows); ConversationLayout/ListLayout (Fading); settings dialogs (Section/SettingSection); AppWrapper + ErrorBoundary (PageLayout).
+- Used in: Settings (CollapsingHeader); Apps/Dictionary/Styling/Transcriptions pages (ScrollList, which is CollapsingHeaderPage plus rows); ConversationLayout/ListLayout (Fading); settings dialogs (Section/SettingSection); AppWrapper + ErrorBoundary (PageLayout).
 
 ## Purpose
 App shell (TitleBar + header + scroll content), weighted panes, settings rows/groups, fading scroller, infinite list template.

@@ -41,19 +41,11 @@ export type CollapsingHeaderPageProps = Omit<
    * A line under the title. Fades and scales away as the header collapses.
    * Pass no subtitle rather than an element that renders nothing: the band
    * is measured with whatever it is given, and an empty node still counts.
+   * The hidden measure clone mounts it a second time, so keep it to text.
    */
   subtitle?: ReactNode;
-  /**
-   * What the hidden measure clone renders in the subtitle's place. Defaults to
-   * `subtitle`. Pass a stand-in of the same height when the subtitle carries
-   * expensive or interactive children: the clone only needs its line box, and
-   * it mounts whatever it is given a second time.
-   */
-  subtitleMeasure?: ReactNode;
   /** A control on the title row that stays put while the header collapses. */
   action?: ReactNode;
-  /** Typography for the title at every collapse state, such as its weight. */
-  titleSx?: SystemStyleObject<Theme>;
   subtitleSx?: SystemStyleObject<Theme>;
   /** Props for the band's inner container. The measure clones share them. */
   headerContainerProps?: BandContainerProps;
@@ -79,6 +71,11 @@ const rootSx: SxProps<Theme> = {
 const titleRowSx: SxProps<Theme> = {
   alignItems: "flex-start",
   justifyContent: "space-between",
+};
+
+const titleTypographySx: SxProps<Theme> = {
+  fontWeight: 700,
+  display: "block",
 };
 
 const measureRootSx: SxProps<Theme> = {
@@ -115,7 +112,7 @@ const lineHeightOf = (element: HTMLElement): number | undefined => {
  * The page owns its scroll. A scroller that also carries other routes cannot
  * host the band, because the band must be the first thing in the scrollport
  * and the only sticky thing in it. The body is the caller's: list pages wrap
- * their rows, Settings has no gutter, Home centres a frame.
+ * their rows, Settings has no gutter.
  *
  * The visible title is the collapsed `h5`, scaled up to the `h4` size. The two
  * header sizes come from hidden clones of the band, measured once and on
@@ -256,9 +253,7 @@ const useCollapsingHeader = ({
 export function CollapsingHeaderPage({
   title,
   subtitle,
-  subtitleMeasure,
   action,
-  titleSx,
   subtitleSx,
   headerContainerProps,
   resetKey,
@@ -351,9 +346,7 @@ export function CollapsingHeaderPage({
                     variant="h5"
                     {...{ [COLLAPSE_ANIM_ATTR]: "" }}
                     sx={{
-                      fontWeight: 700,
-                      ...titleSx,
-                      display: "block",
+                      ...titleTypographySx,
                       transformOrigin: "top left",
                       transform: `scale(calc(1 + ${scaleRange} * (1 - var(--p, 0))))`,
                     }}
@@ -413,7 +406,7 @@ export function CollapsingHeaderPage({
                 component="span"
                 ref={refs.expandedTitle}
                 variant="h4"
-                sx={{ fontWeight: 700, ...titleSx, display: "block" }}
+                sx={titleTypographySx}
               >
                 {title}
               </Typography>
@@ -425,7 +418,7 @@ export function CollapsingHeaderPage({
                 component="div"
                 sx={{ color: "text.secondary", ...subtitleSx }}
               >
-                {subtitleMeasure ?? subtitle}
+                {subtitle}
               </Typography>
             ) : null}
           </Stack>
@@ -440,7 +433,7 @@ export function CollapsingHeaderPage({
               component="span"
               ref={refs.collapsedTitle}
               variant="h5"
-              sx={{ fontWeight: 700, ...titleSx, display: "block" }}
+              sx={titleTypographySx}
             >
               {title}
             </Typography>

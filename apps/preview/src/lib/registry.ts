@@ -1633,7 +1633,6 @@ export const REGISTRY: RegistryEntry[] = [
       `${D}components/dictionary/DictionaryPage.tsx (ScrollList)`,
       `${D}components/styling/*Layout.tsx (ScrollList)`,
       `${D}components/transcriptions/TranscriptionsPage.tsx (ScrollList)`,
-      `${D}components/home/HomePage.tsx (CollapsingHeader)`,
       `${D}components/settings/SettingsLayout.tsx (CollapsingHeader)`,
       `${D}components/chats/ConversationLayout.tsx + ConversationListLayout.tsx (Fading)`,
       `${D}components/settings/*.tsx (Section/SettingSection)`,
