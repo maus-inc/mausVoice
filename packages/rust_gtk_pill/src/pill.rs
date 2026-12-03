@@ -3796,6 +3796,8 @@ mod painted_deformation_tests {
             toward_y: 0,
             depth_x: 0.2,
             depth_y: 0.0,
+            lean_x: 0.0,
+            lean_y: 0.0,
             crossing_x: 1.0,
             crossing_y: 1.0,
         };
