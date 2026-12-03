@@ -4,10 +4,13 @@
 import argparse
 import json
 import os
+import platform
+import re
 import signal
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import wave
 from pathlib import Path
@@ -85,20 +88,35 @@ def wait_for_health(port: int, timeout: float = 15.0) -> dict:
     raise TimeoutError(f"Sidecar on port {port} did not become healthy in {timeout}s")
 
 
-def start_sidecar(binary: Path, port: int, models_dir: Path) -> subprocess.Popen:
+def start_sidecar(
+    binary: Path,
+    port: int,
+    models_dir: Path,
+    extra_env: dict[str, str] | None = None,
+    log_path: Path | None = None,
+) -> subprocess.Popen:
     """Launch the sidecar binary with the given port and wait for it to become healthy."""
     env = {
         **os.environ,
         "RUST_TRANSCRIPTION_HOST": "127.0.0.1",
         "RUST_TRANSCRIPTION_PORT": str(port),
         "RUST_TRANSCRIPTION_MODELS_DIR": str(models_dir),
+        **(extra_env or {}),
     }
+    if log_path is not None:
+        log_file = open(log_path, "wb")  # noqa: SIM115 -- the child owns the fd
+        stdout, stderr = log_file, subprocess.STDOUT
+    else:
+        log_file = None
+        stdout, stderr = subprocess.DEVNULL, subprocess.DEVNULL
     proc = subprocess.Popen(
         [str(binary)],
         env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=stdout,
+        stderr=stderr,
     )
+    if log_file is not None:
+        log_file.close()
     try:
         wait_for_health(port)
     except TimeoutError:
@@ -218,10 +236,38 @@ def main():
     parser.add_argument("--binary-dir", type=Path, default=DEFAULT_BINARY_DIR, help="Directory containing sidecar binaries")
     parser.add_argument("--models-dir", type=Path, default=DEFAULT_MODELS_DIR, help="Directory containing downloaded model files")
     parser.add_argument("--mode", choices=["cpu", "gpu", "both"], default="both", help="Which mode(s) to benchmark (default: both)")
+    parser.add_argument(
+        "--threads",
+        default=None,
+        help="Comma-separated inference thread counts to sweep on CPU, for example 1,2,4",
+    )
+    parser.add_argument(
+        "--json",
+        type=Path,
+        default=None,
+        help="Write the thread sweep report to this JSON file",
+    )
     args = parser.parse_args()
 
     if not args.audio.exists():
         sys.exit(f"Audio file not found: {args.audio}")
+
+    if args.threads:
+        try:
+            threads_list = [int(value) for value in args.threads.split(",") if value.strip()]
+        except ValueError:
+            sys.exit(f"--threads expects comma-separated integers, got {args.threads!r}")
+        if not threads_list:
+            sys.exit("--threads needs at least one integer")
+        run_thread_sweep(
+            args.audio,
+            args.binary_dir,
+            args.models_dir,
+            args.model,
+            threads_list,
+            args.json,
+        )
+        return
 
     modes = ["cpu", "gpu"] if args.mode == "both" else [args.mode]
     run_benchmark(args.audio, args.binary_dir, args.models_dir, args.model, modes)
