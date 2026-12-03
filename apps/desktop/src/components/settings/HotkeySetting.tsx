@@ -472,25 +472,30 @@ export const HotkeySetting = ({
   // empty row here would read as an explicit clear to getHotkeyCombosForAction
   // and switch off a platform default the user never touched, before a chord
   // was even entered. The row stays local until it has something to save.
-  const [draftIds, setDraftIds] = useState<string[]>([]);
-  const draftRows: Hotkey[] = draftIds.map((id) => ({
-    id,
+  const [drafts, setDrafts] = useState<{ id: string; keys: string[] }[]>([]);
+  const draftRows: Hotkey[] = drafts.map((draft) => ({
+    id: draft.id,
     actionName,
-    keys: [],
+    keys: draft.keys,
   }));
   const bindingRows = [...additionalHotkeys, ...draftRows];
 
   const handleAddBinding = () => {
-    setDraftIds((previous) => [...previous, createId()]);
+    setDrafts((previous) => [...previous, { id: createId(), keys: [] }]);
   };
 
   const handleUpdateBinding = (id: string, keys: string[]) => {
-    if (!draftIds.includes(id)) {
+    if (!drafts.some((draft) => draft.id === id)) {
       logOnRejection(saveKey(id, keys), "save additional hotkey");
       return;
     }
+    // The draft keeps the chord it captured until the write is known to have
+    // landed. Dropping it first would leave nothing on screen when the save
+    // fails and rolls back, so the press the user just made would be lost.
+    setDrafts((previous) =>
+      previous.map((draft) => (draft.id === id ? { ...draft, keys } : draft)),
+    );
     if (keys.length === 0) return;
-    setDraftIds((previous) => previous.filter((draft) => draft !== id));
     // The first saved record ends the action's inheritance of its platform
     // default, so adding a second shortcut to a default-only action would
     // silently retire the default the primary row is still showing. Keep it as
@@ -501,19 +506,26 @@ export const HotkeySetting = ({
         "keep the default hotkey",
       );
     }
-    logOnRejection(saveKey(undefined, keys), "save additional hotkey");
+    logOnRejection(
+      saveKey(undefined, keys).then((saved) => {
+        if (saved) {
+          setDrafts((previous) => previous.filter((draft) => draft.id !== id));
+        }
+      }),
+      "save additional hotkey",
+    );
   };
 
   const handleDeleteBinding = (id: string) => {
-    if (draftIds.includes(id)) {
-      setDraftIds((previous) => previous.filter((draft) => draft !== id));
+    if (drafts.some((draft) => draft.id === id)) {
+      setDrafts((previous) => previous.filter((draft) => draft.id !== id));
       return;
     }
     logOnRejection(deleteHotkey(id), "delete additional hotkey");
   };
 
   const buttonLabel = addBindingLabel(
-    hotkeys.length + draftIds.length,
+    hotkeys.length + drafts.length,
     defaultCombos.length,
   );
 
@@ -591,7 +603,7 @@ export const HotkeySetting = ({
             isPrimaryUsingDefault={isPrimaryUsingDefault}
             primaryIsDefault={primaryIsDefault}
             defaultCombos={defaultCombos}
-            hotkeysCount={hotkeys.length + draftIds.length}
+            hotkeysCount={hotkeys.length + drafts.length}
             buttonLabel={buttonLabel}
             buttonSize={buttonSize}
             onChangePrimary={handlePrimaryChange}

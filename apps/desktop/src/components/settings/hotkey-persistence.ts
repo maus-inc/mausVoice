@@ -53,7 +53,8 @@ export const useHotkeyPersistence = (actionName: string) => {
     }
   };
 
-  const saveKey = async (id?: string, keys?: string[]) => {
+  /** Resolves to whether the binding actually reached disk. */
+  const saveKey = async (id?: string, keys?: string[]): Promise<boolean> => {
     const newValue: Hotkey = {
       id: id ?? createId(),
       actionName,
@@ -67,7 +68,7 @@ export const useHotkeyPersistence = (actionName: string) => {
           defaultMessage: "Failed to save hotkey. Please try again.",
         }),
       );
-      return;
+      return false;
     }
     beginShortcutBaseline(
       newValue.id,
@@ -104,6 +105,7 @@ export const useHotkeyPersistence = (actionName: string) => {
           endShortcutBaseline(newValue.id);
         }
       });
+      return true;
     } catch (error) {
       console.error("Failed to save hotkey", error);
       showErrorSnackbar(
@@ -111,6 +113,7 @@ export const useHotkeyPersistence = (actionName: string) => {
           defaultMessage: "Failed to save hotkey. Please try again.",
         }),
       );
+      return false;
     } finally {
       releaseWrite();
     }

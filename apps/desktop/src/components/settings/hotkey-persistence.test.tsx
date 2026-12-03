@@ -214,3 +214,24 @@ it("undoes a failed save back to the last write that actually persisted", async 
     cleanup();
   }
 });
+
+it("reports whether the binding reached disk so a caller can keep its draft", async () => {
+  seed([{ id: "h1", keys: ["KeyA"] }]);
+  const { api, cleanup } = mountApi("dictate");
+  try {
+    let saved: boolean | undefined;
+    await act(async () => {
+      saved = await api.current?.saveKey("h1", ["KeyB"]);
+    });
+    expect(saved).toBe(true);
+    mocks.save.mockImplementation(() => Promise.reject(new Error("disk full")));
+    await act(async () => {
+      saved = await api.current?.saveKey("h1", ["KeyC"]);
+    });
+    // A caller that drops its draft on this result would lose the chord the
+    // user just recorded, so the failure has to be distinguishable.
+    expect(saved).toBe(false);
+  } finally {
+    cleanup();
+  }
+});
