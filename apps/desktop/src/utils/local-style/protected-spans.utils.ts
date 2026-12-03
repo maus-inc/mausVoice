@@ -8,6 +8,8 @@
  * span, because dropping the abandoned half of a correction is the whole point
  * of that rule.
  */
+import { stripTrailingCharacters } from "@maus-inc/utilities";
+
 export type ProtectedSpanKind =
   | "url"
   | "email"
@@ -148,7 +150,7 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
 // mark belongs to the sentence rather than to the span. Keeping it inside the
 // span hid the terminator from the boundary pass and let a cue word add a
 // second dot.
-const TRAILING_PUNCTUATION = /[.,;:!?]+$/u;
+const TRAILING_PUNCTUATION = ".,;:!?";
 
 const TRIM_TRAILING_PUNCTUATION_KINDS: ReadonlySet<ProtectedSpanKind> =
   new Set<ProtectedSpanKind>(["url", "file-path"]);
@@ -215,7 +217,7 @@ export const findProtectedSpans = (
     for (const match of text.matchAll(pattern)) {
       if (match.index === undefined) continue;
       const matched = TRIM_TRAILING_PUNCTUATION_KINDS.has(kind)
-        ? match[0].replace(TRAILING_PUNCTUATION, "")
+        ? stripTrailingCharacters(match[0], TRAILING_PUNCTUATION)
         : match[0];
       if (!matched) continue;
       spans.push({
