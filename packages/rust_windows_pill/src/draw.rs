@@ -865,31 +865,22 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
 
 fn draw_copy_icon(gfx: &Gfx, cx: f64, cy: f64, alpha: f64) {
     let color = [1.0, 1.0, 1.0, 0.95 * alpha];
-    gfx.stroke_rounded_rect(cx - 2.0, cy - 2.0, 6.5, 7.5, 1.2, color, 1.3);
-    gfx.stroke_polyline(
-        &[
-            (cx - 2.0, cy + 2.5, 1.0),
-            (cx - 4.0, cy + 2.5, 1.0),
-            (cx - 4.0, cy - 5.0, 1.0),
-            (cx + 2.0, cy - 5.0, 1.0),
-            (cx + 2.0, cy - 2.0, 1.0),
-        ],
-        color,
-        1.3,
-    );
+    let (dx, dy, w, h, r) = rust_pill_shared::flash_banner::COPY_FRONT_RECT;
+    gfx.stroke_rounded_rect(cx + dx, cy + dy, w, h, r, color, 1.3);
+    let pts: Vec<_> = rust_pill_shared::flash_banner::COPY_BACK_POLYLINE
+        .iter()
+        .map(|(px, py)| (cx + px, cy + py, 1.0))
+        .collect();
+    gfx.stroke_polyline(&pts, color, 1.3);
 }
 
 fn draw_checkmark_icon(gfx: &Gfx, cx: f64, cy: f64, alpha: f64) {
     let color = [1.0, 1.0, 1.0, 0.95 * alpha];
-    gfx.stroke_polyline(
-        &[
-            (cx - 4.0, cy + 0.5, 1.0),
-            (cx - 1.0, cy + 3.5, 1.0),
-            (cx + 4.5, cy - 3.0, 1.0),
-        ],
-        color,
-        1.6,
-    );
+    let pts: Vec<_> = rust_pill_shared::flash_banner::CHECKMARK_POLYLINE
+        .iter()
+        .map(|(px, py)| (cx + px, cy + py, 1.0))
+        .collect();
+    gfx.stroke_polyline(&pts, color, 1.6);
 }
 
 // ── Flame ────────────────────────────────────────────────────────

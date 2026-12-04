@@ -363,6 +363,16 @@ pub struct FlashBannerLayout {
 /// Width of the square icon-only Copy button on the flash banner.
 pub const FLASH_COPY_ICON_WIDTH: f64 = 22.0;
 
+/// Relative `(dx, dy, w, h, r)` for the front page of the copy icon.
+pub const COPY_FRONT_RECT: (f64, f64, f64, f64, f64) = (-2.0, -2.0, 6.5, 7.5, 1.2);
+
+/// Relative `(dx, dy)` vertices for the back page L-bracket of the copy icon.
+pub const COPY_BACK_POLYLINE: [(f64, f64); 5] =
+    [(-2.0, 2.5), (-4.0, 2.5), (-4.0, -5.0), (2.0, -5.0), (2.0, -2.0)];
+
+/// Relative `(dx, dy)` vertices for the post-copy checkmark icon.
+pub const CHECKMARK_POLYLINE: [(f64, f64); 3] = [(-4.0, 0.5), (-1.0, 3.5), (4.5, -3.0)];
+
 /// Returns `true` when `action_id` identifies the clipboard-fallback Copy action,
 /// which renders as a copy icon instead of a text label.
 pub fn is_copy_action(action_id: Option<&str>) -> bool {

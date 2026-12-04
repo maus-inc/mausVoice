@@ -1118,19 +1118,16 @@ fn draw_flash_message(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
 }
 
 fn draw_copy_icon(cr: &cairo::Context, cx: f64, cy: f64) {
+    let (dx, dy, w, h, r) = rust_pill_shared::flash_banner::COPY_FRONT_RECT;
     cr.save().ok();
     cr.set_line_width(1.3);
     cr.set_line_join(cairo::LineJoin::Round);
     cr.set_line_cap(cairo::LineCap::Round);
-    // Front page (lower-right)
-    rounded_rect(cr, cx - 2.0, cy - 2.0, 6.5, 7.5, 1.2);
+    rounded_rect(cr, cx + dx, cy + dy, w, h, r);
     let _ = cr.stroke();
-    // Back page (upper-left L-bracket)
-    cr.move_to(cx - 2.0, cy + 2.5);
-    cr.line_to(cx - 4.0, cy + 2.5);
-    cr.line_to(cx - 4.0, cy - 5.0);
-    cr.line_to(cx + 2.0, cy - 5.0);
-    cr.line_to(cx + 2.0, cy - 2.0);
+    for (i, (px, py)) in rust_pill_shared::flash_banner::COPY_BACK_POLYLINE.iter().enumerate() {
+        if i == 0 { cr.move_to(cx + px, cy + py); } else { cr.line_to(cx + px, cy + py); }
+    }
     let _ = cr.stroke();
     cr.restore().ok();
 }
@@ -1140,9 +1137,9 @@ fn draw_checkmark_icon(cr: &cairo::Context, cx: f64, cy: f64) {
     cr.set_line_width(1.6);
     cr.set_line_join(cairo::LineJoin::Round);
     cr.set_line_cap(cairo::LineCap::Round);
-    cr.move_to(cx - 4.0, cy + 0.5);
-    cr.line_to(cx - 1.0, cy + 3.5);
-    cr.line_to(cx + 4.5, cy - 3.0);
+    for (i, (px, py)) in rust_pill_shared::flash_banner::CHECKMARK_POLYLINE.iter().enumerate() {
+        if i == 0 { cr.move_to(cx + px, cy + py); } else { cr.line_to(cx + px, cy + py); }
+    }
     let _ = cr.stroke();
     cr.restore().ok();
 }

@@ -868,17 +868,16 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
 /// together.
 #[allow(clippy::too_many_arguments)]
 fn draw_copy_icon(ctx: &Ctx, cx: f64, cy: f64) {
+    let (dx, dy, w, h, r) = rust_pill_shared::flash_banner::COPY_FRONT_RECT;
     ctx.save();
     ctx.set_line_width(1.3);
     ctx.set_line_join_round();
     ctx.set_line_cap_round();
-    gfx::rounded_rect(ctx, cx - 2.0, cy - 2.0, 6.5, 7.5, 1.2);
+    gfx::rounded_rect(ctx, cx + dx, cy + dy, w, h, r);
     ctx.stroke();
-    ctx.move_to(cx - 2.0, cy + 2.5);
-    ctx.line_to(cx - 4.0, cy + 2.5);
-    ctx.line_to(cx - 4.0, cy - 5.0);
-    ctx.line_to(cx + 2.0, cy - 5.0);
-    ctx.line_to(cx + 2.0, cy - 2.0);
+    for (i, (px, py)) in rust_pill_shared::flash_banner::COPY_BACK_POLYLINE.iter().enumerate() {
+        if i == 0 { ctx.move_to(cx + px, cy + py); } else { ctx.line_to(cx + px, cy + py); }
+    }
     ctx.stroke();
     ctx.restore();
 }
@@ -888,9 +887,9 @@ fn draw_checkmark_icon(ctx: &Ctx, cx: f64, cy: f64) {
     ctx.set_line_width(1.6);
     ctx.set_line_join_round();
     ctx.set_line_cap_round();
-    ctx.move_to(cx - 4.0, cy + 0.5);
-    ctx.line_to(cx - 1.0, cy + 3.5);
-    ctx.line_to(cx + 4.5, cy - 3.0);
+    for (i, (px, py)) in rust_pill_shared::flash_banner::CHECKMARK_POLYLINE.iter().enumerate() {
+        if i == 0 { ctx.move_to(cx + px, cy + py); } else { ctx.line_to(cx + px, cy + py); }
+    }
     ctx.stroke();
     ctx.restore();
 }
