@@ -367,7 +367,7 @@ pub const FLASH_COPY_ICON_WIDTH: f64 = 22.0;
 /// which renders as a copy icon instead of a text label.
 pub fn is_copy_action(action_id: Option<&str>) -> bool {
     action_id.is_some_and(|id| {
-        id == "open_clipboard_transcript" || id.starts_with("open_clipboard_transcript#")
+        id == "copy_transcript_to_clipboard" || id.starts_with("copy_transcript_to_clipboard#")
     })
 }
 

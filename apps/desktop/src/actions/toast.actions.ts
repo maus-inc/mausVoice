@@ -47,6 +47,7 @@ const TOAST_ACTION_LABELS: Record<ToastAction, MessageDescriptor> = {
   voice_typing_tip_setup: SET_UP_VOICE_TYPING_TOAST_ACTION_LABEL,
   voice_typing_tip_no_thanks: NO_THANKS_TOAST_ACTION_LABEL,
   copy_transcript_to_clipboard: COPY_TOAST_ACTION_LABEL,
+  copied_checkmark: { defaultMessage: "Copied" },
 };
 
 export const getToastActionLabel = (action: ToastAction): string =>

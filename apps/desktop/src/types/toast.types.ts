@@ -13,6 +13,7 @@ const TOAST_ACTIONS = [
   "voice_typing_tip_setup",
   "voice_typing_tip_no_thanks",
   "copy_transcript_to_clipboard",
+  "copied_checkmark",
 ] as const;
 
 export type ToastAction = (typeof TOAST_ACTIONS)[number];

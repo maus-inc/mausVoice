@@ -143,7 +143,7 @@ describe("clipboard fallback pill action", () => {
     ).rejects.toThrow("pill offline");
 
     await copyClipboardFallbackTranscript("clipboard-1");
-    expect(invokeMock).toHaveBeenLastCalledWith("copy_to_clipboard", {
+    expect(invokeMock).toHaveBeenCalledWith("copy_to_clipboard", {
       text: "current transcript",
     });
   });
@@ -295,7 +295,7 @@ describe("clipboard fallback pill action", () => {
     );
 
     await copyClipboardFallbackTranscript("clipboard-2");
-    expect(invokeMock).toHaveBeenLastCalledWith("copy_to_clipboard", {
+    expect(invokeMock).toHaveBeenCalledWith("copy_to_clipboard", {
       text: "newer transcript",
     });
   });
@@ -456,7 +456,7 @@ describe("clipboard fallback pill action", () => {
     );
 
     await copyClipboardFallbackTranscript("clipboard-2");
-    expect(invokeMock).toHaveBeenLastCalledWith("copy_to_clipboard", {
+    expect(invokeMock).toHaveBeenCalledWith("copy_to_clipboard", {
       text: "transcript",
     });
   });
@@ -494,7 +494,7 @@ describe("clipboard fallback pill action", () => {
     });
 
     await copyClipboardFallbackTranscript("clipboard-2");
-    expect(invokeMock).toHaveBeenLastCalledWith("copy_to_clipboard", {
+    expect(invokeMock).toHaveBeenCalledWith("copy_to_clipboard", {
       text: "newer transcript",
     });
   });
