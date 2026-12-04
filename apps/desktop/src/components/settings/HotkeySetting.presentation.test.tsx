@@ -775,3 +775,181 @@ it("shows the landed chord when a newer recording fails after it", async () => {
     cleanup();
   }
 });
+
+it("waits for a pending primary recording before saving an additional chord", async () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.hotkeyById = {};
+  state.settings.hotkeyIds = [];
+  setAppState(state, true);
+  const defaults = getDefaultHotkeyCombosForAction("dictate");
+  const settlers: ((error?: Error) => void)[] = [];
+  mocks.save.mockImplementation(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        settlers.push((error) => (error ? reject(error) : resolve()));
+      }),
+  );
+  const { host, cleanup } = renderSetting("dictate");
+  const recordInto = async (index: number, key: string) => {
+    const recorders = [...host.querySelectorAll('[role="textbox"]')];
+    const row = (
+      index < 0 ? recorders[recorders.length + index] : recorders[index]
+    ) as HTMLElement;
+    act(() => row.focus());
+    act(() =>
+      produceAppState((state) => {
+        state.keysHeld = [key];
+      }),
+    );
+    await act(async () => {
+      produceAppState((state) => {
+        state.keysHeld = [];
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+  try {
+    // The primary recorder takes the first binding while the default is still
+    // inherited, so its row is optimistic too.
+    await recordInto(0, "KeyP");
+    expect(settlers.length).toBe(1);
+    const add = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add another"),
+    );
+    act(() => add?.click());
+    await recordInto(-1, "KeyE");
+    // The additional chord must not read that optimistic row as a durable
+    // primary and commit independently of it.
+    expect(settlers.length).toBe(1);
+    await act(async () => {
+      settlers[0]?.(new Error("disk full"));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    expect(getHotkeyCombosForAction(getAppState(), "dictate")).toEqual(
+      defaults,
+    );
+    const recorders = [...host.querySelectorAll('[role="textbox"]')];
+    expect(recorders[recorders.length - 1].textContent).toContain("E");
+  } finally {
+    cleanup();
+  }
+});
+
+it("allows a later first-row write after an earlier one failed", async () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.hotkeyById = {};
+  state.settings.hotkeyIds = [];
+  setAppState(state, true);
+  const defaults = getDefaultHotkeyCombosForAction("dictate");
+  let attempt = 0;
+  mocks.save.mockImplementation(() => {
+    attempt += 1;
+    return attempt === 1
+      ? Promise.reject(new Error("disk full"))
+      : Promise.resolve();
+  });
+  const { host, cleanup } = renderSetting("dictate");
+  const record = async (key: string) => {
+    const recorders = [...host.querySelectorAll('[role="textbox"]')];
+    const row = recorders[recorders.length - 1] as HTMLElement;
+    act(() => row.focus());
+    act(() =>
+      produceAppState((state) => {
+        state.keysHeld = [key];
+      }),
+    );
+    await act(async () => {
+      produceAppState((state) => {
+        state.keysHeld = [];
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+  try {
+    const add = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add another"),
+    );
+    act(() => add?.click());
+    await record("KeyE");
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    // A failed retention must not stay in the ref, or every later attempt
+    // would be handed the same settled promise and never reach the repo.
+    await record("KeyF");
+    expect(mocks.save.mock.calls.length).toBeGreaterThan(1);
+    expect(getHotkeyCombosForAction(getAppState(), "dictate")).toEqual([
+      defaults[0],
+      ["KeyF"],
+    ]);
+  } finally {
+    cleanup();
+  }
+});
+
+it("recovers when the first-row write rejects instead of reporting failure", async () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.hotkeyById = {};
+  state.settings.hotkeyIds = [];
+  setAppState(state, true);
+  const defaults = getDefaultHotkeyCombosForAction("dictate");
+  let attempt = 0;
+  mocks.save.mockImplementation(() => {
+    attempt += 1;
+    return attempt === 1
+      ? Promise.reject(new Error("disk full"))
+      : Promise.resolve();
+  });
+  // saveKey reports a failure through the snackbar. If that reporter throws, the
+  // write rejects rather than resolving false, so the pending ref has to clear
+  // on the rejection path too.
+  let report = true;
+  mocks.error.mockImplementation(() => {
+    if (report) {
+      report = false;
+      throw new Error("snackbar unavailable");
+    }
+  });
+  const { host, cleanup } = renderSetting("dictate");
+  const record = async (key: string) => {
+    const recorders = [...host.querySelectorAll('[role="textbox"]')];
+    const row = recorders[recorders.length - 1] as HTMLElement;
+    act(() => row.focus());
+    act(() =>
+      produceAppState((state) => {
+        state.keysHeld = [key];
+      }),
+    );
+    await act(async () => {
+      produceAppState((state) => {
+        state.keysHeld = [];
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+  try {
+    const add = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add another"),
+    );
+    act(() => add?.click());
+    await record("KeyE");
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    await record("KeyF");
+    expect(mocks.save.mock.calls.length).toBeGreaterThan(1);
+    expect(getHotkeyCombosForAction(getAppState(), "dictate")).toEqual([
+      defaults[0],
+      ["KeyF"],
+    ]);
+  } finally {
+    cleanup();
+  }
+});
