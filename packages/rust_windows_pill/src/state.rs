@@ -410,114 +410,9 @@ impl PillState {
     }
 
     pub(crate) fn needs_redraw(&self) -> bool {
-        if self.dirty.get() {
-            return true;
-        }
-
-        // Continuous animations driven by phase
-        if self.phase.get() != Phase::Idle {
-            return true;
-        }
-
-        // Spring animations still in motion
-        if self.expand_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.tooltip_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.selector_placement.borrow().blend_velocity() != 0.0 {
-            return true;
-        }
-        if self.crossing.borrow().animating() {
-            return true;
-        }
-        // The boundary deformation is a shape of its own: a dent that has been measured
-        // but not yet painted, or a spring still settling toward it. Without this term
-        // the frame that had to show a reduced-motion snap was never asked for, because
-        // nothing was moving and nothing else was dirty.
-        if self.boundary.borrow().needs_frame() {
-            return true;
-        }
-        if self.panel_open_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.kb_button_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.draw_w_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.draw_h_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.flash_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.cancel_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.pause_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.inflate_velocity.get() != 0.0 {
-            return true;
-        }
-
-        // Active visual effects
-        if self.fireworks_active.get() {
-            return true;
-        }
-        if self.flame_active.get() {
-            return true;
-        }
-        if self.flash_visible.get() {
-            return true;
-        }
-        if self.flash_blue_active.get() {
-            return true;
-        }
-        if self.transcript_has_message.get() {
-            return true;
-        }
-        if self.transcript_opacity.get() > 0.001 {
-            return true;
-        }
-
-        // Long-press balloon pop + drag (the ring keeps drawing while the
-        // release fade is in flight).
-        if self.long_press_active.get() {
-            return true;
-        }
-        if self.ring.locate_active() {
-            return true;
-        }
-        if self.dragging.get() {
-            return true;
-        }
-        if self.ring.alpha() > 0.0 {
-            return true;
-        }
-        // The arm-confirmation halo outlives the ring's own alpha, so it needs
-        // its own liveness check or the pulse would be culled mid-flight.
-        if rust_pill_shared::pulse_is_running(self.ring.arm_pulse()) {
-            return true;
-        }
-        if self.ring.arm_t() > 0.0 {
-            return true;
-        }
-
-        // Assistant panel has shimmer and streaming content
-        if self.assistant_active.get() {
-            return true;
-        }
-
-        // A pending review keeps the panel on screen until it is answered.
-        if self.assistant_review.borrow().is_some() {
-            return true;
-        }
-
-        false
+        // The terms every backend answers the same way live in the shared predicate,
+        // so the rule is stated once. This crate supplies the springs it ticks.
+        rust_pill_shared::visible_motion_is_running(self)
     }
 }
 
@@ -546,3 +441,9 @@ impl std::ops::Deref for PillState {
 
 rust_pill_shared::impl_flash_host!(crate::state::PillState);
 rust_pill_shared::impl_celebration_host!(crate::state::PillState);
+
+rust_pill_shared::impl_visible_motion!(
+    PillState,
+    Phase::Idle,
+    [expand_velocity, tooltip_velocity,]
+);

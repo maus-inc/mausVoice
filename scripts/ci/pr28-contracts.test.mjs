@@ -2079,12 +2079,22 @@ describe("PR28 ring-alpha render-loop policy", () => {
       source.sharedPill,
       /if alpha <= 0\.0 && pulsing <= 0\.0 \{\s*return None;/,
     );
+    // The liveness check itself now lives in one shared predicate rather than in
+    // three gates. The property the loop above was protecting is unchanged and is
+    // asserted where it now lives: the predicate reads the pulse through the named
+    // `pulse_is_running` rather than comparing the sentinel by hand.
+    assert.match(
+      source.sharedPill,
+      /\|\| pulse_is_running\(host\.arm_pulse\(\)\)/,
+    );
+    // And every backend's own gate has to reach that predicate, or the pulse is
+    // culled mid-flight on whichever one forgot. Windows is the strictest case.
     for (const src of [
       source.windowsState,
-      source.windowsDraw,
-      source.macDraw,
+      source.gtkState,
+      source.macState,
     ]) {
-      assert.match(src, /pulse_is_running\(/);
+      assert.match(src, /visible_motion_is_running\(/);
     }
   });
 });
@@ -3286,11 +3296,21 @@ describe("native gesture adapter contracts", () => {
       // double-scaling defect it was written for, rather than "it never names the
       // crossing" -- naming it to compose is the correct thing to do.
       const body = scope(`${platform}Draw`, "fn draw_pill(");
-      assert.match(body, /boundary::body_frame\(/);
+      assert.match(body, /boundary::body_paint_for\(/);
       assert.doesNotMatch(
         body,
         /\.(?:scale|scale_around)\([^)]*crossing_[xy]/,
         `${platform}: draw_pill pushes the crossing transform as well as composing it`,
+      );
+      // The transform, the plan and the paint are built in one place now, so "the same
+      // crossing paint transform" is no longer a property to check per backend by eye:
+      // the shared `body_paint_for` reads the crossing scales from `BodyRenderer`, and
+      // this asserts the backend actually answers that trait rather than keeping a
+      // private copy that could read a different influence. The macro is the only way a
+      // backend supplies those answers, so the guarantee holds for all three at once.
+      assert.match(
+        source[`${platform}Draw`],
+        /rust_pill_shared::impl_body_renderer!\(crate::state::PillState, pill_paint_transform\)/,
       );
     });
   }
@@ -4577,19 +4597,27 @@ describe("native gesture adapter contracts", () => {
     // rectangle. Asserting the tuple here would pin the very thing #428 replaced.
     assert.match(
       source.gtkDraw,
-      /let Some\(\(transform, plan\)\) =\s*rust_pill_shared::boundary::body_frame\(/,
+      /let Some\(\(transform, plan, paint\)\) =\s*\s*rust_pill_shared::boundary::body_paint_for\(/,
     );
-    // The interior is laid out in `plan.content`, not the body rectangle. The body is
-    // drawn from the contour, which gives way inside that rectangle, so content measured
-    // from it hangs out of the silhouette -- the same defect as a ring drawn outside a
-    // smaller shape, which is what this file already guards for the ring.
-    // The interior is laid out in `plan.content`, not the body rectangle. The body is
-    // drawn from the contour, which gives way inside that rectangle, so content measured
-    // from it hangs out of the silhouette -- the same defect as a ring drawn outside a
-    // smaller shape, which this file already guards for the ring.
+    // The interior is laid out against `plan.content`, not the body rectangle: the body
+    // is drawn from the contour, which gives way inside that rectangle, so content
+    // measured from it hangs out of the silhouette -- the same defect as a ring drawn
+    // outside a smaller shape, which this file already guards for the ring. The four
+    // numbers now arrive through `BodyPaint`, whose `paint()` reads `content` and
+    // nothing else, so the guarantee is asserted once in the shared crate and here as
+    // "the renderer takes the shared paint, not its own field reads".
     assert.match(
       source.gtkDraw,
-      /let \(bx, by, bw, bh\) = plan\.content\.rect\(\);/,
+      /let rust_pill_shared::boundary::BodyPaint \{\s*x: bx,/,
+    );
+    // `paint()` is no longer called at the call site: `body_paint_for` unpacks it, so
+    // the guarantee that the renderer takes the shared paint is now the destructure
+    // itself -- assert that, and that the renderer never re-derives the numbers.
+    assert.match(source.gtkDraw, /\} = paint;/);
+    assert.doesNotMatch(
+      source.gtkDraw,
+      /plan\.content\.(?:x|y|width|height)/,
+      "the renderer reads the content rectangle field by field again",
     );
     assert.match(source.gtkDraw, /plan\.outline/);
     assert.match(source.gtkDraw, /pill_position\(state, ww, wh\),/);
@@ -4611,7 +4639,11 @@ describe("native gesture adapter contracts", () => {
     // still a centred scale because it is a separate overlay with no edge to preserve.
     assert.match(
       source.windowsDraw,
-      /let Some\(\(transform, plan\)\) =\s*rust_pill_shared::boundary::body_frame\(/,
+      /let Some\(\(transform, plan, paint\)\) =\s*\s*rust_pill_shared::boundary::body_paint_for\(/,
+    );
+    assert.match(
+      source.windowsDraw,
+      /let rust_pill_shared::boundary::BodyPaint \{\s*x: bx,/,
     );
     assert.match(source.windowsDraw, /gfx\.fill_contour\(&plan\.outline, /);
     assert.match(source.windowsDraw, /gfx\.stroke_contour\(\s*&plan\.outline\.inset\(0\.5\)/);

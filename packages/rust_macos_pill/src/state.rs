@@ -366,51 +366,9 @@ impl PillState {
     /// Deliberately permissive: a term missed here shows a stale frame, which is worse
     /// than a wasted frame, so anything that moves the canvas belongs in the list.
     pub(crate) fn needs_frame(&self) -> bool {
-        if self.phase.get() != Phase::Idle {
-            return true;
-        }
-        if self.assistant_active.get() || self.assistant_review.borrow().is_some() {
-            return true;
-        }
-        if self.dragging.get() || self.long_press_active.get() || self.ring.locate_active() {
-            return true;
-        }
-        if self.ring.alpha() > 0.0 || self.ring.arm_t() > 0.0 {
-            return true;
-        }
-        if rust_pill_shared::pulse_is_running(self.ring.arm_pulse()) {
-            return true;
-        }
-        if self.flame_active.get() || self.fireworks_active.get() {
-            return true;
-        }
-        if self.flash_visible.get() || self.flash_blue_active.get() {
-            return true;
-        }
-        if self.transcript_opacity.get() > 0.001 || self.transcript_has_message.get() {
-            return true;
-        }
-        let moving = [
-            self.panel_open_velocity.get(),
-            self.kb_button_velocity.get(),
-            self.pause_velocity.get(),
-            self.cancel_velocity.get(),
-            self.flash_velocity.get(),
-            self.inflate_velocity.get(),
-            self.draw_w_velocity.get(),
-            self.draw_h_velocity.get(),
-            self.drag_label_velocity.get(),
-        ];
-        if moving.iter().any(|velocity| *velocity != 0.0) {
-            return true;
-        }
-        if self.selector_placement.borrow().blend_velocity() != 0.0 {
-            return true;
-        }
-        if self.crossing.borrow().animating() || self.boundary.borrow().needs_frame() {
-            return true;
-        }
-        false
+        // The terms every backend answers the same way live in the shared predicate,
+        // so the rule is stated once. This crate supplies the springs it ticks.
+        rust_pill_shared::visible_motion_is_running(self)
     }
 
     pub(crate) fn content_offset(&self) -> (f64, f64) {
@@ -442,3 +400,5 @@ impl std::ops::Deref for PillState {
 
 rust_pill_shared::impl_flash_host!(crate::state::PillState);
 rust_pill_shared::impl_celebration_host!(crate::state::PillState);
+
+rust_pill_shared::impl_visible_motion!(PillState, Phase::Idle, []);

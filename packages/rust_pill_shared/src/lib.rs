@@ -2619,6 +2619,168 @@ pub fn pulse_is_running(arm_pulse: f64) -> bool {
     arm_pulse >= 0.0
 }
 
+/// The part of a repaint gate the three backends answered identically.
+///
+/// Each crate used to spell this out in its own `needs_frame`/`needs_redraw`: four
+/// separate guards for the ring, the flame, the banner and the transcript, then one
+/// array of spring velocities scanned for a non-zero. Twenty-five lines of that were
+/// byte-identical between GTK and macOS, and the Windows copy differed only in whether
+/// it listed one spring, so the rule was stated three times and could drift three ways.
+///
+/// The host methods are the terms whose *predicates* already match. Springs a crate has
+/// and another does not stay out of this trait, so a backend still lists its own in
+/// `extra_velocity`. That is an honest split: the shared predicate answers everything
+/// the three agree on, and the trait cannot name a field one backend does not have.
+pub trait VisibleMotion {
+    fn phase_busy(&self) -> bool;
+    fn assistant_busy(&self) -> bool;
+    fn gesture_busy(&self) -> bool;
+    /// `ring.alpha()`, non-zero while the press or locate outline is up.
+    fn ring_alpha(&self) -> f64;
+    /// `ring.arm_t()`, the arm-confirmation halo.
+    fn ring_arm_t(&self) -> f64;
+    fn arm_pulse(&self) -> f64;
+    fn flame_active(&self) -> bool;
+    fn fireworks_active(&self) -> bool;
+    fn flash_visible(&self) -> bool;
+    fn flash_blue_active(&self) -> bool;
+    fn transcript_opacity(&self) -> f64;
+    fn transcript_has_message(&self) -> bool;
+    /// The selector's blend, which is its own spring.
+    fn blend_velocity(&self) -> f64;
+    /// A display seam still easing, or a boundary shape that differs from the one on
+    /// screen or is still settling.
+    fn shape_moving(&self) -> bool;
+    /// Velocities of the springs this backend's tick advances and no other backend has.
+    fn extra_velocity(&self) -> f64 {
+        0.0
+    }
+}
+
+/// Emit a backend's [`VisibleMotion`] implementation from its spring list.
+///
+/// The accessors below name fields every `PillState` has, with the same types and the
+/// same meaning; only the list of springs a tick advances differs, and that is passed in
+/// rather than written out. `$idle` is likewise supplied by the caller because `Phase`
+/// lives in each renderer's own `ipc` module -- a hard-coded path here would resolve
+/// against this crate, which is exactly what clippy's `crate_in_macro_def` catches.
+/// Hand-writing the impl instead would mean fifteen one-line bodies repeated per
+/// backend, which is the duplication this change exists to remove.
+#[macro_export]
+macro_rules! impl_visible_motion {
+    // `$subtype` is the springs only some backends advance; `$common` is the ones all
+    // three do, so they are listed once here instead of three times at the call sites.
+    ($ty:ty, $idle:expr, [$($subtype:ident),* $(,)?]) => {
+        impl $crate::VisibleMotion for $ty {
+            fn phase_busy(&self) -> bool {
+                // The phase comparison is passed in: `Phase` lives in each renderer's
+                // own `ipc` module, so a path written here would resolve against this
+                // crate instead of the caller's -- which clippy's `crate_in_macro_def`
+                // exists to catch.
+                self.phase.get() != $idle
+            }
+
+            fn assistant_busy(&self) -> bool {
+                self.assistant_active.get() || self.assistant_review.borrow().is_some()
+            }
+
+            fn gesture_busy(&self) -> bool {
+                self.dragging.get()
+                    || self.long_press_active.get()
+                    || self.ring.locate_active()
+            }
+
+            fn ring_alpha(&self) -> f64 {
+                self.ring.alpha()
+            }
+
+            fn ring_arm_t(&self) -> f64 {
+                self.ring.arm_t()
+            }
+
+            fn arm_pulse(&self) -> f64 {
+                self.ring.arm_pulse()
+            }
+
+            fn flame_active(&self) -> bool {
+                self.flame_active.get()
+            }
+
+            fn fireworks_active(&self) -> bool {
+                self.fireworks_active.get()
+            }
+
+            fn flash_visible(&self) -> bool {
+                self.flash_visible.get()
+            }
+
+            fn flash_blue_active(&self) -> bool {
+                self.flash_blue_active.get()
+            }
+
+            fn transcript_opacity(&self) -> f64 {
+                self.transcript_opacity.get()
+            }
+
+            fn transcript_has_message(&self) -> bool {
+                self.transcript_has_message.get()
+            }
+
+            fn blend_velocity(&self) -> f64 {
+                self.selector_placement.borrow().blend_velocity()
+            }
+
+            fn shape_moving(&self) -> bool {
+                // The two shape sources: a display seam and a window boundary.
+                self.crossing.borrow().animating() || self.boundary.borrow().needs_frame()
+            }
+
+            fn extra_velocity(&self) -> f64 {
+                // The springs this tick advances, summed so the caller asks one
+                // question. Any one still moving is a frame; these are finite, so the
+                // sum of absolute values is zero exactly when every term is.
+                [
+                    $(self.$subtype.get(),)*
+                    self.panel_open_velocity.get(),
+                    self.kb_button_velocity.get(),
+                    self.pause_velocity.get(),
+                    self.cancel_velocity.get(),
+                    self.flash_velocity.get(),
+                    self.inflate_velocity.get(),
+                    self.draw_w_velocity.get(),
+                    self.draw_h_velocity.get(),
+                    self.drag_label_velocity.get(),
+                ]
+                .iter()
+                .fold(0.0, |sum, velocity| sum + velocity.abs())
+            }
+        }
+    };
+}
+
+/// Whether any of the shared, always-visible motion is still running.
+///
+/// Deliberately permissive: a term missed here shows a stale frame, which is worse than
+/// one wasted frame, so anything that moves the canvas belongs in the list. What it must
+/// *not* be is unconditional -- issue #428 rules out a pill that repaints at rest.
+pub fn visible_motion_is_running<H: VisibleMotion + ?Sized>(host: &H) -> bool {
+    host.phase_busy()
+        || host.assistant_busy()
+        || host.gesture_busy()
+        || host.ring_alpha() > 0.0
+        || host.ring_arm_t() > 0.0
+        || pulse_is_running(host.arm_pulse())
+        || host.flame_active()
+        || host.fireworks_active()
+        || host.flash_visible()
+        || host.flash_blue_active()
+        || host.transcript_opacity() > 0.001
+        || host.transcript_has_message()
+        || host.blend_velocity() != 0.0
+        || host.shape_moving()
+        || host.extra_velocity() != 0.0
+}
+
 /// Time the locate outline takes to sweep the pill once. It is longer than the
 /// long-press fill because it starts without the press delay, and a deliberate
 /// double-tap is already a confirmed request.

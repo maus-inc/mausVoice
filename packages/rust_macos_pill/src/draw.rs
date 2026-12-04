@@ -171,50 +171,28 @@ fn paint_pill_attached(ctx: &Ctx, state: &PillState, ww: f64, wh: f64, paint: im
     ctx.restore();
 }
 
-/// The one paint-only transform for this frame.
-///
-/// Both deformation sources are composed into one transform here rather than
-/// applied as two nested ones, so a pill crossing a monitor seam while it
-/// straddles an application window edge gets one push/pop around one body instead
-/// of two, with two origins to keep in agreement. The scales do multiply, by
-/// design: that is what `pill_transform` is for. Nothing here moves the pill --
-/// the transform is pushed around the body and popped again -- which is why hit
-/// regions and saved positions are unaffected (issue #428).
-fn pill_paint_transform(state: &PillState) -> rust_pill_shared::boundary::PillTransform {
-    let boundary = state.boundary.borrow();
-    let (lean_x, lean_y) = boundary.lean();
-    rust_pill_shared::boundary::pill_transform(
-        state.crossing.borrow().scales(),
-        boundary.influence(),
-    )
-    .with_lean(lean_x, lean_y)
-}
+rust_pill_shared::impl_body_renderer!(crate::state::PillState, pill_paint_transform);
 
 /// Renders the pill body and its current content (waveform, paused bar,
 /// loading, transcript, controls) and registers the pill's click region.
 fn draw_pill(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     let expand_t = state.expand_t.get();
-    // One call for the transform and the plan together, from the transform this backend
-    // already defines. The border and the ring read their emphasis from that same
-    // transform, which is the only way they can agree with a body that is leaning while
-    // they are drawn around it. The borrows end on the line they are read on, before the
-    // layout is asked for, so a renderer that lays out differently cannot deadlock here.
-    let Some((transform, plan)) = rust_pill_shared::boundary::body_frame(
-        pill_paint_transform(state),
-        pill_position(state, ww, wh),
-        expand_t,
-        state.inflate_t.get(),
-        state.is_typing(),
-    ) else {
+    // The transform, the plan and the four numbers the draws take, in one call. Every
+    // backend opened `draw_pill` by asking for exactly this; the shared version is what
+    // stops one of them laying content out against the body rectangle instead.
+    let Some((transform, plan, paint)) =
+        rust_pill_shared::boundary::body_paint_for(state, pill_position(state, ww, wh), expand_t)
+    else {
         return;
     };
-    // The content rectangle, not the body rectangle. The body is drawn from the
-    // contour, which gives way inside that rectangle, so content laid out against it
-    // hangs out of an outline that is no longer there -- the waveform version of a ring
-    // drawn outside a smaller shape. `plan.content` is the region the ring encloses.
-    let (bx, by, bw, bh) = plan.content.rect();
+    let rust_pill_shared::boundary::BodyPaint {
+        x: bx,
+        y: by,
+        width: bw,
+        height: bh,
+        fill,
+    } = paint;
     let body_radius = plan.radius;
-    let fill = plan.fill;
 
     trace_contour(ctx, &plan.outline);
     ctx.set_source_rgba(fill[0], fill[1], fill[2], fill[3]);

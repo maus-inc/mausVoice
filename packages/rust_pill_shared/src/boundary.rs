@@ -1617,6 +1617,160 @@ pub fn body_frame(
     body_plan_for(transform, laid_out, expand_t, inflate, typing).map(|plan| (transform, plan))
 }
 
+/// The transform and the plan for one frame, from the state a backend holds.
+///
+/// The two lines every renderer opened `draw_pill` with, once: ask for the paint
+/// transform, ask for the plan from it, and give up the frame when the layout has no
+/// body (the typing panel). The transform comes back alongside because the border and
+/// the ring read their emphasis from it, and a renderer that rebuilt it separately
+/// could disagree with the body it is drawing around.
+///
+/// The boundary borrow ends before the layout is asked for, even though no layout
+/// function reaches the rig today: a borrow held across a call that might is a deadlock
+/// waiting for the next edit, not a problem for this one.
+/// The prologue every backend's `draw_pill` opens with, in one call.
+///
+/// Returns the transform to push around the body and the [`BodyPaint`] the draws take
+/// their numbers from -- or `None`, meaning this frame draws no body at all. The paint is
+/// unpacked here rather than at each call site so a backend cannot read the body
+/// rectangle where the content rectangle is meant: the outline gives way inside the body,
+/// so content laid out against it hangs out of a silhouette that is no longer there.
+pub fn body_paint_for<T: BodyRenderer>(
+    state: &T,
+    laid_out: (f64, f64, f64, f64),
+    expand_t: f64,
+) -> Option<(PillTransform, BodyPlan, BodyPaint)> {
+    let (transform, plan) = frame_for(state, laid_out, expand_t)?;
+    let paint = plan.paint();
+    Some((transform, plan, paint))
+}
+
+pub fn frame_for<T: BodyRenderer>(
+    state: &T,
+    laid_out: (f64, f64, f64, f64),
+    expand_t: f64,
+) -> Option<(PillTransform, BodyPlan)> {
+    let transform = {
+        let boundary = state.boundary_rig().borrow();
+        let (lean_x, lean_y) = boundary.lean();
+        pill_transform(
+            state.crossing_deform().borrow().scales(),
+            boundary.influence(),
+        )
+        .with_lean(lean_x, lean_y)
+    };
+    body_frame(
+        transform,
+        laid_out,
+        expand_t,
+        state.inflate(),
+        state.typing(),
+    )
+}
+
+/// The four numbers a renderer draws with, in the order every draw helper takes them.
+///
+/// Open-coded as `let (bx, by, bw, bh) = plan.content.rect(); let fill = plan.fill;` in
+/// each of the three backends -- two lines, three times, and the sort of pair that
+/// drifts into one backend reading the body rectangle while the others read the content
+/// rectangle. That is exactly the drift this file already fixed once.
+pub struct BodyPaint {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub fill: [f64; 4],
+}
+
+impl BodyPlan {
+    /// What the content is laid out against and what fills the silhouette.
+    ///
+    /// The content rectangle, not the body rectangle: the body is drawn from the
+    /// contour, which gives way inside that rectangle, so content laid out against it
+    /// hangs out of an outline that is no longer there.
+    pub fn paint(&self) -> BodyPaint {
+        let (x, y, width, height) = self.content.rect();
+        BodyPaint {
+            x,
+            y,
+            width,
+            height,
+            fill: self.fill,
+        }
+    }
+}
+
+/// What a renderer must expose for [`impl_body_renderer!`] to build its prologue and its
+/// paint transform.
+///
+/// The three backends answered every one of these identically, so the answers live
+/// behind one trait and the *differences* stay in the adapters: how the canvas is
+/// drawn, and where the pill sits. Splitting it this way means a backend cannot quietly
+/// build its transform from a different influence than the plan it paints.
+pub trait BodyRenderer {
+    /// The boundary rig whose influence and lean shape this frame.
+    fn boundary_rig(&self) -> &core::cell::RefCell<BoundaryRig>;
+    /// The monitor-crossing deformation.
+    fn crossing_deform(&self) -> &core::cell::RefCell<crate::deform::CrossingDeform>;
+    /// Draw-time inflate, 0..1.
+    fn inflate(&self) -> f64;
+    /// Whether the pill is in the enlarged typing layout, which has no body.
+    fn typing(&self) -> bool;
+}
+
+/// Emit a renderer's paint transform and body prologue from one definition.
+///
+/// Both bodies were byte-identical in GTK, macOS and Windows for several commits, and
+/// the cost of that is not the lines -- it is that the copy which drifts is the one
+/// nobody is looking at. `body_frame` already collapsed the plan half; this collapses
+/// the transform half and the two-line prologue above it.
+#[macro_export]
+macro_rules! impl_body_renderer {
+    ($ty:ty, $fn:ident) => {
+        /// The one paint-only transform for this frame.
+        ///
+        /// Both deformation sources are composed into one transform rather than applied
+        /// as two nested ones, so a pill crossing a monitor seam while it straddles an
+        /// application window edge gets one push/pop around one body instead of two,
+        /// with two origins to keep in agreement. The scales multiply by design: that is
+        /// what `pill_transform` is for. Nothing here moves the pill, which is why hit
+        /// regions and saved positions are unaffected (issue #428).
+        pub(crate) fn $fn(state: &$ty) -> $crate::boundary::PillTransform {
+            let boundary = $crate::boundary::BodyRenderer::boundary_rig(state).borrow();
+            let (lean_x, lean_y) = boundary.lean();
+            $crate::boundary::pill_transform(
+                $crate::boundary::BodyRenderer::crossing_deform(state)
+                    .borrow()
+                    .scales(),
+                boundary.influence(),
+            )
+            .with_lean(lean_x, lean_y)
+        }
+
+        /// The four answers [`$crate::boundary::BodyRenderer`] needs. A backend supplies
+        /// the fields and nothing else: what shapes a frame is the same everywhere, and
+        /// what differs between the backends is how a canvas is painted and where the
+        /// pill sits -- neither of which is a question this trait asks.
+        impl $crate::boundary::BodyRenderer for $ty {
+            fn boundary_rig(&self) -> &::core::cell::RefCell<$crate::boundary::BoundaryRig> {
+                &self.boundary
+            }
+
+            fn crossing_deform(&self) -> &::core::cell::RefCell<$crate::deform::CrossingDeform> {
+                &self.crossing
+            }
+
+            fn inflate(&self) -> f64 {
+                self.inflate_t.get()
+            }
+
+            fn typing(&self) -> bool {
+                self.is_typing()
+            }
+        }
+    };
+}
+
 /// The part of a body rectangle that is certainly inside its painted outline.
 ///
 /// Inset by the contact ring plus the border, which is the innermost thing the renderers
