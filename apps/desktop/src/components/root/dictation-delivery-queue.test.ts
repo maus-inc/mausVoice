@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createDictationDeliveryQueue,
+  settleBeforeRelease,
   shouldDetachFinalize,
 } from "./dictation-delivery-queue";
 
@@ -118,6 +119,31 @@ describe("dictation delivery queue", () => {
     expect(tailOpened).toBe(true);
     second.release();
     await settle();
+  });
+});
+
+describe("settleBeforeRelease", () => {
+  it("waits for a settle and gives the slot back when it rejects", async () => {
+    const queue = createDictationDeliveryQueue();
+    const failed = queue.reserve();
+    const next = queue.reserve();
+    let nextOpened = false;
+    void next.barrier.then(() => {
+      nextOpened = true;
+    });
+
+    const settles = Promise.reject(new Error("typing session died"));
+    // The failure belongs to `persist`; the wait itself must not reject, or the
+    // release below would be skipped and `next` would wait forever.
+    await settleBeforeRelease(settles);
+    failed.release();
+    await settle();
+
+    expect(nextOpened).toBe(true);
+  });
+
+  it("returns immediately for a take that never deferred anything", async () => {
+    await expect(settleBeforeRelease(undefined)).resolves.toBeUndefined();
   });
 });
 

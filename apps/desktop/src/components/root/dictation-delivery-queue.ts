@@ -89,6 +89,26 @@ export const createDictationDeliveryQueue = (): DictationDeliveryQueue => {
   };
 };
 
+/**
+ * Wait for a take's typing to settle, whatever the settle itself does.
+ *
+ * The promise only says when typing stopped; the transcript's outcome is
+ * reported through `persist`, which logs its own failure. Letting a rejection
+ * through here would skip the release that follows it, and that release is the
+ * next take's place in the insertion order: one failed utterance would then
+ * hold every later one behind a slot nobody gives back.
+ */
+export const settleBeforeRelease = async (
+  settles: Promise<unknown> | undefined,
+): Promise<void> => {
+  if (!settles) return;
+  try {
+    await settles;
+  } catch {
+    // `persist` reports the transcript's failure; this wait only orders slots.
+  }
+};
+
 /** What a stop hands to the queue once its recorder is free. */
 export type DetachedFinalizeDecision = {
   mode: "dictate" | "agent";

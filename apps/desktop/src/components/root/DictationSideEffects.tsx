@@ -106,6 +106,7 @@ import {
 } from "./dictation-take-registry";
 import {
   createDictationDeliveryQueue,
+  settleBeforeRelease,
   shouldDetachFinalize,
   type DictationDeliverySlot,
 } from "./dictation-delivery-queue";
@@ -2303,12 +2304,10 @@ export const DictationSideEffects = () => {
             getLogger().warning(`Strategy cleanup failed after stop: ${error}`);
           }
         }
-        if (res.settles) {
-          // A timed-out take can still be typing into the field. Its slot is
-          // the next take's place in the insertion order, so it is given back
-          // only once that has stopped.
-          await res.settles;
-        }
+        // A timed-out take can still be typing into the field. Its slot is the
+        // next take's place in the insertion order, so it is given back only
+        // once that has stopped, and it is given back even if the wait fails.
+        await settleBeforeRelease(res.settles);
         take.slot.release();
       }
       getLogger().info(
