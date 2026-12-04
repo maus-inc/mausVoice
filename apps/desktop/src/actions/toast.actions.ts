@@ -135,10 +135,17 @@ export async function showToast(options: ShowToastOptions): Promise<void> {
 /** Show a toast and return the generation assigned after native delivery. */
 export const showToastWithGeneration = enqueueShowToast;
 
+const enqueueDismissToast = (shouldRun?: () => boolean): Promise<void> =>
+  enqueueToastCommand(
+    { type: "dismiss_toast" },
+    () => {
+      advanceNativeToastGeneration();
+    },
+    shouldRun,
+  );
+
 export async function dismissToast(): Promise<void> {
-  await enqueueToastCommand({ type: "dismiss_toast" }, () => {
-    advanceNativeToastGeneration();
-  });
+  await enqueueDismissToast();
 }
 
 /**
@@ -150,11 +157,7 @@ export async function dismissToast(): Promise<void> {
 export async function dismissToastIfGeneration(
   expectedGeneration: number,
 ): Promise<void> {
-  await enqueueToastCommand(
-    { type: "dismiss_toast" },
-    () => {
-      advanceNativeToastGeneration();
-    },
+  await enqueueDismissToast(
     () => getNativeToastGeneration() === expectedGeneration,
   );
 }
