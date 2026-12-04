@@ -20,6 +20,7 @@ import { theme } from "../../theme";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { setAppState } from "../../store";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
+import { seedManualStyles } from "../../../test/helpers/tone-test.utils";
 import { requireElement } from "../../../test/helpers/dom";
 import en from "../../i18n/locales/en.json";
 import { ShortcutsDialog } from "./ShortcutsDialog";
@@ -129,6 +130,37 @@ describe("ShortcutsDialog assistant rows", () => {
 
     expect(count("Open chat")).toBe(1);
     expect(count("Assistant mode")).toBeGreaterThanOrEqual(1);
+  });
+
+  it("groups the conditional style keys under a heading, and only in manual styling", async () => {
+    await render();
+
+    // App styling has no style-switching keys, so it has no group to name.
+    expect(dialogText()).not.toContain("Style switching");
+
+    act(() => {
+      seedManualStyles("default");
+      setAppState((state) => ({
+        ...state,
+        settings: {
+          ...state.settings,
+          shortcutsDialogOpen: true,
+          hotkeysStatus: "success",
+        },
+      }));
+    });
+
+    // The group is a section of the dialog, so it is a heading a screen reader
+    // can navigate to, not only smaller text above two rows.
+    const headings = [
+      ...requireElement(
+        document.querySelector('[role="dialog"]'),
+        "the dialog",
+      ).querySelectorAll("h3"),
+    ].map((node) => node.textContent);
+    expect(headings).toContain("Style switching");
+    expect(dialogText()).toContain("Next writing style");
+    expect(dialogText()).toContain("Previous writing style");
   });
 
   it("renders a content-shaped skeleton while loading and a retryable error state on failure", async () => {

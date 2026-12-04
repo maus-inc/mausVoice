@@ -145,6 +145,10 @@ export const ShortcutsDialog = () => {
           <>
             <Divider />
             <Typography
+              // A heading, not just styled text: the conditional group is a
+              // section of the dialog, and a screen reader navigating by
+              // heading has to be able to reach it the way the eye does.
+              component="h3"
               variant="caption"
               sx={{
                 color: "text.secondary",
