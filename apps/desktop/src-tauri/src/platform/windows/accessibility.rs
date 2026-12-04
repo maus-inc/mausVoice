@@ -1,7 +1,7 @@
 use crate::commands::{
     AccessibilityDumpResult, FieldValueRequest, FieldValueResult, ScreenContextInfo, TextFieldInfo,
 };
-use crate::platform::uia_text_field::is_expected_text_field_hresult;
+use crate::platform::uia_text_field::{text_field_error_disposition, TextFieldErrorDisposition};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -124,15 +124,17 @@ fn empty_text_field_info() -> TextFieldInfo {
 pub fn get_text_field_info() -> TextFieldInfo {
     run_on_uia_thread(|| match try_get_text_field_info() {
         Ok(info) => info,
-        Err(error) if is_expected_text_field_hresult(error.code().0) => {
-            // A missing focus target or unsupported/disappearing TextPattern is
-            // a normal empty-metadata result, not an application failure.
-            empty_text_field_info()
-        }
-        Err(error) => {
-            log::error!("Error getting text field info: {error:?}");
-            empty_text_field_info()
-        }
+        // A missing focus target, or a control that does not support
+        // TextPattern, is a normal empty-metadata result and stays unlogged.
+        // The classification is shared with its tests so the branch that logs
+        // is the branch those tests cover.
+        Err(error) => match text_field_error_disposition(error.code().0) {
+            TextFieldErrorDisposition::EmptyMetadata => empty_text_field_info(),
+            TextFieldErrorDisposition::UnexpectedFailure => {
+                log::error!("Error getting text field info: {error:?}");
+                empty_text_field_info()
+            }
+        },
     })
 }
 
