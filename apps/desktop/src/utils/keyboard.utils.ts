@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { Hotkey } from "@maus-inc/types";
 import {
   AppState,
   type HotkeyStrategy,
@@ -112,6 +113,19 @@ export const getDefaultHotkeyCombosForAction = (
   // is the one answer that stays empty.
   return platform === "unknown" ? [] : defaultCombos[platform];
 };
+
+/**
+ * The dictate row the dictation-language save rewrites: the first in id order,
+ * cleared rows included. Every other dictate row is re-inserted untouched, so
+ * this is also the only dictate binding that dialog's draft owns when it judges
+ * conflicts. Shared so the save and the warning cannot drift on which row is
+ * the primary, and named by id rather than by a position in the filtered combo
+ * list, which drops cleared rows and follows store order.
+ */
+export const getDictationPrimaryRowId = (rows: Hotkey[]): string | undefined =>
+  rows
+    .filter((hotkey) => hotkey.actionName === DICTATE_HOTKEY)
+    .sort((left, right) => left.id.localeCompare(right.id))[0]?.id;
 
 export const getHotkeyCombosForAction = (
   state: AppState,

@@ -1,26 +1,24 @@
 import { Ban, Plus, RotateCcw, X } from "lucide-react";
-import { Button, IconButton, Stack, Switch, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  IconButton,
+  Stack,
+  Switch,
+  Typography,
+} from "@mui/material";
 import type { Hotkey } from "@maus-inc/types";
-import { useId, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
-import { showErrorSnackbar } from "../../actions/app.actions";
-import { getHotkeyRepo } from "../../repos";
-import { produceAppState, useAppStore } from "../../store";
-import { upsertHotkey } from "../../utils/app.utils";
+import { useAppStore } from "../../store";
+import { getDefaultHotkeyCombosForAction } from "../../utils/keyboard.utils";
 import { createId } from "../../utils/id.utils";
-import {
-  enqueueHotkeyWrite,
-  markOptimisticHotkeyWrite,
-  setOnboardingSavedHotkey,
-} from "../../utils/hotkey-write-queue";
-import { beginLocalDataWrite } from "../../utils/local-data-write-gate";
-import {
-  getDefaultHotkeyCombosForAction,
-  getHotkeyCombosForAction,
-  syncHotkeyCombosToNative,
-} from "../../utils/keyboard.utils";
+import { logOnRejection } from "../../utils/promise.utils";
 import { HotKey } from "../common/HotKey";
+import { useHotkeyPersistence } from "./hotkey-persistence";
 import { settingDisabledGlyphProps } from "./setting-row-chassis";
+import { useHotkeyConflictLabels } from "./shortcut-row-conflicts";
+import { ShortcutConflictWarning } from "./ShortcutConflictWarning";
 
 export type HotkeySettingProps = {
   title: ReactNode;
@@ -34,14 +32,7 @@ export type HotkeySettingProps = {
 const areCombosEqual = (a: string[], b: string[]) =>
   a.length === b.length && a.every((key, index) => key === b[index]);
 
-const isSubsetOrEqualCombo = (a: string[], b: string[]) => {
-  if (a.length === 0 || a.length > b.length) return false;
-  const bSet = new Set(b.map((k) => k.toLowerCase()));
-  return a.every((k) => bSet.has(k.toLowerCase()));
-};
-
 const HotkeyControlsFooter = ({
-  hasConflict,
   hasEnabledToggle,
   hotkeysCount,
   defaultCombos,
@@ -49,7 +40,6 @@ const HotkeyControlsFooter = ({
   buttonSize,
   onAdd,
 }: {
-  hasConflict: boolean;
   hasEnabledToggle: boolean;
   hotkeysCount: number;
   defaultCombos: string[][];
@@ -59,39 +49,19 @@ const HotkeyControlsFooter = ({
 }) => {
   const canAdd =
     !hasEnabledToggle && (hotkeysCount > 0 || defaultCombos.length > 0);
+  if (!canAdd) return null;
   return (
-    <>
-      {hasConflict && (
-        <Typography
-          variant="caption"
-          sx={{
-            color: "warning.main",
-            maxWidth: "min(220px, 100%)",
-            textAlign: "right",
-          }}
-        >
-          <FormattedMessage defaultMessage="This shortcut overlaps with another. One may trigger both actions." />
-        </Typography>
-      )}
-      {canAdd && (
-        <Button
-          variant="text"
-          startIcon={<Plus size={20} strokeWidth={1.9} />}
-          size={buttonSize}
-          sx={{ py: 0.5 }}
-          onClick={onAdd}
-        >
-          <Typography
-            variant="body2"
-            sx={{
-              fontWeight: 500,
-            }}
-          >
-            {buttonLabel}
-          </Typography>
-        </Button>
-      )}
-    </>
+    <Button
+      variant="text"
+      startIcon={<Plus size={18} strokeWidth={1.9} />}
+      size={buttonSize}
+      sx={{ py: 0.5 }}
+      onClick={onAdd}
+    >
+      <Typography variant="body2" sx={{ fontWeight: 500 }}>
+        {buttonLabel}
+      </Typography>
+    </Button>
   );
 };
 
@@ -121,7 +91,7 @@ const PrimaryHotkeyActions = ({
         onClick={onDisable}
         aria-label={intl.formatMessage({ defaultMessage: "Disable hotkey" })}
       >
-        <Ban {...settingDisabledGlyphProps} size={20} />
+        <Ban {...settingDisabledGlyphProps} size={16} />
       </IconButton>
     );
   }
@@ -138,7 +108,7 @@ const PrimaryHotkeyActions = ({
           aria-label={intl.formatMessage({ defaultMessage: "Delete hotkey" })}
           onClick={() => onDeleteHotkey(primaryHotkey.id)}
         >
-          <X {...settingDisabledGlyphProps} size={20} />
+          <X {...settingDisabledGlyphProps} size={16} />
         </IconButton>
       )}
       {canRevert && (
@@ -149,7 +119,7 @@ const PrimaryHotkeyActions = ({
           })}
           onClick={onRevertPrimary}
         >
-          <RotateCcw {...settingDisabledGlyphProps} size={20} />
+          <RotateCcw {...settingDisabledGlyphProps} size={16} />
         </IconButton>
       )}
     </>
@@ -219,12 +189,17 @@ const AdditionalHotkeyRow = ({
       maxWidth: "100%",
     }}
   >
-    <span id={`${labelPrefix}-${index}`} hidden>
+    <Typography
+      id={`${labelPrefix}-${index}`}
+      component="span"
+      variant="caption"
+      sx={{ color: "text.secondary", flexShrink: 0 }}
+    >
       <FormattedMessage
         defaultMessage="Additional shortcut {number}"
         values={{ number: index + 1 }}
       />
-    </span>
+    </Typography>
     <HotKey
       ariaLabelledBy={`${titleId} ${labelPrefix}-${index}`}
       value={hotkey.keys}
@@ -237,8 +212,77 @@ const AdditionalHotkeyRow = ({
       })}
       onClick={() => onDeleteHotkey(hotkey.id)}
     >
-      <X {...settingDisabledGlyphProps} size={20} />
+      <X {...settingDisabledGlyphProps} size={16} />
     </IconButton>
+  </Stack>
+);
+
+/** The primary binding: its recorder, the Default mark, and its row actions. */
+const PrimaryHotkeyRow = ({
+  titleId,
+  labelPrefix,
+  primaryValue,
+  primaryHotkey,
+  hasEnabledToggle,
+  isPrimaryUsingDefault,
+  primaryIsDefault,
+  defaultCombos,
+  intl,
+  onChangePrimary,
+  onDeleteHotkey,
+  onRevertPrimary,
+  onDisable,
+}: {
+  titleId: string;
+  labelPrefix: string;
+  primaryValue: string[];
+  primaryHotkey: Hotkey | undefined;
+  hasEnabledToggle: boolean;
+  isPrimaryUsingDefault: boolean;
+  primaryIsDefault: boolean;
+  defaultCombos: string[][];
+  intl: ReturnType<typeof useIntl>;
+  onChangePrimary: (keys: string[]) => void;
+  onDeleteHotkey: (id: string) => void;
+  onRevertPrimary: () => void;
+  onDisable: () => void;
+}) => (
+  <Stack
+    direction="row"
+    spacing={1}
+    useFlexGap
+    sx={{
+      alignItems: "center",
+      flexWrap: "wrap",
+      maxWidth: "100%",
+    }}
+  >
+    <span id={`${labelPrefix}-primary`} hidden>
+      <FormattedMessage defaultMessage="Primary shortcut" />
+    </span>
+    <HotKey
+      ariaLabelledBy={`${titleId} ${labelPrefix}-primary`}
+      value={primaryValue}
+      onChange={onChangePrimary}
+    />
+    {primaryIsDefault && (
+      <Typography
+        variant="caption"
+        sx={{ color: "text.secondary", flexShrink: 0 }}
+      >
+        <FormattedMessage defaultMessage="Default" />
+      </Typography>
+    )}
+    <PrimaryHotkeyActions
+      hasEnabledToggle={hasEnabledToggle}
+      primaryHotkey={primaryHotkey}
+      defaultCombos={defaultCombos}
+      isPrimaryUsingDefault={isPrimaryUsingDefault}
+      intl={intl}
+      onDisable={onDisable}
+      onDeleteHotkey={onDeleteHotkey}
+      onRevertPrimary={onRevertPrimary}
+    />
   </Stack>
 );
 
@@ -249,8 +293,8 @@ const HotkeyControls = ({
   additionalHotkeys,
   hasEnabledToggle,
   isPrimaryUsingDefault,
+  primaryIsDefault,
   defaultCombos,
-  hasConflict,
   hotkeysCount,
   buttonLabel,
   buttonSize,
@@ -267,8 +311,8 @@ const HotkeyControls = ({
   additionalHotkeys: Hotkey[];
   hasEnabledToggle: boolean;
   isPrimaryUsingDefault: boolean;
+  primaryIsDefault: boolean;
   defaultCombos: string[][];
-  hasConflict: boolean;
   hotkeysCount: number;
   buttonLabel: ReactNode;
   buttonSize: "small" | "medium";
@@ -290,35 +334,21 @@ const HotkeyControls = ({
         maxWidth: "100%",
       }}
     >
-      <Stack
-        direction="row"
-        spacing={1}
-        useFlexGap
-        sx={{
-          alignItems: "center",
-          flexWrap: "wrap",
-          maxWidth: "100%",
-        }}
-      >
-        <span id={`${labelPrefix}-primary`} hidden>
-          <FormattedMessage defaultMessage="Primary shortcut" />
-        </span>
-        <HotKey
-          ariaLabelledBy={`${titleId} ${labelPrefix}-primary`}
-          value={primaryValue}
-          onChange={onChangePrimary}
-        />
-        <PrimaryHotkeyActions
-          hasEnabledToggle={hasEnabledToggle}
-          primaryHotkey={primaryHotkey}
-          defaultCombos={defaultCombos}
-          isPrimaryUsingDefault={isPrimaryUsingDefault}
-          intl={intl}
-          onDisable={onDisable}
-          onDeleteHotkey={onDeleteHotkey}
-          onRevertPrimary={onRevertPrimary}
-        />
-      </Stack>
+      <PrimaryHotkeyRow
+        titleId={titleId}
+        labelPrefix={labelPrefix}
+        primaryValue={primaryValue}
+        primaryHotkey={primaryHotkey}
+        hasEnabledToggle={hasEnabledToggle}
+        isPrimaryUsingDefault={isPrimaryUsingDefault}
+        primaryIsDefault={primaryIsDefault}
+        defaultCombos={defaultCombos}
+        intl={intl}
+        onChangePrimary={onChangePrimary}
+        onDeleteHotkey={onDeleteHotkey}
+        onRevertPrimary={onRevertPrimary}
+        onDisable={onDisable}
+      />
       <AdditionalHotkeyList
         hasEnabledToggle={hasEnabledToggle}
         additionalHotkeys={additionalHotkeys}
@@ -329,7 +359,6 @@ const HotkeyControls = ({
         onDeleteHotkey={onDeleteHotkey}
       />
       <HotkeyControlsFooter
-        hasConflict={hasConflict}
         hasEnabledToggle={hasEnabledToggle}
         hotkeysCount={hotkeysCount}
         defaultCombos={defaultCombos}
@@ -341,6 +370,56 @@ const HotkeyControls = ({
   );
 };
 
+/**
+ * Which binding leads the row, and whether it is the platform default.
+ *
+ * With no saved binding the platform default stands in as the primary value;
+ * a saved binding that equals a default is marked the same way, so the row
+ * reads "Default" in both cases and the revert action only offers itself when
+ * there is something to revert from.
+ */
+const primaryRowValue = (
+  primaryHotkey: Hotkey | undefined,
+  defaultCombos: string[][],
+): string[] => (primaryHotkey ? primaryHotkey.keys : (defaultCombos[0] ?? []));
+
+/** Whether a saved binding is one of the action's platform defaults. */
+const matchesAnyDefault = (
+  keys: string[],
+  defaultCombos: string[][],
+): boolean => defaultCombos.some((combo) => areCombosEqual(combo, keys));
+
+const derivePrimaryBinding = (hotkeys: Hotkey[], defaultCombos: string[][]) => {
+  const [primaryHotkey, ...additionalHotkeys] = hotkeys;
+  const primaryValue = primaryRowValue(primaryHotkey, defaultCombos);
+  const isPrimaryUsingDefault = primaryHotkey
+    ? matchesAnyDefault(primaryHotkey.keys, defaultCombos)
+    : false;
+  // With nothing saved the row shows the platform default, so it reads as the
+  // default only when there is one to show.
+  const primaryIsDefault = primaryHotkey
+    ? isPrimaryUsingDefault
+    : defaultCombos.length > 0;
+  return {
+    primaryHotkey,
+    additionalHotkeys,
+    primaryValue,
+    isPrimaryUsingDefault,
+    primaryIsDefault,
+  };
+};
+
+/** The add-binding affordance reads "Set hotkey" until a binding exists. */
+const addBindingLabel = (
+  hotkeysCount: number,
+  defaultCombosCount: number,
+): ReactNode =>
+  hotkeysCount === 0 && defaultCombosCount === 0 ? (
+    <FormattedMessage defaultMessage="Set hotkey" />
+  ) : (
+    <FormattedMessage defaultMessage="Add another" />
+  );
+
 export const HotkeySetting = ({
   title,
   description,
@@ -349,7 +428,6 @@ export const HotkeySetting = ({
   enabled,
   onEnabledChange,
 }: HotkeySettingProps) => {
-  const intl = useIntl();
   const titleId = useId();
   const hasEnabledToggle = enabled !== undefined;
   const isEnabled = enabled ?? true;
@@ -362,158 +440,189 @@ export const HotkeySetting = ({
       ),
   );
   const defaultCombos = getDefaultHotkeyCombosForAction(actionName);
+  const conflictLabels = useHotkeyConflictLabels(actionName);
+  const { saveKey, deleteHotkey } = useHotkeyPersistence(actionName);
+  const {
+    primaryHotkey,
+    additionalHotkeys,
+    primaryValue,
+    isPrimaryUsingDefault,
+    primaryIsDefault,
+  } = derivePrimaryBinding(hotkeys, defaultCombos);
 
-  const hasConflict = useAppStore((state) => {
-    const myCombos = getHotkeyCombosForAction(state, actionName);
-    if (myCombos.length === 0) return false;
+  // The write that establishes this action's first durable row, while it is in
+  // flight: either keeping the inherited default or the first primary recording.
+  // The row it publishes is optimistic, so a chord recorded after it started must
+  // wait for its outcome rather than read that row as a durable primary. Without
+  // the wait, a failed first write leaves the chord as the action's only binding
+  // and retires the inherited default.
+  const pendingPrimary = useRef<Promise<boolean> | undefined>(undefined);
 
-    const otherActions = new Set(
-      Object.values(state.hotkeyById)
-        .filter((h) => h.actionName !== actionName && h.keys.length > 0)
-        .map((h) => h.actionName),
-    );
-
-    for (const otherAction of otherActions) {
-      const otherCombos = getHotkeyCombosForAction(state, otherAction);
-      for (const mine of myCombos) {
-        for (const other of otherCombos) {
-          if (
-            isSubsetOrEqualCombo(mine, other) ||
-            isSubsetOrEqualCombo(other, mine)
-          ) {
-            return true;
-          }
-        }
-      }
-    }
-    return false;
-  });
-
-  const synchronizeSavedHotkeys = async () => {
-    try {
-      await syncHotkeyCombosToNative();
-    } catch (error) {
-      console.error("Failed to synchronize hotkey", error);
-      showErrorSnackbar(
-        intl.formatMessage({
-          defaultMessage:
-            "Could not activate the current hotkey. Please try again.",
-        }),
-      );
-    }
+  const trackPrimary = (write: Promise<boolean>): Promise<boolean> => {
+    // Clear on rejection too: a rejected promise left in the ref would be handed
+    // to every later caller, so no first row could ever be written again.
+    const tracked = write.finally(() => {
+      if (pendingPrimary.current === tracked)
+        pendingPrimary.current = undefined;
+    });
+    pendingPrimary.current = tracked;
+    return tracked;
   };
-
-  const saveKey = async (id?: string, keys?: string[]) => {
-    const newValue: Hotkey = {
-      id: id ?? createId(),
-      actionName,
-      keys: keys ?? [],
-    };
-
-    const releaseWrite = beginLocalDataWrite();
-    if (!releaseWrite) {
-      showErrorSnackbar(
-        intl.formatMessage({
-          defaultMessage: "Failed to save hotkey. Please try again.",
-        }),
-      );
-      return;
-    }
-    try {
-      markOptimisticHotkeyWrite(newValue.actionName, newValue.id);
-      produceAppState(
-        (draft) => upsertHotkey(draft, newValue),
-        releaseWrite.lease,
-      );
-      await enqueueHotkeyWrite(async () => {
-        await getHotkeyRepo().saveHotkey(newValue, releaseWrite.lease);
-        setOnboardingSavedHotkey(newValue.id, newValue);
-        await synchronizeSavedHotkeys();
-      });
-    } catch (error) {
-      console.error("Failed to save hotkey", error);
-      showErrorSnackbar(
-        intl.formatMessage({
-          defaultMessage: "Failed to save hotkey. Please try again.",
-        }),
-      );
-    } finally {
-      releaseWrite();
-    }
-  };
-
-  const handleDeleteHotkey = async (id: string) => {
-    const releaseWrite = beginLocalDataWrite();
-    if (!releaseWrite) {
-      showErrorSnackbar(
-        intl.formatMessage({
-          defaultMessage: "Failed to delete hotkey. Please try again.",
-        }),
-      );
-      return;
-    }
-    try {
-      const action = useAppStore.getState().hotkeyById[id]?.actionName;
-      if (action) markOptimisticHotkeyWrite(action, id);
-      produceAppState((draft) => {
-        Reflect.deleteProperty(draft.hotkeyById, id);
-        draft.settings.hotkeyIds = draft.settings.hotkeyIds.filter(
-          (hid) => hid !== id,
-        );
-      }, releaseWrite.lease);
-      await enqueueHotkeyWrite(async () => {
-        await getHotkeyRepo().deleteHotkey(id, releaseWrite.lease);
-        setOnboardingSavedHotkey(id);
-        await synchronizeSavedHotkeys();
-      });
-    } catch (error) {
-      console.error("Failed to delete hotkey", error);
-      showErrorSnackbar(
-        intl.formatMessage({
-          defaultMessage: "Failed to delete hotkey. Please try again.",
-        }),
-      );
-    } finally {
-      releaseWrite();
-    }
-  };
-
-  const [primaryHotkey, ...additionalHotkeys] = hotkeys;
-  const showDefaultAsPrimary = !primaryHotkey && defaultCombos.length > 0;
-  const primaryValue =
-    primaryHotkey?.keys ?? (showDefaultAsPrimary ? defaultCombos[0] : []);
-  const isPrimaryUsingDefault =
-    primaryHotkey != null &&
-    defaultCombos.some((combo) => areCombosEqual(combo, primaryHotkey.keys));
 
   const handlePrimaryChange = (keys: string[]) => {
     if (primaryHotkey) {
-      void saveKey(primaryHotkey.id, keys);
+      logOnRejection(saveKey(primaryHotkey.id, keys), "save primary hotkey");
       return;
     }
-    void saveKey(undefined, keys);
+    logOnRejection(
+      trackPrimary(saveKey(undefined, keys)),
+      "save primary hotkey",
+    );
   };
 
   const handleRevertPrimary = () => {
     if (!primaryHotkey || defaultCombos.length === 0) {
       return;
     }
-    void saveKey(primaryHotkey.id, defaultCombos[0]);
+    logOnRejection(
+      saveKey(primaryHotkey.id, defaultCombos[0]),
+      "restore default hotkey",
+    );
   };
 
-  const buttonLabel =
-    hotkeys.length === 0 && defaultCombos.length === 0 ? (
-      <FormattedMessage defaultMessage="Set hotkey" />
-    ) : (
-      <FormattedMessage defaultMessage="Add another" />
+  // "Add another" opens a recorder, it does not write a binding. Persisting an
+  // empty row here would read as an explicit clear to getHotkeyCombosForAction
+  // and switch off a platform default the user never touched, before a chord
+  // was even entered. The row stays local until it has something to save.
+  const [drafts, setDrafts] = useState<{ id: string; keys: string[] }[]>([]);
+  // A draft is saved under its own id, so once the write publishes
+  // optimistically the store row and the draft are the same binding. Only the
+  // store row is shown from that moment: rendering both would list the chord
+  // twice and count it twice while the write is on its way to disk. A failed
+  // write takes the store row back out, which brings the draft, still holding
+  // the chord, back into view.
+  // Each draft's latest recording, readable after an await. A continuation that
+  // resumes once a write lands has to ask this rather than the render's copy:
+  // the row may have been deleted while the write was in flight, or recorded
+  // again, and either way the chord the continuation captured is stale.
+  const draftRevisions = useRef(new Map<string, number>());
+  const savedIds = new Set(hotkeys.map((hotkey) => hotkey.id));
+  const pendingDrafts = drafts.filter((draft) => !savedIds.has(draft.id));
+  const draftRows: Hotkey[] = pendingDrafts.map((draft) => ({
+    id: draft.id,
+    actionName,
+    keys: draft.keys,
+  }));
+  const bindingRows = [...additionalHotkeys, ...draftRows];
+  const hotkeysCount = hotkeys.length + pendingDrafts.length;
+
+  const handleAddBinding = () => {
+    const id = createId();
+    draftRevisions.current.set(id, 0);
+    setDrafts((previous) => [...previous, { id, keys: [] }]);
+  };
+
+  const forgetDraft = (id: string) => {
+    draftRevisions.current.delete(id);
+    setDrafts((previous) => previous.filter((draft) => draft.id !== id));
+  };
+
+  const saveDraftBinding = (id: string, keys: string[]) => {
+    logOnRejection(
+      saveKey(id, keys).then((saved) => {
+        if (saved) forgetDraft(id);
+      }),
+      "save additional hotkey",
     );
+  };
+
+  const keepDefaultCombo = (): Promise<boolean> =>
+    pendingPrimary.current ??
+    trackPrimary(saveKey(undefined, defaultCombos[0]));
+
+  // The write a draft chord has to wait for, or nothing when the action already
+  // has a durable row. A first-row write in flight decides the chord even though
+  // the row it published makes the action look like it has a primary. Otherwise,
+  // the first saved record ends the action's inheritance of its platform default,
+  // so the default the primary row is showing has to be kept before the new chord
+  // lands behind it: if keeping it fails, the chord must not be saved either, or
+  // it would become the only binding and retire the default.
+  const firstRowGate = (): Promise<boolean> | undefined => {
+    const pending = pendingPrimary.current;
+    if (pending) return pending;
+    if (primaryHotkey || defaultCombos.length === 0) return undefined;
+    return keepDefaultCombo();
+  };
+
+  // A draft chord lands only once the action's first row is durable, and only
+  // while the draft still holds the recording this continuation captured.
+  const commitDraftChord = (id: string, keys: string[], revision: number) => {
+    const gate = firstRowGate();
+    if (!gate) {
+      saveDraftBinding(id, keys);
+      return;
+    }
+    logOnRejection(
+      gate.then((saved) => {
+        // The user can delete the draft, or record a different chord into it,
+        // while the first row is still in flight. Saving the captured chord then
+        // would persist a row they removed or overwrite the newer recording,
+        // which is already queued ahead of this continuation.
+        if (saved && draftRevisions.current.get(id) === revision) {
+          saveDraftBinding(id, keys);
+        }
+      }),
+      "save additional hotkey",
+    );
+  };
+
+  const updateDraftBinding = (id: string, keys: string[]) => {
+    // The draft keeps the chord it captured until the write is known to have
+    // landed. Dropping it first would leave nothing on screen when the save
+    // fails and rolls back, so the press the user just made would be lost.
+    const revision = (draftRevisions.current.get(id) ?? 0) + 1;
+    draftRevisions.current.set(id, revision);
+    setDrafts((previous) =>
+      previous.map((draft) => (draft.id === id ? { ...draft, keys } : draft)),
+    );
+    if (keys.length === 0) return;
+    commitDraftChord(id, keys, revision);
+  };
+
+  // The handlers act on the row the user can see. Once a draft's write has
+  // published, the visible row is the saved one, so editing or deleting it goes
+  // through the durable path even though the draft is still waiting to be
+  // dropped.
+  const handleUpdateBinding = (id: string, keys: string[]) => {
+    // A draft whose write already published is showing as the store row, but its
+    // backup still has to follow the newest chord: if the writes fail, the
+    // rollback reveals the draft again, and it must hold what was last recorded
+    // rather than the chord the first attempt captured.
+    if (draftRevisions.current.has(id)) {
+      updateDraftBinding(id, keys);
+      return;
+    }
+    logOnRejection(saveKey(id, keys), "save additional hotkey");
+  };
+
+  const handleDeleteBinding = (id: string) => {
+    const isDraftRow = pendingDrafts.some((draft) => draft.id === id);
+    // Either way the draft goes: a draft whose write is still in flight is
+    // showing as the published row, and keeping it would bring the row back
+    // when the delete takes it out of the store before the save settles.
+    forgetDraft(id);
+    if (isDraftRow) return;
+    logOnRejection(deleteHotkey(id), "delete additional hotkey");
+  };
+
+  const buttonLabel = addBindingLabel(hotkeysCount, defaultCombos.length);
 
   const handleToggle = (event: React.ChangeEvent<HTMLInputElement>) => {
     const newEnabled = event.target.checked;
     onEnabledChange?.(newEnabled);
 
     if (newEnabled && !primaryHotkey && defaultCombos.length > 0) {
-      void saveKey(undefined, defaultCombos[0]);
+      logOnRejection(keepDefaultCombo(), "enable default hotkey");
     }
   };
 
@@ -548,13 +657,7 @@ export const HotkeySetting = ({
             flexWrap: "wrap",
           }}
         >
-          <Typography
-            id={titleId}
-            variant="body1"
-            sx={{
-              fontWeight: "bold",
-            }}
-          >
+          <Typography id={titleId} variant="body1" sx={{ fontWeight: 600 }}>
             {title}
           </Typography>
           {hasEnabledToggle && (
@@ -570,28 +673,40 @@ export const HotkeySetting = ({
             />
           )}
         </Stack>
-        <Typography variant="body2">{description}</Typography>
+        <Typography variant="body2" sx={{ color: "text.secondary" }}>
+          {description}
+        </Typography>
       </Stack>
       {isEnabled && (
-        <HotkeyControls
-          titleId={titleId}
-          primaryValue={primaryValue}
-          primaryHotkey={primaryHotkey}
-          additionalHotkeys={additionalHotkeys}
-          hasEnabledToggle={hasEnabledToggle}
-          isPrimaryUsingDefault={isPrimaryUsingDefault}
-          defaultCombos={defaultCombos}
-          hasConflict={hasConflict}
-          hotkeysCount={hotkeys.length}
-          buttonLabel={buttonLabel}
-          buttonSize={buttonSize}
-          onChangePrimary={handlePrimaryChange}
-          onUpdateHotkey={(id, keys) => void saveKey(id, keys)}
-          onDeleteHotkey={(id) => void handleDeleteHotkey(id)}
-          onRevertPrimary={handleRevertPrimary}
-          onDisable={handleDisable}
-          onAdd={() => void saveKey()}
-        />
+        <>
+          <HotkeyControls
+            titleId={titleId}
+            primaryValue={primaryValue}
+            primaryHotkey={primaryHotkey}
+            additionalHotkeys={bindingRows}
+            hasEnabledToggle={hasEnabledToggle}
+            isPrimaryUsingDefault={isPrimaryUsingDefault}
+            primaryIsDefault={primaryIsDefault}
+            defaultCombos={defaultCombos}
+            hotkeysCount={hotkeysCount}
+            buttonLabel={buttonLabel}
+            buttonSize={buttonSize}
+            onChangePrimary={handlePrimaryChange}
+            onUpdateHotkey={handleUpdateBinding}
+            onDeleteHotkey={handleDeleteBinding}
+            onRevertPrimary={handleRevertPrimary}
+            onDisable={handleDisable}
+            onAdd={handleAddBinding}
+          />
+          <Box
+            sx={{
+              flexBasis: "100%",
+              display: conflictLabels.length > 0 ? "block" : "contents",
+            }}
+          >
+            <ShortcutConflictWarning labels={conflictLabels} />
+          </Box>
+        </>
       )}
     </Stack>
   );
