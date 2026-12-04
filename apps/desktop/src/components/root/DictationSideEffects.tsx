@@ -1618,11 +1618,15 @@ export const DictationSideEffects = () => {
    * stop gate's release, which happens after the label has been dispatched.
    */
   const sendPhaseToPill = useCallback(async (phase: OverlayPhase) => {
-    lastPhaseSentRef.current = phase;
-    if (phase === "idle") sendPillStageText(null);
+    // Every caller dispatches a phase without waiting for it, so this promise
+    // must never reject: the whole body sits inside the guard, bookkeeping
+    // included, and nothing is left outside it that could throw.
     const bookkeeper = phaseBookkeeperRef.current;
-    const seq = bookkeeper.issue();
+    let seq: number | null = null;
     try {
+      lastPhaseSentRef.current = phase;
+      if (phase === "idle") sendPillStageText(null);
+      seq = bookkeeper.issue();
       await invoke<void>("set_phase", { phase });
       bookkeeper.markSent(seq, phase);
     } catch (error) {
@@ -1633,7 +1637,7 @@ export const DictationSideEffects = () => {
       // native pill stores whatever arrives last, so a late retry of "idle"
       // would repaint a pill whose next stop already began -- the very state a
       // click can be refused in.
-      if (!bookkeeper.isLatest(seq)) return;
+      if (seq === null || !bookkeeper.isLatest(seq)) return;
       try {
         await invoke<void>("set_phase", { phase });
         bookkeeper.markSent(seq, phase);
@@ -1776,11 +1780,11 @@ export const DictationSideEffects = () => {
       } catch (error) {
         getLogger().warning(`Strategy cleanup failed during abort: ${error}`);
       }
-      // Deferred while a stop owns the gate, so an abort that runs inside one
-      // cannot publish idle ahead of it either.
-      await publishIdle();
       await stopNative;
       await strategyCleanup;
+      // Idle last: the pill may not advertise a press while the native stop and
+      // the strategy cleanup are still running. Deferred while a stop owns the
+      // gate, so an abort inside one cannot publish idle ahead of it either.
 
       if (message) {
         playAlertSound();
@@ -1855,9 +1859,10 @@ export const DictationSideEffects = () => {
         // microphone being free, which is the wait this whole split removes. A
         // write that fails retries inside `sendPhaseToPill`, and that retry is
         // dropped if a newer phase has been issued by then.
-        sendPhaseToPill("loading").catch((error: unknown) => {
-          getLogger().warning(`Failed to announce the loading phase: ${error}`);
-        });
+        // `sendPhaseToPill` cannot reject (`typescript:S3735` refused the `void`
+        // that used to sit here, and a `.catch` would be unreachable), so the
+        // dispatch is a plain call.
+        sendPhaseToPill("loading");
         const outAudio = await stopped;
         getLogger().verbose(
           `Recording stopped (samples=${outAudio?.samples?.length ?? 0})`,
@@ -2254,7 +2259,7 @@ export const DictationSideEffects = () => {
   const cancelInFlightTakes = useCallback((): boolean => {
     const cancelled = takeRegistryRef.current.cancelAll();
     if (cancelled > 0) {
-      // Cancel the provider session is not enough: text can already be being
+      // Cancelling the provider session is not enough: text can already be being
       // typed into the field, and cancelling the take does not stop a native
       // typing session that is underway. `cancel_typing` is the same call the
       // blur and Escape paths use, and ReentryGuard serialises it.
@@ -2275,12 +2280,14 @@ export const DictationSideEffects = () => {
    * user cancelled would still be transcribed and inserted.
    */
   const cancelDictationNow = useCallback(async (): Promise<void> => {
-    if (getAppState().activeRecordingMode !== null) {
+    // A finalizing take and a live recording can coexist, because the take
+    // outlives the recording that produced it. The takes are cancelled first so
+    // a live recording's abort cannot hide one, and the abort still runs when
+    // there is a surface left to tear down.
+    const cancelledTake = cancelInFlightTakes();
+    if (getAppState().activeRecordingMode !== null || !cancelledTake) {
       await abortRecording();
-      return;
     }
-    if (cancelInFlightTakes()) return;
-    await abortRecording();
   }, [abortRecording, cancelInFlightTakes]);
 
   /**
@@ -2523,7 +2530,7 @@ export const DictationSideEffects = () => {
         retiresSurface: !isAgentMode,
       };
       // The take owns this strategy from here. Cancelling has to reach the
-      // delivery that is still ahead, and a detached take labels an idle pill.
+      // delivery that is still ahead; a detached take draws no pill label.
       strategy.setCancellationCheck(() => take.cancelled);
       if (detached) strategy.markDetached();
       return { status: "captured", take };

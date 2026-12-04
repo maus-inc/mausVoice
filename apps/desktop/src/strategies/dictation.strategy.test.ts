@@ -13,10 +13,8 @@ const {
   resolveInsertionMethodMock,
   appendToDictationBacklogMock,
   claimDictationBacklogMock,
-  clearDictationBacklogMock,
   drainDictationBacklogMock,
   hasDictationBacklogMock,
-  incrementDictationBacklogNonceMock,
   releaseDictationBacklogMock,
   ownsDictationBacklogMock,
 } = vi.hoisted(() => ({
@@ -44,13 +42,11 @@ const {
   ),
   appendToDictationBacklogMock: vi.fn(),
   claimDictationBacklogMock: vi.fn(),
-  clearDictationBacklogMock: vi.fn(),
   drainDictationBacklogMock: vi.fn(async () => ({
     delivered: true,
     copiedToClipboard: false,
   })),
   hasDictationBacklogMock: vi.fn(() => false),
-  incrementDictationBacklogNonceMock: vi.fn(),
   releaseDictationBacklogMock: vi.fn(),
   ownsDictationBacklogMock: vi.fn(() => true),
 }));
@@ -65,10 +61,8 @@ vi.mock("../utils/output-routing.utils", () => ({
   resolveInsertionMethod: resolveInsertionMethodMock,
   appendToDictationBacklog: appendToDictationBacklogMock,
   claimDictationBacklog: claimDictationBacklogMock,
-  clearDictationBacklog: clearDictationBacklogMock,
   drainDictationBacklog: drainDictationBacklogMock,
   hasDictationBacklog: hasDictationBacklogMock,
-  incrementDictationBacklogNonce: incrementDictationBacklogNonceMock,
   releaseDictationBacklog: releaseDictationBacklogMock,
   ownsDictationBacklog: ownsDictationBacklogMock,
 }));
@@ -234,11 +228,9 @@ describe("DictationStrategy backlog lifecycle", () => {
     expect(settled).toBe(false);
     // A start must not touch the shared backlog: an earlier utterance may still
     // be waiting to deliver the text it could not paste while paused. The lease
-    // is the mutation that matters now; the old clear-and-bump pair is checked
-    // too, because a caller reaching for it would also discard that text.
+    // is the mutation that matters; the append is the one that would lose text.
     expect(claimDictationBacklogMock).not.toHaveBeenCalled();
-    expect(clearDictationBacklogMock).not.toHaveBeenCalled();
-    expect(incrementDictationBacklogNonceMock).not.toHaveBeenCalled();
+    expect(appendToDictationBacklogMock).not.toHaveBeenCalled();
 
     targetGate.resolve(null);
     await startPromise;

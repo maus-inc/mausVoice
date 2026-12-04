@@ -115,10 +115,11 @@ const createSurface = () => {
     if (idleWasHeld) publishIdle();
   };
 
-  // Declared before `stop`, built after it: the capture step resets the
-  // controller, and the controller is given the stop callback. In one order or
-  // the other, a binding would be read before it exists.
-  let controller: ActivationController;
+  // The capture step resets the controller, and the controller is built from
+  // the stop callback it interrupts. The reset therefore travels through a seam
+  // that is filled in once the controller exists, which keeps both bindings
+  // `const` and defined before either is read.
+  const resetController = { current: (): void => {} };
 
   /**
    * One stop, run by the production orchestration.
@@ -146,7 +147,7 @@ const createSurface = () => {
         // Capture ends here: `stop_recording` has returned and the take has
         // copied everything it needs out of the refs.
         hasActiveTake = false;
-        controller.forceReset();
+        resetController.current();
         log.push("recorder-free");
         return {
           status: "captured" as const,
@@ -191,13 +192,17 @@ const createSurface = () => {
       },
     });
 
-  controller = new ActivationController(async () => {
-    assertDictationStartAvailable(hasActiveTake, gate.isHeld());
-    hasActiveTake = true;
-    recordings += 1;
-    log.push("start-admitted");
-    tellPill("recording");
-  }, stop);
+  const controller: ActivationController = new ActivationController(
+    async () => {
+      assertDictationStartAvailable(hasActiveTake, gate.isHeld());
+      hasActiveTake = true;
+      recordings += 1;
+      log.push("start-admitted");
+      tellPill("recording");
+    },
+    stop,
+  );
+  resetController.current = () => controller.forceReset();
 
   const click = () => {
     log.push("pill-click-received");

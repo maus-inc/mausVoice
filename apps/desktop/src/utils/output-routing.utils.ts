@@ -361,6 +361,10 @@ export const hasDictationBacklog = (): boolean => {
  *
  * Leftovers from another take are discarded, never delivered: they belong to an
  * utterance whose position in the text field is already behind the caller's.
+ * That ordering is the delivery queue's, not a guess here: a take waits on the
+ * barrier of the take before it (`apps/desktop/src/components/root/dictation-delivery-queue.ts`)
+ * before it appends, so the older utterance has had its turn by the time this
+ * runs.
  */
 export const claimDictationBacklog = (owner: string): void => {
   produceAppState((draft) => {

@@ -65,6 +65,9 @@ export const createDictationDeliveryQueue = (): DictationDeliveryQueue => {
 
   return {
     reserve: () => {
+      // Each reservation chains one link onto `tail`. The chain is bounded by
+      // the takes that are in flight, which the stop path keeps at two, and the
+      // links that have settled are collected: nothing accumulates per stop.
       const barrier = tail;
       let settle!: () => void;
       const done = new Promise<void>((resolve) => {
