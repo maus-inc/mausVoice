@@ -130,6 +130,7 @@ export const useHotkeyPersistence = (actionName: string) => {
       return;
     }
     const previous = useAppStore.getState().hotkeyById[id];
+    const previousIndex = useAppStore.getState().settings.hotkeyIds.indexOf(id);
     const action = previous?.actionName;
     beginShortcutBaseline(id, previous);
     try {
@@ -149,10 +150,19 @@ export const useHotkeyPersistence = (actionName: string) => {
         } catch (error) {
           const durable = shortcutBaseline(id);
           if (durable && isLastShortcutWrite(id)) {
-            produceAppState(
-              (draft) => upsertHotkey(draft, durable),
-              releaseWrite.lease,
-            );
+            produceAppState((draft) => {
+              upsertHotkey(draft, durable);
+              // Put the row back where it was. Appending it would promote the
+              // next binding to primary, so a failed delete of the first row
+              // would silently change which chord leads the action.
+              if (previousIndex >= 0) {
+                const ids = draft.settings.hotkeyIds.filter(
+                  (hid) => hid !== id,
+                );
+                ids.splice(Math.min(previousIndex, ids.length), 0, id);
+                draft.settings.hotkeyIds = ids;
+              }
+            }, releaseWrite.lease);
           }
           throw error;
         } finally {

@@ -134,6 +134,43 @@ it("restores a binding whose delete failed", async () => {
   }
 });
 
+it("puts a binding back in its place when its delete fails", async () => {
+  seed([
+    { id: "h1", keys: ["KeyA"] },
+    { id: "h2", keys: ["KeyB"] },
+  ]);
+  mocks.remove.mockRejectedValue(new Error("disk full"));
+  const { api, cleanup } = mountApi("dictate");
+  try {
+    await act(async () => {
+      await api.current?.deleteHotkey("h1");
+    });
+    // Restoring it at the end would make h2 the primary binding, so a failed
+    // delete would change which chord leads the action.
+    expect(getAppState().settings.hotkeyIds).toEqual(["h1", "h2"]);
+    expect(getAppState().hotkeyById["h1"]?.keys).toEqual(["KeyA"]);
+  } finally {
+    cleanup();
+  }
+});
+
+it("leaves only the other binding when the delete succeeds", async () => {
+  seed([
+    { id: "h1", keys: ["KeyA"] },
+    { id: "h2", keys: ["KeyB"] },
+  ]);
+  const { api, cleanup } = mountApi("dictate");
+  try {
+    await act(async () => {
+      await api.current?.deleteHotkey("h1");
+    });
+    expect(getAppState().settings.hotkeyIds).toEqual(["h2"]);
+    expect(getAppState().hotkeyById["h1"]).toBeUndefined();
+  } finally {
+    cleanup();
+  }
+});
+
 it("keeps the newer binding when an earlier queued save fails", async () => {
   seed([{ id: "h1", keys: ["KeyA"] }]);
   let failFirst = true;
