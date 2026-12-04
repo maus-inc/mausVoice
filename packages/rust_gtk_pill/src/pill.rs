@@ -3654,7 +3654,8 @@ mod painted_deformation_tests {
         assert!((h - ph).abs() <= 2.0, "painted height {h} vs layout {ph}");
     }
 
-    /// The silhouette the renderer is required to paint for this state.
+    /// The silhouette the renderer is required to paint for this state, as the
+    /// `(x, y, width, height)` every painted measurement is compared in.
     ///
     /// The painted tests used to compute their expectation from `body_rect` and the
     /// squeeze constants. That is no longer the shape: the body is a contour, and its
@@ -3664,6 +3665,13 @@ mod painted_deformation_tests {
     /// it still fails if the renderer does not paint what the shared model says, which
     /// is the drift these tests exist to catch, and it no longer fails merely because
     /// the model deliberately moved.
+    ///
+    /// This returned `outline.bounds()` while the callers destructured it as
+    /// `(_, _, want_w, want_h)`, which is the same shape of mistake the tests below
+    /// exist to catch and made it in the expectation instead: the third slot of a
+    /// bounds tuple is `max_x`, a screen coordinate, so the assertion compared a 114px
+    /// painted width against 156.4 -- a number that is not a width at all. Converting
+    /// here, once, is what stops the next reader destructuring it wrongly too.
     fn expected_outline(state: &PillState) -> (f64, f64, f64, f64) {
         let plan = rust_pill_shared::boundary::body_plan_for(
             draw::pill_paint_transform(state),
@@ -3673,7 +3681,8 @@ mod painted_deformation_tests {
             state.is_typing(),
         )
         .expect("a pill that is not typing has a body");
-        plan.outline.bounds()
+        let (min_x, min_y, max_x, max_y) = plan.outline.bounds();
+        (min_x, min_y, max_x - min_x, max_y - min_y)
     }
 
     #[test]
