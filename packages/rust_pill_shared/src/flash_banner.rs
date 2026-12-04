@@ -1270,6 +1270,43 @@ impl FlashFrame {
     }
 }
 
+/// Resolve the whole flash frame from the inputs every draw site has.
+///
+/// This is `resolve_for_window` with the two steps each draw site used to
+/// repeat around it folded in: the surface the painter fills, and the glyph and
+/// button widths the action row reserves. The three pills measured their
+/// buttons, built the surface and then called `resolve_for_window` with the
+/// same eight values in the same order; naming
+/// the sequence once keeps a draw site from getting one of them subtly
+/// different from its siblings.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn resolve_flash_frame<F>(
+    message: &str,
+    measure: F,
+    preferred_width: f64,
+    (action_width, reject_width): (Option<f64>, Option<f64>),
+    glyph: FlashActionGlyph,
+    (pill_top, pill_center_x): (f64, f64),
+    (painter_width, content_offset_x): (f64, f64),
+    window_height: f64,
+    fade_t: f64,
+    (flash_lines, banner_center): (&Cell<usize>, &Cell<Option<(f64, f64)>>),
+) -> (FlashBannerLayout, f64, f64, (f64, f64))
+where
+    F: Fn(&str) -> f64,
+{
+    let action = flash_action_width(glyph, action_width);
+    let surface = BannerSurface::of_painter(painter_width, content_offset_x);
+    FlashFrame::resolve_for_window(
+        message,
+        measure,
+        (preferred_width, action, reject_width),
+        (pill_top, surface, window_height, pill_center_x),
+        fade_t,
+        (flash_lines, banner_center),
+    )
+}
+
 /// The banner fields a pill's state carries, reachable by one method.
 ///
 /// A pill's `PillState` is platform-specific, but its toast is not: the same
@@ -3031,8 +3068,12 @@ mod tests {
             let source = std::fs::read_to_string(format!("{manifest}/{path}"))
                 .unwrap_or_else(|err| panic!("read {path}: {err}"));
             assert!(
-                source.contains("flash_banner::FlashFrame::resolve_for_window("),
+                source.contains("flash_banner::resolve_flash_frame("),
                 "{path} does not lay the flash banner out through the shared module"
+            );
+            assert!(
+                !source.contains("BannerSurface::of_painter"),
+                "{path} builds the banner surface itself, so it can disagree with the width the frame was resolved against"
             );
             assert!(
                 !source.contains("flash_banner::layout_flash_banner("),
@@ -3063,13 +3104,16 @@ mod tests {
             // copies of a comment and a binding were 24 of the 44 duplicated
             // lines Sonar attributed to this PR.
             assert!(
-                source.contains("(pill_y, surface, wh, pill_x + pill_w / 2.0),"),
+                source.contains("(pill_y, pill_x + pill_w / 2.0),"),
                 "{path} does not pass the pill's own centre to the shared layout"
             );
+            // The surface itself is built inside `resolve_flash_frame` from the
+            // painter's width and its content offset, so a draw site can no
+            // longer pass a bare width here and cap the banner at the pill's
+            // content box; the assertion above is the one that still bites.
             assert!(
-                source.contains("BannerSurface::of_painter("),
-                "{path} passes a bare width as the surface, so the banner is \
-                 capped at the pill's content box instead of the window that clips it"
+                source.contains("(ww, state.content_offset().0),"),
+                "{path} does not hand the painter's width and offset to the shared surface"
             );
             assert!(
                 !source.contains("WINDOW_W_TYPING as f64"),
