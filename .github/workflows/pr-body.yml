@@ -63,7 +63,18 @@ jobs:
         # The body arrives through the environment, never spliced into the shell.
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: printf '%s' "$PR_BODY" | node "$GUARD" -
+        run: |
+          set -euo pipefail
+          # Written to a file and handed over by path, not piped into the checker's
+          # stdin. `readFileSync(0)` retries EAGAIN on a regular file but not on a
+          # pipe, so a body large enough for the 64 KiB pipe buffer to fill made the
+          # checker fail with "cannot read -: EAGAIN" -- an exit 2 that says nothing
+          # about the body and looks like a fold violation until you read it. It was
+          # a race, so the same commit passed on a re-run and failed on the next
+          # push, which is worse than a plain bug: it teaches the re-run reflex.
+          # A path argument has neither a buffer nor a race.
+          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
+          node "$GUARD" "$RUNNER_TEMP/pr-body.md"
       - name: Test the proposed body checker
         if: ${{ !cancelled() }}
         run: node --test scripts/ci/check-pr-body.test.mjs
