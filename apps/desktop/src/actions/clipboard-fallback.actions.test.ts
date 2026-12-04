@@ -268,6 +268,7 @@ describe("clipboard fallback pill action", () => {
       writes.push("copy-finish");
     });
     const paste = runClipboardWriteInOrder(async () => {
+      await Promise.resolve();
       writes.push("new-output");
     });
 
@@ -283,7 +284,7 @@ describe("clipboard fallback pill action", () => {
       runClipboardWriteInOrder(() => Promise.reject(new Error("offline"))),
     ).rejects.toThrow("offline");
     await expect(
-      runClipboardWriteInOrder(async () => "next write"),
+      runClipboardWriteInOrder(() => Promise.resolve("next write")),
     ).resolves.toBe("next write");
   });
 
