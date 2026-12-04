@@ -109,6 +109,21 @@ export const settleBeforeRelease = async (
   }
 };
 
+/**
+ * Whether a finished take may still publish an idle to the pill.
+ *
+ * A take that keeps its place on the pill (a serial one: review-before-insert,
+ * agent mode) always may -- it owns the surface it is drawing on. A detached
+ * take may only fill a pill no recording holds: publishing during a newer
+ * recording would repaint a live take as ready, which reads to the user as a
+ * click that was taken and thrown away.
+ */
+export const shouldPublishTakeIdle = (
+  detached: boolean,
+  pill: { hasActiveTake: boolean; activeRecordingMode: string | null },
+): boolean =>
+  !detached || (!pill.hasActiveTake && pill.activeRecordingMode === null);
+
 /** What a stop hands to the queue once its recorder is free. */
 export type DetachedFinalizeDecision = {
   mode: "dictate" | "agent";

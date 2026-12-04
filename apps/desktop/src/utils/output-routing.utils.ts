@@ -334,7 +334,7 @@ export const routeTranscriptOutput = async (
 // ──────────────────────────────────────────────────────────────────────────────
 
 /**
- * Which utterance the shared backlog belongs to.
+ * The shared backlog is leased to one utterance.
  *
  * The backlog lives in app state because it survives the async delivery of a
  * segment, but two utterances can now overlap: a stop releases the pill while
@@ -344,8 +344,12 @@ export const routeTranscriptOutput = async (
  * before it appends or drains, and claiming it from a different take discards
  * whatever was left behind -- the earlier take is finished by then, because its
  * delivery holds the queue slot the later take waits on.
+ *
+ * The owner is one of the three fields that describe the buffer, so it lives in
+ * the store beside the buffer and the nonce: a claim or a release has to change
+ * all three atomically or a reader can see a lease that does not match the text
+ * it protects.
  */
-let dictationBacklogOwner: string | null = null;
 
 /** True when the backlog is non-empty. */
 export const hasDictationBacklog = (): boolean => {
@@ -359,45 +363,47 @@ export const hasDictationBacklog = (): boolean => {
  * utterance whose position in the text field is already behind the caller's.
  */
 export const claimDictationBacklog = (owner: string): void => {
-  if (dictationBacklogOwner === owner) return;
-  dictationBacklogOwner = owner;
-  clearDictationBacklog();
-  incrementDictationBacklogNonce();
+  produceAppState((draft) => {
+    if (draft.dictationBacklogOwner === owner) return;
+    draft.dictationBacklogOwner = owner;
+    draft.dictationBacklog = [];
+    draft.dictationBacklogNonce += 1;
+  });
 };
 
 /** Give the backlog back once the take that held it is finished. */
 export const releaseDictationBacklog = (owner: string): void => {
-  if (dictationBacklogOwner !== owner) return;
-  dictationBacklogOwner = null;
-  clearDictationBacklog();
-  incrementDictationBacklogNonce();
-};
-
-/** Whether the backlog may be read or written by this take. */
-export const ownsDictationBacklog = (owner: string): boolean =>
-  dictationBacklogOwner === null || dictationBacklogOwner === owner;
-
-/** Append a segment to the backlog. No side effects. */
-export const appendToDictationBacklog = (text: string): void => {
   produceAppState((draft) => {
-    draft.dictationBacklog.push(text);
+    if (draft.dictationBacklogOwner !== owner) return;
+    draft.dictationBacklogOwner = null;
+    draft.dictationBacklog = [];
+    draft.dictationBacklogNonce += 1;
   });
 };
 
-/** Clear the backlog (call at session start). */
+/** Whether the backlog may be read or written by this take. */
+export const ownsDictationBacklog = (owner: string): boolean => {
+  const { dictationBacklogOwner } = getAppState();
+  return dictationBacklogOwner === null || dictationBacklogOwner === owner;
+};
+
+/**
+ * Empty the buffer after a delivery.
+ *
+ * The lease is left alone: the take that drained it still owns it until it
+ * releases in its own cleanup, and releasing here would let the next take claim
+ * a buffer this one is about to write to.
+ */
 const clearDictationBacklog = (): void => {
   produceAppState((draft) => {
     draft.dictationBacklog = [];
   });
 };
 
-/**
- * Increment the session nonce so stale backlog data from a previous
- * session is identifiable.
- */
-const incrementDictationBacklogNonce = (): void => {
+/** Append a segment to the backlog. No side effects. */
+export const appendToDictationBacklog = (text: string): void => {
   produceAppState((draft) => {
-    draft.dictationBacklogNonce += 1;
+    draft.dictationBacklog.push(text);
   });
 };
 

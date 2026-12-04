@@ -1,0 +1,160 @@
+/**
+ * The order a dictation stop runs in.
+ *
+ * A stop used to be one indivisible unit: capture ended, the transcript was
+ * produced, the text was inserted, and only then did the pill go idle and
+ * accept the next recording. The user therefore waited for the provider to
+ * answer before they could speak again, even though the microphone was free the
+ * moment the native stop returned.
+ *
+ * The split is what this file owns. Capture is the part the user waits for; the
+ * take that comes out of it may outlive the pill. The ordering rules are:
+ *
+ * - the stop gate is held from the first line until the last, so a click on the
+ *   pill cannot be admitted while the stop is still tearing down;
+ * - a take that may detach hands off only after the gate is open and the idle is
+ *   published, so the click the pill invites can be honoured;
+ * - a serial take (agent mode, review-before-insert) finishes inside the gate,
+ *   exactly as every stop did before the split;
+ * - the gate is released on every path, including a failed capture and a
+ *   finalize that throws, because a held gate refuses every later recording.
+ *
+ * It lives outside the component so the ordering can be executed by a test
+ * instead of described to one: the cases in `dictation-stop-runner.test.ts` drive
+ * this function with controlled capture, finalize and persistence promises.
+ */
+
+/** The part of a captured take this ordering reads. */
+export type DictationStopTake = {
+  /** True when the pill was released before this take is finalized. */
+  detached: boolean;
+  /** True when the take owns the recording surface it was captured from. */
+  retiresSurface: boolean;
+};
+
+/** A stop's answer, as far as this ordering is concerned. */
+export type DictationStopResult = {
+  shouldContinue: boolean;
+};
+
+export type DictationStopDeps<Take extends DictationStopTake, Result> = {
+  /** Hold the gate before anything can be admitted. */
+  holdGate: () => void;
+  /**
+   * Capture, and answer with the take or with the failure the abort path owns.
+   *
+   * A capture that throws is treated like a failed start: nothing was taken, so
+   * the failure surface belongs to the abort path and the gate still closes.
+   */
+  beginTake: () => Promise<
+    { status: "captured"; take: Take } | { status: "failed"; message?: unknown }
+  >;
+  /** Surface a failed capture and clean up what it acquired. */
+  abortFailedStart: (message: unknown) => Promise<void>;
+  /** Open the gate, paying any idle it was holding back. */
+  releaseGate: () => void;
+  /**
+   * Ask for idle.
+   *
+   * Every stop path owes the pill an idle, and asking while the gate is still
+   * held is what keeps the phase ordered by the gate rather than by whichever
+   * branch happened to ask first. The answer is not awaited: a slow phase write
+   * must not delay the gate.
+   */
+  publishIdle: () => Promise<void>;
+  /** Retire the recording surface the take was captured from. */
+  retireSurface: () => void;
+  /** The teardown agent mode does instead of retiring: it keeps its session. */
+  retireSerialSurface: () => void;
+  /** Finalize the take. For a detached take this is not awaited by the stop. */
+  runTake: (take: Take) => Promise<Result>;
+  /** Report the take's outcome once it has one. */
+  reportOutcome: (result: Result) => void;
+  /** Record that the take was handed off rather than finalized in the gate. */
+  onDetachedHandoff: () => void;
+  /** Report a detached take that failed after the pill had already moved on. */
+  onDetachedError: (error: unknown) => void;
+  /** Report a capture that threw before it produced a take. */
+  onCaptureError: (error: unknown) => void;
+};
+
+/**
+ * Run one stop, from the gate hold to the idle it owes the pill.
+ *
+ * Answers with the take's result when the stop finalized inside the gate, and
+ * with `null` when it handed the take off or failed before capturing anything.
+ */
+export const runDictationStop = async <
+  Take extends DictationStopTake,
+  Result extends DictationStopResult,
+>(
+  deps: DictationStopDeps<Take, Result>,
+): Promise<Result | null> => {
+  deps.holdGate();
+
+  let started: Awaited<
+    ReturnType<DictationStopDeps<Take, Result>["beginTake"]>
+  >;
+  try {
+    started = await deps.beginTake();
+  } catch (error) {
+    deps.onCaptureError(error);
+    started = { status: "failed", message: error };
+  }
+
+  if (started.status === "failed") {
+    // Nothing was captured, so there is no take to hand off: the abort path
+    // owns the failure surface, and the gate closes this stop either way.
+    try {
+      await deps.abortFailedStart(started.message);
+    } finally {
+      deps.releaseGate();
+    }
+    return null;
+  }
+
+  const { take } = started;
+
+  if (take.detached) {
+    // The microphone is free and the take owns everything it still needs, so
+    // the pill can accept the next recording while this one is transcribed.
+    deps.retireSurface();
+    // Recorded while the gate is held, so the release pays it in the same order
+    // as every other stop: gate open, then idle.
+    void deps.publishIdle();
+    deps.releaseGate();
+    deps.onDetachedHandoff();
+    void deps
+      .runTake(take)
+      .then(deps.reportOutcome)
+      .catch((error: unknown) => deps.onDetachedError(error));
+    return null;
+  }
+
+  // Agent mode answers on the pill and keeps its conversation open, and
+  // review-before-insert holds the pill by design. Both still finish inside the
+  // stop gate, exactly as they did before the split.
+  let result: Result;
+  try {
+    result = await deps.runTake(take);
+  } catch (error) {
+    // A finalize that throws still owes the gate, and a gate left held refuses
+    // every later recording.
+    deps.releaseGate();
+    throw error;
+  }
+  try {
+    if (take.retiresSurface) {
+      deps.retireSurface();
+    } else {
+      deps.retireSerialSurface();
+    }
+    // See `publishIdle`: asking here, while the gate is still held, keeps the
+    // phase ordered by the gate.
+    void deps.publishIdle();
+  } finally {
+    deps.releaseGate();
+  }
+  deps.reportOutcome(result);
+  return result;
+};

@@ -585,11 +585,13 @@ describe("dictation backlog lease", () => {
       supportsPasteKeybinds: string;
       dictationBacklog: string[];
       dictationBacklogNonce: number;
+      dictationBacklogOwner: string | null;
     } = {
       appTargetById: {},
       supportsPasteKeybinds: "none",
       dictationBacklog: initial,
       dictationBacklogNonce: 1,
+      dictationBacklogOwner: null,
     };
     // The same object for reads and writes: a claim or release mutates the
     // buffer and the nonce, and a later read has to see that.
@@ -606,6 +608,32 @@ describe("dictation backlog lease", () => {
 
     expect(state.dictationBacklog).toEqual([]);
     expect(state.dictationBacklogNonce).toBe(2);
+    // The lease is part of the same write as the buffer and the nonce: a reader
+    // must never see one without the others.
+    expect(state.dictationBacklogOwner).toBe("take-2");
+  });
+
+  it("lets only the take that holds the lease read or write the backlog", async () => {
+    const state = installBacklog(["loose words"]);
+    const {
+      claimDictationBacklog,
+      ownsDictationBacklog,
+      releaseDictationBacklog,
+    } = await import("./output-routing.utils");
+
+    // Nobody holds it yet, so any take may claim it.
+    expect(ownsDictationBacklog("take-1")).toBe(true);
+
+    claimDictationBacklog("take-1");
+    expect(ownsDictationBacklog("take-1")).toBe(true);
+    expect(ownsDictationBacklog("take-2")).toBe(false);
+
+    releaseDictationBacklog("take-2");
+    expect(state.dictationBacklogOwner).toBe("take-1");
+
+    releaseDictationBacklog("take-1");
+    expect(state.dictationBacklogOwner).toBeNull();
+    expect(ownsDictationBacklog("take-2")).toBe(true);
   });
 
   it("keeps the backlog when the same take claims it twice", async () => {

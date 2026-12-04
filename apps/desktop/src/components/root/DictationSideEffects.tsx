@@ -108,8 +108,10 @@ import {
   createDictationDeliveryQueue,
   settleBeforeRelease,
   shouldDetachFinalize,
+  shouldPublishTakeIdle,
   type DictationDeliverySlot,
 } from "./dictation-delivery-queue";
+import { runDictationStop } from "./dictation-stop-runner";
 import {
   assertDictationStartAvailable,
   attemptSurvivedNoClear,
@@ -1598,6 +1600,13 @@ export const DictationSideEffects = () => {
    * Sends a phase to the pill with one immediate retry, and records it for
    * the reconciliation heartbeat. A failed pipe write must not leave the
    * pill stuck on a stale phase.
+   *
+   * The ordering rule for every phase write in this component: writes leave in
+   * program order, and a write is never retried once a newer phase has been
+   * issued. That is what makes it safe to dispatch a phase without awaiting its
+   * acknowledgement -- the loading label, in particular -- because the only
+   * writer that could come after it is the idle, and the idle is issued by the
+   * stop gate's release, which happens after the label has been dispatched.
    */
   const sendPhaseToPill = useCallback(async (phase: OverlayPhase) => {
     lastPhaseSentRef.current = phase;
@@ -1824,10 +1833,17 @@ export const DictationSideEffects = () => {
           lifecycleLogRef.current.record("native-stopped");
           return outAudio;
         });
-        const [, outAudio] = await Promise.all([
-          sendPhaseToPill("loading"),
-          stopped,
-        ]);
+        // The loading label is dispatched before the native stop is awaited, and
+        // it is not awaited: the two writes leave in program order, and the
+        // idle that ends this stop is only issued by the gate release further
+        // down, so the label cannot overtake it. Waiting for the label's
+        // acknowledgement here would put a slow `set_phase` in front of the
+        // microphone being free, which is the wait this whole split removes. A
+        // write that fails retries inside `sendPhaseToPill`, and that retry is
+        // dropped if a newer phase has been issued by then.
+        const loadingAnnounce = sendPhaseToPill("loading");
+        const outAudio = await stopped;
+        void loadingAnnounce;
         getLogger().verbose(
           `Recording stopped (samples=${outAudio?.samples?.length ?? 0})`,
         );
@@ -1886,12 +1902,11 @@ export const DictationSideEffects = () => {
    */
   const publishIdleForTake = useCallback(
     async (detached: boolean) => {
-      if (
-        detached &&
-        (hasActiveTakeRef.current || getAppState().activeRecordingMode !== null)
-      ) {
-        return;
-      }
+      const mayPublish = shouldPublishTakeIdle(detached, {
+        hasActiveTake: hasActiveTakeRef.current,
+        activeRecordingMode: getAppState().activeRecordingMode,
+      });
+      if (!mayPublish) return;
       await publishIdle();
     },
     [publishIdle],
@@ -2513,7 +2528,6 @@ export const DictationSideEffects = () => {
     }
 
     getLogger().info("stopRecording entered");
-    stopGateRef.current.hold();
     lifecycleLogRef.current.record("stop-requested");
     setIsStopping(true);
     pipelineTraceRef.current = startPipelineTrace();
@@ -2530,69 +2544,38 @@ export const DictationSideEffects = () => {
       }),
     );
 
-    let started: DictationTakeStart;
-    try {
-      started = await beginDictationTake();
-    } catch (error) {
-      getLogger().error(
-        `Error during stopRecording: ${error}${error instanceof Error ? ` [name=${error.name}, stack=${error.stack}]` : ""}`,
-      );
-      started = { status: "failed", message: { body: String(error) } };
-    }
-
-    if (started.status === "failed") {
-      // Nothing was captured, so there is no take to hand off: the abort path
-      // owns the failure surface, and the gate closes this stop either way.
-      try {
-        await abortRecording(started.message);
-      } finally {
-        releaseStopGate();
-      }
-      return;
-    }
-
-    const { take } = started;
-
-    if (take.detached) {
-      // The microphone is free and the take owns everything it still needs, so
-      // the pill can accept the next recording while this one is transcribed.
-      retireRecordingSurface();
-      // Recorded while the gate is held, so `releaseStopGate` pays it in the
-      // same order as every other stop: gate open, then idle.
-      void publishIdle();
-      releaseStopGate();
-      lifecycleLogRef.current.record("finalize-detached");
-      void runDictationTake(take)
-        .then(reportStopOutcome)
-        .catch((error: unknown) => {
-          getLogger().error(`Detached dictation take failed: ${error}`);
-        });
-      return;
-    }
-
-    // Agent mode answers on the pill and keeps its conversation open, and
-    // review-before-insert holds the pill by design. Both still finish inside
-    // the stop gate, exactly as they did before the split.
-    const res = await runDictationTake(take);
-    try {
-      if (take.retiresSurface) {
-        retireRecordingSurface();
-      } else {
+    // The ordering lives in `runDictationStop` so a test can execute it: the
+    // gate is held for the whole stop, a take that may detach hands off only
+    // after the pill is free, and every path releases the gate.
+    await runDictationStop<DictationTake, RawStopResp>({
+      holdGate: () => stopGateRef.current.hold(),
+      beginTake: beginDictationTake,
+      abortFailedStart: (message) => abortRecording(message as AbortMessage),
+      releaseGate: releaseStopGate,
+      publishIdle,
+      retireSurface: retireRecordingSurface,
+      retireSerialSurface: () => {
         // Agent mode keeps its session refs: the strategy carries the open
         // conversation into the next turn.
         invalidateRecordingOperation();
         clearRecordingTimers();
         clearUtteranceToneSnapshots();
         hardResetHotkeyState();
-      }
-      // Every stop path owes the pill an idle. Asking here, while the gate is
-      // still held, keeps the phase ordered by the gate instead of by whichever
-      // delivery branch happened to ask first.
-      void publishIdle();
-    } finally {
-      releaseStopGate();
-    }
-    reportStopOutcome(res);
+      },
+      runTake: runDictationTake,
+      reportOutcome: reportStopOutcome,
+      onDetachedHandoff: () => {
+        lifecycleLogRef.current.record("finalize-detached");
+      },
+      onDetachedError: (error) => {
+        getLogger().error(`Detached dictation take failed: ${error}`);
+      },
+      onCaptureError: (error) => {
+        getLogger().error(
+          `Error during stopRecording: ${error}${error instanceof Error ? ` [name=${error.name}, stack=${error.stack}]` : ""}`,
+        );
+      },
+    });
   }, [
     abortRecording,
     beginDictationTake,

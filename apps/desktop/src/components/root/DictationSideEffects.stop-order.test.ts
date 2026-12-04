@@ -100,10 +100,10 @@ describe("idle phase publication", () => {
 });
 
 describe("stop path pill ordering", () => {
-  it("labels 'Finalizing audio' before stopRecording enters the stop chain", () => {
+  it("labels 'Finalizing audio' before the stop hands the take off", () => {
     const body = stopRecordingBody();
     const label = body.indexOf('defaultMessage: "Finalizing audio"');
-    const chain = body.indexOf("beginDictationTake()");
+    const chain = body.indexOf("runDictationStop<");
     expect(label).toBeGreaterThanOrEqual(0);
     expect(chain).toBeGreaterThan(label);
   });
@@ -114,10 +114,30 @@ describe("stop path pill ordering", () => {
     expect(beginDictationTakeBody()).toContain(
       "await captureStopRecordingInfo()",
     );
+    expect(stopRecordingBody()).toContain("beginTake: beginDictationTake");
   });
 
   it("sends the loading phase from captureStopRecordingInfo", () => {
     expect(captureBody()).toContain('sendPhaseToPill("loading")');
+  });
+
+  it("keeps the loading acknowledgement off the handoff path", () => {
+    // The handoff is the microphone becoming free. Waiting for `set_phase` to
+    // acknowledge here put an IPC round trip in front of the gate release, so
+    // the label is dispatched and not awaited; the ordering is safe because the
+    // only phase that can follow it is the idle, and the idle is issued by the
+    // gate release below.
+    const body = captureBody();
+    // The phase write is not one of the promises the handoff waits on.
+    expect(body).not.toMatch(/Promise\.all\(\[[^\]]*sendPhaseToPill/s);
+    expect(body).toContain(
+      'const loadingAnnounce = sendPhaseToPill("loading")',
+    );
+    expect(body).not.toContain('await sendPhaseToPill("loading")');
+    // The native stop is recorded when it resolves, not after the label.
+    expect(body.indexOf('record("native-stopped")')).toBeLessThan(
+      body.indexOf("const outAudio = await stopped"),
+    );
   });
 });
 
@@ -128,18 +148,19 @@ describe("stop path pill ordering", () => {
  * gate opened would look identical from the outside until a click was lost.
  */
 describe("detached finalize", () => {
-  it("opens the gate before the transcript is produced", () => {
-    const body = stopRecordingBody().slice(
-      stopRecordingBody().indexOf("if (take.detached) {"),
-    );
-    const retire = body.indexOf("retireRecordingSurface();");
-    const release = body.indexOf("releaseStopGate();");
-    const finish = body.indexOf("runDictationTake(take)");
-    expect(retire).toBeGreaterThanOrEqual(0);
-    expect(release).toBeGreaterThan(retire);
-    // The take is handed off only once the pill it no longer owns can start the
-    // next recording, which is the whole point of the split.
-    expect(finish).toBeGreaterThan(release);
+  it("leaves the stop's ordering to one implementation", () => {
+    // The branch that used to live here -- retire, idle, release, hand off --
+    // runs in `runDictationStop`, which `dictation-stop-runner.test.ts` executes
+    // with controlled capture and finalize promises. What is pinned here is that
+    // the component does not keep a second copy of it: a component that branched
+    // on `take.detached` again would be free to get the order wrong.
+    const body = stopRecordingBody();
+    expect(body).toContain("runDictationStop<");
+    expect(body).not.toContain("take.detached");
+    expect(body).not.toContain("releaseStopGate()");
+    // The gate pair the ordering needs is handed over, not called early.
+    expect(body).toContain("releaseGate: releaseStopGate");
+    expect(body).toContain("publishIdle,");
   });
 
   it("gives the delivery back even when the take fails", () => {

@@ -3,6 +3,7 @@ import {
   createDictationDeliveryQueue,
   settleBeforeRelease,
   shouldDetachFinalize,
+  shouldPublishTakeIdle,
 } from "./dictation-delivery-queue";
 
 const settle = async (turns = 8) => {
@@ -144,6 +145,43 @@ describe("settleBeforeRelease", () => {
 
   it("returns immediately for a take that never deferred anything", async () => {
     await expect(settleBeforeRelease(undefined)).resolves.toBeUndefined();
+  });
+});
+
+describe("shouldPublishTakeIdle", () => {
+  it("lets a serial take keep drawing on the pill it owns", () => {
+    // Review-before-insert leaves `activeRecordingMode` set while the take is
+    // post-processing, and that take still owns the surface.
+    expect(
+      shouldPublishTakeIdle(false, {
+        hasActiveTake: true,
+        activeRecordingMode: "dictate",
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps a detached take off a pill a recording holds", () => {
+    expect(
+      shouldPublishTakeIdle(true, {
+        hasActiveTake: true,
+        activeRecordingMode: null,
+      }),
+    ).toBe(false);
+    expect(
+      shouldPublishTakeIdle(true, {
+        hasActiveTake: false,
+        activeRecordingMode: "dictate",
+      }),
+    ).toBe(false);
+  });
+
+  it("lets a detached take fill an idle pill", () => {
+    expect(
+      shouldPublishTakeIdle(true, {
+        hasActiveTake: false,
+        activeRecordingMode: null,
+      }),
+    ).toBe(true);
   });
 });
 

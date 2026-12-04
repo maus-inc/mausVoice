@@ -39,6 +39,25 @@ the operation token and clears the timers; then the gate opens, and only then
 does the idle phase go out. The order the stop gate enforces is unchanged: gate
 first, then idle.
 
+**The order is one function, and it is executed by tests.**
+`runDictationStop` owns the sequence -- hold the gate, capture, then either hand
+the take off (retire, idle, release, finalize in the background) or finalize
+inside the gate (agent mode, review-before-insert) -- and answers with the take's
+result when it finalized there. `stopRecording` keeps the work that has to happen
+before the capture (the label, the tone snapshot, the trace) and supplies the
+closures. The ordering used to be a branch inside a 3,000-line component, which
+could only be described to a test; `dictation-stop-runner.test.ts` now runs it
+with controlled capture, finalize and report promises, so a stop that started
+waiting for the transcript before releasing the gate would fail there. The
+handoff cases in `DictationSideEffects.idle-handoff.test.ts` call the same
+function with the same real helpers.
+
+**A phase write is dispatched, not acknowledged, on the handoff path.** The
+`loading` label is sent before the native stop is awaited and is not awaited: the
+only phase that can follow it is the idle, and the idle is issued by the gate
+release further down, so program order is the order the pill sees. A failed write
+still retries, and a retry is dropped once a newer phase has been issued.
+
 **Delivery is ordered by a queue, not by the gate.**
 `createDictationDeliveryQueue` gives every take a slot. A take waits for the slot
 reserved before it, inserts its text, and releases in `finally`, so a failed

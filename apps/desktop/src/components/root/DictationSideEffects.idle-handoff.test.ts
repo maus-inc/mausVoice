@@ -22,9 +22,13 @@ import {
   resolvePillBodyClickIntent,
 } from "../../utils/pill-click.utils";
 import { ActiveRecordingError } from "../../utils/native-recording-session";
-import { createDictationDeliveryQueue } from "./dictation-delivery-queue";
+import {
+  createDictationDeliveryQueue,
+  shouldPublishTakeIdle,
+} from "./dictation-delivery-queue";
 import { createDictationStopGate } from "./dictation-stop-gate";
 import { assertDictationStartAvailable } from "./recording-start-gate";
+import { runDictationStop } from "./dictation-stop-runner";
 
 /**
  * The pill used to be told to go idle before the stop had finished, so a click
@@ -45,6 +49,8 @@ import { assertDictationStartAvailable } from "./recording-start-gate";
  * by hand instead of by hoping a slow machine lands inside it. The component's
  * own wiring is pinned separately in `DictationSideEffects.stop-order.test.ts`.
  */
+
+type StopResult = { shouldContinue: boolean };
 
 const createSurface = () => {
   const gate = createDictationStopGate();
@@ -90,7 +96,13 @@ const createSurface = () => {
    * newer recording as ready.
    */
   const publishIdleForTake = (detached: boolean) => {
-    if (detached && hasActiveTake) {
+    // The production rule, not a copy of it: a take that does not own the pill
+    // may not repaint it as ready.
+    const mayPublish = shouldPublishTakeIdle(detached, {
+      hasActiveTake,
+      activeRecordingMode: hasActiveTake ? "dictate" : null,
+    });
+    if (!mayPublish) {
       log.push("take-idle-skipped");
       return;
     }
@@ -104,33 +116,75 @@ const createSurface = () => {
   };
 
   /**
-   * One stop, split where the microphone becomes free:
-   * capture (gate held) -> retire the surface -> idle -> release -> finalize.
+   * One stop, run by the production orchestration.
+   *
+   * The order -- gate held, capture, retire, idle, release, finalize -- is
+   * `runDictationStop`'s, not this file's: the fixture only supplies the pieces
+   * the component supplies in the app (the gate, the phase pipe, the take and
+   * its finalization). A stop that started waiting for the transcript before
+   * releasing the gate would therefore fail these cases, which is what the
+   * earlier hand-rolled copy of the sequence could not promise.
    */
-  const stop = async () => {
-    gate.hold();
-    log.push("stop-requested");
-    await Promise.resolve();
-    tellPill("loading");
+  const stop = () =>
+    runDictationStop<
+      { detached: boolean; retiresSurface: boolean },
+      StopResult
+    >({
+      holdGate: () => {
+        gate.hold();
+        log.push("stop-requested");
+      },
+      beginTake: async () => {
+        await Promise.resolve();
+        tellPill("loading");
 
-    // Capture ends here: `stop_recording` has returned and the take has copied
-    // everything it needs out of the refs.
-    hasActiveTake = false;
-    controller.forceReset();
-    log.push("recorder-free");
-    const take = { detached: true };
-    void publishIdle();
-    releaseStopGate();
-
-    finalizationsInFlight += 1;
-    const settled = finalization ?? Promise.resolve();
-    void settled.then(() => {
-      finalizationsInFlight -= 1;
-      // The take still asks for idle at the end of its delivery, exactly as the
-      // serial stop used to; the guard is what keeps it off a live pill.
-      publishIdleForTake(take.detached);
+        // Capture ends here: `stop_recording` has returned and the take has
+        // copied everything it needs out of the refs.
+        hasActiveTake = false;
+        controller.forceReset();
+        log.push("recorder-free");
+        return {
+          status: "captured" as const,
+          take: { detached: true, retiresSurface: true },
+        };
+      },
+      abortFailedStart: async () => {
+        log.push("stop-aborted");
+      },
+      releaseGate: releaseStopGate,
+      // The fixture's pipe draws on the spot; there is no acknowledgement.
+      publishIdle: async () => publishIdle(),
+      retireSurface: () => {
+        log.push("surface-retired");
+      },
+      retireSerialSurface: () => {
+        log.push("surface-kept");
+      },
+      runTake: async () => {
+        finalizationsInFlight += 1;
+        try {
+          await (finalization ?? Promise.resolve());
+        } finally {
+          finalizationsInFlight -= 1;
+        }
+        // The take still asks for idle at the end of its delivery, exactly as
+        // the serial stop used to; the guard is what keeps it off a live pill.
+        publishIdleForTake(true);
+        return { shouldContinue: false };
+      },
+      reportOutcome: () => {
+        log.push("take-reported");
+      },
+      onDetachedHandoff: () => {
+        log.push("finalize-detached");
+      },
+      onDetachedError: (error) => {
+        log.push(`finalize-failed:${String(error)}`);
+      },
+      onCaptureError: (error) => {
+        log.push(`capture-failed:${String(error)}`);
+      },
     });
-  };
 
   const controller: ActivationController = new ActivationController(
     async () => {
