@@ -751,22 +751,18 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     let (pill_x, pill_y, pill_w, _) = pill_position(state, ww, wh);
     // `resolve_for_window` builds the surface from the painter's width and the
     // content offset, so the banner is clipped by the window it is painted into.
-    let widths = (
-        preferred_w,
-        button_width(action_text),
-        button_width(reject_text),
-    );
     let (layout, scale, alpha, (center_x, center_y)) =
         rust_pill_shared::flash_banner::FlashFrame::resolve_for_window(
             &message,
             measure,
-            widths,
-            glyph,
-            (pill_y, pill_x + pill_w / 2.0),
-            (ww, state.content_offset().0),
-            wh,
-            flash_t,
-            (&state.banner_lines, &state.banner_center),
+            button_width,
+            (
+                preferred_w,
+                (pill_y, pill_x + pill_w / 2.0),
+                (ww, state.content_offset().0),
+                wh,
+            ),
+            state,
         );
 
     gfx.save();

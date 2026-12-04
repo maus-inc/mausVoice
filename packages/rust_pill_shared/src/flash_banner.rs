@@ -1235,22 +1235,31 @@ impl FlashFrame {
     ///
     /// The bottom of the return is `FlashBannerWidths` order, not a struct, so
     /// the call stays inside the width the line fits on.
-    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-    pub fn resolve_for_window<F>(
+    #[allow(clippy::type_complexity)]
+    pub fn resolve_for_window<F, B, H>(
         message: &str,
         measure: F,
-        (preferred, action_width, reject): (f64, Option<f64>, Option<f64>),
-        glyph: FlashActionGlyph,
-        (pill_top, pill_center_x): (f64, f64),
-        (painter_width, content_offset_x): (f64, f64),
-        window_height: f64,
-        fade_t: f64,
-        (flash_lines, banner_center): (&Cell<usize>, &Cell<Option<(f64, f64)>>),
+        button_width: B,
+        (preferred, (pill_top, pill_center_x), (painter_width, content_offset_x), window_height): (
+            f64,
+            (f64, f64),
+            (f64, f64),
+            f64,
+        ),
+        host: &H,
     ) -> (FlashBannerLayout, f64, f64, (f64, f64))
     where
         F: Fn(&str) -> f64,
+        B: Fn(Option<&String>) -> Option<f64>,
+        H: FlashHost,
     {
-        let action = flash_action_width(glyph, action_width);
+        let glyph = flash_action_glyph(host.flash_action().borrow().as_deref());
+        let action = flash_action_width(
+            glyph,
+            button_width(host.flash_action_label().borrow().as_ref()),
+        );
+        let reject = button_width(host.flash_reject_action_label().borrow().as_ref());
+        let fade_t = host.flash_t().get();
         let surface = BannerSurface::of_painter(painter_width, content_offset_x);
         let spec = FlashBannerSpec::for_window(
             surface,
@@ -1263,9 +1272,9 @@ impl FlashFrame {
             reject,
         );
         let layout = layout_flash_banner(&spec, message, measure);
-        flash_lines.set(layout.lines.len());
+        host.flash_lines().set(layout.lines.len());
         let center = layout.center();
-        banner_center.set(Some(center));
+        host.banner_center().set(Some(center));
         (
             layout,
             BANNER_MIN_SCALE + (1.0 - BANNER_MIN_SCALE) * fade_t,
@@ -3082,6 +3091,12 @@ mod tests {
             assert!(
                 source.contains("(ww, state.content_offset().0),"),
                 "{path} does not hand the painter's width and offset to the shared surface"
+            );
+            // The line count and the painted centre are read off the state's own
+            // `FlashHost`, so a draw site no longer names those cells at all.
+            assert!(
+                !source.contains("&state.banner_lines"),
+                "{path} still passes the banner cells by hand instead of the host"
             );
             assert!(
                 !source.contains("WINDOW_W_TYPING as f64"),
