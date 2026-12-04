@@ -479,10 +479,11 @@ export const HotkeySetting = ({
   // twice and count it twice while the write is on its way to disk. A failed
   // write takes the store row back out, which brings the draft, still holding
   // the chord, back into view.
-  // The drafts still on screen, readable after an await. A continuation that
+  // Each draft's latest recording, readable after an await. A continuation that
   // resumes once a write lands has to ask this rather than the render's copy:
-  // the row may have been deleted while the write was in flight.
-  const draftIds = useRef(new Set<string>());
+  // the row may have been deleted while the write was in flight, or recorded
+  // again, and either way the chord the continuation captured is stale.
+  const draftRevisions = useRef(new Map<string, number>());
   const savedIds = new Set(hotkeys.map((hotkey) => hotkey.id));
   const pendingDrafts = drafts.filter((draft) => !savedIds.has(draft.id));
   const draftRows: Hotkey[] = pendingDrafts.map((draft) => ({
@@ -495,12 +496,12 @@ export const HotkeySetting = ({
 
   const handleAddBinding = () => {
     const id = createId();
-    draftIds.current.add(id);
+    draftRevisions.current.set(id, 0);
     setDrafts((previous) => [...previous, { id, keys: [] }]);
   };
 
   const forgetDraft = (id: string) => {
-    draftIds.current.delete(id);
+    draftRevisions.current.delete(id);
     setDrafts((previous) => previous.filter((draft) => draft.id !== id));
   };
 
@@ -517,6 +518,8 @@ export const HotkeySetting = ({
     // The draft keeps the chord it captured until the write is known to have
     // landed. Dropping it first would leave nothing on screen when the save
     // fails and rolls back, so the press the user just made would be lost.
+    const revision = (draftRevisions.current.get(id) ?? 0) + 1;
+    draftRevisions.current.set(id, revision);
     setDrafts((previous) =>
       previous.map((draft) => (draft.id === id ? { ...draft, keys } : draft)),
     );
@@ -532,9 +535,13 @@ export const HotkeySetting = ({
     // saved either, or it would become the only binding and retire the default.
     logOnRejection(
       saveKey(undefined, defaultCombos[0]).then((kept) => {
-        // The user can delete the draft while keeping the default is still in
-        // flight. Saving the chord then would persist a row they removed.
-        if (kept && draftIds.current.has(id)) saveDraftBinding(id, keys);
+        // The user can delete the draft, or record a different chord into it,
+        // while keeping the default is still in flight. Saving the captured
+        // chord then would persist a row they removed or overwrite the newer
+        // recording, which is already queued ahead of this continuation.
+        if (kept && draftRevisions.current.get(id) === revision) {
+          saveDraftBinding(id, keys);
+        }
       }),
       "keep the default hotkey",
     );

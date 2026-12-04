@@ -497,3 +497,79 @@ it("does not save the chord when its draft was deleted while the default was bei
     cleanup();
   }
 });
+
+it("does not overwrite a newer recording with the chord the default write captured", async () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.hotkeyById = {};
+  state.settings.hotkeyIds = [];
+  setAppState(state, true);
+  const defaults = getDefaultHotkeyCombosForAction("dictate");
+  const resolvers: (() => void)[] = [];
+  mocks.save.mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        resolvers.push(resolve);
+      }),
+  );
+  const { host, cleanup } = renderSetting("dictate");
+  const record = async (key: string) => {
+    const recorders = [...host.querySelectorAll('[role="textbox"]')];
+    const draft = recorders[recorders.length - 1] as HTMLElement;
+    act(() => draft.focus());
+    act(() =>
+      produceAppState((state) => {
+        state.keysHeld = [key];
+      }),
+    );
+    await act(async () => {
+      produceAppState((state) => {
+        state.keysHeld = [];
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+  try {
+    const add = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add another"),
+    );
+    act(() => add?.click());
+    // The first recording starts the keep-the-default write, which is held open.
+    await record("KeyE");
+    expect(resolvers.length).toBe(1);
+    // The second recording is the user's latest choice. Its write queues behind
+    // the first, so it has not reached the repo yet.
+    await record("KeyF");
+    expect(getHotkeyCombosForAction(getAppState(), "dictate")).toContainEqual([
+      "KeyF",
+    ]);
+    await act(async () => {
+      resolvers[0]?.();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // The continuation must not publish the chord it captured: the newer
+    // recording is already queued and this would land after it.
+    expect(getHotkeyCombosForAction(getAppState(), "dictate")).toContainEqual([
+      "KeyF",
+    ]);
+    expect(
+      getHotkeyCombosForAction(getAppState(), "dictate"),
+    ).not.toContainEqual(["KeyE"]);
+    await act(async () => {
+      resolvers[1]?.();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mocks.save).toHaveBeenCalledTimes(2);
+    expect(getHotkeyCombosForAction(getAppState(), "dictate")).toEqual([
+      defaults[0],
+      ["KeyF"],
+    ]);
+  } finally {
+    cleanup();
+  }
+});
