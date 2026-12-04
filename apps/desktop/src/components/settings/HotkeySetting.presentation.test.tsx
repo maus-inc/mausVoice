@@ -147,6 +147,47 @@ it("names the conflicting action in the overlap warning", () => {
   }
 });
 
+it("keeps the overlap live region mounted before a conflict appears", () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.settings.hotkeyIds = ["dictate"];
+  state.hotkeyById = {
+    dictate: {
+      id: "dictate",
+      actionName: "dictate",
+      keys: ["ControlLeft", "KeyA"],
+    },
+  };
+  setAppState(state, true);
+  const { host, cleanup } = renderSetting("dictate");
+  try {
+    // The status region has to exist while there is nothing to announce, so a
+    // conflict detected later changes an existing region instead of inserting
+    // a populated one that screen readers may pass over in silence.
+    const region = host.querySelector('[role="status"]');
+    expect(region).toBeTruthy();
+    expect(region?.textContent).toBe("");
+    // The wrapper generates no box while empty, so the row spacing is the
+    // same as before the region was kept mounted.
+    expect(getComputedStyle(region!.parentElement!).display).toBe("none");
+    act(() =>
+      produceAppState((state) => {
+        state.hotkeyById["cancel"] = {
+          id: "cancel",
+          actionName: "cancel-transcription",
+          keys: ["ControlLeft"],
+        };
+        state.settings.hotkeyIds.push("cancel");
+      }),
+    );
+    expect(host.querySelector('[role="status"]')).toBe(region);
+    expect(getComputedStyle(region!.parentElement!).display).toBe("block");
+    expect(region?.textContent).toContain("Overlaps with");
+    expect(region?.textContent).toContain("Cancel transcription");
+  } finally {
+    cleanup();
+  }
+});
+
 it("opens an unsaved recorder for Add another without clearing the platform default", () => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.hotkeyById = {};

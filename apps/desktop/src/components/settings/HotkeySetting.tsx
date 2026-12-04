@@ -698,11 +698,14 @@ export const HotkeySetting = ({
             onDisable={handleDisable}
             onAdd={handleAddBinding}
           />
-          {conflictLabels.length > 0 && (
-            <Box sx={{ flexBasis: "100%" }}>
-              <ShortcutConflictWarning labels={conflictLabels} />
-            </Box>
-          )}
+          <Box
+            sx={{
+              flexBasis: "100%",
+              display: conflictLabels.length > 0 ? "block" : "none",
+            }}
+          >
+            <ShortcutConflictWarning labels={conflictLabels} />
+          </Box>
         </>
       )}
     </Stack>
