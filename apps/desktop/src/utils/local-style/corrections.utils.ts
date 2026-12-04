@@ -332,9 +332,7 @@ const partsOutsideCuts = (
   offsets: readonly number[],
   cuts: ReadonlyArray<Cut>,
 ): string[] =>
-  parts.filter(
-    (_part, index) => !withinCut(cuts, offsets[index] ?? 0),
-  ) as string[];
+  parts.filter((_part, index) => !withinCut(cuts, offsets[index] ?? 0));
 
 /** Move every span that starts after a cut back by the characters the cuts removed. */
 const shiftSpans = (
