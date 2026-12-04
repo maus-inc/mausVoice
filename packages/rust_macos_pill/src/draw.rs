@@ -755,9 +755,15 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         ctx.set_font_size(11.0);
         Some(ctx.text_extents(text).width + FLASH_ACTION_PADDING_H * 2.0)
     };
+    let is_copy =
+        rust_pill_shared::flash_banner::is_copy_action(state.flash_action_id.borrow().as_deref());
     let widths = (
         preferred_w,
-        button_width(action_text),
+        if is_copy && action_text.is_some() {
+            Some(rust_pill_shared::flash_banner::FLASH_COPY_ICON_WIDTH)
+        } else {
+            button_width(action_text)
+        },
         button_width(reject_text),
     );
     let (pill_x, pill_y, pill_w, _) = pill_position(state, ww, wh);
@@ -817,14 +823,18 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         ctx.fill();
 
         ctx.set_source_rgba(1.0, 1.0, 1.0, 0.95 * alpha);
-        ctx.select_font_face("Satoshi", false, true);
-        ctx.set_font_size(11.0);
-        let extents = ctx.text_extents(label);
-        ctx.move_to(
-            rect.x + (rect.w - extents.width) / 2.0 - extents.x_bearing,
-            rect.y + (rect.h - extents.height) / 2.0 - extents.y_bearing,
-        );
-        ctx.show_text(label);
+        if matches!(button, BannerButton::Action) && is_copy {
+            draw_copy_icon(ctx, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        } else {
+            ctx.select_font_face("Satoshi", false, true);
+            ctx.set_font_size(11.0);
+            let extents = ctx.text_extents(label);
+            ctx.move_to(
+                rect.x + (rect.w - extents.width) / 2.0 - extents.x_bearing,
+                rect.y + (rect.h - extents.height) / 2.0 - extents.y_bearing,
+            );
+            ctx.show_text(label);
+        }
 
         // The banner is painted inside the scale transform above, and a click
         // arrives in unscaled window space, so the region has to be the painted
@@ -852,6 +862,22 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
 /// each, and so a change to either reaches the reject and accept buttons
 /// together.
 #[allow(clippy::too_many_arguments)]
+fn draw_copy_icon(ctx: &Ctx, cx: f64, cy: f64) {
+    ctx.save();
+    ctx.set_line_width(1.3);
+    ctx.set_line_join_round();
+    ctx.set_line_cap_round();
+    gfx::rounded_rect(ctx, cx - 2.0, cy - 2.0, 6.5, 7.5, 1.2);
+    ctx.stroke();
+    ctx.move_to(cx - 2.0, cy + 2.5);
+    ctx.line_to(cx - 4.0, cy + 2.5);
+    ctx.line_to(cx - 4.0, cy - 5.0);
+    ctx.line_to(cx + 2.0, cy - 5.0);
+    ctx.line_to(cx + 2.0, cy - 2.0);
+    ctx.stroke();
+    ctx.restore();
+}
+
 fn register_scaled_click(
     state: &PillState,
     x: f64,

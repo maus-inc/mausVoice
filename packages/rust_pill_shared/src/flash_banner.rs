@@ -361,6 +361,17 @@ pub struct FlashBannerLayout {
 /// the order the layout reports them in, and the action each one registers, are
 /// decided once rather than in each of the three draw sites.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Width of the square icon-only Copy button on the flash banner.
+pub const FLASH_COPY_ICON_WIDTH: f64 = 22.0;
+
+/// Returns `true` when `action_id` identifies the clipboard-fallback Copy action,
+/// which renders as a copy icon instead of a text label.
+pub fn is_copy_action(action_id: Option<&str>) -> bool {
+    action_id.is_some_and(|id| {
+        id == "open_clipboard_transcript" || id.starts_with("open_clipboard_transcript#")
+    })
+}
+
 pub enum BannerButton {
     /// The accept button, on the banner's right edge.
     Action,

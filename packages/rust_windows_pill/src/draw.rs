@@ -747,9 +747,15 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         let (w, _) = gfx_ref.measure_text(text, 11.0, true);
         Some(w + FLASH_ACTION_PADDING_H * 2.0)
     };
+    let is_copy =
+        rust_pill_shared::flash_banner::is_copy_action(state.flash_action_id.borrow().as_deref());
     let widths = (
         preferred_w,
-        button_width(action_text),
+        if is_copy && action_text.is_some() {
+            Some(rust_pill_shared::flash_banner::FLASH_COPY_ICON_WIDTH)
+        } else {
+            button_width(action_text)
+        },
         button_width(reject_text),
     );
     let (pill_x, pill_y, pill_w, _) = pill_position(state, ww, wh);
@@ -812,16 +818,20 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
             [1.0, 1.0, 1.0, 0.2 * alpha],
         );
 
-        gfx.draw_text_centered(
-            label,
-            rect.x,
-            rect.y,
-            rect.w,
-            rect.h,
-            11.0,
-            true,
-            [1.0, 1.0, 1.0, 0.95 * alpha],
-        );
+        if matches!(button, BannerButton::Action) && is_copy {
+            draw_copy_icon(gfx, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0, alpha);
+        } else {
+            gfx.draw_text_centered(
+                label,
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                11.0,
+                true,
+                [1.0, 1.0, 1.0, 0.95 * alpha],
+            );
+        }
 
         // The banner is painted inside the scale transform above, and a click
         // arrives in unscaled window space, so the region has to be the painted
@@ -845,6 +855,21 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         });
     }
 
+    gfx.restore();
+}
+
+fn draw_copy_icon(gfx: &Gfx, cx: f64, cy: f64, alpha: f64) {
+    gfx.save();
+    gfx.set_source_rgba(1.0, 1.0, 1.0, 0.95 * alpha);
+    gfx.set_line_width(1.3);
+    gfx::rounded_rect(gfx, cx - 2.0, cy - 2.0, 6.5, 7.5, 1.2);
+    gfx.stroke();
+    gfx.move_to(cx - 2.0, cy + 2.5);
+    gfx.line_to(cx - 4.0, cy + 2.5);
+    gfx.line_to(cx - 4.0, cy - 5.0);
+    gfx.line_to(cx + 2.0, cy - 5.0);
+    gfx.line_to(cx + 2.0, cy - 2.0);
+    gfx.stroke();
     gfx.restore();
 }
 

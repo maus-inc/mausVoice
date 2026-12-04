@@ -1016,10 +1016,16 @@ fn draw_flash_message(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
         let (w, _) = l.pixel_size();
         Some((w as f64 + FLASH_ACTION_PADDING_H * 2.0, l))
     };
+    let is_copy =
+        rust_pill_shared::flash_banner::is_copy_action(state.flash_action_id.borrow().as_deref());
     let action_button = button(action_text);
     let reject_button = button(reject_text);
     let (action_w, reject_w) = (
-        action_button.as_ref().map(|(w, _)| *w),
+        if is_copy && action_text.is_some() {
+            Some(rust_pill_shared::flash_banner::FLASH_COPY_ICON_WIDTH)
+        } else {
+            action_button.as_ref().map(|(w, _)| *w)
+        },
         reject_button.as_ref().map(|(w, _)| *w),
     );
     let (pill_x, pill_y, pill_w, _) = pill_position(state, ww, wh);
@@ -1086,12 +1092,16 @@ fn draw_flash_message(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
         let _ = cr.fill();
 
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.95 * alpha);
-        let (lw, lh) = label_layout.pixel_size();
-        cr.move_to(
-            rect.x + (rect.w - lw as f64) / 2.0,
-            rect.y + (rect.h - lh as f64) / 2.0,
-        );
-        pangocairo::functions::show_layout(cr, label_layout);
+        if matches!(button, BannerButton::Action) && is_copy {
+            draw_copy_icon(cr, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        } else {
+            let (lw, lh) = label_layout.pixel_size();
+            cr.move_to(
+                rect.x + (rect.w - lw as f64) / 2.0,
+                rect.y + (rect.h - lh as f64) / 2.0,
+            );
+            pangocairo::functions::show_layout(cr, label_layout);
+        }
 
         // The banner is painted inside the scale transform above, and a click
         // arrives in unscaled window space, so the region has to be the painted
@@ -1099,6 +1109,24 @@ fn draw_flash_message(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
         push_scaled_click(state, rect, center_x, center_y, scale, click);
     }
 
+    cr.restore().ok();
+}
+
+fn draw_copy_icon(cr: &cairo::Context, cx: f64, cy: f64) {
+    cr.save().ok();
+    cr.set_line_width(1.3);
+    cr.set_line_join(cairo::LineJoin::Round);
+    cr.set_line_cap(cairo::LineCap::Round);
+    // Front page (lower-right)
+    rounded_rect(cr, cx - 2.0, cy - 2.0, 6.5, 7.5, 1.2);
+    let _ = cr.stroke();
+    // Back page (upper-left L-bracket)
+    cr.move_to(cx - 2.0, cy + 2.5);
+    cr.line_to(cx - 4.0, cy + 2.5);
+    cr.line_to(cx - 4.0, cy - 5.0);
+    cr.line_to(cx + 2.0, cy - 5.0);
+    cr.line_to(cx + 2.0, cy - 2.0);
+    let _ = cr.stroke();
     cr.restore().ok();
 }
 
