@@ -171,9 +171,14 @@ it("keeps the overlap live region mounted before a conflict appears", () => {
       );
     }
     expect(region.textContent).toBe("");
-    // The wrapper generates no box while empty, so the row spacing is the
-    // same as before the region was kept mounted.
-    expect(getComputedStyle(wrapper).display).toBe("none");
+    // While idle the region stays in the accessibility tree: it is visually
+    // hidden (clipped, absolutely positioned), not display:none, so the live
+    // region is present before the first conflict and the later content change
+    // is announced. The wrapper generates no box, so the row spacing is
+    // unchanged.
+    expect(getComputedStyle(region).display).not.toBe("none");
+    expect(getComputedStyle(region).position).toBe("absolute");
+    expect(getComputedStyle(wrapper).display).toBe("contents");
     act(() =>
       produceAppState((state) => {
         state.hotkeyById["cancel"] = {
@@ -186,6 +191,7 @@ it("keeps the overlap live region mounted before a conflict appears", () => {
     );
     expect(host.querySelector('[role="status"]')).toBe(region);
     expect(getComputedStyle(wrapper).display).toBe("block");
+    expect(getComputedStyle(region).display).toBe("flex");
     expect(region.textContent).toContain("Overlaps with");
     expect(region.textContent).toContain("Cancel transcription");
   } finally {

@@ -34,11 +34,13 @@ const joinLabels = (labels: ShortcutConflictLabel[]): ReactNode =>
  *
  * The region stays mounted and only its content swaps, so a conflict detected
  * while focus is still on the recorder is announced rather than appearing in
- * silence. It is hidden rather than unmounted when there is nothing to say:
- * a display:none child generates no box, so the surrounding Stack's spacing is
- * unchanged. The accent stays on the glyph; the sentence itself is set in the
- * body ink because the warning hue clears 3:1 against the light paper but not
- * the 4.5:1 a caption needs, in either scheme.
+ * silence. While there is nothing to say it is visually hidden, not
+ * display:none: a clipped, absolutely positioned box still sits in the
+ * accessibility tree, so the live region is present before the first conflict
+ * and the later content change is announced, yet it generates no layout box and
+ * the surrounding Stack's spacing is unchanged. The accent stays on the glyph;
+ * the sentence itself is set in the body ink because the warning hue clears 3:1
+ * against the light paper but not the 4.5:1 a caption needs, in either scheme.
  */
 export const ShortcutConflictWarning = ({
   labels,
@@ -52,10 +54,22 @@ export const ShortcutConflictWarning = ({
       aria-live="polite"
       aria-atomic="true"
       sx={{
-        display: hasConflict ? "flex" : "none",
         alignItems: "flex-start",
         gap: 0.75,
         maxWidth: "100%",
+        ...(hasConflict
+          ? { display: "flex" }
+          : {
+              position: "absolute",
+              width: "1px",
+              height: "1px",
+              padding: 0,
+              margin: "-1px",
+              overflow: "hidden",
+              clip: "rect(0, 0, 0, 0)",
+              whiteSpace: "nowrap",
+              border: 0,
+            }),
       }}
     >
       <Box

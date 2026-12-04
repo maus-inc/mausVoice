@@ -701,7 +701,7 @@ export const HotkeySetting = ({
           <Box
             sx={{
               flexBasis: "100%",
-              display: conflictLabels.length > 0 ? "block" : "none",
+              display: conflictLabels.length > 0 ? "block" : "contents",
             }}
           >
             <ShortcutConflictWarning labels={conflictLabels} />
