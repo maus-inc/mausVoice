@@ -8,7 +8,7 @@ import {
   Typography,
 } from "@mui/material";
 import type { Hotkey } from "@maus-inc/types";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useAppStore } from "../../store";
 import { getDefaultHotkeyCombosForAction } from "../../utils/keyboard.utils";
@@ -479,6 +479,10 @@ export const HotkeySetting = ({
   // twice and count it twice while the write is on its way to disk. A failed
   // write takes the store row back out, which brings the draft, still holding
   // the chord, back into view.
+  // The drafts still on screen, readable after an await. A continuation that
+  // resumes once a write lands has to ask this rather than the render's copy:
+  // the row may have been deleted while the write was in flight.
+  const draftIds = useRef(new Set<string>());
   const savedIds = new Set(hotkeys.map((hotkey) => hotkey.id));
   const pendingDrafts = drafts.filter((draft) => !savedIds.has(draft.id));
   const draftRows: Hotkey[] = pendingDrafts.map((draft) => ({
@@ -490,15 +494,20 @@ export const HotkeySetting = ({
   const hotkeysCount = hotkeys.length + pendingDrafts.length;
 
   const handleAddBinding = () => {
-    setDrafts((previous) => [...previous, { id: createId(), keys: [] }]);
+    const id = createId();
+    draftIds.current.add(id);
+    setDrafts((previous) => [...previous, { id, keys: [] }]);
+  };
+
+  const forgetDraft = (id: string) => {
+    draftIds.current.delete(id);
+    setDrafts((previous) => previous.filter((draft) => draft.id !== id));
   };
 
   const saveDraftBinding = (id: string, keys: string[]) => {
     logOnRejection(
       saveKey(id, keys).then((saved) => {
-        if (saved) {
-          setDrafts((previous) => previous.filter((draft) => draft.id !== id));
-        }
+        if (saved) forgetDraft(id);
       }),
       "save additional hotkey",
     );
@@ -523,7 +532,9 @@ export const HotkeySetting = ({
     // saved either, or it would become the only binding and retire the default.
     logOnRejection(
       saveKey(undefined, defaultCombos[0]).then((kept) => {
-        if (kept) saveDraftBinding(id, keys);
+        // The user can delete the draft while keeping the default is still in
+        // flight. Saving the chord then would persist a row they removed.
+        if (kept && draftIds.current.has(id)) saveDraftBinding(id, keys);
       }),
       "keep the default hotkey",
     );
@@ -546,7 +557,7 @@ export const HotkeySetting = ({
     // Either way the draft goes: a draft whose write is still in flight is
     // showing as the published row, and keeping it would bring the row back
     // when the delete takes it out of the store before the save settles.
-    setDrafts((previous) => previous.filter((draft) => draft.id !== id));
+    forgetDraft(id);
     if (isDraftRow) return;
     logOnRejection(deleteHotkey(id), "delete additional hotkey");
   };

@@ -437,3 +437,63 @@ it("deletes the published row when its draft save is still in flight", async () 
     cleanup();
   }
 });
+
+it("does not save the chord when its draft was deleted while the default was being kept", async () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.hotkeyById = {};
+  state.settings.hotkeyIds = [];
+  setAppState(state, true);
+  const defaults = getDefaultHotkeyCombosForAction("dictate");
+  let land: (() => void) | undefined;
+  mocks.save.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        land = resolve;
+      }),
+  );
+  const { host, cleanup } = renderSetting("dictate");
+  try {
+    const add = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add another"),
+    );
+    act(() => add?.click());
+    const recorders = [...host.querySelectorAll('[role="textbox"]')];
+    const draft = recorders[recorders.length - 1] as HTMLElement;
+    act(() => draft.focus());
+    act(() =>
+      produceAppState((state) => {
+        state.keysHeld = ["KeyE"];
+      }),
+    );
+    await act(async () => {
+      produceAppState((state) => {
+        state.keysHeld = [];
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // Keeping the default is in flight; the draft is still the row on screen.
+    expect(land).toBeTypeOf("function");
+    const remove = [...host.querySelectorAll("button")].find(
+      (button) => button.getAttribute("aria-label") === "Delete hotkey",
+    );
+    act(() => remove?.click());
+    expect(host.querySelectorAll('[role="textbox"]').length).toBe(1);
+    await act(async () => {
+      land?.();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // Only the default was written. The deleted row must not come back as a
+    // saved binding just because the write it was waiting on succeeded.
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    expect(getHotkeyCombosForAction(getAppState(), "dictate")).toEqual([
+      defaults[0],
+    ]);
+    expect(host.querySelectorAll('[role="textbox"]').length).toBe(1);
+  } finally {
+    cleanup();
+  }
+});
