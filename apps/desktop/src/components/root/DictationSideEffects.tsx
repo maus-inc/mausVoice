@@ -2223,10 +2223,19 @@ export const DictationSideEffects = () => {
    *
    * Returns true when at least one take was cancelled.
    */
-  const cancelInFlightTakes = useCallback(
-    (): boolean => takeRegistryRef.current.cancelAll() > 0,
-    [],
-  );
+  const cancelInFlightTakes = useCallback((): boolean => {
+    const cancelled = takeRegistryRef.current.cancelAll();
+    if (cancelled > 0) {
+      // Cancel the provider session is not enough: text can already be being
+      // typed into the field, and cancelling the take does not stop a native
+      // typing session that is underway. `cancel_typing` is the same call the
+      // blur and Escape paths use, and ReentryGuard serialises it.
+      void invoke("cancel_typing").catch((error: unknown) => {
+        getLogger().warning(`Failed to stop typing on cancel: ${error}`);
+      });
+    }
+    return cancelled > 0;
+  }, []);
 
   /**
    * Cancel whatever dictation is live: the recording, or the take that outlived

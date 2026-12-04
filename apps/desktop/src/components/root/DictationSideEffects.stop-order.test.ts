@@ -183,6 +183,15 @@ describe("detached finalize", () => {
     expect(handler).toContain("cancelInFlightTakes()");
     expect(handler).toContain("activeRecordingMode !== null");
 
+    // Cancelling the take is not enough for text that is already being typed:
+    // that is a native session of its own.
+    expect(
+      bodyBetween(
+        "const cancelInFlightTakes = useCallback(",
+        "const cancelDictationNow = useCallback(",
+      ),
+    ).toContain('invoke("cancel_typing")');
+
     // The second press, the toast confirmation and the native cancel all share
     // that handler; a path that only called `abortRecording` would miss the
     // take entirely.
