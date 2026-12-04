@@ -89,6 +89,7 @@ afterEach(() => {
 const render = async (node: ReactNode) => {
   await act(async () => {
     root?.render(node);
+    await Promise.resolve();
   });
 };
 

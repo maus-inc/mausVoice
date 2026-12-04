@@ -68,6 +68,12 @@ const FILE_EXTENSIONS = [
   "h",
 ];
 
+/**
+ * An inline code span. The formatter and the corrections both have to agree on
+ * what one is, so the source lives here and the engine builds its own regex.
+ */
+export const INLINE_CODE_SOURCE = "`[^`]{1,500}`";
+
 // Unicode letters and digits, so a name like `recieve-é.ts` is protected too.
 const NAME_CHAR = String.raw`\p{L}\p{N}_.-`;
 const NOT_NAME_CHAR_BEFORE = `(?<![${NAME_CHAR}])`;
@@ -88,7 +94,7 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
     pattern: /\b[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+\b/gu,
   },
   { kind: "code", pattern: /```[\s\S]*?```/gu },
-  { kind: "code", pattern: /`[^`]{1,500}`/gu },
+  { kind: "code", pattern: new RegExp(INLINE_CODE_SOURCE, "gu") },
   { kind: "quoted", pattern: /"[^"\n]{1,500}"/gu },
   { kind: "quoted", pattern: /“[^”\n]{1,500}”/gu },
   // A single-quoted phrase counts only when the opening quote starts a word,

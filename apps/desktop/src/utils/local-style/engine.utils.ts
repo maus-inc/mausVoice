@@ -21,7 +21,10 @@ import {
   emptyLocalStyleProfilesConfig,
   resolveLocalStyleProfileForTone,
 } from "./profiles.utils";
-import { findProtectedSpans } from "./protected-spans.utils";
+import {
+  findProtectedSpans,
+  INLINE_CODE_SOURCE,
+} from "./protected-spans.utils";
 import { sentenceSpans } from "./sentences.utils";
 
 const capitalizeCalendarWordsOutsideProtected = (
@@ -118,7 +121,7 @@ const mapAroundCodeFences = (
 };
 
 /** An inline code span, which a prose pass must leave alone the way it leaves a fence. */
-const INLINE_CODE_RE = /(`[^`\n]{1,500}`)/gu;
+const INLINE_CODE_RE = new RegExp(`(${INLINE_CODE_SOURCE})`, "gu");
 
 /**
  * Run `transform` over the text between inline code spans and keep each span
@@ -217,6 +220,7 @@ const applyParagraphMode = (
 };
 
 const FENCE_LINE_RE = /^\s*```/u;
+const FENCE_MARK_RE = /```/gu;
 
 const applyListMarker = (
   text: string,
@@ -230,7 +234,11 @@ const applyListMarker = (
       // A fence holds code the speaker dictated exactly. A line in it that
       // starts like a list item is part of the snippet, not an item to convert.
       if (FENCE_LINE_RE.test(line)) {
-        inFence = !inFence;
+        // A fence that opens and closes on one line carries two marks and
+        // changes nothing, so the list after it still numbers.
+        if ((line.match(FENCE_MARK_RE)?.length ?? 0) % 2 === 1) {
+          inFence = !inFence;
+        }
         return line;
       }
       if (inFence) return line;

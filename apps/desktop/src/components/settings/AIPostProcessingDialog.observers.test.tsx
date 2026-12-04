@@ -47,9 +47,11 @@ beforeEach(() => {
     observe(node: Element) {
       this.entry.observed.push(node);
     }
-    unobserve = () => {
-      /* nothing to release in the fake */
-    };
+    unobserve(node: Element) {
+      this.entry.observed = this.entry.observed.filter(
+        (candidate) => candidate !== node,
+      );
+    }
     disconnect() {
       this.entry.disconnected = true;
     }
@@ -65,7 +67,7 @@ afterEach(() => {
 });
 
 describe("the post-processing dialog scroll cue", () => {
-  it("disconnects every observer when the dialog unmounts", async () => {
+  it("disconnects every observer when the dialog unmounts", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);

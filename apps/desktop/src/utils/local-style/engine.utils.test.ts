@@ -267,6 +267,33 @@ describe("local style engine", () => {
     );
   });
 
+  it("numbers the item after a fence that opens and closes on one line", () => {
+    const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
+      [NOTES_TONE_ID]: { headings: true, listMarker: "numbered" },
+    });
+    if (!profile) throw new Error("notes profile missing");
+    const text = applyLocalStyle(
+      "- Buy milk\n```const a = 1;```\n- Call mom",
+      profile,
+    ).text;
+    // The line carries two fence marks, so it leaves no block open and the
+    // second item still gets its own number.
+    expect(text).toMatch(/^2\. /mu);
+    expect(text).not.toContain("- - ");
+  });
+
+  it("keeps a multi-line inline span out of the dictionary casing pass", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {});
+    if (!profile) throw new Error("polished profile missing");
+    const text = applyLocalStyle("keep `first\nsecond` as is", profile, {
+      language: "en",
+      dictionaryTerms: ["SECOND"],
+    }).text;
+    // The span is code, so the dictionary rewrites the term outside it and
+    // never inside, which is the same contract a fenced block already had.
+    expect(text).toBe("Keep `first\nsecond` as is.");
+  });
+
   it("treats an unbalanced fence as prose", () => {
     // Without a closing marker there is no block to keep, so the text takes the
     // ordinary prose path rather than pretending the dictation was valid.

@@ -149,13 +149,19 @@ const DELIVERY_VERBS: ReadonlySet<string> = new Set([
   "message",
 ]);
 
-const SENTENCE_BREAK_RE = /[.!?…。！？]\s/gu;
+/**
+ * A clause ends at a sentence break or a coordinator, so a verb in an earlier
+ * clause ("we sent the report and plan to meet at example.com") does not turn
+ * the later address-shaped phrase into an address.
+ */
+const CLAUSE_BREAK_RE =
+  /[.!?…。！？]\s|[,;]\s|\b(?:and|but|so|then|because|while|when|if)\s/giu;
 
-/** The words of the sentence that contains `offset`, before that offset. */
+/** The words of the clause that contains `offset`, before that offset. */
 const wordsBeforeOffset = (whole: string, offset: number): string[] => {
   const head = whole.slice(0, offset);
   let cut = 0;
-  for (const match of head.matchAll(SENTENCE_BREAK_RE)) {
+  for (const match of head.matchAll(CLAUSE_BREAK_RE)) {
     cut = (match.index ?? 0) + match[0].length;
   }
   return head

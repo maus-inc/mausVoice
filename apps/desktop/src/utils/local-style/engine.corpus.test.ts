@@ -168,6 +168,14 @@ const CORRECTION_CASES: CorpusCase[] = [
     input: "go to example dot com for the schedule",
     expected: "Go to example.com for the schedule.",
   },
+  {
+    input: "reply to jane at acme dot org",
+    expected: "Reply to jane@acme.org.",
+  },
+  {
+    input: "we sent the report and plan to meet at example dot com",
+    expected: "We sent the report and plan to meet at example.com.",
+  },
 ];
 
 const PROFILE_CASES: CorpusCase[] = [
