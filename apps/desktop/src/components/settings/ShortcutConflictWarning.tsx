@@ -2,6 +2,7 @@ import { TriangleAlert } from "lucide-react";
 import { Box, Typography } from "@mui/material";
 import type { ReactNode } from "react";
 import { FormattedMessage } from "react-intl";
+import { visuallyHidden } from "../../styles/a11y";
 
 /**
  * A named counterpart in a conflict warning.
@@ -53,24 +54,16 @@ export const ShortcutConflictWarning = ({
       role="status"
       aria-live="polite"
       aria-atomic="true"
-      sx={{
-        alignItems: "flex-start",
-        gap: 0.75,
-        maxWidth: "100%",
-        ...(hasConflict
-          ? { display: "flex" }
-          : {
-              position: "absolute",
-              width: "1px",
-              height: "1px",
-              padding: 0,
-              margin: "-1px",
-              overflow: "hidden",
-              clip: "rect(0, 0, 0, 0)",
-              whiteSpace: "nowrap",
-              border: 0,
-            }),
-      }}
+      sx={
+        hasConflict
+          ? {
+              display: "flex",
+              alignItems: "flex-start",
+              gap: 0.75,
+              maxWidth: "100%",
+            }
+          : visuallyHidden
+      }
     >
       <Box
         component="span"
