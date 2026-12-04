@@ -2,7 +2,7 @@ use crate::constants::*;
 use crate::gfx::Gfx;
 use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 use crate::state::{ClickAction, ClickRegion, PillState, RocketPhase};
-use rust_pill_shared::flash_banner::{flash_action_metrics, BannerButton, FlashActionGlyph};
+use rust_pill_shared::flash_banner::{flash_row_widths, BannerButton, FlashActionGlyph};
 use rust_pill_shared::stage_label::{self, LabelMetrics, StageLabel, StageSlot};
 use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
@@ -742,17 +742,14 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
 
     let action_text: Option<&String> = (*action_label).as_ref();
     let reject_text: Option<&String> = (*reject_label).as_ref();
-    let button_width = |label: Option<&String>| -> Option<f64> {
-        let text = label?;
-        let (w, _) = gfx_ref.measure_text(text, 11.0, true);
-        Some(w + FLASH_ACTION_PADDING_H * 2.0)
-    };
-    let (glyph, action_w, reject_w) = flash_action_metrics(
-        state.flash_action.borrow().as_deref(),
-        button_width(action_text),
-        button_width(reject_text),
+    let (glyph, widths) = flash_row_widths(
+        (*state.flash_action.borrow()).as_deref(),
+        preferred_w,
+        FLASH_ACTION_PADDING_H,
+        action_text.map(String::as_str),
+        reject_text.map(String::as_str),
+        |text| gfx_ref.measure_text(text, 11.0, true).0,
     );
-    let widths = (preferred_w, action_w, reject_w);
     let (pill_x, pill_y, pill_w, _) = pill_position(state, ww, wh);
     // The banner may use the whole window, and it is laid out in the painter's
     // own space, which `draw_all` has already shifted by `content_offset`. So the

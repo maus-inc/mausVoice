@@ -438,6 +438,39 @@ pub fn flash_action_metrics(
     (glyph, flash_action_width(glyph, action_width), reject_width)
 }
 
+/// The glyph and the three row widths, measured from the labels a painter holds.
+///
+/// Each pill measures text with its own library -- cairo `text_extents`,
+/// `NSString.size`, `DrawTextW` -- so measurement stays at the painter, handed
+/// in as `button_px`: the width of one label at the action row's size, before
+/// padding. Everything after that is the same decision at every painter, and
+/// gets made here once: pad the label into a button, let the icon rule replace
+/// the action button's width when the glyph is an icon, keep the reject button's
+/// own width, and pass the pill's preferred width through. The three come back
+/// packed in the order [`FlashFrame::resolve_for_window`] takes them.
+pub fn flash_row_widths<F>(
+    action_id: Option<&str>,
+    preferred_width: f64,
+    padding: f64,
+    action_label: Option<&str>,
+    reject_label: Option<&str>,
+    button_px: F,
+) -> (FlashActionGlyph, (f64, Option<f64>, Option<f64>))
+where
+    F: Fn(&str) -> f64,
+{
+    let button_width = |label: Option<&str>| label.map(|text| button_px(text) + padding * 2.0);
+    let glyph = flash_action_glyph(action_id);
+    (
+        glyph,
+        (
+            preferred_width,
+            flash_action_width(glyph, button_width(action_label)),
+            button_width(reject_label),
+        ),
+    )
+}
+
 /// The path operations the copy and checkmark glyphs need.
 ///
 /// GTK's cairo context and the macOS pill's hand-rolled `Ctx` expose different
@@ -1725,6 +1758,59 @@ mod tests {
         assert_eq!(
             flash_action_metrics(Some("copy_transcript_to_clipboard"), None, None),
             (FlashActionGlyph::Copy, None, None)
+        );
+    }
+
+    #[test]
+    fn the_row_widths_pad_each_label_and_square_only_the_action_button() {
+        // The closure answers one label's width before padding; the row rule
+        // adds the padding, then lets the icon rule replace the action width.
+        let measure = |text: &str| match text {
+            "Copy transcript" => 48.0,
+            "Not now" => 37.0,
+            other => panic!("unexpected label {other}"),
+        };
+        assert_eq!(
+            flash_row_widths(
+                Some("copy_transcript_to_clipboard#one"),
+                200.0,
+                10.0,
+                Some("Copy transcript"),
+                Some("Not now"),
+                measure,
+            ),
+            (
+                FlashActionGlyph::Copy,
+                (200.0, Some(FLASH_COPY_ICON_WIDTH), Some(37.0 + 20.0))
+            )
+        );
+        // A label action keeps its padded text width, so the padding and the
+        // preferred width both have to survive; dropping either changes this.
+        assert_eq!(
+            flash_row_widths(
+                Some("surface_window"),
+                200.0,
+                10.0,
+                Some("Copy transcript"),
+                Some("Not now"),
+                measure,
+            ),
+            (
+                FlashActionGlyph::Label,
+                (200.0, Some(48.0 + 20.0), Some(37.0 + 20.0))
+            )
+        );
+        // No labels at all: nothing to measure, so nothing to pad.
+        assert_eq!(
+            flash_row_widths(
+                Some("copy_transcript_to_clipboard"),
+                200.0,
+                10.0,
+                None,
+                None,
+                |_| 0.0
+            ),
+            (FlashActionGlyph::Copy, (200.0, None, None))
         );
     }
 
