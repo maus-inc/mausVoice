@@ -1,11 +1,413 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { insertLocalTranscriptOutputViaTyping } from "./output-routing.utils";
+import {
+  insertLocalTranscriptOutputViaPaste,
+  insertLocalTranscriptOutputViaTyping,
+  drainDictationBacklog,
+  resolveInsertionMethod,
+  routeTranscriptOutput,
+} from "./output-routing.utils";
 
-const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+const {
+  invokeMock,
+  reviewTranscriptBeforeInsertMock,
+  beginClipboardFallbackOutputMock,
+  completeClipboardFallbackOutputMock,
+  showClipboardFallbackNotificationMock,
+} = vi.hoisted(() => ({
+  invokeMock: vi.fn(),
+  reviewTranscriptBeforeInsertMock: vi.fn(),
+  beginClipboardFallbackOutputMock: vi.fn(),
+  completeClipboardFallbackOutputMock: vi.fn(() => true),
+  showClipboardFallbackNotificationMock: vi.fn(
+    (_text: string, _outputGeneration: number) => Promise.resolve(),
+  ),
+}));
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@tauri-apps/api/core")>();
   return { ...actual, invoke: invokeMock };
+});
+
+const { getAppStateMock, getPrefsMock, produceAppStateMock } = vi.hoisted(
+  () => ({
+    getAppStateMock: vi.fn(),
+    getPrefsMock: vi.fn(),
+    produceAppStateMock: vi.fn(),
+  }),
+);
+vi.mock("../store", () => ({
+  getAppState: getAppStateMock,
+  // beginEditWatch clears any pending auto-learn proposal through the store.
+  produceAppState: produceAppStateMock,
+}));
+vi.mock("./user.utils", () => ({
+  getMyUserPreferences: getPrefsMock,
+}));
+
+vi.mock("./log.utils", () => ({
+  getLogger: () => ({
+    info: vi.fn(),
+    warning: vi.fn(),
+    error: vi.fn(),
+    verbose: vi.fn(),
+  }),
+}));
+
+vi.mock("../actions/clipboard-fallback.actions", () => ({
+  beginClipboardFallbackOutput: beginClipboardFallbackOutputMock,
+  completeClipboardFallbackOutput: completeClipboardFallbackOutputMock,
+  showClipboardFallbackNotification: showClipboardFallbackNotificationMock,
+}));
+vi.mock("./overlay.utils", () => ({
+  sendPillStageText: vi.fn(),
+}));
+vi.mock("../actions/pill-review.actions", () => ({
+  reviewTranscriptBeforeInsert: reviewTranscriptBeforeInsertMock,
+}));
+
+vi.mock("../i18n/intl", () => ({
+  getIntl: () => ({
+    formatMessage: (descriptor: { defaultMessage: string }) =>
+      descriptor.defaultMessage,
+  }),
+}));
+
+describe("resolveInsertionMethod", () => {
+  it("prefers app override, then user preference, then paste", () => {
+    expect(
+      resolveInsertionMethod(
+        { insertionMethod: "type" },
+        { insertionMethod: "paste" },
+      ),
+    ).toBe("type");
+    expect(resolveInsertionMethod(null, { insertionMethod: "type" })).toBe(
+      "type",
+    );
+    expect(resolveInsertionMethod(null, null)).toBe("paste");
+  });
+});
+
+describe("routeTranscriptOutput hands-free delay", () => {
+  const baseState = {
+    appTargetById: {},
+    supportsPasteKeybinds: "none",
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    invokeMock.mockReset();
+    reviewTranscriptBeforeInsertMock.mockReset();
+    beginClipboardFallbackOutputMock.mockReset();
+    completeClipboardFallbackOutputMock.mockReset().mockReturnValue(true);
+    let outputGeneration = 0;
+    beginClipboardFallbackOutputMock.mockImplementation(
+      () => ++outputGeneration,
+    );
+    showClipboardFallbackNotificationMock.mockReset();
+    showClipboardFallbackNotificationMock.mockResolvedValue(undefined);
+    invokeMock.mockResolvedValue("pasted");
+    getAppStateMock.mockReturnValue(baseState);
+    getPrefsMock.mockReturnValue({
+      insertionMethod: "paste",
+      typingSpeedMs: 5,
+      handsFreeDelayMs: 3000,
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("waits for the configured delay before pasting a final transcript", async () => {
+    const routing = routeTranscriptOutput({
+      text: "final words",
+      mode: "dictation",
+      currentAppId: null,
+    });
+
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(invokeMock).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    await routing;
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock.mock.calls[0][0]).toBe("paste");
+    expect(invokeMock.mock.calls[0][1]).toMatchObject({
+      text: expect.stringContaining("final words"),
+      keybind: null,
+    });
+  });
+
+  it("pastes realtime interim segments immediately, bypassing the delay", async () => {
+    const routing = routeTranscriptOutput({
+      text: "interim ",
+      mode: "dictation",
+      currentAppId: null,
+      isInterim: true,
+    });
+
+    // Not a single timer tick is needed: interim delivery must not wait.
+    await routing;
+    expect(vi.getTimerCount()).toBe(0);
+    expect(invokeMock).toHaveBeenCalledWith("paste", {
+      text: "interim ",
+      keybind: null,
+    });
+    expect(showClipboardFallbackNotificationMock).not.toHaveBeenCalled();
+  });
+
+  it("delivers nothing when the review is cancelled", async () => {
+    getPrefsMock.mockReturnValue({
+      insertionMethod: "paste",
+      reviewBeforeInsert: true,
+    });
+    reviewTranscriptBeforeInsertMock.mockResolvedValue(null);
+
+    await expect(
+      routeTranscriptOutput({
+        text: "post-processed transcript ",
+        mode: "dictation",
+        currentAppId: null,
+      }),
+    ).resolves.toEqual({
+      delivered: false,
+      remote: false,
+      deliveredText: null,
+    });
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(completeClipboardFallbackOutputMock).not.toHaveBeenCalled();
+  });
+
+  it("returns the edited review text after it reaches the target", async () => {
+    getPrefsMock.mockReturnValue({
+      insertionMethod: "paste",
+      reviewBeforeInsert: true,
+    });
+    reviewTranscriptBeforeInsertMock.mockResolvedValue("edited transcript");
+
+    await expect(
+      routeTranscriptOutput({
+        text: "post-processed transcript ",
+        mode: "dictation",
+        currentAppId: null,
+      }),
+    ).resolves.toEqual({
+      delivered: true,
+      remote: false,
+      deliveredText: "edited transcript",
+    });
+    expect(invokeMock).toHaveBeenCalledWith("paste", {
+      text: "edited transcript",
+      keybind: null,
+    });
+  });
+
+  it("drops an older delayed transcript when a newer transcript completes", async () => {
+    const olderRouting = routeTranscriptOutput({
+      text: "older words",
+      mode: "dictation",
+      currentAppId: null,
+    });
+    const newerRouting = routeTranscriptOutput({
+      text: "newer words",
+      mode: "dictation",
+      currentAppId: null,
+    });
+
+    await vi.advanceTimersByTimeAsync(3000);
+
+    await expect(olderRouting).resolves.toEqual({
+      delivered: false,
+      remote: false,
+      deliveredText: null,
+    });
+    await expect(newerRouting).resolves.toEqual({
+      delivered: true,
+      remote: false,
+      deliveredText: "newer words",
+    });
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith("paste", {
+      text: "newer words",
+      keybind: null,
+    });
+  });
+
+  it("lets a newer remote delivery cancel an older delayed local transcript", async () => {
+    const olderRouting = routeTranscriptOutput({
+      text: "older local words",
+      mode: "dictation",
+      currentAppId: null,
+    });
+
+    getPrefsMock.mockReturnValue({
+      remoteOutputEnabled: true,
+      remoteTargetDeviceId: "remote-device",
+    });
+    const newerRouting = routeTranscriptOutput({
+      text: "newer remote words",
+      mode: "dictation",
+      currentAppId: null,
+    });
+
+    await newerRouting;
+    await vi.advanceTimersByTimeAsync(3000);
+
+    await expect(olderRouting).resolves.toEqual({
+      delivered: false,
+      remote: false,
+      deliveredText: null,
+    });
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith(
+      "remote_sender_deliver_final_text",
+      {
+        args: {
+          targetDeviceId: "remote-device",
+          text: "newer remote words",
+          mode: "dictation",
+        },
+      },
+    );
+    expect(showClipboardFallbackNotificationMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("paste clipboard fallback notification", () => {
+  const baseState = {
+    appTargetById: {},
+    supportsPasteKeybinds: "none",
+    dictationBacklog: [],
+    dictationBacklogNonce: 0,
+  };
+
+  beforeEach(() => {
+    invokeMock.mockReset();
+    beginClipboardFallbackOutputMock.mockReset();
+    completeClipboardFallbackOutputMock.mockReset().mockReturnValue(true);
+    let outputGeneration = 0;
+    beginClipboardFallbackOutputMock.mockImplementation(
+      () => ++outputGeneration,
+    );
+    showClipboardFallbackNotificationMock.mockReset();
+    showClipboardFallbackNotificationMock.mockResolvedValue(undefined);
+    invokeMock.mockResolvedValue("pasted");
+    getAppStateMock.mockReturnValue(baseState);
+    getPrefsMock.mockReturnValue({
+      insertionMethod: "paste",
+      handsFreeDelayMs: 0,
+      remoteOutputEnabled: false,
+      remoteTargetDeviceId: null,
+    });
+  });
+
+  it("shows Copy only after the native non-editable fallback succeeded", async () => {
+    invokeMock.mockResolvedValueOnce("copied_to_clipboard");
+
+    await expect(
+      insertLocalTranscriptOutputViaPaste(
+        "  exact text\n  second line  ",
+        null,
+      ),
+    ).resolves.toBe("copied_to_clipboard");
+
+    expect(invokeMock).toHaveBeenCalledWith("paste", {
+      text: "exact text\nsecond line  ",
+      keybind: null,
+    });
+    expect(showClipboardFallbackNotificationMock).toHaveBeenCalledWith(
+      "exact text\nsecond line  ",
+      1,
+    );
+  });
+
+  it("serializes overlapping paste commands in request order", async () => {
+    let releaseFirst!: (outcome: string) => void;
+    invokeMock.mockImplementation((command: string, args: { text: string }) => {
+      expect(command).toBe("paste");
+      if (args.text === "older output") {
+        return new Promise<string>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      return Promise.resolve("pasted");
+    });
+
+    const first = insertLocalTranscriptOutputViaPaste("older output", null);
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(1));
+    const second = insertLocalTranscriptOutputViaPaste("newer output", null);
+    await Promise.resolve();
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+
+    releaseFirst("pasted");
+    await Promise.all([first, second]);
+    expect(invokeMock.mock.calls.map(([, args]) => args)).toEqual([
+      { text: "older output", keybind: null },
+      { text: "newer output", keybind: null },
+    ]);
+  });
+
+  it("keeps editable and unknown-target native paste outcomes notification-free", async () => {
+    // The native paste command treats an Unknown target as the ordinary paste
+    // path; only a successful NotEditable clipboard write has its own outcome.
+    await expect(
+      insertLocalTranscriptOutputViaPaste("editable or unknown target", null),
+    ).resolves.toBe("pasted");
+
+    expect(invokeMock).toHaveBeenCalledWith("paste", {
+      text: "editable or unknown target",
+      keybind: null,
+    });
+    expect(showClipboardFallbackNotificationMock).not.toHaveBeenCalled();
+  });
+
+  it("does not claim success if the native clipboard write fails", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("clipboard unavailable"));
+
+    await expect(
+      insertLocalTranscriptOutputViaPaste("not copied", null),
+    ).rejects.toThrow("clipboard unavailable");
+
+    expect(showClipboardFallbackNotificationMock).not.toHaveBeenCalled();
+  });
+
+  it("does not show a fallback toast for interim output", async () => {
+    invokeMock.mockResolvedValueOnce("copied_to_clipboard");
+
+    await expect(
+      insertLocalTranscriptOutputViaPaste("interim words", null, true),
+    ).resolves.toBe("copied_to_clipboard");
+
+    expect(showClipboardFallbackNotificationMock).not.toHaveBeenCalled();
+  });
+
+  it("notifies once when a streamed backlog is copied at finalization", async () => {
+    const state = {
+      ...baseState,
+      dictationBacklog: ["streamed segment"],
+      dictationBacklogNonce: 3,
+    };
+    getAppStateMock.mockReturnValue(state);
+    produceAppStateMock.mockImplementation((fn) => fn(state));
+    invokeMock.mockResolvedValueOnce("copied_to_clipboard");
+
+    await expect(drainDictationBacklog()).resolves.toEqual({
+      delivered: true,
+      copiedToClipboard: true,
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith("paste", {
+      text: "streamed segment ",
+      keybind: null,
+    });
+    expect(showClipboardFallbackNotificationMock).toHaveBeenCalledOnce();
+    expect(showClipboardFallbackNotificationMock).toHaveBeenCalledWith(
+      "streamed segment ",
+      1,
+    );
+    expect(state.dictationBacklog).toEqual([]);
+  });
 });
 
 type Listener = (event?: { key?: string }) => void;
@@ -91,5 +493,264 @@ describe("insertLocalTranscriptOutputViaTyping", () => {
     expect(invokeMock).toHaveBeenCalledWith("cancel_typing");
     resolveType!();
     await typing;
+  });
+});
+
+describe("simulated typing route hooks", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    invokeMock.mockReset();
+    beginClipboardFallbackOutputMock.mockReset();
+    completeClipboardFallbackOutputMock.mockReset().mockReturnValue(true);
+    let outputGeneration = 0;
+    beginClipboardFallbackOutputMock.mockImplementation(
+      () => ++outputGeneration,
+    );
+    showClipboardFallbackNotificationMock.mockReset();
+    showClipboardFallbackNotificationMock.mockResolvedValue(undefined);
+    produceAppStateMock.mockReset();
+    getAppStateMock.mockReturnValue({
+      appTargetById: {},
+      supportsPasteKeybinds: "none",
+    });
+    getPrefsMock.mockReturnValue({
+      insertionMethod: "type",
+      typingSpeedMs: 5,
+      handsFreeDelayMs: 500,
+      remoteOutputEnabled: false,
+      remoteTargetDeviceId: null,
+    });
+    installWindowMock();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    delete (globalThis as { window?: unknown }).window;
+  });
+
+  it("reports an interim cancelled before typing as undelivered", async () => {
+    invokeMock.mockResolvedValue("cancelled_before_start");
+    await expect(
+      routeTranscriptOutput({
+        text: "interim words",
+        mode: "dictation",
+        currentAppId: null,
+        isInterim: true,
+      }),
+    ).resolves.toEqual({
+      delivered: false,
+      remote: false,
+      deliveredText: null,
+    });
+  });
+
+  it("does not clear the backlog when typing was cancelled before it started", async () => {
+    const state = {
+      appTargetById: {},
+      supportsPasteKeybinds: "none",
+      dictationBacklog: ["earlier"],
+      dictationBacklogNonce: 7,
+    };
+    getAppStateMock.mockReturnValue(state);
+    produceAppStateMock.mockImplementation((fn) => fn(state));
+    invokeMock.mockResolvedValue("cancelled_before_start");
+    const { drainDictationBacklog } = await import("./output-routing.utils");
+    await expect(drainDictationBacklog("later")).resolves.toEqual({
+      delivered: false,
+      copiedToClipboard: false,
+    });
+    expect(state.dictationBacklog).toEqual(["earlier"]);
+  });
+
+  it("announces the pending typing route before delays and settles after native typing", async () => {
+    let finishTyping: (() => void) | undefined;
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "simulate_type") {
+        return new Promise<void>((resolve) => {
+          finishTyping = resolve;
+        });
+      }
+      return Promise.resolve();
+    });
+    const onStart = vi.fn();
+    const onEnd = vi.fn();
+
+    const routing = routeTranscriptOutput(
+      { text: "long transcript", mode: "dictation", currentAppId: null },
+      null,
+      {
+        onSimulatedTypingStart: onStart,
+        onSimulatedTypingEnd: onEnd,
+      },
+    );
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(onStart).toHaveBeenCalledOnce();
+    expect(onEnd).not.toHaveBeenCalled();
+    expect(invokeMock).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(invokeMock).toHaveBeenCalledWith("simulate_type", {
+      text: "long transcript",
+      delayMs: 5,
+    });
+    expect(onEnd).not.toHaveBeenCalled();
+
+    finishTyping?.();
+    await expect(routing).resolves.toMatchObject({ delivered: true });
+    expect(onEnd).toHaveBeenCalledOnce();
+    expect(showClipboardFallbackNotificationMock).not.toHaveBeenCalled();
+  });
+
+  it("settles the typing hook even when native delivery rejects", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("native typing failed"));
+    const onStart = vi.fn();
+    const onEnd = vi.fn();
+    const routing = routeTranscriptOutput(
+      { text: "failed transcript", mode: "dictation", currentAppId: null },
+      null,
+      {
+        onSimulatedTypingStart: onStart,
+        onSimulatedTypingEnd: onEnd,
+      },
+    );
+    const rejection = expect(routing).rejects.toThrow("native typing failed");
+
+    await vi.advanceTimersByTimeAsync(500);
+    await rejection;
+    expect(onStart).toHaveBeenCalledOnce();
+    expect(onEnd).toHaveBeenCalledOnce();
+  });
+});
+
+describe("final insertion stage", () => {
+  beforeEach(() => {
+    beginClipboardFallbackOutputMock.mockReset();
+    completeClipboardFallbackOutputMock.mockReset().mockReturnValue(true);
+    let outputGeneration = 0;
+    beginClipboardFallbackOutputMock.mockImplementation(
+      () => ++outputGeneration,
+    );
+  });
+
+  it.each([false, true])(
+    "announces before delivery and marks completion (remote=%s)",
+    async (remote) => {
+      const { sendPillStageText } = await import("./overlay.utils");
+      const { startPipelineTrace } = await import("./pipeline-trace");
+      vi.mocked(sendPillStageText).mockClear();
+      getAppStateMock.mockReturnValue({
+        appTargetById: {},
+        supportsPasteKeybinds: "none",
+      });
+      getPrefsMock.mockReturnValue({
+        remoteOutputEnabled: remote,
+        remoteTargetDeviceId: "target",
+        handsFreeDelayMs: 0,
+      });
+      const trace = startPipelineTrace();
+      invokeMock.mockImplementation(() => {
+        expect(sendPillStageText).toHaveBeenCalledWith("Inserting");
+        expect(trace.marks.inserted).toBeUndefined();
+        return Promise.resolve("pasted");
+      });
+      const result = await routeTranscriptOutput(
+        { text: "final", mode: "dictation", currentAppId: null },
+        trace,
+      );
+      expect(result.delivered).toBe(true);
+      expect(completeClipboardFallbackOutputMock).toHaveBeenCalledWith(1);
+      expect(trace.marks.inserted).toEqual(expect.any(Number));
+    },
+  );
+  it.each([false, true])(
+    "does not announce/mark interim output or mark a failed delivery (remote=%s)",
+    async (remote) => {
+      const { sendPillStageText } = await import("./overlay.utils");
+      const { startPipelineTrace } = await import("./pipeline-trace");
+      vi.mocked(sendPillStageText).mockClear();
+      getAppStateMock.mockReturnValue({
+        appTargetById: {},
+        supportsPasteKeybinds: "none",
+      });
+      getPrefsMock.mockReturnValue({
+        remoteOutputEnabled: remote,
+        remoteTargetDeviceId: "target",
+        handsFreeDelayMs: 0,
+      });
+      invokeMock.mockResolvedValue("pasted");
+      const trace = startPipelineTrace();
+      await routeTranscriptOutput(
+        {
+          text: "interim",
+          mode: "dictation",
+          currentAppId: null,
+          isInterim: true,
+        },
+        trace,
+      );
+      expect(sendPillStageText).not.toHaveBeenCalled();
+      expect(trace.marks.inserted).toBeUndefined();
+      invokeMock.mockRejectedValueOnce(new Error("delivery failed"));
+      await expect(
+        routeTranscriptOutput(
+          { text: "final", mode: "dictation", currentAppId: null },
+          trace,
+        ),
+      ).rejects.toThrow("delivery failed");
+      expect(completeClipboardFallbackOutputMock).not.toHaveBeenCalled();
+      expect(sendPillStageText).toHaveBeenCalledWith("Inserting");
+      expect(trace.marks.inserted).toBeUndefined();
+    },
+  );
+
+  it("announces Inserting before the hands-free delay and skips marking inserted if superseded", async () => {
+    vi.useFakeTimers();
+    try {
+      const { sendPillStageText } = await import("./overlay.utils");
+      const { startPipelineTrace } = await import("./pipeline-trace");
+      vi.mocked(sendPillStageText).mockClear();
+      getAppStateMock.mockReturnValue({
+        appTargetById: {},
+        supportsPasteKeybinds: "none",
+      });
+      getPrefsMock.mockReturnValue({
+        remoteOutputEnabled: false,
+        remoteTargetDeviceId: null,
+        handsFreeDelayMs: 500,
+      });
+      invokeMock.mockResolvedValue("pasted");
+
+      const firstTrace = startPipelineTrace();
+      const firstPromise = routeTranscriptOutput(
+        { text: "first", mode: "dictation", currentAppId: null },
+        firstTrace,
+      );
+
+      // "Inserting" must already be on the pill while the hands-free delay is counting down.
+      await vi.advanceTimersByTimeAsync(100);
+      expect(sendPillStageText).toHaveBeenCalledWith("Inserting");
+      expect(firstTrace.marks.inserted).toBeUndefined();
+
+      // Supersede the first session with a second one before the delay finishes.
+      const secondTrace = startPipelineTrace();
+      const secondPromise = routeTranscriptOutput(
+        { text: "second", mode: "dictation", currentAppId: null },
+        secondTrace,
+      );
+
+      await vi.advanceTimersByTimeAsync(600);
+      const [firstResult, secondResult] = await Promise.all([
+        firstPromise,
+        secondPromise,
+      ]);
+
+      expect(firstResult.delivered).toBe(false);
+      expect(firstTrace.marks.inserted).toBeUndefined();
+      expect(secondResult.delivered).toBe(true);
+      expect(secondTrace.marks.inserted).toEqual(expect.any(Number));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

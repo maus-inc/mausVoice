@@ -1,3 +1,10 @@
+import type { OnboardingPageKey } from "./onboarding.state";
+import type { TimingAggregate } from "../utils/pipeline-trace";
+import {
+  INITIAL_VOICE_TYPING_TIP_LOCAL_STATE,
+  type VoiceTypingTipLocalState,
+} from "./voice-typing-tip.state";
+
 export type LocalState = {
   assistantModeEnabled: boolean;
   powerModeEnabled: boolean;
@@ -8,6 +15,34 @@ export type LocalState = {
   disablePillRewards: boolean;
   hasHiddenTrialExtensionCard: boolean;
   disableAutoStyleLoading?: boolean;
+  ephemeralSessionActive: boolean;
+  /** Onboarding flow version last seen. Migrations never replay steps. */
+  onboardingFlowVersion: number;
+  /** Stable tip ids the user dismissed. Tips stay dismissible forever. */
+  dismissedTipIds: string[];
+  /** Device prerequisites completed outside the flow (mic, accessibility). */
+  completedPrerequisites: string[];
+  /** Page to resume on restart. Cleared when onboarding finishes. */
+  onboardingResumePage: OnboardingPageKey | null;
+  onboardingNameDraft: string;
+  onboardingNameDraftUserId: string | null;
+  onboardingSessionUserId: string | null;
+  /** Per-provider pipeline timing medians, keyed by transcription mode. */
+  providerTiming: Record<string, TimingAggregate>;
+  /**
+   * Custom profile photo per user id, as a downscaled data URL.
+   *
+   * Device-local by design: it is the person's own picture for this copy of the
+   * app, and there is no image column on the account record to sync it to. See
+   * `readAvatarFile` for why what is stored is a 256px square rather than the
+   * file that was chosen.
+   */
+  profileImageByUserId: Record<string, string>;
+  /**
+   * Sustained-typing voice tip preference, 1-hour snooze deadline, rolling
+   * 7-day "No thanks" timestamps, and auto-opt-out state.
+   */
+  voiceTypingTip: VoiceTypingTipLocalState;
 };
 
 export const INITIAL_LOCAL_STATE: LocalState = {
@@ -20,4 +55,15 @@ export const INITIAL_LOCAL_STATE: LocalState = {
   disablePillRewards: false,
   hasHiddenTrialExtensionCard: false,
   disableAutoStyleLoading: false,
+  ephemeralSessionActive: false,
+  onboardingFlowVersion: 0,
+  dismissedTipIds: [],
+  completedPrerequisites: [],
+  onboardingResumePage: null,
+  onboardingNameDraft: "",
+  onboardingNameDraftUserId: null,
+  onboardingSessionUserId: null,
+  providerTiming: {},
+  profileImageByUserId: {},
+  voiceTypingTip: INITIAL_VOICE_TYPING_TIP_LOCAL_STATE,
 };
