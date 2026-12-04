@@ -2987,7 +2987,16 @@ fn reposition_window(window: id, state: &PillState, dt: f64, now: f64) {
                     // window-origin space the controller reports a request in.
                     work: monitor_rect_to_drag_space(clamp_frame, win_h),
                     footprint: (pw, ph),
-                    origin_in_window: (fx, fy),
+                    // Flipped into the controller's space, not the view's. `work`
+                    // above is shifted up by the window height and `clamp_bounds`
+                    // bounds the pill by `-(win_h - fy - ph)`, so the offset that
+                    // turns a window origin into the pill's bottom edge is
+                    // `win_h - fy - ph`. This is the same quantity
+                    // `apply_shared_seam_bounds` is handed directly below as
+                    // `win_h - fy - ph / 2` before the half-extent is added.
+                    // Passing the view's y-down `fy` instead measured the pill a
+                    // window-height away on that axis.
+                    offset_in_drag_space: (fx, win_h - fy - ph),
                     dragging,
                     settling,
                 },
@@ -3027,11 +3036,19 @@ struct DragTick {
     work: rust_pill_shared::edge::MonitorRect,
     /// The painted pill's size in that same space.
     footprint: (f64, f64),
-    /// Where the painted pill sits inside the window, in the same space. The
-    /// controller reports a request as a window origin, so the pill's centre is
-    /// that origin plus this plus half the footprint -- not the origin plus half
+    /// Where the painted pill's bottom-left corner sits, relative to the window
+    /// origin, **in the controller's space** -- not the view's.
+    ///
+    /// The controller works top-down from a window origin that has already been
+    /// shifted up by the window height, while the view is y-down from the window's
+    /// top. So the vertical component is `win_h - fy - ph`, not `fy`; a raw `fy`
+    /// names a point a window-height away and every vertical press is measured in
+    /// the wrong place.
+    ///
+    /// The controller reports a request as that window origin, so the pill's centre
+    /// is the origin plus this plus half the footprint -- not the origin plus half
     /// the footprint, which describes a pill the clamp never bounded.
-    origin_in_window: (f64, f64),
+    offset_in_drag_space: (f64, f64),
     dragging: bool,
     settling: bool,
 }
@@ -3066,7 +3083,7 @@ fn drive_drag_frame(window: id, state: &PillState, tick: DragTick) {
         .drag_edge_contact
         .set(rust_pill_shared::boundary::requested_edge_pressure(
             output.requested,
-            tick.origin_in_window,
+            tick.offset_in_drag_space,
             (tick.footprint.0 / 2.0, tick.footprint.1 / 2.0),
             tick.work,
         ));

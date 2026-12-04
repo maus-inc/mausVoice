@@ -2509,6 +2509,56 @@ mod tests {
         );
     }
 
+    /// The vertical offset is in the controller's space, not the view's.
+    ///
+    /// This is the macOS port's defect, expressed where it can be tested. The
+    /// controller works top-down from a window origin already shifted up by the
+    /// window height, and `clamp_bounds` bounds the pill by `-(win_h - fy - ph)`,
+    /// so on that axis the offset that turns a window origin into the pill is
+    /// `win_h - fy - ph`. The view is y-down, and its raw `fy` is a different
+    /// quantity: a port that adds it measures the pill a window-height away.
+    ///
+    /// The oracle is the one the adapter itself uses for the seam -- the pill's
+    /// centre, `(fx + pw/2, win_h - fy - ph/2)`. Recovering that centre through
+    /// `requested_edge_pressure` is what proves the offset convention, and the
+    /// two centres differ by more than the gap, so the wrong offset cannot pass.
+    #[test]
+    fn the_vertical_offset_is_measured_in_the_controller_space() {
+        let win_h = 600.0;
+        let (fx, fy, pw, ph) = (120.0, 480.0, 120.0, 40.0);
+        // The controller's space: the work area shifted up by the window height,
+        // which is what `monitor_rect_to_drag_space` does on macOS.
+        let work = MonitorRect::without_id(0.0, -win_h, 1920.0, 1040.0);
+        let gap = crate::edge::EDGE_REST_GAP;
+
+        // The origin that puts the pill's bottom edge on the floor's resting line.
+        let off_y = win_h - fy - ph;
+        let half_ph = ph / 2.0;
+        let floor_line = work.bottom() - gap - half_ph;
+        let requested = (500.0, floor_line - off_y - half_ph);
+
+        let honest = requested_edge_pressure(requested, (fx, off_y), (pw / 2.0, half_ph), work);
+        assert_eq!(
+            honest,
+            EdgeContact::NONE,
+            "on the line is not a press: {honest:?}"
+        );
+
+        // The view's raw `fy` puts the centre `win_h - fy - ph - fy` away from the
+        // honest one -- here 40 px, far more than the gap, so it reads as a press.
+        let from_view_offset =
+            requested_edge_pressure(requested, (fx, fy), (pw / 2.0, half_ph), work);
+        let drift = (win_h - fy - ph - fy).abs();
+        assert!(
+            drift > gap,
+            "the two conventions must differ by more than the gap for this to discriminate: {drift} vs {gap}"
+        );
+        assert!(
+            from_view_offset.depth_max_y > 0.0,
+            "the view-space offset must be the one that reads a false press: {from_view_offset:?}"
+        );
+    }
+
     /// An open seam is not a wall.
     ///
     /// The drag resolver opens the side of a monitor that another display continues
