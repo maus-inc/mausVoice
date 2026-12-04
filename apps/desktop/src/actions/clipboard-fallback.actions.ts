@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getIntl } from "../i18n/intl";
 import {
-  dismissToast,
   dismissToastIfGeneration,
   runToast,
   showToastWithGeneration,
@@ -220,7 +219,9 @@ export const completeClipboardFallbackOutput = (
       active.nativeToastGeneration === getNativeToastGeneration() &&
       Date.now() < active.expiresAt;
     clearActiveClipboardCopy(active);
-    if (stillVisible) runToast(dismissToast());
+    if (stillVisible) {
+      runToast(dismissToastIfGeneration(active.nativeToastGeneration));
+    }
   }
   return true;
 };
