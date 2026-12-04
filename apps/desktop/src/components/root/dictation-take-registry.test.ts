@@ -47,8 +47,10 @@ describe("dictation take registry", () => {
     const take = createTake();
     registry.add(take);
 
-    registry.cancelAll();
-    registry.cancelAll();
+    expect(registry.cancelAll()).toBe(1);
+    // The take stays registered until its finalize ends, so the second press
+    // must not claim it cancelled something.
+    expect(registry.cancelAll()).toBe(0);
 
     expect(take.session.cancel).toHaveBeenCalledTimes(1);
     expect(take.slot.release).toHaveBeenCalledTimes(1);

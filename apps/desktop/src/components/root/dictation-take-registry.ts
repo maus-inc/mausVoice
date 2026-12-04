@@ -50,8 +50,11 @@ export const createDictationTakeRegistry = <
       takes.delete(take);
     },
     cancelAll: () => {
-      const pending = [...takes];
-      for (const take of pending) {
+      let cancelled = 0;
+      for (const take of [...takes]) {
+        // A take that is already cancelled stays in the set until its finalize
+        // ends, so counting it again would tell the caller this press reached
+        // work it did not touch.
         if (take.cancelled) continue;
         take.cancelled = true;
         try {
@@ -60,8 +63,9 @@ export const createDictationTakeRegistry = <
           onCancelError?.(error);
         }
         take.slot.release();
+        cancelled += 1;
       }
-      return pending.length;
+      return cancelled;
     },
     size: () => takes.size,
   };
