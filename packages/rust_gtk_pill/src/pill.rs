@@ -80,7 +80,7 @@ fn drain_messages(
             InMessage::ResetPosition { strategy, ack } => {
                 on_reset_position(strategy, ack, state_tick, win_tick)
             }
-            InMessage::ForgetPosition { ack } => on_forget_position(ack, state_tick),
+            InMessage::ForgetPosition { ack } => on_forget_position(ack, state_tick, win_tick),
             InMessage::RequestPosition => on_request_position(state_tick, win_tick),
             InMessage::Locate => {
                 rust_pill_shared::RingHost::begin_locate(&**state_tick);
@@ -278,6 +278,8 @@ fn on_reset_position(
     // cancelled drag and keeps measuring a press from where the hand used to be,
     // while the pill sits wherever the reset put it.
     state_tick.x11_drag_requested.set((f64::NAN, f64::NAN));
+    // The press is cancelled, so the hand that was closed over it opens again.
+    release_drag_cursor(win_tick);
     // A cancelled gesture has no drop to record, and a drag hold left armed has
     // no end time: every later placement and reconciliation would be refused.
     state_tick.save_guard.borrow_mut().drag_cancelled();
@@ -326,7 +328,7 @@ fn on_reset_position(
 }
 
 /// Applies `InMessage::ForgetPosition`.
-fn on_forget_position(ack: Option<u64>, state_tick: &Rc<PillState>) {
+fn on_forget_position(ack: Option<u64>, state_tick: &Rc<PillState>, win_tick: &gtk::Window) {
     // A drag still held, or a settle that has not finished, would reach
     // a save path on a later frame and publish a saved position again --
     // recreating the row the clear just deleted. Cancel the gesture
@@ -337,6 +339,10 @@ fn on_forget_position(ack: Option<u64>, state_tick: &Rc<PillState>) {
     state_tick.drag_cancelled.set(true);
     state_tick.x11_release_persisted.set(true);
     state_tick.drag_motion.borrow_mut().reset();
+    // Same as the reset above: a cancelled press must not leave the pointer
+    // showing a hand the window no longer means.
+    state_tick.x11_drag_requested.set((f64::NAN, f64::NAN));
+    release_drag_cursor(win_tick);
     state_tick.save_guard.borrow_mut().drag_cancelled();
     // Stop treating where the pill is sitting as the saved position.
     // Local data was just cleared, and the next `RequestPosition`
@@ -1895,13 +1901,32 @@ fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
     // runs through here, including the frame-tick backstop that no release
     // event reaches, so the cursor cannot be left closed. The next motion, or
     // a release that knows where it landed, names it again.
-    if let Some(gdk_window) = window.window() {
-        // The cache is forgotten with the cursor, not just bypassed: a cache that
-        // still says "closed hand" over a window showing the arrow would skip the
-        // `set_cursor` that puts the hand back on the next event.
-        input::forget_drag_cursor();
-        gdk_window.set_cursor(None);
-    }
+    release_drag_cursor(window);
+}
+
+/// Puts the pointer back to the window's own cursor at the end of a gesture.
+///
+/// Split out because the reset and forget handlers end a gesture by clearing
+/// `pointer_down` themselves and never reach `clear_pointer_pin`. They used to
+/// leave it to the missed-release backstop, and that backstop returns early for
+/// exactly this case: `pointer_down` is already false, so there is nothing for it
+/// to catch and the closed hand stayed over the pill until the pointer moved.
+/// The frame tick does name the cursor every frame, but it declines while
+/// `pointer_down` is set, so a reset arriving mid-press is the window where
+/// nothing else would have fixed it.
+///
+/// Deliberately not the whole of `clear_pointer_pin`: a reset has no drop to
+/// record, and running the drag teardown here is what `on_reset_position`
+/// documents it must not do.
+fn release_drag_cursor(window: &gtk::Window) {
+    let Some(gdk_window) = window.window() else {
+        return;
+    };
+    // The cache is forgotten with the cursor, not just bypassed: a cache that
+    // still says "closed hand" over a window showing the arrow would skip the
+    // `set_cursor` that puts the hand back on the next event.
+    input::forget_drag_cursor();
+    gdk_window.set_cursor(None);
 }
 
 thread_local! {
@@ -3229,12 +3254,21 @@ mod painted_deformation_tests {
         total / 255.0
     }
 
-    /// Writes one painted frame as a PNG beside the other captured evidence, so
-    /// the deformation can be looked at without a compositor.
+    /// Writes one painted frame to `PILL_CAPTURE_DIR` so the deformation can be
+    /// looked at without a compositor.
     ///
-    /// Set `PILL_CAPTURE_DIR` to the directory to write into. The test is skipped
-    /// when it is unset, which is what CI does: the assertions above are the gate,
-    /// this is the picture.
+    /// The format is tightly packed **raw BGRA**, not PNG: four bytes per pixel,
+    /// rows back to back, `DICTATION_WINDOW_WIDTH * DICTATION_WINDOW_HEIGHT *
+    /// 4` bytes per file, named `<state>.bgra`. It is written this way because the
+    /// capture is meant to be diffed and averaged, and a raw buffer needs no
+    /// decoder; a viewer can open it with an explicit width, height and BGRA
+    /// order. The comment here said PNG, which cost a round of confusion and is
+    /// worth being exact about.
+    ///
+    /// Set `PILL_CAPTURE_DIR` to the directory to write into. Only *these two
+    /// tests* are skipped when it is unset, which is what CI does: every
+    /// assertion they make elsewhere in this module still runs, and the painted
+    /// measurements above are the gate. This helper is the picture.
     fn dump(state: &PillState, name: &str) {
         let Some(dir) = std::env::var_os("PILL_CAPTURE_DIR") else {
             return;
