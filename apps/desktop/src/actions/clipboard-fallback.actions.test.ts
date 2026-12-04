@@ -335,6 +335,50 @@ describe("clipboard fallback pill action", () => {
     );
   });
 
+  it("does not dismiss a newer toast when a stale delivery resolves behind it", async () => {
+    let releaseDelivery!: () => void;
+    invokeMock.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseDelivery = resolve;
+        }),
+    );
+    const olderGeneration = beginClipboardFallbackOutput();
+    completeClipboardFallbackOutput(olderGeneration);
+    const showingOlder = showClipboardFallbackNotification(
+      "stale transcript",
+      olderGeneration,
+    );
+    await Promise.resolve();
+
+    // A newer output completes and queues its own toast behind the older one.
+    const newerGeneration = beginClipboardFallbackOutput();
+    completeClipboardFallbackOutput(newerGeneration);
+    const showingNewer = showClipboardFallbackNotification(
+      "newer transcript",
+      newerGeneration,
+    );
+    await Promise.resolve();
+
+    // The older (stale) delivery resolves. Its cleanup must not dismiss the
+    // newer toast queued behind it.
+    releaseDelivery();
+    await showingOlder;
+    await showingNewer;
+
+    expect(
+      nativeToastPayloads().filter(
+        (payload) => payload.type === "dismiss_toast",
+      ),
+    ).toEqual([]);
+
+    // The newer toast's Copy action is still valid.
+    await copyClipboardFallbackTranscript("clipboard-2");
+    expect(invokeMock).toHaveBeenCalledWith("copy_to_clipboard", {
+      text: "newer transcript",
+    });
+  });
+
   it("does not resurrect a fallback after a newer output has completed", async () => {
     const olderOutputGeneration = beginClipboardFallbackOutput();
     const newerOutputGeneration = beginClipboardFallbackOutput();

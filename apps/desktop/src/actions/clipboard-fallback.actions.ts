@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getIntl } from "../i18n/intl";
 import {
   dismissToast,
+  dismissToastIfGeneration,
   runToast,
   showToastWithGeneration,
 } from "./toast.actions";
@@ -88,7 +89,10 @@ const publishClipboardCopyNotification = async (
       if (current.nativeToastGeneration === getNativeToastGeneration()) {
         // A newer output completed while this toast was queued. It was not
         // visible when that output dismissed the old toast, so dismiss it now.
-        runToast(dismissToast());
+        // The dismissal is conditional: if a newer toast show is queued
+        // behind this one, it will replace this toast on its own, and an
+        // unconditional dismissal would remove that newer toast instead.
+        runToast(dismissToastIfGeneration(current.nativeToastGeneration));
       } else {
         const active = activeClipboardCopy;
         if (

@@ -6,7 +6,10 @@ import {
   type ToastAction,
   type ToastType,
 } from "../types/toast.types";
-import { advanceNativeToastGeneration } from "../utils/native-toast-generation";
+import {
+  advanceNativeToastGeneration,
+  getNativeToastGeneration,
+} from "../utils/native-toast-generation";
 
 const UPGRADE_TOAST_ACTION_LABEL = defineMessage({ defaultMessage: "Upgrade" });
 const FIX_TOAST_ACTION_LABEL = defineMessage({ defaultMessage: "Fix" });
@@ -76,8 +79,13 @@ let toastQueue: Promise<void> = Promise.resolve();
 const enqueueToastCommand = (
   payload: Record<string, unknown>,
   onDelivered?: () => void,
+  shouldRun?: () => boolean,
 ): Promise<void> => {
   const next = toastQueue.then(async () => {
+    // A conditional command re-checks its precondition when it reaches the
+    // head of the queue, not when it was enqueued. This lets a dismissal
+    // scheduled behind a newer show become a no-op once that show lands.
+    if (shouldRun && !shouldRun()) return;
     await invoke<void>("sync_native_pill_assistant", {
       payload: JSON.stringify(payload),
     });
@@ -131,6 +139,24 @@ export async function dismissToast(): Promise<void> {
   await enqueueToastCommand({ type: "dismiss_toast" }, () => {
     advanceNativeToastGeneration();
   });
+}
+
+/**
+ * Dismiss only if the toast with `expectedGeneration` is still the one
+ * displayed when this reaches the head of the queue. A dismissal scheduled
+ * behind a newer show must not remove that newer toast, so the generation is
+ * re-checked at execution time rather than at enqueue time.
+ */
+export async function dismissToastIfGeneration(
+  expectedGeneration: number,
+): Promise<void> {
+  await enqueueToastCommand(
+    { type: "dismiss_toast" },
+    () => {
+      advanceNativeToastGeneration();
+    },
+    () => getNativeToastGeneration() === expectedGeneration,
+  );
 }
 
 /**
