@@ -1,7 +1,7 @@
 use crate::ipc::{self, OutMessage, Phase};
 
 use crate::constants::*;
-use crate::draw::{over_side_control, pill_position, tooltip_rendered_origin};
+use crate::draw::{pill_position, tooltip_rendered_origin};
 use crate::gfx;
 use crate::state::{ClickAction, PillState};
 
@@ -376,7 +376,12 @@ pub(crate) fn is_in_hover_zone(state: &PillState, x: f64, y: f64) -> bool {
         }
 
         if state.phase.get() != Phase::Idle
-            && over_side_control(x, y, pill_x, pill_y, pill_w, pill_h)
+            && rust_pill_shared::controls::over_side_control(
+                x,
+                y,
+                (pill_x, pill_y, pill_w, pill_h),
+                CANCEL_BUTTON_SIZE,
+            )
         {
             return true;
         }
@@ -430,7 +435,12 @@ pub(crate) fn is_interactive_at(state: &PillState, x: f64, y: f64) -> bool {
     // Cancel button
     if state.phase.get() != Phase::Idle && state.hovered.get() {
         let (pill_x, pill_y, pw, ph) = pill_position(state, dw, dh);
-        if over_side_control(x, y, pill_x, pill_y, pw, ph) {
+        if rust_pill_shared::controls::over_side_control(
+            x,
+            y,
+            (pill_x, pill_y, pw, ph),
+            CANCEL_BUTTON_SIZE,
+        ) {
             return true;
         }
     }
