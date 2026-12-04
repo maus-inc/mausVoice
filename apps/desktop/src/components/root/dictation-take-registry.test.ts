@@ -77,6 +77,24 @@ describe("dictation take registry", () => {
     expect(healthy.slot.release).toHaveBeenCalledTimes(1);
   });
 
+  it("reports how many takes are unfinished, so a shortcut can stay live", () => {
+    // The cancel shortcut is otherwise disabled when no session is active,
+    // which is exactly the window a finalizing take lives in.
+    const counts: number[] = [];
+    const registry = createDictationTakeRegistry<ReturnType<typeof createTake>>(
+      undefined,
+      (size) => counts.push(size),
+    );
+    const first = createTake();
+    const second = createTake();
+
+    registry.add(first);
+    registry.add(second);
+    registry.remove(first);
+
+    expect(counts).toEqual([1, 2, 1]);
+  });
+
   it("forgets a take once it has finished, so a later cancel misses it", () => {
     const registry = createDictationTakeRegistry();
     const take = createTake();

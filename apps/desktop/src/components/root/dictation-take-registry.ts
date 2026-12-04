@@ -40,14 +40,19 @@ export const createDictationTakeRegistry = <
   Take extends CancellableDictationTake,
 >(
   onCancelError?: (error: unknown) => void,
+  /** Reports how many takes are unfinished, so a shortcut can stay live. */
+  onChange?: (size: number) => void,
 ): DictationTakeRegistry<Take> => {
   const takes = new Set<Take>();
+  const report = () => onChange?.(takes.size);
   return {
     add: (take) => {
       takes.add(take);
+      report();
     },
     remove: (take) => {
       takes.delete(take);
+      report();
     },
     cancelAll: () => {
       let cancelled = 0;

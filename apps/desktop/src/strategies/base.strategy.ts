@@ -29,4 +29,22 @@ export abstract class BaseStrategy {
    * pill has nothing to order and keeps the default.
    */
   adoptDeliveryBarrier(_delivery: Promise<void>): void {}
+
+  /**
+   * Give the strategy a live cancellation check.
+   *
+   * A take can be cancelled while it is still finalizing: the audio is
+   * captured, the pill is idle, and the user has already moved on. The check is
+   * read at the last moment before text is inserted or a History row is
+   * written, because that is when cancelling has to win.
+   */
+  setCancellationCheck(_isCancelled: () => boolean): void {}
+
+  /**
+   * Mark this strategy's take as detached from the pill.
+   *
+   * A detached take may draw progress labels only on a pill no recording owns;
+   * a serial one still owns the pill it is drawing on.
+   */
+  markDetached(): void {}
 }

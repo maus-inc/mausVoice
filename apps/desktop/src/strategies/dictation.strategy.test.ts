@@ -18,6 +18,7 @@ const {
   hasDictationBacklogMock,
   incrementDictationBacklogNonceMock,
   releaseDictationBacklogMock,
+  ownsDictationBacklogMock,
 } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
   routeTranscriptOutputMock: vi.fn(
@@ -51,6 +52,7 @@ const {
   hasDictationBacklogMock: vi.fn(() => false),
   incrementDictationBacklogNonceMock: vi.fn(),
   releaseDictationBacklogMock: vi.fn(),
+  ownsDictationBacklogMock: vi.fn(() => true),
 }));
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => {
@@ -68,7 +70,7 @@ vi.mock("../utils/output-routing.utils", () => ({
   hasDictationBacklog: hasDictationBacklogMock,
   incrementDictationBacklogNonce: incrementDictationBacklogNonceMock,
   releaseDictationBacklog: releaseDictationBacklogMock,
-  ownsDictationBacklog: () => true,
+  ownsDictationBacklog: ownsDictationBacklogMock,
 }));
 
 vi.mock("../actions/app.actions", () => ({
@@ -232,7 +234,10 @@ describe("DictationStrategy backlog lifecycle", () => {
     await targetRequested.promise;
     expect(settled).toBe(false);
     // A start must not touch the shared backlog: an earlier utterance may still
-    // be waiting to deliver the text it could not paste while paused.
+    // be waiting to deliver the text it could not paste while paused. The lease
+    // is the mutation that matters now; the old clear-and-bump pair is checked
+    // too, because a caller reaching for it would also discard that text.
+    expect(claimDictationBacklogMock).not.toHaveBeenCalled();
     expect(clearDictationBacklogMock).not.toHaveBeenCalled();
     expect(incrementDictationBacklogNonceMock).not.toHaveBeenCalled();
 
@@ -1268,9 +1273,9 @@ describe("DictationStrategy backlog lifecycle", () => {
   it("announces Polishing only when a post-processing path actually runs", async () => {
     const { postProcessTranscript } =
       await import("../actions/transcribe.actions");
-    const { sendIdlePillStageText } = await import("../utils/overlay.utils");
+    const { sendPillStageText } = await import("../utils/overlay.utils");
 
-    vi.mocked(sendIdlePillStageText).mockClear();
+    vi.mocked(sendPillStageText).mockClear();
     vi.mocked(postProcessTranscript).mockImplementationOnce((input) => {
       input.onPolishStart?.();
       return Promise.resolve({
@@ -1292,7 +1297,7 @@ describe("DictationStrategy backlog lifecycle", () => {
     };
     const strategy = new DictationStrategy();
     await strategy.handleTranscript(baseArgs);
-    expect(sendIdlePillStageText).toHaveBeenCalledWith("Polishing");
+    expect(sendPillStageText).toHaveBeenCalledWith("Polishing");
 
     // When the tone disables post-processing (Verbatim), Polishing must not be announced.
     produceAppState((draft) => {
@@ -1301,7 +1306,7 @@ describe("DictationStrategy backlog lifecycle", () => {
         shouldDisablePostProcessing: true,
       };
     });
-    vi.mocked(sendIdlePillStageText).mockClear();
+    vi.mocked(sendPillStageText).mockClear();
     vi.mocked(postProcessTranscript).mockImplementationOnce((input) => {
       input.onPolishStart?.();
       return Promise.resolve({
@@ -1315,7 +1320,7 @@ describe("DictationStrategy backlog lifecycle", () => {
       ...baseArgs,
       toneId: "verbatim",
     });
-    expect(sendIdlePillStageText).not.toHaveBeenCalledWith("Polishing");
+    expect(sendPillStageText).not.toHaveBeenCalledWith("Polishing");
 
     // When no generation repository exists and applyFastLocalStyle returns null
     // (mode "none"), postProcessTranscript must not invoke onPolishStart.
@@ -1329,7 +1334,7 @@ describe("DictationStrategy backlog lifecycle", () => {
       provider: null,
       warnings: [],
     } as unknown as ReturnType<typeof repos.getGenerateTextRepo>);
-    vi.mocked(sendIdlePillStageText).mockClear();
+    vi.mocked(sendPillStageText).mockClear();
     vi.mocked(postProcessTranscript).mockImplementationOnce((input) =>
       actualTranscribeActions.postProcessTranscript(input),
     );
@@ -1341,12 +1346,12 @@ describe("DictationStrategy backlog lifecycle", () => {
       toneId: "default",
     });
     repoSpy.mockRestore();
-    expect(sendIdlePillStageText).not.toHaveBeenCalledWith("Polishing");
+    expect(sendPillStageText).not.toHaveBeenCalledWith("Polishing");
   });
 
   it("announces Inserting when draining streaming backlog on finalize", async () => {
-    const { sendIdlePillStageText } = await import("../utils/overlay.utils");
-    vi.mocked(sendIdlePillStageText).mockClear();
+    const { sendPillStageText } = await import("../utils/overlay.utils");
+    vi.mocked(sendPillStageText).mockClear();
 
     const strategy = new DictationStrategy();
     invokeMock.mockImplementation((command: string) => {
@@ -1371,8 +1376,97 @@ describe("DictationStrategy backlog lifecycle", () => {
       transcriptionWarnings: [],
     });
 
-    expect(sendIdlePillStageText).toHaveBeenCalledWith("Inserting");
+    expect(sendPillStageText).toHaveBeenCalledWith("Inserting");
     expect(drainDictationBacklogMock).toHaveBeenCalled();
+  });
+
+  it("does not treat another take's backlog as its own pending work", () => {
+    // Two takes can overlap, but only one owns the shared buffer. Polling for
+    // someone else's text would queue drain attempts behind a barrier none of
+    // them can help.
+    const strategy = new DictationStrategy();
+    hasDictationBacklogMock.mockReturnValue(true);
+    ownsDictationBacklogMock.mockReturnValue(false);
+
+    expect(strategy.hasPendingBacklog()).toBe(false);
+
+    ownsDictationBacklogMock.mockReturnValue(true);
+    expect(strategy.hasPendingBacklog()).toBe(true);
+    ownsDictationBacklogMock.mockReturnValue(true);
+    hasDictationBacklogMock.mockReturnValue(false);
+  });
+
+  it("does not park a cancelled take's text in the next take's backlog", async () => {
+    // The slot is released at cancel time, so the next take can own the buffer
+    // while this one is still finishing a paste. Its words must not surface in
+    // that take's position in the field.
+    const strategyAttribute = new DictationStrategy();
+    strategyAttribute.setCancellationCheck(() => true);
+    routeTranscriptOutputMock.mockResolvedValueOnce({
+      delivered: false,
+      remote: false,
+      deliveredText: null,
+    });
+    appendToDictationBacklogMock.mockClear();
+
+    strategyAttribute.handleInterimSegment("words nobody wants");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(appendToDictationBacklogMock).not.toHaveBeenCalled();
+  });
+
+  it("inserts nothing when the take was cancelled before delivery", async () => {
+    const strategy = new DictationStrategy();
+    strategy.setCancellationCheck(() => true);
+    routeTranscriptOutputMock.mockClear();
+
+    await strategy.handleTranscript({
+      rawTranscript: "cancelled words",
+      toneId: "default",
+      a11yInfo: null,
+      currentApp: null,
+      loadingToken: null,
+      audio: { samples: [], sampleRate: 16_000 },
+      transcriptionMetadata: {},
+      transcriptionWarnings: [],
+    });
+
+    expect(routeTranscriptOutputMock).not.toHaveBeenCalled();
+  });
+
+  it("labels an idle pill when the take outlived its own recording", async () => {
+    const { postProcessTranscript } =
+      await import("../actions/transcribe.actions");
+    const { sendIdlePillStageText, sendPillStageText } =
+      await import("../utils/overlay.utils");
+    vi.mocked(sendIdlePillStageText).mockClear();
+    vi.mocked(sendPillStageText).mockClear();
+    vi.mocked(postProcessTranscript).mockImplementationOnce((input) => {
+      input.onPolishStart?.();
+      return Promise.resolve({
+        transcript: "polished output",
+        warnings: [],
+        metadata: { postProcessMode: "api" },
+      });
+    });
+
+    const strategy = new DictationStrategy();
+    // The surface marks a take detached when it releases the pill at stop; a
+    // recording may already own the pill by the time the label is drawn.
+    strategy.markDetached();
+    await strategy.handleTranscript({
+      rawTranscript: "um uh er spoken words",
+      toneId: "default",
+      a11yInfo: null,
+      currentApp: null,
+      loadingToken: null,
+      audio: { samples: [], sampleRate: 16_000 },
+      transcriptionMetadata: {},
+      transcriptionWarnings: [],
+    });
+
+    expect(sendIdlePillStageText).toHaveBeenCalledWith("Polishing");
+    expect(sendPillStageText).not.toHaveBeenCalledWith("Polishing");
   });
 
   it("does not paste an interim segment past an earlier utterance's delivery", async () => {
@@ -1386,9 +1480,13 @@ describe("DictationStrategy backlog lifecycle", () => {
     const previousDelivery = deferred<void>();
     strategy.adoptDeliveryBarrier(previousDelivery.promise);
 
+    invokeMock.mockClear();
     strategy.handleInterimSegment("later words");
     await Promise.resolve();
     await Promise.resolve();
+    // The focus probe is the step right after the barrier, so asserting only on
+    // the routed text would pass while the segment was already on its way.
+    expect(invokeMock).not.toHaveBeenCalledWith("check_focused_paste_target");
     expect(routeTranscriptOutputMock).not.toHaveBeenCalled();
 
     previousDelivery.resolve();

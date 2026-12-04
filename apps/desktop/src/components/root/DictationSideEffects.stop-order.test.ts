@@ -172,16 +172,42 @@ describe("detached finalize", () => {
     expect(body).toContain("deliveryQueueRef.current.reserve()");
   });
 
-  it("lets the cancel shortcut reach a take that is still finalizing", () => {
+  it("lets every cancel control reach a take that is still finalizing", () => {
     // The pill is idle while the transcript is produced, so the shortcut has no
     // recording left to abort. Without this, the words the user cancelled would
     // still be inserted.
-    const body = bodyBetween(
-      "const promptCancelTranscription = useCallback(",
-      "}, [cancelInFlightTakes, intl]);",
+    const handler = bodyBetween(
+      "const cancelDictationNow = useCallback(",
+      "}, [abortRecording, cancelInFlightTakes]);",
     );
-    expect(body).toContain("cancelInFlightTakes()");
-    expect(body).toContain("activeRecordingMode !== null");
+    expect(handler).toContain("cancelInFlightTakes()");
+    expect(handler).toContain("activeRecordingMode !== null");
+
+    // The second press, the toast confirmation and the native cancel all share
+    // that handler; a path that only called `abortRecording` would miss the
+    // take entirely.
+    const prompt = bodyBetween(
+      "const promptCancelTranscription = useCallback(",
+      "}, [cancelDictationNow, intl]);",
+    );
+    expect(prompt).toContain("cancelDictationNow()");
+    expect(
+      bodyBetween(
+        "useToastAction(async (payload) => {",
+        'useTauriListen<void>("on-click-dictate"',
+      ),
+    ).toContain("cancelDictationNow()");
+    expect(
+      bodyBetween(
+        'useTauriListen<void>("cancel-dictation"',
+        'useTauriListen<void>("pause-dictation"',
+      ),
+    ).toContain("cancelDictationNow()");
+    // And the shortcut has to be enabled for exactly the window in which a take
+    // outlives its recording, or none of the above can be reached.
+    expect(
+      bodyBetween("useHotkeyFire({", "onFire: promptCancelTranscription,"),
+    ).toContain("unfinishedTakeCount === 0");
   });
 
   it("files a click with the recording it starts, not the one that just ended", () => {
@@ -200,6 +226,36 @@ describe("detached finalize", () => {
     expect(start.indexOf("log.beginAttempt()")).toBeLessThan(
       start.indexOf('log.record("pill-click-received")'),
     );
+  });
+
+  it("parks nothing and writes nothing for a take that was cancelled", () => {
+    // Every answer a take needs after the stop is read live: a copy freezes
+    // `cancelled` and the clear generation at the moment it was made, and both
+    // can change while the copy is still being processed.
+    const body = bodyBetween(
+      "const processFinalizedRecording = useCallback(",
+      "Finalize one take against the values it captured at stop.",
+    );
+    expect(body).toContain("if (isCancelled())");
+    expect(body).toContain("storeUnlessStale");
+    expect(body).not.toContain("storeTranscriptionFn: storeTranscription,");
+
+    const finalize = bodyBetween(
+      "const finalizeCapturedTake = useCallback(",
+      "const runDictationTake = useCallback(",
+    );
+    expect(finalize).toContain(
+      "take.clearGeneration !== getLocalDataClearGeneration()",
+    );
+    expect(finalize).toContain("isCancelled: () => take.cancelled");
+    // An abort during capture leaves the locals pointing at a torn-down
+    // session, so the take is refused rather than finalized.
+    expect(
+      bodyBetween(
+        "const beginDictationTake =",
+        "const stopRecording = useCallback(",
+      ),
+    ).toContain("sessionRef.current !== session");
   });
 
   it("gives a new take the delivery barrier it must not insert past", () => {

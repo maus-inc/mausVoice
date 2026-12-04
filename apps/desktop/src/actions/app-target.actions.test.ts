@@ -158,6 +158,21 @@ describe("saveManualStyleForApp", () => {
     expect(getAppState().userById[LOCAL_USER_ID]?.selectedToneId).toBe("email");
   });
 
+  it("writes the selection captured at stop when the write is deferred", async () => {
+    // A take finalizes after the next recording may have started, so the live
+    // selection can already belong to that newer utterance. Passing the value
+    // captured at stop keeps this app's default on the style it was dictated in.
+    const target = targetWithTone("app-1", "default");
+    seedAppTarget(target);
+    seededUser().selectedToneId = "email";
+
+    await saveManualStyleForApp({ ...target, toneId: "default" }, "formal");
+
+    expect(upsertAppTargetMock.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({ id: "app-1", toneId: "formal" }),
+    );
+  });
+
   it("does not rewrite the app target when the live selection already matches", async () => {
     const target = targetWithTone("app-1", "email");
     seedAppTarget(target);

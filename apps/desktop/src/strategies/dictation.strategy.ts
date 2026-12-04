@@ -23,7 +23,10 @@ import {
   shouldPersistBeforeDelivery,
 } from "../utils/history-persist.utils";
 import { getLogger } from "../utils/log.utils";
-import { sendIdlePillStageText } from "../utils/overlay.utils";
+import {
+  sendIdlePillStageText,
+  sendPillStageText,
+} from "../utils/overlay.utils";
 import {
   routeTranscriptOutput,
   appendToDictationBacklog,
@@ -107,6 +110,10 @@ export class DictationStrategy extends BaseStrategy {
    * holding the microphone or the pill for it.
    */
   private inheritedDelivery: Promise<void> = Promise.resolve();
+  /** Live cancellation of the take that owns this strategy. */
+  private cancellationCheck?: () => boolean;
+  /** True once the surface released the pill before this take finalized. */
+  private detached = false;
 
   private get routeOutputHooks(): RouteTranscriptOutputHooks {
     return {
@@ -139,12 +146,44 @@ export class DictationStrategy extends BaseStrategy {
     this.inheritedDelivery = delivery.catch(() => undefined);
   }
 
+  setCancellationCheck(isCancelled: () => boolean): void {
+    this.cancellationCheck = isCancelled;
+  }
+
+  markDetached(): void {
+    this.detached = true;
+  }
+
+  /** True once the user cancelled the take this strategy belongs to. */
+  private get deliveryCancelled(): boolean {
+    return this.cancellationCheck?.() === true;
+  }
+
+  /**
+   * Progress label for the pill.
+   *
+   * A detached take shares the pill with a recording that may already be
+   * running, so its labels may only fill an idle pill. A serial take owns the
+   * pill until it finishes, which is why review-before-insert must keep its
+   * "Polishing" note even though a recording mode is still set.
+   */
+  private sendStageLabel(text: string | null): void {
+    if (this.detached) sendIdlePillStageText(text);
+    else sendPillStageText(text);
+  }
+
   get hasStreamedSegments(): boolean {
     return this.streamedSegmentCount > 0;
   }
 
-  /** True while text this take could not paste yet is still waiting. */
+  /**
+   * True while text this take could not paste yet is still waiting.
+   *
+   * Another take's backlog is not this take's pending work: polling for it
+   * would queue drain attempts behind a barrier none of them can help.
+   */
   hasPendingBacklog(): boolean {
+    if (!ownsDictationBacklog(this.takeId)) return false;
     return this.backlogActive || hasDictationBacklog();
   }
 
@@ -255,9 +294,8 @@ export class DictationStrategy extends BaseStrategy {
     const generation = this.sessionGeneration;
 
     void this.enqueuePasteWork(async () => {
-      if (this.sessionGeneration !== generation) {
-        return;
-      }
+      if (this.sessionGeneration !== generation) return;
+      if (this.deliveryCancelled) return;
       // Queued work runs after any earlier utterance has delivered, so taking
       // the shared backlog here cannot discard text that is still owed to the
       // field.
@@ -320,8 +358,7 @@ export class DictationStrategy extends BaseStrategy {
 
     if (target === "not_editable") {
       // No editable target: accumulate, don't paste, don't flash.
-      this.backlogActive = true;
-      appendToDictationBacklog(text);
+      this.appendToBacklog(text);
       return;
     }
 
@@ -335,8 +372,7 @@ export class DictationStrategy extends BaseStrategy {
       if (!delivered) {
         // The drain preserved the older backlog entries but never owned
         // this segment; park it too instead of dropping it on the floor.
-        appendToDictationBacklog(text);
-        this.backlogActive = true;
+        this.appendToBacklog(text);
         return;
       }
       this.backlogActive = false;
@@ -361,14 +397,27 @@ export class DictationStrategy extends BaseStrategy {
         return;
       }
       if (!result.delivered) {
-        appendToDictationBacklog(text);
-        this.backlogActive = true;
+        this.appendToBacklog(text);
       }
     } catch (error) {
       getLogger().error(`Failed to paste interim segment: ${error}`);
-      appendToDictationBacklog(text);
-      this.backlogActive = true;
+      this.appendToBacklog(text);
     }
+  }
+
+  /**
+   * Park a segment the field would not take.
+   *
+   * Only the take that owns the shared backlog may write to it. A cancelled
+   * take can still be finishing a paste, and the take after it may already own
+   * the buffer by then; appending here would deliver this take's text in the
+   * next one's position.
+   */
+  private appendToBacklog(text: string): void {
+    if (this.deliveryCancelled) return;
+    if (!ownsDictationBacklog(this.takeId)) return;
+    appendToDictationBacklog(text);
+    this.backlogActive = true;
   }
 
   private sanitizeTranscript(
@@ -442,7 +491,7 @@ export class DictationStrategy extends BaseStrategy {
       claimDictationBacklog(this.takeId);
       if (hasDictationBacklog()) {
         getLogger().info("Draining backlog segment(s) on finalize");
-        sendIdlePillStageText(
+        this.sendStageLabel(
           getIntl().formatMessage({ defaultMessage: "Inserting" }),
         );
         await this.drainBacklogAndAppendSpace();
@@ -558,7 +607,7 @@ export class DictationStrategy extends BaseStrategy {
       onPolishStart: tone?.shouldDisablePostProcessing
         ? undefined
         : () => {
-            sendIdlePillStageText(
+            this.sendStageLabel(
               getIntl().formatMessage({ defaultMessage: "Polishing" }),
             );
           },
@@ -653,6 +702,9 @@ export class DictationStrategy extends BaseStrategy {
       queueFull: isHistoryPersistQueueFull(),
     });
     if (!canPersistBeforeDelivery || !persistTranscriptNow) return;
+    // The user cancelled this take, so its words must not reach History even
+    // though delivery is still being attempted.
+    if (this.deliveryCancelled) return;
 
     state.pendingPersistence = persistTranscriptNow({
       transcript,
@@ -733,15 +785,24 @@ export class DictationStrategy extends BaseStrategy {
     result: Awaited<ReturnType<typeof routeTranscriptOutput>>;
     editedText: string | null;
   }> {
+    // Cancelled after polishing started: the text must not reach the field.
+    if (this.deliveryCancelled) {
+      return {
+        result: { delivered: false, remote: false, deliveredText: null },
+        editedText: null,
+      };
+    }
     const result = await routeTranscriptOutput(
       {
         text: textToPaste,
         mode: "dictation",
         currentAppId: args.currentApp?.id ?? null,
-        // The concurrent row already stores this exact text. Pinning the
-        // review off keeps a preference flipped mid-delivery from opening
-        // a review whose Save would write a second, edited row.
-        skipReview: concurrentPersistence ? true : undefined,
+        // Two reasons to pin the review off. The concurrent row already stores
+        // this exact text, so a review would offer to save a second row. And a
+        // detached take left the stop with review off: reading the live
+        // preference here would open a card for an utterance that is finishing
+        // behind a recording the user has already started.
+        skipReview: concurrentPersistence || this.detached ? true : undefined,
       },
       args.trace ?? null,
       this.routeOutputHooks,
@@ -815,6 +876,6 @@ export class DictationStrategy extends BaseStrategy {
     // The lease, not the buffer: another take may have claimed it by now, and
     // that take's text is not this one's to clear.
     releaseDictationBacklog(this.takeId);
-    sendIdlePillStageText(null);
+    this.sendStageLabel(null);
   }
 }

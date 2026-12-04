@@ -354,18 +354,22 @@ export const loadManualStyleForCurrentApp = async (): Promise<void> => {
  *   ACTIVE utterance, not the saved default.
  * - Never read from any start-time snapshot here. Doing so would silently
  *   revert the user's mid-recording switch.
+ * - A caller whose write is deferred past the stop passes the selection it
+ *   captured at stop. Reading the live selection later would give this take's
+ *   app the tone the user picked for the recording that started after it.
  *
  * Returns the persistence promise (already error-logged, never rejects)
  * so callers can await it; fire-and-forget callers are unaffected.
  */
 export const saveManualStyleForApp = async (
   appTarget: AppTarget,
+  /** The manual selection at stop; the live one when the call is not deferred. */
+  manualToneId: string | null = getManuallySelectedToneId(getAppState()),
 ): Promise<void> => {
   if (getEffectiveStylingMode(getAppState()) !== "manual") {
     return;
   }
 
-  const manualToneId = getManuallySelectedToneId(getAppState());
   if (manualToneId === (appTarget.toneId ?? null)) {
     return;
   }

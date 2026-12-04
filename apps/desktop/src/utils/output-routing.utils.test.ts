@@ -584,13 +584,20 @@ describe("dictation backlog lease", () => {
   });
 
   const installBacklog = (initial: string[] = []) => {
-    const state: { dictationBacklog: string[]; dictationBacklogNonce: number } =
-      { dictationBacklog: initial, dictationBacklogNonce: 1 };
-    getAppStateMock.mockReturnValue({
+    const state: {
+      appTargetById: Record<string, never>;
+      supportsPasteKeybinds: string;
+      dictationBacklog: string[];
+      dictationBacklogNonce: number;
+    } = {
       appTargetById: {},
       supportsPasteKeybinds: "none",
-      ...state,
-    });
+      dictationBacklog: initial,
+      dictationBacklogNonce: 1,
+    };
+    // The same object for reads and writes: a claim or release mutates the
+    // buffer and the nonce, and a later read has to see that.
+    getAppStateMock.mockReturnValue(state);
     produceAppStateMock.mockImplementation((fn) => fn(state));
     return state;
   };

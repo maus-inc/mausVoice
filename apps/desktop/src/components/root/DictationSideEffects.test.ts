@@ -664,6 +664,17 @@ describe("createPhaseBookkeeper", () => {
     expect(bookkeeper.getLastSent()).toBe("idle");
   });
 
+  it("reports a sequence stale once a newer phase is issued", () => {
+    // A failed send retries only while its sequence is still the newest: a late
+    // idle retry must not repaint a pill whose next stop already began.
+    const bookkeeper = createPhaseBookkeeper();
+    const first = bookkeeper.issue();
+    expect(bookkeeper.isLatest(first)).toBe(true);
+    const second = bookkeeper.issue();
+    expect(bookkeeper.isLatest(first)).toBe(false);
+    expect(bookkeeper.isLatest(second)).toBe(true);
+  });
+
   it("keeps the previous phase when a send fails so the heartbeat retries", () => {
     const bookkeeper = createPhaseBookkeeper();
     const first = bookkeeper.issue();
