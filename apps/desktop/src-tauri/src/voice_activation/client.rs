@@ -24,6 +24,12 @@ fn loopback_base_url(base_url: &str) -> Result<String, String> {
 fn audio_client() -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(30))
+        // The clip is microphone audio, so the request must not leave the
+        // machine. The loopback check covers the initial URL; a redirect from
+        // the sidecar and a system proxy are the two other ways out, so both
+        // are disabled.
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
         .build()
         .map_err(|error| format!("failed to build the activation client: {error}"))
 }
@@ -169,6 +175,8 @@ impl VoiceActivationClient {
         Ok(Self {
             client: reqwest::Client::builder()
                 .timeout(Duration::from_secs(30))
+                .redirect(reqwest::redirect::Policy::none())
+                .no_proxy()
                 .build()
                 .map_err(|error| format!("failed to build the activation client: {error}"))?,
             runtime,
@@ -336,9 +344,10 @@ impl VoiceActivationClient {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
     use std::time::{Duration, Instant};
 
-    use super::{loopback_base_url, VoiceActivationClient};
+    use super::{loopback_base_url, HttpTranscriber, Transcriber, VoiceActivationClient};
 
     #[test]
     fn accepts_ipv4_and_ipv6_loopback() {
@@ -360,6 +369,51 @@ mod tests {
     fn rejects_non_loopback_hosts() {
         assert!(loopback_base_url("http://example.com:8080").is_err());
         assert!(loopback_base_url("ftp://127.0.0.1").is_err());
+    }
+
+    /// Binds a source that answers with a redirect to a second listener, so a
+    /// test can prove the client never connects to the redirect target.
+    fn redirect_pair() -> (std::net::SocketAddr, std::net::TcpListener) {
+        let target = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let target_address = target.local_addr().unwrap();
+        let source = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let source_address = source.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = source.accept() {
+                let mut buffer = [0u8; 4096];
+                let _ = stream.read(&mut buffer);
+                let response = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: http://{target_address}/v1/transcriptions\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        (source_address, target)
+    }
+
+    #[test]
+    fn blocking_client_does_not_follow_redirects() {
+        let (source, target) = redirect_pair();
+        let transcriber = HttpTranscriber::new(&format!("http://{source}"), "model", "en").unwrap();
+        assert!(transcriber.transcribe(&[0.0f32; 160], 16_000).is_err());
+        target.set_nonblocking(true).unwrap();
+        assert!(
+            target.accept().is_err(),
+            "the redirect target must not receive the clip"
+        );
+    }
+
+    #[test]
+    fn stream_client_does_not_follow_redirects() {
+        let (source, target) = redirect_pair();
+        let client =
+            VoiceActivationClient::new(&format!("http://{source}"), "model", "en").unwrap();
+        assert!(client.append_chunk("session", &[0.0f32; 160]).is_err());
+        target.set_nonblocking(true).unwrap();
+        assert!(
+            target.accept().is_err(),
+            "the redirect target must not receive the audio"
+        );
     }
 
     #[test]

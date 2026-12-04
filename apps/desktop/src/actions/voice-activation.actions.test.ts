@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => {
   };
   return {
     state,
-    invoke: vi.fn(() => Promise.resolve()),
+    invoke: vi.fn((..._args: unknown[]): Promise<unknown> => Promise.resolve()),
     acquireLease: vi.fn(() => () => undefined),
     getBaseUrl: vi.fn(() => Promise.resolve("http://sidecar")),
     getModelStatus: vi.fn(() =>
@@ -48,7 +48,13 @@ vi.mock("../utils/user.utils", () => ({
   loadMyEffectiveDictationLanguage: () => Promise.resolve("en"),
 }));
 
-import { restoreVoiceActivation } from "./voice-activation.actions";
+import { updateUserPreferences } from "./user-actions-core";
+import {
+  deleteVoiceActivationSample,
+  recordVoiceActivationSample,
+  replaceVoiceActivationSample,
+  restoreVoiceActivation,
+} from "./voice-activation.actions";
 
 const enabledPrefs = {
   voiceActivationEnabled: true,
@@ -63,6 +69,7 @@ beforeEach(() => {
   mocks.invoke.mockImplementation(() => Promise.resolve());
   mocks.acquireLease.mockClear();
   mocks.warning.mockClear();
+  vi.mocked(updateUserPreferences).mockReset();
 });
 
 describe("restoreVoiceActivation", () => {
@@ -100,5 +107,105 @@ describe("restoreVoiceActivation", () => {
 
     expect(mocks.warning).toHaveBeenCalled();
     expect(mocks.state.userPrefs.voiceActivationEnabled).toBe(true);
+  });
+});
+
+const sampleRecord = (id: string, createdAt: number) => ({
+  id,
+  kind: "start" as const,
+  durationMs: 1_000,
+  createdAt,
+});
+
+const persistPreferences = () => {
+  vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+    update(mocks.state.userPrefs as never);
+  });
+};
+
+const recordResult = {
+  id: "new",
+  heard: "hey maus",
+  detected: true,
+  durationMs: 1_000,
+};
+
+const invokeForRecording = () => {
+  mocks.invoke.mockImplementation((...args: unknown[]) => {
+    const command = args[0];
+    return Promise.resolve(
+      command === "voice_activation_record_sample" ? recordResult : undefined,
+    );
+  });
+};
+
+describe("voice activation samples", () => {
+  it("replacing at the cap keeps every unrelated clip", async () => {
+    const samples = Array.from({ length: 10 }, (_, index) =>
+      sampleRecord(`old-${index}`, index),
+    );
+    mocks.state.userPrefs = {
+      voiceActivationRetainSamples: true,
+      voiceActivationSamples: JSON.stringify(samples),
+    };
+    persistPreferences();
+    invokeForRecording();
+
+    await replaceVoiceActivationSample("start", "Hey Maus", "old-3");
+
+    const saved = JSON.parse(
+      (mocks.state.userPrefs as { voiceActivationSamples: string })
+        .voiceActivationSamples,
+    ) as { id: string }[];
+    expect(saved).toHaveLength(10);
+    expect(saved.map((entry) => entry.id)).not.toContain("old-3");
+    expect(saved.map((entry) => entry.id)).toContain("new");
+    expect(saved.map((entry) => entry.id)).toContain("old-0");
+    expect(saved.map((entry) => entry.id)).toContain("old-9");
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      "voice_activation_delete_sample",
+      { id: "old-3" },
+    );
+  });
+
+  it("deletes the new clip when its descriptor cannot be saved", async () => {
+    mocks.state.userPrefs = {
+      voiceActivationRetainSamples: true,
+      voiceActivationSamples: "[]",
+    };
+    vi.mocked(updateUserPreferences).mockRejectedValue(new Error("disk full"));
+    invokeForRecording();
+
+    await expect(
+      recordVoiceActivationSample("start", "Hey Maus"),
+    ).rejects.toThrow("disk full");
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      "voice_activation_delete_sample",
+      { id: "new" },
+    );
+  });
+
+  it("removes the descriptor before deleting the file", async () => {
+    const calls: string[] = [];
+    mocks.state.userPrefs = {
+      voiceActivationRetainSamples: true,
+      voiceActivationSamples: JSON.stringify([sampleRecord("keep", 0)]),
+    };
+    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+      calls.push("save");
+      update(mocks.state.userPrefs as never);
+    });
+    mocks.invoke.mockImplementation((...args: unknown[]) => {
+      calls.push(String(args[0]));
+      return Promise.resolve();
+    });
+
+    await deleteVoiceActivationSample("keep");
+
+    expect(calls).toEqual(["save", "voice_activation_delete_sample"]);
+    expect(
+      (mocks.state.userPrefs as { voiceActivationSamples: string })
+        .voiceActivationSamples,
+    ).toBe("[]");
   });
 });

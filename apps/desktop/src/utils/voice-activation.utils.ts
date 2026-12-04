@@ -21,6 +21,21 @@ export const capVoiceActivationSamples = (
 };
 
 /**
+ * Swaps one descriptor for a fresh clip, then applies the cap. The replaced
+ * descriptor is removed before the cap runs, so replacing at the limit cannot
+ * drop a clip the user did not choose to replace.
+ */
+export const replaceVoiceActivationSampleInList = (
+  samples: VoiceActivationSample[],
+  previousId: string,
+  descriptor: VoiceActivationSample,
+): { keep: VoiceActivationSample[]; overflow: VoiceActivationSample[] } =>
+  capVoiceActivationSamples([
+    ...samples.filter((sample) => sample.id !== previousId),
+    descriptor,
+  ]);
+
+/**
  * Phrases used when none is stored, so the feature works on first run instead
  * of showing an enable switch that is disabled with no explanation. "Hey Maus"
  * is the product name, which a person is unlikely to say by accident.

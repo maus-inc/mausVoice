@@ -11,6 +11,7 @@ import {
   MAX_VOICE_ACTIVATION_SAMPLES,
   normalizePhrase,
   parseVoiceActivationSamples,
+  replaceVoiceActivationSampleInList,
   sampleMatchesPhrase,
   serializeVoiceActivationSamples,
   trimVoiceActivationPhrases,
@@ -251,6 +252,41 @@ describe("capVoiceActivationSamples", () => {
     expect(keep).toHaveLength(MAX_VOICE_ACTIVATION_SAMPLES);
     expect(keep[0]?.id).toBe("2");
     expect(overflow.map((entry) => entry.id)).toEqual(["0", "1"]);
+  });
+});
+
+describe("replaceVoiceActivationSampleInList", () => {
+  it("keeps every unrelated clip when replacing at the cap", () => {
+    const samples = Array.from(
+      { length: MAX_VOICE_ACTIVATION_SAMPLES },
+      (_, index) => sample(String(index), "start"),
+    );
+    const { keep, overflow } = replaceVoiceActivationSampleInList(
+      samples,
+      "3",
+      sample("new", "start"),
+    );
+    expect(overflow).toHaveLength(0);
+    expect(keep).toHaveLength(MAX_VOICE_ACTIVATION_SAMPLES);
+    expect(keep.map((entry) => entry.id)).not.toContain("3");
+    expect(keep.map((entry) => entry.id)).toContain("new");
+    expect(keep.map((entry) => entry.id)).toContain("0");
+    expect(keep.map((entry) => entry.id)).toContain("9");
+  });
+
+  it("still applies the cap when the replaced clip is already gone", () => {
+    const samples = Array.from(
+      { length: MAX_VOICE_ACTIVATION_SAMPLES },
+      (_, index) => sample(String(index), "start"),
+    );
+    const { keep, overflow } = replaceVoiceActivationSampleInList(
+      samples,
+      "missing",
+      sample("new", "start"),
+    );
+    expect(keep).toHaveLength(MAX_VOICE_ACTIVATION_SAMPLES);
+    expect(overflow.map((entry) => entry.id)).toEqual(["0"]);
+    expect(keep.map((entry) => entry.id)).toContain("new");
   });
 });
 

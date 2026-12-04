@@ -17,6 +17,7 @@ import {
   effectiveVoiceActivationStartPhrase,
   effectiveVoiceActivationStopPhrase,
   parseVoiceActivationSamples,
+  replaceVoiceActivationSampleInList,
   serializeVoiceActivationSamples,
   validateVoiceActivationPhrases,
   type VoiceActivationSample,
@@ -333,15 +334,14 @@ export const setVoiceActivationRetainSamples = async (
 };
 
 /**
- * Records a pronunciation sample and keeps it on disk when the user chose to
- * retain samples, appending its descriptor to the preference. The matcher does
- * not train on samples, so this only stores the clip for replay and re-testing.
+ * Records one clip and writes it to disk. The caller decides whether the
+ * descriptor is appended or swapped in, so a replacement cannot push out an
+ * unrelated clip at the cap.
  */
-export const recordVoiceActivationSample = async (
-  kind: VoiceActivationSampleKind,
+const captureVoiceActivationSample = async (
   phrase: string,
-  durationMs = 4_000,
-): Promise<RecordedVoiceSample> => {
+  durationMs: number,
+): Promise<{ recorded: RecordedVoiceSample; trimmed: string }> => {
   const trimmed = phrase.trim();
   if (!trimmed) {
     throw new Error(
@@ -370,46 +370,92 @@ export const recordVoiceActivationSample = async (
       },
     },
   );
-  if (recorded.id) {
-    const descriptor: VoiceActivationSample = {
-      id: recorded.id,
-      kind,
-      durationMs: recorded.durationMs,
-      createdAt: Date.now(),
-      phrase: trimmed,
-      detected: recorded.detected,
-      transcript: recorded.heard,
-    };
-    let overflow: VoiceActivationSample[] = [];
+  return { recorded, trimmed };
+};
+
+/**
+ * Writes the descriptor for a recorded clip. A failed preference write deletes
+ * the clip, because a WAV with no descriptor can never be replayed or removed
+ * from the settings. A replacement swaps the old descriptor in the same write,
+ * so the cap never drops a clip the user did not touch.
+ */
+const persistRecordedSample = async (
+  recorded: RecordedVoiceSample,
+  kind: VoiceActivationSampleKind,
+  phrase: string,
+  replaceId?: string,
+): Promise<void> => {
+  const id = recorded.id;
+  if (!id) return;
+  const descriptor: VoiceActivationSample = {
+    id,
+    kind,
+    durationMs: recorded.durationMs,
+    createdAt: Date.now(),
+    phrase,
+    detected: recorded.detected,
+    transcript: recorded.heard,
+  };
+  let overflow: VoiceActivationSample[] = [];
+  try {
     await updateUserPreferences((preferences) => {
       const samples = parseVoiceActivationSamples(
         preferences.voiceActivationSamples,
       );
-      const capped = capVoiceActivationSamples([...samples, descriptor]);
+      const capped = replaceId
+        ? replaceVoiceActivationSampleInList(samples, replaceId, descriptor)
+        : capVoiceActivationSamples([...samples, descriptor]);
       overflow = capped.overflow;
       preferences.voiceActivationSamples = serializeVoiceActivationSamples(
         capped.keep,
       );
     }, saveError());
-    await Promise.all(
-      overflow.map((stale) =>
-        invoke("voice_activation_delete_sample", { id: stale.id }).catch(
-          (error) => {
-            getLogger().warning(
-              `Failed to delete an overflowed voice activation sample: ${error}`,
-            );
-          },
-        ),
-      ),
+  } catch (error) {
+    await invoke("voice_activation_delete_sample", { id }).catch(
+      (deleteError) => {
+        getLogger().warning(
+          `Failed to delete an unsaved voice activation sample: ${deleteError}`,
+        );
+      },
     );
+    throw error;
   }
+  await Promise.all(
+    overflow.map((stale) =>
+      invoke("voice_activation_delete_sample", { id: stale.id }).catch(
+        (error) => {
+          getLogger().warning(
+            `Failed to delete an overflowed voice activation sample: ${error}`,
+          );
+        },
+      ),
+    ),
+  );
+};
+
+/**
+ * Records a pronunciation sample and keeps it on disk when the user chose to
+ * retain samples, appending its descriptor to the preference. The matcher does
+ * not train on samples, so this only stores the clip for replay and re-testing.
+ */
+export const recordVoiceActivationSample = async (
+  kind: VoiceActivationSampleKind,
+  phrase: string,
+  durationMs = 4_000,
+): Promise<RecordedVoiceSample> => {
+  const { recorded, trimmed } = await captureVoiceActivationSample(
+    phrase,
+    durationMs,
+  );
+  await persistRecordedSample(recorded, kind, trimmed);
   return recorded;
 };
 
 export const deleteVoiceActivationSample = async (
   id: string,
 ): Promise<void> => {
-  await invoke("voice_activation_delete_sample", { id });
+  // Remove the descriptor before the file, so a failed save leaves both in
+  // place instead of a descriptor that points at a deleted clip.
   await updateUserPreferences((preferences) => {
     const samples = parseVoiceActivationSamples(
       preferences.voiceActivationSamples,
@@ -418,11 +464,16 @@ export const deleteVoiceActivationSample = async (
       samples.filter((sample) => sample.id !== id),
     );
   }, saveError());
+  await invoke("voice_activation_delete_sample", { id }).catch((error) => {
+    getLogger().warning(
+      `Failed to delete a voice activation sample file: ${error}`,
+    );
+  });
 };
 
 /**
- * Records a fresh clip for a phrase and removes the clip it replaces. A failed
- * delete is ignored because the cap may already have dropped the old file.
+ * Records a fresh clip for a phrase and swaps it in for the clip it replaces,
+ * so the count stays the same and no unrelated clip is dropped at the cap.
  */
 export const replaceVoiceActivationSample = async (
   kind: VoiceActivationSampleKind,
@@ -430,8 +481,20 @@ export const replaceVoiceActivationSample = async (
   previousId: string,
   durationMs = 4_000,
 ): Promise<RecordedVoiceSample> => {
-  const recorded = await recordVoiceActivationSample(kind, phrase, durationMs);
-  await deleteVoiceActivationSample(previousId).catch(() => undefined);
+  const { recorded, trimmed } = await captureVoiceActivationSample(
+    phrase,
+    durationMs,
+  );
+  await persistRecordedSample(recorded, kind, trimmed, previousId);
+  if (recorded.id) {
+    await invoke("voice_activation_delete_sample", { id: previousId }).catch(
+      (error) => {
+        getLogger().warning(
+          `Failed to delete the replaced voice activation sample: ${error}`,
+        );
+      },
+    );
+  }
   return recorded;
 };
 
