@@ -358,8 +358,17 @@ export const beginEditWatch = (text: string): void => {
   // Deliberately not part of `clearVisibleProposalId`: a TTL expiry clears the
   // store proposal while the prompt is still up, and that click has to stay
   // answerable. Only a supersession dismisses.
+  //
+  // The dismissal is conditional on a proposal actually being up. An
+  // unconditional dismiss would also remove whatever toast the current
+  // dictation just showed (for example a clipboard-fallback Copy toast,
+  // which is enqueued during the paste that precedes this watch), and would
+  // advance the toast generation, invalidating that toast's action.
+  const hadVisibleProposal = visibleProposalId !== null;
   clearVisibleProposalId();
-  runToast(dismissToast());
+  if (hadVisibleProposal) {
+    runToast(dismissToast());
+  }
   // Fire and forget. captureBaseline swallows its own errors, so this cannot
   // surface as an unhandled rejection.
   void captureBaseline(snapshot);
