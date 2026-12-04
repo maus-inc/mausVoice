@@ -756,7 +756,7 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         Some(ctx.text_extents(text).width + FLASH_ACTION_PADDING_H * 2.0)
     };
     let is_copy =
-        rust_pill_shared::flash_banner::is_copy_action(state.flash_action_id.borrow().as_deref());
+        rust_pill_shared::flash_banner::is_copy_action(state.flash_action.borrow().as_deref());
     let widths = (
         preferred_w,
         if is_copy && action_text.is_some() {

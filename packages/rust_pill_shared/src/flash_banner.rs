@@ -360,7 +360,6 @@ pub struct FlashBannerLayout {
 /// button, because each paints a different hit action. Naming them here means
 /// the order the layout reports them in, and the action each one registers, are
 /// decided once rather than in each of the three draw sites.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// Width of the square icon-only Copy button on the flash banner.
 pub const FLASH_COPY_ICON_WIDTH: f64 = 22.0;
 
@@ -372,6 +371,7 @@ pub fn is_copy_action(action_id: Option<&str>) -> bool {
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BannerButton {
     /// The accept button, on the banner's right edge.
     Action,

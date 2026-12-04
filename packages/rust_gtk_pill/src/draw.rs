@@ -1017,7 +1017,7 @@ fn draw_flash_message(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
         Some((w as f64 + FLASH_ACTION_PADDING_H * 2.0, l))
     };
     let is_copy =
-        rust_pill_shared::flash_banner::is_copy_action(state.flash_action_id.borrow().as_deref());
+        rust_pill_shared::flash_banner::is_copy_action(state.flash_action.borrow().as_deref());
     let action_button = button(action_text);
     let reject_button = button(reject_text);
     let (action_w, reject_w) = (
