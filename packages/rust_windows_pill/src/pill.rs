@@ -601,8 +601,21 @@ unsafe fn on_wm_lbuttonup(hwnd: HWND, lparam: LPARAM) -> LRESULT {
             state.long_press_elapsed.set(0.0);
             // The button is up, so hover stops being pinned.
             state.pointer_down.set(false);
-            // Only fire click if the user wasn't dragging
-            if !was_dragging && !state.drag_cancelled.get() {
+            // Only fire the click when this release is one. `was_dragging` alone
+            // misses the fast flick: arming happens in the frame tick, so a press
+            // that crossed the slop and came up between two ticks never armed and
+            // the click would run at the end of a drag. The rule is shared so the
+            // three platforms cannot disagree about what a click is.
+            let is_click = rust_pill_shared::release_is_a_click(
+                was_dragging,
+                state.drag_cancelled.get(),
+                (
+                    state.long_press_start_x.get(),
+                    state.long_press_start_y.get(),
+                ),
+                (x, y),
+            );
+            if is_click {
                 let (x, y) = state.pointer_to_canvas(x, y);
                 input::handle_click(state, x, y);
             }

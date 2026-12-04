@@ -1964,6 +1964,34 @@ pub fn moved_past_drag_slop(start: (f64, f64), now: (f64, f64)) -> bool {
     dx * dx + dy * dy > DRAG_SLOP * DRAG_SLOP
 }
 
+/// Whether a release should run the click action for the press that ended here.
+///
+/// Two separate things can withdraw a click, and they are not the same test:
+///
+/// * the gesture armed as a drag, in which case the release is the end of a drag
+///   and not a click at all; and
+/// * the press travelled past [`DRAG_SLOP`] but was released before the frame
+///   tick that would have armed it. A fast flick can begin and end between two
+///   ticks, so the tick never runs and the gesture is still unarmed at release
+///   time -- but the user dragged, and firing the click would run the action at
+///   the end of a gesture they do not think of as a click.
+///
+/// Every platform had the first check and only the first, so all three could
+/// fire a click at the end of a fast drag. Testing the distance as well makes
+/// the release agree with the press that produced it, whichever tick it landed
+/// between.
+///
+/// `start` and `now` are the same pair [`moved_past_drag_slop`] takes, in the
+/// caller's own space.
+pub fn release_is_a_click(
+    armed_as_drag: bool,
+    cancelled: bool,
+    start: (f64, f64),
+    now: (f64, f64),
+) -> bool {
+    !armed_as_drag && !cancelled && !moved_past_drag_slop(start, now)
+}
+
 /// How far the long-press outline has filled, from 0 to 1.
 ///
 /// The ramp only starts once [`LONG_PRESS_HOLD_DELAY`] has elapsed, so a quick
@@ -3223,6 +3251,38 @@ mod tests {
                 "({dx}, {dy}) should be a drag"
             );
         }
+    }
+
+    /// A fast flick that was released before the tick that would have armed it is
+    /// still a drag, so it must not run the click action.
+    ///
+    /// This was the shared defect: all three platforms suppressed the click on
+    /// `dragging` alone, and `dragging` is only set from the frame tick. A press
+    /// that crossed the slop and came up between two ticks was reported as a
+    /// click at the end of a gesture the user made as a drag. The unarmed-but-
+    /// moved case is the one this predicate exists for; the armed case is kept
+    /// beside it so a regression that dropped either check fails here.
+    #[test]
+    fn a_flick_released_before_it_armed_is_not_a_click() {
+        let start = (100.0, 100.0);
+        let gone = (100.0 + DRAG_SLOP * 4.0, 100.0);
+        // The defect: unarmed, not cancelled, released well past the slop.
+        assert!(
+            !release_is_a_click(false, false, start, gone),
+            "a release past the slop must not run the click action"
+        );
+        // Armed as a drag, even released where it started -- the tick may have
+        // armed it before any motion was reported to the release handler.
+        assert!(!release_is_a_click(true, false, start, start));
+        // Cancelled.
+        assert!(!release_is_a_click(false, true, start, start));
+        // And the case that must still click: an unarmed, uncancelled release
+        // that never moved. Without this the predicate could return false always.
+        assert!(release_is_a_click(false, false, start, start));
+        // A release inside the slop is a click, not a drag: the slope is symmetric
+        // and the boundary is what `moved_past_drag_slop` already defines.
+        let inside = (100.0 + DRAG_SLOP * 0.5, 100.0);
+        assert!(release_is_a_click(false, false, start, inside));
     }
 
     #[test]

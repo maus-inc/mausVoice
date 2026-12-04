@@ -2021,6 +2021,18 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // its own drags.
     assert.match(source.sharedPill, /pub const DRAG_SLOP: f64 = 8\.0;/);
     assert.match(source.sharedPill, /pub fn moved_past_drag_slop\(/);
+    // A release is a click only if the press never moved, whichever tick it
+    // landed between. Every platform used to suppress the click on `dragging`
+    // alone, and arming happens in the frame tick -- so a fast flick released
+    // before that tick ran the click action at the end of a drag.
+    assert.match(source.sharedPill, /pub fn release_is_a_click\(/);
+    for (const name of ["gtkPill", "macPill", "windowsPill"]) {
+      assert.match(
+        source[name],
+        /rust_pill_shared::release_is_a_click\(/,
+        `${name}: the release runs a click without asking whether the press moved`,
+      );
+    }
     for (const name of ["gtkPill", "macPill", "windowsPill"]) {
       assert.match(
         source[name],
@@ -3238,7 +3250,14 @@ describe("native gesture adapter contracts", () => {
       assert.ok(reset.includes(`${state}.drag_cancelled.set(true)`));
       if (platform === "gtk")
         assert.match(reset, /x11_release_persisted\.set\(true\)/);
-      assert.match(pill, /if !was_dragging && !.*drag_cancelled\.get\(\)/);
+      // The click is gated on the shared rule, which also asks whether the press
+      // moved -- `was_dragging` alone lets a fast flick click.
+      assert.match(pill, /rust_pill_shared::release_is_a_click\(/);
+      assert.doesNotMatch(
+        pill,
+        /if !was_dragging && !.*drag_cancelled\.get\(\)/,
+        `${platform}: the click is gated on dragging alone again`,
+      );
     });
   }
 
@@ -3341,7 +3360,10 @@ describe("native gesture adapter contracts", () => {
     assert.match(cancel, /end_drag\(hwnd, state, false\)/);
     assert.match(cancel, /state\.drag_motion\.borrow_mut\(\)\.reset\(\)/);
     assert.match(cancel, /state\.drag_cancelled\.set\(true\)/);
-    assert.match(
+    // Gated on the shared rule, which asks whether the press moved as well:
+    // `was_dragging` alone lets a fast flick click at the end of a drag.
+    assert.match(source.windowsPill, /rust_pill_shared::release_is_a_click\(/);
+    assert.doesNotMatch(
       source.windowsPill,
       /if !was_dragging && !state\.drag_cancelled\.get\(\)/,
     );

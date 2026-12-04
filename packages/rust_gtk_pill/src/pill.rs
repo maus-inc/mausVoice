@@ -952,7 +952,19 @@ fn finish_release(state: &Rc<PillState>, window: &gtk::Window, x: f64, y: f64) {
     // through the shared teardown, so the button-release path and the frame-tick
     // missed-release backstop cannot drift apart.
     clear_pointer_pin(state, window);
-    if !was_dragging && !state.drag_cancelled.get() {
+    // `was_dragging` alone misses the fast flick: arming happens in the frame
+    // tick, so a press that crossed the slop and came up between two ticks never
+    // armed and the click would run at the end of a drag. Shared rule, so the
+    // three platforms cannot disagree about what a click is.
+    if rust_pill_shared::release_is_a_click(
+        was_dragging,
+        state.drag_cancelled.get(),
+        (
+            state.long_press_start_x.get(),
+            state.long_press_start_y.get(),
+        ),
+        (x, y),
+    ) {
         input::handle_click(state, x, y);
     }
     // Hover was pinned for the duration of the gesture; re-probe against the

@@ -725,14 +725,34 @@ extern "C" fn mouse_up(_this: &Object, _sel: Sel, event: id) {
     with_ctx(|ctx| {
         // Track whether we were dragging (to suppress click on release)
         let was_dragging = ctx.state.dragging.get();
+        // Where the press ended, in the same screen space `mouse_down` stored its
+        // start in, so the release can apply the same slop test the tick does. A
+        // fast flick can begin and end between two ticks: the tick that arms the
+        // drag never runs, `dragging` is still false, and the click would fire at
+        // the end of a gesture the user made as a drag.
+        let released_in_screen = unsafe {
+            let loc: NSPoint = msg_send![event, locationInWindow];
+            let screen: NSPoint = msg_send![ctx.window, convertPointToScreen: loc];
+            (screen.x, screen.y)
+        };
         // End the gesture and start the release settle (if still dragging)
         // through the shared teardown, so the mouseUp path and the frame-tick
         // missed-release backstop cannot drift apart.
         let now = drag_now();
         end_drag(&ctx.state, ctx.window, now);
 
-        // Only fire click if the user wasn't dragging
-        if !was_dragging && !ctx.state.drag_cancelled.get() {
+        // Only fire the click when this release is one. The rule lives in the shared
+        // crate so the three platforms cannot disagree about what a click is.
+        let is_click = rust_pill_shared::release_is_a_click(
+            was_dragging,
+            ctx.state.drag_cancelled.get(),
+            (
+                ctx.state.long_press_start_x.get(),
+                ctx.state.long_press_start_y.get(),
+            ),
+            released_in_screen,
+        );
+        if is_click {
             unsafe {
                 let loc: NSPoint = msg_send![event, locationInWindow];
                 let view_loc = convert_point_to_view((_this as *const Object).cast_mut(), loc);
