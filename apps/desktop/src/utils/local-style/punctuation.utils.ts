@@ -1113,6 +1113,13 @@ export const restorePunctuation = (
     capitalize?: boolean;
     /** The dictation language. Every cue in this pass is English. */
     language?: string;
+    /**
+     * False keeps a question from gaining a mark it was not dictated with.
+     * The structured formats still restore their boundaries, but the
+     * punctuation toggle decides whether the last sentence is read as a
+     * question.
+     */
+    inferQuestionMark?: boolean;
   } = {},
 ): { text: string; ruleIds: string[] } => {
   const trimmed = text.trim();
@@ -1148,7 +1155,9 @@ export const restorePunctuation = (
     ? sentences.text.slice(lastSpan.start, lastSpan.end)
     : "";
   const tailTokens = tokenize(tail);
-  const isQuestion = opensQuestion(tailTokens, 0, tailTokens.length);
+  const inferQuestionMark = options.inferQuestionMark ?? true;
+  const isQuestion =
+    inferQuestionMark && opensQuestion(tailTokens, 0, tailTokens.length);
   const finalText = isQuestion
     ? withTrailingMark(sentences.text, "?")
     : sentences.text;

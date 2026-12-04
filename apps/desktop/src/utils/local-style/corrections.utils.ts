@@ -1472,6 +1472,7 @@ const restoreBoundaries = (
     // this pass exists to prevent. Prose keeps the speaker's case.
     capitalize: true,
     language: context.language,
+    inferQuestionMark: profile.grammar.punctuation,
   });
   trace.push(...restored.ruleIds);
   return restored.text;

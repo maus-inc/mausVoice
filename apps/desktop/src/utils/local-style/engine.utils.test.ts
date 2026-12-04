@@ -696,4 +696,17 @@ describe("profile controls", () => {
       "we need tests",
     );
   });
+
+  it("does not infer a question mark in an email with punctuation off", () => {
+    expect(
+      run("can you send the file", {
+        format: "email",
+        grammar: { punctuation: false },
+      }),
+    ).not.toMatch(/\?/u);
+  });
+
+  it("still infers the question mark in an email with punctuation on", () => {
+    expect(run("can you send the file", { format: "email" })).toMatch(/\?$/u);
+  });
 });

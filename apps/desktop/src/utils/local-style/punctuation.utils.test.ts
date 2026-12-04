@@ -8,12 +8,14 @@ const restore = (
     terms?: readonly string[];
     capitalize?: boolean;
     language?: string;
+    inferQuestionMark?: boolean;
   } = {},
 ): string =>
   restorePunctuation(text, options.terms ?? [], {
     listMode: options.listMode ?? false,
     capitalize: options.capitalize,
     language: options.language,
+    inferQuestionMark: options.inferQuestionMark,
   }).text;
 
 describe("restorePunctuation", () => {
@@ -261,5 +263,12 @@ describe("restorePunctuation", () => {
         listMode: true,
       }),
     ).toBe("We shipped the build.\n\nWe checked the logs");
+  });
+
+  it("leaves a question unmarked when the inference is off", () => {
+    expect(
+      restore("can you send the file", { inferQuestionMark: false }),
+    ).not.toMatch(/\?$/u);
+    expect(restore("can you send the file")).toMatch(/\?$/u);
   });
 });
