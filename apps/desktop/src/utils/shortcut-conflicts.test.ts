@@ -59,7 +59,7 @@ describe("getActionsOverlappingCombos", () => {
       getActionsOverlappingCombos(
         state,
         [["KeyB"]],
-        (name) => name !== "dictate",
+        (binding) => binding.actionName !== "dictate",
       ),
     ).toEqual(["dictate"]);
   });
@@ -69,14 +69,42 @@ describe("getActionsOverlappingCombos", () => {
       { id: "1", actionName: "dictate", keys: ["KeyA"] },
       { id: "2", actionName: "dictate", keys: ["KeyB"] },
     ]);
-    // The dictation-language save rewrites the first dictate binding and
-    // re-inserts the rest, so only the first is the draft's own.
-    const ownsFirst = (name: string, index: number) =>
-      name === "dictate" && index === 0;
+    // The dictation-language save rewrites one dictate row and re-inserts the
+    // rest, so only that row is the draft's own. It is named by id, not by its
+    // position in the list.
+    const ownsFirst = (binding: { id: string }) => binding.id === "1";
     expect(getActionsOverlappingCombos(state, [["KeyB"]], ownsFirst)).toEqual([
       "dictate",
     ]);
     expect(getActionsOverlappingCombos(state, [["KeyA"]], ownsFirst)).toEqual(
+      [],
+    );
+  });
+
+  it("keeps counting a binding when a cleared row sorts before it", () => {
+    const state = stateWith([
+      { id: "a", actionName: "dictate", keys: [] },
+      { id: "b", actionName: "dictate", keys: ["KeyB"] },
+    ]);
+    // The save rewrites row a, the cleared one, and keeps row b. A position in
+    // the filtered combo list would call b the first binding and hide it.
+    const ownsRowA = (binding: { id: string }) => binding.id === "a";
+    expect(getActionsOverlappingCombos(state, [["KeyB"]], ownsRowA)).toEqual([
+      "dictate",
+    ]);
+  });
+
+  it("names the row the save replaces even when store order differs", () => {
+    const state = stateWith([
+      { id: "z", actionName: "dictate", keys: ["KeyA"] },
+      { id: "a", actionName: "dictate", keys: ["KeyB"] },
+    ]);
+    // Store order puts z first; the save sorts by id and rewrites a.
+    const ownsRowA = (binding: { id: string }) => binding.id === "a";
+    expect(getActionsOverlappingCombos(state, [["KeyA"]], ownsRowA)).toEqual([
+      "dictate",
+    ]);
+    expect(getActionsOverlappingCombos(state, [["KeyB"]], ownsRowA)).toEqual(
       [],
     );
   });
@@ -127,8 +155,8 @@ describe("getActionsOverlappingCombos", () => {
       { id: "1", actionName: "switch-to-style:a", keys: ["KeyA"] },
       { id: "2", actionName: "cancel-transcription", keys: ["KeyA"] },
     ]);
-    const found = getActionsOverlappingCombos(state, [["KeyA"]], (name) =>
-      name.startsWith("switch-to-style:"),
+    const found = getActionsOverlappingCombos(state, [["KeyA"]], (binding) =>
+      binding.actionName.startsWith("switch-to-style:"),
     );
     expect(found).toEqual(["cancel-transcription"]);
   });

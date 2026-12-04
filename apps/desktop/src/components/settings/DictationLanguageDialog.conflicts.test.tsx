@@ -124,6 +124,39 @@ it("names a second dictate binding the save keeps", () => {
   }
 });
 
+it("names a kept binding when a cleared dictate row sorts before it", () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.settings.dictationLanguageDialogOpen = true;
+  setAppState(state, true);
+  produceAppState((draft) => {
+    // The cleared row has the lower id, so the save rewrites it and keeps the
+    // bound one. A position in the filtered combo list would call the bound
+    // row the primary and hide the overlap it still causes.
+    draft.hotkeyById["a-cleared"] = {
+      id: "a-cleared",
+      actionName: "dictate",
+      keys: [],
+    };
+    draft.hotkeyById["b-bound"] = {
+      id: "b-bound",
+      actionName: "dictate",
+      keys: ["KeyB"],
+    };
+    draft.hotkeyById["es"] = {
+      id: "es",
+      actionName: "additional-language:es",
+      keys: ["KeyB"],
+    };
+  });
+  const { text, cleanup } = renderDialog();
+  try {
+    expect(text()).toContain("Overlaps with");
+    expect(text()).toContain("Hold to dictate");
+  } finally {
+    cleanup();
+  }
+});
+
 it("names the kept second binding on the primary row too", () => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.settings.dictationLanguageDialogOpen = true;

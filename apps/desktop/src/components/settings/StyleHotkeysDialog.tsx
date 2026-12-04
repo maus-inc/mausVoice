@@ -58,8 +58,8 @@ const styleRowLabel = (row: StyleHotkeyRow): ShortcutConflictLabel => ({
 // The save sends one row per style and replace_hotkeys_by_prefix deletes the
 // whole prefix family before inserting them, with no untouched rows carried
 // over, so the draft alone decides conflicts inside this family.
-const ownsStyleAction = (actionName: string): boolean =>
-  actionName.startsWith(SWITCH_TO_STYLE_HOTKEY_PREFIX);
+const ownsStyleAction = (binding: Hotkey): boolean =>
+  binding.actionName.startsWith(SWITCH_TO_STYLE_HOTKEY_PREFIX);
 
 const STYLE_HOTKEY_SKELETON_WIDTHS = ["42%", "56%", "36%", "48%"] as const;
 

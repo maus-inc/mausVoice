@@ -13,6 +13,7 @@ import {
   ADDITIONAL_LANGUAGE_HOTKEY_PREFIX,
   DICTATE_HOTKEY,
   getAdditionalLanguageActionName,
+  getDictationPrimaryRowId,
   syncHotkeyCombosToNative,
 } from "../../utils/keyboard.utils";
 import type { LocalDataWriteLease } from "../../utils/local-data-write-gate";
@@ -154,8 +155,9 @@ export const saveDictationLanguageSettings = async (
       const expectedGroup = snapshot
         ? snapshot.filter(isDictationGroupRow).sort(byId)
         : group;
+      const primaryRowId = getDictationPrimaryRowId(group);
       const existingPrimary = group.find(
-        (hotkey) => hotkey.actionName === DICTATE_HOTKEY,
+        (hotkey) => hotkey.id === primaryRowId,
       );
       const primaryHotkey: Hotkey = {
         id: existingPrimary?.id ?? createId(),

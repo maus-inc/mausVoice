@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import type { Hotkey } from "@maus-inc/types";
 import { useAppStore } from "../../store";
 import {
   getActionsOverlappingCombos,
@@ -43,8 +44,7 @@ export const useHotkeyConflictLabels = (
  * overlaps, in the same order, with the same shared predicate the shortcuts
  * dialog uses. `labelForRow` names and identifies a fellow draft row (a style
  * name, a language label, the primary dictation title); `ownsBinding` selects
- * the saved bindings the dialog's save replaces, by action and by position
- * among that action's saved combos.
+ * the saved bindings the dialog's save replaces, by the saved row itself.
  *
  * What a save replaces was read in the save path, not assumed from the SQL
  * alone. The style save sends one row per style and replace_hotkeys_by_prefix
@@ -64,7 +64,7 @@ export const useShortcutRowConflictLabels = <Row>(
   rows: Row[],
   keysOf: (row: Row) => string[],
   labelForRow: (row: Row, index: number) => ShortcutConflictLabel,
-  ownsBinding: (actionName: string, bindingIndex: number) => boolean,
+  ownsBinding: (binding: Hotkey) => boolean,
 ): ShortcutConflictLabel[][] => {
   const hotkeyById = useAppStore((state) => state.hotkeyById);
   const toneById = useAppStore((state) => state.toneById);

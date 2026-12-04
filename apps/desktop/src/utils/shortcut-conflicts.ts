@@ -1,3 +1,4 @@
+import type { Hotkey } from "@maus-inc/types";
 import type { AppState } from "../state/app.state";
 import { getHotkeyCombosForAction } from "./keyboard.utils";
 
@@ -34,14 +35,10 @@ const actionsWithSavedCombos = (state: AppState): Set<string> =>
       .map((hotkey) => hotkey.actionName),
   );
 
-/** The saved combos of an action the caller has not already accounted for. */
-const unexcludedCombos = (
-  state: AppState,
-  actionName: string,
-  isExcluded: (actionName: string, bindingIndex: number) => boolean,
-): string[][] =>
-  getHotkeyCombosForAction(state, actionName).filter(
-    (_combo, index) => !isExcluded(actionName, index),
+/** The action's saved bindings, which are the only ones a save can replace. */
+const savedBindings = (state: AppState, actionName: string): Hotkey[] =>
+  Object.values(state.hotkeyById).filter(
+    (hotkey) => hotkey.actionName === actionName && hotkey.keys.length > 0,
   );
 
 /**
@@ -50,22 +47,26 @@ const unexcludedCombos = (
  * shortcuts dialog's established warning scope; an unconfigured action's
  * platform default is not treated as a counterpart here.
  *
- * The exclusion is per binding, named by its action and its position among that
- * action's saved combos, not per action. An action can hold several bindings and
- * a draft does not necessarily replace all of them: the dictation-language save
- * rewrites the first "Hold to dictate" binding and re-inserts the others
+ * The exclusion is per binding, named by the saved row itself, not per action
+ * and not by position in a filtered list. An action can hold several bindings
+ * and a draft does not necessarily replace all of them: the dictation-language
+ * save rewrites one "Hold to dictate" row and re-inserts the others
  * (untouchedDictationRows in save-dictation-language-settings.ts), so a draft
- * that displays only the first must still warn about the rest.
+ * that displays only one must still warn about the rest. The row identity is
+ * what the save keys on, so a cleared row or a store order that differs from id
+ * order cannot shift which binding is treated as the draft's own.
  */
 export const getActionsOverlappingCombos = (
   state: AppState,
   combos: string[][],
-  isExcluded: (actionName: string, bindingIndex: number) => boolean,
+  isExcluded: (binding: Hotkey) => boolean,
 ): string[] => {
   if (combos.length === 0) return [];
   const conflicting = new Set<string>();
   for (const actionName of actionsWithSavedCombos(state)) {
-    const saved = unexcludedCombos(state, actionName, isExcluded);
+    const saved = savedBindings(state, actionName)
+      .filter((hotkey) => !isExcluded(hotkey))
+      .map((hotkey) => hotkey.keys);
     if (saved.length > 0 && anyOverlap(combos, saved)) {
       conflicting.add(actionName);
     }
@@ -81,7 +82,7 @@ export const getConflictingActionNames = (
   getActionsOverlappingCombos(
     state,
     getHotkeyCombosForAction(state, actionName),
-    (name) => name === actionName,
+    (binding) => binding.actionName === actionName,
   );
 
 /**

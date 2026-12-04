@@ -14,7 +14,14 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { getAppState, produceAppState, useAppStore } from "../../store";
 import type { Hotkey } from "@maus-inc/types";
@@ -23,6 +30,7 @@ import {
   ADDITIONAL_LANGUAGE_HOTKEY_PREFIX,
   DICTATE_HOTKEY,
   getAdditionalLanguageEntries,
+  getDictationPrimaryRowId,
   getHotkeyCombosForAction,
 } from "../../utils/keyboard.utils";
 import {
@@ -160,19 +168,18 @@ const languageRowLabel = (
 });
 
 // What the save replaces, read in save-dictation-language-settings.ts rather
-// than inferred from the DELETE alone: it rewrites the primary dictate binding
-// and every additional-language row, but untouchedDictationRows collects the
-// other dictate bindings and passes them back into the same replace, so those
-// survive the commit. The draft therefore owns the first dictate binding and
-// the whole additional-language family, and a second "Hold to dictate" binding
-// added through Keyboard shortcuts stays a counterpart worth naming.
-const ownsDictationBinding = (
-  actionName: string,
-  bindingIndex: number,
-): boolean =>
-  actionName === DICTATE_HOTKEY
-    ? bindingIndex === 0
-    : actionName.startsWith(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX);
+// than inferred from the DELETE alone: it rewrites one dictate row and every
+// additional-language row, but untouchedDictationRows collects the other dictate
+// bindings and passes them back into the same replace, so those survive the
+// commit. The draft therefore owns that one dictate row and the whole
+// additional-language family, and a second "Hold to dictate" binding added
+// through Keyboard shortcuts stays a counterpart worth naming.
+//
+// The row is named by id, using the same rule the save uses, because a position
+// in the filtered combo list is not that row: a cleared dictate row is dropped
+// from the list, and store order need not match the id order the save sorts by.
+const ownsAdditionalLanguage = (binding: Hotkey): boolean =>
+  binding.actionName.startsWith(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX);
 
 const useLanguageDraft = (open: boolean) => {
   const storePrimaryLanguage = useAppStore((state) => {
@@ -312,6 +319,16 @@ export const DictationLanguageDialog = () => {
     }
   };
 
+  // The dictate row the save rewrites, by the save's own id-ordered rule. A
+  // primitive selector keeps this stable across store ticks.
+  const primaryRowId = useAppStore((state) =>
+    getDictationPrimaryRowId(Object.values(state.hotkeyById)),
+  );
+  const ownsDictationBinding = useCallback(
+    (binding: Hotkey) =>
+      ownsAdditionalLanguage(binding) || binding.id === primaryRowId,
+    [primaryRowId],
+  );
   const rowConflictLabels = useShortcutRowConflictLabels(
     rows,
     languageRowKeys,
