@@ -287,6 +287,67 @@ describe("clipboard fallback pill action", () => {
     ).resolves.toBe("next write");
   });
 
+  it("keeps the Copy action while a paste waits behind it on the clipboard queue", async () => {
+    // A paste queued behind the Copy runs after the clipboard has already been
+    // written, so the outcome the user sees must be the newer transcript, not
+    // the one the Copy held.
+    await showFallbackNotification("copy transcript");
+    const writes: string[] = [];
+    let releaseCopy!: () => void;
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "copy_to_clipboard") {
+        writes.push("copy");
+        return new Promise<void>((resolve) => {
+          releaseCopy = resolve;
+        });
+      }
+      if (command === "paste") writes.push("paste");
+      return Promise.resolve(undefined);
+    });
+
+    const copying = copyClipboardFallbackTranscript("clipboard-1");
+    await Promise.resolve();
+    const pasting = runClipboardWriteInOrder(async () => {
+      writes.push("paste-start");
+    });
+    await Promise.resolve();
+    // The paste cannot overtake the Copy that is already writing.
+    expect(writes).toEqual(["copy"]);
+
+    releaseCopy();
+    await Promise.all([copying, pasting]);
+    expect(writes).toEqual(["copy", "paste-start"]);
+    expect(clipboardWrites()).toHaveLength(1);
+  });
+
+  it("finishes the copy it started even when a newer output completes mid-write", async () => {
+    // Output persistence has its own timing: it can commit while the chip's
+    // clipboard write is still in flight. The write was requested against a
+    // transcript the user had in front of them, so it completes; what must not
+    // happen is the action surviving afterwards as a clickable payload.
+    await showFallbackNotification("copy transcript");
+    let releaseCopy!: () => void;
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "copy_to_clipboard") {
+        return new Promise<void>((resolve) => {
+          releaseCopy = resolve;
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    const copying = copyClipboardFallbackTranscript("clipboard-1");
+    await vi.waitFor(() => expect(releaseCopy).toBeTypeOf("function"));
+
+    const newerGeneration = beginClipboardFallbackOutput();
+    completeClipboardFallbackOutput(newerGeneration);
+    releaseCopy();
+    await copying;
+
+    // The write the user asked for still lands, and it lands once.
+    expect(clipboardWrites()).toEqual([{ text: "copy transcript" }]);
+  });
+
   it("keeps the newer Copy action when an older output finishes late", async () => {
     await showFallbackNotification("first transcript");
     const olderPendingGeneration = beginClipboardFallbackOutput();
