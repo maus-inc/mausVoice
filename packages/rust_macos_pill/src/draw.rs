@@ -757,12 +757,8 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     };
     let glyph = flash_action_glyph(state.flash_action.borrow().as_deref());
     let (pill_x, pill_y, pill_w, _) = pill_position(state, ww, wh);
-    // The banner may use the whole window, and it is laid out in the painter's
-    // own space, which `draw_all` has already shifted by `content_offset`. So the
-    // surface is the room the painter actually fills rather than the pill's own
-    // box, which used to cap a dictation toast at 196 units in a 600-unit window.
-    // `resolve_flash_frame` builds that surface from the painter's width and the
-    // offset, so the two cannot disagree here.
+    // The surface is built inside `resolve_flash_frame` from the painter's
+    // width and its content offset, so it matches the window that clips it.
     let (layout, scale, alpha, (center_x, center_y)) =
         rust_pill_shared::flash_banner::resolve_flash_frame(
             &message,
