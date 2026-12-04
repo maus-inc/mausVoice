@@ -2070,10 +2070,19 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
     // The query is an IPC round-trip that walks every on-screen window, so it is
     // gated: only the measurement is polled, and the shape it produces still
     // springs at frame rate.
-    // Declared outside the poll gate: the geometry walk that fills it runs at the poll
-    // interval, but the travel sample below is taken every frame, so the two cannot share
-    // a scope. Left `None` on frames where nothing was measured.
-    let mut travelled_from = None;
+    // The pill's screen rect, every frame, before the poll gate. Travel is a per-frame
+    // quantity and the gate is a half-second timer -- sampling travel inside it measured
+    // a 0.5 s displacement against a 0.25 s staleness cap, so every sample was discarded
+    // as a stall and the silhouette never leaned on this backend at all. GTK and Windows
+    // sample outside the gate for the same reason.
+    let travelled_from = unsafe {
+        let frame = window_frame(window);
+        let (px, py, pw, ph) =
+            draw::pill_position(state, state.draw_width.get(), state.draw_height.get());
+        let (cox, coy) = state.content_offset();
+        let pill = pill_screen_rect(frame, (cox, coy), (px, py, pw, ph), primary_top_or(frame));
+        Some((pill.x, pill.y))
+    };
     if state.boundary.borrow().is_due(now) {
         state.boundary.borrow().note_poll(now);
         let contact = unsafe {
@@ -2101,7 +2110,6 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
                 pill.width,
                 pill.height,
             );
-            travelled_from = Some((pill_rect.x, pill_rect.y));
             // The screen-edge half is measured against the *visible* frame, which is
             // the rectangle the drag clamp actually holds the pill inside, so a press
             // aimed at the Dock or the menu bar reports at its real resting line. The

@@ -277,6 +277,8 @@ const PATHS = [
   ["sharedHover", "packages/rust_pill_shared/src/hover.rs"],
   ["sharedDrag", "packages/rust_pill_shared/src/drag.rs"],
   ["sharedSpring", "packages/rust_pill_shared/src/spring.rs"],
+  ["sharedBoundary", "packages/rust_pill_shared/src/boundary.rs"],
+  ["sharedContour", "packages/rust_pill_shared/src/contour.rs"],
   ["macDraw", "packages/rust_macos_pill/src/draw.rs"],
   ["macInput", "packages/rust_macos_pill/src/input.rs"],
   ["gtkDraw", "packages/rust_gtk_pill/src/draw.rs"],
@@ -4606,11 +4608,10 @@ describe("native gesture adapter contracts", () => {
     // numbers now arrive through `BodyPaint`, whose `paint()` reads `content` and
     // nothing else, so the guarantee is asserted once in the shared crate and here as
     // "the renderer takes the shared paint, not its own field reads".
-    assert.match(source.gtkDraw, /let \(bx, by, bw, bh, fill\) = paint\.cols\(\);/);
     // `paint()` is no longer called at the call site: `body_paint_for` unpacks it, so
-    // the guarantee that the renderer takes the shared paint is now the one-line
-    // destructure of it -- assert that, and that the renderer never re-derives the
-    // numbers from the plan's own fields.
+    // the guarantee that the renderer takes the shared paint is now this one-line
+    // destructure of it, and the renderer never re-derives the numbers from the plan's
+    // own fields.
     assert.match(source.gtkDraw, /let \(bx, by, bw, bh, fill\) = paint\.cols\(\);/);
     assert.doesNotMatch(
       source.gtkDraw,
@@ -4628,6 +4629,55 @@ describe("native gesture adapter contracts", () => {
       )[1]
       .split("drag.end_drag(")[0];
     assert.match(fixture, /edge_work: None/);
+  });
+
+  it("samples pill travel every frame on every backend, not on the window-poll clock", () => {
+    // Travel is per-frame and the window poll is a half-second timer. A sample taken on
+    // the poll clock spans 0.5 s, which is over `TRAVEL_MAX_SAMPLE_SECONDS` (0.25), so
+    // every one is dropped as a stall and the silhouette never leans. That was macOS.
+    const macTick = source.macApp.slice(source.macApp.indexOf("let travelled_from"));
+    assert.match(source.macApp, /let travelled_from = unsafe \{/);
+    assert.match(
+      source.macApp,
+      /\}\s*;\s*if state\.boundary\.borrow\(\)\.is_due\(now\)/,
+      "macOS samples travel inside the poll gate again",
+    );
+    assert.doesNotMatch(
+      macTick,
+      /is_due\(now\)[^}]*travelled_from = Some/,
+      "macOS assigns the travel origin from inside the poll gate",
+    );
+    // GTK and Windows were already right; pin them so the three stay together.
+    assert.match(source.gtkPill, /note_travel\(cx, cy, dt\)/);
+    assert.match(source.windowsPill, /note_travel\(pill_rect\.x, pill_rect\.y, dt\)/);
+  });
+
+  it("registers the click region from the body, not the tightened content rect", () => {
+    // A press pulls the content rect inward on the axis that gave way. A hit region
+    // built from it shrinks away from the edge the pointer is on: the strip between
+    // the content rect and the painted silhouette stays visible but dispatches
+    // nothing. The body rect is the footprint the user can see, so both renderers that
+    // register a body click region must read `paint.body()` and not `bx..bh`.
+    for (const platform of ["gtk", "windows"]) {
+      const source_ = source[`${platform}Draw`];
+      const draw = source_.slice(source_.indexOf("fn draw_pill("));
+      const body = draw.slice(0, draw.indexOf("\n}\n"));
+      assert.match(
+        body,
+        /let \(body_x, body_y, body_w, body_h\) = paint\.body\(\);/,
+        `${platform}: the click region does not read the body rect`,
+      );
+      assert.match(
+        body,
+        /ClickRegion \{\s*x: body_x,\s*y: body_y,\s*w: body_w,\s*h: body_h,/,
+        `${platform}: the click region is built from the content rect`,
+      );
+    }
+    // The shared crate is where the distinction is made, so it is asserted there too.
+    assert.match(
+      source.sharedBoundary,
+      /pub fn body\(&self\) -> \(f64, f64, f64, f64\)/,
+    );
   });
 
   it("draws the Windows body from the shared rect and the flash from a centred scale", () => {

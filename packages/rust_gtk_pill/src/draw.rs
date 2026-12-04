@@ -305,19 +305,23 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
 
     draw_cancel_flash(cr, bx, by, bw, bh, state);
 
-    // The click region follows the body exactly.
+    // The click region follows the body exactly -- `paint.body()`, not the content
+    // rectangle the interior is laid out against.
     //
-    // It used to be the union of the laid-out rect and the body, which is the
-    // worst of both: a strip of pill that is no longer painted stayed clickable on
-    // one side, while the pressed side -- the part under the user's attention --
-    // could fall outside it. The body rect is what was drawn, so it is what can be
-    // clicked. Nothing else moves: the deformation is paint-only, so an undeformed
-    // pill gets the layout rect back unchanged.
+    // It used to be the union of the laid-out rect and the body, which is the worst of
+    // both: a strip of pill that is no longer painted stayed clickable on one side,
+    // while the pressed side -- the part under the user's attention -- could fall
+    // outside it. The body rect is what was drawn, so it is what can be clicked; the
+    // content rect is a press-shaped subset of it, and using that instead made a press
+    // shrink the clickable pill to the side away from the pointer. Nothing else moves:
+    // the deformation is paint-only, so an undeformed pill gets the layout rect back
+    // unchanged, and there the two rectangles are equal.
+    let (body_x, body_y, body_w, body_h) = paint.body();
     state.click_regions.borrow_mut().push(ClickRegion {
-        x: bx,
-        y: by,
-        w: bw,
-        h: bh,
+        x: body_x,
+        y: body_y,
+        w: body_w,
+        h: body_h,
         action: ClickAction::Pill,
     });
 }

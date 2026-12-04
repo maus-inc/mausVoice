@@ -250,12 +250,16 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
 
     // The click region is the body: what was painted, and nothing else. The
     // laid-out rect kept a strip that is no longer drawn looking clickable while
-    // the pressed side could fall outside it.
+    // the pressed side could fall outside it. `paint.body()` rather than the `bx..bh`
+    // the interior is laid out against: those are the content rect, which a press
+    // shrinks, so using them made a press narrow the clickable pill on the side the
+    // pointer is on.
+    let (body_x, body_y, body_w, body_h) = paint.body();
     state.click_regions.borrow_mut().push(ClickRegion {
-        x: bx,
-        y: by,
-        w: bw,
-        h: bh,
+        x: body_x,
+        y: body_y,
+        w: body_w,
+        h: body_h,
         action: ClickAction::Pill,
     });
 }

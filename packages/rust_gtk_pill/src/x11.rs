@@ -2054,8 +2054,7 @@ mod client_identity_tests {
     fn a_candidate_outside_the_stacking_list_still_resolves_by_marker() {
         // The list is an optimisation, not the only answer: with no manager, or
         // one that omits the property, the marker decides.
-        let stacking: [u64; 0] = [];
-        assert_eq!(client_rank(9, &stacking), None);
+        assert_eq!(client_rank(9, &[]), None);
         assert!(is_client_marker(true));
     }
 }

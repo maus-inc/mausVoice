@@ -1433,6 +1433,18 @@ impl BoundaryRig {
         // re-deformed a third of a second later with nothing under it.
         self.target.set(WindowContact::NONE);
         self.last_seen.set(WindowContact::NONE);
+        // The lean goes with it. `reset` is what a re-home calls, and the jump across a
+        // re-home is a displacement the next travel sample would otherwise read as
+        // movement -- the pill would tilt into a jump it never made. The travel origin
+        // is cleared as well, so the first sample after the reset is a reference rather
+        // than a comparison.
+        self.lean_x.set(0.0);
+        self.lean_x_vel.set(0.0);
+        self.lean_y.set(0.0);
+        self.lean_y_vel.set(0.0);
+        self.lean_target.set((0.0, 0.0));
+        self.travel_from.set((f64::NAN, f64::NAN));
+        self.travel_seconds.set(0.0);
     }
 
     /// Current paint state, suitable for the renderer whether or not a frame has
@@ -1502,6 +1514,18 @@ impl BoundaryRig {
             self.depth_x_vel.set(0.0);
             self.depth_y.set(target.depth_y);
             self.depth_y_vel.set(0.0);
+            // The lean is pinned rather than returned from here, because the early
+            // return skips the spring that would otherwise settle it. Left alone, a
+            // preference flipped on mid-drag holds `leaning()` true forever: the
+            // predicate compares these against a target that is never read, so the
+            // redraw gate never closes and the pill repaints at rest -- the exact
+            // failure issue #428 rules out, from the branch that exists to remove
+            // motion.
+            self.lean_x.set(0.0);
+            self.lean_x_vel.set(0.0);
+            self.lean_y.set(0.0);
+            self.lean_y_vel.set(0.0);
+            self.lean_target.set((0.0, 0.0));
             return self.influence();
         }
         self.reduced.set(false);
@@ -1675,11 +1699,15 @@ pub fn frame_for<T: BodyRenderer>(
 /// drifts into one backend reading the body rectangle while the others read the content
 /// rectangle. That is exactly the drift this file already fixed once.
 pub struct BodyPaint {
+    /// The content rectangle: what the interior is laid out against.
     pub x: f64,
     pub y: f64,
     pub width: f64,
     pub height: f64,
     pub fill: [f64; 4],
+    /// The painted body rectangle: what the user can see, and so what they can click.
+    /// Equal to the content rect at rest and wider than it on a deformed frame.
+    pub body: (f64, f64, f64, f64),
 }
 
 impl BodyPaint {
@@ -1689,6 +1717,19 @@ impl BodyPaint {
     /// same tuple the layout already produces.
     pub fn cols(&self) -> (f64, f64, f64, f64, [f64; 4]) {
         (self.x, self.y, self.width, self.height, self.fill)
+    }
+
+    /// The painted body rectangle, for the click region.
+    ///
+    /// Deliberately not `cols`. `x`/`y`/`width`/`height` are the *content* rectangle,
+    /// which is what the interior is laid out against and which a press pulls inward on
+    /// the axis that gave way. Using it for the hit region made a press shrink the
+    /// clickable pill: the strip between the content rect and the silhouette stayed
+    /// painted but stopped dispatching, and on a deformed frame that strip is the side
+    /// the pointer is on. The hit region is the body the user can see, so it is the one
+    /// number this struct carries that is not the content rect.
+    pub fn body(&self) -> (f64, f64, f64, f64) {
+        self.body
     }
 }
 
@@ -1706,6 +1747,7 @@ impl BodyPlan {
             width,
             height,
             fill: self.fill,
+            body: (self.x, self.y, self.width, self.height),
         }
     }
 }
@@ -1783,11 +1825,12 @@ macro_rules! impl_body_renderer {
 
 /// The part of a body rectangle that is certainly inside its painted outline.
 ///
-/// Inset by the contact ring plus the border, which is the innermost thing the renderers
-/// draw inside the body, so the answer is "inside the ring" rather than "inside the
-/// silhouette to within a guess". Never inverted: a pill too small to hold the inset is
-/// clamped to a bare point at its own centre rather than a negative width, because a
-/// negative size is a rectangle that draws backwards on two of the three backends.
+/// The body rectangle intersected with the contour's own bounds. No border inset is
+/// subtracted: at rest the two are the same rectangle, and pulling content inward now
+/// would change the resting look to fix a deformed one. Only a deformed frame pulls it
+/// in, and only on the axis that gave way. Never inverted: a pill too small to hold the
+/// intersection is clamped to a bare point at its own centre rather than a negative
+/// width, because a negative size is a rectangle that draws backwards on two backends.
 fn content_within(
     outline: &crate::contour::Contour,
     x: f64,
@@ -3681,7 +3724,6 @@ mod tests {
         // Exactly zero, not merely small: the gate reads the lean, so an asymptotic
         // tail would keep the pill asking for frames for as long as it is open.
         assert_eq!(rig.lean(), (0.0, 0.0), "the lean never straightened up");
-        assert_eq!(rig.lean(), (0.0, 0.0), "the lean never straightened up");
     }
 
     /// Reduced motion removes the lean, not just the depths.
@@ -3965,6 +4007,112 @@ mod tests {
         assert!(!rig.animating());
         assert!(!rig.reduced());
         assert_eq!(rig.influence(), BoundaryInfluence::at_rest());
+    }
+
+    /// The click region is the body, not the content rectangle.
+    ///
+    /// Pressing a side pulls the content rect inward on that axis, and a hit region
+    /// built from it shrinks away from the very edge the pointer is on: the strip
+    /// between the content rect and the painted silhouette stays visible but stops
+    /// dispatching. `paint()` therefore carries both rectangles, and `body()` is what a
+    /// click region reads. This compares them on a pressed frame, where they differ.
+    #[test]
+    fn a_pressed_frame_carries_the_body_rect_apart_from_the_content_rect() {
+        // A press on the left side of the pill: depth on x, pushing right, so the
+        // silhouette gives way on the left and the content rect follows it inward.
+        let pressed = BoundaryInfluence {
+            depth_x: 0.6,
+            toward_x: PRESS_RIGHT,
+            contact: 0.6,
+            lift: 0.6,
+            ..BoundaryInfluence::at_rest()
+        };
+        let transform = pill_transform((1.0, 1.0), pressed);
+        let plan = body_plan_for(transform, (400.0, 400.0, 120.0, 32.0), 1.0, 0.0, false)
+            .expect("a laid-out pill has a body");
+        let paint = plan.paint();
+        let (body_x, body_y, body_w, body_h) = paint.body();
+        // The body rect is the footprint the layout produced: unchanged by the press,
+        // so `input::is_on_pill_at` and the click region agree on where the pill is.
+        assert_eq!(
+            (body_x, body_y, body_w, body_h),
+            (400.0, 400.0, 120.0, 32.0)
+        );
+        assert_eq!(paint.x, plan.content.rect().0, "the content rect moved");
+        // A press narrows the content rect on the axis that gave way. The two are
+        // equal at rest, so a hit region built from the content rect would shrink by
+        // this much and leave a painted strip that dispatches nothing.
+        assert!(
+            paint.width < body_w,
+            "a pressed frame must inset the content rect it is laid out against: \
+             body {body_w} vs content {}",
+            paint.width
+        );
+        assert!(
+            paint.height <= body_h,
+            "the height cannot grow past the body it is inside"
+        );
+    }
+
+    /// A re-home must not read as travel.
+    ///
+    /// `reset` is what the renderers call when the platform moves the pill itself. The
+    /// jump across a re-home is a displacement between the same two instants a drag
+    /// would be measured over, so a lean and a travel origin left behind turn it into
+    /// exactly the tilt this is supposed to prevent: the pill leans into a movement it
+    /// never made. Clearing the lean and the sample is the whole fix.
+    #[test]
+    fn a_reset_leaves_no_lean_or_travel_to_carry_into_the_rehome() {
+        let mut rig = BoundaryRig::default();
+        rig.point_lean(1.0, 0.0);
+        run(&mut rig, RENDERER_STIFFNESS, 10);
+        assert!(
+            rig.lean().0 > 0.6,
+            "the rig never leaned, so this proves nothing"
+        );
+        rig.note_travel(100.0, 100.0, 1.0 / 60.0);
+        rig.reset();
+        assert_eq!(rig.lean(), (0.0, 0.0), "the lean survived the reset");
+        assert!(!rig.leaning(), "the lean is still settling after a reset");
+        // The next sample has no partner to compare against, so it cannot produce a
+        // lean no matter how far away it is.
+        rig.note_travel(900.0, 100.0, 1.0 / 60.0);
+        assert_eq!(
+            rig.lean(),
+            (0.0, 0.0),
+            "the jump across the re-home was measured as travel"
+        );
+    }
+
+    /// A preference change during a lean must not leave the redraw gate open.
+    ///
+    /// The reduced-motion branch returns before the springs run, so a lean left where it
+    /// was never settles: `leaning()` compares it against a target the early return never
+    /// reads, stays true, and the pill repaints at rest forever -- the failure issue #428
+    /// rules out, arriving from the branch that exists to remove motion.
+    #[test]
+    fn reduced_motion_switched_on_mid_lean_does_not_leave_the_gate_open() {
+        let mut rig = BoundaryRig::default();
+        rig.point_lean(1.0, 1.0);
+        run(&mut rig, RENDERER_STIFFNESS, 10);
+        assert!(
+            rig.lean().0 > 0.6,
+            "the rig never leaned, so this proves nothing"
+        );
+        rig.advance(RENDERER_STIFFNESS, 1.0 / 60.0, true);
+        assert_eq!(
+            rig.lean(),
+            (0.0, 0.0),
+            "reduced motion left the lean running"
+        );
+        assert!(
+            !rig.leaning(),
+            "the gate stays open: the lean can never settle in this branch"
+        );
+        assert!(
+            !rig.needs_frame(),
+            "a calmed pill is still asking for frames"
+        );
     }
 }
 
