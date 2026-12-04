@@ -51,6 +51,19 @@ const nativeToastPayloads = (): NativeToastPayload[] =>
         JSON.parse((args as { payload: string }).payload) as NativeToastPayload,
     );
 
+/**
+ * The `copy_to_clipboard` invocations, in order.
+ *
+ * A successful click also shows the "Copied" confirmation toast, so the *last*
+ * invoke is that toast rather than the clipboard write. Comparing this list's
+ * last entry keeps "the most recent clipboard write" as strict as a
+ * `toHaveBeenLastCalledWith` while ignoring the confirmation that follows it.
+ */
+const clipboardWrites = (): { text: string }[] =>
+  invokeMock.mock.calls
+    .filter(([command]) => command === "copy_to_clipboard")
+    .map(([, args]) => args as { text: string });
+
 const showFallbackNotification = async (text: string): Promise<void> => {
   const outputGeneration = beginClipboardFallbackOutput();
   completeClipboardFallbackOutput(outputGeneration);
@@ -143,9 +156,7 @@ describe("clipboard fallback pill action", () => {
     ).rejects.toThrow("pill offline");
 
     await copyClipboardFallbackTranscript("clipboard-1");
-    expect(invokeMock).toHaveBeenCalledWith("copy_to_clipboard", {
-      text: "current transcript",
-    });
+    expect(clipboardWrites().at(-1)).toEqual({ text: "current transcript" });
   });
 
   it("invalidates an older action when a newer fallback replaces its toast", async () => {
@@ -159,9 +170,7 @@ describe("clipboard fallback pill action", () => {
     );
 
     await copyClipboardFallbackTranscript("clipboard-2");
-    expect(invokeMock).toHaveBeenCalledWith("copy_to_clipboard", {
-      text: "newer transcript",
-    });
+    expect(clipboardWrites().at(-1)).toEqual({ text: "newer transcript" });
   });
 
   it("invalidates the action when a generic pill flash replaces the toast", async () => {
@@ -295,9 +304,7 @@ describe("clipboard fallback pill action", () => {
     );
 
     await copyClipboardFallbackTranscript("clipboard-2");
-    expect(invokeMock).toHaveBeenCalledWith("copy_to_clipboard", {
-      text: "newer transcript",
-    });
+    expect(clipboardWrites().at(-1)).toEqual({ text: "newer transcript" });
   });
 
   it("dismisses a fallback toast delivered after a newer output completed", async () => {
@@ -374,9 +381,7 @@ describe("clipboard fallback pill action", () => {
 
     // The newer toast's Copy action is still valid.
     await copyClipboardFallbackTranscript("clipboard-2");
-    expect(invokeMock).toHaveBeenCalledWith("copy_to_clipboard", {
-      text: "newer transcript",
-    });
+    expect(clipboardWrites().at(-1)).toEqual({ text: "newer transcript" });
   });
 
   it("does not resurrect a fallback after a newer output has completed", async () => {
@@ -456,9 +461,7 @@ describe("clipboard fallback pill action", () => {
     );
 
     await copyClipboardFallbackTranscript("clipboard-2");
-    expect(invokeMock).toHaveBeenCalledWith("copy_to_clipboard", {
-      text: "transcript",
-    });
+    expect(clipboardWrites().at(-1)).toEqual({ text: "transcript" });
   });
 
   it("does not let a late clipboard failure replace a newer Copy toast", async () => {
@@ -494,8 +497,6 @@ describe("clipboard fallback pill action", () => {
     });
 
     await copyClipboardFallbackTranscript("clipboard-2");
-    expect(invokeMock).toHaveBeenCalledWith("copy_to_clipboard", {
-      text: "newer transcript",
-    });
+    expect(clipboardWrites().at(-1)).toEqual({ text: "newer transcript" });
   });
 });

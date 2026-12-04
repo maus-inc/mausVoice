@@ -355,6 +355,10 @@ pub struct FlashBannerLayout {
 }
 
 /// Width of the square icon-only Copy button on the flash banner.
+///
+/// The button is square, so its width is the canonical `action_height`, and the
+/// glyph is centred in it. It is written as its own constant because it is read
+/// before a `FlashBannerConstants` exists, but a test pins the two together.
 pub const FLASH_COPY_ICON_WIDTH: f64 = 22.0;
 
 /// Relative `(dx, dy, w, h, r)` for the front page of the copy icon.
@@ -1481,6 +1485,17 @@ pub fn celebration_origin(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_copy_button_is_as_wide_as_the_canonical_action_height() {
+        // The square button is only square while these two agree, and the icon
+        // is centred in it, so a changed action height would otherwise leave
+        // the glyph off-centre in a differently proportioned button.
+        assert_eq!(
+            FLASH_COPY_ICON_WIDTH,
+            FlashBannerConstants::canonical().action_height
+        );
+    }
 
     #[test]
     fn the_action_button_picks_its_glyph_and_width_from_the_action_id() {
