@@ -859,18 +859,19 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
 }
 
 fn draw_copy_icon(gfx: &Gfx, cx: f64, cy: f64, alpha: f64) {
-    gfx.save();
-    gfx.set_source_rgba(1.0, 1.0, 1.0, 0.95 * alpha);
-    gfx.set_line_width(1.3);
-    gfx::rounded_rect(gfx, cx - 2.0, cy - 2.0, 6.5, 7.5, 1.2);
-    gfx.stroke();
-    gfx.move_to(cx - 2.0, cy + 2.5);
-    gfx.line_to(cx - 4.0, cy + 2.5);
-    gfx.line_to(cx - 4.0, cy - 5.0);
-    gfx.line_to(cx + 2.0, cy - 5.0);
-    gfx.line_to(cx + 2.0, cy - 2.0);
-    gfx.stroke();
-    gfx.restore();
+    let color = [1.0, 1.0, 1.0, 0.95 * alpha];
+    gfx.stroke_rounded_rect(cx - 2.0, cy - 2.0, 6.5, 7.5, 1.2, color, 1.3);
+    gfx.stroke_polyline(
+        &[
+            (cx - 2.0, cy + 2.5, 1.0),
+            (cx - 4.0, cy + 2.5, 1.0),
+            (cx - 4.0, cy - 5.0, 1.0),
+            (cx + 2.0, cy - 5.0, 1.0),
+            (cx + 2.0, cy - 2.0, 1.0),
+        ],
+        color,
+        1.3,
+    );
 }
 
 // ── Flame ────────────────────────────────────────────────────────
