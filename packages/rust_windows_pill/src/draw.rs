@@ -2,7 +2,7 @@ use crate::constants::*;
 use crate::gfx::Gfx;
 use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 use crate::state::{ClickAction, ClickRegion, PillState, RocketPhase};
-use rust_pill_shared::flash_banner::{BannerButton, FlashActionGlyph};
+use rust_pill_shared::flash_banner::{flash_action_metrics, BannerButton, FlashActionGlyph};
 use rust_pill_shared::stage_label::{self, LabelMetrics, StageLabel, StageSlot};
 use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
@@ -747,13 +747,12 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         let (w, _) = gfx_ref.measure_text(text, 11.0, true);
         Some(w + FLASH_ACTION_PADDING_H * 2.0)
     };
-    let glyph =
-        rust_pill_shared::flash_banner::flash_action_glyph(state.flash_action.borrow().as_deref());
-    let widths = (
-        preferred_w,
-        rust_pill_shared::flash_banner::flash_action_width(glyph, button_width(action_text)),
+    let (glyph, action_w, reject_w) = flash_action_metrics(
+        state.flash_action.borrow().as_deref(),
+        button_width(action_text),
         button_width(reject_text),
     );
+    let widths = (preferred_w, action_w, reject_w);
     let (pill_x, pill_y, pill_w, _) = pill_position(state, ww, wh);
     // The banner may use the whole window, and it is laid out in the painter's
     // own space, which `draw_all` has already shifted by `content_offset`. So the
@@ -2492,36 +2491,10 @@ mod control_layout_tests {
 mod flash_action_glyph_tests {
     use super::*;
 
-    /// The glyph vertices are shared, so this crate only has to prove it asks
-    /// for the right ones: the icon width rule and the glyph the action id
-    /// picks are the two decisions left in `draw_flash_message`.
-    #[test]
-    fn an_icon_action_button_is_square_and_a_text_action_keeps_its_label_width() {
-        assert_eq!(
-            rust_pill_shared::flash_banner::flash_action_width(
-                rust_pill_shared::flash_banner::flash_action_glyph(Some(
-                    "copy_transcript_to_clipboard#one"
-                )),
-                Some(48.0)
-            ),
-            Some(rust_pill_shared::flash_banner::FLASH_COPY_ICON_WIDTH)
-        );
-        assert_eq!(
-            rust_pill_shared::flash_banner::flash_action_width(
-                rust_pill_shared::flash_banner::flash_action_glyph(Some("copied_checkmark#one")),
-                Some(60.0)
-            ),
-            Some(rust_pill_shared::flash_banner::FLASH_COPY_ICON_WIDTH)
-        );
-        assert_eq!(
-            rust_pill_shared::flash_banner::flash_action_width(
-                rust_pill_shared::flash_banner::flash_action_glyph(Some("surface_window")),
-                Some(48.0)
-            ),
-            Some(48.0)
-        );
-    }
-
+    // Which glyph an action id picks, and the width rule that makes an icon
+    // button square, are `rust_pill_shared`'s to prove -- `draw_flash_action`
+    // reads them from there. What is left to this crate is the vertex shift
+    // `stroke_polyline` needs, which only this draw site has.
     #[test]
     fn the_offset_glyph_points_land_on_the_button_centre() {
         let points = offset_points(&[(0.0, 0.0), (2.0, -2.0)], 100.0, 50.0);

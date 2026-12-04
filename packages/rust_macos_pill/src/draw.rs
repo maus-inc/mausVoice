@@ -3,7 +3,9 @@ use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 
 use crate::constants::*;
 use crate::state::{ClickAction, ClickRegion, PillState, RocketPhase};
-use rust_pill_shared::flash_banner::{BannerButton, FlashActionGlyph};
+use rust_pill_shared::flash_banner::{
+    flash_action_metrics, BannerButton, BannerRect, FlashActionGlyph,
+};
 use rust_pill_shared::stage_label::{self, LabelMetrics, StageLabel, StageSlot};
 use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
@@ -755,13 +757,12 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         ctx.set_font_size(11.0);
         Some(ctx.text_extents(text).width + FLASH_ACTION_PADDING_H * 2.0)
     };
-    let glyph =
-        rust_pill_shared::flash_banner::flash_action_glyph(state.flash_action.borrow().as_deref());
-    let widths = (
-        preferred_w,
-        rust_pill_shared::flash_banner::flash_action_width(glyph, button_width(action_text)),
+    let (glyph, action_w, reject_w) = flash_action_metrics(
+        state.flash_action.borrow().as_deref(),
+        button_width(action_text),
         button_width(reject_text),
     );
+    let widths = (preferred_w, action_w, reject_w);
     let (pill_x, pill_y, pill_w, _) = pill_position(state, ww, wh);
     // The banner may use the whole window, and it is laid out in the painter's
     // own space, which `draw_all` has already shifted by `content_offset`. So the
@@ -814,28 +815,17 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
             continue;
         };
 
-        gfx::rounded_rect(ctx, rect.x, rect.y, rect.w, rect.h, FLASH_ACTION_RADIUS);
-        ctx.set_source_rgba(1.0, 1.0, 1.0, 0.2 * alpha);
-        ctx.fill();
-
-        ctx.set_source_rgba(1.0, 1.0, 1.0, 0.95 * alpha);
-        if matches!(button, BannerButton::Action) && glyph != FlashActionGlyph::Label {
-            rust_pill_shared::flash_banner::draw_flash_icon(
-                &MacIconCanvas(ctx),
-                rect.x + rect.w / 2.0,
-                rect.y + rect.h / 2.0,
-                glyph,
-            );
-        } else {
-            ctx.select_font_face("Satoshi", false, true);
-            ctx.set_font_size(11.0);
-            let extents = ctx.text_extents(label);
-            ctx.move_to(
-                rect.x + (rect.w - extents.width) / 2.0 - extents.x_bearing,
-                rect.y + (rect.h - extents.height) / 2.0 - extents.y_bearing,
-            );
-            ctx.show_text(label);
-        }
+        // The button's surface, its glyph and its centred label are shared with
+        // the GTK pill through `draw_flash_action`; this crate only supplies the
+        // `Ctx` calls.
+        rust_pill_shared::flash_banner::draw_flash_action(
+            &MacIconCanvas(ctx),
+            button,
+            glyph,
+            label,
+            rect,
+            alpha,
+        );
 
         // The banner is painted inside the scale transform above, and a click
         // arrives in unscaled window space, so the region has to be the painted
@@ -880,6 +870,24 @@ impl rust_pill_shared::flash_banner::FlashIconCanvas for MacIconCanvas<'_> {
     }
     fn icon_stroke(&self) {
         self.0.stroke();
+    }
+    fn button_fill(&self, rect: BannerRect, radius: f64, alpha: f64) {
+        gfx::rounded_rect(self.0, rect.x, rect.y, rect.w, rect.h, radius);
+        self.0.set_source_rgba(1.0, 1.0, 1.0, 0.2 * alpha);
+        self.0.fill();
+    }
+    fn button_set_content_color(&self, alpha: f64) {
+        self.0.set_source_rgba(1.0, 1.0, 1.0, 0.95 * alpha);
+    }
+    fn button_show_label(&self, label: &str, rect: BannerRect) {
+        self.0.select_font_face("Satoshi", false, true);
+        self.0.set_font_size(11.0);
+        let extents = self.0.text_extents(label);
+        self.0.move_to(
+            rect.x + (rect.w - extents.width) / 2.0 - extents.x_bearing,
+            rect.y + (rect.h - extents.height) / 2.0 - extents.y_bearing,
+        );
+        self.0.show_text(label);
     }
 }
 
@@ -2318,38 +2326,6 @@ mod control_layout_tests {
         assert_eq!(py, cy, "both controls share a baseline");
         let pill_centre = PILL_Y + PILL_H / 2.0;
         assert!((py + CANCEL_BUTTON_SIZE / 2.0 - pill_centre).abs() < f64::EPSILON);
-    }
-}
-
-#[cfg(test)]
-mod flash_action_glyph_tests {
-    /// The glyph vertices are shared, so this crate only has to prove it asks
-    /// for the right ones and sizes the button to match.
-    #[test]
-    fn an_icon_action_button_is_square_and_a_text_action_keeps_its_label_width() {
-        use rust_pill_shared::flash_banner::{
-            flash_action_glyph, flash_action_width, FlashActionGlyph, FLASH_COPY_ICON_WIDTH,
-        };
-        assert_eq!(
-            flash_action_glyph(Some("copy_transcript_to_clipboard#one")),
-            FlashActionGlyph::Copy
-        );
-        assert_eq!(
-            flash_action_glyph(Some("copied_checkmark#one")),
-            FlashActionGlyph::Checkmark
-        );
-        assert_eq!(
-            flash_action_width(FlashActionGlyph::Copy, Some(48.0)),
-            Some(FLASH_COPY_ICON_WIDTH)
-        );
-        assert_eq!(
-            flash_action_width(FlashActionGlyph::Checkmark, Some(60.0)),
-            Some(FLASH_COPY_ICON_WIDTH)
-        );
-        assert_eq!(
-            flash_action_width(FlashActionGlyph::Label, Some(48.0)),
-            Some(48.0)
-        );
     }
 }
 

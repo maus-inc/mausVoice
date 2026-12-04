@@ -6,7 +6,7 @@ use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 
 use crate::constants::*;
 use crate::state::{rect_contains, ClickAction, ClickRegion, PillState, RocketPhase};
-use rust_pill_shared::flash_banner::{BannerButton, FlashActionGlyph};
+use rust_pill_shared::flash_banner::{flash_action_metrics, BannerButton, BannerRect};
 use rust_pill_shared::stage_label::{self, LabelMetrics, StageLabel, StageSlot};
 use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
@@ -1016,15 +1016,11 @@ fn draw_flash_message(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
         let (w, _) = l.pixel_size();
         Some((w as f64 + FLASH_ACTION_PADDING_H * 2.0, l))
     };
-    let glyph =
-        rust_pill_shared::flash_banner::flash_action_glyph(state.flash_action.borrow().as_deref());
     let action_button = button(action_text);
     let reject_button = button(reject_text);
-    let (action_w, reject_w) = (
-        rust_pill_shared::flash_banner::flash_action_width(
-            glyph,
-            action_button.as_ref().map(|(w, _)| *w),
-        ),
+    let (glyph, action_w, reject_w) = flash_action_metrics(
+        state.flash_action.borrow().as_deref(),
+        action_button.as_ref().map(|(w, _)| *w),
         reject_button.as_ref().map(|(w, _)| *w),
     );
     let (pill_x, pill_y, pill_w, _) = pill_position(state, ww, wh);
@@ -1078,34 +1074,36 @@ fn draw_flash_message(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
     }
 
     for (rect, button) in layout.buttons() {
-        let (label, click) = match button {
-            BannerButton::Action => (action_button.as_ref(), ClickAction::FlashAction),
-            BannerButton::Reject => (reject_button.as_ref(), ClickAction::FlashReject),
-        };
-        let Some((_, label_layout)) = label else {
+        let text = rust_pill_shared::flash_banner::button_label(button, action_text, reject_text);
+        let Some(text) = text else {
             continue;
         };
+        let label_layout = match button {
+            BannerButton::Action => action_button.as_ref(),
+            BannerButton::Reject => reject_button.as_ref(),
+        };
+        let Some((_, label_layout)) = label_layout else {
+            continue;
+        };
+        let click = match button {
+            BannerButton::Action => ClickAction::FlashAction,
+            BannerButton::Reject => ClickAction::FlashReject,
+        };
 
-        rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, FLASH_ACTION_RADIUS);
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.2 * alpha);
-        let _ = cr.fill();
-
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.95 * alpha);
-        if matches!(button, BannerButton::Action) && glyph != FlashActionGlyph::Label {
-            rust_pill_shared::flash_banner::draw_flash_icon(
-                &GtkIconCanvas(cr),
-                rect.x + rect.w / 2.0,
-                rect.y + rect.h / 2.0,
-                glyph,
-            );
-        } else {
-            let (lw, lh) = label_layout.pixel_size();
-            cr.move_to(
-                rect.x + (rect.w - lw as f64) / 2.0,
-                rect.y + (rect.h - lh as f64) / 2.0,
-            );
-            pangocairo::functions::show_layout(cr, label_layout);
-        }
+        // The button's surface, its glyph and its centred label are shared with
+        // the macOS pill through `draw_flash_action`; this crate only supplies
+        // the cairo calls and the measured layout.
+        rust_pill_shared::flash_banner::draw_flash_action(
+            &GtkIconCanvas {
+                cr,
+                layout: label_layout,
+            },
+            button,
+            glyph,
+            text,
+            rect,
+            alpha,
+        );
 
         // The banner is painted inside the scale transform above, and a click
         // arrives in unscaled window space, so the region has to be the painted
@@ -1116,34 +1114,62 @@ fn draw_flash_message(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
     cr.restore().ok();
 }
 
-/// Bridges the shared flash-icon painter to cairo.
-struct GtkIconCanvas<'a>(&'a cairo::Context);
+/// Bridges the shared flash-button painter to cairo.
+///
+/// The layout travels with the context because a GTK label is a `pango::Layout`
+/// that has already measured itself; the shared painter asks for the centred
+/// label rather than re-measuring text it cannot see.
+struct GtkIconCanvas<'a> {
+    cr: &'a cairo::Context,
+    layout: &'a pango::Layout,
+}
 
 impl rust_pill_shared::flash_banner::FlashIconCanvas for GtkIconCanvas<'_> {
     fn icon_begin(&self) {
-        self.0.save().ok();
+        self.cr.save().ok();
     }
     fn icon_end(&self) {
-        self.0.restore().ok();
+        self.cr.restore().ok();
     }
     fn icon_set_line_width(&self, width: f64) {
-        self.0.set_line_width(width);
+        self.cr.set_line_width(width);
     }
     fn icon_set_round_stroke(&self) {
-        self.0.set_line_join(cairo::LineJoin::Round);
-        self.0.set_line_cap(cairo::LineCap::Round);
+        self.cr.set_line_join(cairo::LineJoin::Round);
+        self.cr.set_line_cap(cairo::LineCap::Round);
     }
     fn icon_rounded_rect(&self, x: f64, y: f64, w: f64, h: f64, r: f64) {
-        rounded_rect(self.0, x, y, w, h, r);
+        rounded_rect(self.cr, x, y, w, h, r);
     }
     fn icon_move_to(&self, x: f64, y: f64) {
-        self.0.move_to(x, y);
+        self.cr.move_to(x, y);
     }
     fn icon_line_to(&self, x: f64, y: f64) {
-        self.0.line_to(x, y);
+        self.cr.line_to(x, y);
     }
     fn icon_stroke(&self) {
-        let _ = self.0.stroke();
+        let _ = self.cr.stroke();
+    }
+    fn button_fill(&self, rect: BannerRect, radius: f64, alpha: f64) {
+        rounded_rect(self.cr, rect.x, rect.y, rect.w, rect.h, radius);
+        self.cr.set_source_rgba(1.0, 1.0, 1.0, 0.2 * alpha);
+        let _ = self.cr.fill();
+    }
+    fn button_set_content_color(&self, alpha: f64) {
+        self.cr.set_source_rgba(1.0, 1.0, 1.0, 0.95 * alpha);
+    }
+    fn button_show_label(&self, label: &str, rect: BannerRect) {
+        // The shared painter names the text it wants centred, so the layout is
+        // set from that argument rather than trusting a caller to have set the
+        // same string. A stale layout would otherwise centre the wrong text and
+        // no assertion here could see it.
+        self.layout.set_text(label);
+        let (lw, lh) = self.layout.pixel_size();
+        self.cr.move_to(
+            rect.x + (rect.w - lw as f64) / 2.0,
+            rect.y + (rect.h - lh as f64) / 2.0,
+        );
+        pangocairo::functions::show_layout(self.cr, self.layout);
     }
 }
 
@@ -2653,111 +2679,6 @@ pub(crate) fn over_side_control(
     let inside =
         |ox: f64, oy: f64| rect_contains(x, y, ox, oy, CANCEL_BUTTON_SIZE, CANCEL_BUTTON_SIZE);
     inside(px, py) || inside(cx, cy)
-}
-
-#[cfg(test)]
-mod flash_action_glyph_tests {
-    use rust_pill_shared::flash_banner::{
-        draw_flash_icon, flash_action_glyph, flash_action_width, FlashActionGlyph, FlashIconCanvas,
-        CHECKMARK_POLYLINE, COPY_BACK_POLYLINE, COPY_FRONT_RECT, FLASH_COPY_ICON_WIDTH,
-    };
-
-    /// The GTK painter supplies path calls, not geometry: this records them.
-    ///
-    /// It proves what `draw_flash_icon` asks a canvas to paint, which is the
-    /// decision this crate contributes. It cannot prove that cairo draws the
-    /// requested path, so the pixels themselves stay with the harness capture.
-    #[derive(Default)]
-    struct PathRecorder {
-        calls: std::cell::RefCell<Vec<String>>,
-    }
-
-    impl FlashIconCanvas for PathRecorder {
-        fn icon_begin(&self) {
-            self.calls.borrow_mut().push("begin".into());
-        }
-        fn icon_end(&self) {
-            self.calls.borrow_mut().push("end".into());
-        }
-        fn icon_set_line_width(&self, width: f64) {
-            self.calls.borrow_mut().push(format!("width {width}"));
-        }
-        fn icon_set_round_stroke(&self) {
-            self.calls.borrow_mut().push("round".into());
-        }
-        fn icon_rounded_rect(&self, x: f64, y: f64, w: f64, h: f64, r: f64) {
-            self.calls
-                .borrow_mut()
-                .push(format!("rect {x} {y} {w} {h} {r}"));
-        }
-        fn icon_move_to(&self, x: f64, y: f64) {
-            self.calls.borrow_mut().push(format!("move {x} {y}"));
-        }
-        fn icon_line_to(&self, x: f64, y: f64) {
-            self.calls.borrow_mut().push(format!("line {x} {y}"));
-        }
-        fn icon_stroke(&self) {
-            self.calls.borrow_mut().push("stroke".into());
-        }
-    }
-
-    #[test]
-    fn a_copy_or_checkmark_action_paints_an_icon_and_a_plain_action_does_not() {
-        assert_eq!(
-            flash_action_glyph(Some("copy_transcript_to_clipboard#one")),
-            FlashActionGlyph::Copy
-        );
-        assert_eq!(
-            flash_action_glyph(Some("copied_checkmark#one")),
-            FlashActionGlyph::Checkmark
-        );
-        assert_eq!(
-            flash_action_glyph(Some("surface_window")),
-            FlashActionGlyph::Label
-        );
-        assert_eq!(flash_action_glyph(None), FlashActionGlyph::Label);
-        assert_eq!(
-            flash_action_width(FlashActionGlyph::Copy, Some(48.0)),
-            Some(FLASH_COPY_ICON_WIDTH)
-        );
-        assert_eq!(
-            flash_action_width(FlashActionGlyph::Label, Some(48.0)),
-            Some(48.0)
-        );
-    }
-
-    #[test]
-    fn the_shared_painter_asks_for_the_glyph_vertices_offset_to_the_button() {
-        let (dx, dy, w, h, r) = COPY_FRONT_RECT;
-        let copy = PathRecorder::default();
-        draw_flash_icon(&copy, 100.0, 50.0, FlashActionGlyph::Copy);
-        let calls = copy.calls.borrow().clone();
-        assert_eq!(
-            calls[3],
-            format!("rect {} {} {w} {h} {r}", 100.0 + dx, 50.0 + dy)
-        );
-        // The back page is one path of (vertices - 1) segments.
-        assert_eq!(
-            calls
-                .iter()
-                .filter(|call| call.starts_with("line "))
-                .count(),
-            COPY_BACK_POLYLINE.len() - 1
-        );
-        assert_eq!(calls.last().map(String::as_str), Some("end"));
-
-        let check = PathRecorder::default();
-        draw_flash_icon(&check, 100.0, 50.0, FlashActionGlyph::Checkmark);
-        let calls = check.calls.borrow().clone();
-        assert!(!calls.iter().any(|call| call.starts_with("rect ")));
-        assert_eq!(
-            calls
-                .iter()
-                .filter(|call| call.starts_with("line "))
-                .count(),
-            CHECKMARK_POLYLINE.len() - 1
-        );
-    }
 }
 
 #[cfg(test)]

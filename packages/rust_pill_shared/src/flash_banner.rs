@@ -354,6 +354,13 @@ pub struct FlashBannerLayout {
     pub lines: Vec<String>,
 }
 
+/// Corner radius of a flash-banner action button.
+///
+/// The three pill crates each declared their own copy of this number; it is one
+/// shape shared by all three, so it lives with the glyph geometry rather than
+/// being restated per crate.
+pub const FLASH_ACTION_RADIUS: f64 = 6.0;
+
 /// Width of the square icon-only Copy button on the flash banner.
 ///
 /// The button is square, so its width is the canonical `action_height`, and the
@@ -415,6 +422,22 @@ pub fn flash_action_width(glyph: FlashActionGlyph, label_width: Option<f64>) -> 
     }
 }
 
+/// The glyph and the two button widths a banner's action row is laid out with.
+///
+/// Every draw site resolves the same pair from the same inputs: the action id
+/// picks the glyph, then that glyph turns the measured action width into the
+/// square icon width (or leaves a text label's width alone), while the reject
+/// button always keeps the width its own text measured. Naming it once keeps the
+/// three pills from drifting on which of the two the icon rule touches.
+pub fn flash_action_metrics(
+    action_id: Option<&str>,
+    action_width: Option<f64>,
+    reject_width: Option<f64>,
+) -> (FlashActionGlyph, Option<f64>, Option<f64>) {
+    let glyph = flash_action_glyph(action_id);
+    (glyph, flash_action_width(glyph, action_width), reject_width)
+}
+
 /// The path operations the copy and checkmark glyphs need.
 ///
 /// GTK's cairo context and the macOS pill's hand-rolled `Ctx` expose different
@@ -430,6 +453,13 @@ pub trait FlashIconCanvas {
     fn icon_move_to(&self, x: f64, y: f64);
     fn icon_line_to(&self, x: f64, y: f64);
     fn icon_stroke(&self);
+    /// Fill the button's rounded background at `alpha`.
+    fn button_fill(&self, rect: BannerRect, radius: f64, alpha: f64);
+    /// Dim it, then set up the glyph colour before the content is painted.
+    fn button_set_content_color(&self, alpha: f64);
+    /// Whether the caller can paint a text label itself, or must be told the
+    /// caller's measured label box so `draw_flash_action` can centre it.
+    fn button_show_label(&self, label: &str, rect: BannerRect);
 }
 
 /// Paint the copy or checkmark glyph centred on `(cx, cy)`.
@@ -459,6 +489,29 @@ pub fn draw_flash_icon<C: FlashIconCanvas>(canvas: &C, cx: f64, cy: f64, glyph: 
     }
     canvas.icon_stroke();
     canvas.icon_end();
+}
+
+/// Paint one flash-banner button: its background, then either the icon glyph or
+/// the text label, centred.
+///
+/// GTK and macOS previously carried byte-identical copies of this sequence in
+/// their own draw sites; naming it once keeps the two pills' buttons from
+/// drifting apart and keeps the "icon replaces the label" rule in one place.
+pub fn draw_flash_action<C: FlashIconCanvas>(
+    canvas: &C,
+    button: BannerButton,
+    glyph: FlashActionGlyph,
+    label: &str,
+    rect: BannerRect,
+    alpha: f64,
+) {
+    canvas.button_fill(rect, FLASH_ACTION_RADIUS, alpha);
+    canvas.button_set_content_color(alpha);
+    if button == BannerButton::Action && glyph != FlashActionGlyph::Label {
+        draw_flash_icon(canvas, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0, glyph);
+    } else {
+        canvas.button_show_label(label, rect);
+    }
 }
 
 /// Returns `true` when `action_id` identifies the clipboard-fallback Copy action,
@@ -1534,44 +1587,61 @@ mod tests {
         assert_eq!(flash_action_width(FlashActionGlyph::Checkmark, None), None);
     }
 
+    /// Records the calls so the glyph's shape can be asserted without a
+    /// window, a font, or a Cairo context.
+    #[derive(Default)]
+    struct Recorder {
+        calls: RefCell<Vec<String>>,
+    }
+
+    impl FlashIconCanvas for Recorder {
+        fn icon_begin(&self) {
+            self.calls.borrow_mut().push("begin".into());
+        }
+        fn icon_end(&self) {
+            self.calls.borrow_mut().push("end".into());
+        }
+        fn icon_set_line_width(&self, width: f64) {
+            self.calls.borrow_mut().push(format!("width {width}"));
+        }
+        fn icon_set_round_stroke(&self) {
+            self.calls.borrow_mut().push("round".into());
+        }
+        fn icon_rounded_rect(&self, x: f64, y: f64, w: f64, h: f64, r: f64) {
+            self.calls
+                .borrow_mut()
+                .push(format!("rect {x} {y} {w} {h} {r}"));
+        }
+        fn icon_move_to(&self, x: f64, y: f64) {
+            self.calls.borrow_mut().push(format!("move {x} {y}"));
+        }
+        fn icon_line_to(&self, x: f64, y: f64) {
+            self.calls.borrow_mut().push(format!("line {x} {y}"));
+        }
+        fn icon_stroke(&self) {
+            self.calls.borrow_mut().push("stroke".into());
+        }
+        fn button_fill(&self, rect: BannerRect, radius: f64, alpha: f64) {
+            self.calls.borrow_mut().push(format!(
+                "fill {} {} {} {} {radius} {alpha}",
+                rect.x, rect.y, rect.w, rect.h
+            ));
+        }
+        fn button_set_content_color(&self, alpha: f64) {
+            self.calls
+                .borrow_mut()
+                .push(format!("content-color {alpha}"));
+        }
+        fn button_show_label(&self, label: &str, rect: BannerRect) {
+            self.calls.borrow_mut().push(format!(
+                "label {label} {} {} {} {}",
+                rect.x, rect.y, rect.w, rect.h
+            ));
+        }
+    }
+
     #[test]
     fn the_flash_icon_paints_the_same_paths_for_any_canvas() {
-        /// Records the calls so the glyph's shape can be asserted without a
-        /// window, a font, or a Cairo context.
-        #[derive(Default)]
-        struct Recorder {
-            calls: RefCell<Vec<String>>,
-        }
-
-        impl FlashIconCanvas for Recorder {
-            fn icon_begin(&self) {
-                self.calls.borrow_mut().push("begin".into());
-            }
-            fn icon_end(&self) {
-                self.calls.borrow_mut().push("end".into());
-            }
-            fn icon_set_line_width(&self, width: f64) {
-                self.calls.borrow_mut().push(format!("width {width}"));
-            }
-            fn icon_set_round_stroke(&self) {
-                self.calls.borrow_mut().push("round".into());
-            }
-            fn icon_rounded_rect(&self, x: f64, y: f64, w: f64, h: f64, r: f64) {
-                self.calls
-                    .borrow_mut()
-                    .push(format!("rect {x} {y} {w} {h} {r}"));
-            }
-            fn icon_move_to(&self, x: f64, y: f64) {
-                self.calls.borrow_mut().push(format!("move {x} {y}"));
-            }
-            fn icon_line_to(&self, x: f64, y: f64) {
-                self.calls.borrow_mut().push(format!("line {x} {y}"));
-            }
-            fn icon_stroke(&self) {
-                self.calls.borrow_mut().push("stroke".into());
-            }
-        }
-
         let copy = Recorder::default();
         draw_flash_icon(&copy, 10.0, 20.0, FlashActionGlyph::Copy);
         let copy_calls = copy.calls.borrow().clone();
@@ -1619,6 +1689,111 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[test]
+    fn the_action_metrics_square_the_icon_button_and_leave_the_reject_width_alone() {
+        // A copy action: the measured label width is replaced by the square
+        // icon width, and the reject button keeps what its own text measured.
+        assert_eq!(
+            flash_action_metrics(
+                Some("copy_transcript_to_clipboard#one"),
+                Some(48.0),
+                Some(37.0)
+            ),
+            (
+                FlashActionGlyph::Copy,
+                Some(FLASH_COPY_ICON_WIDTH),
+                Some(37.0)
+            )
+        );
+        assert_eq!(
+            flash_action_metrics(Some("copied_checkmark#one"), Some(60.0), Some(37.0)),
+            (
+                FlashActionGlyph::Checkmark,
+                Some(FLASH_COPY_ICON_WIDTH),
+                Some(37.0)
+            )
+        );
+        // A plain action keeps its label width.
+        assert_eq!(
+            flash_action_metrics(Some("surface_window"), Some(48.0), Some(37.0)),
+            (FlashActionGlyph::Label, Some(48.0), Some(37.0))
+        );
+        // No action means no action button, whatever the id asked for, and an
+        // absent reject label stays absent.
+        assert_eq!(
+            flash_action_metrics(Some("copy_transcript_to_clipboard"), None, None),
+            (FlashActionGlyph::Copy, None, None)
+        );
+    }
+
+    #[test]
+    fn the_action_button_paints_its_background_then_a_glyph_or_a_centred_label() {
+        let rect = BannerRect {
+            x: 10.0,
+            y: 20.0,
+            w: 60.0,
+            h: 22.0,
+        };
+
+        // An icon action replaces the label: the background is filled and
+        // coloured, and the glyph lands on the button's centre.
+        let icon = Recorder::default();
+        draw_flash_action(
+            &icon,
+            BannerButton::Action,
+            FlashActionGlyph::Copy,
+            "Copy",
+            rect,
+            0.9,
+        );
+        let icon_calls = icon.calls.borrow().clone();
+        assert_eq!(icon_calls[0], "fill 10 20 60 22 6 0.9");
+        assert_eq!(icon_calls[1], "content-color 0.9");
+        assert!(
+            !icon_calls.iter().any(|call| call.starts_with("label ")),
+            "an icon action must not paint its text label"
+        );
+        assert!(
+            icon_calls.iter().any(|call| call == "begin"),
+            "the glyph must be painted"
+        );
+
+        // A text action keeps its label, positioned on the same rectangle, and
+        // paints no glyph.
+        let text = Recorder::default();
+        draw_flash_action(
+            &text,
+            BannerButton::Action,
+            FlashActionGlyph::Label,
+            "Show",
+            rect,
+            0.9,
+        );
+        let text_calls = text.calls.borrow().clone();
+        assert_eq!(text_calls[0], "fill 10 20 60 22 6 0.9");
+        assert_eq!(text_calls[1], "content-color 0.9");
+        assert_eq!(text_calls[2], "label Show 10 20 60 22");
+        assert!(
+            !text_calls.iter().any(|call| call == "begin"),
+            "a text action must not paint a glyph"
+        );
+
+        // A reject button is never an icon action, even if it arrives with a
+        // copy glyph: only `BannerButton::Action` swaps its label for an icon.
+        let reject = Recorder::default();
+        draw_flash_action(
+            &reject,
+            BannerButton::Reject,
+            FlashActionGlyph::Copy,
+            "No",
+            rect,
+            0.9,
+        );
+        let reject_calls = reject.calls.borrow().clone();
+        assert_eq!(reject_calls[2], "label No 10 20 60 22");
+        assert!(!reject_calls.iter().any(|call| call == "begin"));
     }
 
     /// A deterministic stand-in for a font: every character is `unit` wide, so
