@@ -3,9 +3,7 @@ use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 
 use crate::constants::*;
 use crate::state::{ClickAction, ClickRegion, PillState, RocketPhase};
-use rust_pill_shared::flash_banner::{
-    flash_action_metrics, BannerButton, BannerRect, FlashActionGlyph,
-};
+use rust_pill_shared::flash_banner::{flash_action_metrics, BannerButton, BannerRect};
 use rust_pill_shared::stage_label::{self, LabelMetrics, StageLabel, StageSlot};
 use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
