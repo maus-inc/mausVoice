@@ -3,6 +3,7 @@ import { getIntl } from "../i18n/intl";
 import {
   dismissToastIfGeneration,
   runToast,
+  showToast,
   showToastWithGeneration,
 } from "./toast.actions";
 import { getNativeToastGeneration } from "../utils/native-toast-generation";
@@ -158,6 +159,17 @@ export const copyClipboardFallbackTranscript = async (
     clearActiveClipboardCopy(active);
     try {
       await invoke<void>("copy_to_clipboard", { text: active.text });
+      runToast(
+        showToast({
+          message: getIntl().formatMessage({
+            defaultMessage: "Copied to clipboard",
+          }),
+          toastType: "info",
+          duration: 600,
+          action: "copied_checkmark",
+          actionId: createId(),
+        }),
+      );
     } catch (error) {
       getLogger().error(
         `Failed to copy transcript from pill notification: ${error}`,

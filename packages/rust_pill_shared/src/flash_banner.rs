@@ -371,6 +371,12 @@ pub fn is_copy_action(action_id: Option<&str>) -> bool {
     })
 }
 
+/// Returns `true` when `action_id` identifies the post-copy checkmark confirmation,
+/// which renders as a checkmark icon instead of a text label.
+pub fn is_copied_checkmark_action(action_id: Option<&str>) -> bool {
+    action_id.is_some_and(|id| id == "copied_checkmark" || id.starts_with("copied_checkmark#"))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BannerButton {
     /// The accept button, on the banner's right edge.

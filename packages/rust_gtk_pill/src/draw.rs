@@ -1016,12 +1016,15 @@ fn draw_flash_message(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
         let (w, _) = l.pixel_size();
         Some((w as f64 + FLASH_ACTION_PADDING_H * 2.0, l))
     };
+    let flash_action_ref = state.flash_action.borrow();
     let is_copy =
-        rust_pill_shared::flash_banner::is_copy_action(state.flash_action.borrow().as_deref());
+        rust_pill_shared::flash_banner::is_copy_action(flash_action_ref.as_deref());
+    let is_checkmark =
+        rust_pill_shared::flash_banner::is_copied_checkmark_action(flash_action_ref.as_deref());
     let action_button = button(action_text);
     let reject_button = button(reject_text);
     let (action_w, reject_w) = (
-        if is_copy && action_text.is_some() {
+        if (is_copy || is_checkmark) && action_text.is_some() {
             Some(rust_pill_shared::flash_banner::FLASH_COPY_ICON_WIDTH)
         } else {
             action_button.as_ref().map(|(w, _)| *w)
@@ -1092,7 +1095,9 @@ fn draw_flash_message(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
         let _ = cr.fill();
 
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.95 * alpha);
-        if matches!(button, BannerButton::Action) && is_copy {
+        if matches!(button, BannerButton::Action) && is_checkmark {
+            draw_checkmark_icon(cr, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        } else if matches!(button, BannerButton::Action) && is_copy {
             draw_copy_icon(cr, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
         } else {
             let (lw, lh) = label_layout.pixel_size();
@@ -1126,6 +1131,18 @@ fn draw_copy_icon(cr: &cairo::Context, cx: f64, cy: f64) {
     cr.line_to(cx - 4.0, cy - 5.0);
     cr.line_to(cx + 2.0, cy - 5.0);
     cr.line_to(cx + 2.0, cy - 2.0);
+    let _ = cr.stroke();
+    cr.restore().ok();
+}
+
+fn draw_checkmark_icon(cr: &cairo::Context, cx: f64, cy: f64) {
+    cr.save().ok();
+    cr.set_line_width(1.6);
+    cr.set_line_join(cairo::LineJoin::Round);
+    cr.set_line_cap(cairo::LineCap::Round);
+    cr.move_to(cx - 4.0, cy + 0.5);
+    cr.line_to(cx - 1.0, cy + 3.5);
+    cr.line_to(cx + 4.5, cy - 3.0);
     let _ = cr.stroke();
     cr.restore().ok();
 }

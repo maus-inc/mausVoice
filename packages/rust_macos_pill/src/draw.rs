@@ -755,11 +755,14 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         ctx.set_font_size(11.0);
         Some(ctx.text_extents(text).width + FLASH_ACTION_PADDING_H * 2.0)
     };
+    let flash_action_ref = state.flash_action.borrow();
     let is_copy =
-        rust_pill_shared::flash_banner::is_copy_action(state.flash_action.borrow().as_deref());
+        rust_pill_shared::flash_banner::is_copy_action(flash_action_ref.as_deref());
+    let is_checkmark =
+        rust_pill_shared::flash_banner::is_copied_checkmark_action(flash_action_ref.as_deref());
     let widths = (
         preferred_w,
-        if is_copy && action_text.is_some() {
+        if (is_copy || is_checkmark) && action_text.is_some() {
             Some(rust_pill_shared::flash_banner::FLASH_COPY_ICON_WIDTH)
         } else {
             button_width(action_text)
@@ -823,7 +826,9 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         ctx.fill();
 
         ctx.set_source_rgba(1.0, 1.0, 1.0, 0.95 * alpha);
-        if matches!(button, BannerButton::Action) && is_copy {
+        if matches!(button, BannerButton::Action) && is_checkmark {
+            draw_checkmark_icon(ctx, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        } else if matches!(button, BannerButton::Action) && is_copy {
             draw_copy_icon(ctx, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
         } else {
             ctx.select_font_face("Satoshi", false, true);
@@ -874,6 +879,18 @@ fn draw_copy_icon(ctx: &Ctx, cx: f64, cy: f64) {
     ctx.line_to(cx - 4.0, cy - 5.0);
     ctx.line_to(cx + 2.0, cy - 5.0);
     ctx.line_to(cx + 2.0, cy - 2.0);
+    ctx.stroke();
+    ctx.restore();
+}
+
+fn draw_checkmark_icon(ctx: &Ctx, cx: f64, cy: f64) {
+    ctx.save();
+    ctx.set_line_width(1.6);
+    ctx.set_line_join_round();
+    ctx.set_line_cap_round();
+    ctx.move_to(cx - 4.0, cy + 0.5);
+    ctx.line_to(cx - 1.0, cy + 3.5);
+    ctx.line_to(cx + 4.5, cy - 3.0);
     ctx.stroke();
     ctx.restore();
 }

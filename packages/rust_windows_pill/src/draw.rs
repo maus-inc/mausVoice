@@ -747,11 +747,14 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         let (w, _) = gfx_ref.measure_text(text, 11.0, true);
         Some(w + FLASH_ACTION_PADDING_H * 2.0)
     };
+    let flash_action_ref = state.flash_action.borrow();
     let is_copy =
-        rust_pill_shared::flash_banner::is_copy_action(state.flash_action.borrow().as_deref());
+        rust_pill_shared::flash_banner::is_copy_action(flash_action_ref.as_deref());
+    let is_checkmark =
+        rust_pill_shared::flash_banner::is_copied_checkmark_action(flash_action_ref.as_deref());
     let widths = (
         preferred_w,
-        if is_copy && action_text.is_some() {
+        if (is_copy || is_checkmark) && action_text.is_some() {
             Some(rust_pill_shared::flash_banner::FLASH_COPY_ICON_WIDTH)
         } else {
             button_width(action_text)
@@ -818,7 +821,9 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
             [1.0, 1.0, 1.0, 0.2 * alpha],
         );
 
-        if matches!(button, BannerButton::Action) && is_copy {
+        if matches!(button, BannerButton::Action) && is_checkmark {
+            draw_checkmark_icon(gfx, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0, alpha);
+        } else if matches!(button, BannerButton::Action) && is_copy {
             draw_copy_icon(gfx, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0, alpha);
         } else {
             gfx.draw_text_centered(
@@ -871,6 +876,19 @@ fn draw_copy_icon(gfx: &Gfx, cx: f64, cy: f64, alpha: f64) {
         ],
         color,
         1.3,
+    );
+}
+
+fn draw_checkmark_icon(gfx: &Gfx, cx: f64, cy: f64, alpha: f64) {
+    let color = [1.0, 1.0, 1.0, 0.95 * alpha];
+    gfx.stroke_polyline(
+        &[
+            (cx - 4.0, cy + 0.5, 1.0),
+            (cx - 1.0, cy + 3.5, 1.0),
+            (cx + 4.5, cy - 3.0, 1.0),
+        ],
+        color,
+        1.6,
     );
 }
 
