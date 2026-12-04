@@ -276,3 +276,158 @@ it("does not save the chord when keeping the inherited default fails", async () 
     cleanup();
   }
 });
+
+it("shows one row for a draft chord while its save is still in flight", async () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.settings.hotkeyIds = ["primary"];
+  state.hotkeyById = {
+    primary: { id: "primary", actionName: "dictate", keys: ["KeyA"] },
+  };
+  setAppState(state, true);
+  let land: () => void = () => {};
+  mocks.save.mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        land = resolve;
+      }),
+  );
+  const { host, cleanup } = renderSetting("dictate");
+  try {
+    const add = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add another"),
+    );
+    act(() => add?.click());
+    const recorders = [...host.querySelectorAll('[role="textbox"]')];
+    const draft = recorders[recorders.length - 1] as HTMLElement;
+    act(() => draft.focus());
+    act(() =>
+      produceAppState((state) => {
+        state.keysHeld = ["KeyE"];
+      }),
+    );
+    await act(async () => {
+      produceAppState((state) => {
+        state.keysHeld = [];
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // The optimistic publish and the draft describe one binding, so the row
+    // must not appear twice while the write is on its way to disk.
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    expect(host.querySelectorAll('[role="textbox"]').length).toBe(2);
+    await act(async () => {
+      land();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.querySelectorAll('[role="textbox"]').length).toBe(2);
+  } finally {
+    cleanup();
+  }
+});
+
+it("brings the draft chord back when its own save fails", async () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.settings.hotkeyIds = ["primary"];
+  state.hotkeyById = {
+    primary: { id: "primary", actionName: "dictate", keys: ["KeyA"] },
+  };
+  setAppState(state, true);
+  mocks.save.mockImplementation(() => Promise.reject(new Error("disk full")));
+  const { host, cleanup } = renderSetting("dictate");
+  try {
+    const add = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add another"),
+    );
+    act(() => add?.click());
+    const recorders = [...host.querySelectorAll('[role="textbox"]')];
+    const draft = recorders[recorders.length - 1] as HTMLElement;
+    act(() => draft.focus());
+    act(() =>
+      produceAppState((state) => {
+        state.keysHeld = ["KeyE"];
+      }),
+    );
+    await act(async () => {
+      produceAppState((state) => {
+        state.keysHeld = [];
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // The rollback took the optimistic row back out, so the draft is the row
+    // on screen again and it still holds the chord for a retry.
+    expect(getAppState().settings.hotkeyIds).toEqual(["primary"]);
+    const visible = [...host.querySelectorAll('[role="textbox"]')];
+    expect(visible.length).toBe(2);
+    expect(visible[visible.length - 1].textContent).toContain("E");
+  } finally {
+    cleanup();
+  }
+});
+
+it("deletes the published row when its draft save is still in flight", async () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.settings.hotkeyIds = ["primary"];
+  state.hotkeyById = {
+    primary: { id: "primary", actionName: "dictate", keys: ["KeyA"] },
+  };
+  setAppState(state, true);
+  let land: () => void = () => {};
+  mocks.save.mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        land = resolve;
+      }),
+  );
+  const { host, cleanup } = renderSetting("dictate");
+  try {
+    const add = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add another"),
+    );
+    act(() => add?.click());
+    const recorders = [...host.querySelectorAll('[role="textbox"]')];
+    const draft = recorders[recorders.length - 1] as HTMLElement;
+    act(() => draft.focus());
+    act(() =>
+      produceAppState((state) => {
+        state.keysHeld = ["KeyE"];
+      }),
+    );
+    await act(async () => {
+      produceAppState((state) => {
+        state.keysHeld = [];
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const remove = [...host.querySelectorAll("button")].find(
+      (button) => button.getAttribute("aria-label") === "Delete hotkey",
+    );
+    act(() => remove?.click());
+    // The row on screen is the published binding, so removing it takes the
+    // binding out of the store and forgets the draft behind it, instead of
+    // only forgetting the draft and leaving the saved row in place.
+    expect(getAppState().settings.hotkeyIds).toEqual(["primary"]);
+    expect(host.querySelectorAll('[role="textbox"]').length).toBe(1);
+    await act(async () => {
+      land();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // The delete is queued behind the save it overtakes, so it reaches the
+    // repo once that write settles.
+    expect(mocks.remove).toHaveBeenCalledTimes(1);
+    expect(getAppState().settings.hotkeyIds).toEqual(["primary"]);
+    expect(host.querySelectorAll('[role="textbox"]').length).toBe(1);
+  } finally {
+    cleanup();
+  }
+});

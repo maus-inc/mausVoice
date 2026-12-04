@@ -473,12 +473,21 @@ export const HotkeySetting = ({
   // and switch off a platform default the user never touched, before a chord
   // was even entered. The row stays local until it has something to save.
   const [drafts, setDrafts] = useState<{ id: string; keys: string[] }[]>([]);
-  const draftRows: Hotkey[] = drafts.map((draft) => ({
+  // A draft is saved under its own id, so once the write publishes
+  // optimistically the store row and the draft are the same binding. Only the
+  // store row is shown from that moment: rendering both would list the chord
+  // twice and count it twice while the write is on its way to disk. A failed
+  // write takes the store row back out, which brings the draft, still holding
+  // the chord, back into view.
+  const savedIds = new Set(hotkeys.map((hotkey) => hotkey.id));
+  const pendingDrafts = drafts.filter((draft) => !savedIds.has(draft.id));
+  const draftRows: Hotkey[] = pendingDrafts.map((draft) => ({
     id: draft.id,
     actionName,
     keys: draft.keys,
   }));
   const bindingRows = [...additionalHotkeys, ...draftRows];
+  const hotkeysCount = hotkeys.length + pendingDrafts.length;
 
   const handleAddBinding = () => {
     setDrafts((previous) => [...previous, { id: createId(), keys: [] }]);
@@ -486,7 +495,7 @@ export const HotkeySetting = ({
 
   const saveDraftBinding = (id: string, keys: string[]) => {
     logOnRejection(
-      saveKey(undefined, keys).then((saved) => {
+      saveKey(id, keys).then((saved) => {
         if (saved) {
           setDrafts((previous) => previous.filter((draft) => draft.id !== id));
         }
@@ -520,8 +529,12 @@ export const HotkeySetting = ({
     );
   };
 
+  // The handlers act on the row the user can see. Once a draft's write has
+  // published, the visible row is the saved one, so editing or deleting it goes
+  // through the durable path even though the draft is still waiting to be
+  // dropped.
   const handleUpdateBinding = (id: string, keys: string[]) => {
-    if (drafts.some((draft) => draft.id === id)) {
+    if (pendingDrafts.some((draft) => draft.id === id)) {
       updateDraftBinding(id, keys);
       return;
     }
@@ -529,17 +542,16 @@ export const HotkeySetting = ({
   };
 
   const handleDeleteBinding = (id: string) => {
-    if (drafts.some((draft) => draft.id === id)) {
-      setDrafts((previous) => previous.filter((draft) => draft.id !== id));
-      return;
-    }
+    const isDraftRow = pendingDrafts.some((draft) => draft.id === id);
+    // Either way the draft goes: a draft whose write is still in flight is
+    // showing as the published row, and keeping it would bring the row back
+    // when the delete takes it out of the store before the save settles.
+    setDrafts((previous) => previous.filter((draft) => draft.id !== id));
+    if (isDraftRow) return;
     logOnRejection(deleteHotkey(id), "delete additional hotkey");
   };
 
-  const buttonLabel = addBindingLabel(
-    hotkeys.length + drafts.length,
-    defaultCombos.length,
-  );
+  const buttonLabel = addBindingLabel(hotkeysCount, defaultCombos.length);
 
   const handleToggle = (event: React.ChangeEvent<HTMLInputElement>) => {
     const newEnabled = event.target.checked;
@@ -615,7 +627,7 @@ export const HotkeySetting = ({
             isPrimaryUsingDefault={isPrimaryUsingDefault}
             primaryIsDefault={primaryIsDefault}
             defaultCombos={defaultCombos}
-            hotkeysCount={hotkeys.length + drafts.length}
+            hotkeysCount={hotkeysCount}
             buttonLabel={buttonLabel}
             buttonSize={buttonSize}
             onChangePrimary={handlePrimaryChange}
