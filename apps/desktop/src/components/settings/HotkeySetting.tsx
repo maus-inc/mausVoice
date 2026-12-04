@@ -450,6 +450,25 @@ export const HotkeySetting = ({
     primaryIsDefault,
   } = derivePrimaryBinding(hotkeys, defaultCombos);
 
+  // The write that establishes this action's first durable row, while it is in
+  // flight: either keeping the inherited default or the first primary recording.
+  // The row it publishes is optimistic, so a chord recorded after it started must
+  // wait for its outcome rather than read that row as a durable primary. Without
+  // the wait, a failed first write leaves the chord as the action's only binding
+  // and retires the inherited default.
+  const pendingPrimary = useRef<Promise<boolean> | undefined>(undefined);
+
+  const trackPrimary = (write: Promise<boolean>): Promise<boolean> => {
+    // Clear on rejection too: a rejected promise left in the ref would be handed
+    // to every later caller, so no first row could ever be written again.
+    const tracked = write.finally(() => {
+      if (pendingPrimary.current === tracked)
+        pendingPrimary.current = undefined;
+    });
+    pendingPrimary.current = tracked;
+    return tracked;
+  };
+
   const handlePrimaryChange = (keys: string[]) => {
     if (primaryHotkey) {
       logOnRejection(saveKey(primaryHotkey.id, keys), "save primary hotkey");
@@ -517,41 +536,9 @@ export const HotkeySetting = ({
     );
   };
 
-  // The write that establishes this action's first durable row, while it is in
-  // flight: either keeping the inherited default or the first primary recording.
-  // The row it publishes is optimistic, so a chord recorded after it started must
-  // wait for its outcome rather than read that row as a durable primary. Without
-  // the wait, a failed first write leaves the chord as the action's only binding
-  // and retires the inherited default.
-  const pendingPrimary = useRef<Promise<boolean> | undefined>(undefined);
-
-  const trackPrimary = (write: Promise<boolean>): Promise<boolean> => {
-    // Clear on rejection too: a rejected promise left in the ref would be handed
-    // to every later caller, so no first row could ever be written again.
-    const tracked = write.finally(() => {
-      if (pendingPrimary.current === tracked)
-        pendingPrimary.current = undefined;
-    });
-    pendingPrimary.current = tracked;
-    return tracked;
-  };
-
   const keepDefaultCombo = (): Promise<boolean> =>
     pendingPrimary.current ??
     trackPrimary(saveKey(undefined, defaultCombos[0]));
-
-  const updateDraftBinding = (id: string, keys: string[]) => {
-    // The draft keeps the chord it captured until the write is known to have
-    // landed. Dropping it first would leave nothing on screen when the save
-    // fails and rolls back, so the press the user just made would be lost.
-    const revision = (draftRevisions.current.get(id) ?? 0) + 1;
-    draftRevisions.current.set(id, revision);
-    setDrafts((previous) =>
-      previous.map((draft) => (draft.id === id ? { ...draft, keys } : draft)),
-    );
-    if (keys.length === 0) return;
-    commitDraftChord(id, keys, revision);
-  };
 
   // The write a draft chord has to wait for, or nothing when the action already
   // has a durable row. A first-row write in flight decides the chord even though
@@ -587,6 +574,19 @@ export const HotkeySetting = ({
       }),
       "save additional hotkey",
     );
+  };
+
+  const updateDraftBinding = (id: string, keys: string[]) => {
+    // The draft keeps the chord it captured until the write is known to have
+    // landed. Dropping it first would leave nothing on screen when the save
+    // fails and rolls back, so the press the user just made would be lost.
+    const revision = (draftRevisions.current.get(id) ?? 0) + 1;
+    draftRevisions.current.set(id, revision);
+    setDrafts((previous) =>
+      previous.map((draft) => (draft.id === id ? { ...draft, keys } : draft)),
+    );
+    if (keys.length === 0) return;
+    commitDraftChord(id, keys, revision);
   };
 
   // The handlers act on the row the user can see. Once a draft's write has

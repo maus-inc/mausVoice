@@ -67,15 +67,11 @@ export const deleteRestoreIndex = (ids: string[], id: string): number => {
   const baseline = deleteOrderBaseline;
   const was = baseline?.indexOf(id) ?? -1;
   if (!baseline || was < 0) return ids.length;
-  for (let i = was - 1; i >= 0; i -= 1) {
-    const at = ids.indexOf(baseline[i]);
-    if (at >= 0) return at + 1;
-  }
-  for (let i = was + 1; i < baseline.length; i += 1) {
-    const at = ids.indexOf(baseline[i]);
-    if (at >= 0) return at;
-  }
-  return ids.length;
+  const listed = (row: string) => ids.includes(row);
+  const before = baseline.slice(0, was).reverse().find(listed);
+  if (before !== undefined) return ids.indexOf(before) + 1;
+  const after = baseline.slice(was + 1).find(listed);
+  return after === undefined ? ids.length : ids.indexOf(after);
 };
 
 /** Join the run of writes for a binding, seeding it from the durable value. */

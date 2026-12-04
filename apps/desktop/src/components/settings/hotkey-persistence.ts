@@ -136,7 +136,6 @@ export const useHotkeyPersistence = (actionName: string) => {
     // Join the shared order baseline rather than remembering this delete's own
     // index: two deletes issued before either write lands both read an index the
     // other's optimistic removal already shifted.
-    const previousIndex = useAppStore.getState().settings.hotkeyIds.indexOf(id);
     const action = previous?.actionName;
     beginShortcutBaseline(id, previous);
     beginDeleteOrder(useAppStore.getState().settings.hotkeyIds);
@@ -162,13 +161,9 @@ export const useHotkeyPersistence = (actionName: string) => {
               // Put the row back where it was. Appending it would promote the
               // next binding to primary, so a failed delete of the first row
               // would silently change which chord leads the action.
-              if (previousIndex >= 0) {
-                const ids = draft.settings.hotkeyIds.filter(
-                  (hid) => hid !== id,
-                );
-                ids.splice(deleteRestoreIndex(ids, id), 0, id);
-                draft.settings.hotkeyIds = ids;
-              }
+              const ids = draft.settings.hotkeyIds.filter((hid) => hid !== id);
+              ids.splice(deleteRestoreIndex(ids, id), 0, id);
+              draft.settings.hotkeyIds = ids;
             }, releaseWrite.lease);
           }
           throw error;
