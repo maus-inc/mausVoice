@@ -57,6 +57,9 @@ export const createDictationStopGate = (): DictationStopGate => {
   let pendingIdle = false;
   return {
     hold: () => {
+      // Holding twice is the same request; say so instead of relying on the
+      // assignment being harmless.
+      if (held) return;
       held = true;
     },
     release: () => {

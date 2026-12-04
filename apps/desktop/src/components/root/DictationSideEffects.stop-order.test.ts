@@ -184,6 +184,24 @@ describe("detached finalize", () => {
     expect(body).toContain("activeRecordingMode !== null");
   });
 
+  it("files a click with the recording it starts, not the one that just ended", () => {
+    // The pill is idle while the previous transcript is still being produced, so
+    // its trace is the live one when the next click arrives. Recording the click
+    // before opening the attempt filed it with the utterance the user had just
+    // stopped, which is the opposite of what a dropped-click report needs.
+    const body = bodyBetween(
+      'useTauriListen<void>("on-click-dictate", () => {',
+      'useTauriListen<void>("on-click-agent-talk"',
+    );
+    const start = body.slice(
+      body.indexOf("logResumeFailure(resumeDictation())"),
+    );
+    expect(start.indexOf("log.beginAttempt()")).toBeGreaterThanOrEqual(0);
+    expect(start.indexOf("log.beginAttempt()")).toBeLessThan(
+      start.indexOf('log.record("pill-click-received")'),
+    );
+  });
+
   it("gives a new take the delivery barrier it must not insert past", () => {
     expect(source).toContain(
       "strategy.adoptDeliveryBarrier(deliveryQueueRef.current.tail())",

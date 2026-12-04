@@ -3455,7 +3455,6 @@ export const DictationSideEffects = () => {
   useTauriListen<void>("on-click-dictate", () => {
     if (!isMainWindow) return;
     const log = lifecycleLogRef.current;
-    log.record("pill-click-received");
     // Read live rather than from the last render: a native click does not wait
     // for React to commit the stop that just released its gate, and a render
     // that is one frame behind used to turn that click into nothing.
@@ -3465,6 +3464,7 @@ export const DictationSideEffects = () => {
       isPaused: isPausedRef.current,
     });
     if (intent === "ignore") {
+      log.record("pill-click-received");
       // The whole ordering of the utterance that refused the click is on this
       // line, which is what a report of a dropped click needs.
       log.record("pill-click-rejected", "dictation-not-interactable");
@@ -3474,14 +3474,19 @@ export const DictationSideEffects = () => {
       return;
     }
     if (intent === "resume") {
+      // Resuming continues the recording that is paused, so the click belongs
+      // to its trace and must not open a new attempt.
+      log.record("pill-click-received");
       log.record("pill-click-accepted", `intent=${intent}`);
       logResumeFailure(resumeDictation());
       return;
     }
-    // The attempt opens with the click that caused it, so a recording started
-    // this way shares one trace with it even when an earlier recording already
-    // closed its own.
+    // The attempt opens before the click is recorded. The pill is already idle
+    // while the previous utterance is still finishing, so its trace is still
+    // the live one; recording the click first filed it with the utterance the
+    // user had just stopped instead of the one the click started.
     log.beginAttempt();
+    log.record("pill-click-received");
     log.record("pill-click-accepted", `intent=${intent}`);
     debouncedToggle("dictation", dictationController);
   });
