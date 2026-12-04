@@ -1240,7 +1240,6 @@
   "the_shortcuts_you_use_most_and_the_models_doing_the_work_rig": "你最常用的快捷键，以及此刻正在处理工作的模型。",
   "the_truncated_styling_reply_was_discarded_at_the_model_s_out": "由于达到模型输出上限，已丢弃被截断的润色回复。已改为保存原始转录文本。",
   "the_unreadable_styling_reply_was_discarded_leaving_the_previ": "无法读取润色回复，因此已将其丢弃，并保留之前的文本。",
-  "the_user_has_dictated_the_following_command_transcript_execu": "用户口述了以下命令：------- {transcript} ------- 请执行此命令，并以 {languageName} 提供输出。说明： - 如果用户要求您撰写、创建、起草或编写内容 → 生成该内容 - 如果用户要求您总结、分析或解释内容 → 提供总结/分析/解释 - 如果用户要求您转换或重写内容 → 应用该转换 - 如果用户给出了没有清晰命令的陈述 → 整理并清晰地呈现它 仅返回所请求的输出，不要返回其他内容。输出将直接粘贴到用户的应用程序中。",
   "the_voquill_database_could_not_be_copied_close_voquill_if_it": "无法复制 Voquill 数据库。如果 Voquill 仍在运行，请关闭后重试。",
   "the_voquill_database_file_failed_an_integrity_check_and_coul": "Voquill 数据库文件未通过完整性检查，无法导入。",
   "the_voquill_database_uses_a_newer_schema_than_this_version_o": "Voquill 数据库使用了比当前 mausVoice 版本更新的架构，暂不支持导入。",

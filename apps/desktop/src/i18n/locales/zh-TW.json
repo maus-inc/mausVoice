@@ -1240,7 +1240,6 @@
   "the_shortcuts_you_use_most_and_the_models_doing_the_work_rig": "你最常用的快速鍵，以及此刻正在處理工作的模型。",
   "the_truncated_styling_reply_was_discarded_at_the_model_s_out": "因達到模型輸出上限，已捨棄遭截斷的潤飾回覆。已改為儲存原始轉錄文字。",
   "the_unreadable_styling_reply_was_discarded_leaving_the_previ": "無法讀取潤飾回覆，因此已捨棄，並保留先前文字。",
-  "the_user_has_dictated_the_following_command_transcript_execu": "使用者已口述以下指令：------- {transcript} ------- 請執行此指令，並以 {languageName} 提供輸出。指示：- 若使用者要求撰寫、建立、草擬或創作某物 → 產生該內容 - 若使用者要求總結、分析或解釋某物 → 提供摘要／分析／解釋 - 若使用者要求轉換或重寫某物 → 套用該轉換 - 若使用者提供陳述但無明確指令 → 整理清楚後呈現 僅回傳所要求的輸出，不要有其他內容。該輸出將直接貼到使用者的應用程式中。",
   "the_voquill_database_could_not_be_copied_close_voquill_if_it": "無法複製 Voquill 資料庫。若 Voquill 仍在開啟狀態，請關閉後再試一次。",
   "the_voquill_database_file_failed_an_integrity_check_and_coul": "Voquill 資料庫檔案未通過完整性檢查，無法匯入。",
   "the_voquill_database_uses_a_newer_schema_than_this_version_o": "Voquill 資料庫使用比此版本 mausVoice 更新的結構，無法匯入。",
