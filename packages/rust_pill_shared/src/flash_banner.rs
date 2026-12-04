@@ -1236,31 +1236,17 @@ impl FlashFrame {
     /// The bottom of the return is `FlashBannerWidths` order, not a struct, so
     /// the call stays inside the width the line fits on.
     #[allow(clippy::type_complexity)]
-    pub fn resolve_for_window<F, B, H>(
+    pub fn resolve_for_window<F>(
         message: &str,
         measure: F,
-        button_width: B,
-        (preferred, (pill_top, pill_center_x), (painter_width, content_offset_x), window_height): (
-            f64,
-            (f64, f64),
-            (f64, f64),
-            f64,
-        ),
-        host: &H,
+        (preferred, action, reject): (f64, Option<f64>, Option<f64>),
+        (pill_top, surface, window_height, pill_center_x): (f64, BannerSurface, f64, f64),
+        fade_t: f64,
+        (flash_lines, banner_center): (&Cell<usize>, &Cell<Option<(f64, f64)>>),
     ) -> (FlashBannerLayout, f64, f64, (f64, f64))
     where
         F: Fn(&str) -> f64,
-        B: Fn(Option<&String>) -> Option<f64>,
-        H: FlashHost,
     {
-        let glyph = flash_action_glyph(host.flash_action().borrow().as_deref());
-        let action = flash_action_width(
-            glyph,
-            button_width(host.flash_action_label().borrow().as_ref()),
-        );
-        let reject = button_width(host.flash_reject_action_label().borrow().as_ref());
-        let fade_t = host.flash_t().get();
-        let surface = BannerSurface::of_painter(painter_width, content_offset_x);
         let spec = FlashBannerSpec::for_window(
             surface,
             window_height,
@@ -1272,9 +1258,9 @@ impl FlashFrame {
             reject,
         );
         let layout = layout_flash_banner(&spec, message, measure);
-        host.flash_lines().set(layout.lines.len());
+        flash_lines.set(layout.lines.len());
         let center = layout.center();
-        host.banner_center().set(Some(center));
+        banner_center.set(Some(center));
         (
             layout,
             BANNER_MIN_SCALE + (1.0 - BANNER_MIN_SCALE) * fade_t,
@@ -3049,10 +3035,6 @@ mod tests {
                 "{path} does not lay the flash banner out through the shared module"
             );
             assert!(
-                !source.contains("BannerSurface::of_painter"),
-                "{path} builds the banner surface itself, so it can disagree with the width the frame was resolved against"
-            );
-            assert!(
                 !source.contains("flash_banner::layout_flash_banner("),
                 "{path} lays the banner out directly, so the frame's scale and line count are decided there too"
             );
@@ -3081,22 +3063,13 @@ mod tests {
             // copies of a comment and a binding were 24 of the 44 duplicated
             // lines Sonar attributed to this PR.
             assert!(
-                source.contains("(pill_y, pill_x + pill_w / 2.0),"),
+                source.contains("(pill_y, surface, wh, pill_x + pill_w / 2.0),"),
                 "{path} does not pass the pill's own centre to the shared layout"
             );
-            // The surface itself is built inside `resolve_for_window` from the
-            // painter's width and its content offset, so a draw site can no
-            // longer pass a bare width here and cap the banner at the pill's
-            // content box; the assertion above is the one that still bites.
             assert!(
-                source.contains("(ww, state.content_offset().0),"),
-                "{path} does not hand the painter's width and offset to the shared surface"
-            );
-            // The line count and the painted centre are read off the state's own
-            // `FlashHost`, so a draw site no longer names those cells at all.
-            assert!(
-                !source.contains("&state.banner_lines"),
-                "{path} still passes the banner cells by hand instead of the host"
+                source.contains("BannerSurface::of_painter("),
+                "{path} passes a bare width as the surface, so the banner is \
+                 capped at the pill's content box instead of the window that clips it"
             );
             assert!(
                 !source.contains("WINDOW_W_TYPING as f64"),

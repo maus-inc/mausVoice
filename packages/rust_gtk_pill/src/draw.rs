@@ -6,7 +6,7 @@ use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 
 use crate::constants::*;
 use crate::state::{rect_contains, ClickAction, ClickRegion, PillState, RocketPhase};
-use rust_pill_shared::flash_banner::{flash_action_glyph, BannerButton, BannerRect};
+use rust_pill_shared::flash_banner::{flash_action_metrics, BannerButton, BannerRect};
 use rust_pill_shared::stage_label::{self, LabelMetrics, StageLabel, StageSlot};
 use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
@@ -1018,37 +1018,26 @@ fn draw_flash_message(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
     };
     let action_button = button(action_text);
     let reject_button = button(reject_text);
-    // `resolve_for_window` asks for a label's width rather than taking one
-    // number, because the reject button keeps the width its own text measured
-    // while the action button may be squared to the icon size. A closure that
-    // ignored its argument would give both buttons the action's width, which
-    // pushed the Copy button away from the text it belongs to.
-    let button_width = |label: Option<&String>| -> Option<f64> {
-        let text = label?;
-        let l = pangocairo::functions::create_layout(cr);
-        let f = pango::FontDescription::from_string("Satoshi Bold 11");
-        l.set_font_description(Some(&f));
-        l.set_text(text);
-        Some(l.pixel_size().0 as f64 + FLASH_ACTION_PADDING_H * 2.0)
-    };
-    let glyph = flash_action_glyph(state.flash_action.borrow().as_deref());
+    let (glyph, action_w, reject_w) = flash_action_metrics(
+        state.flash_action.borrow().as_deref(),
+        action_button.as_ref().map(|(w, _)| *w),
+        reject_button.as_ref().map(|(w, _)| *w),
+    );
     let (pill_x, pill_y, pill_w, _) = pill_position(state, ww, wh);
     // The banner may use the whole window, and it is laid out in the painter's
     // own space, which `draw_all` has already shifted by `content_offset`. So the
     // surface is the canvas seen from that offset rather than the pill's own box,
     // which used to cap a dictation toast at 196 units in a 600-unit window.
+    let surface =
+        rust_pill_shared::flash_banner::BannerSurface::of_painter(ww, state.content_offset().0);
     let (layout, scale, alpha, (center_x, center_y)) =
         rust_pill_shared::flash_banner::FlashFrame::resolve_for_window(
             &message,
             measure,
-            button_width,
-            (
-                preferred_w,
-                (pill_y, pill_x + pill_w / 2.0),
-                (ww, state.content_offset().0),
-                wh,
-            ),
-            state,
+            (preferred_w, action_w, reject_w),
+            (pill_y, surface, wh, pill_x + pill_w / 2.0),
+            flash_t,
+            (&state.banner_lines, &state.banner_center),
         );
 
     cr.save().ok();

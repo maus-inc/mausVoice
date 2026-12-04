@@ -2,7 +2,7 @@ use crate::constants::*;
 use crate::gfx::Gfx;
 use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 use crate::state::{ClickAction, ClickRegion, PillState, RocketPhase};
-use rust_pill_shared::flash_banner::{flash_action_glyph, BannerButton, FlashActionGlyph};
+use rust_pill_shared::flash_banner::{flash_action_metrics, BannerButton, FlashActionGlyph};
 use rust_pill_shared::stage_label::{self, LabelMetrics, StageLabel, StageSlot};
 use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
@@ -747,22 +747,27 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         let (w, _) = gfx_ref.measure_text(text, 11.0, true);
         Some(w + FLASH_ACTION_PADDING_H * 2.0)
     };
-    let glyph = flash_action_glyph(state.flash_action.borrow().as_deref());
+    let (glyph, action_w, reject_w) = flash_action_metrics(
+        state.flash_action.borrow().as_deref(),
+        button_width(action_text),
+        button_width(reject_text),
+    );
+    let widths = (preferred_w, action_w, reject_w);
     let (pill_x, pill_y, pill_w, _) = pill_position(state, ww, wh);
-    // `resolve_for_window` builds the surface from the painter's width and the
-    // content offset, so the banner is clipped by the window it is painted into.
+    // The banner may use the whole window, and it is laid out in the painter's
+    // own space, which `draw_all` has already shifted by `content_offset`. So the
+    // surface is the canvas seen from that offset rather than the 200-unit
+    // content box, which used to cap a dictation toast at 196 units.
+    let surface =
+        rust_pill_shared::flash_banner::BannerSurface::of_painter(ww, state.content_offset().0);
     let (layout, scale, alpha, (center_x, center_y)) =
         rust_pill_shared::flash_banner::FlashFrame::resolve_for_window(
             &message,
             measure,
-            button_width,
-            (
-                preferred_w,
-                (pill_y, pill_x + pill_w / 2.0),
-                (ww, state.content_offset().0),
-                wh,
-            ),
-            state,
+            widths,
+            (pill_y, surface, wh, pill_x + pill_w / 2.0),
+            flash_t,
+            (&state.banner_lines, &state.banner_center),
         );
 
     gfx.save();
