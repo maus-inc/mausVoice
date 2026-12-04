@@ -164,11 +164,16 @@ it("keeps the overlap live region mounted before a conflict appears", () => {
     // conflict detected later changes an existing region instead of inserting
     // a populated one that screen readers may pass over in silence.
     const region = host.querySelector('[role="status"]');
-    expect(region).toBeTruthy();
-    expect(region?.textContent).toBe("");
+    const wrapper = region?.parentElement;
+    if (!region || !wrapper) {
+      throw new Error(
+        "the overlap live region and its wrapper must be mounted",
+      );
+    }
+    expect(region.textContent).toBe("");
     // The wrapper generates no box while empty, so the row spacing is the
     // same as before the region was kept mounted.
-    expect(getComputedStyle(region!.parentElement!).display).toBe("none");
+    expect(getComputedStyle(wrapper).display).toBe("none");
     act(() =>
       produceAppState((state) => {
         state.hotkeyById["cancel"] = {
@@ -180,9 +185,9 @@ it("keeps the overlap live region mounted before a conflict appears", () => {
       }),
     );
     expect(host.querySelector('[role="status"]')).toBe(region);
-    expect(getComputedStyle(region!.parentElement!).display).toBe("block");
-    expect(region?.textContent).toContain("Overlaps with");
-    expect(region?.textContent).toContain("Cancel transcription");
+    expect(getComputedStyle(wrapper).display).toBe("block");
+    expect(region.textContent).toContain("Overlaps with");
+    expect(region.textContent).toContain("Cancel transcription");
   } finally {
     cleanup();
   }

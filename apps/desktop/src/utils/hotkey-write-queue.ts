@@ -63,15 +63,24 @@ export const endDeleteOrder = (): void => {
  * successors when none survive, so rows added or removed meanwhile keep their
  * places and a delete that really succeeded is not undone.
  */
-export const deleteRestoreIndex = (ids: string[], id: string): number => {
-  const baseline = deleteOrderBaseline;
-  const was = baseline?.indexOf(id) ?? -1;
-  if (!baseline || was < 0) return ids.length;
+const restoreAnchor = (
+  baseline: string[],
+  ids: string[],
+  was: number,
+): number => {
   const listed = (row: string) => ids.includes(row);
   const before = baseline.slice(0, was).reverse().find(listed);
   if (before !== undefined) return ids.indexOf(before) + 1;
   const after = baseline.slice(was + 1).find(listed);
   return after === undefined ? ids.length : ids.indexOf(after);
+};
+
+export const deleteRestoreIndex = (ids: string[], id: string): number => {
+  const baseline = deleteOrderBaseline;
+  if (!baseline) return ids.length;
+  const was = baseline.indexOf(id);
+  if (was < 0) return ids.length;
+  return restoreAnchor(baseline, ids, was);
 };
 
 /** Join the run of writes for a binding, seeding it from the durable value. */
