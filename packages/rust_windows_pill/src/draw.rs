@@ -177,14 +177,6 @@ fn paint_pill_attached(
     gfx.restore();
 }
 
-/// The one paint-only transform for this frame.
-///
-/// Both deformation sources are composed here rather than nested. The result is
-/// still a product -- that is what composing means -- but the two halves are no
-/// longer allowed to disagree about it: the body rect takes the window half, and
-/// the centred transform takes the crossing half, both from this one value. Nothing here moves the
-/// pill: the transform is pushed around the body and popped again, which is why
-/// hit regions and saved positions are unaffected (issue #428).
 rust_pill_shared::impl_body_renderer!(crate::state::PillState, pill_paint_transform);
 
 /// Renders the pill body and its current content (waveform, paused bar,
