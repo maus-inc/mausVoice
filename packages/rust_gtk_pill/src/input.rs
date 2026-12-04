@@ -5,10 +5,7 @@ use std::cell::RefCell;
 use crate::ipc::{self, OutMessage, Phase};
 
 use crate::constants::*;
-use crate::draw::{
-    cancel_button_origin, over_side_control, pause_button_origin, pill_position,
-    tooltip_rendered_origin,
-};
+use crate::draw::{pill_position, tooltip_rendered_origin};
 use crate::state::{rect_contains, rect_contains_padded, ClickAction, PillState};
 
 pub(crate) fn is_over_pill_area(state: &PillState, x: f64, y: f64) -> bool {
@@ -59,7 +56,9 @@ pub(crate) fn is_over_pill_area(state: &PillState, x: f64, y: f64) -> bool {
     }
 
     // Pause / cancel side controls (live pill geometry, matching draw code)
-    if state.phase.get() != Phase::Idle && over_side_control(x, y, px, py, pw, ph) {
+    if state.phase.get() != Phase::Idle
+        && rust_pill_shared::controls::over_side_control(x, y, (px, py, pw, ph), CANCEL_BUTTON_SIZE)
+    {
         return true;
     }
 
@@ -541,8 +540,15 @@ fn union_side_controls(
     // hit-testing can never drift away from where the controls are painted.
     // Callers pass the live pill_position() result so the controls follow
     // the pill after a Wayland/LayerShell drag.
-    let (pause_x, pause_y) = pause_button_origin(pill_x, pill_y, pill_h);
-    let (cancel_x, cancel_y) = cancel_button_origin(pill_x, pill_y, pill_w, pill_h);
+    let (pause_x, pause_y) =
+        rust_pill_shared::controls::pause_origin(pill_x, pill_y, pill_h, CANCEL_BUTTON_SIZE);
+    let (cancel_x, cancel_y) = rust_pill_shared::controls::cancel_origin(
+        pill_x,
+        pill_y,
+        pill_w,
+        pill_h,
+        CANCEL_BUTTON_SIZE,
+    );
     let size = CANCEL_BUTTON_SIZE.ceil() as i32;
     for (bx, by) in [(pause_x, pause_y), (cancel_x, cancel_y)] {
         let btn_rect = cairo::RectangleInt::new(
@@ -589,7 +595,12 @@ pub(crate) fn update_input_region(gdk_window: &gdk::Window, state: &PillState) {
     if rust_pill_shared::locate_is_the_only_reason_shown(
         state.visibility.get().into(),
         is_active,
-        state.owns_surface(),
+        rust_pill_shared::answerable_surface_owns(
+            state.owns_panel(),
+            state.flash_visible.get(),
+            state.flash_action.borrow().as_deref(),
+            state.flash_reject_action.borrow().as_deref(),
+        ),
         state.ring.locate_active(),
     ) {
         let empty = cairo::Region::create();
@@ -850,8 +861,15 @@ mod input_region_tests {
         );
 
         // Both side controls (pause left, cancel right) must stay clickable.
-        let (pause_x, pause_y) = pause_button_origin(pill_x, pill_y, pill_h);
-        let (cancel_x, cancel_y) = cancel_button_origin(pill_x, pill_y, pill_w, pill_h);
+        let (pause_x, pause_y) =
+            rust_pill_shared::controls::pause_origin(pill_x, pill_y, pill_h, CANCEL_BUTTON_SIZE);
+        let (cancel_x, cancel_y) = rust_pill_shared::controls::cancel_origin(
+            pill_x,
+            pill_y,
+            pill_w,
+            pill_h,
+            CANCEL_BUTTON_SIZE,
+        );
         let size = CANCEL_BUTTON_SIZE;
         for (cx, cy, label) in [
             (pause_x + size / 2.0, pause_y + size / 2.0, "pause"),

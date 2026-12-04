@@ -7,6 +7,7 @@
 //! ring lines up pixel-for-pixel across Linux, macOS and Windows.
 
 pub mod clock;
+pub mod controls;
 pub mod deform;
 pub mod drag;
 pub mod edge;
@@ -159,27 +160,6 @@ pub fn answerable_surface_owns(
     reject_action: Option<&str>,
 ) -> bool {
     panel_owns_surface || flash_banner_owns_surface(flash_visible, action, reject_action)
-}
-
-/// Implements `owns_surface` for a pill state with the standard flash fields.
-///
-/// GTK, macOS, and Windows each keep their own `PillState`, but the
-/// answerable-surface rule is shared: the panel owns the window, or a visible
-/// flash carries an action. The state must expose `owns_panel()`,
-/// `flash_visible: Cell<bool>`, and `flash_action`/`flash_reject_action:
-/// RefCell<Option<String>>`.
-#[macro_export]
-macro_rules! impl_answerable_surface {
-    () => {
-        pub(crate) fn owns_surface(&self) -> bool {
-            $crate::answerable_surface_owns(
-                self.owns_panel(),
-                self.flash_visible.get(),
-                self.flash_action.borrow().as_deref(),
-                self.flash_reject_action.borrow().as_deref(),
-            )
-        }
-    };
 }
 
 /// Keep urgent notices within the pill window's horizontal reserve. Ordinary

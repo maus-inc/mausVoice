@@ -312,8 +312,6 @@ impl PillState {
         self.assistant_active.get() || self.assistant_review.borrow().is_some()
     }
 
-    rust_pill_shared::impl_answerable_surface!();
-
     /// The window mode to lay the content out in.
     ///
     /// A transcript under review needs the panel and its entry whatever size

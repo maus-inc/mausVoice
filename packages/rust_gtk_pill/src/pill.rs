@@ -607,7 +607,12 @@ fn frame_tick(
     let should_show = rust_pill_shared::should_show_pill(
         state_tick.visibility.get().into(),
         state_tick.phase.get() != Phase::Idle,
-        state_tick.owns_surface(),
+        rust_pill_shared::answerable_surface_owns(
+            state_tick.owns_panel(),
+            state_tick.flash_visible.get(),
+            state_tick.flash_action.borrow().as_deref(),
+            state_tick.flash_reject_action.borrow().as_deref(),
+        ),
         state_tick.ring.locate_active(),
     );
     if should_show {
