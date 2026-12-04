@@ -52,6 +52,7 @@ import { useWindowFocusRefresh } from "../../hooks/window-focus.hooks";
 import { applyLocalStyle } from "../../utils/local-style/engine.utils";
 import { isEnglishSanitizeLanguage } from "../../utils/sanitize-language.utils";
 import { getLogger } from "../../utils/log.utils";
+import { collectStyleDictionaryTerms } from "../../utils/prompt.utils";
 import { visuallyHidden } from "../../styles/a11y";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { LocalModeNotice } from "../styling/LocalModeNotice";
@@ -1151,14 +1152,21 @@ const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
   // background is only read again on the next focus.
   useWindowFocusRefresh(resolve);
   const [sample, setSample] = useState(PREVIEW_SAMPLE);
+  // The same terms the live path hands the engine, so a dictionary name in the
+  // sample previews with the spelling a dictation would get.
+  const dictionaryTerms = useAppStore(
+    collectStyleDictionaryTerms,
+    (a, b) =>
+      a.length === b.length && a.every((term, index) => term === b[index]),
+  );
   const preview = useMemo(
     () =>
       // Local mode leaves a non-English dictation alone, so the preview shows
       // the sample unchanged rather than formatting text the engine skips.
       isEnglishSanitizeLanguage(language)
-        ? applyLocalStyle(sample, profile, { language }).text
+        ? applyLocalStyle(sample, profile, { language, dictionaryTerms }).text
         : sample,
-    [language, profile, sample],
+    [dictionaryTerms, language, profile, sample],
   );
   return (
     <SettingGroup

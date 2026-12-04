@@ -101,6 +101,14 @@ export type VocabularyBudget = {
 };
 
 /**
+ * The dictionary's canonical spellings for the local casing pass. The same
+ * entries the provider is given as a glossary, read from one place so the two
+ * paths cannot disagree about how a term is spelled.
+ */
+export const collectStyleDictionaryTerms = (state: AppState): string[] =>
+  collectVocabularyTerms(collectDictionaryEntries(state));
+
+/**
  * Flattens dictionary entries into a deduplicated list of vocabulary terms a
  * recognition provider should be biased toward: every glossary source plus
  * every replacement destination (so a spoken long form is spelled right even

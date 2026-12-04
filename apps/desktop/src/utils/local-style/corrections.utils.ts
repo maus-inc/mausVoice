@@ -291,35 +291,91 @@ const isCollapsibleRepeat = (
   return !spans.some((span) => span.start < cutEnd && cutStart < span.end);
 };
 
-const findPhraseRepeat = (search: RepeatSearch): PhraseRepeat | null => {
+/** Longest repeat first, so a seam collapses to the fewest words. */
+const REPEAT_SIZES = [4, 3, 2] as const;
+
+/**
+ * Every repeat the text holds, left to right and non-overlapping. Walking the
+ * words once keeps a stuck loop linear: the earlier shape rescanned the whole
+ * dictation for a four-word repeat before it looked at a three-word one, so a
+ * phrase repeated a thousand times cost a thousand full scans.
+ */
+const collectPhraseRepeats = (search: RepeatSearch): PhraseRepeat[] => {
   const { words } = search;
-  for (let size = 4; size >= 2; size -= 1) {
-    for (let index = 0; index + size * 2 <= words.length; index += 1) {
-      if (isCollapsibleRepeat(search, index, size)) return { index, size };
+  const repeats: PhraseRepeat[] = [];
+  let index = 0;
+  while (index + REPEAT_SIZES[0] <= words.length) {
+    const size = REPEAT_SIZES.find(
+      (candidate) =>
+        index + candidate * 2 <= words.length &&
+        isCollapsibleRepeat(search, index, candidate),
+    );
+    if (size === undefined) {
+      index += 1;
+      continue;
     }
+    repeats.push({ index, size });
+    index += size * 2;
   }
-  return null;
+  return repeats;
 };
 
+/** Keep every part that no cut covers, with the cuts in ascending order. */
+const partsOutsideCuts = (
+  parts: readonly string[],
+  offsets: readonly number[],
+  cuts: ReadonlyArray<{ cutStart: number; cutEnd: number }>,
+): string[] => {
+  const kept: string[] = [];
+  let cutIndex = 0;
+  for (let index = 0; index < parts.length; index += 1) {
+    const start = offsets[index] ?? 0;
+    while (cutIndex < cuts.length && (cuts[cutIndex]?.cutEnd ?? 0) <= start) {
+      cutIndex += 1;
+    }
+    const cut = cuts[cutIndex];
+    if (cut && start >= cut.cutStart && start < cut.cutEnd) continue;
+    kept.push(parts[index] ?? "");
+  }
+  return kept;
+};
+
+/** Move every span that starts after a cut back by the characters the cuts removed. */
+const shiftSpans = (
+  spans: readonly ProtectedSpan[],
+  cuts: ReadonlyArray<{ cutStart: number; cutEnd: number }>,
+): ProtectedSpan[] =>
+  spans.map((span) => {
+    const removed = cuts.reduce(
+      (total, cut) =>
+        cut.cutEnd <= span.start ? total + cut.cutEnd - cut.cutStart : total,
+      0,
+    );
+    return removed
+      ? { ...span, start: span.start - removed, end: span.end - removed }
+      : span;
+  });
+
+/**
+ * Collapses a dictated phrase the speaker repeated. One walk collects every
+ * repeat, one pass drops them, and a second walk catches a repeat the first cut
+ * exposed, so the cost stays close to one scan of the dictation.
+ */
 const collapseRepeatedPhrase = (
   text: string,
   dictionaryTerms: readonly string[],
 ): string => {
-  const parts = text.split(/(\s+)/u);
-  const words = parts.filter((_, index) => index % 2 === 0);
-  const spans = findProtectedSpans(text, dictionaryTerms);
-  const repeat = findPhraseRepeat({
-    words,
-    parts,
-    offsets: offsetsOf(parts),
-    spans,
-  });
-  if (!repeat) return text;
-  const { cutStart, cutEnd } = cutRangeOf(repeat, offsetsOf(parts), parts);
-  return collapseRepeatedPhrase(
-    text.slice(0, cutStart) + text.slice(cutEnd),
-    dictionaryTerms,
-  );
+  let parts = text.split(/(\s+)/u);
+  let spans = findProtectedSpans(text, dictionaryTerms);
+  for (;;) {
+    const offsets = offsetsOf(parts);
+    const words = parts.filter((_, index) => index % 2 === 0);
+    const repeats = collectPhraseRepeats({ words, parts, offsets, spans });
+    if (repeats.length === 0) return parts.join("");
+    const cuts = repeats.map((repeat) => cutRangeOf(repeat, offsets, parts));
+    spans = shiftSpans(spans, cuts);
+    parts = partsOutsideCuts(parts, offsets, cuts);
+  }
 };
 
 const SELF_CORRECTION_RULES: ReadonlyArray<PatternRule> = [

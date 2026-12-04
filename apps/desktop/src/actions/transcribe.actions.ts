@@ -50,7 +50,7 @@ import {
   isGlossaryPromptTruncated,
   buildSystemPostProcessingTonePrompt,
   collectDictionaryEntries,
-  collectVocabularyTerms,
+  collectStyleDictionaryTerms,
   PostProcessingPromptInput,
   PROCESSED_TRANSCRIPTION_JSON_RESPONSE,
   getPostProcessMaxTokens,
@@ -445,14 +445,6 @@ const resolvePromptLanguage = async (
   override
     ? coerceToDictationLanguage(override)
     : await loadMyEffectiveDictationLanguage(state);
-
-/**
- * The dictionary's canonical spellings, for the local casing pass. The same
- * entries the provider is given as a glossary, read from one place so the two
- * paths cannot disagree about how a term is spelled.
- */
-const getFastStyleDictionaryTerms = (state: AppState): string[] =>
-  collectVocabularyTerms(collectDictionaryEntries(state));
 
 const buildPostProcessingRequest = (
   state: AppState,
@@ -1021,7 +1013,7 @@ const runPostProcessingRequest = async ({
       metadata,
       warnings,
       reason: "llm-failed",
-      dictionaryTerms: getFastStyleDictionaryTerms(state),
+      dictionaryTerms: collectStyleDictionaryTerms(state),
       language: dictationLanguage,
     });
     if (fast !== null) {
@@ -1132,7 +1124,7 @@ const applyLocalModePostProcessing = (
     metadata,
     warnings,
     reason: "local-mode",
-    dictionaryTerms: getFastStyleDictionaryTerms(state),
+    dictionaryTerms: collectStyleDictionaryTerms(state),
     language: dictationLanguage,
   });
   if (local !== null) return local.styled;
@@ -1162,7 +1154,7 @@ const applyNoProviderFallback = (
     metadata,
     warnings,
     reason: "no-llm",
-    dictionaryTerms: getFastStyleDictionaryTerms(state),
+    dictionaryTerms: collectStyleDictionaryTerms(state),
     language: dictationLanguage,
   });
   if (fast !== null) {
@@ -1205,7 +1197,7 @@ const applyShortInputRoute = (
     metadata,
     warnings,
     reason: "short-input",
-    dictionaryTerms: getFastStyleDictionaryTerms(state),
+    dictionaryTerms: collectStyleDictionaryTerms(state),
     language: dictationLanguage,
   });
   // The local transform produced nothing usable (filler-only input, or a

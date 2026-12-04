@@ -118,7 +118,7 @@ const mapAroundCodeFences = (
 };
 
 /** An inline code span, which a prose pass must leave alone the way it leaves a fence. */
-const INLINE_CODE_RE = /(`[^`\n]{1,500}`)/u;
+const INLINE_CODE_RE = /(`[^`\n]{1,500}`)/gu;
 
 /**
  * Run `transform` over the text between inline code spans and keep each span
@@ -134,6 +134,26 @@ const mapOutsideInlineCode = (
   return segments
     .map((segment, index) => (index % 2 === 1 ? segment : transform(segment)))
     .join("");
+};
+
+/**
+ * The formatter splits sentences on punctuation and numbers the bullets it
+ * finds, so a span holding a sentence boundary would be cut in half and leave
+ * its backticks unbalanced. Mask each span as one word for the pass and put it
+ * back afterwards, which keeps the boundary logic outside the span intact.
+ */
+const withMaskedInlineCode = (
+  text: string,
+  transform: (masked: string) => string,
+): string => {
+  const spans = text.match(INLINE_CODE_RE);
+  if (!spans) return transform(text);
+  let maskIndex = 0;
+  const masked = text.replace(INLINE_CODE_RE, () => `zzmask${maskIndex++}zz`);
+  return transform(masked).replace(
+    /zzmask(\d+)zz/giu,
+    (mask, digits: string) => spans[Number(digits)] ?? mask,
+  );
 };
 
 /**
@@ -305,7 +325,9 @@ export const applyLocalStyle = (
     ? corrected
     : mapAroundCodeFences(corrected, (segment) =>
         segment.trim()
-          ? applyFastStyleFormatting(segment, FORMAT_TO_TONE[profile.format])
+          ? withMaskedInlineCode(segment, (masked) =>
+              applyFastStyleFormatting(masked, FORMAT_TO_TONE[profile.format]),
+            )
           : "",
       );
 

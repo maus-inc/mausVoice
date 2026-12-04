@@ -192,6 +192,13 @@ describe("setAppTargetTone result", () => {
     seedAppTarget(targetWithTone("app", "default"));
     expect(await setAppTargetTone("missing", "email")).toBe(false);
   });
+  it("refuses a style that no longer exists", async () => {
+    seedAppTarget(targetWithTone("app", "default"));
+    upsertAppTargetMock.mockClear();
+    expect(await setAppTargetTone("app", "deleted-style")).toBe(false);
+    expect(getAppState().appTargetById.app.toneId).toBe("default");
+    expect(upsertAppTargetMock).not.toHaveBeenCalled();
+  });
   it("reports failed persistence and preserves the existing assignment", async () => {
     seedAppTarget(targetWithTone("app", "default"));
     upsertAppTargetMock.mockImplementationOnce(() => {

@@ -157,6 +157,13 @@ describe("loadMyEffectiveDictationLanguage", () => {
 
     await expect(loadMyEffectiveDictationLanguage(state)).resolves.toBe("en");
   });
+
+  it("falls back to auto-detect when the layout is not a language", async () => {
+    invokeMock.mockResolvedValue("xkb:us:intl:eng");
+    const state = makeState({ primaryLanguage: KEYBOARD_LAYOUT_LANGUAGE });
+
+    await expect(loadMyEffectiveDictationLanguage(state)).resolves.toBe("auto");
+  });
 });
 
 describe("getMyDictationLanguage", () => {

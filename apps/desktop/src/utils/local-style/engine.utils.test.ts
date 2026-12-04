@@ -124,6 +124,28 @@ describe("local style engine", () => {
     expect(run("we we need to ship")).toBe("We need to ship.");
   });
 
+  it("collapses a phrase the speaker repeated", () => {
+    expect(run("ship it now ship it now ship it now")).toBe("Ship it now.");
+  });
+
+  it("collapses the seam a spoken correction leaves", () => {
+    expect(run("send it to john no wait send it to jane")).toBe(
+      "Send it to jane.",
+    );
+  });
+
+  it("keeps a sentence boundary inside inline code in a list", () => {
+    expect(
+      runTone("run `npm test. Then ship` and report", BULLETS_TONE_ID),
+    ).toBe("- Run `npm test. Then ship` and report");
+  });
+
+  it("keeps every inline span when the text holds more than one", () => {
+    expect(runTone("run `x` and `y. Then z` now", BULLETS_TONE_ID)).toBe(
+      "- Run `x` and `y. Then z` now",
+    );
+  });
+
   it("converts unambiguous spoken punctuation", () => {
     expect(run("hello comma how are you question mark")).toBe(
       "Hello, how are you?",

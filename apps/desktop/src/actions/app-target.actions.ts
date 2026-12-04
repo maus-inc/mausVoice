@@ -181,6 +181,9 @@ export const setAppTargetTone = async (
   id: string,
   toneId: string | null,
 ): Promise<boolean> => {
+  // A style deleted while this write waited would otherwise be written back,
+  // and the app would style with a style that no longer exists.
+  if (toneId != null && !getRec(getAppState().toneById, toneId)) return false;
   try {
     return await updateAppTarget(id, { toneId });
   } catch (error) {

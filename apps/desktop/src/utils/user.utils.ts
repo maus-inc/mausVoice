@@ -26,6 +26,7 @@ import {
   AUTO_LANGUAGE,
   coerceToDictationLanguage,
   DictationLanguageCode,
+  toDictationLanguage,
   KEYBOARD_LAYOUT_LANGUAGE,
   PRIMARY_LANGUAGE_SENTINEL,
 } from "./language.utils";
@@ -151,14 +152,18 @@ export const getMyDictationLanguage = (state: AppState): string => {
   return getMyPrimaryDictationLanguage(state);
 };
 
-/** The language of the keyboard the operating system reports. */
+/**
+ * The language of the keyboard the operating system reports. A layout the app
+ * cannot map falls back to auto-detect: throwing here would abort a dictation
+ * because the OS named a layout in its own shape.
+ */
 export const resolveKeyboardDictationLanguage =
   async (): Promise<DictationLanguageCode> => {
     const lang = await invoke<string>("get_keyboard_language").catch((e) => {
       console.error("Failed to get keyboard language:", e);
       return "en";
     });
-    return coerceToDictationLanguage(lang);
+    return toDictationLanguage(lang) ?? AUTO_LANGUAGE;
   };
 
 export const loadMyEffectiveDictationLanguage = async (
