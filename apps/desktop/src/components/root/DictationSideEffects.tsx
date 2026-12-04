@@ -1728,8 +1728,13 @@ export const DictationSideEffects = () => {
       providerStartupAbortControllerRef.current = null;
       providerStartupRef.current = null;
       systemVolumeDim.endRecording();
+      // The reason is formatted on its own: a template inside this one is what
+      // `typescript:S4624` refused, and the line is more readable in two parts.
+      const abortReason = message
+        ? `, reason=${String(message.body).slice(0, 120)}`
+        : "";
       getLogger().info(
-        `Aborting recording (hasSession=${String(Boolean(sessionRef.current))}, hasStrategy=${String(Boolean(strategyRef.current))}${message ? `, reason=${String(message.body).slice(0, 120)}` : ""})`,
+        `Aborting recording (hasSession=${String(Boolean(sessionRef.current))}, hasStrategy=${String(Boolean(strategyRef.current))}${abortReason})`,
       );
       clearRecordingTimers();
       clearCancelPromptTimer();
