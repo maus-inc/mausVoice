@@ -2489,6 +2489,47 @@ mod control_layout_tests {
 }
 
 #[cfg(test)]
+mod flash_action_glyph_tests {
+    use super::*;
+
+    /// The glyph vertices are shared, so this crate only has to prove it asks
+    /// for the right ones: the icon width rule and the glyph the action id
+    /// picks are the two decisions left in `draw_flash_message`.
+    #[test]
+    fn an_icon_action_button_is_square_and_a_text_action_keeps_its_label_width() {
+        assert_eq!(
+            rust_pill_shared::flash_banner::flash_action_width(
+                rust_pill_shared::flash_banner::flash_action_glyph(Some(
+                    "copy_transcript_to_clipboard#one"
+                )),
+                Some(48.0)
+            ),
+            Some(rust_pill_shared::flash_banner::FLASH_COPY_ICON_WIDTH)
+        );
+        assert_eq!(
+            rust_pill_shared::flash_banner::flash_action_width(
+                rust_pill_shared::flash_banner::flash_action_glyph(Some("copied_checkmark#one")),
+                Some(60.0)
+            ),
+            Some(rust_pill_shared::flash_banner::FLASH_COPY_ICON_WIDTH)
+        );
+        assert_eq!(
+            rust_pill_shared::flash_banner::flash_action_width(
+                rust_pill_shared::flash_banner::flash_action_glyph(Some("surface_window")),
+                Some(48.0)
+            ),
+            Some(48.0)
+        );
+    }
+
+    #[test]
+    fn the_offset_glyph_points_land_on_the_button_centre() {
+        let points = offset_points(&[(0.0, 0.0), (2.0, -2.0)], 100.0, 50.0);
+        assert_eq!(points, vec![(100.0, 50.0, 1.0), (102.0, 48.0, 1.0)]);
+    }
+}
+
+#[cfg(test)]
 mod selector_geometry_tests {
     use super::*;
 

@@ -2322,6 +2322,38 @@ mod control_layout_tests {
 }
 
 #[cfg(test)]
+mod flash_action_glyph_tests {
+    /// The glyph vertices are shared, so this crate only has to prove it asks
+    /// for the right ones and sizes the button to match.
+    #[test]
+    fn an_icon_action_button_is_square_and_a_text_action_keeps_its_label_width() {
+        use rust_pill_shared::flash_banner::{
+            flash_action_glyph, flash_action_width, FlashActionGlyph, FLASH_COPY_ICON_WIDTH,
+        };
+        assert_eq!(
+            flash_action_glyph(Some("copy_transcript_to_clipboard#one")),
+            FlashActionGlyph::Copy
+        );
+        assert_eq!(
+            flash_action_glyph(Some("copied_checkmark#one")),
+            FlashActionGlyph::Checkmark
+        );
+        assert_eq!(
+            flash_action_width(FlashActionGlyph::Copy, Some(48.0)),
+            Some(FLASH_COPY_ICON_WIDTH)
+        );
+        assert_eq!(
+            flash_action_width(FlashActionGlyph::Checkmark, Some(60.0)),
+            Some(FLASH_COPY_ICON_WIDTH)
+        );
+        assert_eq!(
+            flash_action_width(FlashActionGlyph::Label, Some(48.0)),
+            Some(48.0)
+        );
+    }
+}
+
+#[cfg(test)]
 mod selector_geometry_tests {
     use super::*;
 

@@ -2656,6 +2656,111 @@ pub(crate) fn over_side_control(
 }
 
 #[cfg(test)]
+mod flash_action_glyph_tests {
+    use rust_pill_shared::flash_banner::{
+        draw_flash_icon, flash_action_glyph, flash_action_width, FlashActionGlyph, FlashIconCanvas,
+        CHECKMARK_POLYLINE, COPY_BACK_POLYLINE, COPY_FRONT_RECT, FLASH_COPY_ICON_WIDTH,
+    };
+
+    /// The GTK painter supplies path calls, not geometry: this records them.
+    ///
+    /// It proves what `draw_flash_icon` asks a canvas to paint, which is the
+    /// decision this crate contributes. It cannot prove that cairo draws the
+    /// requested path, so the pixels themselves stay with the harness capture.
+    #[derive(Default)]
+    struct PathRecorder {
+        calls: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl FlashIconCanvas for PathRecorder {
+        fn icon_begin(&self) {
+            self.calls.borrow_mut().push("begin".into());
+        }
+        fn icon_end(&self) {
+            self.calls.borrow_mut().push("end".into());
+        }
+        fn icon_set_line_width(&self, width: f64) {
+            self.calls.borrow_mut().push(format!("width {width}"));
+        }
+        fn icon_set_round_stroke(&self) {
+            self.calls.borrow_mut().push("round".into());
+        }
+        fn icon_rounded_rect(&self, x: f64, y: f64, w: f64, h: f64, r: f64) {
+            self.calls
+                .borrow_mut()
+                .push(format!("rect {x} {y} {w} {h} {r}"));
+        }
+        fn icon_move_to(&self, x: f64, y: f64) {
+            self.calls.borrow_mut().push(format!("move {x} {y}"));
+        }
+        fn icon_line_to(&self, x: f64, y: f64) {
+            self.calls.borrow_mut().push(format!("line {x} {y}"));
+        }
+        fn icon_stroke(&self) {
+            self.calls.borrow_mut().push("stroke".into());
+        }
+    }
+
+    #[test]
+    fn a_copy_or_checkmark_action_paints_an_icon_and_a_plain_action_does_not() {
+        assert_eq!(
+            flash_action_glyph(Some("copy_transcript_to_clipboard#one")),
+            FlashActionGlyph::Copy
+        );
+        assert_eq!(
+            flash_action_glyph(Some("copied_checkmark#one")),
+            FlashActionGlyph::Checkmark
+        );
+        assert_eq!(
+            flash_action_glyph(Some("surface_window")),
+            FlashActionGlyph::Label
+        );
+        assert_eq!(flash_action_glyph(None), FlashActionGlyph::Label);
+        assert_eq!(
+            flash_action_width(FlashActionGlyph::Copy, Some(48.0)),
+            Some(FLASH_COPY_ICON_WIDTH)
+        );
+        assert_eq!(
+            flash_action_width(FlashActionGlyph::Label, Some(48.0)),
+            Some(48.0)
+        );
+    }
+
+    #[test]
+    fn the_shared_painter_asks_for_the_glyph_vertices_offset_to_the_button() {
+        let (dx, dy, w, h, r) = COPY_FRONT_RECT;
+        let copy = PathRecorder::default();
+        draw_flash_icon(&copy, 100.0, 50.0, FlashActionGlyph::Copy);
+        let calls = copy.calls.borrow().clone();
+        assert_eq!(
+            calls[3],
+            format!("rect {} {} {w} {h} {r}", 100.0 + dx, 50.0 + dy)
+        );
+        // The back page is one path of (vertices - 1) segments.
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| call.starts_with("line "))
+                .count(),
+            COPY_BACK_POLYLINE.len() - 1
+        );
+        assert_eq!(calls.last().map(String::as_str), Some("end"));
+
+        let check = PathRecorder::default();
+        draw_flash_icon(&check, 100.0, 50.0, FlashActionGlyph::Checkmark);
+        let calls = check.calls.borrow().clone();
+        assert!(!calls.iter().any(|call| call.starts_with("rect ")));
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| call.starts_with("line "))
+                .count(),
+            CHECKMARK_POLYLINE.len() - 1
+        );
+    }
+}
+
+#[cfg(test)]
 mod control_layout_tests {
     use super::*;
 
