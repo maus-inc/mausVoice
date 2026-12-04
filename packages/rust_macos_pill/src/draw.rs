@@ -826,10 +826,8 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         ctx.fill();
 
         ctx.set_source_rgba(1.0, 1.0, 1.0, 0.95 * alpha);
-        if matches!(button, BannerButton::Action) && is_checkmark {
-            draw_checkmark_icon(ctx, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
-        } else if matches!(button, BannerButton::Action) && is_copy {
-            draw_copy_icon(ctx, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        if matches!(button, BannerButton::Action) && (is_checkmark || is_copy) {
+            draw_flash_icon(ctx, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0, is_checkmark);
         } else {
             ctx.select_font_face("Satoshi", false, true);
             ctx.set_font_size(11.0);
@@ -867,27 +865,20 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
 /// each, and so a change to either reaches the reject and accept buttons
 /// together.
 #[allow(clippy::too_many_arguments)]
-fn draw_copy_icon(ctx: &Ctx, cx: f64, cy: f64) {
-    let (dx, dy, w, h, r) = rust_pill_shared::flash_banner::COPY_FRONT_RECT;
+fn draw_flash_icon(ctx: &Ctx, cx: f64, cy: f64, is_checkmark: bool) {
     ctx.save();
-    ctx.set_line_width(1.3);
+    ctx.set_line_width(if is_checkmark { 1.6 } else { 1.3 });
     ctx.set_line_join_round();
     ctx.set_line_cap_round();
-    gfx::rounded_rect(ctx, cx + dx, cy + dy, w, h, r);
-    ctx.stroke();
-    for (i, (px, py)) in rust_pill_shared::flash_banner::COPY_BACK_POLYLINE.iter().enumerate() {
-        if i == 0 { ctx.move_to(cx + px, cy + py); } else { ctx.line_to(cx + px, cy + py); }
-    }
-    ctx.stroke();
-    ctx.restore();
-}
-
-fn draw_checkmark_icon(ctx: &Ctx, cx: f64, cy: f64) {
-    ctx.save();
-    ctx.set_line_width(1.6);
-    ctx.set_line_join_round();
-    ctx.set_line_cap_round();
-    for (i, (px, py)) in rust_pill_shared::flash_banner::CHECKMARK_POLYLINE.iter().enumerate() {
+    let pts: &[(f64, f64)] = if is_checkmark {
+        &rust_pill_shared::flash_banner::CHECKMARK_POLYLINE
+    } else {
+        let (dx, dy, w, h, r) = rust_pill_shared::flash_banner::COPY_FRONT_RECT;
+        gfx::rounded_rect(ctx, cx + dx, cy + dy, w, h, r);
+        ctx.stroke();
+        &rust_pill_shared::flash_banner::COPY_BACK_POLYLINE
+    };
+    for (i, (px, py)) in pts.iter().enumerate() {
         if i == 0 { ctx.move_to(cx + px, cy + py); } else { ctx.line_to(cx + px, cy + py); }
     }
     ctx.stroke();
