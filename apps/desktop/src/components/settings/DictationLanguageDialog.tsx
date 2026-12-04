@@ -159,11 +159,20 @@ const languageRowLabel = (
     index === 0 ? SHORTCUT_COPY.dictate.title : languageLabel(row.language),
 });
 
-// The save deletes every dictate and additional-language row before inserting
-// the draft, so the draft alone decides conflicts inside this family.
-const ownsDictationAction = (actionName: string): boolean =>
-  actionName === DICTATE_HOTKEY ||
-  actionName.startsWith(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX);
+// What the save replaces, read in save-dictation-language-settings.ts rather
+// than inferred from the DELETE alone: it rewrites the primary dictate binding
+// and every additional-language row, but untouchedDictationRows collects the
+// other dictate bindings and passes them back into the same replace, so those
+// survive the commit. The draft therefore owns the first dictate binding and
+// the whole additional-language family, and a second "Hold to dictate" binding
+// added through Keyboard shortcuts stays a counterpart worth naming.
+const ownsDictationBinding = (
+  actionName: string,
+  bindingIndex: number,
+): boolean =>
+  actionName === DICTATE_HOTKEY
+    ? bindingIndex === 0
+    : actionName.startsWith(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX);
 
 const useLanguageDraft = (open: boolean) => {
   const storePrimaryLanguage = useAppStore((state) => {
@@ -307,7 +316,7 @@ export const DictationLanguageDialog = () => {
     rows,
     languageRowKeys,
     languageRowLabel,
-    ownsDictationAction,
+    ownsDictationBinding,
   );
 
   const canDelete = rows.length > 1;

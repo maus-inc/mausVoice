@@ -10,7 +10,7 @@
  * outside the Tauri runtime. Nothing here ships.
  *
  * Open `/verify-harness/shortcut-dialogs.html?dialog=<shortcuts|styles|language>
- * &theme=<light|dark>&scenario=<populated|conflict|defaults|empty>`.
+ * &theme=<light|dark>&scenario=<populated|conflict|kept|defaults|empty>`.
  */
 import { Box } from "@mui/material";
 import React from "react";
@@ -115,6 +115,17 @@ const conflictHotkeys = (): Hotkey[] => {
 };
 
 /**
+ * A second "Hold to dictate" binding added through Keyboard shortcuts, sharing
+ * the Spanish row's key. The language save re-inserts it untouched, so the
+ * language row has to name it even though the dialog only displays the first.
+ */
+const keptBindingHotkeys = (): Hotkey[] => {
+  const hotkeys = baseHotkeys();
+  hotkeys.push(hotkey("h-dictate-second", DICTATE_HOTKEY, ["KeyE"]));
+  return hotkeys;
+};
+
+/**
  * The platform-default dictate key (so its row reads "Default"), an unbound
  * cancel key (so it reads "Set hotkey"), and a second assistant binding (so the
  * "Additional shortcut 1" ordinal shows).
@@ -129,6 +140,7 @@ const defaultHotkeys = (): Hotkey[] => {
 
 const hotkeysForScenario = (): Hotkey[] => {
   if (scenario === "conflict") return conflictHotkeys();
+  if (scenario === "kept") return keptBindingHotkeys();
   if (scenario === "defaults") return defaultHotkeys();
   return baseHotkeys();
 };

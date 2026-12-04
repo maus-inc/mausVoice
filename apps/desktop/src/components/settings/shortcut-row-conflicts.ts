@@ -42,17 +42,20 @@ export const useHotkeyConflictLabels = (
  * The style and language dialogs share this so a draft row reports the same
  * overlaps, in the same order, with the same shared predicate the shortcuts
  * dialog uses. `labelForRow` names and identifies a fellow draft row (a style
- * name, a language label, the primary dictation title); `ownsAction` selects the
- * action family the dialog's save replaces wholesale.
+ * name, a language label, the primary dictation title); `ownsBinding` selects
+ * the saved bindings the dialog's save replaces, by action and by position
+ * among that action's saved combos.
  *
- * That family is excluded from the cross-store pass because the save is a
- * replace, not a merge: replace_dictation_language_hotkeys deletes every dictate
- * and additional-language row before inserting the draft, and
- * replace_hotkeys_by_prefix does the same for the style prefix. A saved binding
- * inside the family therefore says nothing about the state the user is about to
- * commit — whether it is a second binding the draft never showed or the binding
- * of a row the user just deleted — so only the draft's own rows are compared
- * against each other, and everything outside the family is compared as saved.
+ * What a save replaces was read in the save path, not assumed from the SQL
+ * alone. The style save sends one row per style and replace_hotkeys_by_prefix
+ * deletes the whole prefix family first, so the style dialog owns its family
+ * outright. The language save also deletes the family first, but it re-inserts
+ * the dictate bindings it did not edit: untouchedDictationRows in
+ * save-dictation-language-settings.ts collects every dictate row except the
+ * primary and passes them back into replaceDictationLanguageHotkeys. Those
+ * bindings survive the commit, so the language dialog owns only the primary
+ * dictate binding and the additional-language rows, and a draft row must still
+ * be warned about a second "Hold to dictate" binding it never displays.
  *
  * Subscribing to hotkeyById and toneById keeps the names fresh when a binding or
  * a style name changes while the dialog is open.
@@ -61,7 +64,7 @@ export const useShortcutRowConflictLabels = <Row>(
   rows: Row[],
   keysOf: (row: Row) => string[],
   labelForRow: (row: Row, index: number) => ShortcutConflictLabel,
-  ownsAction: (actionName: string) => boolean,
+  ownsBinding: (actionName: string, bindingIndex: number) => boolean,
 ): ShortcutConflictLabel[][] => {
   const hotkeyById = useAppStore((state) => state.hotkeyById);
   const toneById = useAppStore((state) => state.toneById);
@@ -76,9 +79,9 @@ export const useShortcutRowConflictLabels = <Row>(
       const crossStore = getActionsOverlappingCombos(
         state,
         keys.length > 0 ? [keys] : [],
-        ownsAction,
+        ownsBinding,
       ).map((name) => ({ id: name, label: shortcutActionLabel(state, name) }));
       return [...withinDraft, ...crossStore];
     });
-  }, [rows, keysOf, labelForRow, ownsAction, hotkeyById, toneById]);
+  }, [rows, keysOf, labelForRow, ownsBinding, hotkeyById, toneById]);
 };

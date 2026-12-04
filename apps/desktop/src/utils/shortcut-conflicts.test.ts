@@ -64,6 +64,23 @@ describe("getActionsOverlappingCombos", () => {
     ).toEqual(["dictate"]);
   });
 
+  it("excludes one binding of an action and still counts the others", () => {
+    const state = stateWith([
+      { id: "1", actionName: "dictate", keys: ["KeyA"] },
+      { id: "2", actionName: "dictate", keys: ["KeyB"] },
+    ]);
+    // The dictation-language save rewrites the first dictate binding and
+    // re-inserts the rest, so only the first is the draft's own.
+    const ownsFirst = (name: string, index: number) =>
+      name === "dictate" && index === 0;
+    expect(getActionsOverlappingCombos(state, [["KeyB"]], ownsFirst)).toEqual([
+      "dictate",
+    ]);
+    expect(getActionsOverlappingCombos(state, [["KeyA"]], ownsFirst)).toEqual(
+      [],
+    );
+  });
+
   it("drops an excluded action entirely", () => {
     const state = stateWith([
       { id: "1", actionName: "dictate", keys: ["KeyA"] },

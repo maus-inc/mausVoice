@@ -34,25 +34,39 @@ const actionsWithSavedCombos = (state: AppState): Set<string> =>
       .map((hotkey) => hotkey.actionName),
   );
 
+/** The saved combos of an action the caller has not already accounted for. */
+const unexcludedCombos = (
+  state: AppState,
+  actionName: string,
+  isExcluded: (actionName: string, bindingIndex: number) => boolean,
+): string[][] =>
+  getHotkeyCombosForAction(state, actionName).filter(
+    (_combo, index) => !isExcluded(actionName, index),
+  );
+
 /**
  * Configured actions whose combos overlap the given ones, excluding whatever
  * the caller names. Only actions with a saved binding participate, matching the
  * shortcuts dialog's established warning scope; an unconfigured action's
  * platform default is not treated as a counterpart here.
  *
- * Every saved binding of a included action counts, not just its first: an
- * action can hold several, and a press satisfies any of them.
+ * The exclusion is per binding, named by its action and its position among that
+ * action's saved combos, not per action. An action can hold several bindings and
+ * a draft does not necessarily replace all of them: the dictation-language save
+ * rewrites the first "Hold to dictate" binding and re-inserts the others
+ * (untouchedDictationRows in save-dictation-language-settings.ts), so a draft
+ * that displays only the first must still warn about the rest.
  */
 export const getActionsOverlappingCombos = (
   state: AppState,
   combos: string[][],
-  isExcluded: (actionName: string) => boolean,
+  isExcluded: (actionName: string, bindingIndex: number) => boolean,
 ): string[] => {
   if (combos.length === 0) return [];
   const conflicting = new Set<string>();
   for (const actionName of actionsWithSavedCombos(state)) {
-    if (isExcluded(actionName)) continue;
-    if (anyOverlap(combos, getHotkeyCombosForAction(state, actionName))) {
+    const saved = unexcludedCombos(state, actionName, isExcluded);
+    if (saved.length > 0 && anyOverlap(combos, saved)) {
       conflicting.add(actionName);
     }
   }

@@ -90,7 +90,7 @@ it("names the counterpart when a language hotkey overlaps the primary key", () =
   }
 });
 
-it("does not warn about a saved binding the save will replace", () => {
+it("names a second dictate binding the save keeps", () => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.settings.dictationLanguageDialogOpen = true;
   setAppState(state, true);
@@ -101,9 +101,9 @@ it("does not warn about a saved binding the save will replace", () => {
       keys: ["KeyA"],
     };
     // A second dictate binding added through Keyboard shortcuts. The language
-    // save deletes every dictate row before inserting the draft, so this one
-    // is gone the moment the user commits; warning about it would name a
-    // conflict the save resolves.
+    // save rewrites the primary and re-inserts this one untouched
+    // (untouchedDictationRows in save-dictation-language-settings.ts), so it
+    // still fires after the commit and the overlap is real.
     draft.hotkeyById["primary-second"] = {
       id: "primary-second",
       actionName: "dictate",
@@ -117,7 +117,62 @@ it("does not warn about a saved binding the save will replace", () => {
   });
   const { text, cleanup } = renderDialog();
   try {
-    expect(text()).not.toContain("Overlaps with");
+    expect(text()).toContain("Overlaps with");
+    expect(text()).toContain("Hold to dictate");
+  } finally {
+    cleanup();
+  }
+});
+
+it("names the kept second binding on the primary row too", () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.settings.dictationLanguageDialogOpen = true;
+  setAppState(state, true);
+  produceAppState((draft) => {
+    draft.hotkeyById["primary"] = {
+      id: "primary",
+      actionName: "dictate",
+      keys: ["KeyA"],
+    };
+    draft.hotkeyById["primary-second"] = {
+      id: "primary-second",
+      actionName: "dictate",
+      keys: ["KeyA"],
+    };
+  });
+  const { text, cleanup } = renderDialog();
+  try {
+    // The primary row is not warned about the binding it replaces, but the
+    // second one survives the save with the same chord.
+    expect(text()).toContain("Overlaps with");
+    expect(text()).toContain("Hold to dictate");
+  } finally {
+    cleanup();
+  }
+});
+
+it("does not warn about the primary binding the save replaces", () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.settings.dictationLanguageDialogOpen = true;
+  setAppState(state, true);
+  produceAppState((draft) => {
+    draft.hotkeyById["primary"] = {
+      id: "primary",
+      actionName: "dictate",
+      keys: ["KeyA"],
+    };
+    draft.hotkeyById["es"] = {
+      id: "es",
+      actionName: "additional-language:es",
+      keys: ["KeyA"],
+    };
+  });
+  const { text, cleanup } = renderDialog();
+  try {
+    // The Spanish row names the primary from the draft, and the primary row
+    // does not name itself for the binding it is about to rewrite.
+    expect(text()).toContain("Español");
+    expect(text()).not.toContain("Hold to dictate, Hold to dictate");
   } finally {
     cleanup();
   }
