@@ -188,7 +188,12 @@ export const ShortcutsDialog = () => {
     >
       <DialogTitle id={`${titleId}-wrapper`}>
         <Stack spacing={1}>
-          <Typography id={titleId} variant="h6">
+          {/* The DialogTitle element is already the dialog's h2. Styling this
+              line as h6 without rendering a second heading keeps one title in
+              the outline, so the group heading below it is subordinate to the
+              title rather than to a nested h6, the way DeleteAccountDialog
+              marks its own title. */}
+          <Typography id={titleId} variant="h6" component="div">
             <FormattedMessage defaultMessage="Keyboard shortcuts" />
           </Typography>
           <Typography id={descriptionId} variant="body2" color="textSecondary">

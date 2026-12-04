@@ -150,14 +150,20 @@ describe("ShortcutsDialog assistant rows", () => {
       }));
     });
 
-    // The group is a section of the dialog, so it is a heading a screen reader
-    // can navigate to, not only smaller text above two rows.
-    const headings = [
-      ...requireElement(
-        document.querySelector('[role="dialog"]'),
-        "the dialog",
-      ).querySelectorAll("h3"),
-    ].map((node) => node.textContent);
+    // The outline is the dialog title followed by the group: one h2 from
+    // DialogTitle and a subordinate h3, with no second heading for the title
+    // text and no level jump back up from an inner h6.
+    const dialog = requireElement(
+      document.querySelector('[role="dialog"]'),
+      "the dialog",
+    );
+    const outline = [...dialog.querySelectorAll("h1,h2,h3,h4,h5,h6")].map(
+      (node) => node.tagName.toLowerCase(),
+    );
+    expect(outline).toEqual(["h2", "h3"]);
+    const headings = [...dialog.querySelectorAll("h3")].map(
+      (node) => node.textContent,
+    );
     expect(headings).toContain("Style switching");
     expect(dialogText()).toContain("Next writing style");
     expect(dialogText()).toContain("Previous writing style");
