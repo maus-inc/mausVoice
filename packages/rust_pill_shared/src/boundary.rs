@@ -894,11 +894,41 @@ pub fn work_area_pressure(
 /// Reduced motion is not a parameter: the preference removes the elastic shape and keeps
 /// the indication, so answering `NONE` here would silently drop the press.
 pub fn screen_edge_pressure(pill: MonitorRect, work: MonitorRect) -> EdgeContact {
-    work_area_pressure(
-        (pill.x + pill.width / 2.0, pill.y + pill.height / 2.0),
-        (pill.width / 2.0, pill.height / 2.0),
-        work,
+    masked_edge_pressure(pill, work, crate::edge::EdgeMask::ALL)
+}
+
+/// Screen-edge pressure, counting only the sides the drag resolver left closed.
+///
+/// A monitor edge is a wall only when there is no display beyond it. Where two
+/// displays meet, the resolver opens that side: the pill may be dragged across, and a
+/// window contact is composed from the crossing instead. Pressure must honour the same
+/// mask or the two halves disagree about whether the side is a boundary at all -- a
+/// pill straddling a shared seam is touching a line it is allowed to cross, and
+/// measuring that as a press makes the pill dent into a wall that is not there.
+pub fn masked_edge_pressure(
+    pill: MonitorRect,
+    work: MonitorRect,
+    edges: crate::edge::EdgeMask,
+) -> EdgeContact {
+    let (min_x, max_x) = axis_pressure(
+        pill.x + pill.width / 2.0,
+        pill.width / 2.0,
+        work.x,
+        work.width,
         crate::edge::EDGE_REST_GAP,
+    );
+    let (min_y, max_y) = axis_pressure(
+        pill.y + pill.height / 2.0,
+        pill.height / 2.0,
+        work.y,
+        work.height,
+        crate::edge::EDGE_REST_GAP,
+    );
+    EdgeContact::of_pressure(
+        if edges.left { min_x } else { 0.0 },
+        if edges.right { max_x } else { 0.0 },
+        if edges.top { min_y } else { 0.0 },
+        if edges.bottom { max_y } else { 0.0 },
     )
 }
 
@@ -941,14 +971,56 @@ pub fn requested_edge_pressure(
     if !half_extent.0.is_finite() || !half_extent.1.is_finite() {
         return EdgeContact::NONE;
     }
-    work_area_pressure(
-        (
-            requested.0 + offset.0 + half_extent.0,
-            requested.1 + offset.1 + half_extent.1,
-        ),
+    requested_edge_pressure_masked(
+        requested,
+        offset,
         half_extent,
         work,
-        crate::edge::EDGE_REST_GAP,
+        crate::edge::EdgeMask::ALL,
+    )
+}
+
+/// [`requested_edge_pressure`] against only the sides the resolver left closed.
+///
+/// Same measurement, same offset, same reasoning -- with the seam mask applied, so a
+/// press that the drag itself is allowed to carry across a shared monitor edge is not
+/// reported as travel the edge refused.
+pub fn requested_edge_pressure_masked(
+    requested: (f64, f64),
+    offset: (f64, f64),
+    half_extent: (f64, f64),
+    work: MonitorRect,
+    edges: crate::edge::EdgeMask,
+) -> EdgeContact {
+    if !requested.0.is_finite() || !requested.1.is_finite() {
+        return EdgeContact::NONE;
+    }
+    if !offset.0.is_finite() || !offset.1.is_finite() {
+        return EdgeContact::NONE;
+    }
+    if !half_extent.0.is_finite() || !half_extent.1.is_finite() {
+        return EdgeContact::NONE;
+    }
+    let gap = crate::edge::EDGE_REST_GAP;
+    let (min_x, max_x) = axis_pressure(
+        requested.0 + offset.0 + half_extent.0,
+        half_extent.0,
+        work.x,
+        work.width,
+        gap,
+    );
+    let (min_y, max_y) = axis_pressure(
+        requested.1 + offset.1 + half_extent.1,
+        half_extent.1,
+        work.y,
+        work.height,
+        gap,
+    );
+    EdgeContact::of_pressure(
+        if edges.left { min_x } else { 0.0 },
+        if edges.right { max_x } else { 0.0 },
+        if edges.top { min_y } else { 0.0 },
+        if edges.bottom { max_y } else { 0.0 },
     )
 }
 
@@ -2435,6 +2507,57 @@ mod tests {
             (pressed.depth_min_x - 1.0).abs() < 1e-12,
             "a real press must still reach full depth: {pressed:?}"
         );
+    }
+
+    /// An open seam is not a wall.
+    ///
+    /// The drag resolver opens the side of a monitor that another display continues
+    /// past: the pill is allowed to cross there, and a window contact is composed from
+    /// the crossing instead. Pressure that ignored the mask read that shared line as an
+    /// edge, so a pill straddling two displays dented into a boundary it could freely
+    /// move through -- while the contact channel said there was no boundary at all.
+    #[test]
+    fn an_open_seam_reports_no_pressure() {
+        use crate::edge::EdgeMask;
+        let work = MonitorRect::without_id(0.0, 0.0, 1920.0, 1040.0);
+        let gap = crate::edge::EDGE_REST_GAP;
+        // A pill pressed hard into the left edge, and into the floor.
+        let pill = MonitorRect::without_id(
+            work.x + gap - 60.0,
+            work.y + work.height - gap - 16.0,
+            120.0,
+            32.0,
+        );
+        let closed = masked_edge_pressure(pill, work, EdgeMask::ALL);
+        assert!(closed.depth_min_x > 0.0, "left must press: {closed:?}");
+        assert!(closed.depth_max_y > 0.0, "floor must press: {closed:?}");
+        // Open both of those sides, as a display continuing past each would.
+        let opened = masked_edge_pressure(
+            pill,
+            work,
+            EdgeMask {
+                left: false,
+                right: true,
+                top: true,
+                bottom: false,
+            },
+        );
+        assert_eq!(opened.depth_min_x, 0.0, "an open seam cannot press");
+        assert_eq!(opened.depth_max_y, 0.0, "an open seam cannot press");
+        assert_eq!(opened, EdgeContact::NONE);
+        // The closed sides are untouched by the mask on the others.
+        let one_open = masked_edge_pressure(
+            pill,
+            work,
+            EdgeMask {
+                left: false,
+                right: true,
+                top: true,
+                bottom: true,
+            },
+        );
+        assert_eq!(one_open.depth_min_x, 0.0);
+        assert_eq!(one_open.depth_max_y, closed.depth_max_y);
     }
 
     #[test]

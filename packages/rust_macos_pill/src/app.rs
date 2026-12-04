@@ -606,14 +606,20 @@ extern "C" fn mouse_down(_this: &Object, _sel: Sel, event: id) {
                 ctx.state.pointer_down.set(true);
                 ctx.state.long_press_active.set(true);
                 ctx.state.long_press_elapsed.set(0.0);
-                // The drag slop is a distance in the window, measured against
-                // `tick_long_press`, which subtracts the window's origin from
-                // the global pointer. `view_loc` is the flipped view's space,
-                // where y runs the other way and differs from the window's by
-                // most of the height, so a press anywhere but the middle would
-                // arm the drag on the first tick without the pointer moving.
-                ctx.state.long_press_start_x.set(loc.x);
-                ctx.state.long_press_start_y.set(loc.y);
+                // Both ends of the slop are kept in screen space: this point below
+                // is the event's own window coordinate, while `tick_long_press`
+                // subtracts the window origin from the global pointer. Mixing the
+                // two made the measurement depend on where the window sits -- a pill
+                // away from the origin read as a hand that had already travelled,
+                // and the drag armed on the first tick with the pointer still.
+                //
+                // A DPI or layout change can move the window between the press and
+                // that tick. Keeping both ends in screen space means the window
+                // moving is not the pointer moving, which is the distinction the
+                // slop exists to make.
+                let screen: NSPoint = msg_send![ctx.window, convertPointToScreen: loc];
+                ctx.state.long_press_start_x.set(screen.x);
+                ctx.state.long_press_start_y.set(screen.y);
                 // Through `set_drag_cursor` rather than a closed hand written
                 // here, so the press, the entry and the interior motion all name
                 // the cursor from one rule and cannot drift apart.
@@ -785,6 +791,11 @@ extern "C" fn update_tracking_areas(this: &Object, _sel: Sel) {
         let area: id = msg_send![class!(NSTrackingArea), alloc];
         let area: id = msg_send![area, initWithRect:bounds options:moves owner:this userInfo:nil];
         let _: () = msg_send![this, addTrackingArea:area];
+        // `alloc`/`init` handed us a reference and `addTrackingArea:` took its own, so
+        // ours has to be given back or every call to this method leaks one area per
+        // pair. AppKit calls this again whenever the visible rect changes, so the leak
+        // is not a one-off: it accumulates for the life of the process.
+        let _: () = msg_send![area, release];
 
         // Entry, for the cursor: NSTrackingCursorUpdate |
         // NSTrackingActiveInActiveApp | NSTrackingInVisibleRect. It cannot ride
@@ -796,6 +807,8 @@ extern "C" fn update_tracking_areas(this: &Object, _sel: Sel) {
         let area: id = msg_send![class!(NSTrackingArea), alloc];
         let area: id = msg_send![area, initWithRect:bounds options:cursor owner:this userInfo:nil];
         let _: () = msg_send![this, addTrackingArea:area];
+        // Same balance as the motion area above.
+        let _: () = msg_send![area, release];
 
         // Call super
         let superclass = Class::get("NSView").unwrap();
@@ -1154,7 +1167,17 @@ fn on_reset_position(ctx: &AppContext, msg: InMessage, dt: f64, now: f64) {
     ctx.state.selector_placement.borrow_mut().reset();
     ctx.state.crossing.borrow_mut().reset();
     // The window a boundary was measured against is gone with the placement, so
-    // the shape it produced goes too rather than persisting across the move.
+    // the shape it produced goes too rather than persisting across the move. The
+    // cached window half and the drag's pressure sample go with it: the poll that
+    // refills the first is throttled, and nothing refills the second once the
+    // gesture is cancelled, so either left standing hands the new position a
+    // contact measured somewhere else.
+    ctx.state
+        .boundary_window
+        .set(rust_pill_shared::boundary::WindowContact::NONE);
+    ctx.state
+        .drag_edge_contact
+        .set(rust_pill_shared::boundary::EdgeContact::NONE);
     ctx.state.boundary.borrow_mut().reset();
     ctx.state
         .anchor
@@ -1721,6 +1744,7 @@ fn pill_screen_rect(
 fn edge_pressure_for(
     pill: rust_pill_shared::edge::MonitorRect,
     monitor: rust_pill_shared::edge::MonitorRect,
+    edges: rust_pill_shared::edge::EdgeMask,
 ) -> rust_pill_shared::boundary::EdgeContact {
     // No reduced-motion branch here, on purpose. The preference removes the elastic
     // shape and keeps the indication: `BoundaryInfluence::calm` pins both scales at
@@ -1733,7 +1757,7 @@ fn edge_pressure_for(
     // like one pressed into the Dock, and the arithmetic cannot drift between the
     // three platforms. The centre and half-extent arithmetic that used to live here
     // is `screen_edge_pressure` now, shared with the Windows adapter.
-    rust_pill_shared::boundary::screen_edge_pressure(pill, monitor)
+    rust_pill_shared::boundary::masked_edge_pressure(pill, monitor, edges)
 }
 
 /// The screen containing a point, with that screen's frame and the primary
@@ -2083,9 +2107,16 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
         let pill = pill_screen_rect(frame, (cox, coy), (px, py, pw, ph), primary_top_or(frame));
         Some((pill.x, pill.y))
     };
+    // Only the *window* half is polled. It is the expensive one -- a walk over every
+    // on-screen window -- so it keeps the interval gate. The screen-edge half is local
+    // arithmetic against a rectangle this frame already has, and composing both halves
+    // on the poll clock meant a press into the Dock and back out inside one interval
+    // was a whole interaction the user had and the shape never showed. GTK already
+    // composes the two on different clocks; this is the same split.
+    let monitor = rust_pill_shared::edge::MonitorRect::without_id(mon_x, mon_y, mon_w, mon_h);
     if state.boundary.borrow().is_due(now) {
         state.boundary.borrow().note_poll(now);
-        let contact = unsafe {
+        let window_contact = unsafe {
             let frame = window_frame(window);
             // The painted pill, not the canvas, then flipped into the same
             // top-down space the window list and the monitor rect use. Reading it
@@ -2097,62 +2128,68 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
             let (cox, coy) = state.content_offset();
             let pill = pill_screen_rect(frame, (cox, coy), (px, py, pw, ph), primary_top_or(frame));
             let point = (pill.x + pw / 2.0, pill.y + ph / 2.0);
-            let monitor =
-                rust_pill_shared::edge::MonitorRect::without_id(mon_x, mon_y, mon_w, mon_h);
-            // The screen edge the pill is parked against is a boundary too, and it
-            // is often the only one: a full-screen window covers its display
-            // exactly, so there is no window edge for the pill to be inside of. The
-            // two compose rather than layer, so a pill caught between a window edge
-            // and the Dock gets one answer instead of two that fight.
             let pill_rect = rust_pill_shared::edge::MonitorRect::without_id(
                 pill.x,
                 pill.y,
                 pill.width,
                 pill.height,
             );
-            // The screen-edge half is measured against the *visible* frame, which is
-            // the rectangle the drag clamp actually holds the pill inside, so a press
-            // aimed at the Dock or the menu bar reports at its real resting line. The
-            // window half keeps the full frame above, because a window that reaches
-            // under the menu bar is still a window the pill can meet.
-            //
-            // Under reduced motion the window half is discarded by `calm()` anyway --
-            // it reports no geometry -- so the walk over every on-screen window is
-            // skipped rather than paid for and thrown away. The screen-edge half is
-            // still measured: that is the half `calm()` keeps, as a border lift and a
-            // contact ring.
-            let work = worked_area_at(point.0, point.1).map_or(monitor, |w| {
-                rust_pill_shared::edge::MonitorRect::without_id(w.x, w.y, w.width, w.height)
-            });
-            rust_pill_shared::boundary::compose_contact(
-                // The window half is measured under reduced motion too. `calm()` is
-                // what the preference asks for and it is applied once, inside the rig:
-                // it keeps the border lift and the contact ring and pins the scales at
-                // 1.0. Answering `None` here instead discarded the measurement before
-                // the rig could show it, so a user who asked for less motion got no
-                // indication at all when the pill met a window -- the same bug the
-                // rig's own reduced-motion branch was fixed for.
-                rust_pill_shared::boundary::window_contact(
-                    pill_rect,
-                    foreground_window_at(point),
-                    monitor,
-                ),
-                // The drag frame's own measurement when a drag is live, because it is
-                // the only version measured from the pointer's request rather than
-                // from the eased origin. Outside a drag nothing is being pressed, so
-                // the applied rectangle is the right -- and only -- answer.
-                {
-                    let pressed = state.drag_edge_contact.get();
-                    if pressed == rust_pill_shared::boundary::EdgeContact::NONE {
-                        edge_pressure_for(pill_rect, work)
-                    } else {
-                        pressed
-                    }
-                },
+            // The window half is measured under reduced motion too. `calm()` is what
+            // the preference asks for and it is applied once, inside the rig: it keeps
+            // the border lift and the contact ring and pins the scales at 1.0.
+            // Answering `None` here instead discarded the measurement before the rig
+            // could show it, so a user who asked for less motion got no indication at
+            // all when the pill met a window -- the same bug the rig's own
+            // reduced-motion branch was fixed for. This is also why the walk is not
+            // skipped under the preference: it is the measurement being kept, and
+            // `calm()` is what decides how much of it becomes geometry.
+            rust_pill_shared::boundary::window_contact(
+                pill_rect,
+                foreground_window_at(point),
+                monitor,
             )
         };
-        state.boundary.borrow_mut().set_target(contact);
+        state.boundary_window.set(window_contact);
     }
+    // The screen-edge half, every frame. It is measured against the *visible* frame,
+    // which is the rectangle the drag clamp actually holds the pill inside, so a press
+    // aimed at the Dock or the menu bar reports at its real resting line. The window
+    // half keeps the full frame, because a window that reaches under the menu bar is
+    // still a window the pill can meet.
+    let edge = unsafe {
+        let frame = window_frame(window);
+        let (px, py, pw, ph) =
+            draw::pill_position(state, state.draw_width.get(), state.draw_height.get());
+        let (cox, coy) = state.content_offset();
+        let pill = pill_screen_rect(frame, (cox, coy), (px, py, pw, ph), primary_top_or(frame));
+        let point = (pill.x + pw / 2.0, pill.y + ph / 2.0);
+        let pill_rect = rust_pill_shared::edge::MonitorRect::without_id(
+            pill.x,
+            pill.y,
+            pill.width,
+            pill.height,
+        );
+        let work = worked_area_at(point.0, point.1).map_or(monitor, |w| {
+            rust_pill_shared::edge::MonitorRect::without_id(w.x, w.y, w.width, w.height)
+        });
+        // The drag frame's own measurement when a drag is live, because it is the only
+        // version measured from the pointer's request rather than from the eased
+        // origin. Outside a drag nothing is being pressed, so the applied rectangle is
+        // the right -- and only -- answer.
+        let pressed = state.drag_edge_contact.get();
+        if pressed == rust_pill_shared::boundary::EdgeContact::NONE {
+            edge_pressure_for(pill_rect, work, state.parked_edge_mask.get())
+        } else {
+            pressed
+        }
+    };
+    state
+        .boundary
+        .borrow_mut()
+        .set_target(rust_pill_shared::boundary::compose_contact(
+            state.boundary_window.get(),
+            edge,
+        ));
     // How far the pill travelled this frame, with the frame's dt, so the silhouette can
     // lean into the move. Skipped when the geometry walk above did not run, which is the
     // case where there is no honest origin to measure from.
@@ -2495,13 +2532,12 @@ fn tick_long_press(state: &PillState, window: id, dt: f64) {
     // meant a press-and-drag never dragged at all.
     let moved = unsafe {
         let mouse = mouse_location();
-        let origin = window_frame(window).origin;
         rust_pill_shared::moved_past_drag_slop(
             (
                 state.long_press_start_x.get(),
                 state.long_press_start_y.get(),
             ),
-            (mouse.x - origin.x, mouse.y - origin.y),
+            (mouse.x, mouse.y),
         )
     };
 
@@ -2931,6 +2967,9 @@ fn reposition_window(window: id, state: &PillState, dt: f64, now: f64) {
         } else {
             rust_pill_shared::edge::EdgeMask::ALL
         };
+        // The contact composer runs after this and needs the same answer: a side the
+        // resolver opened is a seam, not a wall.
+        state.parked_edge_mask.set(edge_work_mask);
         bounds.collapse_inverted(edge_work_mask, (win_frame.origin.x, win_frame.origin.y));
 
         if dragging || settling {
@@ -3828,6 +3867,8 @@ unsafe fn setup(
         hover_intent: RefCell::new(HoverIntent::new()),
         crossing: RefCell::new(rust_pill_shared::deform::CrossingDeform::new()),
         boundary: RefCell::new(rust_pill_shared::boundary::BoundaryRig::new()),
+        boundary_window: Cell::new(rust_pill_shared::boundary::WindowContact::NONE),
+        parked_edge_mask: Cell::new(rust_pill_shared::edge::EdgeMask::ALL),
         selector_placement: RefCell::new(rust_pill_shared::placement::SelectorPlacement::new()),
         has_saved_position: Cell::new(restored.is_some()),
         saved_x: Cell::new(restored.map_or(0.0, |window| window.origin.x)),

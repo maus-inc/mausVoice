@@ -255,6 +255,12 @@ pub(crate) struct PillState {
     /// the pill moves. Holding the window answer here lets the two run at their own
     /// rates instead of tieing the cheap one to the expensive one.
     pub(crate) boundary_window: std::cell::Cell<rust_pill_shared::boundary::WindowContact>,
+    /// Which sides of the work area the drag resolver treated as real edges.
+    ///
+    /// A side another display continues past is an open seam: the resolver lets the
+    /// pill cross it, so pressure must not read it as a wall. Recorded where the
+    /// clamp is built, because the edge measurement runs on later frames.
+    pub(crate) parked_edge_mask: std::cell::Cell<rust_pill_shared::edge::EdgeMask>,
     // Latest hover probe (hit test plus pointer position). Motion, enter,
     // leave, and release handlers only record; the frame tick runs the probe
     // through the controller so bursts coalesce into one decision per frame.

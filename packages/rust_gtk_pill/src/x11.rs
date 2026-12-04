@@ -1106,6 +1106,10 @@ pub(crate) fn tick_drag_frame(window: &gtk::Window, state: &PillState, now: f64,
                 placement_on_monitor(x, y, dragging, scale, &display, window, state)
             });
     let Some(p) = placement else { return };
+    // The seam mask the clamp was built from, kept for the edge measurement: a side
+    // another display continues past is open, and pressure must agree with the clamp
+    // that let the pill through it.
+    state.parked_edge_mask.set(p.edge_mask);
     let mut motion = state.drag_motion.borrow_mut();
     if dragging && motion.phase() != DragPhase::Held {
         // A re-grab while the previous release still settles re-arms here too;

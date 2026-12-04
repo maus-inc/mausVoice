@@ -76,6 +76,15 @@ pub struct EdgeMask {
     pub bottom: bool,
 }
 
+// `ALL` rather than "all closed": a mask that defaulted to nothing would silently
+// disable every screen edge wherever a caller forgot to set it, which is the one
+// failure this type exists to prevent.
+impl Default for EdgeMask {
+    fn default() -> Self {
+        Self::ALL
+    }
+}
+
 impl EdgeMask {
     pub const ALL: Self = Self {
         left: true,

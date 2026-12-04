@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -470,6 +471,13 @@ unsafe fn cursor_at(state: &PillState, client_x: f64, client_y: f64) -> PCWSTR {
     let (ox, oy) = state.content_offset();
     let x = raw_x - ox;
     let y = raw_y - oy;
+    // The held gesture outranks every control. A captured drag moves the window, and
+    // the pointer routinely passes over an open style selector on the way; letting the
+    // region match answer there would stop the cursor saying the thing the gesture is
+    // actually doing, halfway through doing it.
+    if state.pointer_down.get() {
+        return IDC_SIZEALL;
+    }
     let regions = state.click_regions.borrow();
     let hit = regions.iter().rev().find(|r| r.contains(x, y));
     match hit {
@@ -477,13 +485,24 @@ unsafe fn cursor_at(state: &PillState, client_x: f64, client_y: f64) -> PCWSTR {
         // The body carries its own region, so it has to be matched before the
         // generic arm or the four-way cursor never shows over the one surface
         // that is a drag handle.
-        Some(r) if matches!(r.action, ClickAction::Pill) => IDC_SIZEALL,
+        Some(r) if matches!(r.action, ClickAction::Pill) => {
+            // "Can a press here start a drag?" -- asked of the same rule the press
+            // itself uses. The assistant panel draws a `Pill` region too, and a press
+            // on it is a click rather than a drag because `is_on_pill_at` refuses the
+            // body while the panel owns the window. Showing the move cursor there
+            // promised a drag the press would not perform.
+            if input::is_on_pill_at(state, raw_x, raw_y) {
+                IDC_SIZEALL
+            } else {
+                IDC_ARROW
+            }
+        }
         Some(_) => IDC_HAND,
         // The body is the drag handle. The four-way cursor is the platform's
         // word for a surface you move, and without it the arm of the pill reads
         // as static chrome until the first click.
         None => {
-            if state.pointer_down.get() || input::is_on_pill_at(state, raw_x, raw_y) {
+            if input::is_on_pill_at(state, raw_x, raw_y) {
                 IDC_SIZEALL
             } else {
                 IDC_ARROW
@@ -795,11 +814,23 @@ fn on_anim_tick(hwnd: HWND) {
                 if state.needs_redraw() {
                     state.dirty.set(false);
                     draw::draw_all(gfx, state);
-                    update_layered(hwnd, gfx);
+                    let presented = update_layered(hwnd, gfx);
                     // The boundary rig's gate is "differs from what was drawn", so
                     // this is the only correct place to record a draw: doing it in
                     // the tick would consume the change before any frame showed it.
-                    state.boundary.borrow().mark_painted();
+                    //
+                    // Only when the system accepted the frame. A rejected
+                    // presentation leaves the previous shape on screen, and marking
+                    // it painted would say the shape is current while the screen
+                    // still shows the old one -- with `needs_paint` false there is
+                    // nothing left to ask for the retry. Leaving the mark alone
+                    // keeps the gate open, and the next tick presents again; the
+                    // redraw itself is cheap next to a permanently stale dent.
+                    if presented {
+                        state.boundary.borrow().mark_painted();
+                    } else {
+                        state.dirty.set(true);
+                    }
                 }
                 update_edit_overlay(hwnd, state);
             }
@@ -1723,7 +1754,15 @@ fn move_window(hwnd: HWND, x: i32, y: i32, current_x: i32, current_y: i32) -> bo
     }
 }
 
-fn update_layered(hwnd: HWND, gfx: &Gfx) {
+/// Publish the composed frame to the layered window.
+///
+/// Returns whether the system took it. `UpdateLayeredWindow` is one of the few
+/// presentation calls that reports failure to the caller, so it is worth asking:
+/// a rejected frame leaves the *previous* shape on screen, and the boundary rig's
+/// gate is "differs from what was drawn". Recording a rejected frame as painted
+/// makes the shape current when the screen is still showing the last one, and an
+/// otherwise idle pill has nothing else to schedule the retry.
+fn update_layered(hwnd: HWND, gfx: &Gfx) -> bool {
     unsafe {
         let size = SIZE {
             cx: gfx.width,
@@ -1736,7 +1775,7 @@ fn update_layered(hwnd: HWND, gfx: &Gfx) {
             SourceConstantAlpha: 255,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
-        let _ = UpdateLayeredWindow(
+        UpdateLayeredWindow(
             hwnd,
             None,
             None,
@@ -1746,7 +1785,8 @@ fn update_layered(hwnd: HWND, gfx: &Gfx) {
             COLORREF(0),
             Some(&blend),
             ULW_ALPHA,
-        );
+        )
+        .is_ok()
     }
 }
 
@@ -2536,6 +2576,8 @@ fn initial_state(
         selector_placement: RefCell::new(rust_pill_shared::placement::SelectorPlacement::new()),
         crossing: RefCell::new(rust_pill_shared::deform::CrossingDeform::new()),
         boundary: RefCell::new(rust_pill_shared::boundary::BoundaryRig::new()),
+        boundary_window: Cell::new(rust_pill_shared::boundary::WindowContact::NONE),
+        parked_edge_mask: Cell::new(rust_pill_shared::edge::EdgeMask::ALL),
         // A restored window is already parked where the user left it, so the
         // state starts saved. Without this the first cursor tick re-homes the
         // pill to the default corner, undoing the restore 60 ms after launch.
@@ -2795,6 +2837,10 @@ struct DragPlacement {
     /// origin, and it is computed here because this is where the canvas and the
     /// window frame are both known.
     origin_in_window: (f64, f64),
+    /// Which sides of the work area are real edges rather than open seams. The
+    /// resolver opens a side another display continues past, and pressure has to
+    /// agree with it or the pill dents into a wall it can be dragged through.
+    edge_mask: rust_pill_shared::edge::EdgeMask,
 }
 
 fn drag_placement(hwnd: HWND, state: &PillState) -> Option<DragPlacement> {
@@ -2879,6 +2925,7 @@ fn drag_placement(hwnd: HWND, state: &PillState) -> Option<DragPlacement> {
             work_rect,
             footprint: size,
             origin_in_window: offset,
+            edge_mask: area.edge_mask,
         })
     }
 }
@@ -2904,7 +2951,11 @@ fn tick_drag_frame(hwnd: HWND, state: &PillState, dt: f64) {
         work_rect,
         footprint,
         origin_in_window,
+        edge_mask,
     } = placement;
+    // Remembered for the parked measure in `tick_crossing`, which runs after the drag
+    // has already been released and cannot ask the placement again.
+    state.parked_edge_mask.set(edge_mask);
     let output = state.drag_motion.borrow_mut().advance(&DragFrame {
         pointer_x: cursor.x as f64,
         pointer_y: cursor.y as f64,
@@ -2927,11 +2978,12 @@ fn tick_drag_frame(hwnd: HWND, state: &PillState, dt: f64) {
     // resting line reads as refused travel.
     state
         .drag_edge_contact
-        .set(rust_pill_shared::boundary::requested_edge_pressure(
+        .set(rust_pill_shared::boundary::requested_edge_pressure_masked(
             output.requested,
             origin_in_window,
             (footprint.0 / 2.0, footprint.1 / 2.0),
             work_rect,
+            edge_mask,
         ));
     let x = output.x.round() as i32;
     let y = output.y.round() as i32;
@@ -3150,48 +3202,64 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
     // The window query is a round-trip through the window manager, so it is
     // gated: only the measurement is polled, and the shape it produces still
     // springs at frame rate.
+    // The window query is a round-trip through the window manager, so only *it* is
+    // gated. The contact it produces is cached, and the screen-edge half is composed
+    // fresh every frame: pressure is local arithmetic against a rectangle this frame
+    // already has, and a press that starts and ends between two polls is a whole
+    // interaction the user had and the shape never showed. Composing both halves on
+    // the poll clock was the bug -- at the fast interval that is still 100 ms, and a
+    // flick into the taskbar and back out is shorter than that.
+    let monitor_rect = rust_pill_shared::edge::MonitorRect::without_id(
+        monitor.x,
+        monitor.y,
+        monitor.width,
+        monitor.height,
+    );
     let now = drag_now();
     if state.boundary.borrow().is_due(now) {
         state.boundary.borrow().note_poll(now);
         // SAFETY: the probe is the pill's own on-screen centre and the monitor
         // rect it was resolved against; both come from live window geometry.
         let window_rect = unsafe { foreground_window_at(cx, cy) };
-        let monitor_rect = rust_pill_shared::edge::MonitorRect::without_id(
-            monitor.x,
-            monitor.y,
-            monitor.width,
-            monitor.height,
-        );
-        // The screen edge the pill is parked against is a boundary too, and on
-        // Windows it is usually the only one: a maximised window covers its monitor
-        // exactly, so there is no window edge for the pill to be inside of. The
-        // two are composed rather than layered, so a pill caught between a window
-        // edge and the taskbar gets one answer instead of two that fight.
-        // Edge pressure is measured against the work area, the same rectangle
-        // the drag clamp holds the pill inside. Using the full monitor rect made
-        // the taskbar side of every display silent: the pill can never get near
-        // `rcMonitor` there, so the press that a user aims at the taskbar read as
-        // zero. The window half still gets the full rect, because a window that
-        // merely touches the monitor edge is a different question.
-        let work_rect = monitor_work_area_at(cx, cy).unwrap_or(monitor_rect);
-        // While a drag is live the pressure comes from the drag frame's own
-        // measurement, which is taken from the pointer's request before the clamp and
-        // the ease moved the window. Measuring the applied rectangle here reads zero
-        // at full press: the ease is clamped at the resting line, so the window stops
-        // moving while the hand keeps pushing. Outside a drag nothing is being
-        // pressed, so the applied rectangle is the right answer.
-        let pressed = state.drag_edge_contact.get();
-        let edge = if pressed == rust_pill_shared::boundary::EdgeContact::NONE {
-            edge_pressure_for(pill_rect, work_rect)
-        } else {
-            pressed
-        };
-        let contact = rust_pill_shared::boundary::compose_contact(
-            rust_pill_shared::boundary::window_contact(pill_rect, window_rect, monitor_rect),
-            edge,
-        );
-        state.boundary.borrow_mut().set_target(contact);
+        // The window half gets the full monitor rect: a window that merely touches the
+        // monitor edge is a different question from the pill being pressed into it.
+        state
+            .boundary_window
+            .set(rust_pill_shared::boundary::window_contact(
+                pill_rect,
+                window_rect,
+                monitor_rect,
+            ));
     }
+    // Edge pressure is measured against the work area, the same rectangle the drag
+    // clamp holds the pill inside. Using the full monitor rect made the taskbar side
+    // of every display silent: the pill can never get near `rcMonitor` there, so the
+    // press a user aims at the taskbar read as zero.
+    let work_rect = monitor_work_area_at(cx, cy).unwrap_or(monitor_rect);
+    // While a drag is live the pressure comes from the drag frame's own measurement,
+    // which is taken from the pointer's request before the clamp and the ease moved
+    // the window. Measuring the applied rectangle here reads zero at full press: the
+    // ease is clamped at the resting line, so the window stops moving while the hand
+    // keeps pushing. Outside a drag nothing is being pressed, so the applied
+    // rectangle is the right answer.
+    let pressed = state.drag_edge_contact.get();
+    let edge = if pressed == rust_pill_shared::boundary::EdgeContact::NONE {
+        edge_pressure_for(pill_rect, work_rect, state.parked_edge_mask.get())
+    } else {
+        pressed
+    };
+    // The screen edge the pill is parked against is a boundary too, and on Windows it
+    // is usually the only one: a maximised window covers its monitor exactly, so there
+    // is no window edge for the pill to be inside of. The two are composed rather than
+    // layered, so a pill caught between a window edge and the taskbar gets one answer
+    // instead of two that fight.
+    state
+        .boundary
+        .borrow_mut()
+        .set_target(rust_pill_shared::boundary::compose_contact(
+            state.boundary_window.get(),
+            edge,
+        ));
     // The pill's own origin this frame, with the frame's dt, so the silhouette can lean
     // into the move. Outside the poll gate on purpose: travel changes every frame, and
     // a lean sampled at a quarter second would be a stutter rather than a response.
@@ -3229,12 +3297,13 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
 fn edge_pressure_for(
     pill: rust_pill_shared::edge::MonitorRect,
     monitor: rust_pill_shared::edge::MonitorRect,
+    edges: rust_pill_shared::edge::EdgeMask,
 ) -> rust_pill_shared::boundary::EdgeContact {
     // Reduced motion is not consulted here. The preference removes the elastic shape,
     // not the indication: `calm` keeps `lift` and `contact` and pins both scales at 1.0,
     // so the border lift and contact ring still show. Answering `NONE` here threw the
     // press away before the shared crate could spend it that way.
-    rust_pill_shared::boundary::screen_edge_pressure(pill, monitor)
+    rust_pill_shared::boundary::masked_edge_pressure(pill, monitor, edges)
 }
 
 /// The window classes Windows uses for the desktop itself.
@@ -3277,8 +3346,13 @@ struct WindowProbe {
     point: POINT,
     /// The pill's own process. Every window of ours is skipped.
     own_pid: u32,
-    /// The first window that answered, once one has.
-    found: Option<HWND>,
+    /// The first window that answered, once one has, with the rectangle the
+    /// containment test actually passed.
+    ///
+    /// The rectangle is stored rather than re-read. A window can move between the two
+    /// reads, and re-reading hands back a rect the probe may no longer be inside --
+    /// the measurement would then describe a boundary the user is not touching.
+    found: Option<(HWND, RECT)>,
 }
 
 /// The application window under `(x, y)`, as a screen rectangle, or `None` when
@@ -3320,19 +3394,19 @@ unsafe fn foreground_window_at(x: f64, y: f64) -> Option<rust_pill_shared::bound
             LPARAM(&mut probe as *mut _ as isize),
         );
     }
-    let target = probe.found?;
+    let (target, tested) = probe.found?;
     if target == HWND::default() || target == hwnd {
         return None;
     }
-    let mut rect = RECT::default();
-    if unsafe { GetWindowRect(target, &mut rect) }.is_err() {
-        return None;
-    }
+    // The rectangle the callback tested, not a fresh read. A window can move between
+    // the two reads, and re-reading here returns a rect the probe may no longer be
+    // inside -- pressure would then be measured against a boundary the user is not
+    // touching.
     let candidate = rust_pill_shared::edge::MonitorRect::without_id(
-        rect.left as f64,
-        rect.top as f64,
-        (rect.right - rect.left) as f64,
-        (rect.bottom - rect.top) as f64,
+        tested.left as f64,
+        tested.top as f64,
+        (tested.right - tested.left) as f64,
+        (tested.bottom - tested.top) as f64,
     );
     if candidate.width <= 0.0 || candidate.height <= 0.0 {
         return None;
@@ -3379,10 +3453,18 @@ unsafe extern "system" fn collect_foreground_candidate(window: HWND, data: LPARA
     }) {
         return BOOL(1);
     }
-    let mut rect = RECT::default();
-    if unsafe { GetWindowRect(window, &mut rect) }.is_err() {
+    // A cloaked window is one DWM is not showing: a window on another virtual
+    // desktop, a UWP app suspended into the background, or a window mid-close.
+    // `IsWindowVisible` reports `WS_VISIBLE`, which such a window keeps, so it passes
+    // the filter above and its rectangle can contain the probe -- and because the walk
+    // stops at the first match, the result is a boundary belonging to a window the user
+    // cannot see, hiding the one they are actually looking at.
+    if unsafe { is_cloaked(window) } {
         return BOOL(1);
     }
+    let Some(rect) = visible_bounds(window) else {
+        return BOOL(1);
+    };
     let inside = probe.point.x >= rect.left
         && probe.point.x < rect.right
         && probe.point.y >= rect.top
@@ -3390,8 +3472,68 @@ unsafe extern "system" fn collect_foreground_candidate(window: HWND, data: LPARA
     if !inside {
         return BOOL(1);
     }
-    probe.found = Some(window);
+    probe.found = Some((window, rect));
     BOOL(0)
+}
+
+/// The rectangle the window is actually drawn in, in physical screen pixels.
+///
+/// `GetWindowRect` answers the *window* rect, which for a window with a resize
+/// border or a drop shadow extends past the pixels: Windows lets a window be
+/// grabbed a few pixels outside where it looks like it ends. Using that rect to
+/// decide which window the pointer is over lets a boundary claim a point that is
+/// visibly on its neighbour, and because the walk stops at the first claimant the
+/// neighbour is then never considered at all.
+///
+/// `DWMWA_EXTENDED_FRAME_BOUNDS` is the composited frame -- what the user sees.
+/// It carries the same physical-pixel origin `GetWindowRect` does, which is the
+/// space the probe point and the monitor rect are already in.
+///
+/// The fallback is deliberate: DWM refuses the query for some windows (a child,
+/// a window without a DWM frame). Falling back to the window rect there is the
+/// old behaviour for a window that has no composited frame to disagree with,
+/// which is better than dropping a real window out of the boundary entirely.
+unsafe fn visible_bounds(window: HWND) -> Option<RECT> {
+    let mut rect = RECT::default();
+    let extended = unsafe {
+        DwmGetWindowAttribute(
+            window,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut rect as *mut RECT as *mut std::ffi::c_void,
+            std::mem::size_of::<RECT>() as u32,
+        )
+    };
+    if extended.is_ok() && rect.right > rect.left && rect.bottom > rect.top {
+        return Some(rect);
+    }
+    let mut window_rect = RECT::default();
+    unsafe { GetWindowRect(window, &mut window_rect) }
+        .is_ok()
+        .then_some(window_rect)
+}
+
+/// Whether DWM is hiding this window while `WS_VISIBLE` still says it is shown.
+///
+/// `IsWindowVisible` answers a style bit, and a cloaked window keeps it. The cases
+/// that matter here are a window on another virtual desktop, a UWP app suspended
+/// into the background, and a window mid-close: all of them can sit in front of the
+/// one the user is looking at with a rectangle that contains the pill, and because
+/// the walk stops at the first match, one of them would become the boundary.
+///
+/// A failed query answers `false`. The information is an improvement on
+/// `IsWindowVisible`, not a replacement for it, and treating "DWM would not say" as
+/// "cloaked" would discard every real window on a system where DWM is unavailable.
+unsafe fn is_cloaked(window: HWND) -> bool {
+    let mut cloaked = 0u32;
+    let result = unsafe {
+        DwmGetWindowAttribute(
+            window,
+            DWMWA_CLOAKED,
+            &mut cloaked as *mut u32 as *mut std::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        )
+    };
+    result.is_ok() && cloaked != 0
 }
 
 /// The window's class name, or `None` when the call fails or answers nothing.
@@ -3637,6 +3779,15 @@ fn cancel_drag_gesture(hwnd: HWND, state: &PillState) {
     // window. Left armed after a layout change, the hold has no end time and
     // every later placement is refused.
     state.save_guard.borrow_mut().drag_cancelled();
+    // The pressure sample belongs to the gesture too. It is the pointer's request
+    // measured before the clamp, kept because the applied origin saturates at the
+    // resting line and cannot report a press -- but nothing else writes it, and no
+    // settle frame runs to replace it once the gesture is cancelled. Left standing,
+    // `tick_crossing` keeps preferring it to the applied rectangle and hands the new
+    // position a press that was measured somewhere else.
+    state
+        .drag_edge_contact
+        .set(rust_pill_shared::boundary::EdgeContact::NONE);
 }
 
 /// Terminate an in-progress drag, persist the drop position and release the
@@ -3682,9 +3833,11 @@ fn end_drag(hwnd: HWND, state: &PillState, persist_position: bool) -> bool {
         // body until the next move corrects it.
         let _ = ScreenToClient(hwnd, &mut point);
         let (cx, cy) = state.pointer_to_canvas(point.x as f64, point.y as f64);
-        if !input::is_on_pill_at(state, cx, cy) {
-            SetCursor(LoadCursorW(None, IDC_ARROW).ok());
-        }
+        // The general selector, not just "arrow unless on the body": a drag that ends
+        // over an open style selector used to leave the arrow over a control whose own
+        // cursor is the hand. `pointer_down` is already false here, so the held arm
+        // above cannot claim it.
+        SetCursor(LoadCursorW(None, cursor_at(state, cx, cy)).ok());
     }
 
     was_dragging

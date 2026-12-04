@@ -230,6 +230,20 @@ pub(crate) struct PillState {
     /// only, and at rest (`scale_x == scale_y == 1.0`) whenever the platform
     /// cannot name a window or the user asked for reduced motion.
     pub(crate) boundary: RefCell<rust_pill_shared::boundary::BoundaryRig>,
+    /// The application-window half of the contact, refreshed on the poll.
+    ///
+    /// Kept beside the rig because the two halves of a contact have different
+    /// clocks: the window query is a round trip through the window manager and
+    /// stays throttled, while screen-edge pressure is local arithmetic and is
+    /// recomputed every frame. Caching only this half is what lets the edge part
+    /// be current without asking the window manager more often.
+    pub(crate) boundary_window: Cell<rust_pill_shared::boundary::WindowContact>,
+    /// Which sides of the work area the last drag frame treated as real edges.
+    ///
+    /// A side another display continues past is an open seam: the resolver lets the
+    /// pill cross, so pressure must not read it as a wall. Kept on the state because
+    /// the parked measure runs after the drag frame that resolved it.
+    pub(crate) parked_edge_mask: Cell<rust_pill_shared::edge::EdgeMask>,
     pub(crate) has_saved_position: Cell<bool>,
     /// Why this pill has no stored position and where a due placement goes.
     /// Defaults to a launch placement, because that is what a process with no

@@ -75,6 +75,14 @@ crate rather than once per adapter also means the three platforms cannot disagre
 about where a resting line is, which is a difference nobody would notice until it
 was on one platform and not the others.
 
-The adapters still differ in one respect: each reads pressure from whatever
-geometry it already had in scope for its window query, so none of them queries
-anything extra. That is what keeps the composition free at frame rate.
+The adapters still differ in one respect, and it is deliberate: **which half of a
+contact is on the poll clock.** GTK composes both halves every frame -- its window half
+is resolved from geometry the frame already has, so there is nothing to throttle. Windows
+and macOS walk the application window list, which is a round trip and stays gated, so
+their *window* half can be up to one interval late.
+
+The screen-edge half is on the frame clock on all three. It is local arithmetic against a
+work-area rectangle the frame already holds, and it is the half a press lands on: 100 ms
+of held latency would swallow a flick into the taskbar and back. Both platforms cache the
+window measurement and recompose the edge beside it, so the platform difference is a
+latency on one half and not an equivalence of behaviour on the same geometry.

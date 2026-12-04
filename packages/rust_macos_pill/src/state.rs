@@ -226,6 +226,25 @@ pub(crate) struct PillState {
     /// only, and at rest (`scale_x == scale_y == 1.0`) whenever the platform
     /// cannot name a window or the user asked for reduced motion.
     pub(crate) boundary: RefCell<rust_pill_shared::boundary::BoundaryRig>,
+    /// The application-window half of the contact, refreshed on the poll.
+    ///
+    /// The two halves of a contact have different clocks: the window walk is
+    /// expensive and stays throttled, while screen-edge pressure is local arithmetic
+    /// and is recomputed every frame. Caching only this half is what lets the edge
+    /// part be current without walking the window list more often.
+    ///
+    /// Reduced motion does not skip the walk. An earlier comment here claimed it did,
+    /// which contradicted the code and would have led a later change to re-add the
+    /// skip: the preference is applied once inside the rig, by `calm()`, which keeps
+    /// the measurement and removes only its geometry. Skipping the query would discard
+    /// the border lift and the contact ring that are the entire indication.
+    pub(crate) boundary_window: Cell<rust_pill_shared::boundary::WindowContact>,
+    /// Which sides of the work area the resolver treated as real edges.
+    ///
+    /// A side another display continues past is an open seam: the resolver lets the
+    /// pill cross, and pressure must not read it as a wall. Recorded in the placement
+    /// pass because the contact composer runs afterwards.
+    pub(crate) parked_edge_mask: Cell<rust_pill_shared::edge::EdgeMask>,
     /// Selector-placement state machine: picks above or below from the live
     /// headroom and eases the blend between them. See
     /// rust_pill_shared::placement.

@@ -1426,19 +1426,26 @@ describe("PR28 ring-alpha render-loop policy", () => {
     assert.ok(probe > 0 && name > probe, "GTK: the backstop leaves the hand cleared");
   });
 
-  it("measures the macOS drag slop in the window's own space", () => {
-    // `mouse_down` converts the press into the flipped view for the hit test,
-    // and the tick subtracts the window's origin from the global pointer. Storing
-    // the view point and comparing it with the window point puts the two a
-    // window's height apart, so the slop is "exceeded" before the pointer moves
-    // and every press on the body becomes a drag.
+  it("measures the macOS drag slop between two points in the same space", () => {
+    // Three spaces meet here: `locationInWindow` (window coords), `view_loc` (the
+    // flipped view, which is y-mirrored, so a press anywhere but the middle reads as
+    // travelled), and the global pointer. Passing the wrong one to either end makes
+    // every press on the body a drag without the pointer moving.
+    //
+    // The ends are now both *screen* space, so a window that moves under the press --
+    // a DPI change, a layout reflow -- is not mistaken for the hand moving. That is
+    // the distinction the slop exists to make, and it cannot be drawn when one end is
+    // relative to the window the other end is not.
     const down = scope("macApp", 'extern "C" fn mouse_down(');
-    assert.match(down, /long_press_start_x\.set\(loc\.x\)/);
-    assert.match(down, /long_press_start_y\.set\(loc\.y\)/);
+    assert.match(down, /convertPointToScreen/);
+    assert.match(down, /long_press_start_x\.set\(screen\.x\)/);
+    assert.match(down, /long_press_start_y\.set\(screen\.y\)/);
     assert.doesNotMatch(down, /long_press_start_[xy]\.set\(view_loc\.[xy]\)/);
     const tick = scope("macApp", "fn tick_long_press(");
-    assert.match(tick, /mouse\.y - origin\.y/);
-    assert.match(tick, /mouse\.x - origin\.x/);
+    // The other end is the pointer as the system reports it, with no window origin
+    // subtracted: subtracting it would put this end back in window space.
+    assert.match(tick, /\(mouse\.x, mouse\.y\)/);
+    assert.doesNotMatch(tick, /mouse\.[xy] - origin\.[xy]/);
   });
 
   it("opens the hand when the pointer leaves an unpressed pill", () => {
@@ -4650,9 +4657,12 @@ describe("native gesture adapter contracts", () => {
     // every one is dropped as a stall and the silhouette never leans. That was macOS.
     const macTick = source.macApp.slice(source.macApp.indexOf("let travelled_from"));
     assert.match(source.macApp, /let travelled_from = unsafe \{/);
+    // The sample is assigned *before* the gate opens, and never inside it. `read()`
+    // collapses Rust comments and whitespace, so this states the order rather than
+    // the exact spacing: the travel origin must be assigned on the way to the gate.
     assert.match(
       source.macApp,
-      /\}\s*;\s*if state\.boundary\.borrow\(\)\.is_due\(now\)/,
+      /let travelled_from = unsafe \{[\s\S]{0,900}?is_due\(now\)/,
       "macOS samples travel inside the poll gate again",
     );
     assert.doesNotMatch(
