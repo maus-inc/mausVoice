@@ -149,8 +149,8 @@ const withMaskedInlineCode = (
   text: string,
   transform: (masked: string) => string,
 ): string => {
-  const spans = text.match(INLINE_CODE_RE);
-  if (!spans) return transform(text);
+  const spans = Array.from(text.matchAll(INLINE_CODE_RE), (match) => match[0]);
+  if (spans.length === 0) return transform(text);
   let maskIndex = 0;
   const masked = text.replace(INLINE_CODE_RE, () => `zzmask${maskIndex++}zz`);
   return transform(masked).replace(
@@ -236,7 +236,7 @@ const applyListMarker = (
       if (FENCE_LINE_RE.test(line)) {
         // A fence that opens and closes on one line carries two marks and
         // changes nothing, so the list after it still numbers.
-        if ((line.match(FENCE_MARK_RE)?.length ?? 0) % 2 === 1) {
+        if (Array.from(line.matchAll(FENCE_MARK_RE)).length % 2 === 1) {
           inFence = !inFence;
         }
         return line;
