@@ -723,6 +723,7 @@
   "next_writing_style": "下一种写作风格",
   "no_api_keys_yet": "尚无 API 密钥",
   "no_apps_registered_yet_start_dictating_in_an_app_and_it_will": "尚未注册任何应用。开始在应用中进行口述，它将出现在此处。",
+  "no_audio_data_received": "No audio data received",
   "no_conversations": "没有对话",
   "no_custom_prompt_applied": "未使用自定义 AI 提示词。",
   "no_devices_available": "暂无可用设备",
