@@ -6,7 +6,10 @@ import { produceAppState, useAppStore } from "../../store";
 import { upsertHotkey } from "../../utils/app.utils";
 import { createId } from "../../utils/id.utils";
 import {
+  beginDeleteOrder,
   beginShortcutBaseline,
+  deleteRestoreIndex,
+  endDeleteOrder,
   endShortcutBaseline,
   enqueueHotkeyWrite,
   isLastShortcutWrite,
@@ -130,9 +133,13 @@ export const useHotkeyPersistence = (actionName: string) => {
       return;
     }
     const previous = useAppStore.getState().hotkeyById[id];
+    // Join the shared order baseline rather than remembering this delete's own
+    // index: two deletes issued before either write lands both read an index the
+    // other's optimistic removal already shifted.
     const previousIndex = useAppStore.getState().settings.hotkeyIds.indexOf(id);
     const action = previous?.actionName;
     beginShortcutBaseline(id, previous);
+    beginDeleteOrder(useAppStore.getState().settings.hotkeyIds);
     try {
       if (action) markOptimisticHotkeyWrite(action, id);
       produceAppState((draft) => {
@@ -159,7 +166,7 @@ export const useHotkeyPersistence = (actionName: string) => {
                 const ids = draft.settings.hotkeyIds.filter(
                   (hid) => hid !== id,
                 );
-                ids.splice(Math.min(previousIndex, ids.length), 0, id);
+                ids.splice(deleteRestoreIndex(ids, id), 0, id);
                 draft.settings.hotkeyIds = ids;
               }
             }, releaseWrite.lease);
@@ -167,6 +174,7 @@ export const useHotkeyPersistence = (actionName: string) => {
           throw error;
         } finally {
           endShortcutBaseline(id);
+          endDeleteOrder();
         }
       });
     } catch (error) {

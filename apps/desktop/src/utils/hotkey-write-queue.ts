@@ -37,6 +37,47 @@ const shortcutBaselines = new Map<
   { value: Hotkey | undefined; pending: number }
 >();
 
+// The row order before the current run of deletes began, and how many are still
+// in flight. Each delete reads an index the earlier optimistic removals already
+// shifted, so a failed delete cannot use its own index to find its place: two
+// deletes issued together would come back in the wrong order. The baseline is
+// shared by the whole run and dropped once the last delete settles.
+let deleteOrderBaseline: string[] | undefined;
+let pendingDeletes = 0;
+
+/** Join the run of deletes, seeding the order from the list they started from. */
+export const beginDeleteOrder = (ids: string[]): void => {
+  if (pendingDeletes === 0) deleteOrderBaseline = [...ids];
+  pendingDeletes += 1;
+};
+
+/** Leave the run; the next delete seeds a fresh order. */
+export const endDeleteOrder = (): void => {
+  pendingDeletes = Math.max(0, pendingDeletes - 1);
+  if (pendingDeletes === 0) deleteOrderBaseline = undefined;
+};
+
+/**
+ * Where a failed delete belongs in the list as it stands now. It goes after the
+ * last of its old predecessors still listed, or before the first of its old
+ * successors when none survive, so rows added or removed meanwhile keep their
+ * places and a delete that really succeeded is not undone.
+ */
+export const deleteRestoreIndex = (ids: string[], id: string): number => {
+  const baseline = deleteOrderBaseline;
+  const was = baseline?.indexOf(id) ?? -1;
+  if (!baseline || was < 0) return ids.length;
+  for (let i = was - 1; i >= 0; i -= 1) {
+    const at = ids.indexOf(baseline[i]);
+    if (at >= 0) return at + 1;
+  }
+  for (let i = was + 1; i < baseline.length; i += 1) {
+    const at = ids.indexOf(baseline[i]);
+    if (at >= 0) return at;
+  }
+  return ids.length;
+};
+
 /** Join the run of writes for a binding, seeding it from the durable value. */
 export const beginShortcutBaseline = (
   id: string,

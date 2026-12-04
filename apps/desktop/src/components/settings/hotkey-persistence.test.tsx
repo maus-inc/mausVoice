@@ -272,3 +272,49 @@ it("reports whether the binding reached disk so a caller can keep its draft", as
     cleanup();
   }
 });
+
+it("restores two failed deletes in their original order", async () => {
+  seed([
+    { id: "p", keys: ["KeyP"] },
+    { id: "a", keys: ["KeyA"] },
+    { id: "b", keys: ["KeyB"] },
+  ]);
+  mocks.remove.mockImplementation(() => Promise.reject(new Error("disk full")));
+  const { api, cleanup } = mountApi("dictate");
+  try {
+    // Both deletes are issued before either write lands, so the second reads an
+    // index the first optimistic removal already shifted.
+    await act(async () => {
+      const first = api.current?.deleteHotkey("a");
+      const second = api.current?.deleteHotkey("b");
+      await Promise.allSettled([first, second]);
+    });
+    expect(getAppState().settings.hotkeyIds).toEqual(["p", "a", "b"]);
+  } finally {
+    cleanup();
+  }
+});
+
+it("restores a failed delete after its neighbour when that neighbour survived", async () => {
+  seed([
+    { id: "p", keys: ["KeyP"] },
+    { id: "a", keys: ["KeyA"] },
+    { id: "b", keys: ["KeyB"] },
+  ]);
+  mocks.remove.mockImplementation((id: string) =>
+    id === "a" ? Promise.resolve() : Promise.reject(new Error("disk full")),
+  );
+  const { api, cleanup } = mountApi("dictate");
+  try {
+    await act(async () => {
+      const first = api.current?.deleteHotkey("a");
+      const second = api.current?.deleteHotkey("b");
+      await Promise.allSettled([first, second]);
+    });
+    // a really went, so b must not resurrect it and must land after p.
+    expect(getAppState().settings.hotkeyIds).toEqual(["p", "b"]);
+    expect(getAppState().hotkeyById["a"]).toBeUndefined();
+  } finally {
+    cleanup();
+  }
+});
