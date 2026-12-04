@@ -401,4 +401,4 @@ impl std::ops::Deref for PillState {
 rust_pill_shared::impl_flash_host!(crate::state::PillState);
 rust_pill_shared::impl_celebration_host!(crate::state::PillState);
 
-rust_pill_shared::impl_visible_motion!(PillState, Phase::Idle, []);
+rust_pill_shared::impl_visible_motion!(PillState, Phase::Idle, [], []);

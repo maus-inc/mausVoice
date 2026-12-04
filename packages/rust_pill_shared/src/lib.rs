@@ -2655,6 +2655,18 @@ pub trait VisibleMotion {
     fn extra_velocity(&self) -> f64 {
         0.0
     }
+
+    /// A backend's own sticky "this surface is stale" flag.
+    ///
+    /// Spring motion answers "is something moving"; it cannot answer "did something stop
+    /// moving", and the frame that clears the last of a gesture is exactly that case. The
+    /// shared ring reports the moment it stops pulsing through `ring_cleared`, and a
+    /// surface that only repaints on motion has to be marked stale by hand there or the
+    /// last painted state lingers as a ghost. Only Windows has such a flag today, so the
+    /// default is `false` rather than a field every backend must carry.
+    fn extra_motion(&self) -> bool {
+        false
+    }
 }
 
 /// Emit a backend's [`VisibleMotion`] implementation from its spring list.
@@ -2670,7 +2682,7 @@ pub trait VisibleMotion {
 macro_rules! impl_visible_motion {
     // `$subtype` is the springs only some backends advance; `$common` is the ones all
     // three do, so they are listed once here instead of three times at the call sites.
-    ($ty:ty, $idle:expr, [$($subtype:ident),* $(,)?]) => {
+    ($ty:ty, $idle:expr, [$($subtype:ident),* $(,)?], [$($stale:ident),* $(,)?]) => {
         impl $crate::VisibleMotion for $ty {
             fn phase_busy(&self) -> bool {
                 // The phase comparison is passed in: `Phase` lives in each renderer's
@@ -2730,6 +2742,12 @@ macro_rules! impl_visible_motion {
                 self.selector_placement.borrow().blend_velocity()
             }
 
+            fn extra_motion(&self) -> bool {
+                // Sticky flags, not springs: a backend lists only the ones it has, and a
+                // backend with none compiles the empty disjunction down to `false`.
+                false $(|| self.$stale.get())*
+            }
+
             fn shape_moving(&self) -> bool {
                 // The two shape sources: a display seam and a window boundary.
                 self.crossing.borrow().animating() || self.boundary.borrow().needs_frame()
@@ -2764,7 +2782,8 @@ macro_rules! impl_visible_motion {
 /// one wasted frame, so anything that moves the canvas belongs in the list. What it must
 /// *not* be is unconditional -- issue #428 rules out a pill that repaints at rest.
 pub fn visible_motion_is_running<H: VisibleMotion + ?Sized>(host: &H) -> bool {
-    host.phase_busy()
+    host.extra_motion()
+        || host.phase_busy()
         || host.assistant_busy()
         || host.gesture_busy()
         || host.ring_alpha() > 0.0
@@ -2911,6 +2930,126 @@ pub fn advance_ring(anim: &mut RingAnim, tick: RingTick, hold_delay: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A host whose every motion term is switched independently, so a gate that reads
+    /// one of them can be told apart from a gate that reads another.
+    /// Flips one term of a [`MotionHost`], so each case below is one line.
+    type MotionSetter = fn(&mut MotionHost);
+
+    #[derive(Default)]
+    struct MotionHost {
+        phase_busy: bool,
+        ring_alpha: f64,
+        transcript_opacity: f64,
+        extra_velocity: f64,
+        extra_motion: bool,
+    }
+
+    impl VisibleMotion for MotionHost {
+        fn phase_busy(&self) -> bool {
+            self.phase_busy
+        }
+
+        fn assistant_busy(&self) -> bool {
+            false
+        }
+
+        fn gesture_busy(&self) -> bool {
+            false
+        }
+
+        fn ring_alpha(&self) -> f64 {
+            self.ring_alpha
+        }
+
+        fn ring_arm_t(&self) -> f64 {
+            0.0
+        }
+
+        fn arm_pulse(&self) -> f64 {
+            PULSE_IDLE
+        }
+
+        fn flame_active(&self) -> bool {
+            false
+        }
+
+        fn fireworks_active(&self) -> bool {
+            false
+        }
+
+        fn flash_visible(&self) -> bool {
+            false
+        }
+
+        fn flash_blue_active(&self) -> bool {
+            false
+        }
+
+        fn transcript_opacity(&self) -> f64 {
+            self.transcript_opacity
+        }
+
+        fn transcript_has_message(&self) -> bool {
+            false
+        }
+
+        fn blend_velocity(&self) -> f64 {
+            0.0
+        }
+
+        fn shape_moving(&self) -> bool {
+            false
+        }
+
+        fn extra_velocity(&self) -> f64 {
+            self.extra_velocity
+        }
+
+        fn extra_motion(&self) -> bool {
+            self.extra_motion
+        }
+    }
+
+    #[test]
+    fn a_still_pill_with_nothing_pending_asks_for_no_frame() {
+        // The premise of the whole repaint gate (issue #428): a pill at rest must not
+        // repaint. If this ever returns true, every term below is meaningless.
+        assert!(!visible_motion_is_running(&MotionHost::default()));
+    }
+
+    #[test]
+    fn each_shared_term_on_its_own_asks_for_a_frame() {
+        let cases: [(&str, MotionSetter); 4] = [
+            ("phase", |h| h.phase_busy = true),
+            ("ring", |h| h.ring_alpha = 0.01),
+            ("transcript", |h| h.transcript_opacity = 0.5),
+            ("spring", |h| h.extra_velocity = -0.25),
+        ];
+        for (name, set) in cases {
+            let mut host = MotionHost::default();
+            set(&mut host);
+            assert!(
+                visible_motion_is_running(&host),
+                "{name} alone should have asked for a frame"
+            );
+        }
+    }
+
+    #[test]
+    fn a_backend_stale_flag_asks_for_a_frame_with_every_spring_still() {
+        // Windows' `dirty` is the one term that is not motion: it is set by the frame
+        // that clears the last of a gesture, and by IPC. A gate that drops it leaves
+        // that frame unpainted, so this fails a gate that only scans velocities --
+        // which is exactly the regression the shared predicate was extracted through.
+        let mut host = MotionHost {
+            extra_motion: true,
+            ..MotionHost::default()
+        };
+        assert!(visible_motion_is_running(&host));
+        host.extra_motion = false;
+        assert!(!visible_motion_is_running(&host));
+    }
 
     #[test]
     fn default_and_new_start_the_shared_controllers_idle() {
