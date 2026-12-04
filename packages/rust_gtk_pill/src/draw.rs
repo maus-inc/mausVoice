@@ -1115,25 +1115,14 @@ fn draw_flash_message(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
     cr.restore().ok();
 }
 
-fn draw_flash_icon(cr: &cairo::Context, cx: f64, cy: f64, is_checkmark: bool) {
-    cr.save().ok();
-    cr.set_line_width(if is_checkmark { 1.6 } else { 1.3 });
-    cr.set_line_join(cairo::LineJoin::Round);
-    cr.set_line_cap(cairo::LineCap::Round);
-    let pts: &[(f64, f64)] = if is_checkmark {
-        &rust_pill_shared::flash_banner::CHECKMARK_POLYLINE
-    } else {
-        let (dx, dy, w, h, r) = rust_pill_shared::flash_banner::COPY_FRONT_RECT;
-        rounded_rect(cr, cx + dx, cy + dy, w, h, r);
-        let _ = cr.stroke();
-        &rust_pill_shared::flash_banner::COPY_BACK_POLYLINE
-    };
-    for (i, (px, py)) in pts.iter().enumerate() {
-        if i == 0 { cr.move_to(cx + px, cy + py); } else { cr.line_to(cx + px, cy + py); }
+rust_pill_shared::impl_flash_icon_drawer!(
+    &cairo::Context,
+    rounded_rect,
+    |cr: &cairo::Context| {
+        cr.set_line_join(cairo::LineJoin::Round);
+        cr.set_line_cap(cairo::LineCap::Round);
     }
-    let _ = cr.stroke();
-    cr.restore().ok();
-}
+);
 
 // ── Flame ────────────────────────────────────────────────────────
 

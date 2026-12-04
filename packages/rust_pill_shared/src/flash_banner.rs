@@ -373,6 +373,35 @@ pub const COPY_BACK_POLYLINE: [(f64, f64); 5] =
 /// Relative `(dx, dy)` vertices for the post-copy checkmark icon.
 pub const CHECKMARK_POLYLINE: [(f64, f64); 3] = [(-4.0, 0.5), (-1.0, 3.5), (4.5, -3.0)];
 
+/// Defines `draw_flash_icon` for a Cairo-style context (`&cairo::Context` or `&Ctx`).
+#[macro_export]
+macro_rules! impl_flash_icon_drawer {
+    ($ctx_ty:ty, $rounded_rect:expr, $set_round:expr) => {
+        fn draw_flash_icon(ctx: $ctx_ty, cx: f64, cy: f64, is_checkmark: bool) {
+            let _ = ctx.save();
+            ctx.set_line_width(if is_checkmark { 1.6 } else { 1.3 });
+            $set_round(ctx);
+            let pts: &[(f64, f64)] = if is_checkmark {
+                &$crate::flash_banner::CHECKMARK_POLYLINE
+            } else {
+                let (dx, dy, w, h, r) = $crate::flash_banner::COPY_FRONT_RECT;
+                $rounded_rect(ctx, cx + dx, cy + dy, w, h, r);
+                let _ = ctx.stroke();
+                &$crate::flash_banner::COPY_BACK_POLYLINE
+            };
+            for (i, (px, py)) in pts.iter().enumerate() {
+                if i == 0 {
+                    ctx.move_to(cx + px, cy + py);
+                } else {
+                    ctx.line_to(cx + px, cy + py);
+                }
+            }
+            let _ = ctx.stroke();
+            let _ = ctx.restore();
+        }
+    };
+}
+
 /// Returns `true` when `action_id` identifies the clipboard-fallback Copy action,
 /// which renders as a copy icon instead of a text label.
 pub fn is_copy_action(action_id: Option<&str>) -> bool {

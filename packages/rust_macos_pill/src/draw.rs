@@ -865,25 +865,10 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
 /// each, and so a change to either reaches the reject and accept buttons
 /// together.
 #[allow(clippy::too_many_arguments)]
-fn draw_flash_icon(ctx: &Ctx, cx: f64, cy: f64, is_checkmark: bool) {
-    ctx.save();
-    ctx.set_line_width(if is_checkmark { 1.6 } else { 1.3 });
+rust_pill_shared::impl_flash_icon_drawer!(&Ctx, gfx::rounded_rect, |ctx: &Ctx| {
     ctx.set_line_join_round();
     ctx.set_line_cap_round();
-    let pts: &[(f64, f64)] = if is_checkmark {
-        &rust_pill_shared::flash_banner::CHECKMARK_POLYLINE
-    } else {
-        let (dx, dy, w, h, r) = rust_pill_shared::flash_banner::COPY_FRONT_RECT;
-        gfx::rounded_rect(ctx, cx + dx, cy + dy, w, h, r);
-        ctx.stroke();
-        &rust_pill_shared::flash_banner::COPY_BACK_POLYLINE
-    };
-    for (i, (px, py)) in pts.iter().enumerate() {
-        if i == 0 { ctx.move_to(cx + px, cy + py); } else { ctx.line_to(cx + px, cy + py); }
-    }
-    ctx.stroke();
-    ctx.restore();
-}
+});
 
 fn register_scaled_click(
     state: &PillState,
