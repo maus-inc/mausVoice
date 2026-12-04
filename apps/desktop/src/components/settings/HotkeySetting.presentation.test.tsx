@@ -284,7 +284,9 @@ it("shows one row for a draft chord while its save is still in flight", async ()
     primary: { id: "primary", actionName: "dictate", keys: ["KeyA"] },
   };
   setAppState(state, true);
-  let land: () => void = () => {};
+  // The write is held open by hand, so the resolver only exists once the
+  // component has actually started saving.
+  let land: (() => void) | undefined;
   mocks.save.mockImplementation(
     () =>
       new Promise<void>((resolve) => {
@@ -317,8 +319,9 @@ it("shows one row for a draft chord while its save is still in flight", async ()
     // must not appear twice while the write is on its way to disk.
     expect(mocks.save).toHaveBeenCalledTimes(1);
     expect(host.querySelectorAll('[role="textbox"]').length).toBe(2);
+    expect(land).toBeTypeOf("function");
     await act(async () => {
-      land();
+      land?.();
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
@@ -377,7 +380,9 @@ it("deletes the published row when its draft save is still in flight", async () 
     primary: { id: "primary", actionName: "dictate", keys: ["KeyA"] },
   };
   setAppState(state, true);
-  let land: () => void = () => {};
+  // The write is held open by hand, so the resolver only exists once the
+  // component has actually started saving.
+  let land: (() => void) | undefined;
   mocks.save.mockImplementation(
     () =>
       new Promise<void>((resolve) => {
@@ -415,8 +420,9 @@ it("deletes the published row when its draft save is still in flight", async () 
     // only forgetting the draft and leaving the saved row in place.
     expect(getAppState().settings.hotkeyIds).toEqual(["primary"]);
     expect(host.querySelectorAll('[role="textbox"]').length).toBe(1);
+    expect(land).toBeTypeOf("function");
     await act(async () => {
-      land();
+      land?.();
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
