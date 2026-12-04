@@ -50,6 +50,12 @@ const captureBody = () =>
     "const processFinalizedRecording",
   );
 
+const abortRecordingBody = () =>
+  bodyBetween(
+    "const abortRecording = useCallback(",
+    "const captureStopRecordingInfo = useCallback(",
+  );
+
 const publishIdleBody = () =>
   bodyBetween(
     "const publishIdle = useCallback(",
@@ -91,6 +97,18 @@ describe("idle phase publication", () => {
     expect(body.indexOf(".release()")).toBeLessThan(
       body.indexOf("publishIdle()"),
     );
+  });
+
+  it("publishes the abort's idle only after the native stop has settled", () => {
+    // The abort used to publish idle first, so a click on the idle pill could
+    // begin a recording while `stop_recording` was still in flight. The idle is
+    // last, and it is still published: leaving it out of the abort path strands
+    // a deferred idle the gate release will never pay.
+    const body = abortRecordingBody();
+    const idle = body.indexOf("await publishIdle()");
+    expect(idle).toBeGreaterThanOrEqual(0);
+    expect(idle).toBeGreaterThan(body.indexOf("await stopNative"));
+    expect(idle).toBeGreaterThan(body.indexOf("await strategyCleanup"));
   });
 
   it("keeps the stop gate as the only stopping flag", () => {

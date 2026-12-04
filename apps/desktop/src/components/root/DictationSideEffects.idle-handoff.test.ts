@@ -119,7 +119,12 @@ const createSurface = () => {
   // the stop callback it interrupts. The reset therefore travels through a seam
   // that is filled in once the controller exists, which keeps both bindings
   // `const` and defined before either is read.
-  const resetController = { current: (): void => {} };
+  const resetController = {
+    current: (): void => {
+      // Nothing to reset before the controller exists; the assignment below
+      // replaces this no-op.
+    },
+  };
 
   /**
    * One stop, run by the production orchestration.

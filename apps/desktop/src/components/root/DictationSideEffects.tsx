@@ -1619,14 +1619,14 @@ export const DictationSideEffects = () => {
    */
   const sendPhaseToPill = useCallback(async (phase: OverlayPhase) => {
     // Every caller dispatches a phase without waiting for it, so this promise
-    // must never reject: the whole body sits inside the guard, bookkeeping
-    // included, and nothing is left outside it that could throw.
+    // must never reject. The statements before the guard are a ref write, a
+    // stage-text call that handles its own rejection, and a counter increment:
+    // none of them can throw, and the only await that can fail is inside it.
+    lastPhaseSentRef.current = phase;
+    if (phase === "idle") sendPillStageText(null);
     const bookkeeper = phaseBookkeeperRef.current;
-    let seq: number | null = null;
+    const seq = bookkeeper.issue();
     try {
-      lastPhaseSentRef.current = phase;
-      if (phase === "idle") sendPillStageText(null);
-      seq = bookkeeper.issue();
       await invoke<void>("set_phase", { phase });
       bookkeeper.markSent(seq, phase);
     } catch (error) {
@@ -1637,7 +1637,7 @@ export const DictationSideEffects = () => {
       // native pill stores whatever arrives last, so a late retry of "idle"
       // would repaint a pill whose next stop already began -- the very state a
       // click can be refused in.
-      if (seq === null || !bookkeeper.isLatest(seq)) return;
+      if (!bookkeeper.isLatest(seq)) return;
       try {
         await invoke<void>("set_phase", { phase });
         bookkeeper.markSent(seq, phase);
@@ -1785,6 +1785,7 @@ export const DictationSideEffects = () => {
       // Idle last: the pill may not advertise a press while the native stop and
       // the strategy cleanup are still running. Deferred while a stop owns the
       // gate, so an abort inside one cannot publish idle ahead of it either.
+      await publishIdle();
 
       if (message) {
         playAlertSound();
