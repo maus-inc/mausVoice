@@ -543,12 +543,11 @@ it("does not overwrite a newer recording with the chord the default write captur
     // The first recording starts the keep-the-default write, which is held open.
     await record("KeyE");
     expect(resolvers.length).toBe(1);
-    // The second recording is the user's latest choice. Its write queues behind
-    // the first, so it has not reached the repo yet.
+    // The second recording is the user's latest choice. It waits for the
+    // retention write rather than reading its optimistic row as a durable
+    // primary, so nothing new has reached the repo yet.
     await record("KeyF");
-    expect(getHotkeyCombosForAction(getAppState(), "dictate")).toContainEqual([
-      "KeyF",
-    ]);
+    expect(resolvers.length).toBe(1);
     await act(async () => {
       resolvers[0]?.();
       await Promise.resolve();
@@ -556,7 +555,8 @@ it("does not overwrite a newer recording with the chord the default write captur
       await Promise.resolve();
     });
     // The continuation must not publish the chord it captured: the newer
-    // recording is already queued and this would land after it.
+    // recording is the one that goes through, and only once the default is kept.
+    expect(resolvers.length).toBe(2);
     expect(getHotkeyCombosForAction(getAppState(), "dictate")).toContainEqual([
       "KeyF",
     ]);
@@ -641,6 +641,136 @@ it("keeps the newest chord in the draft when both of its saves fail", async () =
     const visible = [...host.querySelectorAll('[role="textbox"]')];
     expect(visible.length).toBe(2);
     expect(visible[visible.length - 1].textContent).toContain("F");
+  } finally {
+    cleanup();
+  }
+});
+
+it("does not save a second chord on the strength of an optimistic default row", async () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.hotkeyById = {};
+  state.settings.hotkeyIds = [];
+  setAppState(state, true);
+  const defaults = getDefaultHotkeyCombosForAction("dictate");
+  const settlers: ((error?: Error) => void)[] = [];
+  mocks.save.mockImplementation(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        settlers.push((error) => (error ? reject(error) : resolve()));
+      }),
+  );
+  const { host, cleanup } = renderSetting("dictate");
+  const record = async (key: string) => {
+    const recorders = [...host.querySelectorAll('[role="textbox"]')];
+    const draft = recorders[recorders.length - 1] as HTMLElement;
+    act(() => draft.focus());
+    act(() =>
+      produceAppState((state) => {
+        state.keysHeld = [key];
+      }),
+    );
+    await act(async () => {
+      produceAppState((state) => {
+        state.keysHeld = [];
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+  try {
+    const add = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add another"),
+    );
+    act(() => add?.click());
+    await record("KeyE");
+    expect(settlers.length).toBe(1);
+    // The default row is on screen but not on disk yet. A second recording must
+    // not read it as a durable primary and save its chord independently.
+    await record("KeyF");
+    expect(settlers.length).toBe(1);
+    await act(async () => {
+      settlers[0]?.(new Error("disk full"));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // Keeping the default failed, so no chord may persist: it would become the
+    // action's only binding and retire the inherited default.
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    expect(getHotkeyCombosForAction(getAppState(), "dictate")).toEqual(
+      defaults,
+    );
+    const recorders = [...host.querySelectorAll('[role="textbox"]')];
+    expect(recorders[recorders.length - 1].textContent).toContain("F");
+  } finally {
+    cleanup();
+  }
+});
+
+it("shows the landed chord when a newer recording fails after it", async () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.settings.hotkeyIds = ["primary"];
+  state.hotkeyById = {
+    primary: { id: "primary", actionName: "dictate", keys: ["KeyA"] },
+  };
+  setAppState(state, true);
+  const settlers: ((error?: Error) => void)[] = [];
+  mocks.save.mockImplementation(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        settlers.push((error) => (error ? reject(error) : resolve()));
+      }),
+  );
+  const { host, cleanup } = renderSetting("dictate");
+  const record = async (key: string) => {
+    const recorders = [...host.querySelectorAll('[role="textbox"]')];
+    const row = recorders[recorders.length - 1] as HTMLElement;
+    act(() => row.focus());
+    act(() =>
+      produceAppState((state) => {
+        state.keysHeld = [key];
+      }),
+    );
+    await act(async () => {
+      produceAppState((state) => {
+        state.keysHeld = [];
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+  try {
+    const add = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add another"),
+    );
+    act(() => add?.click());
+    await record("KeyE");
+    await record("KeyF");
+    await act(async () => {
+      settlers[0]?.();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      settlers[1]?.(new Error("disk full"));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // E reached disk, so it is the durable value the failed F rolls back to.
+    // The row stays on screen holding it: a draft is only rendered while no
+    // save for its id has landed, and in that window `saved` is false, so the
+    // success handler never drops a draft a newer recording still needs.
+    expect(getHotkeyCombosForAction(getAppState(), "dictate")).toEqual([
+      ["KeyA"],
+      ["KeyE"],
+    ]);
+    const visible = [...host.querySelectorAll('[role="textbox"]')];
+    expect(visible.length).toBe(2);
+    expect(visible[visible.length - 1].textContent).toContain("E");
   } finally {
     cleanup();
   }

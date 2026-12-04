@@ -514,6 +514,23 @@ export const HotkeySetting = ({
     );
   };
 
+  // The default-retention write while it is in flight. The row it publishes is
+  // optimistic: a chord recorded after it started must wait for its outcome
+  // rather than read that row as a durable primary, or a failed retention would
+  // leave the chord as the action's only binding and retire the default.
+  const keepingDefault = useRef<Promise<boolean> | undefined>(undefined);
+
+  const keepDefaultCombo = (): Promise<boolean> => {
+    const pending = keepingDefault.current;
+    if (pending) return pending;
+    const write = saveKey(undefined, defaultCombos[0]).then((kept) => {
+      keepingDefault.current = undefined;
+      return kept;
+    });
+    keepingDefault.current = write;
+    return write;
+  };
+
   const updateDraftBinding = (id: string, keys: string[]) => {
     // The draft keeps the chord it captured until the write is known to have
     // landed. Dropping it first would leave nothing on screen when the save
@@ -524,6 +541,25 @@ export const HotkeySetting = ({
       previous.map((draft) => (draft.id === id ? { ...draft, keys } : draft)),
     );
     if (keys.length === 0) return;
+    const afterDefault = (kept: boolean) => {
+      // The user can delete the draft, or record a different chord into it,
+      // while keeping the default is still in flight. Saving the captured
+      // chord then would persist a row they removed or overwrite the newer
+      // recording, which is already queued ahead of this continuation.
+      if (kept && draftRevisions.current.get(id) === revision) {
+        saveDraftBinding(id, keys);
+      }
+    };
+    // A retention write already running decides this chord too, even though the
+    // row it published makes the action look like it has a primary.
+    const pendingDefault = keepingDefault.current;
+    if (pendingDefault) {
+      logOnRejection(
+        pendingDefault.then(afterDefault),
+        "keep the default hotkey",
+      );
+      return;
+    }
     if (primaryHotkey || defaultCombos.length === 0) {
       saveDraftBinding(id, keys);
       return;
@@ -534,15 +570,7 @@ export const HotkeySetting = ({
     // independent writes: if keeping the default fails, the chord must not be
     // saved either, or it would become the only binding and retire the default.
     logOnRejection(
-      saveKey(undefined, defaultCombos[0]).then((kept) => {
-        // The user can delete the draft, or record a different chord into it,
-        // while keeping the default is still in flight. Saving the captured
-        // chord then would persist a row they removed or overwrite the newer
-        // recording, which is already queued ahead of this continuation.
-        if (kept && draftRevisions.current.get(id) === revision) {
-          saveDraftBinding(id, keys);
-        }
-      }),
+      keepDefaultCombo().then(afterDefault),
       "keep the default hotkey",
     );
   };
@@ -580,10 +608,7 @@ export const HotkeySetting = ({
     onEnabledChange?.(newEnabled);
 
     if (newEnabled && !primaryHotkey && defaultCombos.length > 0) {
-      logOnRejection(
-        saveKey(undefined, defaultCombos[0]),
-        "enable default hotkey",
-      );
+      logOnRejection(keepDefaultCombo(), "enable default hotkey");
     }
   };
 
