@@ -87,7 +87,7 @@ describe("postProcessTranscript provider attribution on failure", () => {
 
     const result = await postProcessTranscript({
       rawTranscript: "hello world",
-      toneId: null,
+      toneId: "custom-summary",
     });
 
     // The raw transcript is preserved (not replaced or dropped).
@@ -134,7 +134,7 @@ describe("postProcessTranscript provider attribution on failure", () => {
 
     const result = await postProcessTranscript({
       rawTranscript: "hello world",
-      toneId: null,
+      toneId: "custom-summary",
     });
 
     expect(result.transcript).toBe("hello world");
@@ -229,7 +229,7 @@ describe("postProcessTranscript provider attribution on failure", () => {
 
       const running = postProcessTranscript({
         rawTranscript: "hello world",
-        toneId: null,
+        toneId: "custom-summary",
       });
       await vi.advanceTimersByTimeAsync(50_001);
       const result = await running;
@@ -258,7 +258,7 @@ describe("postProcessTranscript provider attribution on failure", () => {
 
     const result = await postProcessTranscript({
       rawTranscript: sentinelTranscript,
-      toneId: null,
+      toneId: "custom-summary",
     });
 
     expect(result.transcript).toBe(sentinelTranscript);

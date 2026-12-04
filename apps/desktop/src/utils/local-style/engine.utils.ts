@@ -151,10 +151,18 @@ const withMaskedInlineCode = (
 ): string => {
   const spans = Array.from(text.matchAll(INLINE_CODE_RE), (match) => match[0]);
   if (spans.length === 0) return transform(text);
+  // A prefix the input does not already hold keeps a dictated "zzmask0zz" out
+  // of the restore, which would otherwise swap in a span the speaker never
+  // wrote and lose the word they did.
+  let prefix = "zzmask";
+  while (text.includes(prefix)) prefix = `${prefix}x`;
   let maskIndex = 0;
-  const masked = text.replace(INLINE_CODE_RE, () => `zzmask${maskIndex++}zz`);
+  const masked = text.replace(
+    INLINE_CODE_RE,
+    () => `${prefix}${maskIndex++}zz`,
+  );
   return transform(masked).replace(
-    /zzmask(\d+)zz/giu,
+    new RegExp(`${prefix}(\\d+)zz`, "giu"),
     (mask, digits: string) => spans[Number(digits)] ?? mask,
   );
 };

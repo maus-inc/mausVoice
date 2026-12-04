@@ -1170,11 +1170,18 @@ export const restorePunctuation = (
   const capitalize = options.capitalize ?? true;
   const tokens = tokenize(trimmed);
   const spans = findProtectedSpans(trimmed, dictionaryTerms);
+  const inferQuestionMark = options.inferQuestionMark ?? true;
+  // Every "?" a boundary carries was inferred from a cue, so the option has to
+  // reach the clause marks and not only the closing one.
   const boundaries = findBoundaries(
     trimmed,
     tokens,
     spans,
     options.listMode ?? false,
+  ).map((boundary): Boundary =>
+    inferQuestionMark || boundary.mark !== "?"
+      ? boundary
+      : { ...boundary, mark: "." },
   );
   const assembled = assemble(trimmed, tokens, boundaries, capitalize, spans);
   const capitalized =
@@ -1189,7 +1196,7 @@ export const restorePunctuation = (
   const finalText = closeWithQuestionMark(
     sentences.text,
     dictionaryTerms,
-    options.inferQuestionMark ?? true,
+    inferQuestionMark,
   );
   return {
     text: finalText,

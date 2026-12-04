@@ -60,7 +60,11 @@ import {
   applyHallucinationFiltering,
   type TranscriptionSegment,
 } from "../utils/hallucination.utils";
-import { getToneById, getToneConfig } from "../utils/tone.utils";
+import {
+  getToneById,
+  getToneConfig,
+  resolveEffectiveToneId,
+} from "../utils/tone.utils";
 import {
   getMyDictationLanguage,
   getMyEffectiveUserId,
@@ -844,14 +848,17 @@ const buildFastLocalStyle = ({
   language,
 }: LocalStyleRequest): { styled: string; fastDurationMs: number } | null => {
   const state = getAppState();
-  const tone = getToneById(state, toneId);
+  // The provider path styles with the default tone when no style is set, so the
+  // local path has to resolve the same one or the dictation comes back raw.
+  const effectiveToneId = resolveEffectiveToneId(toneId);
+  const tone = getToneById(state, effectiveToneId);
   const customProfileId =
-    tone?.localProfileId ?? parseLocalProfileToneId(toneId);
+    tone?.localProfileId ?? parseLocalProfileToneId(effectiveToneId);
 
   const startedAt = performance.now();
   const { styled, failed } = resolveStyledText({
     rawTranscript,
-    toneId,
+    toneId: effectiveToneId,
     customProfileId,
     state,
     dictionaryTerms,
@@ -860,7 +867,7 @@ const buildFastLocalStyle = ({
   });
 
   if (styled === null) {
-    reportMissingStyle(metadata, reason, toneId, failed);
+    reportMissingStyle(metadata, reason, effectiveToneId, failed);
     return null;
   }
 
@@ -874,7 +881,7 @@ const buildFastLocalStyle = ({
   // raw transcript when no provider is configured, the provider request when
   // one is.
   if (styled.trim().length === 0) {
-    reportEmptyStyle(metadata, reason, toneId);
+    reportEmptyStyle(metadata, reason, effectiveToneId);
     return null;
   }
 

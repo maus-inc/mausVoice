@@ -170,6 +170,58 @@ const wordsBeforeOffset = (whole: string, offset: number): string[] => {
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
 };
+/** Words that can sit between a delivery verb and the recipient it introduces. */
+const RECIPIENT_WORDS: ReadonlySet<string> = new Set([
+  "it",
+  "them",
+  "him",
+  "her",
+  "me",
+  "us",
+  "you",
+  "this",
+  "that",
+  "these",
+  "those",
+]);
+
+/** Determiners that turn the word before them into a noun phrase. */
+const DETERMINERS: ReadonlySet<string> = new Set([
+  "the",
+  "a",
+  "an",
+  "this",
+  "that",
+  "these",
+  "those",
+  "my",
+  "your",
+  "his",
+  "her",
+  "its",
+  "our",
+  "their",
+  "some",
+  "any",
+  "each",
+  "every",
+  "no",
+  "another",
+]);
+
+/**
+ * Whether the word before the frame introduces the recipient rather than an
+ * infinitive verb. "the email says to meet at example.com" has the shape of an
+ * address, and "says" is a verb, so only a delivery verb, a pronoun object or a
+ * noun phrase after a determiner can introduce one.
+ */
+const introducesRecipient = (words: readonly string[]): boolean => {
+  const last = words.at(-1);
+  if (!last) return false;
+  if (DELIVERY_VERBS.has(last) || RECIPIENT_WORDS.has(last)) return true;
+  return DETERMINERS.has(words.at(-2) ?? "");
+};
+
 const ADDRESS_NOUNS: ReadonlySet<string> = new Set([
   "address",
   "email",
@@ -222,13 +274,10 @@ const joinSpokenEmails = (text: string): string =>
     ) => {
       if (SPOKEN_ADDRESS_STOPWORDS.has(localPart.toLowerCase())) return match;
       const frameWord = frame.toLowerCase();
-      if (
-        frameWord === "to" &&
-        !wordsBeforeOffset(whole, offset).some((word) =>
-          DELIVERY_VERBS.has(word),
-        )
-      ) {
-        return match;
+      if (frameWord === "to") {
+        const before = wordsBeforeOffset(whole, offset);
+        const delivered = before.some((word) => DELIVERY_VERBS.has(word));
+        if (!delivered || !introducesRecipient(before)) return match;
       }
       if (!ADDRESS_FRAMES_WITHOUT_NOUN.has(frameWord)) {
         const noun = wordBeforeOffset(whole, offset).toLowerCase();

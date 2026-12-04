@@ -349,7 +349,84 @@ export const REPEATED_WORD_RE = /\b(\w+)\s+\1\b/gi;
 // ordinary "no" ("I told him no, then we left") and ordinary "I mean" ("the
 // mean of the data, I mean it statistically") are left alone.
 export const SELF_CORRECTION_PRECISE_RE =
-  /[^.!?]{1,60},\s*(?:actually,|no,|I mean,|or rather,)\s*/gi;
+  /[^.!?,;:]{1,60},\s*(?:actually,|no,|I mean,|or rather,)\s*/gi;
+
+const SELF_CORRECTION_PRECISE_MARKERS: readonly string[] = [
+  "actually,",
+  "no,",
+  "i mean,",
+  "or rather,",
+];
+
+/** Words that belong to the phrase a correction replaces, not to the request. */
+const SELF_CORRECTION_DETERMINERS: ReadonlySet<string> = new Set([
+  "the",
+  "a",
+  "an",
+  "this",
+  "that",
+  "these",
+  "those",
+  "my",
+  "your",
+  "his",
+  "her",
+  "its",
+  "our",
+  "their",
+]);
+
+/**
+ * What is left of a precise self-correction once the abandoned phrase and the
+ * marker are gone.
+ *
+ * "Please send the report by Friday, no, Thursday" replaces one phrase, so the
+ * request before it stays. "It broke, I mean, it broke loudly" repeats the
+ * clause, so the clause goes and the correction stands alone. Deleting the
+ * whole lead-in, as a single rule did, lost the request in the first shape.
+ */
+export const selfCorrectionHead = (
+  window: string,
+  start: number,
+  whole: string,
+): string => {
+  const lower = window.toLowerCase();
+  const markerStart = SELF_CORRECTION_PRECISE_MARKERS.reduce(
+    (latest, marker) => Math.max(latest, lower.lastIndexOf(marker)),
+    -1,
+  );
+  const lead = window
+    .slice(0, markerStart === -1 ? window.length : markerStart)
+    .replace(/,\s*$/, "");
+  const sentenceStart =
+    Math.max(
+      whole.lastIndexOf(".", start - 1),
+      whole.lastIndexOf("!", start - 1),
+      whole.lastIndexOf("?", start - 1),
+    ) + 1;
+  const clause = whole.slice(sentenceStart, start + lead.length).trim();
+  const correction = whole.slice(start + window.length).trimStart();
+  const clauseWords = clause.toLowerCase().split(/\s+/);
+  const correctionWords = correction.toLowerCase().split(/\s+/);
+  if (
+    clauseWords[0] &&
+    correctionWords.length > 1 &&
+    correctionWords[0] === clauseWords[0]
+  ) {
+    return "";
+  }
+  const words = lead.trimEnd().split(/\s+/);
+  const repeatsDeterminer =
+    words.length > 1 &&
+    SELF_CORRECTION_DETERMINERS.has(
+      (words[words.length - 2] ?? "").toLowerCase(),
+    );
+  const head = words.slice(
+    0,
+    Math.max(0, words.length - (repeatsDeterminer ? 2 : 1)),
+  );
+  return head.length > 0 ? `${head.join(" ")} ` : "";
+};
 
 const CONTRACTION_MAP: Record<string, string> = {
   "don't": "do not",
@@ -689,7 +766,11 @@ const fixSelfCorrections = (text: string): string => {
         return opensSentence ? capitalizeFirst(after) : after;
       },
     );
-    out = out.replace(SELF_CORRECTION_PRECISE_RE, "");
+    out = out.replace(
+      SELF_CORRECTION_PRECISE_RE,
+      (match: string, offset: number, whole: string) =>
+        selfCorrectionHead(match, offset, whole),
+    );
   } catch {
     return text;
   }

@@ -122,6 +122,23 @@ describe("local-only post-processing", () => {
     expect(getGenerateTextRepoMock).not.toHaveBeenCalled();
   });
 
+  it("styles with the default style when the request names none", async () => {
+    seed(() => undefined);
+
+    const result = await postProcessTranscript({
+      rawTranscript: LONG_DICTATION,
+      toneId: null,
+      dictationLanguage: "en",
+    });
+
+    // The provider path reads a null tone as the default style, so Local mode
+    // has to resolve the same one instead of reporting the dictation unstyled.
+    expect(result.metadata.postProcessUnsupportedLocal).toBeFalsy();
+    expect(result.metadata.postProcessMode).toBe("local");
+    expect(result.transcript).not.toBe(LONG_DICTATION);
+    expect(generateTextMock).not.toHaveBeenCalled();
+  });
+
   it("runs a local profile on device while API mode is selected", async () => {
     seed((draft) => {
       draft.settings.aiPostProcessing.mode = "api";

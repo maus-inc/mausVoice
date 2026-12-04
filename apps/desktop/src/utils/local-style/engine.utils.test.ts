@@ -128,6 +128,20 @@ describe("local style engine", () => {
     expect(run("ship it now ship it now ship it now")).toBe("Ship it now.");
   });
 
+  it("keeps the request that a comma-marked correction only partly replaces", () => {
+    // "friday, no, thursday" replaces the day, not the sentence.
+    expect(run("please send the report by friday, no, thursday")).toBe(
+      "Please send the report by Thursday.",
+    );
+    expect(run("we will ship on friday, actually, thursday")).toBe(
+      "We will ship on Thursday.",
+    );
+  });
+
+  it("drops the clause a comma-marked correction repeats", () => {
+    expect(run("it broke, i mean, it broke loudly")).toBe("It broke loudly.");
+  });
+
   it("collapses the seam a spoken correction leaves", () => {
     expect(run("send it to john no wait send it to jane")).toBe(
       "Send it to jane.",
@@ -138,6 +152,14 @@ describe("local style engine", () => {
     expect(
       runTone("run `npm test. Then ship` and report", BULLETS_TONE_ID),
     ).toBe("- Run `npm test. Then ship` and report");
+  });
+
+  it("keeps a word that looks like the inline-code mask", () => {
+    // The restore step matches its own placeholders, so a dictated word with
+    // the same shape would be replaced by the first span and the word lost.
+    expect(run("keep zzmask0zz and use `npm run build` here")).toBe(
+      "Keep zzmask0zz and use `npm run build` here.",
+    );
   });
 
   it("keeps every inline span when the text holds more than one", () => {

@@ -156,6 +156,9 @@ const updateAppTarget = (
   // A guarded write decides inside the queued task, against the row as it is
   // then, so a value written while the task waited is not overwritten.
   guard: (existing: AppTarget) => boolean = alwaysWrite,
+  // A dependency the write needs at the time it runs. A dependency that is gone
+  // is a failed save, not a guard that skips the row.
+  canWrite: () => boolean = alwaysWrite,
 ): Promise<boolean> =>
   enqueueAppTargetWrite(async (lease) => {
     await reconcileAppTarget(id, lease);
@@ -164,6 +167,7 @@ const updateAppTarget = (
       reportUnknownAppTarget();
       return false;
     }
+    if (!canWrite()) return false;
     if (!guard(existing)) return true;
     await persistAppTarget(upsertParamsFor(existing, changes), lease);
     return true;
@@ -182,10 +186,12 @@ export const setAppTargetTone = async (
   toneId: string | null,
 ): Promise<boolean> => {
   // A style deleted while this write waited would otherwise be written back,
-  // and the app would style with a style that no longer exists.
-  if (toneId != null && !getRec(getAppState().toneById, toneId)) return false;
+  // and the app would style with a style that no longer exists. The check runs
+  // inside the queued task, because that is where the row is written.
+  const toneExists = (): boolean =>
+    toneId == null || getRec(getAppState().toneById, toneId) != null;
   try {
-    return await updateAppTarget(id, { toneId });
+    return await updateAppTarget(id, { toneId }, alwaysWrite, toneExists);
   } catch (error) {
     console.error("Failed to update app target tone", error);
     showAppTargetSaveError();

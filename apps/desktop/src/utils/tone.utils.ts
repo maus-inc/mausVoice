@@ -469,11 +469,23 @@ const toneToConfig = (tone: Tone): ToneConfig => {
   };
 };
 
+/** The style a dictation takes when the caller named none. */
+export const DEFAULT_TONE_ID = "default";
+
+/**
+ * The tone a request actually styles with. A request that names no tone takes
+ * the default one, the same way `getToneConfig` reads it, while a tone that is
+ * named and missing stays missing so a caller can report it rather than
+ * silently styling with a different one.
+ */
+export const resolveEffectiveToneId = (id: Nullable<string>): string =>
+  id ?? DEFAULT_TONE_ID;
+
 export const getToneConfig = (
   state: AppState,
   id: Nullable<string>,
 ): ToneConfig => {
-  const tone = getToneById(state, id) ?? getToneById(state, "default");
+  const tone = getToneById(state, id) ?? getToneById(state, DEFAULT_TONE_ID);
   if (!tone) {
     throw new Error("Default tone not found in state");
   }
@@ -484,7 +496,7 @@ export const getActiveManualToneIds = (state: AppState): string[] => {
   const user = getMyUser(state);
   const toneIds = user?.activeToneIds ?? [];
   const validToneIds = toneIds.filter((id) => Boolean(getToneById(state, id)));
-  return validToneIds.length > 0 ? validToneIds : ["default"];
+  return validToneIds.length > 0 ? validToneIds : [DEFAULT_TONE_ID];
 };
 
 export const getManuallySelectedToneId = (state: AppState): string => {
@@ -497,7 +509,7 @@ export const getManuallySelectedToneId = (state: AppState): string => {
     return tone.id;
   }
 
-  return activeIds.at(0) || "default";
+  return activeIds.at(0) || DEFAULT_TONE_ID;
 };
 
 const toneGroupOrder = (tone: Tone): number => {

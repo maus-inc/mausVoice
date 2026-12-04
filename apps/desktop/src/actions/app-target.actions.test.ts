@@ -249,6 +249,36 @@ describe("concurrent app target changes", () => {
     }
   });
 
+  it("refuses a style deleted while its write waited", async () => {
+    const target = targetWithTone("app", "default");
+    seedAppTarget(target);
+    let release!: (target: AppTarget) => void;
+    const pending = new Promise<AppTarget>((resolve) => {
+      release = resolve;
+    });
+    upsertAppTargetMock.mockImplementationOnce(() => pending);
+    const first = setAppTargetTypingSpeed("app", 10);
+    const second = setAppTargetTone("app", "email");
+    try {
+      await vi.waitFor(() =>
+        expect(upsertAppTargetMock).toHaveBeenCalledTimes(1),
+      );
+      // The style is gone by the time the queued write runs, so the write must
+      // not put its id back on the target.
+      produceAppState((draft) => {
+        delete draft.toneById.email;
+      });
+      release({ ...target, typingSpeedMs: 10 });
+      expect(await second).toBe(false);
+      await first;
+      expect(upsertAppTargetMock).toHaveBeenCalledTimes(1);
+      expect(getAppState().appTargetById.app.toneId).toBe("default");
+    } finally {
+      release({ ...target, typingSpeedMs: 10 });
+      await Promise.allSettled([first, second]);
+    }
+  });
+
   it("retains queued writes until a local-data clear can safely proceed", async () => {
     const target = targetWithTone("app", "default");
     seedAppTarget(target);

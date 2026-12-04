@@ -1704,6 +1704,17 @@ describe("fast style written-form passes", () => {
     ).toBe("Send it to mike@example.com.");
   });
 
+  it("needs a recipient after the to that introduces an address", () => {
+    // "the email" is a noun, and the delivery-verb test read it as the verb, so
+    // an infinitive after "to" became an address.
+    expect(
+      applyFastStyle("the email says to meet at example dot com", "default"),
+    ).toBe("The email says to meet at example.com.");
+    expect(
+      applyFastStyle("send the report to mike at example dot com", "default"),
+    ).toBe("Send the report to mike@example.com.");
+  });
+
   it("needs a noun before the is that introduces an address", () => {
     // "is" is the commonest frame in English, and any subject can sit before
     // it, so on its own it turns an ordinary sentence into an address.

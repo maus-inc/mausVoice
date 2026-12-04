@@ -271,4 +271,12 @@ describe("restorePunctuation", () => {
     ).not.toMatch(/\?$/u);
     expect(restore("can you send the file")).toMatch(/\?$/u);
   });
+
+  it("leaves an inner question unmarked when the inference is off", () => {
+    // The option covers the clause marks as well as the closing one, so a cue
+    // in the middle of the dictation cannot add a question mark either.
+    const text = "can you send the file then we can review it";
+    expect(restore(text, { inferQuestionMark: false })).not.toContain("?");
+    expect(restore(text)).toContain("?");
+  });
 });

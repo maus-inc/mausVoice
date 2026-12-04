@@ -19,6 +19,7 @@ import {
   capitalizeFirst,
   ensureSentencePunctuation,
   isSelfCorrection,
+  selfCorrectionHead,
   splitIntoChunks,
 } from "../fast-style.utils";
 import type { LocalEdit, LocalEditCategory } from "./edits.utils";
@@ -398,7 +399,8 @@ const SELF_CORRECTION_RULES: ReadonlyArray<PatternRule> = [
     priority: 100,
     confidence: 0.85,
     allowProtected: true,
-    replacement: () => "",
+    replacement: (match) =>
+      selfCorrectionHead(match[0], match.index, match.input ?? ""),
   },
 ];
 
