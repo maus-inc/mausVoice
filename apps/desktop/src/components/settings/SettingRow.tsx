@@ -658,16 +658,6 @@ const groupActionSx: SxProps<Theme> = (theme) => ({
   marginRight: settingsCardContentInset(theme),
 });
 
-/**
- * A titled card of rows. The card supplies the enclosure and the shared
- * control column does the alignment, so groups read as groups without relying
- * on whitespace alone.
- *
- * A group with nothing to show draws nothing. Every group is a list of rows
- * behind their own availability, and when they are all unavailable the card
- * still drew its heading and a two-pixel empty enclosure under it, which reads
- * as a stray rule at the foot of the page.
- */
 /** The heading line of a group, with its action on the same baseline. */
 const SettingGroupHeading = ({
   title,
@@ -695,6 +685,16 @@ const SettingGroupHeading = ({
   </Box>
 );
 
+/**
+ * A titled card of rows. The card supplies the enclosure and the shared
+ * control column does the alignment, so groups read as groups without relying
+ * on whitespace alone.
+ *
+ * A group with nothing to show draws nothing. Every group is a list of rows
+ * behind their own availability, and when they are all unavailable the card
+ * still drew its heading and a two-pixel empty enclosure under it, which reads
+ * as a stray rule at the foot of the page.
+ */
 export const SettingGroup = ({
   title,
   description,
