@@ -7,6 +7,7 @@ import { createId } from "../../utils/id.utils";
 import {
   enqueueHotkeyWrite,
   optimisticHotkeyRevision,
+  rebaseShortcutBaselines,
   setOnboardingSavedHotkey,
 } from "../../utils/hotkey-write-queue";
 import {
@@ -191,17 +192,22 @@ export const saveDictationLanguageSettings = async (
         ...untouchedDictationRows,
       ].sort(byId);
 
+      const replacedIds = group.map((hotkey) => hotkey.id);
       await repo.replaceDictationLanguageHotkeys(
         primaryHotkey,
         [...languageRows, ...untouchedDictationRows],
         expectedGroup,
         lease,
       );
+      // The transaction is now the last durable write for every row it
+      // replaced. An edit queued behind it must roll back to these values on
+      // failure, not to what the rows held before the replacement landed.
+      rebaseShortcutBaselines(saved, replacedIds);
       setOnboardingSavedHotkey(primaryHotkey.id, primaryHotkey);
 
       publishReplacedDictationHotkeys(
         saved,
-        group.map((hotkey) => hotkey.id),
+        replacedIds,
         primaryHotkey,
         beforePrimary,
         beforeAdditional,

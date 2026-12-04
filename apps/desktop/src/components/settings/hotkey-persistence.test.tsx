@@ -6,6 +6,8 @@ import { expect, it, vi, beforeEach } from "vitest";
 const mocks = vi.hoisted(() => ({
   save: vi.fn(),
   remove: vi.fn(),
+  list: vi.fn(),
+  replace: vi.fn(),
   sync: vi.fn(),
   error: vi.fn(),
 }));
@@ -13,7 +15,13 @@ vi.mock("../../repos", () => ({
   getHotkeyRepo: () => ({
     saveHotkey: mocks.save,
     deleteHotkey: mocks.remove,
+    listHotkeys: mocks.list,
+    replaceDictationLanguageHotkeys: mocks.replace,
   }),
+}));
+vi.mock("../../actions/tone.actions", () => ({ loadTones: vi.fn() }));
+vi.mock("../../actions/user.actions", () => ({
+  setPreferredLanguage: vi.fn(),
 }));
 vi.mock("../../actions/app.actions", () => ({
   showErrorSnackbar: mocks.error,
@@ -34,7 +42,9 @@ import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import en from "../../i18n/locales/en.json";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { getAppState, setAppState } from "../../store";
+import { getAdditionalLanguageActionName } from "../../utils/keyboard.utils";
 import { useHotkeyPersistence } from "./hotkey-persistence";
+import { saveDictationLanguageSettings } from "./save-dictation-language-settings";
 
 ensureUiHarness();
 
@@ -67,12 +77,18 @@ const mountApi = (actionName: string) => {
   };
 };
 
-const seed = (hotkeys: Array<{ id: string; keys: string[] }>) => {
+const seed = (
+  hotkeys: Array<{ id: string; keys: string[]; actionName?: string }>,
+) => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.hotkeyById = Object.fromEntries(
     hotkeys.map((hotkey) => [
       hotkey.id,
-      { id: hotkey.id, actionName: "dictate", keys: hotkey.keys },
+      {
+        id: hotkey.id,
+        actionName: hotkey.actionName ?? "dictate",
+        keys: hotkey.keys,
+      },
     ]),
   );
   state.settings.hotkeyIds = hotkeys.map((hotkey) => hotkey.id);
@@ -83,6 +99,8 @@ const seed = (hotkeys: Array<{ id: string; keys: string[] }>) => {
 beforeEach(() => {
   mocks.save.mockReset().mockImplementation(() => Promise.resolve());
   mocks.remove.mockReset().mockImplementation(() => Promise.resolve());
+  mocks.list.mockReset().mockImplementation(() => Promise.resolve([]));
+  mocks.replace.mockReset().mockImplementation(() => Promise.resolve());
   mocks.sync.mockReset().mockImplementation(() => Promise.resolve());
   mocks.error.mockReset();
 });
@@ -314,6 +332,87 @@ it("restores a failed delete after its neighbour when that neighbour survived", 
     // a really went, so b must not resurrect it and must land after p.
     expect(getAppState().settings.hotkeyIds).toEqual(["p", "b"]);
     expect(getAppState().hotkeyById["a"]).toBeUndefined();
+  } finally {
+    cleanup();
+  }
+});
+
+it("rolls a failed save back to what a queued language save persisted", async () => {
+  seed([{ id: "h1", keys: ["KeyA"] }]);
+  mocks.list.mockImplementation(() =>
+    Promise.resolve([{ id: "h1", actionName: "dictate", keys: ["KeyA"] }]),
+  );
+  let landLanguage: (() => void) | undefined;
+  const replaceStarted = new Promise<void>((started) => {
+    mocks.replace.mockImplementation(() => {
+      started();
+      return new Promise<void>((land) => {
+        landLanguage = land;
+      });
+    });
+  });
+  mocks.save.mockImplementation(() => Promise.reject(new Error("disk full")));
+  const { api, cleanup } = mountApi("dictate");
+  try {
+    await act(async () => {
+      const language = saveDictationLanguageSettings(
+        [{ language: "en", hotkeyKeys: ["KeyL"] }],
+        "en",
+      );
+      await replaceStarted;
+      // The shortcut edit queues behind the in-flight language transaction.
+      const edit = api.current?.saveKey("h1", ["KeyB"]);
+      landLanguage?.();
+      await Promise.allSettled([language, edit]);
+    });
+    // The language transaction is the last durable write for this row, so the
+    // failed edit must land on its value, not on the pre-language one.
+    expect(getAppState().hotkeyById["h1"]?.keys).toEqual(["KeyL"]);
+    expect(mocks.error).toHaveBeenCalled();
+  } finally {
+    cleanup();
+  }
+});
+
+it("does not resurrect a row the queued language save durably removed", async () => {
+  const french = getAdditionalLanguageActionName("fr");
+  seed([
+    { id: "h1", keys: ["KeyA"] },
+    { id: "a1", keys: ["KeyX"], actionName: french },
+  ]);
+  mocks.list.mockImplementation(() =>
+    Promise.resolve([
+      { id: "h1", actionName: "dictate", keys: ["KeyA"] },
+      { id: "a1", actionName: french, keys: ["KeyX"] },
+    ]),
+  );
+  let landLanguage: (() => void) | undefined;
+  const replaceStarted = new Promise<void>((started) => {
+    mocks.replace.mockImplementation(() => {
+      started();
+      return new Promise<void>((land) => {
+        landLanguage = land;
+      });
+    });
+  });
+  mocks.save.mockImplementation(() => Promise.reject(new Error("disk full")));
+  const { api, cleanup } = mountApi(french);
+  try {
+    await act(async () => {
+      // The dialog drops French, so the transaction durably deletes a1.
+      const language = saveDictationLanguageSettings(
+        [{ language: "en", hotkeyKeys: ["KeyA"] }],
+        "en",
+      );
+      await replaceStarted;
+      const edit = api.current?.saveKey("a1", ["KeyY"]);
+      landLanguage?.();
+      await Promise.allSettled([language, edit]);
+    });
+    // The row is gone from disk; a failed edit must not put its old binding
+    // back on screen.
+    expect(getAppState().hotkeyById["a1"]).toBeUndefined();
+    expect(getAppState().settings.hotkeyIds).toEqual(["h1"]);
   } finally {
     cleanup();
   }

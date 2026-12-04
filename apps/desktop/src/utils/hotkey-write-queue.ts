@@ -106,6 +106,26 @@ export const setShortcutBaseline = (id: string, value?: Hotkey) => {
   if (entry) entry.value = value;
 };
 
+/**
+ * A full-group replacement durably rewrote these rows. A run of optimistic
+ * writes still in flight for any of them must roll back to the replacement's
+ * value, not to what the row held before the replacement landed; a row the
+ * replacement deleted has no durable value left to restore. Rows with no run
+ * in flight have no entry and are skipped: their next write seeds from the
+ * store, which the replacement's publish already updated.
+ */
+export const rebaseShortcutBaselines = (
+  saved: Hotkey[],
+  replacedIds: string[],
+): void => {
+  for (const id of replacedIds) {
+    setShortcutBaseline(
+      id,
+      saved.find((row) => row.id === id),
+    );
+  }
+};
+
 /** Whether this is the last write in flight, so an undo would be the final word. */
 export const isLastShortcutWrite = (id: string): boolean =>
   (shortcutBaselines.get(id)?.pending ?? 0) <= 1;
