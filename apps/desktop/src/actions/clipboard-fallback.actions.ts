@@ -215,12 +215,14 @@ export const completeClipboardFallbackOutput = (
   completedClipboardFallbackOutputGeneration = outputGeneration;
   const active = activeClipboardCopy;
   if (active) {
+    const generation = active.nativeToastGeneration;
     const stillVisible =
-      active.nativeToastGeneration === getNativeToastGeneration() &&
+      generation !== null &&
+      generation === getNativeToastGeneration() &&
       Date.now() < active.expiresAt;
     clearActiveClipboardCopy(active);
     if (stillVisible) {
-      runToast(dismissToastIfGeneration(active.nativeToastGeneration));
+      runToast(dismissToastIfGeneration(generation));
     }
   }
   return true;
