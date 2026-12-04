@@ -911,6 +911,138 @@ const buildCustomProfileUpdate = (
     overrides: mergeOverrides(candidate.overrides, patch),
   }));
 
+const withNewProfile = (
+  current: LocalStyleProfilesConfig,
+  id: string,
+  baseName: string,
+): LocalStyleProfilesConfig => {
+  const usedNames = new Set(current.custom.map((profile) => profile.name));
+  let name = baseName;
+  let suffix = 2;
+  while (usedNames.has(name)) {
+    name = `${baseName} ${suffix}`;
+    suffix += 1;
+  }
+  return {
+    ...current,
+    custom: [
+      ...current.custom,
+      { id, name, baseToneId: POLISHED_TONE_ID, overrides: {} },
+    ],
+  };
+};
+
+const useLocalProfileWrites = ({
+  customDefinition,
+  hasProfile,
+  intl,
+  selectedToneId,
+  setSelectedToneId,
+}: {
+  customDefinition: LocalStyleProfileDefinition | undefined;
+  hasProfile: boolean;
+  intl: ReturnType<typeof useIntl>;
+  selectedToneId: string;
+  setSelectedToneId: (toneId: string) => void;
+}) => {
+  const saveProfiles = useCallback((update: LocalStyleProfilesUpdate): void => {
+    setLocalStyleProfiles(update).catch((error: unknown) => {
+      getLogger().error("Failed to save local style profiles", error);
+    });
+  }, []);
+
+  const saveOverrides = useCallback(
+    (toneId: string, update: LocalStyleProfileOverridesUpdate): void => {
+      setLocalStyleProfileOverrides(toneId, update).catch((error: unknown) => {
+        getLogger().error("Failed to save local style overrides", error);
+      });
+    },
+    [],
+  );
+
+  const updateProfile = useCallback(
+    (patch: LocalStyleProfileOverrides) => {
+      if (!hasProfile) return;
+      if (customDefinition) {
+        saveProfiles((current) =>
+          buildCustomProfileUpdate(current, customDefinition, patch),
+        );
+        return;
+      }
+      saveOverrides(selectedToneId, (current) =>
+        mergeOverrides(current, patch),
+      );
+    },
+    [customDefinition, hasProfile, saveOverrides, saveProfiles, selectedToneId],
+  );
+
+  const createProfile = useCallback(() => {
+    const id = createId();
+    const baseName = intl.formatMessage({ defaultMessage: "My style" });
+    saveProfiles((current) => withNewProfile(current, id, baseName));
+    setSelectedToneId(localProfileToneId(id));
+  }, [intl, saveProfiles, setSelectedToneId]);
+
+  const resetProfile = useCallback(() => {
+    if (customDefinition) {
+      saveProfiles((current) =>
+        withCustomProfile(current, customDefinition.id, (candidate) => ({
+          ...candidate,
+          overrides: {},
+        })),
+      );
+      return;
+    }
+    saveOverrides(selectedToneId, {});
+  }, [customDefinition, saveOverrides, saveProfiles, selectedToneId]);
+
+  const deleteProfile = useCallback(() => {
+    if (!customDefinition) return;
+    saveProfiles((current) => ({
+      ...current,
+      custom: current.custom.filter(
+        (candidate) => candidate.id !== customDefinition.id,
+      ),
+    }));
+    setSelectedToneId(POLISHED_TONE_ID);
+  }, [customDefinition, saveProfiles]);
+
+  const renameProfile = useCallback(
+    (name: string) => {
+      if (!customDefinition) return;
+      saveProfiles((current) =>
+        withCustomProfile(current, customDefinition.id, (candidate) => ({
+          ...candidate,
+          name,
+        })),
+      );
+    },
+    [customDefinition, saveProfiles],
+  );
+
+  const setBaseTone = useCallback(
+    (baseToneId: string) => {
+      if (!customDefinition) return;
+      saveProfiles((current) =>
+        withCustomProfile(current, customDefinition.id, (candidate) => ({
+          ...candidate,
+          baseToneId,
+        })),
+      );
+    },
+    [customDefinition, saveProfiles],
+  );
+
+  return {
+    updateProfile,
+    createProfile,
+    resetProfile,
+    deleteProfile,
+    renameProfile,
+    setBaseTone,
+  };
+};
+
 const useLocalProfileEditor = () => {
   const intl = useIntl();
   const config = useAppStore((state) => state.settings.localStyleProfiles);
@@ -957,108 +1089,13 @@ const useLocalProfileEditor = () => {
     [config.custom, toneById],
   );
 
-  const saveProfiles = useCallback((update: LocalStyleProfilesUpdate): void => {
-    setLocalStyleProfiles(update).catch((error: unknown) => {
-      getLogger().error("Failed to save local style profiles", error);
-    });
-  }, []);
-
-  const saveOverrides = useCallback(
-    (toneId: string, update: LocalStyleProfileOverridesUpdate): void => {
-      setLocalStyleProfileOverrides(toneId, update).catch((error: unknown) => {
-        getLogger().error("Failed to save local style overrides", error);
-      });
-    },
-    [],
-  );
-
-  const updateProfile = useCallback(
-    (patch: LocalStyleProfileOverrides) => {
-      if (!profile) return;
-      if (customDefinition) {
-        saveProfiles((current) =>
-          buildCustomProfileUpdate(current, customDefinition, patch),
-        );
-        return;
-      }
-      saveOverrides(selectedToneId, (current) =>
-        mergeOverrides(current, patch),
-      );
-    },
-    [customDefinition, profile, saveOverrides, saveProfiles, selectedToneId],
-  );
-
-  const createProfile = useCallback(() => {
-    const id = createId();
-    const baseName = intl.formatMessage({ defaultMessage: "My style" });
-    saveProfiles((current) => {
-      const usedNames = new Set(current.custom.map((profile) => profile.name));
-      let name = baseName;
-      let suffix = 2;
-      while (usedNames.has(name)) {
-        name = `${baseName} ${suffix}`;
-        suffix += 1;
-      }
-      return {
-        ...current,
-        custom: [
-          ...current.custom,
-          { id, name, baseToneId: POLISHED_TONE_ID, overrides: {} },
-        ],
-      };
-    });
-    setSelectedToneId(localProfileToneId(id));
-  }, [intl, saveProfiles]);
-
-  const resetProfile = useCallback(() => {
-    if (customDefinition) {
-      saveProfiles((current) =>
-        withCustomProfile(current, customDefinition.id, (candidate) => ({
-          ...candidate,
-          overrides: {},
-        })),
-      );
-      return;
-    }
-    saveOverrides(selectedToneId, {});
-  }, [config, customDefinition, saveOverrides, saveProfiles, selectedToneId]);
-
-  const deleteProfile = useCallback(() => {
-    if (!customDefinition) return;
-    saveProfiles((current) => ({
-      ...current,
-      custom: current.custom.filter(
-        (candidate) => candidate.id !== customDefinition.id,
-      ),
-    }));
-    setSelectedToneId(POLISHED_TONE_ID);
-  }, [config, customDefinition, saveProfiles]);
-
-  const renameProfile = useCallback(
-    (name: string) => {
-      if (!customDefinition) return;
-      saveProfiles((current) =>
-        withCustomProfile(current, customDefinition.id, (candidate) => ({
-          ...candidate,
-          name,
-        })),
-      );
-    },
-    [config, customDefinition, saveProfiles],
-  );
-
-  const setBaseTone = useCallback(
-    (baseToneId: string) => {
-      if (!customDefinition) return;
-      saveProfiles((current) =>
-        withCustomProfile(current, customDefinition.id, (candidate) => ({
-          ...candidate,
-          baseToneId,
-        })),
-      );
-    },
-    [config, customDefinition, saveProfiles],
-  );
+  const writes = useLocalProfileWrites({
+    customDefinition,
+    hasProfile: Boolean(profile),
+    intl,
+    selectedToneId,
+    setSelectedToneId,
+  });
 
   useEffect(() => {
     if (customProfileId && !customDefinition) {
@@ -1076,12 +1113,7 @@ const useLocalProfileEditor = () => {
     profile,
     baseProfile,
     profileOptions,
-    updateProfile,
-    createProfile,
-    resetProfile,
-    deleteProfile,
-    renameProfile,
-    setBaseTone,
+    ...writes,
   };
 };
 

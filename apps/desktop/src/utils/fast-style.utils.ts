@@ -487,7 +487,7 @@ export const ensureSentencePunctuation = (
   return `${trimmed.replace(/[,;:]$/u, "")}.`;
 };
 
-export const splitIntoSentences = (text: string): string[] => {
+const splitIntoSentences = (text: string): string[] => {
   const normalized = text.replace(/\s+/g, " ").trim();
   if (!normalized) return [];
   if (CONTAINS_TERMINATOR_RE.test(normalized)) {
