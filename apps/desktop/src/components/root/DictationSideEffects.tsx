@@ -1077,6 +1077,12 @@ const startTranscriptHandling = (
   });
 
 /**
+ * The bound a single finalize may take. Declared here because the settle race
+ * below reads it, and the timeout cluster it used to sit in is further down.
+ */
+const FINALIZE_TIMEOUT_MS = FINALIZATION_BOUNDS.outerMs;
+
+/**
  * Stop the live typing session, then report when the deferred handling is done.
  *
  * `cancel_typing` is the same cancel the blur and Escape paths use, so this adds
@@ -1245,7 +1251,6 @@ type FinalizedRecording = DictationTake & {
   localDataCleared: () => boolean;
 };
 
-const FINALIZE_TIMEOUT_MS = FINALIZATION_BOUNDS.outerMs;
 const HANDLE_TRANSCRIPT_TIMEOUT_MS = 60_000;
 // Review-before-insert can remain open for its 5-minute decision window on
 // either the native pill or the composer fallback. Budget the wrapper above
@@ -1407,6 +1412,10 @@ export const DictationSideEffects = () => {
     hasPendingReview,
   });
   const canAcceptDictationInput = useCallback(
+    // Reads the store and the gate instead of the render values on purpose: a
+    // native click arrives between commits, and the stop that released the gate
+    // may not have rendered yet. `getAppState()` is only reachable off-render,
+    // so this is the one place the live values can be read from.
     (): boolean =>
       resolveDictationInteractable({
         isDictationUnlocked: getIsDictationUnlocked(getAppState()),
@@ -1720,7 +1729,7 @@ export const DictationSideEffects = () => {
       providerStartupRef.current = null;
       systemVolumeDim.endRecording();
       getLogger().info(
-        `Aborting recording (hasSession=${!!sessionRef.current}, hasStrategy=${!!strategyRef.current}${message ? `, reason=${String(message.body).slice(0, 120)}` : ""})`,
+        `Aborting recording (hasSession=${String(Boolean(sessionRef.current))}, hasStrategy=${String(Boolean(strategyRef.current))}${message ? `, reason=${String(message.body).slice(0, 120)}` : ""})`,
       );
       clearRecordingTimers();
       clearCancelPromptTimer();
@@ -2448,7 +2457,7 @@ export const DictationSideEffects = () => {
       }
       if (!session || !strategy) {
         getLogger().warning(
-          `beginDictationTake: refs cleared (session=${!!session}, strategy=${!!strategy})`,
+          `beginDictationTake: refs cleared (session=${String(Boolean(session))}, strategy=${String(Boolean(strategy))})`,
         );
         return { status: "failed" };
       }

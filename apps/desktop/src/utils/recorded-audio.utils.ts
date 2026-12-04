@@ -84,14 +84,13 @@ export const encodeRecordedAudio = (
 /**
  * The samples `store_transcription_audio` encodes, as a typed array.
  *
- * A `Float32Array` comes back as the same object, not a copy: the caller owns it.
- * A `Float32Array` is returned as it stands, so the caller keeps the reference
- * it passed in; nothing here mutates it. `snapshotStopRecordingAudio` takes its
+ * A `Float32Array` comes back as the same object, not a copy: the caller hands
+ * over the reference it already holds and keeps ownership of it, and nothing
+ * here mutates it. That is safe because `snapshotStopRecordingAudio` takes its
  * copy when the History queue accepts the job, so the buffer the encoder reads
- * is already private to that job. A plain
- * number array is converted once here rather than inside `encodeRecordedAudio`,
- * where `set()` against boxed numbers costs an element-by-element coercion
- * instead of a block copy.
+ * is already private to that job. A plain number array is converted once here
+ * rather than inside `encodeRecordedAudio`, where `set()` against boxed numbers
+ * costs an element-by-element coercion instead of a block copy.
  *
  * The conversion used to run the other way, through `Array.from`, which boxed
  * every sample into a plain number array and then made the encoder coerce them

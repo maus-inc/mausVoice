@@ -115,6 +115,11 @@ const createSurface = () => {
     if (idleWasHeld) publishIdle();
   };
 
+  // Declared before `stop`, built after it: the capture step resets the
+  // controller, and the controller is given the stop callback. In one order or
+  // the other, a binding would be read before it exists.
+  let controller: ActivationController;
+
   /**
    * One stop, run by the production orchestration.
    *
@@ -186,16 +191,13 @@ const createSurface = () => {
       },
     });
 
-  const controller: ActivationController = new ActivationController(
-    async () => {
-      assertDictationStartAvailable(hasActiveTake, gate.isHeld());
-      hasActiveTake = true;
-      recordings += 1;
-      log.push("start-admitted");
-      tellPill("recording");
-    },
-    stop,
-  );
+  controller = new ActivationController(async () => {
+    assertDictationStartAvailable(hasActiveTake, gate.isHeld());
+    hasActiveTake = true;
+    recordings += 1;
+    log.push("start-admitted");
+    tellPill("recording");
+  }, stop);
 
   const click = () => {
     log.push("pill-click-received");
