@@ -1089,6 +1089,46 @@ const withSentenceCommas = (
 };
 
 /**
+ * The question mark a dictated question ends on, or the text unchanged when
+ * the pass is asked to leave marks alone or the last sentence does not open a
+ * question.
+ */
+const closeWithQuestionMark = (
+  text: string,
+  dictionaryTerms: readonly string[],
+  inferQuestionMark: boolean,
+): string => {
+  if (!inferQuestionMark) return text;
+  const lastSpan = sentenceSpans(
+    text,
+    findProtectedSpans(text, dictionaryTerms),
+  ).at(-1);
+  if (!lastSpan) return text;
+  const tailTokens = tokenize(text.slice(lastSpan.start, lastSpan.end));
+  return opensQuestion(tailTokens, 0, tailTokens.length)
+    ? withTrailingMark(text, "?")
+    : text;
+};
+
+const punctuationRuleIds = (
+  boundaries: ReadonlyArray<{ mark: string }>,
+  salutationChanged: boolean,
+  addedQuestionMark: boolean,
+): string[] => {
+  const marks = new Set(boundaries.map((boundary) => boundary.mark));
+  const ruleIds: string[] = [];
+  if (marks.has(".") || marks.has("?")) {
+    ruleIds.push("punctuation.sentence-split");
+  }
+  if (marks.has("?") || addedQuestionMark) {
+    ruleIds.push("punctuation.question-mark");
+  }
+  if (marks.has(",")) ruleIds.push("punctuation.clause-comma");
+  if (salutationChanged) ruleIds.push("punctuation.salutation-comma");
+  return ruleIds;
+};
+
+/**
  * Restores the sentence and clause punctuation a dictation engine drops.
  *
  * The transforms downstream read sentences, so an unpunctuated dictation
@@ -1146,30 +1186,17 @@ export const restorePunctuation = (
     capitalize,
     findProtectedSpans(assembled, dictionaryTerms),
   );
-  const spansAfter = sentenceSpans(
+  const finalText = closeWithQuestionMark(
     sentences.text,
-    findProtectedSpans(sentences.text, dictionaryTerms),
+    dictionaryTerms,
+    options.inferQuestionMark ?? true,
   );
-  const lastSpan = spansAfter.at(-1);
-  const tail = lastSpan
-    ? sentences.text.slice(lastSpan.start, lastSpan.end)
-    : "";
-  const tailTokens = tokenize(tail);
-  const inferQuestionMark = options.inferQuestionMark ?? true;
-  const isQuestion =
-    inferQuestionMark && opensQuestion(tailTokens, 0, tailTokens.length);
-  const finalText = isQuestion
-    ? withTrailingMark(sentences.text, "?")
-    : sentences.text;
-
-  const ruleIds: string[] = [];
-  const marks = new Set(boundaries.map((boundary) => boundary.mark));
-  if (marks.has(".") || marks.has("?")) {
-    ruleIds.push("punctuation.sentence-split");
-  }
-  if (marks.has("?")) ruleIds.push("punctuation.question-mark");
-  if (marks.has(",")) ruleIds.push("punctuation.clause-comma");
-  if (finalText !== sentences.text) ruleIds.push("punctuation.question-mark");
-  if (sentences.changed) ruleIds.push("punctuation.salutation-comma");
-  return { text: finalText, ruleIds: [...new Set(ruleIds)] };
+  return {
+    text: finalText,
+    ruleIds: punctuationRuleIds(
+      boundaries,
+      sentences.changed,
+      finalText !== sentences.text,
+    ),
+  };
 };

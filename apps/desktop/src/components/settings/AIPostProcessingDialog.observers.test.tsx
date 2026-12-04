@@ -47,9 +47,9 @@ beforeEach(() => {
     observe(node: Element) {
       this.entry.observed.push(node);
     }
-    unobserve() {
+    unobserve = () => {
       /* nothing to release in the fake */
-    }
+    };
     disconnect() {
       this.entry.disconnected = true;
     }
@@ -70,7 +70,7 @@ describe("the post-processing dialog scroll cue", () => {
     document.body.appendChild(container);
     const root = createRoot(container);
 
-    await act(async () => {
+    act(() => {
       root.render(createElement(AIPostProcessingDialog));
     });
 
@@ -80,7 +80,7 @@ describe("the post-processing dialog scroll cue", () => {
     expect(observers.every((entry) => entry.observed.length === 1)).toBe(true);
     expect(observers.some((entry) => entry.disconnected)).toBe(false);
 
-    await act(async () => {
+    act(() => {
       root.unmount();
     });
 

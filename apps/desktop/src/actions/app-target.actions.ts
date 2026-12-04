@@ -299,17 +299,22 @@ const persistRegisteredAppTarget = async (
       const latest = getRec(getAppState().appTargetById, appTargetId);
       const defaultPasteKeybind =
         getMyUserPreferences(getAppState())?.pasteKeybind ?? null;
+      const inherited = latest ?? {
+        toneId: null,
+        iconPath: null,
+        pasteKeybind: defaultPasteKeybind,
+        insertionMethod: null,
+        typingSpeedMs: null,
+      };
       await persistAppTarget(
         {
           id: appTargetId,
           name: appName,
-          toneId: latest?.toneId ?? null,
-          iconPath: iconPath ?? latest?.iconPath ?? null,
-          pasteKeybind: latest
-            ? (latest.pasteKeybind ?? null)
-            : defaultPasteKeybind,
-          insertionMethod: latest?.insertionMethod ?? null,
-          typingSpeedMs: latest?.typingSpeedMs ?? null,
+          toneId: inherited.toneId,
+          iconPath: iconPath ?? inherited.iconPath,
+          pasteKeybind: inherited.pasteKeybind,
+          insertionMethod: inherited.insertionMethod,
+          typingSpeedMs: inherited.typingSpeedMs,
         },
         writeLease,
       );

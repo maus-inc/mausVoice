@@ -120,6 +120,50 @@ const ADDRESS_FRAMES_WITHOUT_NOUN: ReadonlySet<string> = new Set([
   "contact",
   "reach",
 ]);
+/**
+ * "to" is the commonest preposition in English, so on its own it promises
+ * nothing: "we plan to meet at example.com" has the shape of an address and is
+ * not one. It only introduces an address after a verb that delivers something.
+ */
+const DELIVERY_VERBS: ReadonlySet<string> = new Set([
+  "send",
+  "sent",
+  "mail",
+  "mailed",
+  "email",
+  "emailed",
+  "forward",
+  "forwarded",
+  "reply",
+  "respond",
+  "write",
+  "cc",
+  "bcc",
+  "copy",
+  "share",
+  "give",
+  "hand",
+  "pass",
+  "drop",
+  "ping",
+  "message",
+]);
+
+const SENTENCE_BREAK_RE = /[.!?…。！？]\s/gu;
+
+/** The words of the sentence that contains `offset`, before that offset. */
+const wordsBeforeOffset = (whole: string, offset: number): string[] => {
+  const head = whole.slice(0, offset);
+  let cut = 0;
+  for (const match of head.matchAll(SENTENCE_BREAK_RE)) {
+    cut = (match.index ?? 0) + match[0].length;
+  }
+  return head
+    .slice(cut)
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+};
 const ADDRESS_NOUNS: ReadonlySet<string> = new Set([
   "address",
   "email",
@@ -171,7 +215,16 @@ const joinSpokenEmails = (text: string): string =>
       whole: string,
     ) => {
       if (SPOKEN_ADDRESS_STOPWORDS.has(localPart.toLowerCase())) return match;
-      if (!ADDRESS_FRAMES_WITHOUT_NOUN.has(frame.toLowerCase())) {
+      const frameWord = frame.toLowerCase();
+      if (
+        frameWord === "to" &&
+        !wordsBeforeOffset(whole, offset).some((word) =>
+          DELIVERY_VERBS.has(word),
+        )
+      ) {
+        return match;
+      }
+      if (!ADDRESS_FRAMES_WITHOUT_NOUN.has(frameWord)) {
         const noun = wordBeforeOffset(whole, offset).toLowerCase();
         if (!ADDRESS_NOUNS.has(noun)) return match;
       }

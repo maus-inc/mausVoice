@@ -39,42 +39,57 @@ const CORPUS: ReadonlyArray<string> = [
   "the file is at src/index.ts then we can ship it to prod",
 ];
 
+const wordCounts = (text: string): Map<string, number> => {
+  const counts = new Map<string, number>();
+  for (const word of words(text)) {
+    counts.set(word, (counts.get(word) ?? 0) + 1);
+  }
+  return counts;
+};
+
+const missingWords = (
+  before: Map<string, number>,
+  after: Map<string, number>,
+): Array<[string, number]> =>
+  [...before].filter(([word, count]) => (after.get(word) ?? 0) < count);
+
+/**
+ * A deleting rule must say what it removed. Punctuation rules alone do not
+ * account for a lost content word, so this fails when a future rule eats a
+ * phrase in silence and only the final stop is recorded. The one exception is
+ * the conjunction a dictated boundary removes, which
+ * `punctuation.sentence-split` records itself.
+ */
+const explainsDeletion = (
+  ruleIds: readonly string[],
+  missing: ReadonlyArray<[string, number]>,
+): boolean => {
+  const unexplained = missing.filter(
+    ([word]) => !SPLIT_DROPPED_WORDS.has(word),
+  );
+  if (ruleIds.some((id) => !id.startsWith("punctuation."))) return true;
+  return (
+    ruleIds.includes("punctuation.sentence-split") && unexplained.length === 0
+  );
+};
+
+const assertNoSilentWordLoss = (input: string): void => {
+  const { text, ruleIds } = applyLocalStyleToTone(
+    input,
+    POLISHED_TONE_ID,
+    undefined,
+  ) ?? { text: "", ruleIds: [] };
+  const missing = missingWords(wordCounts(input), wordCounts(text));
+  if (missing.length === 0) return;
+  expect(
+    { input, missing, explains: explainsDeletion(ruleIds, missing) },
+    `${input} :: ${JSON.stringify({ missing, ruleIds })}`,
+  ).toMatchObject({ explains: true });
+};
+
 describe("local style invariants", () => {
   it("never drops a word without naming a rule that did it", () => {
-    for (const input of CORPUS) {
-      const { text, ruleIds } = applyLocalStyleToTone(
-        input,
-        POLISHED_TONE_ID,
-        undefined,
-      ) ?? { text: "", ruleIds: [] };
-      const before = new Map<string, number>();
-      for (const word of words(input))
-        before.set(word, (before.get(word) ?? 0) + 1);
-      const after = new Map<string, number>();
-      for (const word of words(text))
-        after.set(word, (after.get(word) ?? 0) + 1);
-      const missing = [...before].filter(
-        ([word, count]) => (after.get(word) ?? 0) < count,
-      );
-      if (missing.length > 0) {
-        // A deleting rule must say what it removed. Punctuation rules alone do
-        // not account for a lost content word, so this fails when a future rule
-        // eats a phrase in silence and only the final stop is recorded. The one
-        // exception is the conjunction a dictated boundary removes, which
-        // `punctuation.sentence-split` records itself.
-        const unexplained = missing.filter(
-          ([word]) => !SPLIT_DROPPED_WORDS.has(word),
-        );
-        const explainsDeletion =
-          ruleIds.some((id) => !id.startsWith("punctuation.")) ||
-          (ruleIds.includes("punctuation.sentence-split") &&
-            unexplained.length === 0);
-        expect(
-          { input, missing, explainsDeletion },
-          `${input} :: ${JSON.stringify({ missing, ruleIds })}`,
-        ).toMatchObject({ explainsDeletion: true });
-      }
-    }
+    for (const input of CORPUS) assertNoSilentWordLoss(input);
   });
 
   it("is idempotent over the whole corpus", () => {

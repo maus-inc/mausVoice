@@ -146,40 +146,30 @@ const LOCAL_SECTIONS: LocalSection[] = ["corrections", "grammar", "writing"];
 const sectionValues = (
   profile: LocalStyleProfile,
   section: LocalSection,
-): unknown[] => {
-  switch (section) {
-    case "corrections":
-      return [profile.strictness, profile.cleanup];
-    case "grammar":
-      return [profile.grammar];
-    case "writing":
-      return [
-        profile.register,
-        profile.concision,
-        profile.contractions,
-        profile.spellingVariant,
-        profile.paragraphs,
-        profile.listMarker,
-        profile.headings,
-      ];
-  }
-};
+): unknown[] =>
+  ({
+    corrections: [profile.strictness, profile.cleanup],
+    grammar: [profile.grammar],
+    writing: [
+      profile.register,
+      profile.concision,
+      profile.contractions,
+      profile.spellingVariant,
+      profile.paragraphs,
+      profile.listMarker,
+      profile.headings,
+    ],
+  })[section];
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
 
 /** One level deep is all the profile needs, since every nested value is a flag. */
 const sameValue = (left: unknown, right: unknown): boolean => {
   if (left === right) return true;
-  if (
-    typeof left !== "object" ||
-    left === null ||
-    typeof right !== "object" ||
-    right === null
-  ) {
-    return false;
-  }
-  const a = left as Record<string, unknown>;
-  const b = right as Record<string, unknown>;
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-  return [...keys].every((key) => a[key] === b[key]);
+  if (!isRecord(left) || !isRecord(right)) return false;
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  return [...keys].every((key) => left[key] === right[key]);
 };
 
 /**
@@ -1068,12 +1058,17 @@ const useLocalProfileEditor = () => {
   );
 
   // The dot and the reset link answer "does this profile still differ from the
-  // style it is built on", so the comparison needs that style with none of the
-  // overrides applied.
-  const baseProfile = useMemo(() => {
-    const baseToneId = customDefinition?.baseToneId ?? selectedToneId;
-    return resolveLocalStyleProfile(baseToneId);
-  }, [customDefinition, selectedToneId]);
+  // style it is built on". A built-in is compared with the tone as shipped, so
+  // its own overrides are what the dot reports. A custom profile is compared
+  // with the base the user configured, because it inherits those overrides and
+  // only its own layer should count as a difference.
+  const baseProfile = useMemo(
+    () =>
+      customDefinition
+        ? resolveLocalStyleProfileForTone(customDefinition.baseToneId, config)
+        : resolveLocalStyleProfile(selectedToneId),
+    [config, customDefinition, selectedToneId],
+  );
 
   const profileOptions = useMemo(
     () => [

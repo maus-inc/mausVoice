@@ -294,6 +294,39 @@ describe("LocalStyleProfilesSettings", () => {
     expect(overrideWrites.at(-1)).toEqual({ toneId: "default", overrides: {} });
   });
 
+  it("compares a custom profile with the base the user configured", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: { default: { cleanup: { fillers: false } } },
+        custom: [
+          {
+            id: "p1",
+            name: "My profile",
+            baseToneId: "default",
+            overrides: {},
+          },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "My profile",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+    });
+    render();
+
+    selectProfile("My profile");
+
+    const reset = Array.from(container.querySelectorAll("button")).find(
+      (candidate) => candidate.textContent?.includes("Reset"),
+    );
+    expect(reset).toBeUndefined();
+  });
+
   it("edits a custom profile instead of a built-in one", () => {
     seed((draft) => {
       draft.settings.localStyleProfiles = {

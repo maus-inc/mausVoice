@@ -117,6 +117,25 @@ const mapAroundCodeFences = (
     .join("\n\n");
 };
 
+/** An inline code span, which a prose pass must leave alone the way it leaves a fence. */
+const INLINE_CODE_RE = /(`[^`\n]{1,500}`)/u;
+
+/**
+ * Run `transform` over the text between inline code spans and keep each span
+ * byte for byte. The protected-span contract classifies both fences and inline
+ * spans as code, so a casing pass has no business inside either.
+ */
+const mapOutsideInlineCode = (
+  text: string,
+  transform: (prose: string) => string,
+): string => {
+  const segments = text.split(INLINE_CODE_RE);
+  if (segments.length === 1) return transform(text);
+  return segments
+    .map((segment, index) => (index % 2 === 1 ? segment : transform(segment)))
+    .join("");
+};
+
 /**
  * Run a pass over the prose only, with the surrounding whitespace trimmed so
  * the join that rebuilds the text supplies one blank line around each fence.
@@ -127,7 +146,7 @@ const mapProseOnly = (
 ): string =>
   mapAroundCodeFences(text, (segment) => {
     const prose = segment.trim();
-    return prose ? transform(prose) : "";
+    return prose ? mapOutsideInlineCode(prose, transform) : "";
   });
 
 const collapseParagraph = (text: string): string =>

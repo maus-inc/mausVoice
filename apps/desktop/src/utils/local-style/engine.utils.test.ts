@@ -697,6 +697,18 @@ describe("profile controls", () => {
     );
   });
 
+  it("leaves a dictionary term inside inline code alone", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID);
+    if (!profile) throw new Error("polished profile missing");
+    const text = applyLocalStyle(
+      "use `const mausvoice = 1` and mausvoice here",
+      profile,
+      { dictionaryTerms: ["mausVoice"] },
+    ).text;
+    expect(text).toContain("`const mausvoice = 1`");
+    expect(text).toContain("mausVoice here");
+  });
+
   it("does not infer a question mark in an email with punctuation off", () => {
     expect(
       run("can you send the file", {
