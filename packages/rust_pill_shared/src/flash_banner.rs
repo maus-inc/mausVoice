@@ -354,12 +354,6 @@ pub struct FlashBannerLayout {
     pub lines: Vec<String>,
 }
 
-/// Which banner button a rectangle belongs to.
-///
-/// The painter needs to know whether a rectangle is the accept or the reject
-/// button, because each paints a different hit action. Naming them here means
-/// the order the layout reports them in, and the action each one registers, are
-/// decided once rather than in each of the three draw sites.
 /// Width of the square icon-only Copy button on the flash banner.
 pub const FLASH_COPY_ICON_WIDTH: f64 = 22.0;
 
@@ -367,39 +361,100 @@ pub const FLASH_COPY_ICON_WIDTH: f64 = 22.0;
 pub const COPY_FRONT_RECT: (f64, f64, f64, f64, f64) = (-2.0, -2.0, 6.5, 7.5, 1.2);
 
 /// Relative `(dx, dy)` vertices for the back page L-bracket of the copy icon.
-pub const COPY_BACK_POLYLINE: [(f64, f64); 5] =
-    [(-2.0, 2.5), (-4.0, 2.5), (-4.0, -5.0), (2.0, -5.0), (2.0, -2.0)];
+pub const COPY_BACK_POLYLINE: [(f64, f64); 5] = [
+    (-2.0, 2.5),
+    (-4.0, 2.5),
+    (-4.0, -5.0),
+    (2.0, -5.0),
+    (2.0, -2.0),
+];
 
 /// Relative `(dx, dy)` vertices for the post-copy checkmark icon.
 pub const CHECKMARK_POLYLINE: [(f64, f64); 3] = [(-4.0, 0.5), (-1.0, 3.5), (4.5, -3.0)];
 
-/// Defines `draw_flash_icon` for a Cairo-style context (`&cairo::Context` or `&Ctx`).
-#[macro_export]
-macro_rules! impl_flash_icon_drawer {
-    ($ctx_ty:ty, $rounded_rect:expr, $set_round:expr) => {
-        fn draw_flash_icon(ctx: $ctx_ty, cx: f64, cy: f64, is_checkmark: bool) {
-            let _ = ctx.save();
-            ctx.set_line_width(if is_checkmark { 1.6 } else { 1.3 });
-            $set_round(ctx);
-            let pts: &[(f64, f64)] = if is_checkmark {
-                &$crate::flash_banner::CHECKMARK_POLYLINE
-            } else {
-                let (dx, dy, w, h, r) = $crate::flash_banner::COPY_FRONT_RECT;
-                $rounded_rect(ctx, cx + dx, cy + dy, w, h, r);
-                let _ = ctx.stroke();
-                &$crate::flash_banner::COPY_BACK_POLYLINE
-            };
-            for (i, (px, py)) in pts.iter().enumerate() {
-                if i == 0 {
-                    ctx.move_to(cx + px, cy + py);
-                } else {
-                    ctx.line_to(cx + px, cy + py);
-                }
-            }
-            let _ = ctx.stroke();
-            let _ = ctx.restore();
+/// How the flash banner's action button is painted.
+///
+/// The clipboard fallback swaps the button's text for an icon: a copy glyph, then
+/// a checkmark once the click has been served. Naming the three states here keeps
+/// the three painters deciding from one predicate instead of re-deriving it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlashActionGlyph {
+    /// The usual text label.
+    Label,
+    /// A square, icon-only copy button.
+    Copy,
+    /// A square, icon-only post-copy checkmark.
+    Checkmark,
+}
+
+/// What the action button paints for `action_id`.
+pub fn flash_action_glyph(action_id: Option<&str>) -> FlashActionGlyph {
+    if is_copied_checkmark_action(action_id) {
+        FlashActionGlyph::Checkmark
+    } else if is_copy_action(action_id) {
+        FlashActionGlyph::Copy
+    } else {
+        FlashActionGlyph::Label
+    }
+}
+
+/// The action button's width for a measured text label.
+///
+/// An icon glyph paints into the square button whatever the label measured, and
+/// only when there is a button to paint: no action means no button at all.
+pub fn flash_action_width(glyph: FlashActionGlyph, label_width: Option<f64>) -> Option<f64> {
+    match glyph {
+        FlashActionGlyph::Label => label_width,
+        FlashActionGlyph::Copy | FlashActionGlyph::Checkmark => {
+            label_width.map(|_| FLASH_COPY_ICON_WIDTH)
         }
+    }
+}
+
+/// The path operations the copy and checkmark glyphs need.
+///
+/// GTK's cairo context and the macOS pill's hand-rolled `Ctx` expose different
+/// signatures for the same path calls, so each crate implements this once and
+/// `draw_flash_icon` below paints the glyph for both. Windows strokes whole
+/// polylines through its own `Gfx`, so it keeps a separate painter.
+pub trait FlashIconCanvas {
+    fn icon_begin(&self);
+    fn icon_end(&self);
+    fn icon_set_line_width(&self, width: f64);
+    fn icon_set_round_stroke(&self);
+    fn icon_rounded_rect(&self, x: f64, y: f64, w: f64, h: f64, r: f64);
+    fn icon_move_to(&self, x: f64, y: f64);
+    fn icon_line_to(&self, x: f64, y: f64);
+    fn icon_stroke(&self);
+}
+
+/// Paint the copy or checkmark glyph centred on `(cx, cy)`.
+pub fn draw_flash_icon<C: FlashIconCanvas>(canvas: &C, cx: f64, cy: f64, glyph: FlashActionGlyph) {
+    canvas.icon_begin();
+    canvas.icon_set_line_width(if glyph == FlashActionGlyph::Checkmark {
+        1.6
+    } else {
+        1.3
+    });
+    canvas.icon_set_round_stroke();
+    let points: &[(f64, f64)] = match glyph {
+        FlashActionGlyph::Copy => {
+            let (dx, dy, w, h, r) = COPY_FRONT_RECT;
+            canvas.icon_rounded_rect(cx + dx, cy + dy, w, h, r);
+            canvas.icon_stroke();
+            &COPY_BACK_POLYLINE
+        }
+        _ => &CHECKMARK_POLYLINE,
     };
+    for (index, (px, py)) in points.iter().enumerate() {
+        if index == 0 {
+            canvas.icon_move_to(cx + px, cy + py);
+        } else {
+            canvas.icon_line_to(cx + px, cy + py);
+        }
+    }
+    canvas.icon_stroke();
+    canvas.icon_end();
 }
 
 /// Returns `true` when `action_id` identifies the clipboard-fallback Copy action,
@@ -416,6 +471,12 @@ pub fn is_copied_checkmark_action(action_id: Option<&str>) -> bool {
     action_id.is_some_and(|id| id == "copied_checkmark" || id.starts_with("copied_checkmark#"))
 }
 
+/// Which banner button a rectangle belongs to.
+///
+/// The painter needs to know whether a rectangle is the accept or the reject
+/// button, because each paints a different hit action. Naming them here means
+/// the order the layout reports them in, and the action each one registers, are
+/// decided once rather than in each of the three draw sites.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BannerButton {
     /// The accept button, on the banner's right edge.
@@ -1420,6 +1481,130 @@ pub fn celebration_origin(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_action_button_picks_its_glyph_and_width_from_the_action_id() {
+        // Both ids travel with a correlation suffix, so a bare equality check
+        // would miss the real token the desktop sends.
+        assert_eq!(
+            flash_action_glyph(Some("copy_transcript_to_clipboard#one")),
+            FlashActionGlyph::Copy
+        );
+        assert_eq!(
+            flash_action_glyph(Some("copied_checkmark#one")),
+            FlashActionGlyph::Checkmark
+        );
+        assert_eq!(
+            flash_action_glyph(Some("surface_window")),
+            FlashActionGlyph::Label
+        );
+        assert_eq!(flash_action_glyph(None), FlashActionGlyph::Label);
+
+        // An icon paints into the square button whatever the label measured.
+        assert_eq!(
+            flash_action_width(FlashActionGlyph::Copy, Some(41.0)),
+            Some(FLASH_COPY_ICON_WIDTH)
+        );
+        assert_eq!(
+            flash_action_width(FlashActionGlyph::Checkmark, Some(58.0)),
+            Some(FLASH_COPY_ICON_WIDTH)
+        );
+        // A text label keeps the width its text measured.
+        assert_eq!(
+            flash_action_width(FlashActionGlyph::Label, Some(41.0)),
+            Some(41.0)
+        );
+        // No label means no button, whichever glyph the id asked for.
+        assert_eq!(flash_action_width(FlashActionGlyph::Copy, None), None);
+        assert_eq!(flash_action_width(FlashActionGlyph::Checkmark, None), None);
+    }
+
+    #[test]
+    fn the_flash_icon_paints_the_same_paths_for_any_canvas() {
+        /// Records the calls so the glyph's shape can be asserted without a
+        /// window, a font, or a Cairo context.
+        #[derive(Default)]
+        struct Recorder {
+            calls: RefCell<Vec<String>>,
+        }
+
+        impl FlashIconCanvas for Recorder {
+            fn icon_begin(&self) {
+                self.calls.borrow_mut().push("begin".into());
+            }
+            fn icon_end(&self) {
+                self.calls.borrow_mut().push("end".into());
+            }
+            fn icon_set_line_width(&self, width: f64) {
+                self.calls.borrow_mut().push(format!("width {width}"));
+            }
+            fn icon_set_round_stroke(&self) {
+                self.calls.borrow_mut().push("round".into());
+            }
+            fn icon_rounded_rect(&self, x: f64, y: f64, w: f64, h: f64, r: f64) {
+                self.calls
+                    .borrow_mut()
+                    .push(format!("rect {x} {y} {w} {h} {r}"));
+            }
+            fn icon_move_to(&self, x: f64, y: f64) {
+                self.calls.borrow_mut().push(format!("move {x} {y}"));
+            }
+            fn icon_line_to(&self, x: f64, y: f64) {
+                self.calls.borrow_mut().push(format!("line {x} {y}"));
+            }
+            fn icon_stroke(&self) {
+                self.calls.borrow_mut().push("stroke".into());
+            }
+        }
+
+        let copy = Recorder::default();
+        draw_flash_icon(&copy, 10.0, 20.0, FlashActionGlyph::Copy);
+        let copy_calls = copy.calls.borrow().clone();
+        // Front page, then its own stroke, then the back-page bracket.
+        assert_eq!(copy_calls[0], "begin");
+        assert_eq!(copy_calls[1], "width 1.3");
+        assert_eq!(copy_calls[2], "round");
+        assert_eq!(copy_calls[3], "rect 8 18 6.5 7.5 1.2");
+        assert_eq!(copy_calls[4], "stroke");
+        // The back page is four segments drawn as one path, so it strokes once.
+        assert_eq!(
+            copy_calls.iter().filter(|call| *call == "stroke").count(),
+            2
+        );
+        assert_eq!(
+            copy_calls
+                .iter()
+                .filter(|call| call.starts_with("move "))
+                .count(),
+            1
+        );
+        assert_eq!(
+            copy_calls
+                .iter()
+                .filter(|call| call.starts_with("line "))
+                .count(),
+            4
+        );
+        assert_eq!(copy_calls.last().map(String::as_str), Some("end"));
+
+        let check = Recorder::default();
+        draw_flash_icon(&check, 10.0, 20.0, FlashActionGlyph::Checkmark);
+        let check_calls = check.calls.borrow().clone();
+        // The checkmark has no rounded rectangle and a heavier stroke.
+        assert_eq!(check_calls[1], "width 1.6");
+        assert!(!check_calls.iter().any(|call| call.starts_with("rect ")));
+        assert_eq!(
+            check_calls.iter().filter(|call| *call == "stroke").count(),
+            1
+        );
+        assert_eq!(
+            check_calls
+                .iter()
+                .filter(|call| call.starts_with("line "))
+                .count(),
+            2
+        );
+    }
 
     /// A deterministic stand-in for a font: every character is `unit` wide, so
     /// the arithmetic in these assertions is exact and the line count is a

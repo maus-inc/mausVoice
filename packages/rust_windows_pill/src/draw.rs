@@ -2,7 +2,7 @@ use crate::constants::*;
 use crate::gfx::Gfx;
 use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 use crate::state::{ClickAction, ClickRegion, PillState, RocketPhase};
-use rust_pill_shared::flash_banner::BannerButton;
+use rust_pill_shared::flash_banner::{BannerButton, FlashActionGlyph};
 use rust_pill_shared::stage_label::{self, LabelMetrics, StageLabel, StageSlot};
 use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
@@ -747,18 +747,11 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         let (w, _) = gfx_ref.measure_text(text, 11.0, true);
         Some(w + FLASH_ACTION_PADDING_H * 2.0)
     };
-    let flash_action_ref = state.flash_action.borrow();
-    let is_copy =
-        rust_pill_shared::flash_banner::is_copy_action(flash_action_ref.as_deref());
-    let is_checkmark =
-        rust_pill_shared::flash_banner::is_copied_checkmark_action(flash_action_ref.as_deref());
+    let glyph =
+        rust_pill_shared::flash_banner::flash_action_glyph(state.flash_action.borrow().as_deref());
     let widths = (
         preferred_w,
-        if (is_copy || is_checkmark) && action_text.is_some() {
-            Some(rust_pill_shared::flash_banner::FLASH_COPY_ICON_WIDTH)
-        } else {
-            button_width(action_text)
-        },
+        rust_pill_shared::flash_banner::flash_action_width(glyph, button_width(action_text)),
         button_width(reject_text),
     );
     let (pill_x, pill_y, pill_w, _) = pill_position(state, ww, wh);
@@ -821,10 +814,14 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
             [1.0, 1.0, 1.0, 0.2 * alpha],
         );
 
-        if matches!(button, BannerButton::Action) && is_checkmark {
-            draw_checkmark_icon(gfx, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0, alpha);
-        } else if matches!(button, BannerButton::Action) && is_copy {
-            draw_copy_icon(gfx, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0, alpha);
+        if matches!(button, BannerButton::Action) && glyph != FlashActionGlyph::Label {
+            draw_flash_icon(
+                gfx,
+                rect.x + rect.w / 2.0,
+                rect.y + rect.h / 2.0,
+                alpha,
+                glyph,
+            );
         } else {
             gfx.draw_text_centered(
                 label,
@@ -863,24 +860,28 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     gfx.restore();
 }
 
-fn draw_copy_icon(gfx: &Gfx, cx: f64, cy: f64, alpha: f64) {
+fn draw_flash_icon(gfx: &Gfx, cx: f64, cy: f64, alpha: f64, glyph: FlashActionGlyph) {
     let color = [1.0, 1.0, 1.0, 0.95 * alpha];
-    let (dx, dy, w, h, r) = rust_pill_shared::flash_banner::COPY_FRONT_RECT;
-    gfx.stroke_rounded_rect(cx + dx, cy + dy, w, h, r, color, 1.3);
-    let pts: Vec<_> = rust_pill_shared::flash_banner::COPY_BACK_POLYLINE
-        .iter()
-        .map(|(px, py)| (cx + px, cy + py, 1.0))
-        .collect();
-    gfx.stroke_polyline(&pts, color, 1.3);
+    match glyph {
+        FlashActionGlyph::Checkmark => {
+            let (width, points) = (1.6, &rust_pill_shared::flash_banner::CHECKMARK_POLYLINE[..]);
+            gfx.stroke_polyline(&offset_points(points, cx, cy), color, width);
+        }
+        _ => {
+            let (dx, dy, w, h, r) = rust_pill_shared::flash_banner::COPY_FRONT_RECT;
+            gfx.stroke_rounded_rect(cx + dx, cy + dy, w, h, r, color, 1.3);
+            let points = &rust_pill_shared::flash_banner::COPY_BACK_POLYLINE[..];
+            gfx.stroke_polyline(&offset_points(points, cx, cy), color, 1.3);
+        }
+    }
 }
 
-fn draw_checkmark_icon(gfx: &Gfx, cx: f64, cy: f64, alpha: f64) {
-    let color = [1.0, 1.0, 1.0, 0.95 * alpha];
-    let pts: Vec<_> = rust_pill_shared::flash_banner::CHECKMARK_POLYLINE
+/// Shift glyph vertices to the button centre at the width `stroke_polyline` wants.
+fn offset_points(points: &[(f64, f64)], cx: f64, cy: f64) -> Vec<(f64, f64, f64)> {
+    points
         .iter()
         .map(|(px, py)| (cx + px, cy + py, 1.0))
-        .collect();
-    gfx.stroke_polyline(&pts, color, 1.6);
+        .collect()
 }
 
 // ── Flame ────────────────────────────────────────────────────────

@@ -6,7 +6,7 @@ use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 
 use crate::constants::*;
 use crate::state::{rect_contains, ClickAction, ClickRegion, PillState, RocketPhase};
-use rust_pill_shared::flash_banner::BannerButton;
+use rust_pill_shared::flash_banner::{BannerButton, FlashActionGlyph};
 use rust_pill_shared::stage_label::{self, LabelMetrics, StageLabel, StageSlot};
 use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
@@ -1016,19 +1016,15 @@ fn draw_flash_message(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
         let (w, _) = l.pixel_size();
         Some((w as f64 + FLASH_ACTION_PADDING_H * 2.0, l))
     };
-    let flash_action_ref = state.flash_action.borrow();
-    let is_copy =
-        rust_pill_shared::flash_banner::is_copy_action(flash_action_ref.as_deref());
-    let is_checkmark =
-        rust_pill_shared::flash_banner::is_copied_checkmark_action(flash_action_ref.as_deref());
+    let glyph =
+        rust_pill_shared::flash_banner::flash_action_glyph(state.flash_action.borrow().as_deref());
     let action_button = button(action_text);
     let reject_button = button(reject_text);
     let (action_w, reject_w) = (
-        if (is_copy || is_checkmark) && action_text.is_some() {
-            Some(rust_pill_shared::flash_banner::FLASH_COPY_ICON_WIDTH)
-        } else {
-            action_button.as_ref().map(|(w, _)| *w)
-        },
+        rust_pill_shared::flash_banner::flash_action_width(
+            glyph,
+            action_button.as_ref().map(|(w, _)| *w),
+        ),
         reject_button.as_ref().map(|(w, _)| *w),
     );
     let (pill_x, pill_y, pill_w, _) = pill_position(state, ww, wh);
@@ -1095,8 +1091,13 @@ fn draw_flash_message(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
         let _ = cr.fill();
 
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.95 * alpha);
-        if matches!(button, BannerButton::Action) && (is_checkmark || is_copy) {
-            draw_flash_icon(cr, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0, is_checkmark);
+        if matches!(button, BannerButton::Action) && glyph != FlashActionGlyph::Label {
+            rust_pill_shared::flash_banner::draw_flash_icon(
+                &GtkIconCanvas(cr),
+                rect.x + rect.w / 2.0,
+                rect.y + rect.h / 2.0,
+                glyph,
+            );
         } else {
             let (lw, lh) = label_layout.pixel_size();
             cr.move_to(
@@ -1115,14 +1116,36 @@ fn draw_flash_message(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
     cr.restore().ok();
 }
 
-rust_pill_shared::impl_flash_icon_drawer!(
-    &cairo::Context,
-    rounded_rect,
-    |cr: &cairo::Context| {
-        cr.set_line_join(cairo::LineJoin::Round);
-        cr.set_line_cap(cairo::LineCap::Round);
+/// Bridges the shared flash-icon painter to cairo.
+struct GtkIconCanvas<'a>(&'a cairo::Context);
+
+impl rust_pill_shared::flash_banner::FlashIconCanvas for GtkIconCanvas<'_> {
+    fn icon_begin(&self) {
+        self.0.save().ok();
     }
-);
+    fn icon_end(&self) {
+        self.0.restore().ok();
+    }
+    fn icon_set_line_width(&self, width: f64) {
+        self.0.set_line_width(width);
+    }
+    fn icon_set_round_stroke(&self) {
+        self.0.set_line_join(cairo::LineJoin::Round);
+        self.0.set_line_cap(cairo::LineCap::Round);
+    }
+    fn icon_rounded_rect(&self, x: f64, y: f64, w: f64, h: f64, r: f64) {
+        rounded_rect(self.0, x, y, w, h, r);
+    }
+    fn icon_move_to(&self, x: f64, y: f64) {
+        self.0.move_to(x, y);
+    }
+    fn icon_line_to(&self, x: f64, y: f64) {
+        self.0.line_to(x, y);
+    }
+    fn icon_stroke(&self) {
+        let _ = self.0.stroke();
+    }
+}
 
 // ── Flame ────────────────────────────────────────────────────────
 
