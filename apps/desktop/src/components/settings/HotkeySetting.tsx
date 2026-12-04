@@ -552,7 +552,11 @@ export const HotkeySetting = ({
   // through the durable path even though the draft is still waiting to be
   // dropped.
   const handleUpdateBinding = (id: string, keys: string[]) => {
-    if (pendingDrafts.some((draft) => draft.id === id)) {
+    // A draft whose write already published is showing as the store row, but its
+    // backup still has to follow the newest chord: if the writes fail, the
+    // rollback reveals the draft again, and it must hold what was last recorded
+    // rather than the chord the first attempt captured.
+    if (draftRevisions.current.has(id)) {
       updateDraftBinding(id, keys);
       return;
     }

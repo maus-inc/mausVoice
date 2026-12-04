@@ -230,9 +230,12 @@ it("keeps the inherited default when the first additional chord is recorded", as
     });
     // The default the primary row was showing must survive as a real binding;
     // the first saved record otherwise ends the action's inheritance of it.
-    const combos = getHotkeyCombosForAction(getAppState(), "dictate");
-    expect(combos).toContainEqual(defaults[0]);
-    expect(combos.length).toBeGreaterThan(1);
+    // The exact pair, in order: the kept default leads and the recorded chord
+    // sits behind it. A weaker assertion would pass with the default twice.
+    expect(getHotkeyCombosForAction(getAppState(), "dictate")).toEqual([
+      defaults[0],
+      ["KeyE"],
+    ]);
   } finally {
     cleanup();
   }
@@ -270,8 +273,11 @@ it("does not save the chord when keeping the inherited default fails", async () 
     // would become the sole binding and retire the default it was added beside.
     expect(mocks.save).toHaveBeenCalledTimes(1);
     expect(getAppState().settings.hotkeyIds).toEqual([]);
-    // The recorder is still there holding the chord for a retry.
-    expect(host.querySelectorAll('[role="textbox"]').length).toBe(2);
+    // The recorder is still there holding the chord for a retry, not an empty
+    // row the user would have to record into again.
+    const afterFailure = [...host.querySelectorAll('[role="textbox"]')];
+    expect(afterFailure.length).toBe(2);
+    expect(afterFailure[afterFailure.length - 1].textContent).toContain("E");
   } finally {
     cleanup();
   }
@@ -569,6 +575,72 @@ it("does not overwrite a newer recording with the chord the default write captur
       defaults[0],
       ["KeyF"],
     ]);
+  } finally {
+    cleanup();
+  }
+});
+
+it("keeps the newest chord in the draft when both of its saves fail", async () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.settings.hotkeyIds = ["primary"];
+  state.hotkeyById = {
+    primary: { id: "primary", actionName: "dictate", keys: ["KeyA"] },
+  };
+  setAppState(state, true);
+  const rejecters: ((error: Error) => void)[] = [];
+  mocks.save.mockImplementation(
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        rejecters.push(reject);
+      }),
+  );
+  const { host, cleanup } = renderSetting("dictate");
+  const record = async (key: string) => {
+    const recorders = [...host.querySelectorAll('[role="textbox"]')];
+    const row = recorders[recorders.length - 1] as HTMLElement;
+    act(() => row.focus());
+    act(() =>
+      produceAppState((state) => {
+        state.keysHeld = [key];
+      }),
+    );
+    await act(async () => {
+      produceAppState((state) => {
+        state.keysHeld = [];
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+  try {
+    const add = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add another"),
+    );
+    act(() => add?.click());
+    await record("KeyE");
+    // The first write is still in flight, so the row on screen is the published
+    // one and the second recording edits that row.
+    expect(rejecters.length).toBe(1);
+    await record("KeyF");
+    await act(async () => {
+      rejecters[0]?.(new Error("disk full"));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      rejecters[1]?.(new Error("disk full"));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // Both writes failed, so the rollback reveals the draft again. It has to
+    // hold the chord the user recorded last, not the one the first attempt took.
+    expect(getAppState().settings.hotkeyIds).toEqual(["primary"]);
+    const visible = [...host.querySelectorAll('[role="textbox"]')];
+    expect(visible.length).toBe(2);
+    expect(visible[visible.length - 1].textContent).toContain("F");
   } finally {
     cleanup();
   }
