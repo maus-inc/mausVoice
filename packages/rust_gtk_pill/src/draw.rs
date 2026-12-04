@@ -1025,11 +1025,11 @@ fn draw_flash_message(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
     // surface is the canvas seen from that offset rather than the pill's own box,
     // which used to cap a dictation toast at 196 units in a 600-unit window.
     let (layout, scale, alpha, (center_x, center_y)) =
-        rust_pill_shared::flash_banner::resolve_flash_frame(
+        rust_pill_shared::flash_banner::FlashFrame::resolve_for_window(
             &message,
             measure,
-            preferred_w,
             (
+                preferred_w,
                 action_button.as_ref().map(|(w, _)| *w),
                 reject_button.as_ref().map(|(w, _)| *w),
             ),
