@@ -272,6 +272,18 @@ function installWindowMock() {
   return windowMock;
 }
 
+/** Holds `simulate_type` open so a test can cancel it mid-session. */
+function stallSimulatedTyping() {
+  let resolveType: () => void = () => {};
+  invokeMock.mockImplementation((cmd: string) => {
+    if (cmd !== "simulate_type") return Promise.resolve(undefined);
+    return new Promise<void>((resolve) => {
+      resolveType = resolve;
+    });
+  });
+  return () => resolveType();
+}
+
 describe("insertLocalTranscriptOutputViaTyping", () => {
   let windowMock: ReturnType<typeof installWindowMock>;
 
@@ -285,15 +297,7 @@ describe("insertLocalTranscriptOutputViaTyping", () => {
   });
 
   it("cancels the live session on blur without a typing id", async () => {
-    let resolveType: (() => void) | null = null;
-    invokeMock.mockImplementation((cmd: string) => {
-      if (cmd === "simulate_type") {
-        return new Promise<void>((resolve) => {
-          resolveType = resolve;
-        });
-      }
-      return Promise.resolve(undefined);
-    });
+    const finishTyping = stallSimulatedTyping();
 
     const typing = insertLocalTranscriptOutputViaTyping("hello", 5);
     await Promise.resolve();
@@ -306,20 +310,12 @@ describe("insertLocalTranscriptOutputViaTyping", () => {
     );
     expect(cancelCall).toEqual(["cancel_typing"]);
 
-    resolveType!();
+    finishTyping();
     await typing;
   });
 
   it("cancels on Escape and does not pass a session id", async () => {
-    let resolveType: (() => void) | null = null;
-    invokeMock.mockImplementation((cmd: string) => {
-      if (cmd === "simulate_type") {
-        return new Promise<void>((resolve) => {
-          resolveType = resolve;
-        });
-      }
-      return Promise.resolve(undefined);
-    });
+    const finishTyping = stallSimulatedTyping();
 
     const typing = insertLocalTranscriptOutputViaTyping("hello", 5);
     await Promise.resolve();
@@ -327,7 +323,7 @@ describe("insertLocalTranscriptOutputViaTyping", () => {
     windowMock.dispatch("keydown", { key: "Escape" });
 
     expect(invokeMock).toHaveBeenCalledWith("cancel_typing");
-    resolveType!();
+    finishTyping();
     await typing;
   });
 });
@@ -450,22 +446,32 @@ describe("simulated typing route hooks", () => {
   });
 });
 
+/**
+ * The prelude both final-insertion cases need: one route, cleared labels and a
+ * pinned preference set, so the case itself only states what it asserts.
+ */
+async function prepareFinalInsertion(remote: boolean) {
+  const { sendPillStageText } = await import("./overlay.utils");
+  const { startPipelineTrace } = await import("./pipeline-trace");
+  vi.mocked(sendPillStageText).mockClear();
+  getAppStateMock.mockReturnValue({
+    appTargetById: {},
+    supportsPasteKeybinds: "none",
+  });
+  getPrefsMock.mockReturnValue({
+    remoteOutputEnabled: remote,
+    remoteTargetDeviceId: "target",
+    handsFreeDelayMs: 0,
+  });
+  return { sendPillStageText, startPipelineTrace };
+}
+
 describe("final insertion stage", () => {
   it.each([false, true])(
     "announces before delivery and marks completion (remote=%s)",
     async (remote) => {
-      const { sendPillStageText } = await import("./overlay.utils");
-      const { startPipelineTrace } = await import("./pipeline-trace");
-      vi.mocked(sendPillStageText).mockClear();
-      getAppStateMock.mockReturnValue({
-        appTargetById: {},
-        supportsPasteKeybinds: "none",
-      });
-      getPrefsMock.mockReturnValue({
-        remoteOutputEnabled: remote,
-        remoteTargetDeviceId: "target",
-        handsFreeDelayMs: 0,
-      });
+      const { sendPillStageText, startPipelineTrace } =
+        await prepareFinalInsertion(remote);
       const trace = startPipelineTrace();
       invokeMock.mockImplementation(() => {
         expect(sendPillStageText).toHaveBeenCalledWith("Inserting");
@@ -483,18 +489,8 @@ describe("final insertion stage", () => {
   it.each([false, true])(
     "does not announce/mark interim output or mark a failed delivery (remote=%s)",
     async (remote) => {
-      const { sendPillStageText } = await import("./overlay.utils");
-      const { startPipelineTrace } = await import("./pipeline-trace");
-      vi.mocked(sendPillStageText).mockClear();
-      getAppStateMock.mockReturnValue({
-        appTargetById: {},
-        supportsPasteKeybinds: "none",
-      });
-      getPrefsMock.mockReturnValue({
-        remoteOutputEnabled: remote,
-        remoteTargetDeviceId: "target",
-        handsFreeDelayMs: 0,
-      });
+      const { sendPillStageText, startPipelineTrace } =
+        await prepareFinalInsertion(remote);
       invokeMock.mockResolvedValue("pasted");
       const trace = startPipelineTrace();
       await routeTranscriptOutput(

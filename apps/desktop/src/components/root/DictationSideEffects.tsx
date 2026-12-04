@@ -179,10 +179,7 @@ import {
   getCancelTranscriptPromptMessage,
   getTranscriptionAudioDisclosure,
 } from "../../utils/transcription-privacy.utils";
-import {
-  sendIdlePillStageText,
-  sendPillStageText,
-} from "../../utils/overlay.utils";
+import { sendPillStageText } from "../../utils/overlay.utils";
 import {
   markPipeline,
   startPipelineTrace,
@@ -2276,14 +2273,15 @@ export const DictationSideEffects = () => {
           "delivery-barrier-open",
           `waited=${Math.round(performance.now() - waitedFrom)}ms`,
         );
-        // A detached take labels an idle pill, which is a progress note on a
-        // pill that already accepts the next recording; a serial one still owns
-        // the pill it is drawing on.
-        const transcribingLabel = intl.formatMessage({
-          defaultMessage: "Transcribing",
-        });
-        if (take.detached) sendIdlePillStageText(transcribingLabel);
-        else sendPillStageText(transcribingLabel);
+        // Only a take that owns the pill labels it: the pill draws stage text
+        // inside its loading presentation, and a detached take released that
+        // phase at stop. Writing the label anyway would either be invisible or
+        // land on the next recording's pill.
+        if (!take.detached) {
+          sendPillStageText(
+            intl.formatMessage({ defaultMessage: "Transcribing" }),
+          );
+        }
         res = await finalizeCapturedTake(take);
       } catch (error) {
         const errorName = error instanceof Error ? ` [name=${error.name}]` : "";

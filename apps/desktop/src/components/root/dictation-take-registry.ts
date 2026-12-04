@@ -56,7 +56,9 @@ export const createDictationTakeRegistry = <
     },
     cancelAll: () => {
       let cancelled = 0;
-      for (const take of [...takes]) {
+      // Iterate the set itself: removing while iterating is well defined, and a
+      // copy would only turn a cancel into an allocation per press.
+      for (const take of takes) {
         // A take that is already cancelled stays in the set until its finalize
         // ends, so counting it again would tell the caller this press reached
         // work it did not touch.

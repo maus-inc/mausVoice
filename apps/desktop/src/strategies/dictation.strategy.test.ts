@@ -111,7 +111,6 @@ vi.mock("../utils/log.utils", () => ({
 }));
 vi.mock("../utils/overlay.utils", () => ({
   sendPillStageText: vi.fn(),
-  sendIdlePillStageText: vi.fn(),
 }));
 vi.mock("../i18n/intl", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../i18n/intl")>();
@@ -1434,12 +1433,10 @@ describe("DictationStrategy backlog lifecycle", () => {
     expect(routeTranscriptOutputMock).not.toHaveBeenCalled();
   });
 
-  it("labels an idle pill when the take outlived its own recording", async () => {
+  it("draws no label when the take outlived its own recording", async () => {
     const { postProcessTranscript } =
       await import("../actions/transcribe.actions");
-    const { sendIdlePillStageText, sendPillStageText } =
-      await import("../utils/overlay.utils");
-    vi.mocked(sendIdlePillStageText).mockClear();
+    const { sendPillStageText } = await import("../utils/overlay.utils");
     vi.mocked(sendPillStageText).mockClear();
     vi.mocked(postProcessTranscript).mockImplementationOnce((input) => {
       input.onPolishStart?.();
@@ -1465,8 +1462,10 @@ describe("DictationStrategy backlog lifecycle", () => {
       transcriptionWarnings: [],
     });
 
-    expect(sendIdlePillStageText).toHaveBeenCalledWith("Polishing");
-    expect(sendPillStageText).not.toHaveBeenCalledWith("Polishing");
+    // The pill renders stage text inside its loading presentation, which this
+    // take gave up at stop: a label would be invisible, or worse, land on the
+    // recording that took the pill over.
+    expect(sendPillStageText).not.toHaveBeenCalled();
   });
 
   it("does not paste an interim segment past an earlier utterance's delivery", async () => {

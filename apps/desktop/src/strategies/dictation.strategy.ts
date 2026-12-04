@@ -23,10 +23,7 @@ import {
   shouldPersistBeforeDelivery,
 } from "../utils/history-persist.utils";
 import { getLogger } from "../utils/log.utils";
-import {
-  sendIdlePillStageText,
-  sendPillStageText,
-} from "../utils/overlay.utils";
+import { sendPillStageText } from "../utils/overlay.utils";
 import {
   routeTranscriptOutput,
   appendToDictationBacklog,
@@ -162,14 +159,16 @@ export class DictationStrategy extends BaseStrategy {
   /**
    * Progress label for the pill.
    *
-   * A detached take shares the pill with a recording that may already be
-   * running, so its labels may only fill an idle pill. A serial take owns the
+   * A detached take draws no label. The pill renders stage text only inside its
+   * loading presentation, and a detached take by definition does not own that
+   * phase: the label would either be invisible or, if the next recording turned
+   * the pill loading, appear on that recording instead. A serial take owns the
    * pill until it finishes, which is why review-before-insert must keep its
    * "Polishing" note even though a recording mode is still set.
    */
   private sendStageLabel(text: string | null): void {
-    if (this.detached) sendIdlePillStageText(text);
-    else sendPillStageText(text);
+    if (this.detached) return;
+    sendPillStageText(text);
   }
 
   get hasStreamedSegments(): boolean {

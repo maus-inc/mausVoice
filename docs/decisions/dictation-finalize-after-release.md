@@ -67,9 +67,17 @@ a pill whose only possible click is refused is the exact defect this area exists
 to prevent. `shouldDetachFinalize` states both.
 
 **Pill writes from a finished take are guarded.** A detached take still asks for
-idle and still labels its progress, but only while no recording owns the pill
-(`publishIdleForTake`, `sendIdlePillStageText`). A take that ends while the next
-recording is live is skipped instead of repainting a working pill as ready.
+idle, but only while no recording owns the pill (`publishIdleForTake`). A take
+that ends while the next recording is live is skipped instead of repainting a
+working pill as ready.
+
+**A detached take draws no progress label.** The pill renders stage text inside
+its loading presentation, and a detached take gave that phase up at stop. A label
+written from it would either be invisible or, once the next recording turned the
+pill loading, appear on that recording. So the label is dropped rather than
+retargeted: a serial take still shows `Transcribing`, `Polishing` and `Inserting`
+on the pill it owns, and a detached one shows nothing on the pill while the
+field, the History row and the failure toast carry its outcome.
 
 ## Consequences
 
@@ -89,10 +97,9 @@ recording is live is skipped instead of repainting a working pill as ready.
   reaches the unfinished takes directly: their sessions are asked to stop, their
   slots are released, and they skip delivery and persistence. Without that, the
   words the user cancelled would arrive anyway.
-- Named gap: the idle pill shows a `Transcribing` stage label but no queue
-  indicator. A caller that wants "one transcript still in flight" in the UI needs
-  a surface that reads `deliveryQueue.pending()`, which exists and is unused by
-  the pill.
+- Named gap: the idle pill shows no queue indicator. A caller that wants "one
+  transcript still in flight" in the UI needs a surface that reads
+  `deliveryQueue.pending()`, which exists and is unused by the pill.
 - Covered by `dictation-delivery-queue.test.ts` (order, idempotent release, the
   detach decision), `DictationSideEffects.idle-handoff.test.ts` (release during
   finalize, next start during finalize, no repaint of a live pill, one idle per

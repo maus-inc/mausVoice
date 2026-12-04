@@ -28,7 +28,9 @@ export abstract class BaseStrategy {
    * previous transcript is still in flight. A strategy that only answers on the
    * pill has nothing to order and keeps the default.
    */
-  adoptDeliveryBarrier(_delivery: Promise<void>): void {}
+  adoptDeliveryBarrier(_delivery: Promise<void>): void {
+    // Nothing to order: this strategy does not stream interim text.
+  }
 
   /**
    * Give the strategy a live cancellation check.
@@ -38,7 +40,9 @@ export abstract class BaseStrategy {
    * read at the last moment before text is inserted or a History row is
    * written, because that is when cancelling has to win.
    */
-  setCancellationCheck(_isCancelled: () => boolean): void {}
+  setCancellationCheck(_isCancelled: () => boolean): void {
+    // Nothing to refuse: this strategy never inserts text of its own.
+  }
 
   /**
    * Mark this strategy's take as detached from the pill.
@@ -46,5 +50,7 @@ export abstract class BaseStrategy {
    * A detached take may draw progress labels only on a pill no recording owns;
    * a serial one still owns the pill it is drawing on.
    */
-  markDetached(): void {}
+  markDetached(): void {
+    // Nothing to relabel: this strategy does not draw on the pill.
+  }
 }
