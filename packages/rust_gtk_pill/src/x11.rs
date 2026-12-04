@@ -1133,6 +1133,9 @@ pub(crate) fn tick_drag_frame(window: &gtk::Window, state: &PillState, now: f64,
     // The pointer's own request, kept before the drag map is the only thing that
     // saw it. Edge pressure is the gap between this and where the window could
     // go, so it must not be read back from the applied origin.
+    // A release reports no request -- the pointer is gone from the gesture -- and
+    // an edge measured from one it no longer has is a press that is not happening.
+    // The X11 edge measure reads this every frame, not only while held.
     state.x11_drag_requested.set(output.requested);
     let x = output.x.round() as c_int;
     let y = output.y.round() as c_int;

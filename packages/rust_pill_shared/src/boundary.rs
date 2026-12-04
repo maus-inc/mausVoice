@@ -907,8 +907,18 @@ pub fn screen_edge_pressure(pill: MonitorRect, work: MonitorRect) -> EdgeContact
 ///
 /// `requested` is the pointer minus the grab offset, clamped to the drag bounds: what
 /// the hand asked for, before the edge ease pulled it onto the resting line. Its centre
-/// is the centre of a pill that *would* be there, so the half-extent is added on the way
-/// in, as the window origin would be.
+/// is the centre of a pill that *would* be there, so the offset inside its window and
+/// the half-extent are added on the way in, exactly as the window origin would be.
+///
+/// `offset` is where the painted pill sits inside that window. All three pills park a
+/// small pill in a large transparent canvas -- a 600 px window around a 120 px pill,
+/// so a resting pill's left edge is 240 px in from the window's -- and the window origin
+/// is therefore not the pill's top-left. Leaving it out compares a canvas corner with a
+/// rectangle the clamp built *from the pill*, and that rectangle can start out negative:
+/// a 270 px canvas around a 240 px pill gives a `min_x` of -30. The request is clamped
+/// to those same bounds, so a request the clamp placed on the resting line reads as
+/// travel the edge refused when there was none. The error is constant in x and y, which
+/// is why it cannot be seen with the pill sitting still -- the press is the *change*.
 ///
 /// This is the only honest measure of a press. The ease is clamped at the resting line,
 /// so once the pill is parked against an edge the applied origin stops moving while the
@@ -918,17 +928,24 @@ pub fn screen_edge_pressure(pill: MonitorRect, work: MonitorRect) -> EdgeContact
 /// A non-finite request means no drag frame has run this gesture, which is not a press.
 pub fn requested_edge_pressure(
     requested: (f64, f64),
+    offset: (f64, f64),
     half_extent: (f64, f64),
     work: MonitorRect,
 ) -> EdgeContact {
     if !requested.0.is_finite() || !requested.1.is_finite() {
         return EdgeContact::NONE;
     }
+    if !offset.0.is_finite() || !offset.1.is_finite() {
+        return EdgeContact::NONE;
+    }
     if !half_extent.0.is_finite() || !half_extent.1.is_finite() {
         return EdgeContact::NONE;
     }
     work_area_pressure(
-        (requested.0 + half_extent.0, requested.1 + half_extent.1),
+        (
+            requested.0 + offset.0 + half_extent.0,
+            requested.1 + offset.1 + half_extent.1,
+        ),
         half_extent,
         work,
         crate::edge::EDGE_REST_GAP,
@@ -1950,25 +1967,12 @@ impl PillTransform {
             0.0
         };
         // Reduced motion still reports its depths so the border and ring can show the
-        // contact, but it must not move the outline. `calm` is exactly the case where
-        // the two scales are pinned at 1.0 with engagement left over, so the scales are
-        // what decides whether there is geometry to build -- not the depths.
-        // Either axis may be the pressing one -- the pill parked against the floor
-        // presses only Y -- and requiring X here silently discarded a floor press.
-        // Measured: a pill pressed into the desk floor painted its resting 120x32,
-        // identical to no contact at all.
-        let engaged = self.depth_x > 0.0 || self.depth_y > 0.0;
-        let deforming = engaged && (self.scale_x != 1.0 || self.scale_y != 1.0);
-        let dx = if deforming {
-            self.depth_x.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let dy = if deforming {
-            self.depth_y.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        // contact, but it must not move the outline, so the geometry reads the gated
+        // pair. Either axis may be the pressing one -- the pill parked against the
+        // floor presses only Y -- and requiring X here silently discarded a floor
+        // press. Measured: a pill pressed into the desk floor painted its resting
+        // 120x32, identical to no contact at all.
+        let (dx, dy) = self.engaged_depths();
         // Each axis squeezes by its own depth. An axis bulges only when the *other*
         // axis is pressed and it is not, because that is the only case where there is
         // room to give: a pill wedged into a corner has no free axis to bulge into, so
@@ -1978,8 +1982,14 @@ impl PillTransform {
         let squeeze_y = WINDOW_SQUEEZE * dy;
         let bulge_x = WINDOW_STRETCH * dy * f64::from(u8::from(dx == 0.0));
         let bulge_y = WINDOW_STRETCH * dx * f64::from(u8::from(dy == 0.0));
-        let bw = (w * (1.0 - squeeze_x + bulge_x)).clamp(1.0, w * 1.25);
-        let bh = (h * (1.0 - squeeze_y + bulge_y)).clamp(1.0, h * 1.25);
+        // `clamp` panics when its floor exceeds its ceiling, and the ceiling is a
+        // multiple of an input this function does not control: a pill narrower than
+        // 0.8 px gives an upper bound under the floor of 1.0. Nothing in the renderers
+        // asks for that today -- the layout floors the pill well above it -- but a
+        // panic in the draw pass is the one failure a paint-time effect must not have,
+        // so the bounds are ordered rather than assumed.
+        let bw = (w * (1.0 - squeeze_x + bulge_x)).clamp(1.0, (w * 1.25).max(1.0));
+        let bh = (h * (1.0 - squeeze_y + bulge_y)).clamp(1.0, (h * 1.25).max(1.0));
         // A named side keeps the far end where the layout put it; an unnamed axis
         // grows about the centre, which is symmetric by nature.
         let x = match self.toward_x {
@@ -1999,6 +2009,28 @@ impl PillTransform {
         let (x, bw) = self.about_laid_out_centre(x, bw, rx, pill_w, self.crossing_x);
         let (y, bh) = self.about_laid_out_centre(y, bh, ry, pill_h, self.crossing_y);
         (x, y, bw, bh)
+    }
+
+    /// The engagement the contour is allowed to see, after reduced motion.
+    ///
+    /// `calm()` keeps the depths deliberately: they carry the border lift and the
+    /// contact ring, which the preference is supposed to leave standing. The *geometry*
+    /// is a separate question, and the scales are what answer it -- `calm()` pins both
+    /// to exactly 1.0, so a shape driven by this returns `(0.0, 0.0)` and the outline
+    /// stays the rest capsule.
+    ///
+    /// Both `body_rect` and `body_plan` need this answer. They used to compute it
+    /// separately, and only one of them did: the rectangle gated its local copies of
+    /// the depths and the contour was handed the transform's ungated pair, so a
+    /// reduced-motion frame painted a capsule dented by up to `CONTOUR_DENT` while the
+    /// rectangle that the click region reads had not moved at all.
+    fn engaged_depths(&self) -> (f64, f64) {
+        let engaged = self.depth_x > 0.0 || self.depth_y > 0.0;
+        let deforming = engaged && (self.scale_x != 1.0 || self.scale_y != 1.0);
+        if !deforming {
+            return (0.0, 0.0);
+        }
+        (self.depth_x.clamp(0.0, 1.0), self.depth_y.clamp(0.0, 1.0))
     }
 
     /// The body rectangle and the radius its corners should use.
@@ -2041,10 +2073,14 @@ impl PillTransform {
         let radius = crate::pill_radius(width, height, inflate);
         let (bx, by, bw, bh, radius) = self.body_shape(x, y, width, height, radius);
         let alpha = crate::lerp(IDLE_BG_ALPHA, ACTIVE_BG_ALPHA, expand_t);
+        // The same gated pair the rectangle above used. A frame that did not deform has
+        // nothing for the contour to spend, and one that did has already accounted for
+        // the preference in the scales.
+        let (depth_x, depth_y) = self.engaged_depths();
         let outline = crate::contour::contour(
             crate::contour::ContourShape {
-                depth_x: self.depth_x,
-                depth_y: self.depth_y,
+                depth_x,
+                depth_y,
                 toward_x: self.toward_x,
                 toward_y: self.toward_y,
                 lean_x: self.lean_x,
@@ -2326,11 +2362,11 @@ mod tests {
         // The resting line: the ease holds the window one gap inside the edge, and
         // a request that asks for exactly that is not yet a press.
         let gap = crate::edge::EDGE_REST_GAP;
-        let at_rest = requested_edge_pressure((gap, 500.0), half, work);
+        let at_rest = requested_edge_pressure((gap, 500.0), (0.0, 0.0), half, work);
         assert_eq!(at_rest, EdgeContact::NONE, "resting must not report");
 
         // Pushing further into the edge is refused travel, and that is the press.
-        let deeper = requested_edge_pressure((gap - gap, 500.0), half, work);
+        let deeper = requested_edge_pressure((gap - gap, 500.0), (0.0, 0.0), half, work);
         assert!(
             deeper.depth_min_x > 0.0,
             "a request past the resting line must report: {deeper:?}"
@@ -2354,8 +2390,50 @@ mod tests {
 
         // No drag frame yet is not a press.
         assert_eq!(
-            requested_edge_pressure((f64::NAN, f64::NAN), half, work),
+            requested_edge_pressure((f64::NAN, f64::NAN), (0.0, 0.0), half, work),
             EdgeContact::NONE
+        );
+    }
+
+    /// The pill is not at its window's origin, and a press must not pretend it is.
+    ///
+    /// The test above uses an offset of zero, which is the one value that makes the
+    /// defect invisible: with the offset dropped the arithmetic is off by a constant,
+    /// and a constant cancels in `deeper > at_rest`. What does not cancel is the
+    /// *level*. Each pill draws a small pill inside a large transparent canvas -- 74 pt
+    /// in from the left edge on macOS at rest, centred on the other two -- and the
+    /// clamp builds its bounds from the pill, so it can start out with a negative
+    /// minimum. Measured from the origin instead, a request the clamp placed on the
+    /// resting line then reads as travel the edge refused when there was none, and the
+    /// pill reports a press while parked in the middle of its travel.
+    #[test]
+    fn requested_edge_pressure_reads_the_pill_not_the_window_origin() {
+        let work = MonitorRect::without_id(0.0, 0.0, 1920.0, 1040.0);
+        let gap = crate::edge::EDGE_REST_GAP;
+        let half = (60.0, 16.0);
+        // A pill inside a wider canvas, as the draw code reports it. The value is
+        // arbitrary but not the point: what matters is that it is not zero.
+        let offset = (60.0, 12.0);
+        // The request that puts the *painted* pill exactly on its resting line.
+        let on_the_line = (work.x + gap - offset.0, 500.0);
+        let honest = requested_edge_pressure(on_the_line, offset, half, work);
+        assert_eq!(
+            honest,
+            EdgeContact::NONE,
+            "a pill on its resting line is not pressing: {honest:?}"
+        );
+        // The same request measured from the window origin, which is the bug.
+        let from_origin = requested_edge_pressure(on_the_line, (0.0, 0.0), half, work);
+        assert!(
+            from_origin.depth_min_x > 0.0,
+            "the origin-based measure must be the one that is wrong here: {from_origin:?}"
+        );
+        // And the offset does not blunt a real press: one gap past the line still
+        // reads full depth, which is the press the drag clamp refuses.
+        let pressed = requested_edge_pressure((on_the_line.0 - gap, 500.0), offset, half, work);
+        assert!(
+            (pressed.depth_min_x - 1.0).abs() < 1e-12,
+            "a real press must still reach full depth: {pressed:?}"
         );
     }
 
@@ -4009,6 +4087,82 @@ mod tests {
         assert_eq!(rig.influence(), BoundaryInfluence::at_rest());
     }
 
+    /// A pill narrower than the clamp's floor must not panic the draw pass.
+    ///
+    /// `f64::clamp` panics when `min > max`. The ceiling here is `w * 1.25`, which
+    /// drops below the floor of `1.0` once the pill is under 0.8 px wide. The layout
+    /// never asks for that, which is exactly why it needs a test rather than a
+    /// convention: this is the paint path, and a panic there takes the pill down.
+    #[test]
+    fn a_sub_pixel_pill_clamps_instead_of_panicking() {
+        for (w, h) in [(0.0, 0.0), (0.5, 0.5), (0.79, 0.4)] {
+            let plan = body_plan_for(
+                pill_transform((1.0, 1.0), BoundaryInfluence::at_rest()),
+                (0.0, 0.0, w, h),
+                1.0,
+                0.0,
+                false,
+            );
+            let plan = plan.expect("a laid-out pill has a body");
+            assert!(
+                plan.width >= 1.0 && plan.height >= 1.0,
+                "{w}x{h} produced a body of {}x{}",
+                plan.width,
+                plan.height
+            );
+        }
+    }
+
+    /// Reduced motion must paint the rest capsule, not a dented one.
+    ///
+    /// `calm()` keeps the depths on purpose -- they carry the border lift and the ring
+    /// -- and `body_rect` gates its *local* copies on the scales. `body_plan` used to
+    /// pass the transform's ungated depths straight to `contour`, so a reduced-motion
+    /// frame painted up to `CONTOUR_DENT` of dent while the rectangle the click region
+    /// reads had not moved: the shape changed in a step, on the axis nobody had
+    /// measured, under a preference that exists to remove exactly that.
+    ///
+    /// This starts from a real press rather than from a hand-built influence, because
+    /// the defect only appears once the depths are genuinely engaged.
+    #[test]
+    fn reduced_motion_paints_the_rest_contour_not_a_dented_one() {
+        let (pill, window) = crossing_left_edge(24.0);
+        let mut rig = BoundaryRig::default();
+        rig.set_target(window_contact(pill, Some(WindowCover::of(window)), MONITOR));
+        run(&mut rig, RENDERER_STIFFNESS, 10);
+        assert!(
+            rig.influence().depth_x > 0.3,
+            "the press never engaged, so this proves nothing"
+        );
+        // The preference flips on. The depths survive in the influence, which is what
+        // keeps the ring and the border; the geometry must not.
+        let calm = rig.advance(RENDERER_STIFFNESS, 1.0 / 60.0, true);
+        assert!(calm.depth_x > 0.0, "the contact was thrown away");
+        assert_eq!((calm.scale_x, calm.scale_y), (1.0, 1.0));
+
+        let plan = body_plan_for(
+            pill_transform((1.0, 1.0), calm).with_lean(rig.lean().0, rig.lean().1),
+            (400.0, 400.0, 120.0, 32.0),
+            1.0,
+            0.0,
+            false,
+        )
+        .expect("a laid-out pill has a body");
+        let lay_out = body_plan_for(
+            pill_transform((1.0, 1.0), BoundaryInfluence::at_rest()),
+            (400.0, 400.0, 120.0, 32.0),
+            1.0,
+            0.0,
+            false,
+        )
+        .expect("a laid-out pill has a body");
+        assert!(
+            plan.outline.points().eq(lay_out.outline.points()),
+            "a calmed pill painted a silhouette a pill at rest would not"
+        );
+        assert_eq!((plan.width, plan.height), (lay_out.width, lay_out.height));
+    }
+
     /// The click region is the body, not the content rectangle.
     ///
     /// Pressing a side pulls the content rect inward on that axis, and a hit region
@@ -4018,39 +4172,45 @@ mod tests {
     /// click region reads. This compares them on a pressed frame, where they differ.
     #[test]
     fn a_pressed_frame_carries_the_body_rect_apart_from_the_content_rect() {
-        // A press on the left side of the pill: depth on x, pushing right, so the
-        // silhouette gives way on the left and the content rect follows it inward.
-        let pressed = BoundaryInfluence {
-            depth_x: 0.6,
-            toward_x: PRESS_RIGHT,
-            contact: 0.6,
-            lift: 0.6,
-            ..BoundaryInfluence::at_rest()
-        };
-        let transform = pill_transform((1.0, 1.0), pressed);
+        // A press on the left side of the pill, through the same route a renderer takes:
+        // a contact measured against a real window, sprung by the rig. Building the
+        // influence by hand got the scales wrong, and the geometry reads those.
+        let (pill, window) = crossing_left_edge(24.0);
+        let mut rig = BoundaryRig::default();
+        rig.set_target(window_contact(pill, Some(WindowCover::of(window)), MONITOR));
+        run(&mut rig, RENDERER_STIFFNESS, 10);
+        let transform =
+            pill_transform((1.0, 1.0), rig.influence()).with_lean(rig.lean().0, rig.lean().1);
         let plan = body_plan_for(transform, (400.0, 400.0, 120.0, 32.0), 1.0, 0.0, false)
             .expect("a laid-out pill has a body");
         let paint = plan.paint();
         let (body_x, body_y, body_w, body_h) = paint.body();
-        // The body rect is the footprint the layout produced: unchanged by the press,
-        // so `input::is_on_pill_at` and the click region agree on where the pill is.
+        // The press reached the geometry at all, or the comparison below is vacuous.
+        assert!(
+            body_w < 120.0,
+            "the press did not narrow the body: {body_w}"
+        );
+        // The body rect is the silhouette's footprint, which is what the user can see.
         assert_eq!(
             (body_x, body_y, body_w, body_h),
-            (400.0, 400.0, 120.0, 32.0)
+            (plan.x, plan.y, plan.width, plan.height)
         );
         assert_eq!(paint.x, plan.content.rect().0, "the content rect moved");
-        // A press narrows the content rect on the axis that gave way. The two are
-        // equal at rest, so a hit region built from the content rect would shrink by
-        // this much and leave a painted strip that dispatches nothing.
+        // A press narrows the content rect further, on the axis that gave way. The two
+        // are equal at rest, so a hit region built from the content rect would shrink
+        // by this much and leave a painted strip that dispatches nothing -- on the side
+        // the pointer is on.
         assert!(
             paint.width < body_w,
             "a pressed frame must inset the content rect it is laid out against: \
              body {body_w} vs content {}",
             paint.width
         );
+        // The un-pressed axis is untouched by the contour, so it survives the
+        // intersection intact up to the rounding of one intersection.
         assert!(
-            paint.height <= body_h,
-            "the height cannot grow past the body it is inside"
+            paint.height <= body_h + 1e-9,
+            "the un-pressed axis grew past the body it is inside"
         );
     }
 

@@ -4571,12 +4571,25 @@ describe("native gesture adapter contracts", () => {
   });
 
   it("reports Cairo's latched errors at the frame boundary with a rate limit", () => {
-    assert.match(source.gtkPill, /if let Err\(error\) = cr\.status\(\)/);
+    // Cairo latches failures in the context rather than returning them from each
+    // call, so every draw is followed by one status read at the frame boundary.
+    assert.match(source.gtkPill, /cr\.status\(\)/);
     assert.match(
       source.gtkPill,
       /last_draw_error\.get\(\).*Duration::from_secs\(2\)/,
     );
     assert.match(source.gtkPill, /last_draw_error\.set\(Some\(now\)\)/);
+    // And the mark that closes the deformation's redraw gate is inside the success
+    // arm: recording it first would tell the gate a failed frame is on screen and
+    // suppress the redraw that repairs it. Asserting the order, not the syntax, so
+    // the `if let` / `match` shape is free to change.
+    const statusAt = source.gtkPill.indexOf("cr.status()");
+    const markAt = source.gtkPill.indexOf(".mark_painted()", statusAt);
+    assert.ok(statusAt > 0, "the frame boundary must read the context status");
+    assert.ok(
+      markAt > statusAt,
+      "the painted mark must follow the success check, not precede it",
+    );
   });
 
   it("aborts failed Cairo saves before applying the frame offset", () => {

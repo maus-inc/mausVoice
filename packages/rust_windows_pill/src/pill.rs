@@ -2790,6 +2790,11 @@ struct DragPlacement {
     work_rect: MonitorRect,
     /// The painted pill's size.
     footprint: (f64, f64),
+    /// Where the painted pill sits inside the window, in window pixels. The
+    /// pressure measurement needs it to find the pill's centre from a window
+    /// origin, and it is computed here because this is where the canvas and the
+    /// window frame are both known.
+    origin_in_window: (f64, f64),
 }
 
 fn drag_placement(hwnd: HWND, state: &PillState) -> Option<DragPlacement> {
@@ -2873,6 +2878,7 @@ fn drag_placement(hwnd: HWND, state: &PillState) -> Option<DragPlacement> {
             work,
             work_rect,
             footprint: size,
+            origin_in_window: offset,
         })
     }
 }
@@ -2897,6 +2903,7 @@ fn tick_drag_frame(hwnd: HWND, state: &PillState, dt: f64) {
         work,
         work_rect,
         footprint,
+        origin_in_window,
     } = placement;
     let output = state.drag_motion.borrow_mut().advance(&DragFrame {
         pointer_x: cursor.x as f64,
@@ -2913,10 +2920,16 @@ fn tick_drag_frame(hwnd: HWND, state: &PillState, dt: f64) {
     // allowed to go; the applied origin has already been eased onto the resting
     // line, so reading pressure back from it reports zero at full press.
     state.drag_requested.set(output.requested);
+    // Both the request and the clamp are window origins, but the thing pressing the
+    // edge is the pill drawn inside the window. Feeding the origin in as if it were
+    // the pill's top-left measures a rectangle the clamp never described: the
+    // clamp's own minimum is negative by this offset, so a request parked on the
+    // resting line reads as refused travel.
     state
         .drag_edge_contact
         .set(rust_pill_shared::boundary::requested_edge_pressure(
             output.requested,
+            origin_in_window,
             (footprint.0 / 2.0, footprint.1 / 2.0),
             work_rect,
         ));

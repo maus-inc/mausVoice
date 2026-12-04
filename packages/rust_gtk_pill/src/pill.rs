@@ -272,6 +272,12 @@ fn on_reset_position(
     state_tick.drag_draw_offset_x.set(0.0);
     state_tick.drag_draw_offset_y.set(0.0);
     state_tick.drag_motion.borrow_mut().reset();
+    // The request belongs to a gesture, and this one is over. `drag_motion.reset`
+    // above clears the controller's copy, but the X11 edge measurement reads this
+    // one, which nothing else writes: leaving it holds the last request of the
+    // cancelled drag and keeps measuring a press from where the hand used to be,
+    // while the pill sits wherever the reset put it.
+    state_tick.x11_drag_requested.set((f64::NAN, f64::NAN));
     // A cancelled gesture has no drop to record, and a drag hold left armed has
     // no end time: every later placement and reconciliation would be refused.
     state_tick.save_guard.borrow_mut().drag_cancelled();
@@ -279,6 +285,16 @@ fn on_reset_position(
     state_tick.crossing.borrow_mut().reset();
     // The window a boundary was measured against is gone with the placement, so
     // the shape it produced goes too rather than persisting across the move.
+    //
+    // The window reading goes with it. The poll that fills it is gated to one
+    // query per half second, so the next frame after this reset composes the
+    // *previous* window's contact -- an edge the pill has just been moved away
+    // from -- with the new screen edge, up to half a second before the poll
+    // replaces it. The screen-edge half is recomputed every frame and clears
+    // itself; the window half has no such path.
+    state_tick
+        .boundary_window
+        .set(rust_pill_shared::boundary::WindowContact::NONE);
     state_tick.boundary.borrow_mut().reset();
     state_tick.has_saved_position.set(false);
     state_tick.saved_display_id.set(None);
@@ -702,15 +718,24 @@ fn wire_entry_and_keys(wiring: Wiring) {
         // What just reached the screen, for the boundary rig's redraw gate. Recorded
         // here and not in the tick: marking before the draw pass consumes the change
         // and the deformed frame is then considered painted and never redrawn.
-        state_draw.boundary.borrow().mark_painted();
-        if let Err(error) = cr.status() {
-            let now = Instant::now();
-            if last_draw_error
-                .get()
-                .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(2))
-            {
-                eprintln!("pill drawing failed: {error}");
-                last_draw_error.set(Some(now));
+        //
+        // Only once the context says the frame was drawn. Cairo reports failures
+        // through `status()` rather than by returning them from each call, so a
+        // surface that could not be painted reaches here looking exactly like one
+        // that was. Recording the mark first tells the gate the deformed frame is on
+        // screen and suppresses the redraw that would have repaired it, which turns a
+        // transient surface error into a permanently wrong shape.
+        match cr.status() {
+            Ok(()) => state_draw.boundary.borrow().mark_painted(),
+            Err(error) => {
+                let now = Instant::now();
+                if last_draw_error
+                    .get()
+                    .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(2))
+                {
+                    eprintln!("pill drawing failed: {error}");
+                    last_draw_error.set(Some(now));
+                }
             }
         }
         let shape_is_stale = state_draw.tooltip_width.get() != width_before
@@ -771,8 +796,14 @@ fn clear_pin_if_released(state: &Rc<PillState>, window: &gtk::Window, mask: gdk:
 /// the idle body. Typing, a transcript under review and assistant mode all own
 /// the surface, and a drag would pull it out from under whatever is waiting for
 /// an answer.
+///
+/// `owns_panel` is the test, not `assistant_active`: a transcript under review
+/// owns the panel with no assistant session open, and testing the session left
+/// the one surface that is waiting for the user's answer as the one the hand
+/// could drag away. `Phase::Idle` does not cover it either -- the review does
+/// not change the phase.
 fn drag_available(state: &PillState) -> bool {
-    state.phase.get() == Phase::Idle && !state.assistant_active.get()
+    state.phase.get() == Phase::Idle && !state.owns_panel()
 }
 
 /// Turn the held press into a drag.
@@ -2386,12 +2417,23 @@ fn screen_edge_contact(
     // The drawn pill, in root pixels, measured the way the renderer draws it: the
     // canvas is several times the pill and would report a press while the pill is
     // still far from anything.
-    let (_, _, pw, ph) =
+    let (px, py, pw, ph) =
         draw::pill_position(state, state.draw_width.get(), state.draw_height.get());
+    // Where that pill sits inside the toplevel. The clamp in `x11.rs` subtracts it
+    // (`footprint_bounds`), so the bounds the request was clamped to describe the
+    // pill, not the canvas corner. The canvas is 600 px wide around a pill of 120
+    // at rest, so most of what the origin names is not pill at all: measured from
+    // the origin, a pill parked exactly on its resting line reads as pressed.
+    let (ox, oy) = state.content_offset();
     let pill = (pw * scale, ph * scale);
-    // The request is a window origin, so the centre is that origin plus half the
-    // pill -- the same relationship the drag clamp holds.
-    let centre = (request_x + pw * scale / 2.0, request_y + ph * scale / 2.0);
+    let offset = ((ox + px) * scale, (oy + py) * scale);
+    // The request is a window origin, so the centre is that origin plus the pill's
+    // own offset inside the window plus half the pill -- the same relationship the
+    // drag clamp holds.
+    let centre = (
+        request_x + offset.0 + pill.0 / 2.0,
+        request_y + offset.1 + pill.1 / 2.0,
+    );
     edge_pressure(centre, pill, work, scale)
 }
 
@@ -3811,20 +3853,35 @@ mod painted_deformation_tests {
             },
         );
 
-        // Meeting the right edge: the right edge moves in far more than the left.
+        // Meeting the right edge: the right edge moves in and the left does not
+        // follow it out.
+        //
+        // The second half is not a formality. The opposite edge measures exactly
+        // zero here, so a comparison written as `press > yield * 2.0` is satisfied by
+        // any `yield` at or below zero -- including the one a shape that bulges the
+        // far side outward would produce, which is the failure this test is named
+        // for. Stated as a floor it has to be honest about the sign.
         let right_press = rest_right - (right.0 + right.2);
         let right_yield = right.0 - rest_x;
         assert!(
-            right_press > right_yield * 2.0,
-            "pressing right must favour the right edge: in {right_press}, gave {right_yield}"
+            right_press > 1.0,
+            "pressing right must move the right edge in: {right_press}"
+        );
+        assert!(
+            right_yield.abs() <= 0.5,
+            "the far edge must stay put, not travel outward: {right_yield}"
         );
         // And the mirror image for the other side, which a side-agnostic shape
         // cannot produce.
         let left_press = left.0 - rest_x;
         let left_yield = rest_right - (left.0 + left.2);
         assert!(
-            left_press > left_yield * 2.0,
-            "pressing left must favour the left edge: in {left_press}, gave {left_yield}"
+            left_press > 1.0,
+            "pressing left must move the left edge in: {left_press}"
+        );
+        assert!(
+            left_yield.abs() <= 0.5,
+            "the far edge must stay put, not travel outward: {left_yield}"
         );
         // Both sides still agree with each other, so neither direction is privileged.
         assert!((right_press - left_press).abs() <= 1.5);
