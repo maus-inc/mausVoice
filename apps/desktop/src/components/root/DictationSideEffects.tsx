@@ -1841,9 +1841,10 @@ export const DictationSideEffects = () => {
         // microphone being free, which is the wait this whole split removes. A
         // write that fails retries inside `sendPhaseToPill`, and that retry is
         // dropped if a newer phase has been issued by then.
-        const loadingAnnounce = sendPhaseToPill("loading");
+        sendPhaseToPill("loading").catch((error: unknown) => {
+          getLogger().warning(`Failed to announce the loading phase: ${error}`);
+        });
         const outAudio = await stopped;
-        void loadingAnnounce;
         getLogger().verbose(
           `Recording stopped (samples=${outAudio?.samples?.length ?? 0})`,
         );

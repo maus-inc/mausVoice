@@ -130,9 +130,7 @@ describe("stop path pill ordering", () => {
     const body = captureBody();
     // The phase write is not one of the promises the handoff waits on.
     expect(body).not.toMatch(/Promise\.all\(\[[^\]]*sendPhaseToPill/s);
-    expect(body).toContain(
-      'const loadingAnnounce = sendPhaseToPill("loading")',
-    );
+    expect(body).toContain('sendPhaseToPill("loading").catch(');
     expect(body).not.toContain('await sendPhaseToPill("loading")');
     // The native stop is recorded when it resolves, not after the label.
     expect(body.indexOf('record("native-stopped")')).toBeLessThan(
