@@ -470,7 +470,7 @@ const toneToConfig = (tone: Tone): ToneConfig => {
 };
 
 /** The style a dictation takes when the caller named none. */
-export const DEFAULT_TONE_ID = "default";
+const DEFAULT_TONE_ID = "default";
 
 /**
  * The tone a request actually styles with. A request that names no tone takes

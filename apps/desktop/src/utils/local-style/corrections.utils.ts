@@ -321,25 +321,20 @@ const collectPhraseRepeats = (search: RepeatSearch): PhraseRepeat[] => {
   return repeats;
 };
 
-/** Keep every part that no cut covers, with the cuts in ascending order. */
+type Cut = { cutStart: number; cutEnd: number };
+
+const withinCut = (cuts: ReadonlyArray<Cut>, start: number): boolean =>
+  cuts.some((cut) => start >= cut.cutStart && start < cut.cutEnd);
+
+/** Keep every part that no cut covers. */
 const partsOutsideCuts = (
   parts: readonly string[],
   offsets: readonly number[],
-  cuts: ReadonlyArray<{ cutStart: number; cutEnd: number }>,
-): string[] => {
-  const kept: string[] = [];
-  let cutIndex = 0;
-  for (let index = 0; index < parts.length; index += 1) {
-    const start = offsets[index] ?? 0;
-    while (cutIndex < cuts.length && (cuts[cutIndex]?.cutEnd ?? 0) <= start) {
-      cutIndex += 1;
-    }
-    const cut = cuts[cutIndex];
-    if (cut && start >= cut.cutStart && start < cut.cutEnd) continue;
-    kept.push(parts[index] ?? "");
-  }
-  return kept;
-};
+  cuts: ReadonlyArray<Cut>,
+): string[] =>
+  parts.filter(
+    (_part, index) => !withinCut(cuts, offsets[index] ?? 0),
+  ) as string[];
 
 /** Move every span that starts after a cut back by the characters the cuts removed. */
 const shiftSpans = (
