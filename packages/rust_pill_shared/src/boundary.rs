@@ -2545,7 +2545,9 @@ mod tests {
         );
 
         // The view's raw `fy` puts the centre `win_h - fy - ph - fy` away from the
-        // honest one -- here 40 px, far more than the gap, so it reads as a press.
+        // honest one. That is 400 px here -- the pill's 80 px bottom offset against a
+        // raw `fy` of 480 -- which is two orders of magnitude past the gap, so it
+        // cannot be a near miss.
         let from_view_offset =
             requested_edge_pressure(requested, (fx, fy), (pw / 2.0, half_ph), work);
         let drift = (win_h - fy - ph - fy).abs();
