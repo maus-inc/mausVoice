@@ -24,7 +24,7 @@ The feature is off by default. Turn it on in **Settings → Dictation → Voice 
 4. Turn on **Hands-free voice activation**.
 5. Choose a **sensitivity** level.
 
-A phrase needs at least two characters and at least one letter. The start and stop phrases must differ.
+A phrase needs 2 to 64 characters and at least one letter or number. The start and stop phrases must differ.
 
 ## How recognition works
 
@@ -34,7 +34,7 @@ The spoken phrase is removed from the recording and the transcript, so it does n
 
 ## Accents and languages
 
-Recognition compares normalised text from SenseVoice, so it is not tied to one accent. The model supports English, Mandarin, Cantonese, Japanese and Korean, and the phrase matcher currently sends English. Accented English, including Nigerian English, depends on how the model was trained. Test your phrase with **Test**, and if it is not recognised, record three samples, try a different wording, or use the High sensitivity level.
+Recognition compares normalised text from SenseVoice, so it is not tied to one accent. The model supports English, Mandarin, Cantonese, Japanese and Korean, and the phrase matcher sends your configured dictation language. Accented English, including Nigerian English, depends on how the model was trained. Test your phrase with **Test**, and if it is not recognised, record three samples, try a different wording, or use the High sensitivity level.
 
 ## Sensitivity
 

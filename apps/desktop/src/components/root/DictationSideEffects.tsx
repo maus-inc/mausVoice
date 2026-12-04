@@ -1463,7 +1463,14 @@ export const DictationSideEffects = () => {
   const dictationController = useMemo(() => {
     const activation = bindRecordingActivation(
       async (claim) => {
-        await revealPillForVisualCue(revealPillForActivityIfHidden);
+        // The visual feedback preference belongs to a voice-activated start.
+        // A manual hotkey always reveals the pill, as it did before voice
+        // activation existed.
+        if (voiceOriginRef.current) {
+          await revealPillForVisualCue(revealPillForActivityIfHidden);
+        } else {
+          await revealPillForActivityIfHidden();
+        }
         await startDictationRecording(claim);
       },
       () => recordingOperationRef.current,

@@ -90,6 +90,10 @@ pub struct VoiceActivationMachine {
     last_wake: Option<Instant>,
     last_stop: Option<Instant>,
     last_reason: Option<UnavailableReason>,
+    /// The stop boundary already published for the current take. A stop that
+    /// never reaches the recorder is re-emitted with this value, not
+    /// `u64::MAX`, so the audio before the phrase is kept.
+    stop_boundary: Option<u64>,
 }
 
 impl VoiceActivationMachine {
@@ -100,6 +104,7 @@ impl VoiceActivationMachine {
             last_wake: None,
             last_stop: None,
             last_reason: None,
+            stop_boundary: None,
         }
     }
 
@@ -151,6 +156,7 @@ impl VoiceActivationMachine {
         self.last_wake = None;
         self.last_stop = None;
         self.last_reason = None;
+        self.stop_boundary = None;
     }
 
     fn enable(&mut self) {
@@ -167,6 +173,7 @@ impl VoiceActivationMachine {
             self.state = VaState::Armed;
             self.last_wake = None;
             self.last_stop = None;
+            self.stop_boundary = None;
         }
     }
 
@@ -175,6 +182,7 @@ impl VoiceActivationMachine {
             && cooldown_elapsed(self.last_wake, now, self.profile.wake_cooldown)
         {
             self.last_wake = Some(now);
+            self.stop_boundary = None;
             self.state = VaState::WakeDetected;
             effects.push(Effect::StartDictation {
                 keep_from_sample: phrase_end_sample,
@@ -199,6 +207,7 @@ impl VoiceActivationMachine {
             && cooldown_elapsed(self.last_stop, now, self.profile.stop_cooldown)
         {
             self.last_stop = Some(now);
+            self.stop_boundary = Some(phrase_start_sample);
             self.state = VaState::StopDetected;
             effects.push(Effect::StopDictation {
                 keep_to_sample: phrase_start_sample,
@@ -215,6 +224,7 @@ impl VoiceActivationMachine {
     fn finalised(&mut self) {
         if matches!(self.state, VaState::Finalising | VaState::StopDetected) {
             self.state = VaState::Armed;
+            self.stop_boundary = None;
         }
     }
 
@@ -230,6 +240,10 @@ impl VoiceActivationMachine {
         ) {
             effects.push(Effect::StopDictation {
                 keep_to_sample: u64::MAX,
+            });
+        } else if self.state == VaState::StopDetected {
+            effects.push(Effect::StopDictation {
+                keep_to_sample: self.stop_boundary.unwrap_or(u64::MAX),
             });
         }
         self.last_reason = Some(reason);
@@ -490,6 +504,30 @@ mod tests {
         let effects = machine.reduce(VaEvent::Failed(UnavailableReason::Worker), now);
         assert!(effects.contains(&Effect::StopDictation {
             keep_to_sample: u64::MAX
+        }));
+        assert_eq!(machine.state(), VaState::Unavailable);
+    }
+
+    #[test]
+    fn failure_while_stopping_reemits_the_stop_boundary() {
+        let mut machine = machine();
+        let now = Instant::now();
+        machine.reduce(
+            VaEvent::WakeDetected {
+                phrase_end_sample: 1_600,
+            },
+            now,
+        );
+        machine.reduce(VaEvent::Started, now);
+        machine.reduce(
+            VaEvent::StopDetected {
+                phrase_start_sample: 8_000,
+            },
+            now,
+        );
+        let effects = machine.reduce(VaEvent::Failed(UnavailableReason::Worker), now);
+        assert!(effects.contains(&Effect::StopDictation {
+            keep_to_sample: 8_000
         }));
         assert_eq!(machine.state(), VaState::Unavailable);
     }

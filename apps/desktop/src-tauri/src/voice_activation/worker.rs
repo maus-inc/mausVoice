@@ -27,6 +27,45 @@ pub const TARGET_RATE: u32 = 16_000;
 /// crashed or disconnected sidecar then surfaces to the UI instead of leaving
 /// the state machine armed with no working audio path.
 const MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES: u32 = 3;
+
+/// Consecutive sidecar failures. The count is cleared only by a successful
+/// request, so a worker that reached the threshold recovers on the next good
+/// request instead of staying unavailable.
+#[derive(Default)]
+struct FailureCounter {
+    consecutive: u32,
+}
+
+impl FailureCounter {
+    fn record(&mut self) -> bool {
+        self.consecutive += 1;
+        self.consecutive >= MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES
+    }
+
+    fn succeeded(&mut self) -> bool {
+        let was_failing = self.consecutive > 0;
+        self.consecutive = 0;
+        was_failing
+    }
+
+    fn next_attempt(&self) -> u32 {
+        self.consecutive.saturating_add(1)
+    }
+}
+
+/// A successful request takes the worker out of `Unavailable` only when the
+/// last failure was the sidecar itself. A microphone or model failure needs
+/// the user to restart the feature.
+fn should_recover(
+    failures: &mut FailureCounter,
+    state: VaState,
+    reason: Option<UnavailableReason>,
+) -> bool {
+    failures.succeeded()
+        && state == VaState::Unavailable
+        && reason == Some(UnavailableReason::Worker)
+}
+
 /// 100 ms at 16 kHz. Batching keeps the loopback request rate low without
 /// adding a perceptible delay to a segment that already waits for VAD silence.
 const APPEND_BATCH_SAMPLES: usize = 1_600;
@@ -208,7 +247,7 @@ struct Worker {
     pending: Vec<f32>,
     maps: Vec<ChunkMap>,
     sidecar_samples: u64,
-    consecutive_failures: u32,
+    failures: FailureCounter,
     wake_since: Option<Instant>,
     was_manual: bool,
 }
@@ -271,11 +310,14 @@ impl Worker {
         let batch = std::mem::take(&mut self.pending);
         match self.client.append_chunk(&self.session_id, &batch) {
             Ok(segments) => {
-                if self.consecutive_failures > 0 && self.machine.state() == VaState::Unavailable {
+                if should_recover(
+                    &mut self.failures,
+                    self.machine.state(),
+                    self.machine.last_reason(),
+                ) {
                     self.publish(VaEvent::Recover);
                     self.publish(VaEvent::Ready);
                 }
-                self.consecutive_failures = 0;
                 self.process_segments(&segments);
             }
             Err(error) => {
@@ -286,7 +328,7 @@ impl Worker {
                 }
                 log::warn!(
                     "voice activation request failed ({}/{MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES}): {error}",
-                    self.consecutive_failures + 1
+                    self.failures.next_attempt()
                 );
                 self.record_failure();
             }
@@ -318,11 +360,7 @@ impl Worker {
     /// threshold is reached, so the UI never shows an armed detector with no
     /// working audio path.
     fn record_failure(&mut self) {
-        self.consecutive_failures += 1;
-        if self.consecutive_failures >= MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES
-            && self.machine.state() != VaState::Unavailable
-        {
-            self.consecutive_failures = 0;
+        if self.failures.record() && self.machine.state() != VaState::Unavailable {
             self.publish(VaEvent::Failed(UnavailableReason::Worker));
         }
     }
@@ -383,7 +421,7 @@ fn run(
         pending: Vec::new(),
         maps: Vec::new(),
         sidecar_samples: 0,
-        consecutive_failures: 0,
+        failures: FailureCounter::default(),
         wake_since: None,
         was_manual: false,
     };
@@ -559,6 +597,9 @@ fn handle_stop(
 
 /// How long the machine waits for a confirmed recording before giving up.
 const START_CONFIRM_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the machine waits for the recorder to stop after a stop phrase. A
+/// missed stop event must not leave the worker stuck in `StopDetected`.
+const STOP_CONFIRM_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Reconciles the lifecycle with the recorder's actual state.
 ///
@@ -566,7 +607,9 @@ const START_CONFIRM_TIMEOUT: Duration = Duration::from_secs(5);
 /// did. This polls the recorder so `Dictating` is entered only once a recording
 /// is real, and `Armed` is restored only once the recording has actually
 /// stopped. A start that never lands times out into `Unavailable`, which the UI
-/// already surfaces, instead of silently ignoring every later wake phrase.
+/// already surfaces, instead of silently ignoring every later wake phrase. A
+/// stop that never reaches the recorder times out the same way and re-emits
+/// the boundary, so the take ends instead of hanging in `StopDetected`.
 fn reconcile_recording(
     app: &AppHandle,
     state: &Arc<Mutex<VaState>>,
@@ -591,9 +634,20 @@ fn reconcile_recording(
             }
         }
         VaState::StopDetected => {
-            *wake_since = None;
+            let since = *wake_since.get_or_insert_with(Instant::now);
             if !recorder.is_recording() {
+                *wake_since = None;
                 publish(app, state, machine, VaEvent::Finalised);
+            } else if since.elapsed() >= STOP_CONFIRM_TIMEOUT {
+                // The stop event was lost or the recorder refused to stop.
+                // `fail` re-emits the stop with the boundary already published.
+                *wake_since = None;
+                publish(
+                    app,
+                    state,
+                    machine,
+                    VaEvent::Failed(UnavailableReason::Worker),
+                );
             }
         }
         VaState::Dictating => {
@@ -679,7 +733,10 @@ fn publish(
 
 #[cfg(test)]
 mod tests {
-    use super::{map_device, prune_maps, ChunkMap};
+    use super::{
+        map_device, prune_maps, should_recover, ChunkMap, FailureCounter, UnavailableReason,
+        VaState,
+    };
 
     fn map(sidecar_start: u64, sidecar_len: u64, device_start: u64, device_len: u64) -> ChunkMap {
         ChunkMap {
@@ -712,6 +769,35 @@ mod tests {
     #[test]
     fn a_sample_before_the_map_has_no_boundary() {
         assert_eq!(map_device(10, &[]), None);
+    }
+
+    #[test]
+    fn recovery_needs_a_worker_failure_and_a_success() {
+        let mut failures = FailureCounter::default();
+        assert!(!failures.record());
+        assert!(!failures.record());
+        assert!(failures.record());
+        assert!(should_recover(
+            &mut failures,
+            VaState::Unavailable,
+            Some(UnavailableReason::Worker)
+        ));
+        assert!(!should_recover(
+            &mut failures,
+            VaState::Unavailable,
+            Some(UnavailableReason::Worker)
+        ));
+    }
+
+    #[test]
+    fn a_non_worker_failure_does_not_recover_on_success() {
+        let mut failures = FailureCounter::default();
+        failures.record();
+        assert!(!should_recover(
+            &mut failures,
+            VaState::Unavailable,
+            Some(UnavailableReason::Microphone)
+        ));
     }
 
     #[test]
