@@ -4606,14 +4606,12 @@ describe("native gesture adapter contracts", () => {
     // numbers now arrive through `BodyPaint`, whose `paint()` reads `content` and
     // nothing else, so the guarantee is asserted once in the shared crate and here as
     // "the renderer takes the shared paint, not its own field reads".
-    assert.match(
-      source.gtkDraw,
-      /let rust_pill_shared::boundary::BodyPaint \{\s*x: bx,/,
-    );
+    assert.match(source.gtkDraw, /let \(bx, by, bw, bh, fill\) = paint\.cols\(\);/);
     // `paint()` is no longer called at the call site: `body_paint_for` unpacks it, so
-    // the guarantee that the renderer takes the shared paint is now the destructure
-    // itself -- assert that, and that the renderer never re-derives the numbers.
-    assert.match(source.gtkDraw, /\} = paint;/);
+    // the guarantee that the renderer takes the shared paint is now the one-line
+    // destructure of it -- assert that, and that the renderer never re-derives the
+    // numbers from the plan's own fields.
+    assert.match(source.gtkDraw, /let \(bx, by, bw, bh, fill\) = paint\.cols\(\);/);
     assert.doesNotMatch(
       source.gtkDraw,
       /plan\.content\.(?:x|y|width|height)/,
@@ -4641,10 +4639,7 @@ describe("native gesture adapter contracts", () => {
       source.windowsDraw,
       /let Some\(\(transform, plan, paint\)\) =\s*\s*rust_pill_shared::boundary::body_paint_for\(/,
     );
-    assert.match(
-      source.windowsDraw,
-      /let rust_pill_shared::boundary::BodyPaint \{\s*x: bx,/,
-    );
+    assert.match(source.windowsDraw, /let \(bx, by, bw, bh, fill\) = paint\.cols\(\);/);
     assert.match(source.windowsDraw, /gfx\.fill_contour\(&plan\.outline, /);
     assert.match(source.windowsDraw, /gfx\.stroke_contour\(\s*&plan\.outline\.inset\(0\.5\)/);
     assert.match(source.windowsDraw, /pill_position\(state, ww, wh\),/);

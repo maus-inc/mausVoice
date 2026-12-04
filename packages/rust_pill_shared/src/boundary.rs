@@ -1682,6 +1682,16 @@ pub struct BodyPaint {
     pub fill: [f64; 4],
 }
 
+impl BodyPaint {
+    /// The rectangle and fill as one tuple, for the renderers that take their numbers
+    /// one at a time. Destructuring five fields is five lines in each of the three
+    /// `draw_pill`s and the same five in all of them; this is one line, and it is the
+    /// same tuple the layout already produces.
+    pub fn cols(&self) -> (f64, f64, f64, f64, [f64; 4]) {
+        (self.x, self.y, self.width, self.height, self.fill)
+    }
+}
+
 impl BodyPlan {
     /// What the content is laid out against and what fills the silhouette.
     ///

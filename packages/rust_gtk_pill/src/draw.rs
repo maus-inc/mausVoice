@@ -240,13 +240,7 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     else {
         return;
     };
-    let rust_pill_shared::boundary::BodyPaint {
-        x: bx,
-        y: by,
-        width: bw,
-        height: bh,
-        fill,
-    } = paint;
+    let (bx, by, bw, bh, fill) = paint.cols();
 
     trace_contour(cr, &plan.outline);
     cr.set_source_rgba(fill[0], fill[1], fill[2], fill[3]);

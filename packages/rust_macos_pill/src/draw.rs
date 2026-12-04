@@ -185,13 +185,7 @@ fn draw_pill(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     else {
         return;
     };
-    let rust_pill_shared::boundary::BodyPaint {
-        x: bx,
-        y: by,
-        width: bw,
-        height: bh,
-        fill,
-    } = paint;
+    let (bx, by, bw, bh, fill) = paint.cols();
     let body_radius = plan.radius;
 
     trace_contour(ctx, &plan.outline);

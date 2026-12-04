@@ -191,13 +191,7 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     else {
         return;
     };
-    let rust_pill_shared::boundary::BodyPaint {
-        x: bx,
-        y: by,
-        width: bw,
-        height: bh,
-        fill,
-    } = paint;
+    let (bx, by, bw, bh, fill) = paint.cols();
 
     gfx.fill_contour(&plan.outline, fill);
     // The border follows the silhouette inset by half a pixel, so a dented pill gets
