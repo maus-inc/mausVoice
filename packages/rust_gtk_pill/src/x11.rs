@@ -2090,12 +2090,8 @@ mod boundary_window_tests {
     fn an_override_redirect_popup_is_not_a_window_edge() {
         // Menus, tooltips and dropdowns are override-redirect root children. A
         // context menu opening under the pill must not make it deform.
-        assert!(!is_boundary_window(
-            None, 3, VIEWABLE, DRAWS, 200, 300, true
-        ));
-        assert!(is_boundary_window(
-            None, 3, VIEWABLE, DRAWS, 200, 300, false
-        ));
+        assert!(!is_boundary_window(None, 3, VIEWABLE, DRAWS, 200, 300, true));
+        assert!(is_boundary_window(None, 3, VIEWABLE, DRAWS, 200, 300, false));
         // Every other rule still applies on top of it.
         assert!(!is_boundary_window(None, 3, 0, DRAWS, 200, 300, true));
         assert!(!is_boundary_window(Some(3), 3, VIEWABLE, DRAWS, 200, 300, false));
@@ -2136,14 +2132,21 @@ mod boundary_window_tests {
     fn containment_survives_a_negative_origin_and_an_overflowing_extent() {
         // A monitor to the left of the primary puts windows at a negative origin.
         let left_of_primary = (-1920, 100, 1920, 1080);
+        assert!(rect_contains(left_of_primary, (-1000.0, 500.0)));
+        assert!(!rect_contains(left_of_primary, (10.0, 500.0)));
+        // A corrupt extent must not wrap around into a false hit.
+        let absurd = (0, 0, c_int::MAX, c_int::MAX);
+        assert!(!rect_contains(absurd, (1e12, 1.0)));
+    }
+
     /// A probe that only touches a window still selects it.
     ///
     /// The probe is the area the pill can be felt in, so a window whose edge is
-    /// exactly at the probe's edge is the boundary the pill is about to press. Zero
-    /// overlap area is not zero contact, and answering `false` there would leave the
-    /// approach response dark for the one frame it matters most. A probe that is
-    /// entirely clear of the window still has to be rejected, or every window on the
-    /// screen would answer.
+    /// exactly at the probe's edge is the boundary the pill is about to press.
+    /// Zero overlap area is not zero contact, and answering `false` there would
+    /// leave the approach response dark for the one frame it matters most. A
+    /// probe that is entirely clear of the window still has to be rejected, or
+    /// every window on the screen would answer.
     #[test]
     fn a_touching_probe_meets_a_window_and_a_clear_one_does_not() {
         let window = (100, 100, 200, 200);
@@ -2160,13 +2163,6 @@ mod boundary_window_tests {
         assert!(!rect_meets(window, (150.0, 301.0, 20.0, 20.0)));
         // An inverted probe describes nothing and matches nothing.
         assert!(!rect_meets(window, (150.0, 150.0, -5.0, 20.0)));
-    }
-
-        assert!(rect_contains(left_of_primary, (-1000.0, 500.0)));
-        assert!(!rect_contains(left_of_primary, (10.0, 500.0)));
-        // A corrupt extent must not wrap around into a false hit.
-        let absurd = (0, 0, c_int::MAX, c_int::MAX);
-        assert!(!rect_contains(absurd, (1e12, 1.0)));
     }
 }
 
