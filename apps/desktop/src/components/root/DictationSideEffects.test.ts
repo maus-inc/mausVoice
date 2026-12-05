@@ -646,18 +646,18 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
 describe("createPhaseBookkeeper", () => {
   it("records each issued phase on success", () => {
     const bookkeeper = createPhaseBookkeeper();
-    const first = bookkeeper.issue();
+    const first = bookkeeper.issue("loading");
     bookkeeper.markSent(first, "loading");
     expect(bookkeeper.getLastSent()).toBe("loading");
-    const second = bookkeeper.issue();
+    const second = bookkeeper.issue("idle");
     bookkeeper.markSent(second, "idle");
     expect(bookkeeper.getLastSent()).toBe("idle");
   });
 
   it("ignores a stale completion that resolves after a newer phase", () => {
     const bookkeeper = createPhaseBookkeeper();
-    const stale = bookkeeper.issue();
-    const latest = bookkeeper.issue();
+    const stale = bookkeeper.issue("loading");
+    const latest = bookkeeper.issue("idle");
     bookkeeper.markSent(stale, "loading");
     expect(bookkeeper.getLastSent()).toBeNull();
     bookkeeper.markSent(latest, "idle");
@@ -668,19 +668,59 @@ describe("createPhaseBookkeeper", () => {
     // A failed send retries only while its sequence is still the newest: a late
     // idle retry must not repaint a pill whose next stop already began.
     const bookkeeper = createPhaseBookkeeper();
-    const first = bookkeeper.issue();
+    const first = bookkeeper.issue("loading");
     expect(bookkeeper.isLatest(first)).toBe(true);
-    const second = bookkeeper.issue();
+    const second = bookkeeper.issue("idle");
     expect(bookkeeper.isLatest(first)).toBe(false);
     expect(bookkeeper.isLatest(second)).toBe(true);
   });
 
-  it("keeps the previous phase when a send fails so the heartbeat retries", () => {
+  it("tells the heartbeat an acknowledged idle is settled", () => {
     const bookkeeper = createPhaseBookkeeper();
-    const first = bookkeeper.issue();
-    bookkeeper.markSent(first, "loading");
-    bookkeeper.issue();
-    expect(bookkeeper.getLastSent()).toBe("loading");
+    const idle = bookkeeper.issue("idle");
+    expect(bookkeeper.isIdleSettled()).toBe(false);
+    bookkeeper.markSent(idle, "idle");
+    expect(bookkeeper.isIdleSettled()).toBe(true);
+    expect(bookkeeper.isIdleInFlight()).toBe(false);
+  });
+
+  it("tells the heartbeat an idle still on its way is pending", () => {
+    // The heartbeat must not stack a second write behind one in flight, and must
+    // not treat the silence as failure either.
+    const bookkeeper = createPhaseBookkeeper();
+    bookkeeper.issue("loading");
+    bookkeeper.issue("idle");
+    expect(bookkeeper.isIdleInFlight()).toBe(true);
+    expect(bookkeeper.isIdleSettled()).toBe(false);
+  });
+
+  it("does not read a failed idle as settled, so the heartbeat repairs it", () => {
+    const bookkeeper = createPhaseBookkeeper();
+    const loading = bookkeeper.issue("loading");
+    bookkeeper.markSent(loading, "loading");
+    const idle = bookkeeper.issue("idle");
+    // Both attempts failed: the pill is still on loading and the acknowledged
+    // phase before this one says nothing about it.
+    bookkeeper.markFailed(idle);
+    expect(bookkeeper.isIdleSettled()).toBe(false);
+    expect(bookkeeper.isIdleInFlight()).toBe(false);
+    expect(bookkeeper.getLastSent()).toBeNull();
+  });
+
+  it("does not let a late acknowledgement of an older idle hide a failed one", () => {
+    // The stop that dispatches loading without awaiting it can have its
+    // acknowledgement arrive after the idle that followed. That acknowledgement
+    // is ignored, as it must be, and the idle then fails: the pill stays on
+    // loading, and the heartbeat has to see that.
+    const bookkeeper = createPhaseBookkeeper();
+    const earlierIdle = bookkeeper.issue("idle");
+    bookkeeper.markSent(earlierIdle, "idle");
+    const loading = bookkeeper.issue("loading");
+    const idle = bookkeeper.issue("idle");
+    bookkeeper.markSent(loading, "loading");
+    bookkeeper.markFailed(idle);
+    expect(bookkeeper.isIdleSettled()).toBe(false);
+    expect(bookkeeper.isIdleInFlight()).toBe(false);
   });
 });
 

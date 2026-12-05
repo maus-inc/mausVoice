@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { AppTarget } from "@maus-inc/types";
+import { AppTarget, type StylingMode } from "@maus-inc/types";
 import { delayed } from "@maus-inc/utilities";
 import dayjs from "dayjs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -195,6 +195,7 @@ import {
 import {
   createDictationLifecycleLog,
   recordDictationLifecycle,
+  type DictationLifecycleEvent,
   type DictationLifecycleTrace,
 } from "../../utils/dictation-lifecycle";
 import { resolvePillWindowSize } from "../../utils/pill-window-size.utils";
@@ -612,28 +613,61 @@ export const formatReviewPersistenceFailure = (
 };
 
 export type PhaseBookkeeper = {
-  issue: () => number;
+  issue: (phase: OverlayPhase) => number;
   /** False once a newer phase has been issued, so a retry cannot overtake it. */
   isLatest: (seq: number) => boolean;
   markSent: (seq: number, phase: OverlayPhase) => void;
+  /** Every attempt at this write failed, so the phase is not on the pill. */
+  markFailed: (seq: number) => void;
   getLastSent: () => OverlayPhase | null;
+  /** The newest write landed as an idle: the pill is known to be idle. */
+  isIdleSettled: () => boolean;
+  /** An idle write is issued and has neither landed nor failed yet. */
+  isIdleInFlight: () => boolean;
 };
 
+/**
+ * What the reconciliation heartbeat needs to know.
+ *
+ * `getLastSent` answers with the phase the pill last *acknowledged*, and that
+ * answer stops describing the pill the moment a newer write is issued. An
+ * acknowledgement that arrives after a newer phase is ignored -- it has to be,
+ * or it would repaint -- and a newer write that fails leaves the older answer
+ * standing. A stop that dispatches its loading phase and then issues an idle
+ * that fails twice therefore still reads as "idle acknowledged" and the
+ * heartbeat never repairs the pill, which stays on loading. So the heartbeat
+ * asks about the newest write instead: settled as idle, or still in flight.
+ */
 export const createPhaseBookkeeper = (): PhaseBookkeeper => {
   let issued = 0;
+  let lastIssued: OverlayPhase | null = null;
   let lastSent: OverlayPhase | null = null;
+  const inFlight = new Set<number>();
   return {
-    issue: () => {
+    issue: (phase) => {
       issued += 1;
+      lastIssued = phase;
+      inFlight.add(issued);
       return issued;
     },
     isLatest: (seq) => seq === issued,
     markSent: (seq, phase) => {
+      inFlight.delete(seq);
       if (seq === issued) {
         lastSent = phase;
       }
     },
+    markFailed: (seq) => {
+      inFlight.delete(seq);
+      // The older acknowledgement describes a pill this write was meant to
+      // change, so it is no longer an answer about the newest phase.
+      if (seq === issued) {
+        lastSent = null;
+      }
+    },
     getLastSent: () => lastSent,
+    isIdleSettled: () => lastIssued === "idle" && lastSent === "idle",
+    isIdleInFlight: () => lastIssued === "idle" && inFlight.has(issued),
   };
 };
 
@@ -1206,6 +1240,8 @@ type DictationTake = CancellableDictationTake & {
   tones: { start: string | null; stop: string | null };
   /** Manual selection at stop, so a later switch cannot restyle this take. */
   liveSelectedToneId: string | null;
+  /** Styling mode at stop, for the same reason as the selection above. */
+  stylingModeAtStop: StylingMode;
   /**
    * The local-data clear generation at capture. A clear while this take is
    * finalizing must stop its History write: the grant was given before it.
@@ -1625,7 +1661,7 @@ export const DictationSideEffects = () => {
     lastPhaseSentRef.current = phase;
     if (phase === "idle") sendPillStageText(null);
     const bookkeeper = phaseBookkeeperRef.current;
-    const seq = bookkeeper.issue();
+    const seq = bookkeeper.issue(phase);
     try {
       await invoke<void>("set_phase", { phase });
       bookkeeper.markSent(seq, phase);
@@ -1637,11 +1673,19 @@ export const DictationSideEffects = () => {
       // native pill stores whatever arrives last, so a late retry of "idle"
       // would repaint a pill whose next stop already began -- the very state a
       // click can be refused in.
-      if (!bookkeeper.isLatest(seq)) return;
+      if (!bookkeeper.isLatest(seq)) {
+        // The newer write is the one the pill is waiting for; this one is gone.
+        bookkeeper.markFailed(seq);
+        return;
+      }
       try {
         await invoke<void>("set_phase", { phase });
         bookkeeper.markSent(seq, phase);
       } catch (retryError) {
+        // Both attempts failed. Recording that is what lets the heartbeat see
+        // that the newest phase never landed, instead of trusting the phase it
+        // acknowledged before this one.
+        bookkeeper.markFailed(seq);
         getLogger().error(
           `Failed to send phase ${phase} to pill on retry: ${retryError}`,
         );
@@ -1660,20 +1704,33 @@ export const DictationSideEffects = () => {
    * mechanism instead of a property of each call site, so a finalization path
    * added later cannot reintroduce the gap.
    */
-  const publishIdle = useCallback(async () => {
-    const log = lifecycleLogRef.current;
-    log.record("idle-requested");
-    if (stopGateRef.current.requestIdle() === "defer") {
-      log.record("idle-deferred");
-      return;
-    }
-    // `set_phase` is dispatched before this returns, and the phase bookkeeper
-    // records it as the last phase sent, so the step is true once issued. A
-    // failed write retries and logs inside `sendPhaseToPill`.
-    const publishing = sendPhaseToPill("idle");
-    log.record("idle-published");
-    await publishing;
-  }, [sendPhaseToPill]);
+  const publishIdle = useCallback(
+    async (trace?: DictationLifecycleTrace | null) => {
+      // An idle asked for by a finished take belongs to that take's trace, not
+      // to whichever recording owns the log by the time it is published: the
+      // handoff timing it writes is the take's, and putting it on the next
+      // recording would charge that recording for a phase it never asked for.
+      const recordStep = (event: DictationLifecycleEvent) => {
+        if (trace) {
+          recordDictationLifecycle(trace, event);
+          return;
+        }
+        lifecycleLogRef.current.record(event);
+      };
+      recordStep("idle-requested");
+      if (stopGateRef.current.requestIdle() === "defer") {
+        recordStep("idle-deferred");
+        return;
+      }
+      // `set_phase` is dispatched before this returns, and the phase bookkeeper
+      // records it as the last phase sent, so the step is true once issued. A
+      // failed write retries and logs inside `sendPhaseToPill`.
+      const publishing = sendPhaseToPill("idle");
+      recordStep("idle-published");
+      await publishing;
+    },
+    [sendPhaseToPill],
+  );
 
   /**
    * Open the recording-start gate and pay the idle the pill is owed.
@@ -1705,7 +1762,8 @@ export const DictationSideEffects = () => {
       if (state.activeRecordingMode !== null) {
         return;
       }
-      if (phaseBookkeeperRef.current.getLastSent() === "idle") {
+      const bookkeeper = phaseBookkeeperRef.current;
+      if (bookkeeper.isIdleSettled() || bookkeeper.isIdleInFlight()) {
         return;
       }
       void publishIdle();
@@ -1724,6 +1782,11 @@ export const DictationSideEffects = () => {
       // act on a recording that is over, and end the dim, so a volume write
       // already in flight cannot apply after this returns.
       invalidateRecordingOperation();
+      // The counter this abort invalidated. A start admitted while the teardown
+      // below waits takes the next value, and the pill then belongs to that
+      // recording: publishing idle afterwards would paint a ready pill over a
+      // live microphone, and a press on it would be refused by the start guard.
+      const operationAtAbort = recordingOperationRef.current;
       audioIntakeSubscriptionFailedRef.current = false;
       audioIntakeRef.current = null;
       providerStartupAbortControllerRef.current?.abort(
@@ -1785,7 +1848,11 @@ export const DictationSideEffects = () => {
       // Idle last: the pill may not advertise a press while the native stop and
       // the strategy cleanup are still running. Deferred while a stop owns the
       // gate, so an abort inside one cannot publish idle ahead of it either.
-      await publishIdle();
+      // Only while this abort still owns the operation: a recording admitted
+      // during the wait above owns the pill now.
+      if (recordingOperationRef.current === operationAtAbort) {
+        await publishIdle();
+      }
 
       if (message) {
         playAlertSound();
@@ -1922,13 +1989,13 @@ export const DictationSideEffects = () => {
    * serial and its surface open, so it publishes as it always did.
    */
   const publishIdleForTake = useCallback(
-    async (detached: boolean) => {
+    async (detached: boolean, lifecycle: DictationLifecycleTrace | null) => {
       const mayPublish = shouldPublishTakeIdle(detached, {
         hasActiveTake: hasActiveTakeRef.current,
         activeRecordingMode: getAppState().activeRecordingMode,
       });
       if (!mayPublish) return;
-      await publishIdle();
+      await publishIdle(lifecycle);
     },
     [publishIdle],
   );
@@ -2070,7 +2137,7 @@ export const DictationSideEffects = () => {
         handleTranscriptTimeoutMs: reviewBeforeInsert
           ? REVIEW_HANDLE_TRANSCRIPT_TIMEOUT_MS
           : HANDLE_TRANSCRIPT_TIMEOUT_MS,
-        sendIdle: () => publishIdleForTake(detached),
+        sendIdle: () => publishIdleForTake(detached, lifecycle),
         storeTranscriptionFn: storeUnlessStale,
         refreshMember,
         showToast,
@@ -2135,7 +2202,7 @@ export const DictationSideEffects = () => {
           showToast,
           storeTranscriptionFn: storeUnlessStale,
           refreshMember,
-          sendIdle: () => publishIdleForTake(take.detached),
+          sendIdle: () => publishIdleForTake(take.detached, take.lifecycle),
           lifecycle,
           createdAt,
           persistAllowedAtCapture,
@@ -2194,8 +2261,13 @@ export const DictationSideEffects = () => {
         // Awaited so a fast next dictation cannot read the stale app tone
         // and clobber the live selection the user just switched to.
         // The take finalized out of order with the next recording, so the
-        // selection it must save is the one captured at its own stop.
-        await saveManualStyleForApp(appTarget, take.liveSelectedToneId);
+        // selection it must save is the one captured at its own stop, under the
+        // mode it stopped in.
+        await saveManualStyleForApp(
+          appTarget,
+          take.liveSelectedToneId,
+          take.stylingModeAtStop,
+        );
       }
 
       // Manual mode: ONE style applies to the whole utterance and the LATEST
@@ -2206,7 +2278,10 @@ export const DictationSideEffects = () => {
       // Streamed interim text is never restyled here — DictationStrategy
       // skips post-processing once segments are inserted.
       const toneId = getEffectiveToneIdAtFinalize({
-        stylingMode: getEffectiveStylingMode(getAppState()),
+        // The mode this take stopped in. Reading the live one here would let a
+        // switch made while the take finalizes restyle text the user has
+        // already spoken, and the switch belongs to the next recording.
+        stylingMode: take.stylingModeAtStop,
         toneIdAtStart: take.tones.start,
         toneIdAtStop: take.tones.stop,
         liveSelectedToneId: take.liveSelectedToneId,
@@ -2436,6 +2511,11 @@ export const DictationSideEffects = () => {
       const strategy = strategyRef.current;
       const state = getAppState();
       const tones = utteranceTonesRef.current.read();
+      // The mode the take stopped in. Finalization reads it instead of the live
+      // one: a switch to automatic while this take is finalizing is a choice
+      // for the next recording, and letting it through would restyle text the
+      // user already spoke under the other mode.
+      const stylingModeAtStop = getEffectiveStylingMode(state);
       const liveSelectedToneId = getManuallySelectedToneId(state);
       const languageCode = state.dictationLanguageOverride;
       const pipelineTrace = pipelineTraceRef.current;
@@ -2520,6 +2600,7 @@ export const DictationSideEffects = () => {
         audioIntakeDiscontinuous,
         tones,
         liveSelectedToneId,
+        stylingModeAtStop,
         languageCode,
         pipelineTrace,
         lifecycle,
@@ -2596,6 +2677,9 @@ export const DictationSideEffects = () => {
       },
       onDetachedError: (error) => {
         getLogger().error(`Detached dictation take failed: ${error}`);
+      },
+      onRetireError: (error) => {
+        getLogger().warning(`Detached surface retirement failed: ${error}`);
       },
       onCaptureError: (error) => {
         getLogger().error(

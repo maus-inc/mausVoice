@@ -111,6 +111,23 @@ describe("idle phase publication", () => {
     expect(idle).toBeGreaterThan(body.indexOf("await strategyCleanup"));
   });
 
+  it("publishes the abort's idle only while the abort still owns the operation", () => {
+    // The abort gives up its operation before it waits for `stop_recording`, so a
+    // start can be admitted during that wait -- the gate is not held and no take
+    // is active. Publishing idle afterwards would paint a ready pill over a live
+    // microphone, and the press it invites is refused by the start guard.
+    const body = abortRecordingBody();
+    const capture = body.indexOf(
+      "const operationAtAbort = recordingOperationRef.current;",
+    );
+    const idle = body.indexOf("await publishIdle()");
+    expect(capture).toBeGreaterThanOrEqual(0);
+    expect(idle).toBeGreaterThan(capture);
+    expect(body).toContain(
+      "if (recordingOperationRef.current === operationAtAbort)",
+    );
+  });
+
   it("keeps the stop gate as the only stopping flag", () => {
     // Two flags is how the pill's phase and the start guard drifted apart.
     expect(source).not.toContain("isStoppingRef");
