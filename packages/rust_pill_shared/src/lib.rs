@@ -3317,13 +3317,22 @@ mod tests {
         // A control press never writes the origin, so it reads as (0, 0).
         let unset = (0.0, 0.0);
         let pause = (412.0, 96.0);
+        // Where an earlier body press left the field: the value a control press
+        // inherits when one has happened before it.
+        let previous_body_press = (100.0, 100.0);
         assert!(
             release_is_a_click(false, false, false, unset, pause),
             "a stationary control click must not be withheld for being far from (0, 0)"
         );
         // Even further than the slop from a *previous* body press, which is the
         // state a body press leaves behind for the next control press.
-        assert!(release_is_a_click(false, false, false, start, pause));
+        assert!(release_is_a_click(
+            false,
+            false,
+            false,
+            previous_body_press,
+            pause
+        ));
         // A control gesture is still withheld when it armed or was cancelled:
         // `began_on_body` only gates the distance term, not the other two.
         assert!(!release_is_a_click(true, false, false, unset, pause));
