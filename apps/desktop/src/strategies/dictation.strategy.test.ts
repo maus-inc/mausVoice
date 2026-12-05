@@ -1460,6 +1460,95 @@ describe("DictationStrategy backlog lifecycle", () => {
     expect(sendPillStageText).not.toHaveBeenCalled();
   });
 
+  it("does not claim the backlog when the take was cancelled before the drain", async () => {
+    // The slot is released at cancel time, so the next take can own the buffer
+    // while this finalize is still queued. Claiming here would clear that
+    // take's undelivered text and take its lease.
+    claimDictationBacklogMock.mockClear();
+    drainDictationBacklogMock.mockClear();
+
+    const strategy = new DictationStrategy();
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "check_focused_paste_target") {
+        return Promise.resolve("not_editable");
+      }
+      return Promise.resolve();
+    });
+    hasDictationBacklogMock.mockReturnValue(true);
+    strategy.setCancellationCheck(() => true);
+
+    strategy.handleInterimSegment("first chunk");
+    await new Promise((r) => setTimeout(r, 10));
+
+    await strategy.handleTranscript({
+      rawTranscript: "first chunk",
+      toneId: "verbatim",
+      a11yInfo: null,
+      currentApp: null,
+      loadingToken: null,
+      audio: { samples: [], sampleRate: 16000 },
+      transcriptionMetadata: {},
+      transcriptionWarnings: [],
+    });
+
+    expect(claimDictationBacklogMock).not.toHaveBeenCalled();
+    expect(drainDictationBacklogMock).not.toHaveBeenCalled();
+  });
+
+  it("stops an interim paste cancelled while the target probe is pending", async () => {
+    // A detached take's generation is frozen until its finalization ends, so a
+    // cancel that lands during the probe cannot be seen by the generation check.
+    const probeStarted = deferred<void>();
+    const probeGate = deferred<"editable">();
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "check_focused_paste_target") {
+        probeStarted.resolve();
+        return probeGate.promise;
+      }
+      return Promise.resolve(undefined);
+    });
+    routeTranscriptOutputMock.mockClear();
+    const strategy = new DictationStrategy();
+    let cancelled = false;
+    strategy.setCancellationCheck(() => cancelled);
+    strategy.markDetached();
+
+    strategy.handleInterimSegment("words the user withdrew");
+    await probeStarted.promise;
+
+    cancelled = true;
+    probeGate.resolve("editable");
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(routeTranscriptOutputMock).not.toHaveBeenCalled();
+  });
+
+  it("hands the router the take's cancellation and label rules", async () => {
+    // The router waits (review, hands-free delay) after the checks this class
+    // makes and writes the Inserting label itself, so both rules have to travel
+    // with the request rather than being re-derived there.
+    routeTranscriptOutputMock.mockClear();
+    const strategy = new DictationStrategy();
+    let cancelled = false;
+    strategy.setCancellationCheck(() => cancelled);
+    strategy.markDetached();
+
+    await strategy.handleTranscript(
+      createHandleTranscriptParams({
+        processedTranscript: "some spoken words",
+      }),
+    );
+
+    const args = routeTranscriptOutputMock.mock.calls[0]?.[0] as {
+      isCancelled?: () => boolean;
+      suppressProgressLabel?: boolean;
+    };
+    expect(args.suppressProgressLabel).toBe(true);
+    expect(args.isCancelled?.()).toBe(false);
+    cancelled = true;
+    expect(args.isCancelled?.()).toBe(true);
+  });
+
   it("does not paste an interim segment past an earlier utterance's delivery", async () => {
     // Two recordings can overlap: the stop releases the pill as soon as the
     // microphone is free, so this take may already be streaming while the

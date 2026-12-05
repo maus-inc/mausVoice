@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Nullable } from "@maus-inc/types";
+import type { Nullable, RouteTranscriptOutputArgs } from "@maus-inc/types";
 import { showErrorSnackbar, showSnackbar } from "../actions/app.actions";
 import { tryRegisterCurrentAppTarget } from "../actions/app-target.actions";
 import { getIntl } from "../i18n/intl";
@@ -111,6 +111,25 @@ export class DictationStrategy extends BaseStrategy {
   private cancellationCheck?: () => boolean;
   /** True once the surface released the pill before this take finalized. */
   private detached = false;
+
+  /**
+   * What every delivery from this take carries besides its text.
+   *
+   * Cancellation and the progress label are properties of the take, not of the
+   * call site. The router waits (review, hands-free delay) after the checks the
+   * callers make, so it needs a live answer, and it writes the "Inserting"
+   * label itself, so it needs the same answer `sendStageLabel` uses. Passing
+   * both from one place means a route added later inherits them.
+   */
+  private get takeRoutingGates(): Pick<
+    RouteTranscriptOutputArgs,
+    "isCancelled" | "suppressProgressLabel"
+  > {
+    return {
+      isCancelled: () => this.deliveryCancelled,
+      suppressProgressLabel: this.detached,
+    };
+  }
 
   private get routeOutputHooks(): RouteTranscriptOutputHooks {
     return {
@@ -329,6 +348,7 @@ export class DictationStrategy extends BaseStrategy {
               currentAppId: this.currentAppId,
               isInterim: true,
               skipReview: true,
+              ...this.takeRoutingGates,
             },
             null,
             this.routeOutputHooks,
@@ -354,6 +374,11 @@ export class DictationStrategy extends BaseStrategy {
     if (this.sessionGeneration !== generation) {
       return;
     }
+    // A cancel that landed while the probe was pending has no new session to
+    // change the generation: for a detached take the generation is frozen until
+    // finalization ends, so the check above cannot see it. Typing here would
+    // deliver text the user cancelled.
+    if (this.deliveryCancelled) return;
 
     if (target === "not_editable") {
       // No editable target: accumulate, don't paste, don't flash.
@@ -487,6 +512,10 @@ export class DictationStrategy extends BaseStrategy {
     // (checkAndDrainBacklog) may already be in flight; running this drain
     // outside the queue would let both snapshot and deliver the same backlog.
     await this.enqueuePasteWork(async () => {
+      // A cancelled take released its delivery slot the moment it was
+      // cancelled, so the take after it may already own the backlog. Claiming
+      // would clear that take's undelivered text and take its lease.
+      if (this.deliveryCancelled) return;
       claimDictationBacklog(this.takeId);
       if (hasDictationBacklog()) {
         getLogger().info("Draining backlog segment(s) on finalize");
@@ -802,6 +831,7 @@ export class DictationStrategy extends BaseStrategy {
         // preference here would open a card for an utterance that is finishing
         // behind a recording the user has already started.
         skipReview: concurrentPersistence || this.detached ? true : undefined,
+        ...this.takeRoutingGates,
       },
       args.trace ?? null,
       this.routeOutputHooks,

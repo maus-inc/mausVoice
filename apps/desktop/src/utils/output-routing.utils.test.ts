@@ -131,6 +131,62 @@ describe("routeTranscriptOutput hands-free delay", () => {
     });
   });
 
+  it("drops a final transcript cancelled during the hands-free delay", async () => {
+    // The caller checks cancellation before it routes; the delay is the widest
+    // window after that check. Typing here would deliver text the user
+    // cancelled, and the native cancel had nothing to stop because typing had
+    // not begun.
+    let cancelled = false;
+    const routing = routeTranscriptOutput({
+      text: "final words",
+      mode: "dictation",
+      currentAppId: null,
+      isCancelled: () => cancelled,
+    });
+
+    await vi.advanceTimersByTimeAsync(1000);
+    cancelled = true;
+    await vi.advanceTimersByTimeAsync(2000);
+
+    await expect(routing).resolves.toEqual({
+      delivered: false,
+      remote: false,
+      deliveredText: null,
+    });
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("still delivers a delayed transcript that was never cancelled", async () => {
+    const routing = routeTranscriptOutput({
+      text: "final words",
+      mode: "dictation",
+      currentAppId: null,
+      isCancelled: () => false,
+    });
+
+    await vi.advanceTimersByTimeAsync(3000);
+    await routing;
+
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws no Inserting label for a take that must not label the pill", async () => {
+    const { sendPillStageText } = await import("./overlay.utils");
+    vi.mocked(sendPillStageText).mockClear();
+
+    const routing = routeTranscriptOutput({
+      text: "final words",
+      mode: "dictation",
+      currentAppId: null,
+      suppressProgressLabel: true,
+    });
+    await vi.advanceTimersByTimeAsync(3000);
+    await routing;
+
+    expect(sendPillStageText).not.toHaveBeenCalled();
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+  });
+
   it("delivers nothing when the review is cancelled", async () => {
     getPrefsMock.mockReturnValue({
       insertionMethod: "paste",
