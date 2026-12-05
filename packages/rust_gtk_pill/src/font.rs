@@ -69,7 +69,11 @@ pub fn install_embedded_satoshi() {
             // has spawned any thread, so no other thread can be reading the
             // environment. Test builds never take this branch.
             unsafe {
-                std::env::set_var("FONTCONFIG_PATH", paths.join(":"));
+                // Named rather than inline: the key is a fixed name and the value is
+                // built from the caller's paths, and passing the joined value directly
+                // reads as though the string being set were the literal beside it.
+                const FONTCONFIG_PATH: &str = "FONTCONFIG_PATH";
+                std::env::set_var(FONTCONFIG_PATH, paths.join(":"));
             }
         }
 

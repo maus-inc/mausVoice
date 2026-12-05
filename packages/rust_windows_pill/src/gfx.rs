@@ -58,6 +58,11 @@ pub(crate) const CANVAS_H: i32 =
 enum ClipKind {
     AxisAligned,
     Layer,
+    /// A clip the frame asked for that could not be applied: the geometry or its
+    /// cast failed, so nothing was pushed. Popping it must do nothing, because
+    /// pushing a layer without a matching pop would leave the frame clipped to a
+    /// mask that is never released.
+    Skipped,
 }
 
 struct SaveState {
@@ -273,6 +278,7 @@ impl Gfx {
                 match kind {
                     ClipKind::AxisAligned => self.rt.PopAxisAlignedClip(),
                     ClipKind::Layer => self.pop_layer(),
+                    ClipKind::Skipped => {}
                 }
             }
         }
@@ -307,6 +313,7 @@ impl Gfx {
                         match kind {
                             ClipKind::AxisAligned => self.rt.PopAxisAlignedClip(),
                             ClipKind::Layer => self.pop_layer(),
+                            ClipKind::Skipped => {}
                         }
                     }
                 }
@@ -360,7 +367,7 @@ impl Gfx {
 
     pub(crate) fn clip_rounded_rect(&mut self, x: f64, y: f64, w: f64, h: f64, r: f64) {
         unsafe {
-            let geom = self
+            let Ok(geom) = self
                 .factory
                 .CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
                     rect: D2D_RECT_F {
@@ -372,9 +379,16 @@ impl Gfx {
                     radiusX: r as f32,
                     radiusY: r as f32,
                 })
-                .unwrap();
+            else {
+                // Nothing was pushed, so the pop for this clip must be a no-op.
+                self.clip_kinds.push(ClipKind::Skipped);
+                return;
+            };
 
-            let geom_id2d1: ID2D1Geometry = geom.cast().unwrap();
+            let Ok(geom_id2d1) = geom.cast::<ID2D1Geometry>() else {
+                self.clip_kinds.push(ClipKind::Skipped);
+                return;
+            };
             // `PushLayer` borrows this geometry until the matching `PopLayer`, and
             // `ManuallyDrop` suppresses the drop that would otherwise release the
             // reference `cast()` just took — one leaked geometry per call, and the
@@ -403,22 +417,15 @@ impl Gfx {
         }
     }
 
-    fn brush(&self, rgba: [f64; 4]) -> ID2D1SolidColorBrush {
-        unsafe {
-            self.rt
-                .CreateSolidColorBrush(&color(rgba[0], rgba[1], rgba[2], rgba[3]), None)
-                .unwrap()
-        }
-    }
-
-    /// The same brush, with creation failure reported instead of a panic.
+    /// A solid brush, or `None` when it cannot be created.
     ///
-    /// The contour painters run every frame and already skip the paint when the
-    /// geometry cannot be built, for the same reasons: device loss and resource
-    /// exhaustion are real on a call that repeats at frame rate, and a missing
-    /// piece of the body for one frame is invisible beside taking the overlay down.
-    /// The brush was the one step in that path still unwrapping, so it was the one
-    /// step that could bring the pill down instead of skipping a frame.
+    /// Every painter in this file runs at frame rate, and creation fails for real
+    /// reasons on that cadence: device loss, resource exhaustion, a render target
+    /// being recreated underneath the frame. A missing shape for one frame is
+    /// invisible beside taking the overlay down mid-session, so no path here
+    /// unwraps. There used to be a panicking `brush()` beside this one, and the
+    /// outline painters used this while the rounded rectangles, lines and text used
+    /// that -- so the pill body survived a lost device and its own buttons did not.
     fn try_brush(&self, rgba: [f64; 4]) -> Option<ID2D1SolidColorBrush> {
         unsafe {
             self.rt
@@ -503,7 +510,12 @@ impl Gfx {
 
     pub(crate) fn fill_rounded_rect(&self, x: f64, y: f64, w: f64, h: f64, r: f64, rgba: [f64; 4]) {
         let r = r.min(w / 2.0).min(h / 2.0);
-        let brush = self.brush(rgba);
+        // Skipped, not fatal: brush creation fails on device loss and resource
+        // exhaustion, and a missing shape for one frame is invisible beside taking the
+        // overlay down mid-session. Same rule the contour painters already follow.
+        let Some(brush) = self.try_brush(rgba) else {
+            return;
+        };
         unsafe {
             self.rt.FillRoundedRectangle(
                 &D2D1_ROUNDED_RECT {
@@ -533,7 +545,12 @@ impl Gfx {
         width: f64,
     ) {
         let r = r.min(w / 2.0).min(h / 2.0);
-        let brush = self.brush(rgba);
+        // Skipped, not fatal: brush creation fails on device loss and resource
+        // exhaustion, and a missing shape for one frame is invisible beside taking the
+        // overlay down mid-session. Same rule the contour painters already follow.
+        let Some(brush) = self.try_brush(rgba) else {
+            return;
+        };
         unsafe {
             self.rt.DrawRoundedRectangle(
                 &D2D1_ROUNDED_RECT {
@@ -554,7 +571,12 @@ impl Gfx {
     }
 
     pub(crate) fn fill_rect(&self, x: f64, y: f64, w: f64, h: f64, rgba: [f64; 4]) {
-        let brush = self.brush(rgba);
+        // Skipped, not fatal: brush creation fails on device loss and resource
+        // exhaustion, and a missing shape for one frame is invisible beside taking the
+        // overlay down mid-session. Same rule the contour painters already follow.
+        let Some(brush) = self.try_brush(rgba) else {
+            return;
+        };
         unsafe {
             self.rt.FillRectangle(
                 &D2D_RECT_F {
@@ -586,7 +608,12 @@ impl Gfx {
     }
 
     pub(crate) fn draw_line(&self, x1: f64, y1: f64, x2: f64, y2: f64, rgba: [f64; 4], width: f64) {
-        let brush = self.brush(rgba);
+        // Skipped, not fatal: brush creation fails on device loss and resource
+        // exhaustion, and a missing shape for one frame is invisible beside taking the
+        // overlay down mid-session. Same rule the contour painters already follow.
+        let Some(brush) = self.try_brush(rgba) else {
+            return;
+        };
         let style = self.round_stroke_style();
         unsafe {
             self.rt.DrawLine(
@@ -615,7 +642,12 @@ impl Gfx {
         let Some(first) = segments.next() else {
             return;
         };
-        let brush = self.brush([1.0, 1.0, 1.0, 1.0]);
+        // Skipped, not fatal: brush creation fails on device loss and resource
+        // exhaustion, and a missing shape for one frame is invisible beside taking the
+        // overlay down mid-session. Same rule the contour painters already follow.
+        let Some(brush) = self.try_brush([1.0, 1.0, 1.0, 1.0]) else {
+            return;
+        };
         let style = self.round_stroke_style();
         unsafe {
             for seg in std::iter::once(first).chain(segments) {
@@ -669,7 +701,12 @@ impl Gfx {
                 // would be a no-op at best.
                 return;
             }
-            let brush = self.brush(rgba);
+            // Skipped, not fatal: brush creation fails on device loss and resource
+            // exhaustion, and a missing shape for one frame is invisible beside taking the
+            // overlay down mid-session. Same rule the contour painters already follow.
+            let Some(brush) = self.try_brush(rgba) else {
+                return;
+            };
             self.rt.DrawGeometry(
                 &geom,
                 &brush,
@@ -680,7 +717,12 @@ impl Gfx {
     }
 
     pub(crate) fn fill_circle(&self, cx: f64, cy: f64, r: f64, rgba: [f64; 4]) {
-        let brush = self.brush(rgba);
+        // Skipped, not fatal: brush creation fails on device loss and resource
+        // exhaustion, and a missing shape for one frame is invisible beside taking the
+        // overlay down mid-session. Same rule the contour painters already follow.
+        let Some(brush) = self.try_brush(rgba) else {
+            return;
+        };
         unsafe {
             self.rt.FillEllipse(
                 &D2D1_ELLIPSE {
@@ -694,7 +736,12 @@ impl Gfx {
     }
 
     pub(crate) fn stroke_circle(&self, cx: f64, cy: f64, r: f64, rgba: [f64; 4], width: f64) {
-        let brush = self.brush(rgba);
+        // Skipped, not fatal: brush creation fails on device loss and resource
+        // exhaustion, and a missing shape for one frame is invisible beside taking the
+        // overlay down mid-session. Same rule the contour painters already follow.
+        let Some(brush) = self.try_brush(rgba) else {
+            return;
+        };
         unsafe {
             self.rt.DrawEllipse(
                 &D2D1_ELLIPSE {
@@ -724,21 +771,24 @@ impl Gfx {
     ) {
         let d2d_stops = d2d_stops(stops);
         unsafe {
-            let stop_col = self
-                .rt
-                .CreateGradientStopCollection(&d2d_stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
-                .unwrap();
-            let brush = self
-                .rt
-                .CreateLinearGradientBrush(
-                    &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                        startPoint: vec2(sx, sy),
-                        endPoint: vec2(ex, ey),
-                    },
-                    None,
-                    &stop_col,
-                )
-                .unwrap();
+            // Skipped, not fatal: a gradient is paint, and these run every frame.
+            let Ok(stop_col) = self.rt.CreateGradientStopCollection(
+                &d2d_stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) else {
+                return;
+            };
+            let Ok(brush) = self.rt.CreateLinearGradientBrush(
+                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: vec2(sx, sy),
+                    endPoint: vec2(ex, ey),
+                },
+                None,
+                &stop_col,
+            ) else {
+                return;
+            };
             self.rt.FillRectangle(
                 &D2D_RECT_F {
                     left: x as f32,
@@ -768,8 +818,12 @@ impl Gfx {
         let base_r = hw.min(h * 0.15);
 
         unsafe {
-            let geom = self.factory.CreatePathGeometry().unwrap();
-            let sink = geom.Open().unwrap();
+            // Skipped, not fatal, as everywhere else in this file: the flame runs
+            // every frame and geometry creation can fail on a lost device.
+            let Ok(geom) = self.factory.CreatePathGeometry() else {
+                return;
+            };
+            let Ok(sink) = geom.Open() else { return };
 
             sink.BeginFigure(vec2(cx - hw, base_y - base_r), D2D1_FIGURE_BEGIN_FILLED);
 
@@ -810,21 +864,24 @@ impl Gfx {
                 })
                 .collect();
 
-            let stop_col = self
-                .rt
-                .CreateGradientStopCollection(&d2d_stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
-                .unwrap();
-            let brush = self
-                .rt
-                .CreateLinearGradientBrush(
-                    &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                        startPoint: vec2(cx, base_y),
-                        endPoint: vec2(cx, tip_y),
-                    },
-                    None,
-                    &stop_col,
-                )
-                .unwrap();
+            // Skipped, not fatal: a gradient is paint, and these run every frame.
+            let Ok(stop_col) = self.rt.CreateGradientStopCollection(
+                &d2d_stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) else {
+                return;
+            };
+            let Ok(brush) = self.rt.CreateLinearGradientBrush(
+                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: vec2(cx, base_y),
+                    endPoint: vec2(cx, tip_y),
+                },
+                None,
+                &stop_col,
+            ) else {
+                return;
+            };
 
             self.rt.FillGeometry(&geom, &brush, None);
         }
@@ -849,23 +906,26 @@ impl Gfx {
             .collect();
         let d2d_stops = d2d_stops(&stops);
         unsafe {
-            let stop_col = self
-                .rt
-                .CreateGradientStopCollection(&d2d_stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
-                .unwrap();
-            let brush = self
-                .rt
-                .CreateRadialGradientBrush(
-                    &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
-                        center: vec2(cx, cy),
-                        gradientOriginOffset: vec2(0.0, 0.0),
-                        radiusX: radius_x as f32,
-                        radiusY: radius_y as f32,
-                    },
-                    None,
-                    &stop_col,
-                )
-                .unwrap();
+            // Skipped, not fatal: a gradient is paint, and these run every frame.
+            let Ok(stop_col) = self.rt.CreateGradientStopCollection(
+                &d2d_stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) else {
+                return;
+            };
+            let Ok(brush) = self.rt.CreateRadialGradientBrush(
+                &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                    center: vec2(cx, cy),
+                    gradientOriginOffset: vec2(0.0, 0.0),
+                    radiusX: radius_x as f32,
+                    radiusY: radius_y as f32,
+                },
+                None,
+                &stop_col,
+            ) else {
+                return;
+            };
             self.rt.FillEllipse(
                 &D2D1_ELLIPSE {
                     point: vec2(cx, cy),
@@ -885,10 +945,16 @@ impl Gfx {
         let format = self.text_format(size, bold, false);
         let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {
-            let layout = self
+            // A layout that cannot be created has no measurement to report, and the
+            // callers treat a zero-size measurement as "no text" already. Answering
+            // zero is the same skip the painters make, and it keeps this callable
+            // from the frame path without a panic.
+            let Ok(layout) = self
                 .dw_factory
                 .CreateTextLayout(&wide, &format, 10000.0, 1000.0)
-                .unwrap();
+            else {
+                return (0.0, 0.0);
+            };
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics).ok();
             (
@@ -909,7 +975,12 @@ impl Gfx {
         italic: bool,
         rgba: [f64; 4],
     ) {
-        let brush = self.brush(rgba);
+        // Skipped, not fatal: brush creation fails on device loss and resource
+        // exhaustion, and a missing shape for one frame is invisible beside taking the
+        // overlay down mid-session. Same rule the contour painters already follow.
+        let Some(brush) = self.try_brush(rgba) else {
+            return;
+        };
         let format = self.text_format(size, bold, italic);
         let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {

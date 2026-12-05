@@ -269,6 +269,9 @@ pub fn contour(shape: ContourShape, x: f64, y: f64, w: f64, h: f64, radius: f64)
     let half = (w / 2.0, h / 2.0);
     let centre = (x + half.0, y + half.1);
     let lean = if engaged {
+        // `min(h)` can be negative on a degenerate rectangle, so the floor is real;
+        // there is no ceiling to clamp against, which is why this is a max and not
+        // `clamp(0.0, ..)`.
         let reach = (w.min(h) * CONTOUR_MAX_LEAN).max(0.0);
         (shape.lean_x * reach, shape.lean_y * reach)
     } else {
