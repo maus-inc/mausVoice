@@ -14,20 +14,35 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { getAppState, produceAppState, useAppStore } from "../../store";
 import type { Hotkey } from "@maus-inc/types";
 import { createId } from "../../utils/id.utils";
 import {
+  ADDITIONAL_LANGUAGE_HOTKEY_PREFIX,
   DICTATE_HOTKEY,
   getAdditionalLanguageEntries,
+  getDictationPrimaryRowId,
   getHotkeyCombosForAction,
 } from "../../utils/keyboard.utils";
 import {
   DICTATION_LANGUAGE_OPTIONS,
   KEYBOARD_LAYOUT_LANGUAGE,
 } from "../../utils/language.utils";
+import { useShortcutRowConflictLabels } from "./shortcut-row-conflicts";
+import {
+  ShortcutConflictWarning,
+  type ShortcutConflictLabel,
+} from "./ShortcutConflictWarning";
+import { SHORTCUT_COPY } from "./shortcut-copy";
 import {
   chromeSelectMenuItemSx,
   chromeSelectMenuProps,
@@ -40,6 +55,7 @@ import { saveDictationLanguageSettings } from "./save-dictation-language-setting
 type DictationLanguageRowProps = {
   language: string;
   hotkeyKeys: string[];
+  conflictLabels: ShortcutConflictLabel[];
   onLanguageChange: (language: string) => void;
   onHotkeyChange: (keys: string[]) => void;
   onDelete?: () => void;
@@ -51,6 +67,7 @@ type DictationLanguageRowProps = {
 const DictationLanguageRow = ({
   language,
   hotkeyKeys,
+  conflictLabels,
   onLanguageChange,
   onHotkeyChange,
   onDelete,
@@ -64,61 +81,64 @@ const DictationLanguageRow = ({
   };
 
   return (
-    <Stack
-      direction="row"
-      spacing={1}
-      useFlexGap
-      sx={{
-        alignItems: "center",
-        flexWrap: "wrap",
-        width: "100%",
-      }}
-    >
-      <HotKey
-        value={hotkeyKeys}
-        disabled={disabled}
-        onChange={onHotkeyChange}
-        ariaLabel={intl.formatMessage(
-          { defaultMessage: "Hotkey for language {number}" },
-          { number: index + 1 },
-        )}
-      />
-      <Box sx={{ flex: 1, minWidth: 120 }}>
-        <Select
-          value={language}
+    <Stack spacing={0.75} sx={{ width: "100%" }}>
+      <Stack
+        direction="row"
+        spacing={1}
+        useFlexGap
+        sx={{
+          alignItems: "center",
+          flexWrap: "wrap",
+          width: "100%",
+        }}
+      >
+        <Box sx={{ flex: 1, minWidth: 120 }}>
+          <Select
+            value={language}
+            disabled={disabled}
+            onChange={handleLanguageChange}
+            inputProps={{
+              "aria-label": intl.formatMessage(
+                { defaultMessage: "Language {number}" },
+                { number: index + 1 },
+              ),
+            }}
+            size="small"
+            variant="outlined"
+            fullWidth
+            MenuProps={chromeSelectMenuProps}
+          >
+            {DICTATION_LANGUAGE_OPTIONS.map(([value, label]) => (
+              <MenuItem key={value} value={value} sx={chromeSelectMenuItemSx}>
+                {label}
+              </MenuItem>
+            ))}
+          </Select>
+        </Box>
+        <HotKey
+          value={hotkeyKeys}
           disabled={disabled}
-          onChange={handleLanguageChange}
-          inputProps={{
-            "aria-label": intl.formatMessage(
-              { defaultMessage: "Language {number}" },
-              { number: index + 1 },
-            ),
-          }}
-          size="small"
-          variant="outlined"
-          fullWidth
-          MenuProps={chromeSelectMenuProps}
-        >
-          {DICTATION_LANGUAGE_OPTIONS.map(([value, label]) => (
-            <MenuItem key={value} value={value} sx={chromeSelectMenuItemSx}>
-              {label}
-            </MenuItem>
-          ))}
-        </Select>
-      </Box>
-      {canDelete && (
-        <IconButton
-          size="small"
-          disabled={disabled}
-          onClick={onDelete}
-          aria-label={intl.formatMessage(
-            { defaultMessage: "Remove language {number}" },
+          onChange={onHotkeyChange}
+          ariaLabel={intl.formatMessage(
+            { defaultMessage: "Hotkey for language {number}" },
             { number: index + 1 },
           )}
-        >
-          <X size={16} strokeWidth={1.9} />
-        </IconButton>
-      )}
+        />
+        {canDelete && (
+          <IconButton
+            size="small"
+            disabled={disabled}
+            onClick={onDelete}
+            aria-label={intl.formatMessage(
+              { defaultMessage: "Remove language {number}" },
+              { number: index + 1 },
+            )}
+          >
+            <X size={16} strokeWidth={1.9} />
+          </IconButton>
+        )}
+      </Stack>
+      <ShortcutConflictWarning labels={conflictLabels} />
     </Stack>
   );
 };
@@ -128,6 +148,38 @@ type LanguageRow = {
   language: string;
   hotkeyKeys: string[];
 };
+
+const LANGUAGE_LABELS = new Map(DICTATION_LANGUAGE_OPTIONS);
+
+const languageLabel = (code: string): string =>
+  LANGUAGE_LABELS.get(code) ?? code;
+
+const languageRowKeys = (row: LanguageRow): string[] => row.hotkeyKeys;
+
+// The first row is the primary dictation key, so a row that overlaps it names
+// "Hold to dictate"; other rows name their language.
+const languageRowLabel = (
+  row: LanguageRow,
+  index: number,
+): ShortcutConflictLabel => ({
+  id: row.rowId,
+  label:
+    index === 0 ? SHORTCUT_COPY.dictate.title : languageLabel(row.language),
+});
+
+// What the save replaces, read in save-dictation-language-settings.ts rather
+// than inferred from the DELETE alone: it rewrites one dictate row and every
+// additional-language row, but untouchedDictationRows collects the other dictate
+// bindings and passes them back into the same replace, so those survive the
+// commit. The draft therefore owns that one dictate row and the whole
+// additional-language family, and a second "Hold to dictate" binding added
+// through Keyboard shortcuts stays a counterpart worth naming.
+//
+// The row is named by id, using the same rule the save uses, because a position
+// in the filtered combo list is not that row: a cleared dictate row is dropped
+// from the list, and store order need not match the id order the save sorts by.
+const ownsAdditionalLanguage = (binding: Hotkey): boolean =>
+  binding.actionName.startsWith(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX);
 
 const useLanguageDraft = (open: boolean) => {
   const storePrimaryLanguage = useAppStore((state) => {
@@ -267,21 +319,22 @@ export const DictationLanguageDialog = () => {
     }
   };
 
-  const hasHotkeyConflict = useMemo(() => {
-    const filled = rows.filter((r) => r.hotkeyKeys.length > 0);
-    for (let i = 0; i < filled.length; i++) {
-      for (let j = i + 1; j < filled.length; j++) {
-        const a = new Set(filled[i].hotkeyKeys);
-        const b = new Set(filled[j].hotkeyKeys);
-        const aSubsetOfB = [...a].every((k) => b.has(k));
-        const bSubsetOfA = [...b].every((k) => a.has(k));
-        if (aSubsetOfB || bSubsetOfA) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }, [rows]);
+  // The dictate row the save rewrites, by the save's own id-ordered rule. A
+  // primitive selector keeps this stable across store ticks.
+  const primaryRowId = useAppStore((state) =>
+    getDictationPrimaryRowId(Object.values(state.hotkeyById)),
+  );
+  const ownsDictationBinding = useCallback(
+    (binding: Hotkey) =>
+      ownsAdditionalLanguage(binding) || binding.id === primaryRowId,
+    [primaryRowId],
+  );
+  const rowConflictLabels = useShortcutRowConflictLabels(
+    rows,
+    languageRowKeys,
+    languageRowLabel,
+    ownsDictationBinding,
+  );
 
   const canDelete = rows.length > 1;
 
@@ -337,38 +390,48 @@ export const DictationLanguageDialog = () => {
           >
             <FormattedMessage defaultMessage="Configure multiple dictation languages with hotkeys." />
           </Typography>
-          {hasHotkeyConflict && (
-            <Alert severity="warning" variant="outlined">
-              <FormattedMessage defaultMessage="Some hotkeys share overlapping keys, which may cause conflicts." />
-            </Alert>
-          )}
           {rows.map((row, index) => (
-            <DictationLanguageRow
-              key={row.rowId}
-              disabled={isSaving}
-              index={index}
-              language={row.language}
-              hotkeyKeys={row.hotkeyKeys}
-              onLanguageChange={(lang) => handleLanguageChange(row.rowId, lang)}
-              onHotkeyChange={(keys) => handleHotkeyChange(row.rowId, keys)}
-              onDelete={() => handleDelete(row.rowId)}
-              canDelete={canDelete}
-            />
+            <Fragment key={row.rowId}>
+              {index === 0 && (
+                <Typography
+                  variant="caption"
+                  sx={{ color: "text.secondary", fontWeight: 600 }}
+                >
+                  <FormattedMessage defaultMessage="Primary language" />
+                </Typography>
+              )}
+              {index === 1 && (
+                <Typography
+                  variant="caption"
+                  sx={{ color: "text.secondary", fontWeight: 600, pt: 1 }}
+                >
+                  <FormattedMessage defaultMessage="Additional languages" />
+                </Typography>
+              )}
+              <DictationLanguageRow
+                disabled={isSaving}
+                index={index}
+                language={row.language}
+                hotkeyKeys={row.hotkeyKeys}
+                conflictLabels={rowConflictLabels[index] ?? []}
+                onLanguageChange={(lang) =>
+                  handleLanguageChange(row.rowId, lang)
+                }
+                onHotkeyChange={(keys) => handleHotkeyChange(row.rowId, keys)}
+                onDelete={() => handleDelete(row.rowId)}
+                canDelete={canDelete}
+              />
+            </Fragment>
           ))}
           <Button
             variant="text"
-            startIcon={<Plus size={16} strokeWidth={1.9} />}
+            startIcon={<Plus size={18} strokeWidth={1.9} />}
             size="small"
             onClick={handleAddLanguage}
             disabled={isSaving}
             sx={{ alignSelf: "flex-end", py: 0.5 }}
           >
-            <Typography
-              variant="body2"
-              sx={{
-                fontWeight: 500,
-              }}
-            >
+            <Typography variant="body2" sx={{ fontWeight: 500 }}>
               <FormattedMessage defaultMessage="Add language" />
             </Typography>
           </Button>

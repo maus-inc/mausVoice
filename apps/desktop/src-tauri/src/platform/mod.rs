@@ -38,6 +38,10 @@ pub mod recording_ownership;
 // `cargo test` on Windows, so it lives where it is tested on every platform.
 pub mod power_broadcast;
 
+// HRESULT classification for optional Windows UIA text metadata is pure data,
+// so its expected-result tests run on every platform.
+pub mod uia_text_field;
+
 pub mod audio_stage;
 
 #[cfg(target_os = "linux")]
