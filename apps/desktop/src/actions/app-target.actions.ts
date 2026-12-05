@@ -136,6 +136,36 @@ const alreadyHolds = (
 ): boolean => (existing[field] ?? null) === (changes[field] ?? null);
 
 /**
+ * The row as the upsert takes it, with this change applied.
+ *
+ * The binding defaults are why this is destructuring rather than six `?? null`
+ * expressions: the command wants null for an absent value, and a default says
+ * that once, where the fields are named, instead of leaving six copies of the
+ * same fallback in the row write's path.
+ */
+const toUpsertRow = (
+  {
+    id,
+    name,
+    toneId = null,
+    iconPath = null,
+    pasteKeybind = null,
+    insertionMethod = null,
+    typingSpeedMs = null,
+  }: AppTarget,
+  changes: AppTargetChanges,
+): AppTargetUpsertParams => ({
+  id,
+  name,
+  toneId,
+  iconPath,
+  pasteKeybind,
+  insertionMethod,
+  typingSpeedMs,
+  ...changes,
+});
+
+/**
  * Apply one change to an app target row, inside the write queue.
  *
  * Named rather than inlined so the queue call site says only what it does --
@@ -162,19 +192,7 @@ const writeAppTargetRow = async (
   if (skipWhenUnchanged && alreadyHolds(existing, changes, skipWhenUnchanged)) {
     return false;
   }
-  await persistAppTarget(
-    {
-      id,
-      name: existing.name,
-      toneId: existing.toneId ?? null,
-      iconPath: existing.iconPath ?? null,
-      pasteKeybind: existing.pasteKeybind ?? null,
-      insertionMethod: existing.insertionMethod ?? null,
-      typingSpeedMs: existing.typingSpeedMs ?? null,
-      ...changes,
-    },
-    lease,
-  );
+  await persistAppTarget(toUpsertRow(existing, changes), lease);
   return true;
 };
 
