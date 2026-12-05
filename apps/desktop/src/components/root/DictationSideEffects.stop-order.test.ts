@@ -505,6 +505,30 @@ describe("detached finalize", () => {
     expect(body).not.toContain("await input.sendIdle();");
   });
 
+  it("does not take a late language answer for a recording that lost the surface", () => {
+    // Reading the keyboard layout is an await. An abort followed by a new start
+    // can land inside it, and the older answer must not become the language the
+    // newer take is transcribed in.
+    const start = bodyBetween(
+      "const language = resolveDictationLanguage(requestedLanguage, state);",
+      "produceAppState((draft) => {",
+    );
+    expect(start).toContain("const resolvedLanguage =");
+    expect(start).toContain(
+      "await resolveConcreteDictationLanguage(language);",
+    );
+    const operation = start.indexOf(
+      "operationId === recordingOperationRef.current",
+    );
+    const clear = start.indexOf("attemptSurvivedNoClear(clearGeneration)");
+    const write = start.indexOf(
+      "recordingLanguageRef.current = resolvedLanguage",
+    );
+    expect(operation).toBeGreaterThanOrEqual(0);
+    expect(clear).toBeGreaterThan(operation);
+    expect(write).toBeGreaterThan(clear);
+  });
+
   it("files a take under the utterance that produced it", () => {
     // A cancel prompt names an utterance, so the take has to carry one.
     const begin = beginDictationTakeBody();

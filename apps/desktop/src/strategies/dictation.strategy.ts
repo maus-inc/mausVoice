@@ -809,14 +809,11 @@ export class DictationStrategy extends BaseStrategy {
     const textToPaste = transcript.trim() + " ";
 
     try {
-      // The delivery slot is not the insertion order. This take's slot can open
-      // while the take before it is still typing, because that take's `settles`
-      // outlives its slot, and interim paste waits for exactly that promise
-      // through the queue. A bulk insert that skipped it would land in front of
-      // words the user spoke first, so it waits here too -- before the
-      // cancellation check `routeBulkTranscript` opens with, so a cancel that
-      // arrives during the wait still stops the insert.
-      await this.inheritedDelivery;
+      // The delivery slot is not the insertion order, and the barrier has already
+      // been awaited by the caller -- before the History decision was taken, so
+      // that decision and the remote target were read from the same moment this
+      // routing does. Awaiting the same settled promise again would yield to
+      // other microtasks first, which reopens exactly that gap.
       getLogger().verbose(
         `Routing transcript output (${transcript.length} chars, app=${args.currentApp?.id ?? "none"})`,
       );

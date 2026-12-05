@@ -3441,8 +3441,19 @@ export const DictationSideEffects = () => {
         const language = resolveDictationLanguage(requestedLanguage, state);
         // What the provider gets, and what the take carries. The override keeps
         // the selection itself so the picker still reads "Keyboard layout".
-        recordingLanguageRef.current =
+        //
+        // Resolved into a local first: reading the layout is an await, and an
+        // abort, a clear of local data, or the next start can all land inside it.
+        // Writing the shared ref unconditionally let that late answer overwrite
+        // the language of the recording that actually owns the surface.
+        const resolvedLanguage =
           await resolveConcreteDictationLanguage(language);
+        if (
+          operationId === recordingOperationRef.current &&
+          attemptSurvivedNoClear(clearGeneration)
+        ) {
+          recordingLanguageRef.current = resolvedLanguage;
+        }
         produceAppState((draft) => {
           draft.activeRecordingMode = mode;
           draft.dictationLanguageOverride = language;

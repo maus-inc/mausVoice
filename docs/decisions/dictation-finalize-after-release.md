@@ -132,11 +132,12 @@ field, the History row and the failure toast carry its outcome.
 - Cancel had to follow the work. The shortcut used to abort a recording that was
   still open for the whole finalize; it now finds an idle pill instead, so it
   reaches the unfinished takes directly: their sessions are asked to stop, their
-  slots are released, and they skip delivery and persistence. Without that, the
-  words the user cancelled would arrive anyway.
-  What a cancel can promise is narrower than it sounds: it skips the writes that
-  have not started. A History row written before the cancel lands is already
-  durable and cannot be withdrawn, and words already typed or already sent to a
+  slots are released, and delivery that has not begun never begins. Without
+  that, the words the user cancelled would arrive anyway.
+  What a cancel promises is exactly that, and no more: work that has not started
+  does not start. A History write that had already begun when the cancel landed
+  runs to completion, so the row can still appear; a row already written is
+  durable and cannot be withdrawn; words already typed or already sent to a
   paired device cannot be recalled. The prompt is scoped to the utterance it was
   opened for, so an older take still finalizing is not cancelled with it.
 - Named gap: the idle pill shows no queue indicator. A caller that wants "one
