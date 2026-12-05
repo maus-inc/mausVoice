@@ -2178,6 +2178,26 @@ describe("PR28 ring-alpha render-loop policy", () => {
     assert.ok(lostAt > 0 && lostAt < markAt, "a lost target must not be recorded as painted");
   });
 
+  it("does not treat a GTK drag as a re-home", () => {
+    // The pointer's request is applied as the pill's new origin before this runs,
+    // so a drag's travel crosses the re-home slop every frame. Left unguarded the
+    // reset fired on every frame of a drag along an edge, along with the immediate
+    // re-query it forces -- the deformation never survived being dragged.
+    const frame = scope("gtkPill", "fn tick_crossing_frame(");
+    assert.match(
+      frame,
+      /if !drag && state\.boundary\.borrow\(\)\.stale_since_poll\(\)/,
+      "the re-home reset does not exclude a drag",
+    );
+    // And the caller has to tell it, or the flag is always false and the guard
+    // silently does nothing.
+    assert.match(
+      scope("gtkPill", "fn frame_tick("),
+      /tick_crossing_frame\([^)]*state_tick\.dragging\.get\(\)/,
+      "the drag state is not passed to the boundary frame",
+    );
+  });
+
   it("latches the macOS grab in the space the drag controller works in", () => {
     // The view the press arrives in is y-down; the controller subtracts the offset
     // from a bottom-up screen pointer and hands the answer to `set_window_origin`.

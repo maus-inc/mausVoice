@@ -552,7 +552,7 @@ fn frame_tick(
     }
     tick_hover_frame(state_tick);
     tick_selector_placement(win_tick, state_tick, dt_tick);
-    tick_crossing_frame(win_tick, state_tick, dt_tick);
+    tick_crossing_frame(win_tick, state_tick, dt_tick, state_tick.dragging.get());
 
     // Show/hide entry for typing mode
     let is_typing = state_tick.is_typing();
@@ -2372,7 +2372,7 @@ fn crossing_monitor(window: &gtk::Window, state: &PillState) -> (f64, f64, f64, 
 /// Advances the shared crossing-deformation controller once per frame from
 /// the monitor under the pill center. A reduced-motion trigger arms the
 /// border flash instead of deforming.
-fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
+fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64, drag: bool) {
     let (mx, my, mw, mh, cx, cy) = crossing_monitor(window, state);
     // The work area is what the drag clamp holds the pill inside, so it is the
     // rectangle edge pressure is measured against. The full monitor is not: on a
@@ -2457,7 +2457,21 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
     // every frame, so a drag -- which moves the pill every frame by definition --
     // looked like a re-home on every frame and reset the contact continuously,
     // which is why the deformation never survived being dragged along an edge.
-    if state.boundary.borrow().stale_since_poll() {
+    //
+    // A drag is excluded for the same reason: the pointer's request is *applied*
+    // as the pill's new origin before this runs, so a drag travel of a few pixels
+    // a frame crosses the slop every frame, and the reset then fires on every
+    // frame of a drag along an edge along with the measurement it forces. What the
+    // check is for is a move the renderer did not ask for -- a re-home, a clamp, a
+    // display change -- and a drag is the renderer asking.
+    //
+    // The `reset` here invalidates the poll, which is right for a re-home: a pill
+    // that jumped needs the new place measured now, not at the end of an interval.
+    // That is also why a drag must not reach it. Called every frame it would make
+    // the poll due every frame, and each one stamps the origin the last reset
+    // landed on -- a walk of the window stack per frame, for a shape the drag is
+    // already animating.
+    if !drag && state.boundary.borrow().stale_since_poll() {
         state.boundary.borrow_mut().reset();
         state.boundary.borrow_mut().invalidate();
     }
