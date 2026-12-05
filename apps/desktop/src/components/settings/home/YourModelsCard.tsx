@@ -8,7 +8,10 @@ import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import { useNavigate } from "react-router-dom";
 import type { ApiKeyProvider } from "@maus-inc/types";
 import type { AppState } from "../../../state/app.state";
-import type { SettingsApiKey } from "../../../state/settings.state";
+import {
+  isLocalTranscriptionModelSelectable,
+  type SettingsApiKey,
+} from "../../../state/settings.state";
 import { useAppStore } from "../../../store";
 import { cssTransition } from "../../../styles/motion";
 import { highlight, ink } from "../../../styles/palette";
@@ -299,12 +302,17 @@ const apiSummaryOf = (
   };
 };
 
+type LocalTranscriptionStatus = {
+  downloaded: boolean;
+  checked: boolean;
+  selectable: boolean;
+  loaded: boolean;
+};
+
 const localTranscriptionSummary = (
   intl: IntlShape,
   model: ReturnType<typeof normalizeLocalWhisperModel>,
-  downloaded: boolean,
-  checked: boolean,
-  statusesLoaded: boolean,
+  status: LocalTranscriptionStatus,
   onThisComputer: string,
 ): ModelSummary => {
   const localModel = LOCAL_MODEL_OPTIONS.find(
@@ -315,24 +323,34 @@ const localTranscriptionSummary = (
         LOCAL_MODEL_SHORT_LABELS[localModel.value] ?? localModel.label,
       )
     : model;
-  // A loaded status that says "not on disk" is the only thing that makes the
-  // missing-model word true; before statuses load, the store carries no error
-  // distinction and intentionally displays the selected model as active so
-  // startup does not flash a false missing warning.
-  const missing = statusesLoaded && !downloaded;
-  const unchecked = statusesLoaded && downloaded && !checked;
+  // Before statuses load, the store carries no error distinction and
+  // intentionally displays the selected model as active so startup does not
+  // flash a false warning.
+  if (status.loaded && !status.downloaded) {
+    return {
+      model: intl.formatMessage({ defaultMessage: "Not downloaded yet" }),
+      location: onThisComputer,
+      tone: "attention",
+    };
+  }
+  if (status.loaded && !status.selectable) {
+    return {
+      model: shortName,
+      location: intl.formatMessage({ defaultMessage: "Needs attention" }),
+      tone: "attention",
+    };
+  }
+  const unchecked = status.loaded && !status.checked;
 
   return {
-    model: missing
-      ? intl.formatMessage({ defaultMessage: "Not downloaded yet" })
-      : shortName,
+    model: shortName,
     location: unchecked
       ? intl.formatMessage({
           id: "not_checked_yet",
           defaultMessage: "Not checked yet.",
         })
       : onThisComputer,
-    tone: missing ? "attention" : "active",
+    tone: "active",
   };
 };
 
@@ -567,6 +585,7 @@ export const YourModelsCard = () => {
     transcriptionModel,
     transcriptionDownloaded,
     transcriptionChecked,
+    transcriptionSelectable,
     transcriptionStatusesLoaded,
     transcriptionKey,
     transcriptionDispatches,
@@ -579,6 +598,7 @@ export const YourModelsCard = () => {
       model,
       Boolean(status?.downloaded),
       Boolean(status?.checked),
+      isLocalTranscriptionModelSelectable(config, model),
       config.localModelManagement.modelStatusesLoaded,
       apiKeyOf(state, config.selectedApiKeyId),
       // What the app would actually dispatch with, not only the mode that is
@@ -619,9 +639,12 @@ export const YourModelsCard = () => {
       ? localTranscriptionSummary(
           intl,
           transcriptionModel,
-          transcriptionDownloaded,
-          transcriptionChecked,
-          transcriptionStatusesLoaded,
+          {
+            downloaded: transcriptionDownloaded,
+            checked: transcriptionChecked,
+            selectable: transcriptionSelectable,
+            loaded: transcriptionStatusesLoaded,
+          },
           copy.onThisComputer,
         )
       : apiSummaryOf(

@@ -345,6 +345,82 @@ describe("HomeSettingsPage", () => {
     );
   });
 
+  it("flags a downloaded local model that failed validation as needing attention", () => {
+    render();
+    act(() => {
+      setAppState((state) => ({
+        ...state,
+        settings: {
+          ...state.settings,
+          aiTranscription: {
+            ...state.settings.aiTranscription,
+            modelSize: "base",
+            localModelManagement: {
+              ...state.settings.aiTranscription.localModelManagement,
+              modelStatusesLoaded: true,
+              modelStatuses: {
+                ...state.settings.aiTranscription.localModelManagement
+                  .modelStatuses,
+                base: {
+                  model: "base",
+                  downloaded: true,
+                  checked: true,
+                  valid: false,
+                  fileBytes: 142_000_000,
+                  validationError: "Checksum mismatch",
+                },
+              },
+            },
+          },
+        },
+      }));
+    });
+
+    const primary = row("AI transcription");
+    expect(primary?.getAttribute("data-model-tone")).toBe("attention");
+    expect(primary?.textContent).toContain("Whisper Base");
+    expect(primary?.textContent).toContain("Needs attention");
+    expect(primary?.textContent).not.toContain("On this computer");
+    expect(primary?.textContent).not.toContain("Not downloaded yet");
+    expect(primary?.textContent).not.toContain("Not checked yet.");
+
+    act(() => {
+      setAppState((state) => ({
+        ...state,
+        settings: {
+          ...state.settings,
+          aiTranscription: {
+            ...state.settings.aiTranscription,
+            localModelManagement: {
+              ...state.settings.aiTranscription.localModelManagement,
+              modelStatuses: {
+                ...state.settings.aiTranscription.localModelManagement
+                  .modelStatuses,
+                base: {
+                  model: "base",
+                  downloaded: true,
+                  checked: true,
+                  valid: true,
+                  fileBytes: 142_000_000,
+                  validationError: null,
+                },
+              },
+            },
+          },
+        },
+      }));
+    });
+
+    expect(row("AI transcription")?.getAttribute("data-model-tone")).toBe(
+      "active",
+    );
+    expect(row("AI transcription")?.textContent).toContain("Whisper Base");
+    expect(row("AI transcription")?.textContent).toContain("On this computer");
+    expect(row("AI transcription")?.textContent).not.toContain(
+      "Needs attention",
+    );
+  });
+
   it("names the provider once one is selected, and says off when none is", () => {
     // Post-processing and the assistant default to off; off is a state the
     // card states, because an empty row would be indistinguishable from a
