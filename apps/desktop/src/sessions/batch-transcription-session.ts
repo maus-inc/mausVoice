@@ -9,6 +9,7 @@ import {
   TranscriptionSession,
   TranscriptionSessionResult,
 } from "../types/transcription-session.types";
+import { concreteLanguageOrUndefined } from "../utils/language.utils";
 import { getLogger } from "../utils/log.utils";
 import {
   PauseChunkedPretranscriber,
@@ -68,7 +69,7 @@ export const createActionPretranscriber = (
         hallucinationFilterEnabled,
         // A detached take's spans are still being produced after the pill was
         // freed, so the language is the recording's, captured at its start.
-        dictationLanguage: dictationLanguage ?? undefined,
+        dictationLanguage: concreteLanguageOrUndefined(dictationLanguage),
         signal,
       });
       return {
@@ -220,7 +221,9 @@ export class BatchTranscriptionSession implements TranscriptionSession {
         toneId: options?.toneId ?? null,
         // The take's language, not whatever is selected when the upload finally
         // runs: a detached take can finish long after the user moved on.
-        dictationLanguage: options?.dictationLanguage ?? undefined,
+        dictationLanguage: concreteLanguageOrUndefined(
+          options?.dictationLanguage,
+        ),
         signal: this.abortScope.signal,
       });
 

@@ -24,6 +24,30 @@ describe("dictation take registry", () => {
     expect(take.session.cancel).toHaveBeenCalledTimes(1);
   });
 
+  it("cancels only the takes from the utterance a prompt names", () => {
+    // The cancel toast the user confirms names the recording they just made. An
+    // older take still finalizing is someone else's words and keeps them.
+    const registry = createDictationTakeRegistry();
+    const older = createTake({ utterance: 1 });
+    const prompted = createTake({ utterance: 2 });
+    registry.add(older);
+    registry.add(prompted);
+
+    expect(registry.cancelUtterance(2)).toBe(1);
+
+    expect(prompted.cancelled).toBe(true);
+    expect(older.cancelled).toBe(false);
+    expect(older.slot.release).not.toHaveBeenCalled();
+    expect(registry.size()).toBe(2);
+  });
+
+  it("cancels nothing when the utterance has no unfinished take", () => {
+    const registry = createDictationTakeRegistry();
+    registry.add(createTake({ utterance: 1 }));
+
+    expect(registry.cancelUtterance(2)).toBe(0);
+  });
+
   it("gives the delivery slot back so the next utterance is not blocked", () => {
     // A cancelled take never delivers, so holding its place in the queue would
     // stall the text of the recording the user made after it.

@@ -351,7 +351,7 @@ describe("detached finalize", () => {
     // still be inserted.
     const handler = bodyBetween(
       "const cancelDictationNow = useCallback(",
-      "}, [abortRecording, cancelInFlightTakes]);",
+      "    [abortRecording, cancelInFlightTakes, cancelTakesOfUtterance],",
     );
     expect(handler).toContain("cancelInFlightTakes()");
     expect(handler).toContain("activeRecordingMode !== null");
@@ -360,10 +360,16 @@ describe("detached finalize", () => {
     // that is a native session of its own.
     expect(
       bodyBetween(
+        "const stopNativeTyping = useCallback(",
         "const cancelInFlightTakes = useCallback(",
-        "const cancelDictationNow = useCallback(",
       ),
     ).toContain('invoke("cancel_typing")');
+    expect(
+      bodyBetween(
+        "const cancelInFlightTakes = useCallback(",
+        "const cancelTakesOfUtterance = useCallback(",
+      ),
+    ).toContain("stopNativeTyping()");
 
     // The second press, the toast confirmation and the native cancel all share
     // that handler; a path that only called `abortRecording` would miss the
@@ -403,7 +409,9 @@ describe("detached finalize", () => {
       "const openCancelPrompt = useCallback(",
     );
     const ownership = body.indexOf("openedAt !== utteranceRef.current");
-    const cancel = body.indexOf("void cancelDictationNow()");
+    const cancel = body.indexOf(
+      "void cancelDictationNow({ utterance: openedAt })",
+    );
     expect(ownership).toBeGreaterThanOrEqual(0);
     expect(cancel).toBeGreaterThan(ownership);
 
@@ -459,10 +467,84 @@ describe("detached finalize", () => {
     // one they spoke. Delivery reads both flags; the History gate reads only the
     // user's cancel, so the row is still written.
     const begin = beginDictationTakeBody();
-    expect(begin).toContain("() => take.cancelled || take.deliveryClosed");
+    expect(begin).toContain("take.cancelled ||");
+    expect(begin).toContain("take.deliveryClosed ||");
     expect(finalizeCapturedTakeBody()).toContain(
       "isCancelled: () => take.cancelled,",
     );
+  });
+
+  it("stops delivery when local data is cleared after the take was captured", () => {
+    // A detached take is not aborted by the clear, and the local insert path
+    // types into the focused field without consulting the write gate the remote
+    // branch uses. Without this the words the user just erased still land.
+    const begin = beginDictationTakeBody();
+    expect(begin).toContain(
+      "take.clearGeneration !== getLocalDataClearGeneration()",
+    );
+    // Persistence still reads the user's cancel alone: a clear that lands after
+    // the row was written cannot make the app un-write it.
+    expect(finalizeCapturedTakeBody()).toContain(
+      "isCancelled: () => take.cancelled,",
+    );
+  });
+
+  it("bounds the idle a finished take awaits before it gives its slot back", () => {
+    // The take releases its slot only after this returns, and the next take
+    // waits on that slot. `sendIdle` dispatches `set_phase` and then awaits it
+    // with no timeout of its own, so an unbounded await here let a stalled IPC
+    // hold the queue -- and this take's History write -- indefinitely.
+    const body = bodyBetween(
+      "const createPostProcessStopResponse = async (",
+      "const persist = async (): Promise<void> => {",
+    );
+    expect(body).toContain(
+      'await withTimeout(input.sendIdle(), 1_000, "Return pill to idle");',
+    );
+    expect(body).toContain("catch (error)");
+    expect(body).not.toContain("await input.sendIdle();");
+  });
+
+  it("files a take under the utterance that produced it", () => {
+    // A cancel prompt names an utterance, so the take has to carry one.
+    const begin = beginDictationTakeBody();
+    expect(begin).toContain("utterance,");
+    expect(bodyBetween("clearGeneration,", "deliveryClosed: false,")).toContain(
+      "utterance,",
+    );
+  });
+
+  it("scopes a confirmed cancel prompt to the utterance it named", () => {
+    // The prompt is opened for one recording, and cancelling every unfinished
+    // take would discard an older transcript the user never asked about.
+    const body = bodyBetween(
+      "const cancelPromptedWork = useCallback(",
+      "const openCancelPrompt = useCallback(",
+    );
+    expect(body).toContain("void cancelDictationNow({ utterance: openedAt })");
+    const cancel = bodyBetween(
+      "const cancelDictationNow = useCallback(",
+      "/**",
+    );
+    expect(cancel).toContain("cancelTakesOfUtterance(utterance)");
+    expect(cancel).toContain("utterance === utteranceRef.current");
+  });
+
+  it("keeps a replacement cancel prompt when an older toast fails", () => {
+    // Two prompts can be in the air at once: the user starts the next recording
+    // and presses Cancel again before the first toast's IPC answers. A stale
+    // failure that cleared the identity left the visible prompt doing nothing.
+    const body = bodyBetween(
+      "const openCancelPrompt = useCallback(",
+      "const promptCancelTranscription = useCallback(",
+    );
+    expect(body).toContain("const ticket = cancelPromptTicketRef.current + 1;");
+    expect(
+      body.match(/cancelPromptTicketRef.current !== ticket/g)?.length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      bodyBetween("const clearCancelPromptTimer = useCallback(", "}, []);"),
+    ).toContain("cancelPromptTicketRef.current += 1;");
   });
 
   it("keeps the cancel prompt's identity across the stop and not across a start", () => {

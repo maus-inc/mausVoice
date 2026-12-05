@@ -89,10 +89,21 @@ card the user has to answer, and that card already refuses a new take; releasing
 a pill whose only possible click is refused is the exact defect this area exists
 to prevent. `shouldDetachFinalize` states both.
 
-**Pill writes from a finished take are guarded.** A detached take still asks for
-idle, but only while no recording owns the pill (`publishIdleForTake`). A take
-that ends while the next recording is live is skipped instead of repainting a
-working pill as ready.
+**Pill writes from a finished take are guarded.** Two different writes reach the
+pill after a stop, and each has its own protection:
+
+- The handoff's idle is `publishIdle` called while the gate is still held. It is
+  the gate's debt, not a direct write: the phase goes out at the release, so a
+  take cannot paint over the teardown it is waiting on.
+- The finalization idle, later and detached from the gate, is `publishIdleForTake`:
+  a detached take asks for idle only while no recording owns the pill, and not at
+  all while a standalone abort's teardown owns the idle. A take that ends while
+  the next recording is live is skipped instead of repainting a working pill as
+  ready.
+
+The take guard does not protect the handoff. It protects the write that happens
+after the gate has already been released, which is the one that could land on
+someone else's pill.
 
 **A detached take draws no progress label.** The pill renders stage text inside
 its loading presentation, and a detached take gave that phase up at stop. A label
@@ -108,8 +119,11 @@ field, the History row and the failure toast carry its outcome.
   transcript is still being produced. That is the user-visible change.
 - Inserted text keeps utterance order, including when the takes overlap. The
   price is that a later take's interim segments wait behind an earlier take's
-  delivery; that wait only exists while two utterances overlap, and it is
-  bounded by the same finalization bounds as before.
+  delivery. That wait is bounded per finalization, not in total: every take
+  ahead of it can spend its own bound, so two takes that each spend 80 seconds
+  leave the third waiting 160, past the 90-second outer bound and past any
+  provider bound. Nothing caps the sum, and the consequence is a longer wait for
+  the later transcript, not a lost one.
 - `dictation-lifecycle` gains `finalize-detached` and `delivery-barrier-open`
   (with the wait in milliseconds), so the split is measurable per utterance
   instead of argued about.
@@ -120,6 +134,11 @@ field, the History row and the failure toast carry its outcome.
   reaches the unfinished takes directly: their sessions are asked to stop, their
   slots are released, and they skip delivery and persistence. Without that, the
   words the user cancelled would arrive anyway.
+  What a cancel can promise is narrower than it sounds: it skips the writes that
+  have not started. A History row written before the cancel lands is already
+  durable and cannot be withdrawn, and words already typed or already sent to a
+  paired device cannot be recalled. The prompt is scoped to the utterance it was
+  opened for, so an older take still finalizing is not cancelled with it.
 - Named gap: the idle pill shows no queue indicator. A caller that wants "one
   transcript still in flight" in the UI needs a surface that reads
   `deliveryQueue.pending()`, which exists and is unused by the pill.

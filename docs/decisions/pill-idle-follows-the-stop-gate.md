@@ -6,7 +6,15 @@ Status: accepted
 ## Context
 
 A stop is not over when the transcript is delivered. Two things then happen in
-order, and the second of them is what makes a new recording possible:
+order, and the second of them is what makes a new recording possible.
+
+> Superseded in part by
+> [dictation-finalize-after-release](dictation-finalize-after-release.md): for a
+> standard dictation the transcript is no longer delivered before step 1. The
+> stop detaches it and releases the surface here, and the delivery finishes
+> after the gate is open. The sequence below, and the "held for the whole stop"
+> claim that follows it, still describe the serial paths -- agent mode and
+> review-before-insert -- which keep the gate until their transcript is done.
 
 1. The stop teardown runs: the audio intake is released, the recording state is
    cleared and the activation controller is reset to idle. (The session and
@@ -62,9 +70,12 @@ change. That work ran on the main thread that answers the next click.
 
 ## Consequences
 
-- The pill's idle now means "a press will start a dictation". A regression here
-  shows up as a lost click, so the gate is pinned by tests that hold
-  finalization open on purpose rather than by timing one.
+- The pill's idle now means "a press will start a dictation, unless dictation is
+  locked or an unanswered review is pending". Both of those still refuse the
+  press on an otherwise idle pill: the lock is the user's own, and the review
+  card is the answer the press would otherwise bypass. A regression here shows up
+  as a lost click, so the gate is pinned by tests that hold finalization open on
+  purpose rather than by timing one.
 - A stop that never releases the gate would leave the pill in loading. The only
   way out is the release in the stop's `finally`, which runs on every path
   including a thrown error, and the heartbeat keeps retrying idle behind it.

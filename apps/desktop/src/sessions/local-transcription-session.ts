@@ -2,6 +2,7 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { transcribeAudio } from "../actions/transcribe.actions";
 import type { SettingsTranscriptionState } from "../state/settings.state";
 import { getAppState } from "../store";
+import { concreteLanguageOrUndefined } from "../utils/language.utils";
 import {
   RecordingSessionOptions,
   StopRecordingResponse,
@@ -164,7 +165,9 @@ export class LocalTranscriptionSession implements TranscriptionSession {
         hallucinationFilterEnabled,
         // Spans of a take that outlived the pill are still being requested after
         // it was freed, so they carry the recording's language as well.
-        dictationLanguage: this.context.dictationLanguage,
+        dictationLanguage: concreteLanguageOrUndefined(
+          this.context.dictationLanguage,
+        ),
         selectText: (result) => result.sanitizedTranscript,
       });
       this.pretranscriber = pretranscriber;
@@ -387,7 +390,9 @@ export class LocalTranscriptionSession implements TranscriptionSession {
         hallucinationFilterEnabled: this.context?.hallucinationFilterEnabled,
         // The fallback runs after the pill was freed, so it cannot ask the
         // store: the take carries the language it was recorded in.
-        dictationLanguage: this.context?.dictationLanguage ?? undefined,
+        dictationLanguage: concreteLanguageOrUndefined(
+          this.context?.dictationLanguage,
+        ),
         signal: this.abortScope.signal,
       });
       getLogger().info(

@@ -669,10 +669,14 @@ describe("orderExternalPhaseWrite", () => {
   it("issues before the write so a write that never lands still orders", async () => {
     const bookkeeper = createPhaseBookkeeper();
     const idle = bookkeeper.issue("idle");
+    // Acknowledged first, so the assertion below is about `markFailed` and not
+    // about an answer that never existed.
+    bookkeeper.markSent(idle, "idle");
+    const retry = bookkeeper.issue("idle");
     let latestDuringWrite = false;
     await expect(
       orderExternalPhaseWrite(bookkeeper, "recording", async () => {
-        latestDuringWrite = bookkeeper.isLatest(idle);
+        latestDuringWrite = bookkeeper.isLatest(retry);
         throw new Error("set_phase failed");
       }),
     ).rejects.toThrow("set_phase failed");

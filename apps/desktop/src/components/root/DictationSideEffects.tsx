@@ -217,6 +217,7 @@ import {
   getIsDictationUnlocked,
   getIsOnboarded,
   getMyDictationLanguage,
+  resolveConcreteDictationLanguage,
   getMyPreferredMicrophone,
   getMyUserPreferences,
   getTranscriptionPrefs,
@@ -1112,7 +1113,18 @@ const createPostProcessStopResponse = async (
   );
   recordDictationLifecycle(input.lifecycle, "finalization-completed");
   if (shouldSendIdle) {
-    await input.sendIdle();
+    // Bounded, because this wait is the last thing between a finished take and
+    // the slot the next one is queued behind: `sendIdle` dispatches `set_phase`
+    // and awaits it with no timeout of its own, so a stalled IPC would keep the
+    // pill busy and this take's History write waiting with it. The dispatch has
+    // already happened synchronously, so a timeout costs only the acknowledgement.
+    try {
+      await withTimeout(input.sendIdle(), 1_000, "Return pill to idle");
+    } catch (error) {
+      getLogger().warning(
+        `Could not return pill to idle after finalize: ${error}`,
+      );
+    }
   }
   // Persistence is handed back instead of awaited. The stop gate opens while
   // the pill already shows idle. History still runs on the serial queue with
@@ -1249,15 +1261,22 @@ const readTakeShape = (
   retiresSurface: !isAgentMode,
 });
 
-/** The style and mode a take opens with, read once at its own stop. */
-const readOpeningTakeState = (state: AppState) => ({
+/**
+ * The style and mode a take opens with, read once at its own stop.
+ *
+ * `recordingLanguage` is what the start resolved for this recording, sentinel
+ * and all: the language the audio is transcribed in and the one the transcript
+ * is sanitized in after the pill is free. A take that outlives the pill can
+ * finish after the user picked another language for the next recording, and the
+ * live answer could still be a sentinel no provider accepts.
+ */
+const readOpeningTakeState = (
+  state: AppState,
+  recordingLanguage: string | null,
+) => ({
   stylingModeAtStop: getEffectiveStylingMode(state),
   liveSelectedToneId: getManuallySelectedToneId(state),
-  // The effective language, not only the override: this is the language the
-  // audio is transcribed in, and the one the take's transcript is sanitized in
-  // after the pill is free. A take that outlives the pill can finish after the
-  // user picked another language for the next recording.
-  languageCode: getMyDictationLanguage(state),
+  languageCode: recordingLanguage ?? getMyDictationLanguage(state),
   isAgentMode: state.activeRecordingMode === "agent",
   reviewBeforeInsert: prefersReviewBeforeInsert(state),
 });
@@ -1445,6 +1464,8 @@ type DictationTake = CancellableDictationTake & {
    * keeps its session and its slot, but it must not deliver or persist.
    */
   cancelled: boolean;
+  /** The utterance that produced this take, for a cancel scoped to it. */
+  utterance: number;
   /**
    * Set when this take's place in the field is closed, whether or not the user
    * cancelled it: a timed-out handler keeps running after its slot was given
@@ -1574,6 +1595,15 @@ export const DictationSideEffects = () => {
    * take it is meant to cancel.
    */
   const utteranceRef = useRef(0);
+  /**
+   * The language this recording is transcribed in, resolved once at its start.
+   *
+   * The selection can be a sentinel -- `keyboard-layout` names the layout in use
+   * at that moment, and providers reject the word. Resolving it at the stop or,
+   * worse, after the pill was freed would read a layout the user has since
+   * changed, so the concrete code is captured here and the take carries it.
+   */
+  const recordingLanguageRef = useRef<string | null>(null);
   // The agent panel can stay open across multiple takes. Its mode is not a
   // microphone claim, and sessionRef is not set yet while preparing a start.
   const hasActiveTakeRef = useRef(false);
@@ -1597,6 +1627,16 @@ export const DictationSideEffects = () => {
   const cancelPromptTimerRef = useRef<NodeJS.Timeout | null>(null);
   /** The utterance the open cancel prompt belongs to. */
   const cancelPromptUtteranceRef = useRef<number | null>(null);
+  /**
+   * Which prompt owns the identity above.
+   *
+   * Two prompts can be in the air at once -- the user starts the next recording
+   * and presses Cancel again while the first toast's IPC is still pending. The
+   * ticket is what tells a late answer, from either the timer or a failed toast,
+   * that it no longer describes the prompt the pill is showing; without it a
+   * stale failure cleared a live prompt and confirming it did nothing.
+   */
+  const cancelPromptTicketRef = useRef(0);
   /**
    * How many teardowns are running that own the pill's next idle.
    *
@@ -1825,8 +1865,10 @@ export const DictationSideEffects = () => {
       clearTimeout(cancelPromptTimerRef.current);
       cancelPromptTimerRef.current = null;
     }
-    // Nothing is left to confirm once the prompt is gone.
+    // Nothing is left to confirm once the prompt is gone, and anything still in
+    // the air belongs to a prompt that is no longer showing.
     cancelPromptUtteranceRef.current = null;
+    cancelPromptTicketRef.current += 1;
   }, []);
 
   const clearUtteranceToneSnapshots = useCallback(() => {
@@ -2570,6 +2612,20 @@ export const DictationSideEffects = () => {
   );
 
   /**
+   * Stop native typing that a cancelled take may already have started.
+   *
+   * Cancelling the provider session is not enough: text can already be being
+   * typed into the field, and cancelling the take does not stop a native typing
+   * session that is underway. `cancel_typing` is the same call the blur and
+   * Escape paths use, and ReentryGuard serialises it.
+   */
+  const stopNativeTyping = useCallback((): void => {
+    void invoke("cancel_typing").catch((error: unknown) => {
+      getLogger().warning(`Failed to stop typing on cancel: ${error}`);
+    });
+  }, []);
+
+  /**
    * Cancel every take that is still finalizing.
    *
    * The pill is idle while a transcript is being produced, so the cancel
@@ -2583,17 +2639,25 @@ export const DictationSideEffects = () => {
    */
   const cancelInFlightTakes = useCallback((): boolean => {
     const cancelled = takeRegistryRef.current.cancelAll();
-    if (cancelled > 0) {
-      // Cancelling the provider session is not enough: text can already be being
-      // typed into the field, and cancelling the take does not stop a native
-      // typing session that is underway. `cancel_typing` is the same call the
-      // blur and Escape paths use, and ReentryGuard serialises it.
-      void invoke("cancel_typing").catch((error: unknown) => {
-        getLogger().warning(`Failed to stop typing on cancel: ${error}`);
-      });
-    }
+    if (cancelled > 0) stopNativeTyping();
     return cancelled > 0;
-  }, []);
+  }, [stopNativeTyping]);
+
+  /**
+   * Cancel the unfinished takes from one utterance.
+   *
+   * The prompt the user confirms names the recording they just made. Cancelling
+   * every unfinished take would also discard an older take still finalizing,
+   * which is words that user never asked to lose.
+   */
+  const cancelTakesOfUtterance = useCallback(
+    (utterance: number): boolean => {
+      const cancelled = takeRegistryRef.current.cancelUtterance(utterance);
+      if (cancelled > 0) stopNativeTyping();
+      return cancelled > 0;
+    },
+    [stopNativeTyping],
+  );
 
   /**
    * Cancel whatever dictation is live: the recording, or the take that outlived
@@ -2604,16 +2668,33 @@ export const DictationSideEffects = () => {
    * recording, which no longer exists once the pill has gone idle; the words the
    * user cancelled would still be transcribed and inserted.
    */
-  const cancelDictationNow = useCallback(async (): Promise<void> => {
-    // A finalizing take and a live recording can coexist, because the take
-    // outlives the recording that produced it. The takes are cancelled first so
-    // a live recording's abort cannot hide one, and the abort still runs when
-    // there is a surface left to tear down.
-    const cancelledTake = cancelInFlightTakes();
-    if (getAppState().activeRecordingMode !== null || !cancelledTake) {
-      await abortRecording();
-    }
-  }, [abortRecording, cancelInFlightTakes]);
+  const cancelDictationNow = useCallback(
+    async (options?: { utterance?: number }): Promise<void> => {
+      // A finalizing take and a live recording can coexist, because the take
+      // outlives the recording that produced it. The takes are cancelled first so
+      // a live recording's abort cannot hide one, and the abort still runs when
+      // there is a surface left to tear down.
+      //
+      // Scoped to one utterance, both halves narrow: only that utterance's takes
+      // are cancelled, so an older take still finalizing keeps its words, and the
+      // recording is aborted only if it is that utterance's own -- a newer
+      // recording is someone else's work.
+      const utterance = options?.utterance;
+      const cancelledTake =
+        utterance === undefined
+          ? cancelInFlightTakes()
+          : cancelTakesOfUtterance(utterance);
+      const abortsLiveRecording =
+        utterance === undefined || utterance === utteranceRef.current;
+      if (
+        abortsLiveRecording &&
+        (getAppState().activeRecordingMode !== null || !cancelledTake)
+      ) {
+        await abortRecording();
+      }
+    },
+    [abortRecording, cancelInFlightTakes, cancelTakesOfUtterance],
+  );
 
   /**
    * Run the detached part of a stop: wait for the utterance in front of this
@@ -2901,6 +2982,10 @@ export const DictationSideEffects = () => {
 
   const beginDictationTake =
     useCallback(async (): Promise<DictationTakeStart> => {
+      // Which utterance this take belongs to, read before anything can start the
+      // next one. A cancel prompt names an utterance, and this is what lets the
+      // confirmation reach this take and only this take.
+      const utterance = utteranceRef.current;
       const pendingProviderStartup = providerStartupRef.current;
       const audioIntakeSubscriptionFailed =
         audioIntakeSubscriptionFailedRef.current;
@@ -2916,7 +3001,7 @@ export const DictationSideEffects = () => {
         languageCode,
         isAgentMode,
         reviewBeforeInsert,
-      } = readOpeningTakeState(getAppState());
+      } = readOpeningTakeState(getAppState(), recordingLanguageRef.current);
       const { detached, retiresSurface } = readTakeShape(
         isAgentMode,
         reviewBeforeInsert,
@@ -2981,6 +3066,7 @@ export const DictationSideEffects = () => {
         reviewBeforeInsert,
         clearGeneration,
         detached,
+        utterance,
         cancelled: false,
         deliveryClosed: false,
         // Set once this take is past its barrier and may be typing; the cancel
@@ -2994,11 +3080,19 @@ export const DictationSideEffects = () => {
       // suppresses the progress and stage labels this take would otherwise
       // write, and `publishIdleForTake` decides the idle separately, only when
       // no recording holds the pill.
-      // Delivery stops for either reason: the user's cancel, or the take's place
-      // in the field closing when it gave its slot back. Persistence reads
-      // `cancelled` alone, so a late transcript is still written to History.
+      // Delivery stops for three reasons: the user's cancel, the take's place in
+      // the field closing when it gave its slot back, and a clear of local data
+      // starting after this take was captured. The last one has no other guard
+      // on the typing path -- a detached take is not aborted by the clear, and
+      // `simulate_type` writes to the focused field without consulting the write
+      // gate the remote branch uses -- so the words would land after the user
+      // asked for everything to be gone. Persistence reads `cancelled` alone, so
+      // a late transcript is still written to History.
       strategy.setCancellationCheck(
-        () => take.cancelled || take.deliveryClosed,
+        () =>
+          take.cancelled ||
+          take.deliveryClosed ||
+          take.clearGeneration !== getLocalDataClearGeneration(),
       );
       if (detached) strategy.markDetached();
       return { status: "captured", take };
@@ -3345,6 +3439,10 @@ export const DictationSideEffects = () => {
         audioIntakeSubscriptionFailedRef.current = false;
         audioIntakeRef.current = null;
         const language = resolveDictationLanguage(requestedLanguage, state);
+        // What the provider gets, and what the take carries. The override keeps
+        // the selection itself so the picker still reads "Keyboard layout".
+        recordingLanguageRef.current =
+          await resolveConcreteDictationLanguage(language);
         produceAppState((draft) => {
           draft.activeRecordingMode = mode;
           draft.dictationLanguageOverride = language;
@@ -3624,7 +3722,7 @@ export const DictationSideEffects = () => {
         // must not be transcribed in whatever language is selected when its
         // audio finally reaches the provider.
         await startedSession.onRecordingStart(sampleRate, undefined, {
-          dictationLanguage: language,
+          dictationLanguage: recordingLanguageRef.current,
         });
 
         if (!isCurrentStart()) {
@@ -3735,14 +3833,18 @@ export const DictationSideEffects = () => {
     }
     // Confirming reaches the recording when one is live and the unfinished
     // take when the pill has already gone idle, so the words the user
-    // cancelled cannot still arrive.
-    void cancelDictationNow();
+    // cancelled cannot still arrive. Scoped to the prompted utterance: an older
+    // take still finalizing is not what this prompt asked about.
+    void cancelDictationNow({ utterance: openedAt });
   }, [cancelDictationNow]);
 
   const openCancelPrompt = useCallback(() => {
     const CANCEL_PROMPT_DURATION = 5_000;
+    const ticket = cancelPromptTicketRef.current + 1;
+    cancelPromptTicketRef.current = ticket;
     cancelPromptUtteranceRef.current = utteranceRef.current;
     cancelPromptTimerRef.current = setTimeout(() => {
+      if (cancelPromptTicketRef.current !== ticket) return;
       cancelPromptTimerRef.current = null;
       cancelPromptUtteranceRef.current = null;
     }, CANCEL_PROMPT_DURATION);
@@ -3761,6 +3863,9 @@ export const DictationSideEffects = () => {
       duration: CANCEL_PROMPT_DURATION,
     }).catch((error) => {
       getLogger().error(`Failed to show cancel transcription toast: ${error}`);
+      // The toast queue may already have shown a newer prompt, whose identity
+      // this failure has no claim on.
+      if (cancelPromptTicketRef.current !== ticket) return;
       cancelPromptUtteranceRef.current = null;
     });
   }, [intl]);

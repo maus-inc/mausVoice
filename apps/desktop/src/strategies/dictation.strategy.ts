@@ -588,6 +588,14 @@ export class DictationStrategy extends BaseStrategy {
       this.logPostProcessOutcome(state.postProcessMetadata);
 
       if (this.mayDeliverBulkTranscript(state)) {
+        // Settle the slot this take waits on before the History decision and the
+        // remote target are read, not after. Both are answered from live
+        // preferences, and a receiver paired during that wait must select the
+        // serial path and be the device the row reports -- capturing the answer
+        // first stored a local-only row and then sent it over the wire as
+        // `sent` with no device. Delivery awaits the same promise; this only
+        // moves the wait in front of the reads it already assumed.
+        await this.inheritedDelivery;
         this.startConcurrentHistoryWrite(args, state);
         await this.deliverBulkTranscript(args, state);
       }
