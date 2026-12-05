@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { createDictationStopGate } from "./dictation-stop-gate";
+import {
+  createDictationStopGate,
+  shouldHeartbeatPublishIdle,
+} from "./dictation-stop-gate";
 
 /**
  * The gate exists for one ordering rule: the pill must not be told to show an
@@ -70,5 +73,42 @@ describe("dictation stop gate", () => {
 
     expect(gate.isHeld()).toBe(false);
     expect(gate.requestIdle()).toBe("publish");
+  });
+});
+
+describe("shouldHeartbeatPublishIdle", () => {
+  const quiet = {
+    recordingActive: false,
+    idleSettled: false,
+    idleInFlight: false,
+    teardownOwnsIdle: false,
+  };
+
+  it("publishes when nothing else owns the phase", () => {
+    expect(shouldHeartbeatPublishIdle(quiet)).toBe(true);
+  });
+
+  it("stays out of a recording", () => {
+    expect(
+      shouldHeartbeatPublishIdle({ ...quiet, recordingActive: true }),
+    ).toBe(false);
+  });
+
+  it("stays out of an idle that is already settled or in flight", () => {
+    expect(shouldHeartbeatPublishIdle({ ...quiet, idleSettled: true })).toBe(
+      false,
+    );
+    expect(shouldHeartbeatPublishIdle({ ...quiet, idleInFlight: true })).toBe(
+      false,
+    );
+  });
+
+  it("stays out of a teardown that owns the idle it will publish itself", () => {
+    // A standalone abort clears the recording mode before it stops the native
+    // stream, so "nothing is recording" is true while the pill is still being
+    // torn down. Publishing idle there invites a press the teardown refuses.
+    expect(
+      shouldHeartbeatPublishIdle({ ...quiet, teardownOwnsIdle: true }),
+    ).toBe(false);
   });
 });

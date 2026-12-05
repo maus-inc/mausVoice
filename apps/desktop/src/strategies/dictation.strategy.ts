@@ -98,6 +98,15 @@ export class DictationStrategy extends BaseStrategy {
    */
   private readonly takeId = `dictation-take-${createId()}`;
   /**
+   * The language this take was transcribed in, handed over with the transcript.
+   *
+   * Sanitization used to read the live preference. A detached take can finish
+   * after the next recording has already changed the language, and the spoken
+   * commands and replacement rules are language-specific: the words in hand
+   * were transcribed in the language the take captured.
+   */
+  private languageCode: string | null = null;
+  /**
    * Delivery of every utterance that stopped before this one.
    *
    * Interim segments are inserted as they arrive, which is unbounded in time,
@@ -471,7 +480,7 @@ export class DictationStrategy extends BaseStrategy {
     const sanitized = sanitizeTranscriptText({
       rawTranscript: text,
       replacementRules,
-      language: getMyDictationLanguage(state),
+      language: this.languageCode ?? getMyDictationLanguage(state),
       spokenCommandsEnabled: prefs?.spokenCommandsEnabled ?? true,
       hallucinationFilterEnabled: prefs?.hallucinationFilterEnabled ?? true,
       skipStructuralCommands: opts?.interim === true,
@@ -789,6 +798,14 @@ export class DictationStrategy extends BaseStrategy {
     const textToPaste = transcript.trim() + " ";
 
     try {
+      // The delivery slot is not the insertion order. This take's slot can open
+      // while the take before it is still typing, because that take's `settles`
+      // outlives its slot, and interim paste waits for exactly that promise
+      // through the queue. A bulk insert that skipped it would land in front of
+      // words the user spoke first, so it waits here too -- before the
+      // cancellation check `routeBulkTranscript` opens with, so a cancel that
+      // arrives during the wait still stops the insert.
+      await this.inheritedDelivery;
       getLogger().verbose(
         `Routing transcript output (${transcript.length} chars, app=${args.currentApp?.id ?? "none"})`,
       );
@@ -889,6 +906,7 @@ export class DictationStrategy extends BaseStrategy {
   async handleTranscript(
     args: HandleTranscriptParams,
   ): Promise<HandleTranscriptResult> {
+    this.languageCode = args.languageCode ?? this.languageCode;
     this.simulatedTypingStartCallback = args.onSimulatedTypingStart;
     if (this.activeSimulatedTypingCount > 0) {
       this.simulatedTypingStartCallback?.();

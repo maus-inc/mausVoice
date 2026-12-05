@@ -1655,6 +1655,90 @@ describe("DictationStrategy backlog lifecycle", () => {
     });
   });
 
+  it("does not paste a final bulk transcript past an earlier delivery", async () => {
+    // The final insert is the one that ends an utterance, and it goes straight
+    // to the router rather than through the paste queue. An earlier take can
+    // still be typing when this one's slot opens, so the wait belongs here too:
+    // without it the newer words land in front of the older ones.
+    seedState();
+    setTargetState("editable");
+    const strategy = new DictationStrategy();
+    const previousDelivery = deferred<void>();
+    strategy.adoptDeliveryBarrier(previousDelivery.promise);
+
+    const finished = strategy.handleTranscript(
+      createHandleTranscriptParams({
+        rawTranscript: "later utterance",
+        processedTranscript: "later utterance",
+      }),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(routeTranscriptOutputMock).not.toHaveBeenCalled();
+
+    previousDelivery.resolve();
+    await finished;
+    expect(routeTranscriptOutputMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: expect.stringContaining("later utterance"),
+      }),
+      null,
+      expect.any(Object),
+    );
+  });
+
+  it("keeps a cancelled final insert from landing after the barrier", async () => {
+    // The wait is what a cancel can arrive during, so the cancellation check has
+    // to be made after it, not before.
+    seedState();
+    setTargetState("editable");
+    const strategy = new DictationStrategy();
+    const previousDelivery = deferred<void>();
+    strategy.adoptDeliveryBarrier(previousDelivery.promise);
+    let cancelled = false;
+    strategy.setCancellationCheck(() => cancelled);
+
+    const finished = strategy.handleTranscript(
+      createHandleTranscriptParams({
+        rawTranscript: "cancelled utterance",
+        processedTranscript: "cancelled utterance",
+      }),
+    );
+    cancelled = true;
+    previousDelivery.resolve();
+    await finished;
+
+    expect(routeTranscriptOutputMock).not.toHaveBeenCalled();
+  });
+
+  it("sanitizes the final transcript in the language the take recorded", async () => {
+    // Spoken commands are English-only today, so the same words in the same
+    // transcript sanitize differently depending on the language. The live
+    // preference is English here and the take recorded Spanish: a detached take
+    // can finish after the user picked the next recording's language, and the
+    // words it holds were transcribed in the one it captured.
+    seedState();
+    setTargetState("editable");
+
+    const english = await new DictationStrategy().handleTranscript(
+      createHandleTranscriptParams({
+        rawTranscript: "alpha new line beta",
+        processedTranscript: "alpha new line beta",
+      }),
+    );
+    expect(english.sanitizedTranscript).toContain("\n");
+
+    const spanish = await new DictationStrategy().handleTranscript(
+      createHandleTranscriptParams({
+        rawTranscript: "alpha new line beta",
+        processedTranscript: "alpha new line beta",
+        languageCode: "es",
+      }),
+    );
+    expect(spanish.sanitizedTranscript).not.toContain("\n");
+    expect(spanish.sanitizedTranscript).toContain("new line");
+  });
+
   it("pastes immediately when no earlier utterance is still delivering", async () => {
     // The barrier is not a scheduling delay: a strategy without a predecessor
     // keeps the behaviour it had before the split.

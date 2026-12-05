@@ -1,0 +1,66 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ActivationController, debouncedToggle } from "./activation.utils";
+
+/**
+ * The debounce window protects the pill from a double press, and nothing else.
+ *
+ * It used to be scoped by the control alone, so the start that follows a stop --
+ * which the pill now invites the moment the previous take is handed off, well
+ * inside 100ms -- was swallowed as if it were the second half of a double click.
+ * The window is per operation now, and these cases pin that.
+ */
+
+const createController = () => {
+  const toggle = vi.fn();
+  return { controller: { toggle } as unknown as ActivationController, toggle };
+};
+
+describe("debouncedToggle", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("drops a repeated press of the same operation", () => {
+    const { controller, toggle } = createController();
+
+    debouncedToggle("double-press", controller, "start");
+    debouncedToggle("double-press", controller, "start");
+
+    expect(toggle).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts the start that follows a stop inside the same window", () => {
+    const { controller, toggle } = createController();
+
+    debouncedToggle("stop-then-start", controller, "stop");
+    debouncedToggle("stop-then-start", controller, "start");
+
+    expect(toggle).toHaveBeenCalledTimes(2);
+  });
+
+  it("accepts the same operation again once the window has passed", () => {
+    const { controller, toggle } = createController();
+
+    debouncedToggle("window-expiry", controller, "stop");
+    vi.advanceTimersByTime(101);
+    debouncedToggle("window-expiry", controller, "stop");
+
+    expect(toggle).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps two controls apart", () => {
+    const dictation = createController();
+    const agent = createController();
+
+    debouncedToggle("control-dictation", dictation.controller, "start");
+    debouncedToggle("control-agent", agent.controller, "start");
+
+    expect(dictation.toggle).toHaveBeenCalledTimes(1);
+    expect(agent.toggle).toHaveBeenCalledTimes(1);
+  });
+});

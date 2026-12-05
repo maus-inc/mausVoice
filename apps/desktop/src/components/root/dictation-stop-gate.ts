@@ -76,3 +76,26 @@ export const createDictationStopGate = (): DictationStopGate => {
     },
   };
 };
+
+/**
+ * Whether the idle-reconciliation heartbeat may publish an idle phase.
+ *
+ * The heartbeat exists so a dropped phase IPC heals on a timer. It is the one
+ * idle path that runs on its own schedule, which also makes it the one path that
+ * can publish into a window nobody opened for it: a standalone abort clears the
+ * recording mode before it stops the native stream and cleans the strategy up,
+ * so "nothing is recording" is true while that teardown still owns the idle it
+ * is about to publish. `teardownOwnsIdle` is that window, counted by the abort
+ * itself, and the order the abort documents -- idle last -- is what the
+ * heartbeat would otherwise jump.
+ */
+export const shouldHeartbeatPublishIdle = (input: {
+  recordingActive: boolean;
+  idleSettled: boolean;
+  idleInFlight: boolean;
+  teardownOwnsIdle: boolean;
+}): boolean =>
+  !input.recordingActive &&
+  !input.idleSettled &&
+  !input.idleInFlight &&
+  !input.teardownOwnsIdle;

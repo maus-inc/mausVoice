@@ -258,6 +258,38 @@ describe("detached finalize", () => {
     expect(body).toContain("publishIdle,");
   });
 
+  it("seals the live intake only after the provider startup wait", () => {
+    // The seal compares the audio native stop retained against what the
+    // provider received, and fills a short missing tail from that waveform. A
+    // start that is still opening has not replayed the chunks this recording
+    // buffered, so the offset it would read is stale: sealing first forwards
+    // audio into a sink that is not installed and then replays it again.
+    const begin = beginDictationTakeBody();
+    const wait = begin.indexOf("await startupCancelledTake(");
+    const seal = begin.indexOf("captured.sealLiveAudio()");
+    expect(wait).toBeGreaterThanOrEqual(0);
+    expect(seal).toBeGreaterThanOrEqual(0);
+    expect(seal).toBeGreaterThan(wait);
+
+    // The capture hands the seal back instead of running it.
+    const capture = captureStopForTakeBody();
+    expect(capture).toContain("const sealLiveAudio = (): boolean =>");
+    expect(capture).toContain("sealLiveAudio,");
+  });
+
+  it("keeps a take registered until its typing has settled", () => {
+    // A cancel that arrives while a timed-out take is still typing has to find
+    // that take: it is the only thing that can send `cancel_typing` at the
+    // session doing the typing. Removing it before the settle leaves the cancel
+    // path with nothing to reach.
+    const body = runDictationTakeBody();
+    const settle = body.indexOf("await settleBeforeRelease(res.settles)");
+    const release = body.indexOf("take.slot.release()");
+    const removal = body.indexOf("takeRegistryRef.current.remove(take)");
+    expect(settle).toBeGreaterThanOrEqual(0);
+    expect(removal).toBeGreaterThan(release);
+  });
+
   it("gives the delivery back even when the take fails", () => {
     const body = runDictationTakeBody();
     const barrier = body.indexOf("await take.slot.barrier");
@@ -313,15 +345,17 @@ describe("detached finalize", () => {
     // take entirely.
     const prompt = bodyBetween(
       "const promptCancelTranscription = useCallback(",
-      "}, [cancelDictationNow, intl]);",
+      "}, [cancelPromptedWork, intl]);",
     );
-    expect(prompt).toContain("cancelDictationNow()");
+    expect(prompt).toContain("cancelPromptedWork()");
+    // The prompt outlives the recording it was opened for, so confirming it
+    // goes through the ownership check rather than straight to the cancel.
     expect(
       bodyBetween(
         "useToastAction(async (payload) => {",
         'useTauriListen<void>("on-click-dictate"',
       ),
-    ).toContain("cancelDictationNow()");
+    ).toContain("cancelPromptedWork()");
     expect(
       bodyBetween(
         'useTauriListen<void>("cancel-dictation"',
@@ -333,6 +367,35 @@ describe("detached finalize", () => {
     expect(
       bodyBetween("useHotkeyFire({", "onFire: promptCancelTranscription,"),
     ).toContain("unfinishedTakeCount === 0");
+  });
+
+  it("confirms a cancel prompt only for the work that opened it", () => {
+    // The prompt lives for five seconds, which is long enough for the pill to
+    // go idle and the user to start the next recording. A confirmation that
+    // asked what was live now would cancel that new recording instead.
+    const body = bodyBetween(
+      "const cancelPromptedWork = useCallback(",
+      "const promptCancelTranscription = useCallback(",
+    );
+    const ownership = body.indexOf(
+      "openedAt !== recordingOperationRef.current",
+    );
+    const cancel = body.indexOf("void cancelDictationNow()");
+    expect(ownership).toBeGreaterThanOrEqual(0);
+    expect(cancel).toBeGreaterThan(ownership);
+
+    // The prompt records the operation it belongs to when it opens, and forgets
+    // it when the prompt is gone.
+    const prompt = bodyBetween(
+      "const promptCancelTranscription = useCallback(",
+      "}, [cancelPromptedWork, intl]);",
+    );
+    expect(prompt).toContain(
+      "cancelPromptOperationRef.current = recordingOperationRef.current",
+    );
+    expect(
+      bodyBetween("const clearCancelPromptTimer = useCallback(", "}, []);"),
+    ).toContain("cancelPromptOperationRef.current = null");
   });
 
   it("files a click with the recording it starts, not the one that just ended", () => {
