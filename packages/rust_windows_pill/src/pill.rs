@@ -3926,11 +3926,7 @@ fn end_drag(hwnd: HWND, state: &PillState, persist_position: bool) -> bool {
         // over an open style selector used to leave the arrow over a control whose own
         // cursor is the hand. `pointer_down` is already false here, so the held arm
         // above cannot claim it.
-        SetCursor(LoadCursorW(
-            None,
-            cursor_at(state, point.x as f64, point.y as f64),
-        )
-        .ok());
+        SetCursor(LoadCursorW(None, cursor_at(state, point.x as f64, point.y as f64)).ok());
     }
 
     was_dragging
