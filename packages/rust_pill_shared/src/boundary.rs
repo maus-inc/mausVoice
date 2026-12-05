@@ -2447,7 +2447,10 @@ mod tests {
         // A window clear of the probe is never returned, so over-reaching costs a
         // query rather than inventing a contact.
         let clear = rect(pill.x + pill.width + reach + 50.0, 400.0, 200.0, 300.0);
-        assert!(px + pw < clear.x, "a window past the probe is not asked about");
+        assert!(
+            px + pw < clear.x,
+            "a window past the probe is not asked about"
+        );
     }
 
     const MONITOR: MonitorRect = MonitorRect {
