@@ -433,6 +433,25 @@ const cutBackToPreposition = (words: readonly string[]): string[] | null => {
   return null;
 };
 
+/**
+ * A replacement that opens with a determiner ("a blue one") names a phrase of
+ * its own, so the phrase it replaces is the last determiner phrase in the lead,
+ * not just its final word.
+ */
+const cutBackToDeterminer = (
+  words: readonly string[],
+  correction: string,
+): string[] | null => {
+  const first = correction.toLowerCase().split(/\s+/)[0] ?? "";
+  if (!SELF_CORRECTION_DETERMINERS.has(first)) return null;
+  for (let index = words.length - 1; index >= 0; index -= 1) {
+    if (SELF_CORRECTION_DETERMINERS.has((words[index] ?? "").toLowerCase())) {
+      return words.slice(0, index);
+    }
+  }
+  return null;
+};
+
 /** Words that belong to the phrase a correction replaces, not to the request. */
 const SELF_CORRECTION_DETERMINERS: ReadonlySet<string> = new Set([
   "the",
@@ -494,12 +513,10 @@ export const selfCorrectionHead = (
     return "";
   }
   const words = lead.trimEnd().split(/\s+/);
-  const repeatsDeterminer =
-    words.length > 1 &&
-    SELF_CORRECTION_DETERMINERS.has((words.at(-2) ?? "").toLowerCase());
   const head =
+    cutBackToDeterminer(words, correction) ??
     cutBackToPreposition(words) ??
-    words.slice(0, Math.max(0, words.length - (repeatsDeterminer ? 2 : 1)));
+    words.slice(0, Math.max(0, words.length - 1));
   return head.length > 0 ? `${head.join(" ")} ` : "";
 };
 

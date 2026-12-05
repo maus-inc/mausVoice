@@ -929,7 +929,10 @@ const uniqueProfileName = (
   let name = baseName;
   let suffix = 2;
   while (usedNames.has(name)) {
-    name = `${baseName} ${suffix}`;
+    const tail = ` ${suffix}`;
+    // The stored name has to fit the schema, or normalization drops the whole
+    // profile along with every setting the person made on it.
+    name = `${baseName.slice(0, LOCAL_PROFILE_NAME_MAX_LENGTH - tail.length)}${tail}`;
     suffix += 1;
   }
   return name;

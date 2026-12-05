@@ -4,7 +4,11 @@ import {
   findProtectedSpans,
   overlapsProtectedSpan,
 } from "./protected-spans.utils";
-import { isProtectedIndex, sentenceSpans } from "./sentences.utils";
+import {
+  isAbbreviationDot,
+  isProtectedIndex,
+  sentenceSpans,
+} from "./sentences.utils";
 
 type Token = { start: number; end: number; lower: string };
 
@@ -865,6 +869,26 @@ const boundaryAt = (
   return pronounBoundary(tokens, index, sinceBoundary);
 };
 
+/**
+ * Whether the gap between two words holds a mark that ends a sentence. A dot
+ * that closes an abbreviation ("Dr. Smith") is part of the word, not a
+ * boundary, and counting it as one delays the next sentence break.
+ */
+const closesSentence = (
+  text: string,
+  gap: string,
+  gapStart: number,
+): boolean => {
+  for (let offset = 0; offset < gap.length; offset += 1) {
+    const mark = gap[offset];
+    if (mark === "!" || mark === "?") return true;
+    if (mark === "." && !isAbbreviationDot(text, offset + gapStart)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const findBoundaries = (
   text: string,
   tokens: readonly Token[],
@@ -891,7 +915,7 @@ const findBoundaries = (
     const gapStart = tokens[index - 1].end;
     const gap = text.slice(gapStart, tokens[index].start);
     if (
-      /[.!?]/u.test(gap) &&
+      closesSentence(text, gap, gapStart) &&
       !overlapsProtectedSpan(gapStart, tokens[index].start, spans)
     ) {
       lastBoundary = index;

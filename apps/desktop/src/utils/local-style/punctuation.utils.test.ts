@@ -19,6 +19,14 @@ const restore = (
   }).text;
 
 describe("restorePunctuation", () => {
+  it("does not treat an abbreviation dot as a sentence end", () => {
+    // "Dr." closes an abbreviation. Counting its dot as a boundary resets the
+    // word count, so the pronoun clause after it was never split off.
+    expect(restore("I met Dr. Smith he was late.")).toBe(
+      "I met Dr. Smith. He was late.",
+    );
+  });
+
   it("splits every step of a long dictated list", () => {
     // Prose is capped at one boundary per four words so a chatty sentence is
     // not chopped up. A list step is short by nature, and the cap merged the

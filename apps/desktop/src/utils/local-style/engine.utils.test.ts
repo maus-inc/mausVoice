@@ -348,6 +348,14 @@ describe("local style engine", () => {
     );
   });
 
+  it("replaces the determiner phrase a correction names", () => {
+    // The replacement is a noun phrase of its own, so cutting one word would
+    // leave "I want a red a blue one."
+    expect(run("I want a red shirt, no, a blue one.")).toBe(
+      "I want a blue one.",
+    );
+  });
+
   it("stops the cut at the nearest preposition", () => {
     // "Monday" is one word, so the nearest preposition is where the abandoned
     // value starts. Walking past "on" to the earlier "to" would delete the

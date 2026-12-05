@@ -8,6 +8,7 @@ import {
   LOCAL_PROFILE_LIMIT,
   type LocalStyleProfilesConfig,
 } from "../../utils/local-style/local-style.types";
+import { normalizeLocalStyleProfilesConfig } from "../../utils/local-style/profiles.utils";
 
 const {
   setLocalStyleProfileOverridesMock,
@@ -470,6 +471,61 @@ describe("LocalStyleProfilesSettings", () => {
     // it in the field rather than leave the text that was sent.
     render();
     expect(field.value).toBe("Other 2");
+  });
+
+  it("keeps a suffixed rename inside the name limit", () => {
+    // A name at the limit has no room for a suffix. Overflowing it would make
+    // normalization drop the profile and every setting stored on it.
+    const longest = "n".repeat(120);
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          { id: "p1", name: "Mine", baseToneId: "default", overrides: {} },
+          { id: "p2", name: longest, baseToneId: "default", overrides: {} },
+        ],
+      };
+      for (const [id, name] of [
+        ["p1", "Mine"],
+        ["p2", longest],
+      ] as const) {
+        draft.toneById[`local:${id}`] = {
+          id: `local:${id}`,
+          name,
+          promptTemplate: "",
+          isSystem: false,
+          createdAt: 0,
+          sortOrder: 10_000,
+          localProfileId: id,
+        };
+      }
+    });
+    render();
+    selectProfile("Mine");
+
+    const field = must(
+      container.querySelector<HTMLInputElement>("input[maxlength]"),
+      "profile name field",
+    );
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    act(() => {
+      setValue?.call(field, longest);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      field.dispatchEvent(new FocusEvent("blur", { bubbles: false }));
+    });
+
+    const names = lastStoredProfiles?.custom.map((profile) => profile.name);
+    expect(names?.[0]).toBe(`${"n".repeat(118)} 2`);
+    expect(names?.[0]?.length).toBe(120);
+    expect(
+      normalizeLocalStyleProfilesConfig(lastStoredProfiles)?.custom,
+    ).toHaveLength(2);
   });
 
   it("shows the saved name after a padded rename", () => {
