@@ -1133,6 +1133,25 @@ const startTranscriptHandling = (
   });
 
 /**
+ * Give the intake this stop captured back to the audio layer.
+ *
+ * The ref is cleared only while it still points at the intake this stop owned: a
+ * start admitted in the meantime owns its own, and clearing that one would leave
+ * the next recording with no intake to release.
+ */
+const releaseCapturedIntake = (
+  unlistenRef: { current: UnlistenFn | null },
+  intakeRef: { current: SessionAudioIntake | null },
+  ownedUnlisten: UnlistenFn | null,
+  ownedIntake: SessionAudioIntake | null,
+): void => {
+  releaseAudioIntake(unlistenRef, ownedUnlisten);
+  if (intakeRef.current === ownedIntake) {
+    intakeRef.current = null;
+  }
+};
+
+/**
  * The bound a single finalize may take. Declared here because the settle race
  * below reads it, and the timeout cluster it used to sit in is further down.
  */
@@ -2560,16 +2579,91 @@ export const DictationSideEffects = () => {
    * released, and every value the finalize path needs has been copied out of the
    * refs. Anything slower than that belongs to the take.
    */
+  /**
+   * Capture the stop and confirm the recording is still the live one.
+   *
+   * Apart from `beginDictationTake` so the take is built by a function that only
+   * has to decide what survived the waits: this one owns the audio and the refs,
+   * and answers with the failure the abort path owns when there is nothing to
+   * build. Both checks compare the locals with the live refs, because an abort
+   * clears the refs and tears the session down while the locals still point at
+   * it, and the capture and the provider startup are two windows it can land in.
+   */
+  const captureStopForTake = useCallback(async (): Promise<
+    | {
+        status: "captured";
+        audio: StopRecordingResponse;
+        context: Promise<StopContext>;
+        createdAt: string;
+        persistAllowedAtCapture: boolean;
+        session: TranscriptionSession;
+        strategy: BaseStrategy;
+        audioIntakeDiscontinuous: boolean;
+      }
+    | { status: "failed"; message?: AbortMessage }
+  > => {
+    const ownedAudioChunkUnlisten = audioChunkUnlistenRef.current;
+    const ownedAudioIntake = audioIntakeRef.current;
+    const session = sessionRef.current;
+    const strategy = strategyRef.current;
+    if (!session || !strategy) {
+      getLogger().warning(
+        `beginDictationTake: refs cleared (session=${String(Boolean(session))}, strategy=${String(Boolean(strategy))})`,
+      );
+      return { status: "failed" };
+    }
+
+    const { audio, context, createdAt, persistAllowedAtCapture } =
+      await captureStopRecordingInfo();
+    if (!audio) {
+      getLogger().warning("beginDictationTake: no audio data received");
+      return {
+        status: "failed",
+        message: {
+          body: intl.formatMessage({
+            defaultMessage: "No audio data received",
+          }),
+        },
+      };
+    }
+    // The capture awaited the loading-phase IPC, and an abort can land in that
+    // window.
+    if (sessionRef.current !== session || strategyRef.current !== strategy) {
+      getLogger().warning(
+        "beginDictationTake: the recording was aborted during capture",
+      );
+      return { status: "failed" };
+    }
+    warnOfShortCapture(intl, audio);
+    const audioIntakeDiscontinuous = sealAndCheckLiveAudioDiscontinuity(
+      recordingSessionKindRef.current,
+      ownedAudioIntake,
+      audio,
+    );
+    releaseCapturedIntake(
+      audioChunkUnlistenRef,
+      audioIntakeRef,
+      ownedAudioChunkUnlisten,
+      ownedAudioIntake,
+    );
+    return {
+      status: "captured",
+      audio,
+      context,
+      createdAt,
+      persistAllowedAtCapture,
+      session,
+      strategy,
+      audioIntakeDiscontinuous,
+    };
+  }, [captureStopRecordingInfo, intl]);
+
   const beginDictationTake =
     useCallback(async (): Promise<DictationTakeStart> => {
-      const ownedAudioChunkUnlisten = audioChunkUnlistenRef.current;
-      const ownedAudioIntake = audioIntakeRef.current;
       const pendingProviderStartup = providerStartupRef.current;
       const audioIntakeSubscriptionFailed =
         audioIntakeSubscriptionFailedRef.current;
       const recordingSessionKind = recordingSessionKindRef.current;
-      const session = sessionRef.current;
-      const strategy = strategyRef.current;
       const state = getAppState();
       const tones = utteranceTonesRef.current.read();
       // The mode the take stopped in. Finalization reads it instead of the live
@@ -2596,36 +2690,11 @@ export const DictationSideEffects = () => {
       // restore following it.
       systemVolumeDim.endRecording();
 
-      const { audio, context, createdAt, persistAllowedAtCapture } =
-        await captureStopRecordingInfo();
-      if (!audio) {
-        getLogger().warning("beginDictationTake: no audio data received");
-        return {
-          status: "failed",
-          message: {
-            body: intl.formatMessage({
-              defaultMessage: "No audio data received",
-            }),
-          },
-        };
-      }
-      if (!session || !strategy) {
-        getLogger().warning(
-          `beginDictationTake: refs cleared (session=${String(Boolean(session))}, strategy=${String(Boolean(strategy))})`,
-        );
-        return { status: "failed" };
-      }
-      // The capture awaited the loading-phase IPC, and an abort can land in
-      // that window: it clears the refs and tears the session down. The locals
-      // still point at the torn-down objects, so compare them with the live
-      // refs rather than trusting the values read before the await.
-      if (sessionRef.current !== session || strategyRef.current !== strategy) {
-        getLogger().warning(
-          "beginDictationTake: the recording was aborted during capture",
-        );
-        return { status: "failed" };
-      }
-      warnOfShortCapture(intl, audio);
+      const captured = await captureStopForTake();
+      if (captured.status === "failed") return captured;
+      const { audio, context, createdAt, persistAllowedAtCapture } = captured;
+      const { session, strategy } = captured;
+
       // The recorder is not free while a start is still opening: the provider
       // startup owns the stream handle the next take would claim. This is the one
       // wait that cannot move behind the gate, and it is bounded by a start that
@@ -2647,18 +2716,9 @@ export const DictationSideEffects = () => {
           return { status: "failed" };
         }
       }
-      const audioIntakeDiscontinuous = sealAndCheckLiveAudioDiscontinuity(
-        recordingSessionKind,
-        ownedAudioIntake,
-        audio,
-      );
-      releaseAudioIntake(audioChunkUnlistenRef, ownedAudioChunkUnlisten);
-      if (audioIntakeRef.current === ownedAudioIntake) {
-        audioIntakeRef.current = null;
-      }
 
       const detached = shouldDetachFinalize({
-        mode: isAgentMode ? "agent" : "dictate",
+        mode: state.activeRecordingMode ?? "dictate",
         reviewBeforeInsert,
       });
       const take: DictationTake = {
@@ -2672,7 +2732,7 @@ export const DictationSideEffects = () => {
         persistAllowedAtCapture,
         recordingSessionKind,
         audioIntakeSubscriptionFailed,
-        audioIntakeDiscontinuous,
+        audioIntakeDiscontinuous: captured.audioIntakeDiscontinuous,
         tones,
         liveSelectedToneId,
         stylingModeAtStop,
@@ -2698,7 +2758,7 @@ export const DictationSideEffects = () => {
       strategy.setCancellationCheck(() => take.cancelled);
       if (detached) strategy.markDetached();
       return { status: "captured", take };
-    }, [captureStopRecordingInfo, clearRecordingTimers, intl, systemVolumeDim]);
+    }, [captureStopForTake, clearRecordingTimers, systemVolumeDim]);
 
   const stopRecording = useCallback(async () => {
     if (stopGateRef.current.isHeld()) {

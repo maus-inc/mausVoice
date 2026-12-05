@@ -29,6 +29,11 @@ const stopRecordingBody = () =>
     "const stopRecording = useCallback(",
     "const startUserRecordingTimers",
   );
+const captureStopForTakeBody = () =>
+  bodyBetween(
+    "const captureStopForTake = useCallback(",
+    "const beginDictationTake =",
+  );
 const beginDictationTakeBody = () =>
   bodyBetween(
     "const beginDictationTake =",
@@ -185,7 +190,8 @@ describe("stop path pill ordering", () => {
   it("routes the stop through beginDictationTake", () => {
     // Removing this call would leave the loading phase unreachable from the
     // stop path, which the test below would not catch on its own.
-    expect(beginDictationTakeBody()).toContain(
+    expect(beginDictationTakeBody()).toContain("await captureStopForTake()");
+    expect(captureStopForTakeBody()).toContain(
       "await captureStopRecordingInfo()",
     );
     expect(stopRecordingBody()).toContain("beginTake: beginDictationTake");

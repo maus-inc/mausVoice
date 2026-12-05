@@ -158,26 +158,21 @@ export const runDictationStop = async <
   // Agent mode answers on the pill and keeps its conversation open, and
   // review-before-insert holds the pill by design. Both still finish inside the
   // stop gate, exactly as they did before the split.
-  let result: Result;
+  // A finalize that throws still owes the pill the idle the stop asked for -- it
+  // is on loading, and this stop is the only thing that can take it back -- and
+  // it still owes the gate. Both are paid below whichever way the take answered,
+  // and the outcome is rethrown afterwards.
+  const outcome = await deps.runTake(take).then(
+    (result) => ({ ok: true as const, result }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
   try {
-    result = await deps.runTake(take);
-  } catch (error) {
-    // A finalize that throws still owes the pill the idle the stop asked for:
-    // the pill is on loading, and this stop is the only thing that can take it
-    // back. Asked while the gate is still held, like every other path, and the
-    // gate is released whatever the phase write does.
-    try {
-      void deps.publishIdle();
-    } finally {
-      deps.releaseGate();
-    }
-    throw error;
-  }
-  try {
-    if (take.retiresSurface) {
-      deps.retireSurface();
-    } else {
-      deps.retireSerialSurface(result.shouldContinue);
+    if (outcome.ok) {
+      if (take.retiresSurface) {
+        deps.retireSurface();
+      } else {
+        deps.retireSerialSurface(outcome.result.shouldContinue);
+      }
     }
     // See `publishIdle`: asking here, while the gate is still held, keeps the
     // phase ordered by the gate.
@@ -185,6 +180,7 @@ export const runDictationStop = async <
   } finally {
     deps.releaseGate();
   }
-  deps.reportOutcome(result);
-  return result;
+  if (!outcome.ok) throw outcome.error;
+  deps.reportOutcome(outcome.result);
+  return outcome.result;
 };

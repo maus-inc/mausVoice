@@ -1463,7 +1463,7 @@ describe("postProcessFinalizedTranscript", () => {
       const response = await stopping;
 
       let settled = false;
-      void response.settles?.then(() => {
+      const observed = response.settles?.then(() => {
         settled = true;
       });
 
@@ -1482,8 +1482,7 @@ describe("postProcessFinalizedTranscript", () => {
         remoteDeviceId: null,
         historyOwner: "stop-path",
       });
-      await vi.advanceTimersByTimeAsync(0);
-      await Promise.resolve();
+      await observed;
 
       expect(settled).toBe(true);
     } finally {
