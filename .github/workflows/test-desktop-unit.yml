@@ -245,7 +245,16 @@ jobs:
             packages/rust_windows_pill \
             packages/rust_transcription; do
             echo "::group::$crate"
-            (cd "$crate" && cargo fmt --check) || exit 1
+            # TEMP DIAGNOSTIC: publish the lines rustfmt wants as annotations.
+            (cd "$crate" && cargo fmt --check) || {
+              (cd "$crate" && cargo fmt)
+              d=$(git diff -- "$crate" | grep -E '^(\+\+\+|@@|\+)' | grep -v '^+++ ')
+              d=${d//'%'/'%25'}
+              d=${d//$'\r'/'%0D'}
+              d=${d//$'\n'/'%0A'}
+              printf '::error::FMTWANT %s: %s\n' "$crate" "${d:0:3900}"
+              exit 1
+            }
             echo "::endgroup::"
           done
       - name: Run Rust unit tests

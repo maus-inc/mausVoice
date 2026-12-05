@@ -2048,24 +2048,8 @@ mod boundary_window_tests {
     fn the_pills_own_toplevel_is_never_the_boundary() {
         // Own window first in the walk (topmost): without this rejection the pill
         // would meet its own edge every frame and never stop deforming.
-        assert!(!is_boundary_window(
-            Some(7),
-            7,
-            VIEWABLE,
-            DRAWS,
-            800,
-            600,
-            false
-        ));
-        assert!(is_boundary_window(
-            Some(7),
-            8,
-            VIEWABLE,
-            DRAWS,
-            800,
-            600,
-            false
-        ));
+        assert!(!is_boundary_window(Some(7), 7, VIEWABLE, DRAWS, 800, 600, false));
+        assert!(is_boundary_window(Some(7), 8, VIEWABLE, DRAWS, 800, 600, false));
     }
 
     #[test]
@@ -2081,9 +2065,7 @@ mod boundary_window_tests {
     fn a_zero_extent_window_has_no_edge_to_meet() {
         assert!(!is_boundary_window(None, 3, VIEWABLE, DRAWS, 0, 600, false));
         assert!(!is_boundary_window(None, 3, VIEWABLE, DRAWS, 800, 0, false));
-        assert!(!is_boundary_window(
-            None, 3, VIEWABLE, DRAWS, -1, 600, false
-        ));
+        assert!(!is_boundary_window(None, 3, VIEWABLE, DRAWS, -1, 600, false));
     }
 
     #[test]
