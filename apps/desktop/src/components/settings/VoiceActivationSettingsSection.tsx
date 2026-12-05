@@ -998,21 +998,35 @@ const SavedRecordings = ({
   );
 };
 
+type VoiceActivationPreferences = ReturnType<typeof getMyUserPreferences>;
+
+const selectVoiceActivationPhraseSettings = (
+  prefs: VoiceActivationPreferences,
+) => ({
+  enabled: prefs?.voiceActivationEnabled ?? false,
+  startPhrase: effectiveVoiceActivationStartPhrase(
+    prefs?.voiceActivationStartPhrase,
+  ),
+  stopPhrase: effectiveVoiceActivationStopPhrase(
+    prefs?.voiceActivationStopPhrase,
+  ),
+  sensitivity: prefs?.voiceActivationSensitivity ?? "balanced",
+});
+
+const selectVoiceActivationFeedbackSettings = (
+  prefs: VoiceActivationPreferences,
+) => ({
+  visual: prefs?.voiceActivationVisualFeedback ?? true,
+  audible: prefs?.voiceActivationAudibleFeedback ?? true,
+  retain: prefs?.voiceActivationRetainSamples ?? true,
+  samplesJson: prefs?.voiceActivationSamples ?? "[]",
+});
+
 const selectVoiceActivationSettings = (state: AppState) => {
   const prefs = getMyUserPreferences(state);
   return {
-    enabled: prefs?.voiceActivationEnabled ?? false,
-    startPhrase: effectiveVoiceActivationStartPhrase(
-      prefs?.voiceActivationStartPhrase,
-    ),
-    stopPhrase: effectiveVoiceActivationStopPhrase(
-      prefs?.voiceActivationStopPhrase,
-    ),
-    sensitivity: prefs?.voiceActivationSensitivity ?? "balanced",
-    visual: prefs?.voiceActivationVisualFeedback ?? true,
-    audible: prefs?.voiceActivationAudibleFeedback ?? true,
-    retain: prefs?.voiceActivationRetainSamples ?? true,
-    samplesJson: prefs?.voiceActivationSamples ?? "[]",
+    ...selectVoiceActivationPhraseSettings(prefs),
+    ...selectVoiceActivationFeedbackSettings(prefs),
   };
 };
 

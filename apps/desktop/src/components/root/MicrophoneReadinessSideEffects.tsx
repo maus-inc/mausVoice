@@ -816,6 +816,47 @@ function useReleaseOnDataClear(
  * `closeMicrophone`, so there is exactly one place that can leave a stream open
  * and one place that can fail to close it.
  */
+function useVoiceActivationDeviceRebind(
+  enabled: boolean,
+  prefsLoaded: boolean,
+  preferredMicrophone: string | null,
+  isRecording: boolean,
+) {
+  const deviceRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!prefsLoaded || !enabled) {
+      deviceRef.current = preferredMicrophone;
+      return;
+    }
+    if (deviceRef.current === undefined) {
+      deviceRef.current = preferredMicrophone;
+      return;
+    }
+    if (deviceRef.current === preferredMicrophone) return;
+    if (isRecording) return;
+    deviceRef.current = preferredMicrophone;
+    logOnRejection(
+      restartVoiceActivationIfEnabled(),
+      "voice activation device rebind",
+    );
+  }, [enabled, prefsLoaded, preferredMicrophone, isRecording]);
+}
+
+function usePreferencesFocusRefresh() {
+  useEffect(() => {
+    const reread = () => {
+      logOnRejection(
+        refreshCurrentUser().catch((error: unknown) => {
+          getLogger().verbose(`Could not re-read preferences: ${error}`);
+        }),
+        "preference re-read on focus",
+      );
+    };
+    window.addEventListener("focus", reread);
+    return () => window.removeEventListener("focus", reread);
+  }, []);
+}
+
 export const MicrophoneReadinessSideEffects = () => {
   const {
     enabled,
@@ -932,18 +973,7 @@ export const MicrophoneReadinessSideEffects = () => {
   // off in the main window. Re-reading on mount and on focus is the cheapest
   // thing that makes the preference global: the read hits the local database,
   // and the write path is a single row.
-  useEffect(() => {
-    const reread = () => {
-      logOnRejection(
-        refreshCurrentUser().catch((error: unknown) => {
-          getLogger().verbose(`Could not re-read preferences: ${error}`);
-        }),
-        "preference re-read on focus",
-      );
-    };
-    window.addEventListener("focus", reread);
-    return () => window.removeEventListener("focus", reread);
-  }, []);
+  usePreferencesFocusRefresh();
 
   // A hold that was released while this window was hidden, or a preference
   // changed elsewhere, is only noticed when this window looks. The main window
@@ -971,24 +1001,12 @@ export const MicrophoneReadinessSideEffects = () => {
   // The readiness hold reopens the stream on the new device, but the worker
   // captured the old sample rate at start, so it must restart against the new
   // stream. Skip while recording and restart once the take ends.
-  const voiceActivationDeviceRef = useRef<string | null | undefined>(undefined);
-  useEffect(() => {
-    if (!prefsLoaded || !enabled) {
-      voiceActivationDeviceRef.current = preferredMicrophone;
-      return;
-    }
-    if (voiceActivationDeviceRef.current === undefined) {
-      voiceActivationDeviceRef.current = preferredMicrophone;
-      return;
-    }
-    if (voiceActivationDeviceRef.current === preferredMicrophone) return;
-    if (isRecording) return;
-    voiceActivationDeviceRef.current = preferredMicrophone;
-    logOnRejection(
-      restartVoiceActivationIfEnabled(),
-      "voice activation device rebind",
-    );
-  }, [enabled, prefsLoaded, preferredMicrophone, isRecording]);
+  useVoiceActivationDeviceRebind(
+    enabled,
+    prefsLoaded,
+    preferredMicrophone,
+    isRecording,
+  );
 
   return null;
 };

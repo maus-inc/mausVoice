@@ -139,12 +139,14 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       // Snapshot before anything below can fail, so the whole-recording
       // fallback records the same filter choice and prompt the spans would
       // have used rather than a preference the user may have changed since.
+      const activationOrigin = this.activationOrigin;
+      const activationPhrases = this.activationPhrases;
       this.context = {
         prompt,
         hallucinationFilterEnabled:
           state.userPrefs?.hallucinationFilterEnabled !== false,
-        activationOrigin: this.activationOrigin,
-        activationPhrases: this.activationPhrases,
+        activationOrigin,
+        activationPhrases,
       };
       const { hallucinationFilterEnabled } = this.context;
 
@@ -159,8 +161,8 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       const pretranscriber = createActionPretranscriber(sampleRate, {
         config: LOCAL_PRETRANSCRIPTION,
         hallucinationFilterEnabled,
-        activationOrigin: this.context?.activationOrigin ?? false,
-        activationPhrases: this.context?.activationPhrases ?? null,
+        activationOrigin,
+        activationPhrases,
         selectText: (result) => result.sanitizedTranscript,
       });
       this.pretranscriber = pretranscriber;

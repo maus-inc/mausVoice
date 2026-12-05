@@ -238,21 +238,26 @@ export type VoiceActivationSample = {
   transcript?: string;
 };
 
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+const isOptionalString = (value: unknown): boolean =>
+  value === undefined || typeof value === "string";
+const isOptionalBoolean = (value: unknown): boolean =>
+  value === undefined || typeof value === "boolean";
+const isSampleKind = (value: unknown): boolean =>
+  value === "start" || value === "stop";
+
 const isSample = (value: unknown): value is VoiceActivationSample => {
   if (typeof value !== "object" || value === null) return false;
   const candidate = value as Record<string, unknown>;
   return (
     typeof candidate.id === "string" &&
-    (candidate.kind === "start" || candidate.kind === "stop") &&
-    typeof candidate.durationMs === "number" &&
-    Number.isFinite(candidate.durationMs) &&
-    typeof candidate.createdAt === "number" &&
-    Number.isFinite(candidate.createdAt) &&
-    (candidate.phrase === undefined || typeof candidate.phrase === "string") &&
-    (candidate.detected === undefined ||
-      typeof candidate.detected === "boolean") &&
-    (candidate.transcript === undefined ||
-      typeof candidate.transcript === "string")
+    isSampleKind(candidate.kind) &&
+    isFiniteNumber(candidate.durationMs) &&
+    isFiniteNumber(candidate.createdAt) &&
+    isOptionalString(candidate.phrase) &&
+    isOptionalBoolean(candidate.detected) &&
+    isOptionalString(candidate.transcript)
   );
 };
 
