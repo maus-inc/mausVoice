@@ -195,6 +195,9 @@ const createSurface = () => {
       onCaptureError: (error) => {
         log.push(`capture-failed:${String(error)}`);
       },
+      onRetireError: (error) => {
+        log.push(`retire-failed:${String(error)}`);
+      },
     });
 
   const controller: ActivationController = new ActivationController(

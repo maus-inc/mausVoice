@@ -76,6 +76,14 @@ export type DictationStopDeps<Take extends DictationStopTake, Result> = {
   onDetachedError: (error: unknown) => void;
   /** Report a capture that threw before it produced a take. */
   onCaptureError: (error: unknown) => void;
+  /**
+   * Report a detached take whose surface could not be retired.
+   *
+   * Retirement is bookkeeping the take no longer needs, so its failure is
+   * reported and nothing else changes: the gate below still opens and the take
+   * still runs, because the words are already spoken.
+   */
+  onRetireError: (error: unknown) => void;
 };
 
 /**
@@ -118,11 +126,19 @@ export const runDictationStop = async <
   if (take.detached) {
     // The microphone is free and the take owns everything it still needs, so
     // the pill can accept the next recording while this one is transcribed.
-    deps.retireSurface();
-    // Recorded while the gate is held, so the release pays it in the same order
-    // as every other stop: gate open, then idle.
-    void deps.publishIdle();
-    deps.releaseGate();
+    try {
+      deps.retireSurface();
+    } catch (error) {
+      // A retirement that throws must not take the pill or the take with it.
+      deps.onRetireError(error);
+    } finally {
+      // Recorded while the gate is held, so the release pays it in the same
+      // order as every other stop: gate open, then idle. Both run whatever
+      // retirement did: a held gate refuses every later recording, and a
+      // skipped idle leaves the pill on loading.
+      void deps.publishIdle();
+      deps.releaseGate();
+    }
     deps.onDetachedHandoff();
     void deps
       .runTake(take)

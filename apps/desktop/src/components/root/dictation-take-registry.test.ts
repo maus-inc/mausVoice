@@ -77,6 +77,31 @@ describe("dictation take registry", () => {
     expect(healthy.slot.release).toHaveBeenCalledTimes(1);
   });
 
+  it("still releases the slot and the rest of the takes when the reporter throws", () => {
+    // The reporter is a logger. One that throws must not become the reason a
+    // cancelled take keeps its place in the delivery order: this take is already
+    // marked cancelled, so a retry skips it and the slot would never come back.
+    const registry = createDictationTakeRegistry(() => {
+      throw new Error("logger is broken");
+    });
+    const failing = createTake({
+      session: {
+        cancel: () => {
+          throw new Error("sidecar already exited");
+        },
+      },
+    });
+    const healthy = createTake();
+    registry.add(failing);
+    registry.add(healthy);
+
+    expect(registry.cancelAll()).toBe(2);
+
+    expect(failing.slot.release).toHaveBeenCalledTimes(1);
+    expect(healthy.cancelled).toBe(true);
+    expect(healthy.slot.release).toHaveBeenCalledTimes(1);
+  });
+
   it("reports how many takes are unfinished, so a shortcut can stay live", () => {
     // The cancel shortcut is otherwise disabled when no session is active,
     // which is exactly the window a finalizing take lives in.

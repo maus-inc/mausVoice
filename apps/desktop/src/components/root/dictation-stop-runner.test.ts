@@ -68,6 +68,7 @@ const createDeps = (
     onDetachedHandoff: () => order.push("handoff"),
     onDetachedError: (error) => order.push(`detached-error:${String(error)}`),
     onCaptureError: (error) => order.push(`capture-error:${String(error)}`),
+    onRetireError: (error) => order.push(`retire-error:${String(error)}`),
     ...overrides,
   };
   // The marker belongs to the sequence, not to the default fake: a case that
@@ -134,6 +135,39 @@ describe("runDictationStop", () => {
     await flush();
 
     expect(order.indexOf("report")).toBeGreaterThan(order.indexOf("release"));
+  });
+
+  it("opens the gate and runs the take when retirement throws", async () => {
+    // Retirement is bookkeeping the detached take no longer needs, but it runs
+    // inside the gate. A throw there used to skip both the idle and the release,
+    // which refuses every later recording, and the take never started at all.
+    const { deps, order } = createDeps({
+      beginTake: () =>
+        Promise.resolve({
+          status: "captured" as const,
+          take: { detached: true, retiresSurface: true },
+        }),
+      retireSurface: () => {
+        order.push("retire");
+        throw new Error("surface already gone");
+      },
+    });
+
+    await runDictationStop(deps);
+    await flush();
+
+    expect(order).toContain("retire-error:Error: surface already gone");
+    expect(order).toEqual([
+      "hold",
+      "capture",
+      "retire",
+      "retire-error:Error: surface already gone",
+      "idle",
+      "release",
+      "handoff",
+      "run",
+      "report",
+    ]);
   });
 
   it("keeps a serial take inside the gate", async () => {

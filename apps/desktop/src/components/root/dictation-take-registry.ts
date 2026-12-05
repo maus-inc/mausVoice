@@ -36,6 +36,24 @@ export type DictationTakeRegistry<Take extends CancellableDictationTake> = {
   size: () => number;
 };
 
+/**
+ * Hand a cancel failure to the caller's reporter, and stop there.
+ *
+ * The slot release and the remaining takes are the reason this function
+ * exists: a reporter that throws must not strand either.
+ */
+const reportCancelError = (
+  report: ((error: unknown) => void) | undefined,
+  error: unknown,
+): void => {
+  try {
+    report?.(error);
+  } catch {
+    // Nothing above this could report it, and the release that follows is what
+    // keeps the queue moving.
+  }
+};
+
 export const createDictationTakeRegistry = <
   Take extends CancellableDictationTake,
 >(
@@ -67,9 +85,14 @@ export const createDictationTakeRegistry = <
         try {
           take.session.cancel?.();
         } catch (error) {
-          onCancelError?.(error);
+          // The reporter is a caller's logger. One that throws is a second
+          // failure, not a reason to skip the release below or the takes after
+          // this one: a slot nobody gives back holds every later delivery, and
+          // this take is already marked cancelled, so a retry skips it.
+          reportCancelError(onCancelError, error);
+        } finally {
+          take.slot.release();
         }
-        take.slot.release();
         cancelled += 1;
       }
       return cancelled;

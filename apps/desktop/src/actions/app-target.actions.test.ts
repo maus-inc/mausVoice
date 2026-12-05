@@ -184,6 +184,56 @@ describe("saveManualStyleForApp", () => {
     expect(upsertAppTargetMock).not.toHaveBeenCalled();
   });
 
+  it("compares against the row as it stands, not the snapshot taken at stop", async () => {
+    // Two takes save the same app out of order. The earlier one has already
+    // written "email"; this take stopped while the row still said "default" and
+    // its user wants "default". Comparing the request with this take's
+    // stop-time snapshot says "nothing to do" and leaves the app on the earlier
+    // take's style, so the comparison has to read the row instead.
+    const target = targetWithTone("app-1", "email");
+    seedAppTarget(target);
+    seededUser().selectedToneId = "default";
+
+    await saveManualStyleForApp({ ...target, toneId: "default" }, "default");
+
+    expect(upsertAppTargetMock.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({ id: "app-1", toneId: "default" }),
+    );
+  });
+
+  it("still skips the write when the row already holds the request", async () => {
+    const target = targetWithTone("app-1", "email");
+    seedAppTarget(target);
+    seededUser().selectedToneId = "email";
+
+    // The snapshot says "default", which is stale; the row says "email", which
+    // is what the take wants, so there is nothing to write.
+    await saveManualStyleForApp({ ...target, toneId: "default" }, "email");
+
+    expect(upsertAppTargetMock).not.toHaveBeenCalled();
+    expect(getAppState().appTargetById["app-1"]?.toneId).toBe("email");
+  });
+
+  it("follows the mode the take stopped in, not the live one", async () => {
+    // The user switched to automatic while this take was finalizing. That switch
+    // belongs to the next recording; this take stopped in manual mode and its
+    // style still belongs to this app.
+    const target = targetWithTone("app-1", "default");
+    seedAppTarget(target);
+    seededUser().selectedToneId = "email";
+    seededUser().stylingMode = "app";
+
+    await saveManualStyleForApp(
+      { ...target, toneId: "default" },
+      "email",
+      "manual",
+    );
+
+    expect(upsertAppTargetMock.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({ id: "app-1", toneId: "email" }),
+    );
+  });
+
   it("is a no-op in automatic styling mode", async () => {
     const target = targetWithTone("app-1", null);
     seedAppTarget(target);

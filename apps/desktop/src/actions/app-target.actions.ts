@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { AppTarget, Nullable } from "@maus-inc/types";
+import { AppTarget, Nullable, StylingMode } from "@maus-inc/types";
 import { getRec } from "@maus-inc/utilities";
 import { getAppTargetRepo, getStorageRepo } from "../repos";
 import { AppTargetUpsertParams } from "../repos/app-target.repo";
@@ -127,6 +127,16 @@ type AppTargetChanges = Partial<
 const updateAppTarget = (
   id: string,
   changes: AppTargetChanges,
+  /**
+   * Skip the write when the row already holds this value.
+   *
+   * The comparison happens here, against the row as it stands when the queued
+   * write runs, not against whatever the caller read when it asked. Two takes
+   * can save the same app's style out of order: the later one compares against
+   * the row the earlier one has just written, not against the snapshot it took
+   * at its own stop, which is why this cannot live at the call site.
+   */
+  skipWhenUnchanged?: keyof AppTargetChanges,
 ): Promise<boolean> =>
   enqueueAppTargetWrite(async (lease) => {
     await reconcileAppTarget(id, lease);
@@ -138,6 +148,12 @@ const updateAppTarget = (
         }),
       );
       return false;
+    }
+    if (skipWhenUnchanged) {
+      const field = skipWhenUnchanged;
+      if ((existing[field] ?? null) === (changes[field] ?? null)) {
+        return false;
+      }
     }
     await persistAppTarget(
       {
@@ -169,6 +185,24 @@ export const setAppTargetTone = async (
 ): Promise<boolean> => {
   try {
     return await updateAppTarget(id, { toneId });
+  } catch (error) {
+    console.error("Failed to update app target tone", error);
+    showAppTargetSaveError();
+    return false;
+  }
+};
+
+/**
+ * Write a tone only if the row does not already hold it.
+ *
+ * The check is made inside the queued write, against the row as it stands then.
+ */
+export const setAppTargetToneIfChanged = async (
+  id: string,
+  toneId: string | null,
+): Promise<boolean> => {
+  try {
+    return await updateAppTarget(id, { toneId }, "toneId");
   } catch (error) {
     console.error("Failed to update app target tone", error);
     showAppTargetSaveError();
@@ -365,15 +399,18 @@ export const saveManualStyleForApp = async (
   appTarget: AppTarget,
   /** The manual selection at stop; the live one when the call is not deferred. */
   manualToneId: string | null = getManuallySelectedToneId(getAppState()),
+  /**
+   * The styling mode the utterance stopped in; the live one when the call is
+   * not deferred. A take passes its own, so a switch made while it finalizes
+   * cannot decide whether its style is saved.
+   */
+  stylingMode: StylingMode = getEffectiveStylingMode(getAppState()),
 ): Promise<void> => {
-  if (getEffectiveStylingMode(getAppState()) !== "manual") {
+  if (stylingMode !== "manual") {
     return;
   }
 
-  if (manualToneId === (appTarget.toneId ?? null)) {
-    return;
-  }
-  await setAppTargetTone(appTarget.id, manualToneId).catch((error) => {
+  await setAppTargetToneIfChanged(appTarget.id, manualToneId).catch((error) => {
     getLogger().verbose(`Failed to save app style: ${error}`);
   });
 };
