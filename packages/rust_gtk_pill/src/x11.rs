@@ -341,11 +341,7 @@ fn is_boundary_window(
     }
     // `InputOnly` is rejected on its class, not on its geometry: a mapped one
     // can carry a real size and still draw nothing at all.
-    class != INPUT_ONLY
-        && !override_redirect
-        && map_state == IS_VIEWABLE
-        && width > 0
-        && height > 0
+    class != INPUT_ONLY && !override_redirect && map_state == IS_VIEWABLE && width > 0 && height > 0
 }
 
 /// Whether a root-space rectangle contains `point`.
@@ -371,7 +367,9 @@ fn rect_meets(rect: (c_int, c_int, c_int, c_int), probe: (f64, f64, f64, f64)) -
     if pw < 0.0 || ph < 0.0 {
         return false;
     }
-    px <= (x.saturating_add(w)) as f64 && px + pw >= x as f64 && py <= (y.saturating_add(h)) as f64
+    px <= (x.saturating_add(w)) as f64
+        && px + pw >= x as f64
+        && py <= (y.saturating_add(h)) as f64
         && py + ph >= y as f64
 }
 
@@ -1191,7 +1189,9 @@ pub(crate) fn tick_drag_frame(window: &gtk::Window, state: &PillState, now: f64,
     // displays -- pressure could then dent the pill against an open seam, or ignore
     // a real wall, until the centre caught up.
     state.parked_edge_mask.set(p.edge_mask);
-    state.parked_work.set(Some((p.work_x, p.work_y, p.work_w, p.work_h)));
+    state
+        .parked_work
+        .set(Some((p.work_x, p.work_y, p.work_w, p.work_h)));
     let mut motion = state.drag_motion.borrow_mut();
     if dragging && motion.phase() != DragPhase::Held {
         // A re-grab while the previous release still settles re-arms here too;
@@ -2048,8 +2048,24 @@ mod boundary_window_tests {
     fn the_pills_own_toplevel_is_never_the_boundary() {
         // Own window first in the walk (topmost): without this rejection the pill
         // would meet its own edge every frame and never stop deforming.
-        assert!(!is_boundary_window(Some(7), 7, VIEWABLE, DRAWS, 800, 600, false));
-        assert!(is_boundary_window(Some(7), 8, VIEWABLE, DRAWS, 800, 600, false));
+        assert!(!is_boundary_window(
+            Some(7),
+            7,
+            VIEWABLE,
+            DRAWS,
+            800,
+            600,
+            false
+        ));
+        assert!(is_boundary_window(
+            Some(7),
+            8,
+            VIEWABLE,
+            DRAWS,
+            800,
+            600,
+            false
+        ));
     }
 
     #[test]
@@ -2065,15 +2081,21 @@ mod boundary_window_tests {
     fn a_zero_extent_window_has_no_edge_to_meet() {
         assert!(!is_boundary_window(None, 3, VIEWABLE, DRAWS, 0, 600, false));
         assert!(!is_boundary_window(None, 3, VIEWABLE, DRAWS, 800, 0, false));
-        assert!(!is_boundary_window(None, 3, VIEWABLE, DRAWS, -1, 600, false));
+        assert!(!is_boundary_window(
+            None, 3, VIEWABLE, DRAWS, -1, 600, false
+        ));
     }
 
     #[test]
     fn an_override_redirect_popup_is_not_a_window_edge() {
         // Menus, tooltips and dropdowns are override-redirect root children. A
         // context menu opening under the pill must not make it deform.
-        assert!(!is_boundary_window(None, 3, VIEWABLE, DRAWS, 200, 300, true));
-        assert!(is_boundary_window(None, 3, VIEWABLE, DRAWS, 200, 300, false));
+        assert!(!is_boundary_window(
+            None, 3, VIEWABLE, DRAWS, 200, 300, true
+        ));
+        assert!(is_boundary_window(
+            None, 3, VIEWABLE, DRAWS, 200, 300, false
+        ));
         // Every other rule still applies on top of it.
         assert!(!is_boundary_window(None, 3, 0, DRAWS, 200, 300, true));
         assert!(!is_boundary_window(Some(3), 3, VIEWABLE, DRAWS, 200, 300, false));
