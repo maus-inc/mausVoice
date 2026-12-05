@@ -2587,23 +2587,11 @@ fn application_window_contact(
     let work =
         rust_pill_shared::edge::MonitorRect::without_id(monitor.0, monitor.1, monitor.2, monitor.3);
     // The probe is the pill widened by the approach band, not the single centre
-    // point it used to pass. A point only ever returns a window the pill already
-    // sits inside, and the shared crate's approach response -- the subtle lift and
-    // ring before the pill touches a window -- is defined for the gap in front of
-    // the edge. With a point probe that gap was never queried, so the response
-    // could not start on any platform.
-    //
-    // The band is capped by the pill's own shorter side, so widening by that side
-    // times the proximity fraction reaches at least as far as any band can. A
-    // wider probe can only return windows the shared crate then measures to zero,
-    // so over-reaching costs a query and never invents a contact.
-    let reach = pill.width.min(pill.height) * rust_pill_shared::boundary::WINDOW_PROXIMITY_FRACTION;
-    let probe = (
-        pill.x - reach,
-        pill.y - reach,
-        pill.width + reach * 2.0,
-        pill.height + reach * 2.0,
-    );
+    // point it used to pass -- see `window_probe`. A point only ever returns a
+    // window the pill already sits inside, and the shared crate's approach
+    // response is defined for the gap in front of the edge, so with a point probe
+    // that response could never start on any platform.
+    let probe = rust_pill_shared::boundary::window_probe(pill);
     Some(rust_pill_shared::boundary::window_contact(
         pill,
         x11::application_window_at(window, probe),

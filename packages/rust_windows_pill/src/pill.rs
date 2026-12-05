@@ -3280,9 +3280,15 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
     let now = drag_now();
     if state.boundary.borrow().is_due(now) {
         state.boundary.borrow().note_poll(now);
-        // SAFETY: the probe is the pill's own on-screen centre and the monitor
-        // rect it was resolved against; both come from live window geometry.
-        let window_rect = unsafe { foreground_window_at(cx, cy) };
+        // The probe is the pill widened by the approach band, not the centre point
+        // it used to pass -- see `window_probe`. A point only ever returns a window
+        // the pill already sits inside, and the shared crate's approach response is
+        // defined for the gap in front of the edge, so with a point probe that
+        // response could never start here.
+        let probe = rust_pill_shared::boundary::window_probe(pill_rect);
+        // SAFETY: the probe is derived from the pill's own on-screen rectangle and
+        // the monitor rect it was resolved against; both come from live geometry.
+        let window_rect = unsafe { foreground_window_at(probe) };
         // The window half gets the full monitor rect: a window that merely touches the
         // monitor edge is a different question from the pill being pressed into it.
         state
@@ -3411,20 +3417,25 @@ fn is_boundary_window(owner: u32, own_pid: u32, visible: bool) -> bool {
 
 /// What a z-order walk knows while it is running.
 struct WindowProbe {
-    /// The screen point being asked about, in physical pixels.
-    point: POINT,
+    /// The area being asked about, in physical screen pixels.
+    ///
+    /// A rectangle rather than the point it used to be: the shared crate's approach
+    /// response is defined for the gap *in front of* an edge, and a point can only
+    /// ever return a window the pill already sits inside, so with a point probe that
+    /// response could never start here.
+    probe: (f64, f64, f64, f64),
     /// The pill's own process. Every window of ours is skipped.
     own_pid: u32,
     /// The first window that answered, once one has, with the rectangle the
-    /// containment test actually passed.
+    /// overlap test actually passed.
     ///
     /// The rectangle is stored rather than re-read. A window can move between the two
-    /// reads, and re-reading hands back a rect the probe may no longer be inside --
-    /// the measurement would then describe a boundary the user is not touching.
+    /// reads, and re-reading hands back a rect the probe may no longer meet -- the
+    /// measurement would then describe a boundary the user is not touching.
     found: Option<(HWND, RECT)>,
 }
 
-/// The application window under `(x, y)`, as a screen rectangle, or `None` when
+/// The application window meeting `probe`, as a screen rectangle, or `None` when
 /// Windows cannot name one.
 ///
 /// This cannot use `WindowFromPoint`. The pill's own window is layered, topmost and
@@ -3434,24 +3445,29 @@ struct WindowProbe {
 /// rejects the only answer it ever gives.
 ///
 /// So this walks the top-level windows front to back and takes the first that is
-/// visible, not ours, and whose frame contains the point. The point test is in screen
+/// visible, not ours, and whose frame meets the probe. The test is in screen
 /// coordinates against each window's frame, which is the rectangle the boundary is
-/// measured against, so no per-window space is involved. A top-level frame contains
-/// the point whichever child was clicked, so nested windows need no special case.
-/// Nothing behind the point answers `None`, which the shared code reads as no
-/// boundary. The rectangle is returned unclipped so the shared code can tell a window
-/// that merely touches the monitor edge from one that is off it.
-unsafe fn foreground_window_at(x: f64, y: f64) -> Option<rust_pill_shared::boundary::WindowCover> {
-    if !x.is_finite() || !y.is_finite() {
+/// measured against, so no per-window space is involved. A top-level frame holds
+/// whichever child was clicked, so nested windows need no special case. Nothing
+/// behind the probe answers `None`, which the shared code reads as no boundary. The
+/// rectangle is returned unclipped so the shared code can tell a window that merely
+/// touches the monitor edge from one that is off it.
+///
+/// `probe` is the pill widened by the approach band, not the single centre point it
+/// used to be -- see [`rust_pill_shared::boundary::window_probe`]. A point only ever
+/// returned a window the pill already sat inside, so the approach response never
+/// started.
+unsafe fn foreground_window_at(
+    probe: (f64, f64, f64, f64),
+) -> Option<rust_pill_shared::boundary::WindowCover> {
+    let (px, py, pw, ph) = probe;
+    if !px.is_finite() || !py.is_finite() || !pw.is_finite() || !ph.is_finite() {
         return None;
     }
     let own_pid = std::process::id();
     let hwnd = HWND_CELL.with(Cell::get);
     let mut probe = WindowProbe {
-        point: POINT {
-            x: x.round() as i32,
-            y: y.round() as i32,
-        },
+        probe,
         own_pid,
         found: None,
     };
@@ -3498,22 +3514,33 @@ unsafe fn foreground_window_at(x: f64, y: f64) -> Option<rust_pill_shared::bound
     Some(rust_pill_shared::boundary::WindowCover::of(candidate))
 }
 
+/// Whether a window rectangle meets the probe rectangle.
+///
+/// Touching counts, the same rule the shared crate's `rect_meets` applies to the same
+/// question: the probe is the pill plus the approach band, so a window whose edge is
+/// exactly at the probe's edge is the boundary the pill is about to press. Leaving
+/// that to the next pixel would lose the one frame the approach response exists for.
+/// An inverted probe describes nothing and meets nothing.
+///
+/// This is an overlap test, not a containment one: a window that *contains* the
+/// probe is also a boundary, and containment alone would drop every window the pill
+/// is already inside.
+fn rect_meets_probe(rect: RECT, probe: (f64, f64, f64, f64)) -> bool {
+    let (px, py, pw, ph) = probe;
+    if pw < 0.0 || ph < 0.0 {
+        return false;
+    }
+    px <= f64::from(rect.right)
+        && px + pw >= f64::from(rect.left)
+        && py <= f64::from(rect.bottom)
+        && py + ph >= f64::from(rect.top)
+}
+
 /// `EnumWindows` callback: remember the first top-level window, front to back,
-/// that is visible, not ours, and covers the probe's point.
+/// that is visible, not ours, and whose frame meets the probe.
 ///
 /// Returning `BOOL(0)` stops the enumeration, which is how the walk asks for the
 /// frontmost match instead of collecting every window and sorting afterwards.
-/// Whether a window rectangle holds the probe point.
-///
-/// Half-open on both axes, so two abutting windows cannot both claim the boundary
-/// between them: the near edge belongs to the window on that side and the far edge
-/// to its neighbour. Extracted rather than written inline so the test exercises the
-/// callback's own predicate -- a local copy of the comparison would stay green if
-/// this one's bounds were changed.
-fn rect_holds_point(rect: RECT, point: POINT) -> bool {
-    point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom
-}
-
 unsafe extern "system" fn collect_foreground_candidate(window: HWND, data: LPARAM) -> BOOL {
     // SAFETY: `data` is the `&mut WindowProbe` the caller keeps alive for the whole
     // synchronous enumeration; see `foreground_window_at`.
@@ -3545,7 +3572,7 @@ unsafe extern "system" fn collect_foreground_candidate(window: HWND, data: LPARA
     let Some(rect) = visible_bounds(window) else {
         return BOOL(1);
     };
-    if !rect_holds_point(rect, probe.point) {
+    if !rect_meets_probe(rect, probe.probe) {
         return BOOL(1);
     }
     probe.found = Some((window, rect));
@@ -5025,8 +5052,8 @@ mod monitor_query_tests {
 
 #[cfg(test)]
 mod boundary_window_tests {
-    use super::{is_boundary_window, is_desktop_class, rect_holds_point};
-    use windows::Win32::Foundation::{POINT, RECT};
+    use super::{is_boundary_window, is_desktop_class, rect_meets_probe};
+    use windows::Win32::Foundation::RECT;
 
     /// The property the walk turns on.
     ///
@@ -5042,29 +5069,41 @@ mod boundary_window_tests {
         assert!(is_boundary_window(own_pid + 1, own_pid, true));
     }
 
-    /// The callback's own containment test: the near edge is inside and the far
-    /// edge is outside, so two abutting windows do not both claim the boundary
-    /// between them.
+    /// A probe that only touches a window still selects it, and one clear of the
+    /// window does not.
     ///
-    /// This calls `rect_holds_point`, the function the enumeration callback uses,
-    /// rather than a local copy of the comparison. A copy stayed green when the
-    /// callback's right or bottom bound was made inclusive -- the mistake this test
-    /// exists to catch -- because it was asserting on itself.
+    /// This calls `rect_meets_probe`, the predicate the enumeration callback uses,
+    /// rather than a local copy of the comparison: a copy stayed green when the
+    /// callback's bounds were widened, because it was asserting on itself.
+    ///
+    /// The touching case is the whole point of the rectangle. The probe is the pill
+    /// plus the approach band, so a window whose edge is exactly at the probe's edge
+    /// is the boundary the pill is about to press; a strict inequality there would
+    /// drop it, and with it the frame the approach response is meant to start on.
     #[test]
-    fn the_point_test_takes_the_near_edge_and_rejects_the_far_one() {
-        let rect = |l: i32, t: i32, r: i32, b: i32| RECT {
-            left: l,
-            top: t,
-            right: r,
-            bottom: b,
+    fn a_touching_probe_meets_a_window_and_a_clear_one_does_not() {
+        let window = RECT {
+            left: 100,
+            top: 100,
+            right: 300,
+            bottom: 300,
         };
-        let within = |x: i32, y: i32| rect_holds_point(rect(10, 10, 20, 20), POINT { x, y });
-        assert!(within(10, 10), "near edge is inside");
-        assert!(within(19, 19), "last inside pixel is inside");
-        assert!(!within(20, 10), "far edge is outside");
-        assert!(!within(10, 20), "far edge is outside on y");
-        assert!(!within(9, 10));
-        assert!(!within(10, 9));
+        // Overlapping.
+        assert!(rect_meets_probe(window, (150.0, 150.0, 20.0, 20.0)));
+        // The probe's right edge exactly on the window's left edge.
+        assert!(rect_meets_probe(window, (80.0, 150.0, 20.0, 20.0)));
+        // The far corner, touching on both axes.
+        assert!(rect_meets_probe(window, (300.0, 300.0, 10.0, 10.0)));
+        // Clear on each side by one pixel.
+        assert!(!rect_meets_probe(window, (79.0, 150.0, 20.0, 20.0)));
+        assert!(!rect_meets_probe(window, (301.0, 150.0, 20.0, 20.0)));
+        assert!(!rect_meets_probe(window, (150.0, 79.0, 20.0, 20.0)));
+        assert!(!rect_meets_probe(window, (150.0, 301.0, 20.0, 20.0)));
+        // A probe that encloses the window is a boundary too, which a containment
+        // test would have rejected -- the pill can sit inside a maximised window.
+        assert!(rect_meets_probe(window, (0.0, 0.0, 400.0, 400.0)));
+        // An inverted probe describes nothing and meets nothing.
+        assert!(!rect_meets_probe(window, (150.0, 150.0, -5.0, 20.0)));
     }
 
     #[test]

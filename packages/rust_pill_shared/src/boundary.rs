@@ -636,6 +636,40 @@ fn vertical_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, i8
 /// anyone drawing the shape directly. What the preference removes is the elastic part,
 /// and that lives in [`boundary_influence`], which picks [`WindowContact::calm`] over
 /// [`WindowContact::influence`].
+/// The rectangle a native picker should ask about, given the painted pill.
+///
+/// The pickers used to be handed the pill's centre point, which can only ever return a
+/// window the pill is already inside. The approach response in [`window_contact`] is
+/// defined for the gap *in front of* an edge -- it exists to lift and ring the pill
+/// before it touches anything -- so a point probe left that arm of the model
+/// unreachable on every platform.
+///
+/// The probe is the pill widened on both axes by the pill's shorter side times
+/// [`WINDOW_PROXIMITY_FRACTION`]. The window's own band is
+/// `max(shorter side * WINDOW_BAND_FRACTION, WINDOW_MIN_BAND)` capped by the pill's
+/// shorter side, and its approach arm measures the gap against half of that cap. Half
+/// the pill's shorter side is at least half the cap, which is as far as that arm can
+/// ever reach, so no window the model would report on falls outside this probe.
+///
+/// The converse does not hold and does not need to: a window the probe returns but
+/// that is not within the band reads zero from [`window_contact`] itself, so the cost
+/// of a wide probe is one wasted query, never an invented contact. That is why this
+/// function does not try to compute each window's band -- it cannot, since it does not
+/// know the window yet.
+///
+/// All three backends call this rather than each building the rectangle, so the pill
+/// handed to the picker and the pill handed to [`window_contact`] are the same
+/// rectangle by construction, which is what the approach arm needs to join up.
+pub fn window_probe(pill: MonitorRect) -> (f64, f64, f64, f64) {
+    let reach = pill.width.min(pill.height) * WINDOW_PROXIMITY_FRACTION;
+    (
+        pill.x - reach,
+        pill.y - reach,
+        pill.width + reach * 2.0,
+        pill.height + reach * 2.0,
+    )
+}
+
 pub fn window_contact(
     pill: MonitorRect,
     window: Option<WindowCover>,
@@ -2366,6 +2400,55 @@ pub const PILL_TRANSFORM_MAX: f64 = 1.5;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The probe the native pickers ask about reaches the approaching window, and it
+    /// is built from the same pill the contact model measures.
+    ///
+    /// The pickers used to be handed the pill's centre, which can only ever return a
+    /// window the pill is already inside -- so on all three platforms the approach arm
+    /// of `window_contact` was unreachable, and the lift-and-ring the design describes
+    /// before contact never happened. These assertions are the ones that would have
+    /// caught that: a window 4 px beyond the pill's edge fails a centre-point test but
+    /// is inside this probe.
+    #[test]
+    fn the_probe_reaches_a_window_before_the_pill_touches_it() {
+        let pill = MonitorRect::without_id(500.0, 500.0, 120.0, 32.0);
+        let (px, py, pw, ph) = window_probe(pill);
+        // The band is capped by the shorter side, so the probe grows by that side's
+        // fraction on every edge and the pill itself sits inside it unchanged.
+        let reach = 32.0 * WINDOW_PROXIMITY_FRACTION;
+        assert!((px - (pill.x - reach)).abs() < 1e-12);
+        assert!((py - (pill.y - reach)).abs() < 1e-12);
+        assert!((pw - (pill.width + reach * 2.0)).abs() < 1e-12);
+        assert!((ph - (pill.height + reach * 2.0)).abs() < 1e-12);
+
+        let monitor = MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
+        // A window starting 4 px past the pill's right edge: the pill's centre
+        // (560, 516) is not inside it, so a centre probe would never return it.
+        let approaching = rect(pill.x + pill.width + 4.0, 400.0, 200.0, 300.0);
+        assert!(approaching.x > pill.x + pill.width);
+        // The pill's centre is the point the pickers used to ask about, and this
+        // window does not hold it -- which is exactly why the old probe never saw it.
+        let (centre_x, _) = (pill.x + pill.width / 2.0, pill.y + pill.height / 2.0);
+        assert!(centre_x < approaching.x);
+        // The probe meets it, which is what lets the picker return it at all...
+        let (px, py, pw, ph) = window_probe(pill);
+        assert!(px + pw >= approaching.x);
+        // ...and the model then reports an approach rather than a crossing: contact
+        // exists, so the picker's answer is used, but the depth is still below full.
+        let contact = window_contact(pill, Some(WindowCover::of(approaching)), monitor);
+        assert!(contact.depth_x > 0.0, "the approach arm must engage");
+        assert!(
+            contact.depth_x <= WINDOW_PROXIMITY_CEIL,
+            "a gap in front of the edge is approach, not crossing: {}",
+            contact.depth_x
+        );
+
+        // A window clear of the probe is never returned, so over-reaching costs a
+        // query rather than inventing a contact.
+        let clear = rect(pill.x + pill.width + reach + 50.0, 400.0, 200.0, 300.0);
+        assert!(px + pw < clear.x, "a window past the probe is not asked about");
+    }
 
     const MONITOR: MonitorRect = MonitorRect {
         x: 0.0,

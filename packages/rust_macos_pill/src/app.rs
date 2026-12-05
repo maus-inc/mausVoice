@@ -1935,26 +1935,53 @@ struct CGRect {
     size: NSSize,
 }
 
-/// The frontmost ordinary application window containing the pill's painted centre,
-/// in the top-down screen space the window list reports, or `None` when there is none.
+/// Whether a window's bounds meet the probe rectangle, both in top-down screen space.
 ///
-/// `point` is already converted: the caller builds it from `pill_screen_rect`, which
+/// Touching counts, the same rule the shared crate's `rect_meets` applies to the same
+/// question: the probe is the pill plus the approach band, so a window whose edge is
+/// exactly at the probe's edge is the boundary the pill is about to press.
+///
+/// Extracted so the walk can be tested as a predicate rather than only through a live
+/// window list, and so this comparison is not a local copy inside the loop: a copy
+/// would stay green if the loop's bounds changed.
+fn probe_meets_bounds(probe: (f64, f64, f64, f64), bounds: CGRect) -> bool {
+    let (px, py, pw, ph) = probe;
+    if pw < 0.0 || ph < 0.0 {
+        return false;
+    }
+    px <= bounds.origin.x + bounds.size.width
+        && px + pw >= bounds.origin.x
+        && py <= bounds.origin.y + bounds.size.height
+        && py + ph >= bounds.origin.y
+}
+
+/// The frontmost ordinary application window meeting the probe, in the top-down screen
+/// space the window list reports, or `None` when there is none.
+///
+/// The probe is already converted: the caller builds it from `pill_screen_rect`, which
 /// adds the window frame and applies the primary-display flip. Do not add the frame
 /// back in -- the host window is a transparent canvas several times the pill's size, so
 /// a point taken from the frame alone would name a window the pill is not over.
 ///
-/// The list is ordered front to back, so the first ordinary window containing the
-/// point is the one on top. Windows in a non-zero layer, any window of this process,
-/// and entries whose bounds cannot be read are skipped.
+/// The list is ordered front to back, so the first ordinary window meeting the probe
+/// is the one on top. Windows in a non-zero layer, any window of this process, and
+/// entries whose bounds cannot be read are skipped.
+///
+/// `probe` is the pill widened by the approach band, not the single point it used to
+/// be -- see the caller. A point only ever returned a window the pill already sat
+/// inside, and the shared approach response is defined for the gap in front of an
+/// edge, so with a point probe that response could never start here.
 ///
 /// The desktop is filtered twice: `WINDOW_LIST_EXCLUDE_DESKTOP` keeps the wallpaper
 /// out at the API, and anything still shaped like it is reported as
 /// [`WindowCover::shell`] so the shared crate can reject it by flag rather than by
 /// extent -- a fullscreen video and a wallpaper are the same rectangle.
 unsafe fn foreground_window_at(
-    point: (f64, f64),
+    probe: (f64, f64, f64, f64),
 ) -> Option<rust_pill_shared::boundary::WindowCover> {
-    if !point.0.is_finite() || !point.1.is_finite() {
+    let (probe_x, probe_y, probe_w, probe_h) = probe;
+    if !probe_x.is_finite() || !probe_y.is_finite() || !probe_w.is_finite() || !probe_h.is_finite()
+    {
         return None;
     }
     let list = unsafe {
@@ -1966,9 +1993,8 @@ unsafe fn foreground_window_at(
     if list.is_null() {
         return None;
     }
-    // `point` arrives already in the window list's top-down screen space, so it is
+    // The probe arrives already in the window list's top-down screen space, so it is
     // used as-is. Adding the window frame back in here would offset it twice.
-    let (probe_x, probe_y) = point;
     let own_pid = std::process::id() as i32;
     let mut found = None;
     let count = unsafe { CFArrayGetCount(list) };
@@ -1987,11 +2013,13 @@ unsafe fn foreground_window_at(
         let Some(bounds) = (unsafe { window_bounds(dict) }) else {
             continue;
         };
-        if probe_x < bounds.origin.x
-            || probe_x >= bounds.origin.x + bounds.size.width
-            || probe_y < bounds.origin.y
-            || probe_y >= bounds.origin.y + bounds.size.height
-        {
+        // Touching counts. The probe is the pill plus the approach band, so a
+        // window whose edge is exactly at the probe's edge is the boundary the pill
+        // is about to press; a strict comparison here would drop it, and with it the
+        // frame the approach response is meant to start on. This is an overlap test,
+        // not a containment one: a window that encloses the probe -- a maximised
+        // window the pill sits inside -- is a boundary too.
+        if !probe_meets_bounds(probe, bounds) {
             continue;
         }
         let rect = rust_pill_shared::edge::MonitorRect::without_id(
@@ -2176,13 +2204,18 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
                 draw::pill_position(state, state.draw_width.get(), state.draw_height.get());
             let (cox, coy) = state.content_offset();
             let pill = pill_screen_rect(frame, (cox, coy), (px, py, pw, ph), primary_top_or(frame));
-            let point = (pill.x + pw / 2.0, pill.y + ph / 2.0);
             let pill_rect = rust_pill_shared::edge::MonitorRect::without_id(
                 pill.x,
                 pill.y,
                 pill.width,
                 pill.height,
             );
+            // The probe is the pill widened by the approach band, not the centre
+            // point it used to pass -- see `window_probe`. A point only ever
+            // returns a window the pill already sits inside, and the shared
+            // crate's approach response is defined for the gap in front of the
+            // edge, so with a point probe that response could never start here.
+            let probe = rust_pill_shared::boundary::window_probe(pill_rect);
             // The window half is measured under reduced motion too. `calm()` is what
             // the preference asks for and it is applied once, inside the rig: it keeps
             // the border lift and the contact ring and pins the scales at 1.0.
@@ -2194,7 +2227,7 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
             // `calm()` is what decides how much of it becomes geometry.
             rust_pill_shared::boundary::window_contact(
                 pill_rect,
-                foreground_window_at(point),
+                foreground_window_at(probe),
                 monitor,
             )
         };
@@ -4101,6 +4134,41 @@ pub(crate) fn run_embedded(receiver: Receiver<InMessage>, saved_position: Option
 #[cfg(test)]
 mod typing_geometry_tests {
     use super::*;
+
+    /// A probe that only touches a window still selects it, and one clear of the
+    /// window does not.
+    ///
+    /// This calls `probe_meets_bounds`, the predicate the window walk uses, rather
+    /// than a local copy: a copy stayed green when the walk's bounds changed,
+    /// because it was asserting on itself.
+    ///
+    /// The touching case is the whole point of the rectangle. The probe is the pill
+    /// plus the approach band, so a window whose edge is exactly at the probe's edge
+    /// is the boundary the pill is about to press; a strict comparison would drop
+    /// it, and with it the frame the approach response is meant to start on.
+    #[test]
+    fn a_touching_probe_meets_a_window_and_a_clear_one_does_not() {
+        let window = CGRect {
+            origin: NSPoint::new(100.0, 100.0),
+            size: NSSize::new(200.0, 200.0),
+        };
+        // Overlapping.
+        assert!(probe_meets_bounds((150.0, 150.0, 20.0, 20.0), window));
+        // The probe's right edge exactly on the window's left edge.
+        assert!(probe_meets_bounds((80.0, 150.0, 20.0, 20.0), window));
+        // The far corner, touching on both axes.
+        assert!(probe_meets_bounds((300.0, 300.0, 10.0, 10.0), window));
+        // Clear on each side by one point.
+        assert!(!probe_meets_bounds((79.0, 150.0, 20.0, 20.0), window));
+        assert!(!probe_meets_bounds((301.0, 150.0, 20.0, 20.0), window));
+        assert!(!probe_meets_bounds((150.0, 79.0, 20.0, 20.0), window));
+        assert!(!probe_meets_bounds((150.0, 301.0, 20.0, 20.0), window));
+        // A probe that encloses the window is a boundary too, which a containment
+        // test would have rejected -- the pill can sit inside a maximised window.
+        assert!(probe_meets_bounds((0.0, 0.0, 400.0, 400.0), window));
+        // An inverted probe describes nothing and meets nothing.
+        assert!(!probe_meets_bounds((150.0, 150.0, -5.0, 20.0), window));
+    }
 
     #[test]
     fn only_layer_zero_application_windows_are_boundaries() {
