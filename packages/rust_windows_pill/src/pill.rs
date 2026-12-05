@@ -903,7 +903,7 @@ fn draw_if_needed(hwnd: HWND) -> Option<(i32, i32)> {
             if let (Some(ref mut gfx), Some(ref state)) = (&mut *g.borrow_mut(), &*s.borrow()) {
                 if state.needs_redraw() {
                     if let Some(size) = draw_and_present(hwnd, gfx, state) {
-                        lost_surface = size;
+                        lost_surface = Some(size);
                     }
                 }
                 update_edit_overlay(hwnd, state);

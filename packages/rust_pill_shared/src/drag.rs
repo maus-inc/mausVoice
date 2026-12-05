@@ -810,11 +810,7 @@ impl DragController {
         // Already resting on the target: integrating would move it off for a
         // frame and then back, which is a visible twitch on a pill that is
         // supposed to be still.
-        if self.edge_x == tx
-            && self.edge_y == ty
-            && self.edge_vx == 0.0
-            && self.edge_vy == 0.0
-        {
+        if self.edge_x == tx && self.edge_y == ty && self.edge_vx == 0.0 && self.edge_vy == 0.0 {
             return;
         }
         let (ex, evx) = crate::spring::spring_integrate(
