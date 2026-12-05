@@ -61,9 +61,18 @@ jobs:
           printf 'GUARD=%s\n' "$guard" >> "$GITHUB_ENV"
       - name: Check the body
         # The body arrives through the environment, never spliced into the shell.
+        # It is written to a file and passed by path rather than piped to stdin:
+        # the runner hands the step a nonblocking stdin, and the checker's
+        # readFileSync(0) throws EAGAIN whenever the pipe drains mid-read, which
+        # fails this gate non-deterministically on large bodies (exit 2). The
+        # file form reads the same bytes through the same base-branch checker,
+        # exactly as the visual-evidence step below already does, so the guard
+        # and its rules are unchanged.
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: printf '%s' "$PR_BODY" | node "$GUARD" -
+        run: |
+          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
+          node "$GUARD" "$RUNNER_TEMP/pr-body.md"
       - name: Test the proposed body checker
         if: ${{ !cancelled() }}
         run: node --test scripts/ci/check-pr-body.test.mjs
