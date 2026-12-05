@@ -649,8 +649,16 @@ export const orderExternalPhaseWrite = async (
   write: () => Promise<void>,
 ): Promise<void> => {
   const seq = bookkeeper.issue(phase);
-  await write();
-  bookkeeper.markSent(seq, phase);
+  try {
+    await write();
+    bookkeeper.markSent(seq, phase);
+  } catch (error) {
+    // The write never landed. Reporting it as failed is what keeps the sequence
+    // from sitting in the in-flight set for the life of the page, and keeps the
+    // bookkeeper's answer about the newest phase honest.
+    bookkeeper.markFailed(seq);
+    throw error;
+  }
 };
 
 /**

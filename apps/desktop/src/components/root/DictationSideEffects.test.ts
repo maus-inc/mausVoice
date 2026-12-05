@@ -677,6 +677,10 @@ describe("orderExternalPhaseWrite", () => {
       }),
     ).rejects.toThrow("set_phase failed");
     expect(latestDuringWrite).toBe(false);
+    // A write that never landed is reported as failed, so its sequence does not
+    // sit in the in-flight set for the life of the page.
+    expect(bookkeeper.getLastSent()).toBeNull();
+    expect(bookkeeper.isIdleInFlight()).toBe(false);
   });
 });
 
