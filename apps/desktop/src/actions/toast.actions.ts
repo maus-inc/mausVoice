@@ -6,6 +6,10 @@ import {
   type ToastAction,
   type ToastType,
 } from "../types/toast.types";
+import {
+  advanceNativeToastGeneration,
+  getNativeToastGeneration,
+} from "../utils/native-toast-generation";
 
 const UPGRADE_TOAST_ACTION_LABEL = defineMessage({ defaultMessage: "Upgrade" });
 const FIX_TOAST_ACTION_LABEL = defineMessage({ defaultMessage: "Fix" });
@@ -27,6 +31,7 @@ const SET_UP_VOICE_TYPING_TOAST_ACTION_LABEL = defineMessage({
 const NO_THANKS_TOAST_ACTION_LABEL = defineMessage({
   defaultMessage: "No thanks",
 });
+const COPY_TOAST_ACTION_LABEL = defineMessage({ defaultMessage: "Copy" });
 
 /** Every action's button wording, keyed so no path can fall off the end. */
 const TOAST_ACTION_LABELS: Record<ToastAction, MessageDescriptor> = {
@@ -41,6 +46,8 @@ const TOAST_ACTION_LABELS: Record<ToastAction, MessageDescriptor> = {
   voice_typing_tip_try: TRY_VOICE_TYPING_TOAST_ACTION_LABEL,
   voice_typing_tip_setup: SET_UP_VOICE_TYPING_TOAST_ACTION_LABEL,
   voice_typing_tip_no_thanks: NO_THANKS_TOAST_ACTION_LABEL,
+  copy_transcript_to_clipboard: COPY_TOAST_ACTION_LABEL,
+  copied_checkmark: { defaultMessage: "Copied" },
 };
 
 export const getToastActionLabel = (action: ToastAction): string =>
@@ -54,11 +61,12 @@ export type ShowToastOptions = {
   /** Optional second (reject) action, rendered beside the primary action. */
   rejectAction?: ToastAction;
   /**
-   * The proposal this prompt belongs to, echoed back on a click so the handler
-   * can tell a prompt the user is still looking at from one the app has already
-   * moved past. Both actions carry it: Add and Ignore answer the same prompt.
+   * The proposal this prompt belongs to, echoed back on both buttons so the
+   * handler can reject a click for a prompt the app has already moved past.
    */
   proposalId?: string;
+  /** Correlation id for a short-lived action payload, if needed. */
+  actionId?: string;
 };
 
 /**
@@ -71,12 +79,19 @@ let toastQueue: Promise<void> = Promise.resolve();
 
 const enqueueToastCommand = (
   payload: Record<string, unknown>,
+  onDelivered?: () => void,
+  shouldRun?: () => boolean,
 ): Promise<void> => {
-  const next = toastQueue.then(() =>
-    invoke<void>("sync_native_pill_assistant", {
+  const next = toastQueue.then(async () => {
+    // A conditional command re-checks its precondition when it reaches the
+    // head of the queue, not when it was enqueued. This lets a dismissal
+    // scheduled behind a newer show become a no-op once that show lands.
+    if (shouldRun && !shouldRun()) return;
+    await invoke<void>("sync_native_pill_assistant", {
       payload: JSON.stringify(payload),
-    }),
-  );
+    });
+    onDelivered?.();
+  });
   // Keep the chain alive after a rejection so one failed toast cannot wedge
   // every later one, while still surfacing the error to this caller.
   toastQueue = next.then(
@@ -86,28 +101,66 @@ const enqueueToastCommand = (
   return next;
 };
 
-export async function showToast(options: ShowToastOptions): Promise<void> {
+const enqueueShowToast = async (options: ShowToastOptions): Promise<number> => {
+  let generation = 0;
   const durationSec = options.duration ? options.duration / 1000 : undefined;
-  await enqueueToastCommand({
-    type: "toast",
-    message: options.message,
-    toast_type: options.toastType ?? "info",
-    duration: durationSec,
-    action: options.action
-      ? encodeToastActionToken(options.action, options.proposalId)
-      : null,
-    action_label: options.action ? getToastActionLabel(options.action) : null,
-    reject_action: options.rejectAction
-      ? encodeToastActionToken(options.rejectAction, options.proposalId)
-      : null,
-    reject_action_label: options.rejectAction
-      ? getToastActionLabel(options.rejectAction)
-      : null,
-  });
+  const correlationId = options.actionId ?? options.proposalId;
+  await enqueueToastCommand(
+    {
+      type: "toast",
+      message: options.message,
+      toast_type: options.toastType ?? "info",
+      duration: durationSec,
+      action: options.action
+        ? encodeToastActionToken(options.action, correlationId)
+        : null,
+      action_label: options.action ? getToastActionLabel(options.action) : null,
+      reject_action: options.rejectAction
+        ? encodeToastActionToken(options.rejectAction, correlationId)
+        : null,
+      reject_action_label: options.rejectAction
+        ? getToastActionLabel(options.rejectAction)
+        : null,
+    },
+    () => {
+      generation = advanceNativeToastGeneration();
+    },
+  );
+  return generation;
+};
+
+export async function showToast(options: ShowToastOptions): Promise<void> {
+  await enqueueShowToast(options);
 }
 
+/** Show a toast and return the generation assigned after native delivery. */
+export const showToastWithGeneration = enqueueShowToast;
+
+const enqueueDismissToast = (shouldRun?: () => boolean): Promise<void> =>
+  enqueueToastCommand(
+    { type: "dismiss_toast" },
+    () => {
+      advanceNativeToastGeneration();
+    },
+    shouldRun,
+  );
+
 export async function dismissToast(): Promise<void> {
-  await enqueueToastCommand({ type: "dismiss_toast" });
+  await enqueueDismissToast();
+}
+
+/**
+ * Dismiss only if the toast with `expectedGeneration` is still the one
+ * displayed when this reaches the head of the queue. A dismissal scheduled
+ * behind a newer show must not remove that newer toast, so the generation is
+ * re-checked at execution time rather than at enqueue time.
+ */
+export async function dismissToastIfGeneration(
+  expectedGeneration: number,
+): Promise<void> {
+  await enqueueDismissToast(
+    () => getNativeToastGeneration() === expectedGeneration,
+  );
 }
 
 /**

@@ -8,12 +8,19 @@ import type {
   RouteTranscriptOutputResult,
 } from "@maus-inc/types";
 import { beginEditWatch } from "../actions/edit-watch.actions";
+import {
+  beginClipboardFallbackOutput,
+  completeClipboardFallbackOutput,
+  showClipboardFallbackNotification,
+} from "../actions/clipboard-fallback.actions";
+import { runClipboardWriteInOrder } from "./clipboard-write-queue";
+import { runToast } from "../actions/toast.actions";
 import { getIntl } from "../i18n/intl";
 import { getAppState, produceAppState } from "../store";
 import { getEffectiveHandsFreeDelayMs } from "./hands-free-delay.utils";
 import { reviewTranscriptBeforeInsert } from "../actions/pill-review.actions";
 import { getLogger } from "./log.utils";
-import { sendPillFlashMessage, sendPillStageText } from "./overlay.utils";
+import { sendPillStageText } from "./overlay.utils";
 import { markPipeline, type PipelineTrace } from "./pipeline-trace";
 import {
   beginSimulatedTypingGuard,
@@ -101,26 +108,34 @@ export const insertLocalTranscriptOutputViaPaste = async (
   text: string,
   keybind: string | null,
   isInterim?: boolean,
+  outputGeneration?: number,
 ): Promise<PasteOutcome> => {
+  const fallbackGeneration = isInterim
+    ? null
+    : (outputGeneration ?? beginClipboardFallbackOutput());
   const sanitized = sanitizeIndentation(text);
 
-  const outcome = await invoke<PasteOutcome>("paste", {
-    text: sanitized,
-    keybind,
+  return runClipboardWriteInOrder(async () => {
+    const outcome = await invoke<PasteOutcome>("paste", {
+      text: sanitized,
+      keybind,
+    });
+
+    if (fallbackGeneration !== null) {
+      const isCurrentCompletion =
+        completeClipboardFallbackOutput(fallbackGeneration);
+      if (outcome === "copied_to_clipboard" && isCurrentCompletion) {
+        getLogger().info(
+          "Focused element was not editable, transcription copied to clipboard",
+        );
+        runToast(
+          showClipboardFallbackNotification(sanitized, fallbackGeneration),
+        );
+      }
+    }
+
+    return outcome;
   });
-
-  if (outcome === "copied_to_clipboard" && !isInterim) {
-    getLogger().info(
-      "Focused element was not editable, transcription copied to clipboard",
-    );
-    sendPillFlashMessage(
-      getIntl().formatMessage({
-        defaultMessage: "Transcript copied to clipboard",
-      }),
-    );
-  }
-
-  return outcome;
 };
 
 export const insertLocalTranscriptOutputViaTyping = async (
@@ -210,6 +225,7 @@ const insertLocalOutput = async (
   context: OutputContext,
   text: string,
   isInterim?: boolean,
+  outputGeneration?: number,
 ): Promise<PasteOutcome | SimulatedTypingOutcome> => {
   if (getInsertionMethod(context) === "type") {
     return insertLocalTranscriptOutputViaTyping(
@@ -222,6 +238,7 @@ const insertLocalOutput = async (
     text,
     getPasteKeybind(context),
     isInterim,
+    outputGeneration,
   );
 };
 
@@ -280,6 +297,9 @@ export const routeTranscriptOutput = async (
   trace: PipelineTrace | null = null,
   hooks: RouteTranscriptOutputHooks = {},
 ): Promise<RouteTranscriptOutputResult> => {
+  const outputGeneration = args.isInterim
+    ? null
+    : beginClipboardFallbackOutput();
   const context = getOutputContext(args);
   const { prefs } = context;
   const sessionId = ++handsFreeSessionId;
@@ -300,14 +320,18 @@ export const routeTranscriptOutput = async (
     };
   }
   if (remotePrefs) {
-    return deliverWithInsertionStage(args.isInterim, trace, () =>
+    const result = await deliverWithInsertionStage(args.isInterim, trace, () =>
       withLocalDataWrite(() =>
         deliverRemoteOutput({ ...args, text: outputText }, remotePrefs),
       ),
     );
+    if (result.delivered && outputGeneration !== null) {
+      completeClipboardFallbackOutput(outputGeneration);
+    }
+    return result;
   }
 
-  return deliverWithInsertionStage(args.isInterim, trace, () =>
+  const result = await deliverWithInsertionStage(args.isInterim, trace, () =>
     runWithSimulatedTypingHooks(context, hooks, async () => {
       const canProceed = await waitForHandsFreeDelay(
         prefs,
@@ -322,11 +346,16 @@ export const routeTranscriptOutput = async (
         context,
         outputText,
         args.isInterim,
+        outputGeneration ?? undefined,
       );
 
       return resolveLocalInsertResult(args, outputText, outcome);
     }),
   );
+  if (result.delivered && outputGeneration !== null) {
+    completeClipboardFallbackOutput(outputGeneration);
+  }
+  return result;
 };
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -380,7 +409,7 @@ const takeBacklogSnapshot = (): BacklogSnapshot => {
  *
  * - If an editable target is focused: paste and return
  *   `{ delivered: true, copiedToClipboard: false }`.
- * - If NOT editable: single clipboard write + single pill flash, return
+ * - If NOT editable: single clipboard write + actionable Copy toast, return
  *   `{ delivered: true, copiedToClipboard: true }`.
  * - Empty backlog + no newSegment → return
  *   `{ delivered: false, copiedToClipboard: false }`.
@@ -418,6 +447,7 @@ export const drainDictationBacklog = async (
   if (getAppState().dictationBacklogNonce !== snap.nonce) {
     return { delivered: false, copiedToClipboard: false };
   }
+  const outputGeneration = beginClipboardFallbackOutput();
 
   // Deliver the combined backlog text through the standard output path so
   // app- and user-specific insertion methods and paste keybinds are
@@ -431,12 +461,13 @@ export const drainDictationBacklog = async (
       : null,
   };
   const pasteOutcome = await runWithSimulatedTypingHooks(context, hooks, () =>
-    insertLocalOutput(context, combinedText),
+    insertLocalOutput(context, combinedText, false, outputGeneration),
   );
 
   if (pasteOutcome === "cancelled_before_start") {
     return { delivered: false, copiedToClipboard: false };
   }
+  completeClipboardFallbackOutput(outputGeneration);
 
   // Post-delivery nonce check: session may have advanced during the
   // async deliver call.

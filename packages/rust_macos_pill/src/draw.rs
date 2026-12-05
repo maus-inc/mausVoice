@@ -3,7 +3,7 @@ use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 
 use crate::constants::*;
 use crate::state::{ClickAction, ClickRegion, PillState, RocketPhase};
-use rust_pill_shared::flash_banner::BannerButton;
+use rust_pill_shared::flash_banner::{flash_row_widths, BannerButton, BannerRect};
 use rust_pill_shared::stage_label::{self, LabelMetrics, StageLabel, StageSlot};
 use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
@@ -779,16 +779,15 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
 
     let action_text: Option<&String> = (*action_label).as_ref();
     let reject_text: Option<&String> = (*reject_label).as_ref();
-    let button_width = |label: Option<&String>| -> Option<f64> {
-        let text = label?;
-        ctx.select_font_face("Satoshi", false, true);
-        ctx.set_font_size(11.0);
-        Some(ctx.text_extents(text).width + FLASH_ACTION_PADDING_H * 2.0)
-    };
-    let widths = (
+    ctx.select_font_face("Satoshi", false, true);
+    ctx.set_font_size(11.0);
+    let (glyph, widths) = flash_row_widths(
+        (*state.flash_action.borrow()).as_deref(),
         preferred_w,
-        button_width(action_text),
-        button_width(reject_text),
+        FLASH_ACTION_PADDING_H,
+        action_text.map(String::as_str),
+        reject_text.map(String::as_str),
+        |text| ctx.text_extents(text).width,
     );
     let (pill_x, pill_y, pill_w, _) = pill_position(state, ww, wh);
     // The banner may use the whole window, and it is laid out in the painter's
@@ -842,19 +841,17 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
             continue;
         };
 
-        gfx::rounded_rect(ctx, rect.x, rect.y, rect.w, rect.h, FLASH_ACTION_RADIUS);
-        ctx.set_source_rgba(1.0, 1.0, 1.0, 0.2 * alpha);
-        ctx.fill();
-
-        ctx.set_source_rgba(1.0, 1.0, 1.0, 0.95 * alpha);
-        ctx.select_font_face("Satoshi", false, true);
-        ctx.set_font_size(11.0);
-        let extents = ctx.text_extents(label);
-        ctx.move_to(
-            rect.x + (rect.w - extents.width) / 2.0 - extents.x_bearing,
-            rect.y + (rect.h - extents.height) / 2.0 - extents.y_bearing,
+        // The button's surface, its glyph and its centred label are shared with
+        // the GTK pill through `draw_flash_action`; this crate only supplies the
+        // `Ctx` calls.
+        rust_pill_shared::flash_banner::draw_flash_action(
+            &MacIconCanvas(ctx),
+            button,
+            glyph,
+            label,
+            rect,
+            alpha,
         );
-        ctx.show_text(label);
 
         // The banner is painted inside the scale transform above, and a click
         // arrives in unscaled window space, so the region has to be the painted
@@ -869,6 +866,55 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     }
 
     ctx.restore();
+}
+
+/// Bridges the shared flash-icon painter to the macOS `Ctx`.
+struct MacIconCanvas<'a>(&'a Ctx);
+
+impl rust_pill_shared::flash_banner::FlashIconCanvas for MacIconCanvas<'_> {
+    fn icon_begin(&self) {
+        self.0.save();
+    }
+    fn icon_end(&self) {
+        self.0.restore();
+    }
+    fn icon_set_line_width(&self, width: f64) {
+        self.0.set_line_width(width);
+    }
+    fn icon_set_round_stroke(&self) {
+        self.0.set_line_join_round();
+        self.0.set_line_cap_round();
+    }
+    fn icon_rounded_rect(&self, x: f64, y: f64, w: f64, h: f64, r: f64) {
+        gfx::rounded_rect(self.0, x, y, w, h, r);
+    }
+    fn icon_move_to(&self, x: f64, y: f64) {
+        self.0.move_to(x, y);
+    }
+    fn icon_line_to(&self, x: f64, y: f64) {
+        self.0.line_to(x, y);
+    }
+    fn icon_stroke(&self) {
+        self.0.stroke();
+    }
+    fn button_fill(&self, rect: BannerRect, radius: f64, alpha: f64) {
+        gfx::rounded_rect(self.0, rect.x, rect.y, rect.w, rect.h, radius);
+        self.0.set_source_rgba(1.0, 1.0, 1.0, 0.2 * alpha);
+        self.0.fill();
+    }
+    fn button_set_content_color(&self, alpha: f64) {
+        self.0.set_source_rgba(1.0, 1.0, 1.0, 0.95 * alpha);
+    }
+    fn button_show_label(&self, label: &str, rect: BannerRect) {
+        self.0.select_font_face("Satoshi", false, true);
+        self.0.set_font_size(11.0);
+        let extents = self.0.text_extents(label);
+        self.0.move_to(
+            rect.x + (rect.w - extents.width) / 2.0 - extents.x_bearing,
+            rect.y + (rect.h - extents.height) / 2.0 - extents.y_bearing,
+        );
+        self.0.show_text(label);
+    }
 }
 
 /// Register the hit target for a toast button the banner painted inside the
@@ -2100,7 +2146,8 @@ fn draw_cancel_button(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     let scale = 0.5 + 0.5 * t;
 
     // Pause / resume on the LEFT side, fully clear of the pill body.
-    let (pause_x, pause_y) = pause_button_origin(pill_x, pill_y, pill_h);
+    let (pause_x, pause_y) =
+        rust_pill_shared::controls::pause_origin(pill_x, pill_y, pill_h, CANCEL_BUTTON_SIZE);
     let pause_cx = pause_x + CANCEL_BUTTON_SIZE / 2.0;
     let pause_cy = pause_y + CANCEL_BUTTON_SIZE / 2.0;
     ctx.save();
@@ -2117,7 +2164,13 @@ fn draw_cancel_button(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     ctx.restore();
 
     // Cancel on the RIGHT side, fully clear of the pill body.
-    let (btn_x, btn_y) = cancel_button_origin(pill_x, pill_y, pill_w, pill_h);
+    let (btn_x, btn_y) = rust_pill_shared::controls::cancel_origin(
+        pill_x,
+        pill_y,
+        pill_w,
+        pill_h,
+        CANCEL_BUTTON_SIZE,
+    );
     let cx = btn_x + CANCEL_BUTTON_SIZE / 2.0;
     let cy = btn_y + CANCEL_BUTTON_SIZE / 2.0;
     ctx.save();
@@ -2217,97 +2270,6 @@ fn draw_long_press_ring(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
 }
 
 // ── Balloon pop animation ─────────────────────────────────────────
-
-/// Horizontal gap between the pill edge and its side controls.
-///
-/// The controls must sit fully outside the pill body: any overlap would let a
-/// control's click region swallow presses meant for the pill itself (which is
-/// what starts/stops dictation).
-pub(crate) const CONTROL_EDGE_GAP: f64 = 6.0;
-
-/// Top-left corner of the pause/resume control (left of the pill).
-pub(crate) fn pause_button_origin(pill_x: f64, pill_y: f64, pill_h: f64) -> (f64, f64) {
-    let x = pill_x - CONTROL_EDGE_GAP - CANCEL_BUTTON_SIZE;
-    let y = pill_y + (pill_h - CANCEL_BUTTON_SIZE) / 2.0;
-    (x, y)
-}
-
-/// Top-left corner of the cancel control (right of the pill).
-pub(crate) fn cancel_button_origin(
-    pill_x: f64,
-    pill_y: f64,
-    pill_w: f64,
-    pill_h: f64,
-) -> (f64, f64) {
-    let x = pill_x + pill_w + CONTROL_EDGE_GAP;
-    let y = pill_y + (pill_h - CANCEL_BUTTON_SIZE) / 2.0;
-    (x, y)
-}
-
-/// True when the point falls inside either side control (pause or cancel).
-///
-/// Shared by the draw + input layers so hit-testing can never drift away from
-/// where the controls are actually painted.
-pub(crate) fn over_side_control(
-    x: f64,
-    y: f64,
-    pill_x: f64,
-    pill_y: f64,
-    pill_w: f64,
-    pill_h: f64,
-) -> bool {
-    let (px, py) = pause_button_origin(pill_x, pill_y, pill_h);
-    let (cx, cy) = cancel_button_origin(pill_x, pill_y, pill_w, pill_h);
-    let inside = |ox: f64, oy: f64| {
-        x >= ox && x <= ox + CANCEL_BUTTON_SIZE && y >= oy && y <= oy + CANCEL_BUTTON_SIZE
-    };
-    inside(px, py) || inside(cx, cy)
-}
-
-#[cfg(test)]
-mod control_layout_tests {
-    use super::*;
-
-    const PILL_X: f64 = 240.0;
-    const PILL_Y: f64 = 100.0;
-    const PILL_W: f64 = 120.0;
-    const PILL_H: f64 = 32.0;
-
-    #[test]
-    fn pause_sits_left_of_the_pill_without_overlapping() {
-        let (x, _) = pause_button_origin(PILL_X, PILL_Y, PILL_H);
-        assert!(x < PILL_X, "pause must be left of the pill");
-        assert!(
-            x + CANCEL_BUTTON_SIZE <= PILL_X,
-            "pause must not overlap the pill body"
-        );
-    }
-
-    #[test]
-    fn cancel_sits_right_of_the_pill_without_overlapping() {
-        let (x, _) = cancel_button_origin(PILL_X, PILL_Y, PILL_W, PILL_H);
-        assert!(
-            x >= PILL_X + PILL_W,
-            "cancel must not overlap the pill body"
-        );
-    }
-
-    #[test]
-    fn controls_do_not_overlap_each_other() {
-        let (px, _) = pause_button_origin(PILL_X, PILL_Y, PILL_H);
-        let (cx, _) = cancel_button_origin(PILL_X, PILL_Y, PILL_W, PILL_H);
-        assert!(px + CANCEL_BUTTON_SIZE < cx);
-    }
-
-    #[test]
-    fn controls_are_vertically_centred_on_the_pill() {
-        let (_, py) = pause_button_origin(PILL_X, PILL_Y, PILL_H);
-        let (_, cy) = cancel_button_origin(PILL_X, PILL_Y, PILL_W, PILL_H);
-        assert_eq!(py, cy, "both controls share a baseline");
-        let pill_centre = PILL_Y + PILL_H / 2.0;
-        assert!((py + CANCEL_BUTTON_SIZE / 2.0 - pill_centre).abs() < f64::EPSILON);
-    }
-}
 
 #[cfg(test)]
 mod selector_geometry_tests {

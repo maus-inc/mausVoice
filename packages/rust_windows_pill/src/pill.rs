@@ -1601,7 +1601,12 @@ fn update_visibility(hwnd: HWND, state: &PillState) {
     let should_show = rust_pill_shared::should_show_pill(
         state.visibility.get().into(),
         state.phase.get() != Phase::Idle,
-        state.owns_panel(),
+        rust_pill_shared::answerable_surface_owns(
+            state.owns_panel(),
+            state.flash_visible.get(),
+            state.flash_action.borrow().as_deref(),
+            state.flash_reject_action.borrow().as_deref(),
+        ),
         state.ring.locate_active(),
     );
 

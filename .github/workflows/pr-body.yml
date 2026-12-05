@@ -61,18 +61,16 @@ jobs:
           printf 'GUARD=%s\n' "$guard" >> "$GITHUB_ENV"
       - name: Check the body
         # The body arrives through the environment, never spliced into the shell.
+        # It is written to a file and passed by path rather than piped to stdin:
+        # the runner hands the step a nonblocking stdin, and the checker's
+        # readFileSync(0) throws EAGAIN whenever the pipe drains mid-read, which
+        # fails this gate non-deterministically on large bodies (exit 2). The
+        # file form reads the same bytes through the same base-branch checker,
+        # exactly as the visual-evidence step below already does, so the guard
+        # and its rules are unchanged.
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
-          set -euo pipefail
-          # Written to a file and handed over by path, not piped into the checker's
-          # stdin. `readFileSync(0)` retries EAGAIN on a regular file but not on a
-          # pipe, so a body large enough for the 64 KiB pipe buffer to fill made the
-          # checker fail with "cannot read -: EAGAIN" -- an exit 2 that says nothing
-          # about the body and looks like a fold violation until you read it. It was
-          # a race, so the same commit passed on a re-run and failed on the next
-          # push, which is worse than a plain bug: it teaches the re-run reflex.
-          # A path argument has neither a buffer nor a race.
           printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
           node "$GUARD" "$RUNNER_TEMP/pr-body.md"
       - name: Test the proposed body checker

@@ -20,6 +20,7 @@ import { theme } from "../../theme";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { setAppState } from "../../store";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
+import { seedManualStyles } from "../../../test/helpers/tone-test.utils";
 import { requireElement } from "../../../test/helpers/dom";
 import en from "../../i18n/locales/en.json";
 import { ShortcutsDialog } from "./ShortcutsDialog";
@@ -129,6 +130,43 @@ describe("ShortcutsDialog assistant rows", () => {
 
     expect(count("Open chat")).toBe(1);
     expect(count("Assistant mode")).toBeGreaterThanOrEqual(1);
+  });
+
+  it("groups the conditional style keys under a heading, and only in manual styling", async () => {
+    await render();
+
+    // App styling has no style-switching keys, so it has no group to name.
+    expect(dialogText()).not.toContain("Style switching");
+
+    act(() => {
+      seedManualStyles("default");
+      setAppState((state) => ({
+        ...state,
+        settings: {
+          ...state.settings,
+          shortcutsDialogOpen: true,
+          hotkeysStatus: "success",
+        },
+      }));
+    });
+
+    // The outline is the dialog title followed by the group: one h2 from
+    // DialogTitle and a subordinate h3, with no second heading for the title
+    // text and no level jump back up from an inner h6.
+    const dialog = requireElement(
+      document.querySelector('[role="dialog"]'),
+      "the dialog",
+    );
+    const outline = [...dialog.querySelectorAll("h1,h2,h3,h4,h5,h6")].map(
+      (node) => node.tagName.toLowerCase(),
+    );
+    expect(outline).toEqual(["h2", "h3"]);
+    const headings = [...dialog.querySelectorAll("h3")].map(
+      (node) => node.textContent,
+    );
+    expect(headings).toContain("Style switching");
+    expect(dialogText()).toContain("Next writing style");
+    expect(dialogText()).toContain("Previous writing style");
   });
 
   it("renders a content-shaped skeleton while loading and a retryable error state on failure", async () => {

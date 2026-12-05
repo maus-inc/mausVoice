@@ -9,6 +9,7 @@
 pub mod boundary;
 pub mod clock;
 pub mod contour;
+pub mod controls;
 pub mod deform;
 pub mod drag;
 pub mod edge;
@@ -136,6 +137,33 @@ pub fn is_recording_stop_safety_notice(
                 .is_some_and(|owner| !owner.is_empty()))
 }
 
+/// Whether a visible flash banner needs the native pill surface to stay mapped.
+///
+/// Actionable banners own a narrow part of the surface (their button), not the
+/// assistant panel. Keeping this separate from `owns_panel` leaves the panel
+/// canvas click-through while still letting Hidden and WhileActive visibility
+/// preferences honor a button the user has to answer. An ordinary
+/// non-actionable flash does not own the surface.
+pub fn flash_banner_owns_surface(
+    visible: bool,
+    action: Option<&str>,
+    reject_action: Option<&str>,
+) -> bool {
+    visible
+        && (action.is_some_and(|token| !token.is_empty())
+            || reject_action.is_some_and(|token| !token.is_empty()))
+}
+
+/// Whether the pill must remain mapped for either its panel or an actionable flash.
+pub fn answerable_surface_owns(
+    panel_owns_surface: bool,
+    flash_visible: bool,
+    action: Option<&str>,
+    reject_action: Option<&str>,
+) -> bool {
+    panel_owns_surface || flash_banner_owns_surface(flash_visible, action, reject_action)
+}
+
 /// Keep urgent notices within the pill window's horizontal reserve. Ordinary
 /// banners retain their existing layout; callers opt in only for safety notices.
 pub fn safety_notice_fit_scale(width: f64, available_width: f64) -> f64 {
@@ -169,10 +197,10 @@ pub fn safety_notice_top(
 /// | `WhileActive` | hidden  | visible   | visible               |
 /// | `Persistent`  | visible | visible   | visible               |
 ///
-/// `owns_surface` covers assistant mode and a transcript waiting for a review
-/// decision. Both put something on the pill that the user has to answer, so
-/// they override the preference: hiding the pill would leave the user with no
-/// way to respond and the desktop waiting forever.
+/// `owns_surface` covers assistant mode, a transcript waiting for review, and
+/// an actionable flash banner. Each puts something on the pill the user can
+/// answer, so it overrides the preference. An actionable flash owns only its
+/// button hit region; it does not expand the assistant panel's input canvas.
 ///
 /// `indication_active` is the locate replay. It overrides every preference for
 /// the length of the animation, then the pill returns to the preference state
@@ -4328,6 +4356,38 @@ mod tests {
         assert!(is_recording_stop_safety_notice(true, true, None));
         assert!(!is_recording_stop_safety_notice(false, true, None));
         assert!(!is_recording_stop_safety_notice(true, false, None));
+    }
+
+    #[test]
+    fn actionable_flash_owns_a_surface_without_becoming_an_assistant_panel() {
+        for (visible, action, reject_action, expected) in [
+            (true, Some("open_clipboard_transcript#one"), None, true),
+            (true, None, Some("ignore#two"), true),
+            (false, Some("open_clipboard_transcript#one"), None, false),
+            (true, Some(""), None, false),
+            (true, None, None, false),
+        ] {
+            let owns_surface = answerable_surface_owns(false, visible, action, reject_action);
+            assert_eq!(owns_surface, expected);
+            assert!(answerable_surface_owns(
+                true,
+                visible,
+                action,
+                reject_action
+            ));
+            // WhileActive and Hidden both reveal the banner after Loading -> Idle.
+            assert_eq!(
+                should_show_pill(PillVisibility::WhileActive, false, owns_surface, false),
+                expected
+            );
+            assert_eq!(
+                should_show_pill(PillVisibility::Hidden, false, owns_surface, false),
+                expected
+            );
+            // This predicate is only the flash/banner contribution. Callers OR
+            // it with `owns_panel()` for visibility but keep panel layout keyed
+            // to `owns_panel()` alone.
+        }
     }
 
     #[test]
