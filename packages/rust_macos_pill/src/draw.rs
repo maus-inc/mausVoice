@@ -1,4 +1,4 @@
-use crate::gfx::{self, Ctx};
+use crate::gfx::{self, trace_contour, Ctx};
 use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 
 use crate::constants::*;
@@ -36,9 +36,11 @@ pub(crate) fn draw_all(ctx: &Ctx, state: &PillState, view_w: f64, view_h: f64) {
         draw_flame(ctx, state, ww, wh);
     }
 
-    paint_pill_attached(ctx, state, ww, wh, |ctx| {
-        draw_pill(ctx, state, ww, wh);
-    });
+    // No transform around the body: it is the one surface that already carries the
+    // crossing scale, because `PillTransform::body_rect` applies
+    // `crossing_x`/`crossing_y` about the laid-out centre itself. Pushing the
+    // crossing transform here as well scaled a seam twice.
+    draw_pill(ctx, state, ww, wh);
 
     if state.flash_blue_active.get() {
         paint_pill_attached(ctx, state, ww, wh, |ctx| {
@@ -144,40 +146,50 @@ pub(crate) fn pill_radius(pill_w: f64, pill_h: f64, inflate: f64) -> f64 {
 /// Share the exact paint-only transform between the body and attached outlines.
 /// Register click regions in unscaled coordinates and preserve overlay order.
 fn paint_pill_attached(ctx: &Ctx, state: &PillState, ww: f64, wh: f64, paint: impl FnOnce(&Ctx)) {
-    let (dsx, dsy) = state.crossing.borrow().scales();
-    let deformed = dsx != 1.0 || dsy != 1.0;
-    if deformed {
-        let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
-        let (dcx, dcy) = (rx + pill_w / 2.0, ry + pill_h / 2.0);
-        ctx.save();
-        ctx.translate(dcx, dcy);
-        ctx.scale(dsx, dsy);
-        ctx.translate(-dcx, -dcy);
+    // The *window* half of the influence is deliberately not scaled here: it is
+    // already in the body rect, anchored per side so only the edge that met the
+    // window moves. Applying it again would multiply the same squeeze in twice and,
+    // being centre-anchored, cancel the asymmetry.
+    //
+    // The monitor-crossing half must still be applied: a seam is a whole-pill squish
+    // about the centre, so an outline that hangs off the pill has to carry it or it
+    // detaches from the body as the pill crosses a display boundary. Suppressing the
+    // whole transform here to stop the double squeeze also suppressed the seam.
+    let transform = pill_paint_transform(state);
+    let scaled = (transform.crossing_x - 1.0).abs() > f64::EPSILON
+        || (transform.crossing_y - 1.0).abs() > f64::EPSILON;
+    if !scaled {
+        paint(ctx);
+        return;
     }
-
+    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
+    ctx.save();
+    ctx.translate(rx + pill_w / 2.0, ry + pill_h / 2.0);
+    ctx.scale(transform.crossing_x, transform.crossing_y);
+    ctx.translate(-(rx + pill_w / 2.0), -(ry + pill_h / 2.0));
     paint(ctx);
-    if deformed {
-        ctx.restore();
-    }
+    ctx.restore();
 }
+
+rust_pill_shared::impl_body_renderer!(crate::state::PillState, pill_paint_transform);
 
 /// Renders the pill body and its current content (waveform, paused bar,
 /// loading, transcript, controls) and registers the pill's click region.
 fn draw_pill(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     let expand_t = state.expand_t.get();
-    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
-
-    let bg_alpha = gfx::lerp(IDLE_BG_ALPHA, ACTIVE_BG_ALPHA, expand_t);
-    let radius = pill_radius(pill_w, pill_h, state.inflate_t.get());
-
-    // Typing (and a transcript under review) replaces the pill body with the
-    // panel and its entry.
-    if state.is_typing() {
+    // The transform, the plan and the four numbers the draws take, in one call. Every
+    // backend opened `draw_pill` by asking for exactly this; the shared version is what
+    // stops one of them laying content out against the body rectangle instead.
+    let Some((transform, plan, paint)) =
+        rust_pill_shared::boundary::body_paint_for(state, pill_position(state, ww, wh), expand_t)
+    else {
         return;
-    }
+    };
+    let (bx, by, bw, bh, fill) = paint.cols();
+    let body_radius = plan.radius;
 
-    gfx::rounded_rect(ctx, rx, ry, pill_w, pill_h, radius);
-    ctx.set_source_rgba(0.0, 0.0, 0.0, bg_alpha);
+    trace_contour(ctx, &plan.outline);
+    ctx.set_source_rgba(fill[0], fill[1], fill[2], fill[3]);
     ctx.fill();
 
     match state.phase.get() {
@@ -185,40 +197,64 @@ fn draw_pill(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
             // Crossfade the live waveform into the paused bar. `pause_t` is
             // spring-driven so a pause/resume settles instead of hard-cutting.
             let pause_t = state.pause_t.get();
+            // The content lives in the dented body, not the laid-out rect: drawing
+            // it into `rx..rx+pill_w` while the body has moved spills the waveform
+            // outside its own outline.
             if pause_t < 0.999 {
-                draw_waveform(ctx, rx, ry, pill_w, pill_h, expand_t, 1.0 - pause_t, state);
+                draw_waveform(ctx, bx, by, bw, bh, expand_t, 1.0 - pause_t, state);
             }
             if pause_t > 0.001 {
-                draw_paused(ctx, rx, ry, pill_w, pill_h, expand_t, pause_t, state);
+                draw_paused(ctx, bx, by, bw, bh, expand_t, pause_t, state);
             }
-            draw_edge_gradient(ctx, rx, ry, pill_w, pill_h, radius, expand_t);
+            draw_edge_gradient(ctx, bx, by, bw, bh, body_radius, expand_t);
         }
         Phase::Loading if expand_t > 0.1 => {
-            draw_loading(ctx, rx, ry, pill_w, pill_h, radius, expand_t, state);
+            draw_loading(ctx, bx, by, bw, bh, body_radius, expand_t, state);
         }
         Phase::Idle if expand_t > 0.5 && (state.hovered.get() || state.assistant_active.get()) => {
-            draw_idle_label(ctx, rx, ry, pill_w, pill_h, expand_t, state);
+            draw_idle_label(ctx, bx, by, bw, bh, expand_t, state);
         }
         _ => {}
     }
 
-    gfx::rounded_rect(
-        ctx,
-        rx + 0.5,
-        ry + 0.5,
-        pill_w - 1.0,
-        pill_h - 1.0,
-        radius - 0.5,
+    // The outline follows the same silhouette inset by half a pixel, so the border is
+    // an even thickness on a dented pill instead of a rounded rectangle drawn over a
+    // shape that has given way.
+    trace_contour(ctx, &plan.outline.inset(0.5));
+    ctx.set_source_rgba(
+        1.0,
+        1.0,
+        1.0,
+        (BORDER_ALPHA * transform.border_lift()).min(1.0),
     );
-    ctx.set_source_rgba(1.0, 1.0, 1.0, BORDER_ALPHA);
     ctx.set_line_width(1.0);
     ctx.stroke();
 
+    // The ring's stroke width is constant and its alpha carries the depth: a width
+    // that grew with the contact read as a second border appearing, and 1.5px is
+    // half again as heavy as the 1px outline it sits inside.
+    let ring_alpha = rust_pill_shared::boundary::CONTACT_RING_ALPHA * transform.contact;
+    if ring_alpha > 0.0 {
+        let ring = rust_pill_shared::boundary::WINDOW_CONTACT_RING_PX;
+        trace_contour(ctx, &plan.outline.inset(ring / 2.0 + 1.0));
+        ctx.set_source_rgba(1.0, 1.0, 1.0, ring_alpha.min(1.0));
+        ctx.set_line_width(ring);
+        ctx.stroke();
+    }
+
+    // What was painted is what can be clicked. This is `paint.body()`, which is
+    // the silhouette the draw above filled, and not the content rect the interior
+    // is laid out against -- that one is what a press pulls inward on the axis
+    // that gave way, so using it here shrank the clickable pill to the side away
+    // from the pointer, leaving the pressed strip painted but dead. GTK and
+    // Windows already register the body rect; this was the one platform still on
+    // the content rect.
+    let (body_x, body_y, body_w, body_h) = paint.body();
     state.click_regions.borrow_mut().push(ClickRegion {
-        x: rx,
-        y: ry,
-        w: pill_w,
-        h: pill_h,
+        x: body_x,
+        y: body_y,
+        w: body_w,
+        h: body_h,
         action: ClickAction::Pill,
     });
 }
@@ -2081,8 +2117,8 @@ fn draw_paused(
     fade: f64,
     state: &PillState,
 ) {
-    ctx.save();
     let radius = pill_radius(pill_w, pill_h, state.inflate_t.get());
+    ctx.save();
     gfx::rounded_rect(ctx, rx, ry, pill_w, pill_h, radius);
     ctx.clip();
 

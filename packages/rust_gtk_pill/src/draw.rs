@@ -39,9 +39,13 @@ pub(crate) fn draw_all(cr: &cairo::Context, state: &PillState) {
         draw_flame(cr, state, ww, wh);
     }
 
-    paint_pill_attached(cr, state, ww, wh, |cr| {
-        draw_pill(cr, state, ww, wh);
-    });
+    // The body is painted with no transform at all, because it is the one surface
+    // that already carries the crossing scale: `PillTransform::body_rect` applies
+    // `crossing_x`/`crossing_y` about the laid-out centre itself. Pushing the
+    // crossing transform here as well multiplied the seam squish in twice, so a
+    // pill crossing a display seam over-deformed and its painted bounds disagreed
+    // with `body_rect` -- which the click region and the platform re-home both read.
+    draw_pill(cr, state, ww, wh);
 
     if state.flash_blue_active.get() {
         paint_pill_attached(cr, state, ww, wh, |cr| {
@@ -92,8 +96,37 @@ pub(crate) fn draw_all(cr: &cairo::Context, state: &PillState) {
 /// drag-inflation overshoot, and non-X11 backends translate the draw position
 /// by the drag offset (X11 moves the real toplevel instead).
 pub(crate) fn pill_position(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f64, f64) {
-    let expand_t = state.expand_t.get();
     let inflate = state.inflate_t.get();
+    let dip = if state.long_press_active.get() {
+        rust_pill_shared::press_dip(state.long_press_elapsed.get(), inflate)
+    } else {
+        0.0
+    };
+    pill_position_scaled(state, ww, wh, inflate, dip)
+}
+
+/// Where the pill sits once the hand is off it: no grab inflate and no press
+/// dip.
+///
+/// The geometry that decides the edge floor and the resting line has to describe
+/// the pill the user leaves behind, not the one they are holding. A dumped grab
+/// inflates the pill by [`DRAG_INFLATE_SCALE`], which moves its left edge outward
+/// by half the growth while the toplevel stays where it was; measuring the drop
+/// against the inflated footprint therefore parks the pill a dozen pixels further
+/// out than the line it is supposed to land on, and the pill then visibly jumps
+/// inward as the inflate decays.
+pub(crate) fn pill_position_at_rest(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f64, f64) {
+    pill_position_scaled(state, ww, wh, 0.0, 0.0)
+}
+
+fn pill_position_scaled(
+    state: &PillState,
+    ww: f64,
+    wh: f64,
+    inflate: f64,
+    dip: f64,
+) -> (f64, f64, f64, f64) {
+    let expand_t = state.expand_t.get();
     let base_w = lerp(MIN_PILL_WIDTH, EXPANDED_PILL_WIDTH, expand_t);
     let base_h = lerp(MIN_PILL_HEIGHT, EXPANDED_PILL_HEIGHT, expand_t);
 
@@ -105,11 +138,6 @@ pub(crate) fn pill_position(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f
     // A brief anticipation dip on press: the pill "gives" a little before it
     // inflates, so the press registers physically. It decays in ~70ms and is
     // suppressed as soon as the inflate spring takes over.
-    let dip = if state.long_press_active.get() {
-        rust_pill_shared::press_dip(state.long_press_elapsed.get(), inflate)
-    } else {
-        0.0
-    };
     let scale = (1.0 + inflate * DRAG_INFLATE_SCALE) * (1.0 - dip);
     let pill_w = base_w * scale;
     let pill_h = base_h * scale;
@@ -156,8 +184,13 @@ pub(crate) fn pill_radius(pill_w: f64, pill_h: f64, inflate: f64) -> f64 {
     (pill_w.min(pill_h) * 0.5).min(cap)
 }
 
-/// Share the exact paint-only transform between the body and attached outlines.
-/// Register click regions in unscaled coordinates and preserve overlay order.
+/// Push the monitor-crossing transform around an outline that is still drawn from
+/// the laid-out rectangle. Register click regions in unscaled coordinates and
+/// preserve overlay order.
+///
+/// The pill body is deliberately not a caller: it is drawn from
+/// [`rust_pill_shared::boundary::PillTransform::body_rect`], which has already
+/// applied the crossing scale, so wrapping it again scaled the seam twice.
 fn paint_pill_attached(
     cr: &cairo::Context,
     state: &PillState,
@@ -165,85 +198,130 @@ fn paint_pill_attached(
     wh: f64,
     paint: impl FnOnce(&cairo::Context),
 ) {
-    let (dsx, dsy) = state.crossing.borrow().scales();
-    let deformed = dsx != 1.0 || dsy != 1.0;
-    if deformed {
-        let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
-        let (dcx, dcy) = (rx + pill_w / 2.0, ry + pill_h / 2.0);
-        if cr.save().is_err() {
-            return;
-        }
-        cr.translate(dcx, dcy);
-        cr.scale(dsx, dsy);
-        cr.translate(-dcx, -dcy);
+    // Overlays are drawn from the laid-out rectangle (`pill_position`), not from
+    // `body_rect`, so they do not carry either half of the influence yet. This
+    // pushes the half they can carry: a display seam is a whole-pill squish about
+    // the pill's centre, which a centred transform reproduces exactly, so the ring
+    // and the flash stay attached to a body that has been squished across a seam.
+    //
+    // The *window* half is not pushed, and cannot be: it has to leave the far edge
+    // where the layout put it, and a centred transform moves both edges. That
+    // asymmetry (`toward_x`/`toward_y`) is the whole point of `body_rect`, so an
+    // outline drawn here follows the seam but not the dent.
+    let transform = pill_paint_transform(state);
+    let scaled = (transform.crossing_x - 1.0).abs() > f64::EPSILON
+        || (transform.crossing_y - 1.0).abs() > f64::EPSILON;
+    if !scaled {
+        paint(cr);
+        return;
     }
-
+    // Symmetric about the laid-out centre: that is what a seam does, and the body
+    // rect's own one-sided dent is painted inside this transform already.
+    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
+    cr.save().ok();
+    cr.translate(rx + pill_w / 2.0, ry + pill_h / 2.0);
+    cr.scale(transform.crossing_x, transform.crossing_y);
+    cr.translate(-(rx + pill_w / 2.0), -(ry + pill_h / 2.0));
     paint(cr);
-    if deformed {
-        let _ = cr.restore();
-    }
+    cr.restore().ok();
 }
+
+rust_pill_shared::impl_body_renderer!(crate::state::PillState, pill_paint_transform);
 
 /// Renders the pill body and its current content (waveform, paused bar,
 /// loading, transcript, controls) and registers the pill's click region.
 fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     let expand_t = state.expand_t.get();
-    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
-
-    let bg_alpha = lerp(IDLE_BG_ALPHA, ACTIVE_BG_ALPHA, expand_t);
-    let radius = pill_radius(pill_w, pill_h, state.inflate_t.get());
-
-    // Typing (and a transcript under review) replaces the pill body with the
-    // panel and its entry.
-    if state.is_typing() {
+    // The transform, the plan and the four numbers the draws take, in one call. Every
+    // backend opened `draw_pill` by asking for exactly this; the shared version is what
+    // stops one of them laying content out against the body rectangle instead.
+    let Some((transform, plan, paint)) =
+        rust_pill_shared::boundary::body_paint_for(state, pill_position(state, ww, wh), expand_t)
+    else {
         return;
-    }
+    };
+    let (bx, by, bw, bh, fill) = paint.cols();
 
-    rounded_rect(cr, rx, ry, pill_w, pill_h, radius);
-    cr.set_source_rgba(0.0, 0.0, 0.0, bg_alpha);
+    trace_contour(cr, &plan.outline);
+    cr.set_source_rgba(fill[0], fill[1], fill[2], fill[3]);
     let _ = cr.fill();
 
-    rounded_rect(
-        cr,
-        rx + 0.5,
-        ry + 0.5,
-        pill_w - 1.0,
-        pill_h - 1.0,
-        radius - 0.5,
+    // The outline is the same silhouette inset by half a pixel, so a deformed pill
+    // does not get a border of uneven thickness where the dent is deepest. The ring
+    // and the border both walk the contour rather than a rounded rectangle: a shape
+    // that gives way with a rectangular border drawn over it reads as a rectangle
+    // moving inside a rectangle.
+    let border = inset_outline(&plan.outline, 0.5);
+    trace_contour(cr, &border);
+    cr.set_source_rgba(
+        1.0,
+        1.0,
+        1.0,
+        (BORDER_ALPHA * transform.border_lift()).min(1.0),
     );
-    cr.set_source_rgba(1.0, 1.0, 1.0, BORDER_ALPHA);
     cr.set_line_width(1.0);
     let _ = cr.stroke();
 
+    // The ring's stroke width is constant and its *alpha* carries the depth. A
+    // width that grew with the contact made the ring read as a second border
+    // appearing from nowhere, and the pill's own outline is 1px, so a 1.5px ring
+    // at full contact was half again as heavy as the shape it sits inside.
+    let ring_alpha = rust_pill_shared::boundary::CONTACT_RING_ALPHA * transform.contact;
+    if ring_alpha > 0.0 {
+        let ring = rust_pill_shared::boundary::WINDOW_CONTACT_RING_PX;
+        let ring_outline = inset_outline(&plan.outline, ring / 2.0 + 1.0);
+        trace_contour(cr, &ring_outline);
+        cr.set_source_rgba(1.0, 1.0, 1.0, ring_alpha.min(1.0));
+        cr.set_line_width(ring);
+        let _ = cr.stroke();
+    }
+
+    // Everything inside the pill follows the dented body, not the laid-out rect.
+    // Painting the content into `rx..rx+pill_w` while the body had moved would spill
+    // the waveform, the gradient and the loading dots outside their own outline --
+    // visible as a sliver of content hanging past the pressed edge.
+    let beta = plan.radius;
     match state.phase.get() {
         Phase::Recording | Phase::Paused if expand_t > 0.1 => {
             // Crossfade the live waveform into the paused bar. `pause_t` is
             // spring-driven so a pause/resume settles instead of hard-cutting.
             let pause_t = state.pause_t.get();
             if pause_t < 0.999 {
-                draw_waveform(cr, rx, ry, pill_w, pill_h, expand_t, 1.0 - pause_t, state);
+                draw_waveform(cr, bx, by, bw, bh, expand_t, 1.0 - pause_t, state);
             }
             if pause_t > 0.001 {
-                draw_paused_bar(cr, rx, ry, pill_w, pill_h, radius, expand_t, pause_t);
+                draw_paused_bar(cr, bx, by, bw, bh, beta, expand_t, pause_t);
             }
-            draw_edge_gradient(cr, rx, ry, pill_w, pill_h, radius, expand_t);
+            draw_edge_gradient(cr, bx, by, bw, bh, beta, expand_t);
         }
         Phase::Loading if expand_t > 0.1 => {
-            draw_loading(cr, rx, ry, pill_w, pill_h, radius, expand_t, state);
+            draw_loading(cr, bx, by, bw, bh, beta, expand_t, state);
         }
         Phase::Idle if expand_t > 0.5 && (state.hovered.get() || state.assistant_active.get()) => {
-            draw_idle_label(cr, rx, ry, pill_w, pill_h, expand_t, state);
+            draw_idle_label(cr, bx, by, bw, bh, expand_t, state);
         }
         _ => {}
     }
 
-    draw_cancel_flash(cr, rx, ry, pill_w, pill_h, state);
+    draw_cancel_flash(cr, bx, by, bw, bh, state);
 
+    // The click region follows the body exactly -- `paint.body()`, not the content
+    // rectangle the interior is laid out against.
+    //
+    // It used to be the union of the laid-out rect and the body, which is the worst of
+    // both: a strip of pill that is no longer painted stayed clickable on one side,
+    // while the pressed side -- the part under the user's attention -- could fall
+    // outside it. The body rect is what was drawn, so it is what can be clicked; the
+    // content rect is a press-shaped subset of it, and using that instead made a press
+    // shrink the clickable pill to the side away from the pointer. Nothing else moves:
+    // the deformation is paint-only, so an undeformed pill gets the layout rect back
+    // unchanged, and there the two rectangles are equal.
+    let (body_x, body_y, body_w, body_h) = paint.body();
     state.click_regions.borrow_mut().push(ClickRegion {
-        x: rx,
-        y: ry,
-        w: pill_w,
-        h: pill_h,
+        x: body_x,
+        y: body_y,
+        w: body_w,
+        h: body_h,
         action: ClickAction::Pill,
     });
 }
@@ -2530,6 +2608,37 @@ fn wrap_text(cr: &cairo::Context, text: &str, max_width: f64) -> Vec<String> {
 }
 
 // ── Utility ───────────────────────────────────────────────────────
+
+/// Walk a shared contour into the current cairo path.
+///
+/// The contour arrives already sampled in the layout's space, so this is the only
+/// place the GTK renderer decides how a pill is shaped; it no longer calls
+/// `rounded_rect` for the body at all.
+fn trace_contour(cr: &cairo::Context, outline: &rust_pill_shared::contour::Contour) {
+    let points = outline.points();
+    let Some((first, rest)) = points.split_first() else {
+        return;
+    };
+    cr.new_sub_path();
+    cr.move_to(first.0, first.1);
+    for (x, y) in rest {
+        cr.line_to(*x, *y);
+    }
+    cr.close_path();
+}
+
+/// The same silhouette pulled in by `inset` toward the point it encloses.
+///
+/// Used for the border and the contact ring, which are drawn inside the body rather
+/// than around it. A uniform inset along each sample's own radial direction is the
+/// same construction the fill uses, so a dented outline stays dented at the same
+/// place instead of the inset filling the dent back in.
+fn inset_outline(
+    outline: &rust_pill_shared::contour::Contour,
+    inset: f64,
+) -> rust_pill_shared::contour::Contour {
+    outline.inset(inset)
+}
 
 fn rounded_rect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
     let r = r.min(w / 2.0).min(h / 2.0);

@@ -50,11 +50,31 @@ pub fn install_embedded_satoshi() {
         if let Some(p) = prev {
             paths.push(p.to_string_lossy().into_owned());
         }
-        // SAFETY: font setup runs on the GTK thread before workers start.
-        // `set_var` is unsafe since 1.87; older rustc still treats it as safe.
-        #[allow(unused_unsafe)]
-        unsafe {
-            std::env::set_var("FONTCONFIG_PATH", paths.join(":"));
+        // `set_var` is unsafe from Rust 1.87 because another thread may be
+        // reading the environment at the same time, and no locking on our side
+        // can stop that.
+        //
+        // In a release build this runs from `main` before any thread exists, so
+        // there is nothing to race. Under `cargo test` it cannot: the harness
+        // runs each test on its own thread and they have already started by the
+        // time the first one asks for GTK. The variable is only a fallback here
+        // anyway -- `FcConfigAppFontAddFile` below is what actually registers the
+        // face, and it reads `path`, not `FONTCONFIG_PATH` -- so the tests skip
+        // the write and keep the registration. That leaves the one path that
+        // cannot be made sound out of the test build entirely, instead of resting
+        // it on a comment that was only true of the other path.
+        if !cfg!(test) {
+            #[allow(unused_unsafe)]
+            // SAFETY: release builds reach this from `main`, before the runtime
+            // has spawned any thread, so no other thread can be reading the
+            // environment. Test builds never take this branch.
+            unsafe {
+                // Named rather than inline: the key is a fixed name and the value is
+                // built from the caller's paths, and passing the joined value directly
+                // reads as though the string being set were the literal beside it.
+                const FONTCONFIG_PATH: &str = "FONTCONFIG_PATH";
+                std::env::set_var(FONTCONFIG_PATH, paths.join(":"));
+            }
         }
 
         // Register Satoshi with fontconfig itself, AFTER FONTCONFIG_PATH is set.
