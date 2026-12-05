@@ -248,7 +248,7 @@ jobs:
             # TEMP DIAGNOSTIC: publish the exact diff rustfmt wants as annotations.
             (cd "$crate" && cargo fmt --check) || {
               (cd "$crate" && cargo fmt)
-              d=$(git diff -- "$crate")
+              d=$(git diff -- "$crate" | grep -E '^(---|\+\+\+|@@|-)' | grep -v '^--- ')
               d=${d//'%'/'%25'}
               d=${d//$'\r'/'%0D'}
               d=${d//$'\n'/'%0A'}
