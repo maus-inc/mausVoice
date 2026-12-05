@@ -223,26 +223,6 @@ export type VoiceActivationPhrases = {
   stopPhrase: string;
 };
 
-/**
- * Trims the phrases the take was armed with.
- *
- * The caller only passes phrases for a take voice activation started, so a
- * manual take never loses words. Reading the phrases captured at take start,
- * rather than the current preferences, means disabling the feature or editing a
- * phrase while the take transcribes cannot leave the spoken phrase behind.
- */
-export const trimVoiceActivationTranscript = (
-  transcript: string,
-  phrases: VoiceActivationPhrases | null | undefined,
-): string => {
-  if (!phrases) return transcript;
-  return trimVoiceActivationPhrases(
-    transcript,
-    phrases.startPhrase,
-    phrases.stopPhrase,
-  ).text;
-};
-
 export type VoiceActivationSampleKind = "start" | "stop";
 
 export type VoiceActivationSample = {

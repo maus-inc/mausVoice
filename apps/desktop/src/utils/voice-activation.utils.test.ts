@@ -15,7 +15,6 @@ import {
   sampleMatchesPhrase,
   serializeVoiceActivationSamples,
   trimVoiceActivationPhrases,
-  trimVoiceActivationTranscript,
   validateVoiceActivationPhrases,
   type VoiceActivationSample,
 } from "./voice-activation.utils";
@@ -225,28 +224,6 @@ describe("default phrases", () => {
         DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
       ),
     ).toBeNull();
-  });
-});
-
-describe("trimVoiceActivationTranscript", () => {
-  const phrases = { startPhrase: "Hey Maus", stopPhrase: "stop listening" };
-
-  it("trims the phrases the take was armed with", () => {
-    expect(
-      trimVoiceActivationTranscript(
-        "Hey Maus, open the pod bay doors, stop listening.",
-        phrases,
-      ),
-    ).toBe("open the pod bay doors");
-  });
-
-  it("returns the transcript unchanged for a take without captured phrases", () => {
-    expect(
-      trimVoiceActivationTranscript(
-        "Hey Maus, keep this, stop listening.",
-        null,
-      ),
-    ).toBe("Hey Maus, keep this, stop listening.");
   });
 });
 
