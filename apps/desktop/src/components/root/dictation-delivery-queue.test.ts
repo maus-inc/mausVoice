@@ -54,22 +54,42 @@ describe("dictation delivery queue", () => {
   it("does not depend on the order the earlier takes release", async () => {
     // The slot's barrier is the tail as it was at reservation, so a middle slot
     // releasing early cannot let a later one through: only the release of the
-    // tail it chained onto moves it.
+    // tail it chained onto moves it. The third slot is what makes that
+    // distinction observable -- with two slots, an implementation that chained
+    // each slot onto its own completion would pass this too, because nothing
+    // was waiting behind the second.
     const queue = createDictationDeliveryQueue();
     const first = queue.reserve();
     const second = queue.reserve();
+    const third = queue.reserve();
 
     let secondOpened = false;
+    let thirdOpened = false;
     void second.barrier.then(() => {
       secondOpened = true;
+    });
+    void third.barrier.then(() => {
+      thirdOpened = true;
     });
     second.release();
     await settle();
     expect(secondOpened).toBe(false);
+    // Releasing the second slot early must not let the third overtake the first.
+    expect(thirdOpened).toBe(false);
 
+    // The first slot is the one still holding: it is the only release that can
+    // move the second, and the third cannot open before the second's own
+    // release has been counted.
+    expect(queue.pending()).toBe(2);
     first.release();
     await settle();
     expect(secondOpened).toBe(true);
+    expect(thirdOpened).toBe(true);
+
+    second.release();
+    third.release();
+    await settle();
+    expect(queue.pending()).toBe(0);
   });
 
   it("releases once, however many times a take reports its delivery done", async () => {
@@ -124,7 +144,7 @@ describe("dictation delivery queue", () => {
 });
 
 describe("settleBeforeRelease", () => {
-  it("waits for a settle and gives the slot back when it rejects", async () => {
+  it("holds the slot while the settle is pending, and releases it when it rejects", async () => {
     const queue = createDictationDeliveryQueue();
     const failed = queue.reserve();
     const next = queue.reserve();
@@ -133,14 +153,30 @@ describe("settleBeforeRelease", () => {
       nextOpened = true;
     });
 
-    const settles = Promise.reject(new Error("typing session died"));
+    let rejectSettle!: (error: unknown) => void;
+    const settles = new Promise<unknown>((_resolve, reject) => {
+      rejectSettle = reject;
+    });
+    // The release follows the wait, as it does in the finalize path. A promise
+    // that has already rejected would resolve this sequence immediately and
+    // prove nothing about the wait.
+    const finishing = settleBeforeRelease(settles).then(() => {
+      failed.release();
+    });
+    await settle();
+
+    // Still typing: the slot is held, so the next take cannot deliver.
+    expect(nextOpened).toBe(false);
+    expect(queue.pending()).toBe(2);
+
     // The failure belongs to `persist`; the wait itself must not reject, or the
-    // release below would be skipped and `next` would wait forever.
-    await settleBeforeRelease(settles);
-    failed.release();
+    // release would be skipped and `next` would wait forever.
+    rejectSettle(new Error("typing session died"));
+    await finishing;
     await settle();
 
     expect(nextOpened).toBe(true);
+    expect(queue.pending()).toBe(1);
   });
 
   it("returns immediately for a take that never deferred anything", async () => {
