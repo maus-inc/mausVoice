@@ -280,9 +280,13 @@ impl VoiceActivationRegistry {
 pub async fn ensure_vad_model(state: &AppState) -> Result<PathBuf, String> {
     let directory = state.config.models_dir.join(VAD_MODEL_DIRECTORY);
     let path = directory.join(VAD_MODEL_FILENAME);
-    if let Ok(existing) = tokio::fs::read(&path).await {
-        if sha256_hex(&existing) == VAD_MODEL_SHA256 {
-            return Ok(path);
+    if let Ok(metadata) = tokio::fs::metadata(&path).await {
+        if metadata.len() <= VAD_MAX_BYTES {
+            if let Ok(existing) = tokio::fs::read(&path).await {
+                if sha256_hex(&existing) == VAD_MODEL_SHA256 {
+                    return Ok(path);
+                }
+            }
         }
     }
 
@@ -308,12 +312,19 @@ pub async fn ensure_vad_model(state: &AppState) -> Result<PathBuf, String> {
     {
         return Err("VAD model download exceeded the size limit".to_string());
     }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|error| format!("failed to read the VAD model: {error}"))?;
-    if bytes.len() as u64 > VAD_MAX_BYTES {
-        return Err("VAD model download exceeded the size limit".to_string());
+    let mut response = response;
+    let mut bytes: Vec<u8> = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                if bytes.len() as u64 + chunk.len() as u64 > VAD_MAX_BYTES {
+                    return Err("VAD model download exceeded the size limit".to_string());
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(error) => return Err(format!("failed to read the VAD model: {error}")),
+        }
     }
     if sha256_hex(&bytes) != VAD_MODEL_SHA256 {
         return Err("VAD model digest did not match the pinned value".to_string());
