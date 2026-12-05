@@ -1472,7 +1472,7 @@ const EnableCard = ({
     <EnableAlerts enableError={enableError} enabled={enabled} status={status} />
     {enabled ? (
       <RowNote>
-        <FormattedMessage defaultMessage="The microphone stays active while this is on. On a Bluetooth headset, holding it switches to the call profile, so playback sounds like a phone call and the battery drains faster." />
+        <FormattedMessage defaultMessage="The microphone stays active while this is on. On a Bluetooth headset, keeping the microphone active switches it to the call profile, so playback sounds like a phone call and the battery drains faster." />
       </RowNote>
     ) : null}
   </Box>
