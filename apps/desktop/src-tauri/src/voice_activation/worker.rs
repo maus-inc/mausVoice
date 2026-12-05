@@ -94,6 +94,7 @@ pub struct WorkerConfig {
 
 pub struct WorkerHandle {
     stop: Arc<AtomicBool>,
+    decline: Arc<AtomicBool>,
     stop_tx: watch::Sender<bool>,
     join: Option<JoinHandle<()>>,
     state: Arc<Mutex<VaState>>,
@@ -102,6 +103,12 @@ pub struct WorkerHandle {
 impl WorkerHandle {
     pub fn state(&self) -> VaState {
         *self.state.lock().unwrap()
+    }
+
+    /// Ask the worker to release a wake the renderer rejected. It returns to
+    /// armed without stopping the recorder, so a manual take keeps running.
+    pub fn decline(&self) {
+        self.decline.store(true, Ordering::SeqCst);
     }
 
     /// Stops the worker. The caller releases the audio tap first, so the
@@ -142,11 +149,13 @@ pub fn spawn(
         let _ = sender.try_send((samples.to_vec(), offset));
     });
     let stop = Arc::new(AtomicBool::new(false));
+    let decline = Arc::new(AtomicBool::new(false));
     let stop_tx = client.stop_handle();
     let state = Arc::new(Mutex::new(VaState::Initialising));
     let (start_tx, start_rx) = sync_channel(1);
     let thread_state = Arc::clone(&state);
     let thread_stop = Arc::clone(&stop);
+    let thread_decline = Arc::clone(&decline);
     let join = thread::Builder::new()
         .name("voice-activation".to_owned())
         .spawn(move || {
@@ -171,6 +180,7 @@ pub fn spawn(
                 app,
                 receiver,
                 thread_stop,
+                thread_decline,
                 thread_state,
                 recorder,
             );
@@ -180,6 +190,7 @@ pub fn spawn(
         Ok(Ok(())) => Ok((
             WorkerHandle {
                 stop,
+                decline,
                 stop_tx,
                 join: Some(join),
                 state,
@@ -240,6 +251,7 @@ struct Worker {
     session_id: String,
     app: AppHandle,
     stop: Arc<AtomicBool>,
+    decline: Arc<AtomicBool>,
     state: Arc<Mutex<VaState>>,
     recorder: Arc<dyn crate::platform::Recorder>,
     start_phrase: String,
@@ -258,6 +270,20 @@ struct Worker {
 impl Worker {
     fn publish(&mut self, event: VaEvent) {
         publish(&self.app, &self.state, &mut self.machine, event);
+    }
+
+    /// Release a wake the renderer rejected: return to armed without stopping
+    /// the recorder, and drop the seed so the manual take cannot inherit the
+    /// wake boundary.
+    fn decline_wake(&mut self) {
+        if matches!(
+            self.machine.state(),
+            VaState::WakeDetected | VaState::Starting | VaState::Dictating
+        ) {
+            self.recorder.clear_wake_seed();
+            self.wake_since = None;
+            self.publish(VaEvent::Decline);
+        }
     }
 
     /// Adds one capture chunk to the detection ring and the sidecar batch, and
@@ -428,6 +454,7 @@ fn run(
     app: AppHandle,
     receiver: std::sync::mpsc::Receiver<(Vec<f32>, u64)>,
     stop: Arc<AtomicBool>,
+    decline: Arc<AtomicBool>,
     state: Arc<Mutex<VaState>>,
     recorder: Arc<dyn crate::platform::Recorder>,
 ) {
@@ -438,6 +465,7 @@ fn run(
         session_id,
         app,
         stop,
+        decline,
         state,
         recorder,
         start_phrase,
@@ -457,6 +485,9 @@ fn run(
     worker.publish(VaEvent::Ready);
 
     while !worker.stop.load(Ordering::SeqCst) {
+        if worker.decline.swap(false, Ordering::SeqCst) {
+            worker.decline_wake();
+        }
         let flush = match receiver.recv_timeout(Duration::from_millis(200)) {
             Ok((samples, offset)) => worker.ingest(&samples, offset),
             Err(RecvTimeoutError::Timeout) => !worker.pending.is_empty(),

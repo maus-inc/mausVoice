@@ -55,6 +55,17 @@ impl VoiceActivationState {
         }
     }
 
+    pub fn decline(&self) -> bool {
+        let guard = self.worker.lock().unwrap();
+        match guard.as_ref() {
+            Some(worker) => {
+                worker.decline();
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn status(&self) -> String {
         self.worker.lock().unwrap().as_ref().map_or_else(
             || "Disabled".to_owned(),

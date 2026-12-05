@@ -13206,6 +13206,20 @@ pub fn voice_activation_stop(
 
 #[tauri::command]
 #[specta::specta]
+pub fn voice_activation_decline(
+    warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
+    service: State<'_, crate::voice_activation::service::VoiceActivationState>,
+) -> Result<(), String> {
+    // The renderer's own controller already owns the take, so only release the
+    // wake: reset the worker to armed and drop the seed. Do not stop the
+    // recorder, because the manual take must keep running.
+    service.decline();
+    warm.clear_wake_seed();
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn voice_activation_status(
     service: State<'_, crate::voice_activation::service::VoiceActivationState>,
 ) -> String {

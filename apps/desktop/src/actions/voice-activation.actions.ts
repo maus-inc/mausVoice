@@ -555,3 +555,11 @@ async function stopVoiceActivation(): Promise<void> {
   releaseActivationLease();
   await getVoiceActivationRepo().stop();
 }
+
+/**
+ * Tell the worker a wake was rejected because the renderer's own controller
+ * already owns the take, so it returns to armed without touching that take.
+ */
+export const declineVoiceActivationWake = async (): Promise<void> => {
+  await getVoiceActivationRepo().decline();
+};

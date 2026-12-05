@@ -38,6 +38,7 @@ export type VoiceActivationRecordSampleArgs = VoiceActivationTestPhraseArgs & {
 export abstract class BaseVoiceActivationRepo extends BaseRepo {
   abstract start(args: VoiceActivationStartArgs): Promise<void>;
   abstract stop(): Promise<void>;
+  abstract decline(): Promise<void>;
   abstract testPhrase(
     args: VoiceActivationTestPhraseArgs,
   ): Promise<VoiceActivationTestResult>;
@@ -55,6 +56,10 @@ export class LocalVoiceActivationRepo extends BaseVoiceActivationRepo {
 
   stop(): Promise<void> {
     return invoke("voice_activation_stop");
+  }
+
+  decline(): Promise<void> {
+    return invoke("voice_activation_decline");
   }
 
   testPhrase(

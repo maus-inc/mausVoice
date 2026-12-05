@@ -1056,6 +1056,14 @@ async voiceActivationStop() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async voiceActivationDecline() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_activation_decline") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async voiceActivationStatus() : Promise<string> {
     return await TAURI_INVOKE("voice_activation_status");
 },

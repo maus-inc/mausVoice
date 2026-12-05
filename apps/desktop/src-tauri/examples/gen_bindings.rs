@@ -125,6 +125,7 @@ fn main() {
         start_recording,
         voice_activation_start,
         voice_activation_stop,
+        voice_activation_decline,
         voice_activation_status,
         voice_activation_test_phrase,
         voice_activation_record_sample,

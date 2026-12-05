@@ -59,6 +59,9 @@ pub enum VaEvent {
     },
     StopConfirmed,
     Finalised,
+    /// The renderer rejected the wake because its own controller already owns
+    /// the take. Return to armed without touching the recorder.
+    Decline,
     Failed(UnavailableReason),
     Recover,
     Reset,
@@ -146,6 +149,7 @@ impl VoiceActivationMachine {
             } => self.stop(phrase_start_sample, now, effects),
             VaEvent::StopConfirmed => self.stop_confirmed(),
             VaEvent::Finalised => self.finalised(),
+            VaEvent::Decline => self.decline(),
             VaEvent::Failed(reason) => self.fail(reason, effects),
             VaEvent::Recover => self.recover(effects),
         }
@@ -228,6 +232,18 @@ impl VoiceActivationMachine {
         }
     }
 
+    /// A rejected wake returns to armed without stopping the recorder: the take
+    /// belongs to the renderer's own controller, not to the worker.
+    fn decline(&mut self) {
+        if matches!(
+            self.state,
+            VaState::WakeDetected | VaState::Starting | VaState::Dictating
+        ) {
+            self.state = VaState::Armed;
+            self.stop_boundary = None;
+        }
+    }
+
     fn fail(&mut self, reason: UnavailableReason, effects: &mut Vec<Effect>) {
         if self.state == VaState::Disabled {
             return;
@@ -294,6 +310,25 @@ mod tests {
         assert_eq!(machine.state(), VaState::Initialising);
         machine.reduce(VaEvent::Ready, now);
         assert_eq!(machine.state(), VaState::Armed);
+    }
+
+    #[test]
+    fn decline_returns_to_armed_without_stopping_the_take() {
+        let mut machine = machine();
+        let now = Instant::now();
+        machine.reduce(
+            VaEvent::WakeDetected {
+                phrase_end_sample: 1_600,
+            },
+            now,
+        );
+        machine.reduce(VaEvent::Started, now);
+        assert_eq!(machine.state(), VaState::Dictating);
+        let effects = machine.reduce(VaEvent::Decline, now);
+        assert_eq!(machine.state(), VaState::Armed);
+        assert!(!effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::StopDictation { .. })));
     }
 
     #[test]
