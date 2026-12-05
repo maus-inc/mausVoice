@@ -434,11 +434,29 @@ const cutBackToPreposition = (words: readonly string[]): string[] | null => {
 };
 
 /**
+ * Prepositional phrases that describe the noun before them ("the person in
+ * charge") instead of naming a new object. The determiner in front of one of
+ * these opens the phrase the speaker replaced, so the cut may cross it.
+ */
+const SELF_CORRECTION_POSTMODIFIERS: ReadonlySet<string> = new Set([
+  "in charge",
+  "in fact",
+  "in general",
+  "in particular",
+  "in question",
+  "at large",
+  "at least",
+  "at hand",
+  "on hand",
+  "on time",
+]);
+
+/**
  * A replacement that opens with a determiner ("a blue one") names a phrase of
  * its own, so the phrase it replaces is the last determiner phrase in the lead,
- * not just its final word. The scan stops at the last preposition: in "send the
- * report to Bob" the determiner before "report" belongs to the request, and
- * cutting there would delete it.
+ * not just its final word. The scan stops at a preposition that introduces the
+ * replaced object: in "send the report to Bob" the determiner before "report"
+ * belongs to the request, and cutting there would delete it.
  */
 const cutBackToDeterminer = (
   words: readonly string[],
@@ -449,7 +467,14 @@ const cutBackToDeterminer = (
   for (let index = words.length - 1; index >= 0; index -= 1) {
     const word = (words[index] ?? "").toLowerCase();
     if (SELF_CORRECTION_DETERMINERS.has(word)) return words.slice(0, index);
-    if (SELF_CORRECTION_PREPOSITIONS.has(word)) return null;
+    if (
+      SELF_CORRECTION_PREPOSITIONS.has(word) &&
+      !SELF_CORRECTION_POSTMODIFIERS.has(
+        `${word} ${(words[index + 1] ?? "").toLowerCase()}`,
+      )
+    ) {
+      return null;
+    }
   }
   return null;
 };

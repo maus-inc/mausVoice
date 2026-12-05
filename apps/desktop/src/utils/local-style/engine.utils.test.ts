@@ -348,6 +348,14 @@ describe("local style engine", () => {
     );
   });
 
+  it("replaces a phrase a preposition describes", () => {
+    // "in charge" describes "the person", so the determiner in front of it
+    // opens the phrase the speaker replaced.
+    expect(run("Contact the person in charge, no, a colleague.")).toBe(
+      "Contact a colleague.",
+    );
+  });
+
   it("keeps the request before a preposition when a correction names a phrase", () => {
     // "the report" is the request, and "Bob" is what the speaker replaced, so
     // the determiner scan must not walk past "to".
