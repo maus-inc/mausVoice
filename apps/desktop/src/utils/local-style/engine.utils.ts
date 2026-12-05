@@ -24,6 +24,7 @@ import {
 import {
   findProtectedSpans,
   INLINE_CODE_SOURCE,
+  withMaskedInlineCode,
 } from "./protected-spans.utils";
 import { sentenceSpans } from "./sentences.utils";
 
@@ -98,10 +99,44 @@ const isAlreadyStructuredList = (
 
 /** Notes carry `Notes` and `Actions` lines, and a second pass must not add them twice. */
 const hasNoteHeadings = (text: string): boolean =>
-  text.split("\n").some((line) => NOTE_HEADING_RE.test(line.trim()));
+  splitCodeFences(text).some(
+    (segment, index) =>
+      index % 2 === 0 &&
+      segment.split("\n").some((line) => NOTE_HEADING_RE.test(line.trim())),
+  );
 
-/** A fenced block, which every pass the engine runs over prose must keep whole. */
-const CODE_FENCE_RE = /(```[\s\S]*?```)/u;
+const FENCE_RUN_RE = /`{3,}/gu;
+
+/**
+ * Split into prose and fenced segments, alternating, so an odd index is always
+ * a fence. A fence closes on a run at least as long as the one that opened it,
+ * per CommonMark, so a four-backtick block may hold a three-backtick line. An
+ * unclosed run is prose, as it always was.
+ */
+const splitCodeFences = (text: string): string[] => {
+  const segments: string[] = [];
+  let cursor = 0;
+  let openLength = 0;
+  for (const run of text.matchAll(FENCE_RUN_RE)) {
+    const start = run.index ?? 0;
+    const length = run[0].length;
+    if (openLength === 0) {
+      openLength = length;
+      segments.push(text.slice(cursor, start));
+      cursor = start;
+    } else if (length >= openLength) {
+      segments.push(text.slice(cursor, start + length));
+      cursor = start + length;
+      openLength = 0;
+    }
+  }
+  if (openLength > 0) {
+    segments.push(`${segments.pop() ?? ""}${text.slice(cursor)}`);
+    return segments;
+  }
+  segments.push(text.slice(cursor));
+  return segments;
+};
 
 /**
  * Run `transform` over the prose around each fenced block and keep the block
@@ -112,7 +147,7 @@ const mapAroundCodeFences = (
   text: string,
   transform: (segment: string) => string,
 ): string => {
-  const segments = text.split(CODE_FENCE_RE);
+  const segments = splitCodeFences(text);
   if (segments.length === 1) return transform(text);
   return segments
     .map((segment, index) => (index % 2 === 1 ? segment : transform(segment)))
@@ -140,34 +175,6 @@ const mapOutsideInlineCode = (
 };
 
 /**
- * The formatter splits sentences on punctuation and numbers the bullets it
- * finds, so a span holding a sentence boundary would be cut in half and leave
- * its backticks unbalanced. Mask each span as one word for the pass and put it
- * back afterwards, which keeps the boundary logic outside the span intact.
- */
-const withMaskedInlineCode = (
-  text: string,
-  transform: (masked: string) => string,
-): string => {
-  const spans = Array.from(text.matchAll(INLINE_CODE_RE), (match) => match[0]);
-  if (spans.length === 0) return transform(text);
-  // A prefix the input does not already hold keeps a dictated "zzmask0zz" out
-  // of the restore, which would otherwise swap in a span the speaker never
-  // wrote and lose the word they did.
-  let prefix = "zzmask";
-  while (text.includes(prefix)) prefix = `${prefix}x`;
-  let maskIndex = 0;
-  const masked = text.replace(
-    INLINE_CODE_RE,
-    () => `${prefix}${maskIndex++}zz`,
-  );
-  return transform(masked).replace(
-    new RegExp(`${prefix}(\\d+)zz`, "giu"),
-    (mask, digits: string) => spans[Number(digits)] ?? mask,
-  );
-};
-
-/**
  * Run a pass over the prose only, with the surrounding whitespace trimmed so
  * the join that rebuilds the text supplies one blank line around each fence.
  */
@@ -180,24 +187,6 @@ const mapProseOnly = (
     return prose ? mapOutsideInlineCode(prose, transform) : "";
   });
 
-const collapseParagraph = (text: string): string =>
-  text
-    .replace(/\n{2,}/g, " ")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-
-/** Collapse the paragraphs outside the fenced blocks, which keep their shape. */
-const collapseParagraphsOutsideCode = (text: string): string => {
-  const segments = text.split(CODE_FENCE_RE);
-  if (segments.length === 1) return collapseParagraph(text);
-  return segments
-    .map((segment, index) =>
-      index % 2 === 1 ? segment : collapseParagraph(segment),
-    )
-    .filter((segment) => segment.length > 0)
-    .join("\n\n");
-};
-
 /**
  * One line per sentence, split on the same spans the correction pass uses, so
  * a title or a clock time does not open a paragraph. The generic splitter reads
@@ -209,10 +198,19 @@ const applyParagraphMode = (
   mode: LocalStyleProfile["paragraphs"],
   dictionaryTerms: readonly string[],
 ): string => {
-  if (mode === "single") return collapseParagraphsOutsideCode(text);
-  if (mode === "sentence") {
-    return mapAroundCodeFences(text, (segment) => {
-      const normalized = segment.replace(/\s+/gu, " ").trim();
+  if (mode === "auto") return text;
+  // An inline span is code: neither the whitespace collapse nor the sentence
+  // split may reach inside it, and the spans are masked so a newline inside one
+  // is not read as a paragraph boundary.
+  return mapAroundCodeFences(text, (segment) => {
+    if (!segment.trim()) return "";
+    if (mode === "single") {
+      return mapOutsideInlineCode(segment, (prose) =>
+        prose.replace(/\s+/gu, " "),
+      ).trim();
+    }
+    return withMaskedInlineCode(segment, (masked) => {
+      const normalized = masked.replace(/\s+/gu, " ").trim();
       if (!normalized) return "";
       const spans = sentenceSpans(
         normalized,
@@ -223,39 +221,50 @@ const applyParagraphMode = (
         .filter(Boolean)
         .join("\n");
     });
-  }
-  return text;
+  });
 };
 
-const FENCE_LINE_RE = /^\s*```/u;
-const FENCE_MARK_RE = /```/gu;
+/**
+ * Which lines belong to a fenced block, opener and closer included. A line
+ * carries as many runs as it holds, so a fence that opens and closes on one
+ * line closes again, and a closer after code on the same line clears the block.
+ */
+const fencedLines = (lines: readonly string[]): boolean[] => {
+  let openLength = 0;
+  return lines.map((line) => {
+    const runs = Array.from(
+      line.matchAll(FENCE_RUN_RE),
+      (run) => run[0].length,
+    );
+    const belongs = openLength > 0 || runs.length > 0;
+    for (const length of runs) {
+      if (openLength === 0) openLength = length;
+      else if (length >= openLength) openLength = 0;
+    }
+    return belongs;
+  });
+};
 
 const applyListMarker = (
   text: string,
   marker: LocalStyleProfile["listMarker"],
 ): string => {
   let index = 0;
-  let inFence = false;
-  return text
-    .split("\n")
-    .map((line) => {
+  const lines = text.split("\n");
+  const fenced = fencedLines(lines);
+  return lines
+    .map((line, lineIndex) => {
       // A fence holds code the speaker dictated exactly. A line in it that
       // starts like a list item is part of the snippet, not an item to convert.
-      if (FENCE_LINE_RE.test(line)) {
-        // A fence that opens and closes on one line carries two marks and
-        // changes nothing, so the list after it still numbers.
-        if (Array.from(line.matchAll(FENCE_MARK_RE)).length % 2 === 1) {
-          inFence = !inFence;
-        }
-        return line;
-      }
-      if (inFence) return line;
-      // A checkbox is an action item, not a numbered list entry, and the
-      // counter restarts at each heading so the two sections number separately.
-      if (isTaskItem(line)) {
+      if (fenced[lineIndex]) return line;
+      // The counter restarts at each heading, so the two sections number
+      // separately. A checkbox is an action item that neither resets the count
+      // nor consumes a number.
+      if (NOTE_HEADING_RE.test(line.trim())) {
         index = 0;
         return line;
       }
+      if (isTaskItem(line)) return line;
       const item = LIST_LINE_RE.exec(line);
       if (!item) return line;
       const body = line.slice(item[0].length);
@@ -277,7 +286,7 @@ type NoteItem = { text: string; isAction: boolean };
  */
 const noteItems = (text: string): NoteItem[] => {
   const items: NoteItem[] = [];
-  text.split(CODE_FENCE_RE).forEach((segment, segmentIndex) => {
+  splitCodeFences(text).forEach((segment, segmentIndex) => {
     if (segmentIndex % 2 === 1) {
       items.push({ text: segment, isAction: false });
       return;
@@ -339,13 +348,18 @@ export const applyLocalStyle = (
     structured && isAlreadyStructuredList(corrected, noteHeadings);
   let formatted = alreadyStructured
     ? corrected
-    : mapAroundCodeFences(corrected, (segment) =>
-        segment.trim()
-          ? withMaskedInlineCode(segment, (masked) =>
-              applyFastStyleFormatting(masked, FORMAT_TO_TONE[profile.format]),
-            )
-          : "",
-      );
+    : mapAroundCodeFences(corrected, (segment) => {
+        if (!segment.trim()) return "";
+        // The structured check above sees the whole dictation, so one fenced
+        // block anywhere makes it false. A segment that is already a list on
+        // its own must still keep its items instead of folding into one.
+        if (structured && isAlreadyStructuredList(segment, noteHeadings)) {
+          return segment.trim();
+        }
+        return withMaskedInlineCode(segment, (masked) =>
+          applyFastStyleFormatting(masked, FORMAT_TO_TONE[profile.format]),
+        );
+      });
 
   if (profile.format === "bullets") {
     formatted = applyListMarker(formatted, profile.listMarker);

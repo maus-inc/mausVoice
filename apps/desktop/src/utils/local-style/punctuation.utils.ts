@@ -610,6 +610,16 @@ const opensQuestion = (
   return opensDegreeQuestion(tokens, start + 1);
 };
 
+/**
+ * Whether a sentence opens like a question, under the same rule the boundary
+ * pass uses. The second question pass shares it so a command such as "do the
+ * dishes" is not given a question mark by a weaker second definition.
+ */
+export const opensQuestionText = (text: string): boolean => {
+  const tokens = tokenize(text);
+  return opensQuestion(tokens, 0, tokens.length);
+};
+
 const absorbConjunction = (
   tokens: readonly Token[],
   index: number,
@@ -709,6 +719,10 @@ const cueBoundary = (
   if (!cue || !cueAllowed(tokens, index, cue, sinceBoundary, listMode)) {
     return null;
   }
+  // "we can ship today or then we can wait" is two alternatives in one
+  // sentence. Absorbing the "or" would delete the word that carries the
+  // alternative, so this cue does not split at all.
+  if (cue.split && tokenWord(tokens, index - 1) === "or") return null;
   const start = tokens[index].start;
   const cueEnd = tokens[index + cue.length - 1]?.end ?? start + cue.length;
   if (overlapsProtectedSpan(start, cueEnd, spans)) return null;
@@ -759,6 +773,14 @@ const pronounBoundary = (
 ): Boundary | null => {
   if (sinceBoundary < MIN_WORDS_BEFORE_SPLIT) return null;
   if (!pronounOpensClause(tokens, index)) return null;
+  // "or then we can wait" is the alternative half of one sentence, so no cut
+  // may land inside it.
+  if (
+    tokenWord(tokens, index - 1) === "then" &&
+    tokenWord(tokens, index - 2) === "or"
+  ) {
+    return null;
+  }
   return { index, mark: ".", textStart: tokens[index].start };
 };
 
@@ -848,7 +870,10 @@ const findBoundaries = (
   listMode: boolean,
 ): Boundary[] => {
   const boundaries: Boundary[] = [];
-  const limit = Math.floor(tokens.length / 4);
+  // Prose gets one boundary per four words so a chatty sentence is not chopped
+  // up. A list step is short by nature, and every cue in list mode already
+  // waits for its own two words, so the cap would merge the later steps.
+  const limit = listMode ? tokens.length : Math.floor(tokens.length / 4);
   let sinceBoundary = 0;
   let lastBoundary = 0;
   const push = (boundary: Boundary): void => {
@@ -1009,11 +1034,16 @@ const assemble = (
   return out + text.slice(cursor);
 };
 
+/**
+ * The mark a sentence ends on. Only a full stop is replaced, because that is
+ * the default the speaker did not choose. An exclamation or question mark they
+ * dictated is theirs, and inference does not overwrite it.
+ */
 const withTrailingMark = (sentence: string, mark: string): string => {
   const trimmed = sentence.trimEnd();
-  if (trimmed.endsWith(".") || trimmed.endsWith("!") || trimmed.endsWith("?")) {
-    return `${trimmed.slice(0, -1)}${mark}`;
-  }
+  if (trimmed.endsWith(mark)) return trimmed;
+  if (trimmed.endsWith(".")) return `${trimmed.slice(0, -1)}${mark}`;
+  if (trimmed.endsWith("!") || trimmed.endsWith("?")) return trimmed;
   return `${trimmed}${mark}`;
 };
 
@@ -1191,7 +1221,7 @@ export const restorePunctuation = (
   const sentences = withSentenceCommas(
     capitalized,
     capitalize,
-    findProtectedSpans(assembled, dictionaryTerms),
+    findProtectedSpans(capitalized, dictionaryTerms),
   );
   const finalText = closeWithQuestionMark(
     sentences.text,

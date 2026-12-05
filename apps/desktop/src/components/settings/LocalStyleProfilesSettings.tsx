@@ -902,18 +902,29 @@ const buildCustomProfileUpdate = (
     overrides: mergeOverrides(candidate.overrides, patch),
   }));
 
-const withNewProfile = (
-  current: LocalStyleProfilesConfig,
-  id: string,
+/** A name no other profile holds, suffixed the same way creation does it. */
+const uniqueProfileName = (
+  usedNames: ReadonlySet<string>,
   baseName: string,
-): LocalStyleProfilesConfig => {
-  const usedNames = new Set(current.custom.map((profile) => profile.name));
+): string => {
   let name = baseName;
   let suffix = 2;
   while (usedNames.has(name)) {
     name = `${baseName} ${suffix}`;
     suffix += 1;
   }
+  return name;
+};
+
+const withNewProfile = (
+  current: LocalStyleProfilesConfig,
+  id: string,
+  baseName: string,
+): LocalStyleProfilesConfig => {
+  const name = uniqueProfileName(
+    new Set(current.custom.map((profile) => profile.name)),
+    baseName,
+  );
   return {
     ...current,
     custom: [
@@ -1004,7 +1015,14 @@ const useLocalProfileWrites = ({
       saveProfiles((current) =>
         withCustomProfile(current, customDefinition.id, (candidate) => ({
           ...candidate,
-          name,
+          name: uniqueProfileName(
+            new Set(
+              current.custom
+                .filter((profile) => profile.id !== candidate.id)
+                .map((profile) => profile.name),
+            ),
+            name,
+          ),
         })),
       );
     },

@@ -411,6 +411,62 @@ describe("LocalStyleProfilesSettings", () => {
     });
   });
 
+  it("keeps a renamed profile distinct from the one it would match", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          { id: "p1", name: "Mine", baseToneId: "default", overrides: {} },
+          { id: "p2", name: "Other", baseToneId: "default", overrides: {} },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "Mine",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+      draft.toneById["local:p2"] = {
+        id: "local:p2",
+        name: "Other",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_001,
+        localProfileId: "p2",
+      };
+    });
+    render();
+    selectProfile("Mine");
+
+    const field = must(
+      container.querySelector<HTMLInputElement>("input[maxlength]"),
+      "profile name field",
+    );
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    act(() => {
+      setValue?.call(field, "Other");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      field.dispatchEvent(new FocusEvent("blur", { bubbles: false }));
+    });
+
+    // Creation suffixes a duplicate name, and a rename has to do the same or
+    // two styles in the picker read as one.
+    expect(lastStoredProfiles?.custom.map((profile) => profile.name)).toEqual([
+      "Other 2",
+      "Other",
+    ]);
+  });
+
   it("shows one section at a time and keeps the rest a click away", () => {
     seed();
     render();

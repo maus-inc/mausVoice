@@ -97,7 +97,7 @@ const SPOKEN_DOMAIN_FRAMES: ReadonlySet<string> = new Set(
 // ASCII word characters: before "ecole" with an accent it finds no boundary and
 // the match starts at the first ASCII letter, inside the label.
 const SPOKEN_DOMAIN_RE = new RegExp(
-  String.raw`(?<![\p{L}\p{N}])([\p{L}\p{N}][\p{L}\p{N}-]*)\s+dot\s?(${SPOKEN_TLD_SOURCE})\b`,
+  String.raw`(?<![\p{L}\p{N}])([\p{L}\p{N}][\p{L}\p{N}\p{M}-]*)\s+dot\s?(${SPOKEN_TLD_SOURCE})\b`,
   "giu",
 );
 
@@ -107,7 +107,7 @@ const SPOKEN_DOMAIN_RE = new RegExp(
 // function word, otherwise "look at example.com" would lose its verb.
 const SPOKEN_EMAIL_FRAME_SOURCE = "to|is|contact|reach";
 const SPOKEN_EMAIL_RE = new RegExp(
-  String.raw`(?<![\p{L}\p{N}])(${SPOKEN_EMAIL_FRAME_SOURCE})\s+([\p{L}\p{N}._%+-]{2,})\s+at\s+([\p{L}\p{N}-]+\.(?:${SPOKEN_TLD_SOURCE}))\b`,
+  String.raw`(?<![\p{L}\p{N}])(${SPOKEN_EMAIL_FRAME_SOURCE})\s+([\p{L}\p{N}\p{M}._%+-]{2,})\s+at\s+([\p{L}\p{N}\p{M}-]+\.(?:${SPOKEN_TLD_SOURCE}))\b`,
   "giu",
 );
 /**
@@ -183,6 +183,53 @@ const RECIPIENT_WORDS: ReadonlySet<string> = new Set([
   "that",
   "these",
   "those",
+]);
+
+/**
+ * Verbs that follow "to" as an infinitive. "send the team to work at
+ * example dot com" has an address shape and is a plan, not a recipient, so the
+ * local part is checked against them before "to" introduces anything.
+ */
+const INFINITIVE_VERBS: ReadonlySet<string> = new Set([
+  "work",
+  "meet",
+  "arrive",
+  "start",
+  "finish",
+  "look",
+  "talk",
+  "stay",
+  "eat",
+  "go",
+  "come",
+  "see",
+  "call",
+  "join",
+  "visit",
+  "check",
+  "find",
+  "leave",
+  "take",
+  "make",
+  "keep",
+  "sit",
+  "stand",
+  "wait",
+  "play",
+  "read",
+  "run",
+  "walk",
+  "drive",
+  "fly",
+  "travel",
+  "sleep",
+  "shop",
+  "study",
+  "learn",
+  "teach",
+  "pay",
+  "book",
+  "order",
 ]);
 
 /** Determiners that turn the word before them into a noun phrase. */
@@ -275,6 +322,7 @@ const joinSpokenEmails = (text: string): string =>
       if (SPOKEN_ADDRESS_STOPWORDS.has(localPart.toLowerCase())) return match;
       const frameWord = frame.toLowerCase();
       if (frameWord === "to") {
+        if (INFINITIVE_VERBS.has(localPart.toLowerCase())) return match;
         const before = wordsBeforeOffset(whole, offset);
         const delivered = before.some((word) => DELIVERY_VERBS.has(word));
         if (!delivered || !introducesRecipient(before)) return match;

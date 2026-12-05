@@ -19,6 +19,39 @@ const restore = (
   }).text;
 
 describe("restorePunctuation", () => {
+  it("splits every step of a long dictated list", () => {
+    // Prose is capped at one boundary per four words so a chatty sentence is
+    // not chopped up. A list step is short by nature, and the cap merged the
+    // later steps into one bullet.
+    expect(
+      restore(
+        "call mom then buy milk then call dad then buy eggs then send mail then review deck then fix bug then ship build",
+        { listMode: true },
+      ),
+    ).toBe(
+      "Call mom. Buy milk. Call dad. Buy eggs. Send mail. Review deck. Fix bug. Ship build",
+    );
+  });
+
+  it("keeps the alternative half of an or-then sentence", () => {
+    expect(
+      restore("we can ship this today or then we can wait until monday"),
+    ).toBe("We can ship this today or then we can wait until monday");
+  });
+
+  it("keeps an exclamation the speaker dictated", () => {
+    expect(restore("can you send the file!")).toBe("Can you send the file!");
+  });
+
+  it("drops a question mark the pass was told not to infer", () => {
+    // The option has to reach the boundary marks, not only the closing one.
+    expect(
+      restore("can you send the file then we can review it", {
+        inferQuestionMark: false,
+      }),
+    ).toBe("Can you send the file. Then we can review it");
+  });
+
   it("puts the comma a greeting needs after the name", () => {
     expect(restore("hey john can you send me the report by friday")).toBe(
       "Hey John, can you send me the report by friday",

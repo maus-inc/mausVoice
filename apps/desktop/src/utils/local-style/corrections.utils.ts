@@ -18,6 +18,7 @@ import {
   SO_WELL_LEADING_RE,
   capitalizeFirst,
   ensureSentencePunctuation,
+  isGrammaticalDoubling,
   isSelfCorrection,
   selfCorrectionHead,
   splitIntoChunks,
@@ -29,7 +30,7 @@ import type {
 } from "./local-style.types";
 import { applyLocalEdits } from "./edits.utils";
 import { localStyleConfidenceFloor } from "./profiles.utils";
-import { restorePunctuation } from "./punctuation.utils";
+import { opensQuestionText, restorePunctuation } from "./punctuation.utils";
 import {
   isAbbreviationDot,
   isProtectedIndex,
@@ -40,6 +41,7 @@ import type { ProtectedSpan, ProtectedSpanKind } from "./protected-spans.utils";
 import {
   findProtectedSpans,
   overlapsProtectedSpan,
+  withMaskedInlineCode,
 } from "./protected-spans.utils";
 
 type PatternRule = {
@@ -122,11 +124,12 @@ const applyRule = (
   dictionaryTerms: readonly string[],
   strictness: LocalStyleStrictness,
   trace?: string[],
+  floor?: number,
 ): string => {
   const result = applyLocalEdits(
     text,
     collectPatternEdits(text, findProtectedSpans(text, dictionaryTerms), rule),
-    localStyleConfidenceFloor(strictness, rule.category),
+    floor ?? localStyleConfidenceFloor(strictness, rule.category),
   );
   if (trace && result.applied.length > 0) trace.push(rule.ruleId);
   return result.text;
@@ -222,8 +225,11 @@ const STUTTER_RULE: PatternRule = {
   pattern: REPEATED_WORD_RE,
   priority: 65,
   confidence: 0.9,
-  replacement: (match) =>
-    isSpokenNumberWord(match[1] ?? "") ? null : (match[1] ?? null),
+  replacement: (match) => {
+    const word = match[1] ?? "";
+    if (isSpokenNumberWord(word) || isGrammaticalDoubling(word)) return null;
+    return word;
+  },
 };
 
 /**
@@ -284,10 +290,17 @@ const isCollapsibleRepeat = (
   const second = words.slice(index + size, index + size * 2).map(normalizeWord);
   if (first.some((word) => word.length === 0)) return false;
   if (first.join(" ") !== second.join(" ")) return false;
-  // A dictated paragraph break is a boundary the speaker put there, so the same
-  // words on either side of it are two statements, not one repeat.
+  // A dictated paragraph break or a sentence end is a boundary the speaker put
+  // there, so the same words on either side of it are two statements, not one
+  // repeat. "Buy milk. Buy milk." keeps both sentences.
   const seam = parts[index * 2 + size * 2 - 1] ?? "";
-  if (seam.includes("\n")) return false;
+  if (seam.includes("\n") || /[.!?\u2026\u3002\uFF01\uFF1F]/u.test(seam)) {
+    return false;
+  }
+  // The terminator sits inside the last word of the first copy, not in the
+  // separator: "Buy milk. Buy milk." splits as "milk." + " " + "Buy".
+  const lastWord = words[index + size - 1] ?? "";
+  if (/[.!?\u2026\u3002\uFF01\uFF1F]$/u.test(lastWord)) return false;
   const { cutStart, cutEnd } = cutRangeOf({ index, size }, offsets, parts);
   return !spans.some((span) => span.start < cutEnd && cutStart < span.end);
 };
@@ -323,16 +336,20 @@ const collectPhraseRepeats = (search: RepeatSearch): PhraseRepeat[] => {
 
 type Cut = { cutStart: number; cutEnd: number };
 
-const withinCut = (cuts: ReadonlyArray<Cut>, start: number): boolean =>
-  cuts.some((cut) => start >= cut.cutStart && start < cut.cutEnd);
-
-/** Keep every part that no cut covers. */
+/** Keep every part that no cut covers. Cuts and offsets both ascend. */
 const partsOutsideCuts = (
   parts: readonly string[],
   offsets: readonly number[],
   cuts: ReadonlyArray<Cut>,
-): string[] =>
-  parts.filter((_part, index) => !withinCut(cuts, offsets[index] ?? 0));
+): string[] => {
+  let next = 0;
+  return parts.filter((_part, index) => {
+    const start = offsets[index] ?? 0;
+    while (next < cuts.length && (cuts[next]?.cutEnd ?? 0) <= start) next += 1;
+    const cut = cuts[next];
+    return !(cut && start >= cut.cutStart && start < cut.cutEnd);
+  });
+};
 
 /** Move every span that starts after a cut back by the characters the cuts removed. */
 const shiftSpans = (
@@ -381,7 +398,7 @@ const SELF_CORRECTION_RULES: ReadonlyArray<PatternRule> = [
     confidence: 0.85,
     allowProtected: true,
     replacement: (match) =>
-      isSelfCorrection(match[1] ?? "", match[3] ?? "")
+      isSelfCorrection(match[1] ?? "", match[3] ?? "", match[2] ?? "")
         ? (match[3] ?? null)
         : null,
   },
@@ -435,11 +452,11 @@ type SpokenPunctuationEntry = {
 
 const SPOKEN_PUNCTUATION_ENTRIES: ReadonlyArray<SpokenPunctuationEntry> = [
   { phrase: "new paragraph", replacement: "\n\n" },
-  { phrase: "new line", replacement: "\n" },
+  { phrase: "new line", replacement: "\n", ambiguous: true },
   { phrase: "question mark", replacement: "?" },
   { phrase: "exclamation mark", replacement: "!" },
   { phrase: "exclamation point", replacement: "!" },
-  { phrase: "full stop", replacement: "." },
+  { phrase: "full stop", replacement: ".", ambiguous: true },
   { phrase: "open parenthesis", replacement: "(" },
   { phrase: "close parenthesis", replacement: ")" },
   { phrase: "open paren", replacement: "(" },
@@ -772,10 +789,13 @@ const AGREEMENT_RULES: ReadonlyArray<PatternRule> = [
 
 const WORD_CONFUSION_RULES: ReadonlyArray<PatternRule> = [
   {
+    // A comparison needs an object: "more then that", "older then me". Without
+    // one, "then" is sequencing a second action ("try harder then take a break")
+    // and rewriting it to "than" is the error this rule exists to prevent.
     ruleId: "grammar.comparative-then",
     category: "grammar",
     pattern:
-      /\b(more|less|greater|better|worse|rather|other|fewer|larger|smaller|older|younger|higher|lower|faster|slower|easier|harder|sooner|later)\s+then\b/giu,
+      /\b(more|less|greater|better|worse|rather|other|fewer|larger|smaller|older|younger|higher|lower|faster|slower|easier|harder|sooner|later)\s+then\b(?=\s+(?:\d|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|half|double|twice|me|him|her|us|them|that|this|it|the|a|an|i|we|you|they|he|she|before|ever|expected|what|when|now|last|yesterday|today)\b)/giu,
     priority: 44,
     confidence: 0.9,
     replacement: (match) => `${match[1] ?? ""} than`,
@@ -810,7 +830,7 @@ const WORD_CONFUSION_RULES: ReadonlyArray<PatternRule> = [
     ruleId: "grammar.youre-your",
     category: "grammar",
     pattern:
-      /\byour\s+(welcome|going|the|a|an|not|kidding|absolutely|probably|definitely|really|very)\b/giu,
+      /\byour\s+(welcome|going|the|a|an|not|kidding|absolutely|probably|definitely)\b/giu,
     priority: 44,
     confidence: 0.8,
     replacement: (match) => `you're ${match[1] ?? ""}`,
@@ -1056,19 +1076,6 @@ const sentenceCapitalizationEdits = (
 
 const LEADING_GREETING_RE = /^(?:hey|hi|hello|okay|ok|so|well)[,\s]+/iu;
 
-const AUXILIARY_OPENERS =
-  "can|could|would|will|should|shall|do|does|did|is|are|was|were|have|has|had|am|may|might|must";
-const QUESTION_SUBJECTS =
-  "you|i|we|they|he|she|it|the|this|that|these|those|there|anyone|someone|everyone";
-const WH_OPENERS = "what|where|when|why|how|who|which|whose";
-const WH_AUXILIARIES =
-  "is|are|was|were|do|does|did|can|could|would|will|should|has|have|had";
-
-const QUESTION_OPENER_RE = new RegExp(
-  String.raw`^(?:(?:${AUXILIARY_OPENERS})\s+(?:${QUESTION_SUBJECTS})\b|(?:${WH_OPENERS})\s+(?:${WH_AUXILIARIES})\b)`,
-  "iu",
-);
-
 const QUESTION_MARK_EDIT = {
   ruleId: "punctuation.question-mark",
   category: "punctuation",
@@ -1076,10 +1083,8 @@ const QUESTION_MARK_EDIT = {
   confidence: 0.8,
 } as const;
 
-const isQuestionSentence = (raw: string): boolean => {
-  const withoutGreeting = raw.replace(LEADING_GREETING_RE, "");
-  return QUESTION_OPENER_RE.test(withoutGreeting);
-};
+const isQuestionSentence = (raw: string): boolean =>
+  opensQuestionText(raw.replace(LEADING_GREETING_RE, ""));
 
 /** Replaces the sentence's own full stop, so "Thanks." becomes "Thanks?". */
 const swappedQuestionMark = (
@@ -1223,6 +1228,16 @@ const CASUAL_CONTRACTIONS: Readonly<Record<string, string>> = {
   "let us": "let's",
 };
 
+/** A contraction policy the user set explicitly is not filtered by strictness. */
+const explicitContractionFloor = (
+  profile: LocalStyleProfile,
+): number | undefined => (profile.contractions === "keep" ? undefined : 0);
+
+/** Whether a match opens a clause, which is where a suggestion can start. */
+const opensClause = (text: string, index: number): boolean =>
+  index === 0 ||
+  /[.!?\u2026\u3002\uFF01\uFF1F]\s*$/u.test(text.slice(0, index));
+
 const CASUAL_CONTRACTION_RULE: PatternRule = {
   ruleId: "register.contract",
   category: "register",
@@ -1237,7 +1252,16 @@ const CASUAL_CONTRACTION_RULE: PatternRule = {
   confidence: 0.8,
   replacement: (match) => {
     const contraction = CASUAL_CONTRACTIONS[match[0].toLowerCase()];
-    return contraction ? matchCase(match[0], contraction) : null;
+    if (!contraction) return null;
+    // "let us" is "let's" only when it opens a suggestion. In "they let us
+    // leave" the same words are the verb and its object.
+    if (
+      match[0].toLowerCase() === "let us" &&
+      !opensClause(match.input, match.index)
+    ) {
+      return null;
+    }
+    return matchCase(match[0], contraction);
   },
 };
 
@@ -1361,10 +1385,11 @@ const runRules = (
   dictionaryTerms: readonly string[],
   strictness: LocalStyleStrictness,
   trace: string[],
+  floor?: number,
 ): string => {
   let out = text;
   for (const rule of rules) {
-    out = applyRule(out, rule, dictionaryTerms, strictness, trace);
+    out = applyRule(out, rule, dictionaryTerms, strictness, trace, floor);
   }
   return out;
 };
@@ -1437,6 +1462,7 @@ const applyCleanupRules = (
       trace.push("spoken-forms.written");
       text = written;
     }
+    text = applyRule(text, QUARTER_RULE, dictionaryTerms, strictness, trace);
   }
   return text;
 };
@@ -1559,7 +1585,6 @@ const applyGrammarRules = (
   }
   text = restoreBoundaries(text, profile, dictionaryTerms, context, trace);
   if (profile.grammar.punctuation) {
-    text = applyRule(text, QUARTER_RULE, dictionaryTerms, strictness, trace);
     text = runRules(
       text,
       PUNCTUATION_RULES,
@@ -1634,6 +1659,7 @@ const applyRegisterAndContractionRules = (
       dictionaryTerms,
       strictness,
       trace,
+      explicitContractionFloor(profile),
     );
   } else if (contractions === "contract") {
     text = applyRule(
@@ -1642,6 +1668,7 @@ const applyRegisterAndContractionRules = (
       dictionaryTerms,
       strictness,
       trace,
+      explicitContractionFloor(profile),
     );
   }
   if (profile.register === "formal") {
@@ -1736,11 +1763,11 @@ const correctChunk = (
  * the `^`-anchored rules, because "so" at the seam is a connective the speaker
  * used mid-sentence, not a discourse marker.
  */
-export const runLocalCorrections = (
+const correctChunks = (
   raw: string,
   profile: LocalStyleProfile,
-  dictionaryTerms: readonly string[] = [],
-  context: CorrectionContext = {},
+  dictionaryTerms: readonly string[],
+  context: CorrectionContext,
 ): { text: string; ruleIds: string[] } => {
   const ruleIds: string[] = [];
   const chunks = splitIntoChunks(raw);
@@ -1780,4 +1807,27 @@ export const runLocalCorrections = (
   const text = ensureSentencePunctuation(joined, true);
   if (text !== joined) ruleIds.push("punctuation.final-stop");
   return { text, ruleIds: [...new Set(ruleIds)] };
+};
+
+/**
+ * The chunker cuts on whitespace, so a long dictation can be cut between the
+ * backticks of an inline span. Each half then reads as prose and the rules
+ * rewrite code the speaker dictated exactly. The spans are masked as single
+ * words for the whole run, so no cut can land inside one.
+ */
+export const runLocalCorrections = (
+  raw: string,
+  profile: LocalStyleProfile,
+  dictionaryTerms: readonly string[] = [],
+  context: CorrectionContext = {},
+): { text: string; ruleIds: string[] } => {
+  let corrected: { text: string; ruleIds: string[] } = {
+    text: raw,
+    ruleIds: [],
+  };
+  const text = withMaskedInlineCode(raw, (masked) => {
+    corrected = correctChunks(masked, profile, dictionaryTerms, context);
+    return corrected.text;
+  });
+  return { text, ruleIds: corrected.ruleIds };
 };

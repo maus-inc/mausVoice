@@ -324,8 +324,9 @@ export const FILLER_RE = /\b(?:u[hm]+|er+|ah+|h?mm+)\b[,\t ]*/giu;
 // measured over 180 probes that placed ONE marker at a time, which passed in either order
 // and was not enough: two markers in one string is the axis that decides it, and it is
 // pinned by a test.
-export const EXTRA_FILLER_LEADING_RE = /^you know\b\s*(?:,\s*|$)/gi;
-export const EXTRA_FILLER_MID_RE = /,\s*you know\b\s*(?:,\s*|[.!?]+|$)/gi;
+export const EXTRA_FILLER_LEADING_RE = /^you know\b[ \t]*(?:,[ \t]*|$)/gi;
+export const EXTRA_FILLER_MID_RE =
+  /,[ \t]*you know\b[ \t]*(?:,[ \t]*|[.!?]+|$)/gi;
 // One list, two patterns. `EXTRA_FILLER_COMMA_LEADING_RE` matches a comma-filled
 // connective that OPENED the text, and `EXTRA_FILLER_COMMA_MID_RE` one that sat inside a
 // clause; together they are the whole of what the single pattern used to do, and they are
@@ -333,16 +334,26 @@ export const EXTRA_FILLER_MID_RE = /,\s*you know\b\s*(?:,\s*|[.!?]+|$)/gi;
 // The marker list is written once so the two cannot drift apart.
 const EXTRA_FILLER_COMMA_MARKERS = "I mean|so|well";
 export const EXTRA_FILLER_COMMA_LEADING_RE = new RegExp(
-  String.raw`^(?:${EXTRA_FILLER_COMMA_MARKERS})\s*,\s*`,
+  String.raw`^(?:${EXTRA_FILLER_COMMA_MARKERS})[ \t]*,[ \t]*`,
   "gi",
 );
 export const EXTRA_FILLER_COMMA_MID_RE = new RegExp(
-  String.raw`\s(?:${EXTRA_FILLER_COMMA_MARKERS})\s*,\s*`,
+  String.raw`[ \t](?:${EXTRA_FILLER_COMMA_MARKERS})[ \t]*,[ \t]*`,
   "gi",
 );
-export const SO_WELL_LEADING_RE = /^(?:so|well|yeah|okay|ok)\b[,\s]*/i;
+export const SO_WELL_LEADING_RE = /^(?:so|well|yeah|okay|ok)\b[,\t ]*/i;
 
 export const REPEATED_WORD_RE = /\b(\w+)\s+\1\b/gi;
+
+/**
+ * Doublings English needs. "we had had enough" is past perfect and "the fact
+ * that that happened" is a relative clause, so neither is a false start.
+ */
+const GRAMMATICAL_DOUBLINGS: ReadonlySet<string> = new Set(["had", "that"]);
+
+/** A repeat the speaker meant, which the stutter rules leave alone. */
+export const isGrammaticalDoubling = (word: string): boolean =>
+  GRAMMATICAL_DOUBLINGS.has(word.toLowerCase());
 
 // Self-correction: "X, actually, Y" -> keep Y. Limit to 60 chars of lead-in to
 // avoid backtracking. Every marker must be comma-delimited on both sides, so
@@ -357,6 +368,38 @@ const SELF_CORRECTION_PRECISE_MARKERS: readonly string[] = [
   "i mean,",
   "or rather,",
 ];
+
+/** Prepositions whose object is replaced whole when it spans several words. */
+const SELF_CORRECTION_PREPOSITIONS: ReadonlySet<string> = new Set([
+  "to",
+  "by",
+  "at",
+  "on",
+  "in",
+  "for",
+  "from",
+  "with",
+  "near",
+  "into",
+  "onto",
+]);
+
+/**
+ * The head cut back to a preposition when the replaced value is a multi-word
+ * object. "send the package to san francisco, no, boston" replaces the city, so
+ * the preposition and both of its words stay out of the result.
+ */
+const cutBackToPreposition = (words: readonly string[]): string[] | null => {
+  for (let index = words.length - 1; index >= 0; index -= 1) {
+    if (
+      SELF_CORRECTION_PREPOSITIONS.has((words[index] ?? "").toLowerCase()) &&
+      words.length - index - 1 >= 2
+    ) {
+      return words.slice(0, index + 1);
+    }
+  }
+  return null;
+};
 
 /** Words that belong to the phrase a correction replaces, not to the request. */
 const SELF_CORRECTION_DETERMINERS: ReadonlySet<string> = new Set([
@@ -406,6 +449,9 @@ export const selfCorrectionHead = (
     ) + 1;
   const clause = whole.slice(sentenceStart, start + lead.length).trim();
   const correction = whole.slice(start + window.length).trimStart();
+  // "I like tea, actually, and coffee" is a parenthetical, not a correction:
+  // a conjunction after the marker continues the clause instead of replacing it.
+  if (/^(?:and|but|or)\b/iu.test(correction)) return window;
   const clauseWords = clause.toLowerCase().split(/\s+/);
   const correctionWords = correction.toLowerCase().split(/\s+/);
   if (
@@ -421,10 +467,9 @@ export const selfCorrectionHead = (
     SELF_CORRECTION_DETERMINERS.has(
       (words[words.length - 2] ?? "").toLowerCase(),
     );
-  const head = words.slice(
-    0,
-    Math.max(0, words.length - (repeatsDeterminer ? 2 : 1)),
-  );
+  const head =
+    cutBackToPreposition(words) ??
+    words.slice(0, Math.max(0, words.length - (repeatsDeterminer ? 2 : 1)));
   return head.length > 0 ? `${head.join(" ")} ` : "";
 };
 
@@ -507,7 +552,7 @@ export const CONTRACTION_RES: Array<[RegExp, string]> = Object.entries(
 // Conservative hedging: only clear meta-commentary, not words that change
 // meaning like "rather" in "I would rather not go" or "maybe" as content.
 export const HEDGING_RE =
-  /\b(?:I think|I guess|in my opinion|sort of|kind of)\b\s+(\S)/gi;
+  /\b(?:I think|I guess|in my opinion|sort of|kind of)\b\s+(?!(?:about|of|so)\b)(\S)/gi;
 
 export const REDUNDANT_PHRASES: Array<[RegExp, string]> = [
   [/\bin order to\b/gi, "to"],
@@ -627,7 +672,7 @@ const removeFillerWords = (
   // year and "nine nine nine" is what it looks like, and the written-form pass
   // reads the repetition to tell both apart from a count.
   out = out.replace(REPEATED_WORD_RE, (match, word: string) =>
-    isSpokenNumberWord(word) ? match : word,
+    isSpokenNumberWord(word) || isGrammaticalDoubling(word) ? match : word,
   );
   out = out.replace(/\s{2,}/g, " ").trim();
   // Only on a chunk that really does open a sentence. `SO_WELL_LEADING_RE` is anchored
@@ -727,6 +772,9 @@ const selfCorrectionWord = (text: string): string =>
     .replace(/[^a-z'\u2019]/gu, "")
     .replace(/(?:n['\u2019]t|['\u2019]s)$/u, "");
 
+const isNumberValue = (text: string): boolean =>
+  /^\d+$/u.test(text.trim()) || isSpokenNumberWord(text);
+
 /**
  * Whether a spoken self-correction should drop the word in front of its marker.
  *
@@ -735,12 +783,21 @@ const selfCorrectionWord = (text: string): string =>
  * wait make that thursday" handed in "wait"), or when an infinitive follows the
  * marker ("sorry i meant to call you" is an apology, not a correction).
  */
-export const isSelfCorrection = (lead: string, after: string): boolean => {
+export const isSelfCorrection = (
+  lead: string,
+  after: string,
+  marker = "",
+): boolean => {
   const cleanedLead = selfCorrectionWord(lead);
   if (!cleanedLead || SELF_CORRECTION_LEAD_STOPLIST.has(cleanedLead)) {
     return false;
   }
   if (SELF_CORRECTION_MARKER_TAILS.has(cleanedLead)) return false;
+  // "make that" is also ordinary English ("the app will make that change"), so
+  // without a comma it only corrects a value: a number the speaker restated.
+  if (marker.trim().toLowerCase() === "make that" && !isNumberValue(lead)) {
+    return false;
+  }
   return selfCorrectionWord(after) !== "to";
 };
 
@@ -753,12 +810,12 @@ const fixSelfCorrections = (text: string): string => {
       (
         match,
         lead: string,
-        _marker: string,
+        marker: string,
         after: string,
         offset: number,
         whole: string,
       ) => {
-        if (!isSelfCorrection(lead, after)) return match;
+        if (!isSelfCorrection(lead, after, marker)) return match;
         // The deleted span may have opened a sentence, in which case the word
         // that follows it needs the capital back.
         const before = whole.slice(0, offset);

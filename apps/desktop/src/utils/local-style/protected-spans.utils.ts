@@ -74,6 +74,36 @@ const FILE_EXTENSIONS = [
  */
 export const INLINE_CODE_SOURCE = "`[^`]{1,500}`";
 
+const INLINE_CODE_SPAN_RE = new RegExp(INLINE_CODE_SOURCE, "gu");
+
+/**
+ * Run a transform over text whose inline spans are masked as single words, then
+ * put the spans back byte for byte. A pass that splits sentences, cuts chunks on
+ * whitespace or rewrites words would otherwise reach inside a span, and a cut
+ * between its backticks leaves two halves neither pass recognises as code.
+ */
+export const withMaskedInlineCode = (
+  text: string,
+  transform: (masked: string) => string,
+): string => {
+  const spans = Array.from(text.matchAll(INLINE_CODE_SPAN_RE), (m) => m[0]);
+  if (spans.length === 0) return transform(text);
+  // A prefix the input does not already hold keeps a dictated "zzmask0zz" out
+  // of the restore, which would otherwise swap in a span the speaker never
+  // wrote and lose the word they did.
+  let prefix = "zzmask";
+  while (text.includes(prefix)) prefix = `${prefix}x`;
+  let maskIndex = 0;
+  const masked = text.replace(
+    INLINE_CODE_SPAN_RE,
+    () => `${prefix}${maskIndex++}zz`,
+  );
+  return transform(masked).replace(
+    new RegExp(`${prefix}(\\d+)zz`, "giu"),
+    (mask, digits: string) => spans[Number(digits)] ?? mask,
+  );
+};
+
 // Unicode letters and digits, so a name like `recieve-é.ts` is protected too.
 const NAME_CHAR = String.raw`\p{L}\p{N}_.-`;
 const NOT_NAME_CHAR_BEFORE = `(?<![${NAME_CHAR}])`;

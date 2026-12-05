@@ -324,6 +324,112 @@ describe("local style engine", () => {
     );
   });
 
+  it("keeps a repeated sentence that a period separates", () => {
+    // "Buy milk. Buy milk." is two dictated sentences. The stutter rule reads
+    // the repeat as a slip only when nothing terminates the first copy, so the
+    // terminator inside the last word is what has to stop the collapse.
+    expect(run("Buy milk. Buy milk.")).toBe("Buy milk. Buy milk.");
+    expect(run("buy milk buy milk")).toBe("Buy milk.");
+  });
+
+  it("keeps the second destination of a self-correction whole", () => {
+    // The phrase the speaker abandoned spans two words after the preposition,
+    // so the cut goes back to the preposition instead of keeping "San".
+    expect(run("Send the package to San Francisco, no, Boston")).toBe(
+      "Send the package to Boston.",
+    );
+    expect(run("Please send the report by Friday, no, Thursday")).toBe(
+      "Please send the report by Thursday.",
+    );
+  });
+
+  it("keeps a parenthetical that continues the clause after a comma", () => {
+    // "and" after the marker continues the clause, so the sentence is not a
+    // correction and nothing is removed.
+    expect(run("I like tea, actually, and coffee.")).toBe(
+      "I like tea, actually, and coffee.",
+    );
+  });
+
+  it("keeps a delivery that a non-number introduced", () => {
+    // "make that" only replaces a value when the value before it is a number.
+    // Here it is an ordinary verb phrase and the text stays as dictated.
+    expect(run("the app will automatically make that change")).toBe(
+      "The app will automatically make that change.",
+    );
+  });
+
+  it("keeps a sentence that sequences two actions with then", () => {
+    // A comparison needs an object. Without one, "then" sequences the next
+    // action and rewriting it to "than" would invent an error.
+    expect(run("Try harder then take a break.")).toBe(
+      "Try harder then take a break.",
+    );
+    expect(run("This is harder then expected.")).toBe(
+      "This is harder than expected.",
+    );
+    expect(run("more then five people")).toBe("More than five people.");
+  });
+
+  it("keeps the alternative half of an or-then sentence", () => {
+    expect(run("We can ship this today or then we can wait until Monday")).toBe(
+      "We can ship this today or then we can wait until Monday.",
+    );
+  });
+
+  it("keeps an exclamation the speaker dictated", () => {
+    expect(run("Can you send the file!")).toBe("Can you send the file!");
+  });
+
+  it("closes a four-backtick fence on a run at least as long", () => {
+    // A three-backtick line inside a four-backtick block is content, not the
+    // closer, and the item after the block still numbers.
+    const profile = resolveLocalStyleProfile(BULLETS_TONE_ID, {
+      [BULLETS_TONE_ID]: { listMarker: "numbered" },
+    });
+    if (!profile) throw new Error("bullets profile missing");
+    const text = applyLocalStyle(
+      "````\n- flag\n```\nconst a = 1;\n````\n- call mom",
+      profile,
+    ).text;
+    expect(text).toContain("````\n- flag\n```\nconst a = 1;\n````");
+    expect(text).toContain("1. call mom");
+  });
+
+  it("numbers the items either side of a checkbox", () => {
+    const profile = resolveLocalStyleProfile(BULLETS_TONE_ID, {
+      [BULLETS_TONE_ID]: { listMarker: "numbered" },
+    });
+    if (!profile) throw new Error("bullets profile missing");
+    const text = applyLocalStyle(
+      "- Buy milk\n- [ ] Call mom\n- Pick up keys",
+      profile,
+    ).text;
+    // The checkbox neither resets the count nor consumes a number.
+    expect(text).toBe("1. Buy milk\n- [ ] Call mom\n2. Pick up keys");
+  });
+
+  it("keeps the space around an inline span in one paragraph", () => {
+    expect(run("`a  b` tail", { paragraphs: "single" })).toBe("`a  b` tail.");
+  });
+
+  it("keeps a fenced Notes line from standing in for the heading", () => {
+    const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
+      [NOTES_TONE_ID]: { format: "notes", headings: true },
+    });
+    if (!profile) throw new Error("notes profile missing");
+    const text = applyLocalStyle("```\nNotes\n```\n- buy milk", profile).text;
+    expect(text.startsWith("Notes\n")).toBe(true);
+  });
+
+  it("keeps an inline span whole across a chunk cut", () => {
+    // The cut lands on whitespace, so a span near the cap could be split
+    // between its backticks and both halves read as prose. The span is masked
+    // for the run, so the filler inside it survives.
+    const input = `${"alpha beta gamma ".repeat(1000)}\`um blue\` tail`;
+    expect(run(input)).toContain("`um blue`");
+  });
+
   it("keeps a space after a sentence at a chunk seam", () => {
     // Over the 15,000 character cap, so the seam falls inside a run of
     // sentences rather than after the last one.
