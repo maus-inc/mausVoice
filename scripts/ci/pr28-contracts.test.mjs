@@ -2026,11 +2026,31 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // alone, and arming happens in the frame tick -- so a fast flick released
     // before that tick ran the click action at the end of a drag.
     assert.match(source.sharedPill, /pub fn release_is_a_click\(/);
+    // The rule takes `began_on_body` as well as the two ends of the gesture.
+    // The press origin the adapters keep is only written for body presses, so a
+    // control click measured from it would be compared against an unrelated
+    // press -- or `(0, 0)` -- and a stationary Pause or selector click would be
+    // withheld. The distance test is therefore asked only of body presses.
+    assert.match(
+      source.sharedPill,
+      /pub fn release_is_a_click\(\s*armed_as_drag: bool,\s*cancelled: bool,\s*began_on_body: bool,/,
+      "release_is_a_click: the body-press flag is not part of the rule",
+    );
+    assert.match(
+      source.sharedPill,
+      /!\(began_on_body && moved_past_drag_slop\(start, now\)\)/,
+      "release_is_a_click: the slop test is not gated on a body press",
+    );
     for (const name of ["gtkPill", "macPill", "windowsPill"]) {
       assert.match(
         source[name],
         /rust_pill_shared::release_is_a_click\(/,
         `${name}: the release runs a click without asking whether the press moved`,
+      );
+      assert.match(
+        source[name],
+        /rust_pill_shared::release_is_a_click\(\s*was_dragging,\s*[\w.]+\.drag_cancelled\.get\(\),\s*began_on_body,/,
+        `${name}: the release does not pass the body-press flag`,
       );
     }
     for (const name of ["gtkPill", "macPill", "windowsPill"]) {

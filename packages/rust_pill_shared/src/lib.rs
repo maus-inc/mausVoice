@@ -1970,26 +1970,39 @@ pub fn moved_past_drag_slop(start: (f64, f64), now: (f64, f64)) -> bool {
 ///
 /// * the gesture armed as a drag, in which case the release is the end of a drag
 ///   and not a click at all; and
-/// * the press travelled past [`DRAG_SLOP`] but was released before the frame
-///   tick that would have armed it. A fast flick can begin and end between two
-///   ticks, so the tick never runs and the gesture is still unarmed at release
-///   time -- but the user dragged, and firing the click would run the action at
-///   the end of a gesture they do not think of as a click.
+/// * a press that began on the pill body travelled past [`DRAG_SLOP`] but was
+///   released before the frame tick that would have armed it. A fast flick can
+///   begin and end between two ticks, so the tick never runs and the gesture is
+///   still unarmed at release time -- but the user dragged, and firing the click
+///   would run the action at the end of a gesture they do not think of as a
+///   click.
 ///
 /// Every platform had the first check and only the first, so all three could
 /// fire a click at the end of a fast drag. Testing the distance as well makes
 /// the release agree with the press that produced it, whichever tick it landed
 /// between.
 ///
+/// The distance test only applies when the press began on the body, which the
+/// caller reports as `began_on_body`. The press origin the adapters keep is the
+/// body press origin: it is written in the same branch that sets `pointer_down`,
+/// and those platforms record it only for presses that started on the body. A
+/// control such as Pause or the style selector is pressed outside the body and
+/// never records one, so its origin still holds the previous body press or the
+/// `(0, 0)` initial value. Measuring a control release from that point would
+/// compare it against an unrelated press and could withdraw a click on a control
+/// that never moved. A control press cannot arm a drag at all, so it has nothing
+/// to withhold and the distance test is not asked of it.
+///
 /// `start` and `now` are the same pair [`moved_past_drag_slop`] takes, in the
 /// caller's own space.
 pub fn release_is_a_click(
     armed_as_drag: bool,
     cancelled: bool,
+    began_on_body: bool,
     start: (f64, f64),
     now: (f64, f64),
 ) -> bool {
-    !armed_as_drag && !cancelled && !moved_past_drag_slop(start, now)
+    !armed_as_drag && !cancelled && !(began_on_body && moved_past_drag_slop(start, now))
 }
 
 /// How far the long-press outline has filled, from 0 to 1.
@@ -3266,23 +3279,55 @@ mod tests {
     fn a_flick_released_before_it_armed_is_not_a_click() {
         let start = (100.0, 100.0);
         let gone = (100.0 + DRAG_SLOP * 4.0, 100.0);
-        // The defect: unarmed, not cancelled, released well past the slop.
+        // The defect: unarmed, not cancelled, on the body, released past the slop.
         assert!(
-            !release_is_a_click(false, false, start, gone),
+            !release_is_a_click(false, false, true, start, gone),
             "a release past the slop must not run the click action"
         );
         // Armed as a drag, even released where it started -- the tick may have
         // armed it before any motion was reported to the release handler.
-        assert!(!release_is_a_click(true, false, start, start));
+        assert!(!release_is_a_click(true, false, true, start, start));
         // Cancelled.
-        assert!(!release_is_a_click(false, true, start, start));
+        assert!(!release_is_a_click(false, true, true, start, start));
         // And the case that must still click: an unarmed, uncancelled release
         // that never moved. Without this the predicate could return false always.
-        assert!(release_is_a_click(false, false, start, start));
+        assert!(release_is_a_click(false, false, true, start, start));
         // A release inside the slop is a click, not a drag: the slope is symmetric
         // and the boundary is what `moved_past_drag_slop` already defines.
         let inside = (100.0 + DRAG_SLOP * 0.5, 100.0);
-        assert!(release_is_a_click(false, false, start, inside));
+        assert!(release_is_a_click(false, false, true, start, inside));
+    }
+
+    /// A press that began on a control, not on the body, is never withheld by the
+    /// distance test.
+    ///
+    /// The adapters keep one press origin and they record it only for presses
+    /// that started on the body. A control such as Pause or the style selector is
+    /// pressed outside the body, so the field still holds the previous body
+    /// press, or `(0, 0)` before any body press has happened. Measuring the
+    /// control release from that unrelated point makes a stationary control click
+    /// look like a flick: with `(0, 0)` it is off by the whole screen distance,
+    /// and a click that never moved withdrew the click action. Every control
+    /// click on all three platforms would have been dead.
+    ///
+    /// The distance test therefore only applies to a press that began on the
+    /// body. A control press cannot arm a drag, so nothing needs withholding.
+    #[test]
+    fn a_control_click_is_not_measured_from_the_body_press() {
+        // A control press never writes the origin, so it reads as (0, 0).
+        let unset = (0.0, 0.0);
+        let pause = (412.0, 96.0);
+        assert!(
+            release_is_a_click(false, false, false, unset, pause),
+            "a stationary control click must not be withheld for being far from (0, 0)"
+        );
+        // Even further than the slop from a *previous* body press, which is the
+        // state a body press leaves behind for the next control press.
+        assert!(release_is_a_click(false, false, false, start, pause));
+        // A control gesture is still withheld when it armed or was cancelled:
+        // `began_on_body` only gates the distance term, not the other two.
+        assert!(!release_is_a_click(true, false, false, unset, pause));
+        assert!(!release_is_a_click(false, true, false, unset, pause));
     }
 
     #[test]

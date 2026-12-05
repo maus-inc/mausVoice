@@ -592,6 +592,13 @@ unsafe fn on_wm_lbuttonup(hwnd: HWND, lparam: LPARAM) -> LRESULT {
     let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f64;
     STATE.with(|s| {
         if let Some(ref state) = *s.borrow() {
+            // The press origin below is a *body* press origin:
+            // `on_wm_lbuttondown` records it only after `is_on_pill_at`
+            // passes, the same branch that sets `pointer_down`. A press on a
+            // control (Pause, the style selector) never writes it, so it would
+            // still hold the previous body press or the `(0, 0)` initial value.
+            // Read the flag before `end_drag` clears it.
+            let began_on_body = state.pointer_down.get();
             // End any drag: persists the drop position and releases the
             // pointer capture. Returns whether a drag was in progress so
             // we can suppress the click that would otherwise follow.
@@ -609,6 +616,7 @@ unsafe fn on_wm_lbuttonup(hwnd: HWND, lparam: LPARAM) -> LRESULT {
             let is_click = rust_pill_shared::release_is_a_click(
                 was_dragging,
                 state.drag_cancelled.get(),
+                began_on_body,
                 (
                     state.long_press_start_x.get(),
                     state.long_press_start_y.get(),

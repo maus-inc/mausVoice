@@ -948,6 +948,12 @@ fn begin_press(
 /// End the gesture and re-probe the pointer now that the button is up.
 fn finish_release(state: &Rc<PillState>, window: &gtk::Window, x: f64, y: f64) {
     let was_dragging = state.dragging.get();
+    // The press origin below is a *body* press origin: `begin_press` records it
+    // only after `is_on_pill_at` passes, the same branch that sets
+    // `pointer_down`. A press on a control (Pause, the style selector) never
+    // writes it, so it would still hold the previous body press or the `(0, 0)`
+    // initial value. Read the flag before `clear_pointer_pin` clears it.
+    let began_on_body = state.pointer_down.get();
     // End the gesture and persist the dropped position (if still dragging)
     // through the shared teardown, so the button-release path and the frame-tick
     // missed-release backstop cannot drift apart.
@@ -959,6 +965,7 @@ fn finish_release(state: &Rc<PillState>, window: &gtk::Window, x: f64, y: f64) {
     if rust_pill_shared::release_is_a_click(
         was_dragging,
         state.drag_cancelled.get(),
+        began_on_body,
         (
             state.long_press_start_x.get(),
             state.long_press_start_y.get(),

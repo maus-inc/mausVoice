@@ -725,6 +725,12 @@ extern "C" fn mouse_up(_this: &Object, _sel: Sel, event: id) {
     with_ctx(|ctx| {
         // Track whether we were dragging (to suppress click on release)
         let was_dragging = ctx.state.dragging.get();
+        // The press origin below is a *body* press origin: `mouse_down` records it
+        // only inside the `is_on_pill_at` branch, which is the same branch that
+        // sets `pointer_down`. A press on a control (Pause, the style selector)
+        // never writes it, so it would still hold the previous body press or the
+        // `(0, 0)` initial value. Read the flag before `end_drag` clears it.
+        let began_on_body = ctx.state.pointer_down.get();
         // Where the press ended, in the same screen space `mouse_down` stored its
         // start in, so the release can apply the same slop test the tick does. A
         // fast flick can begin and end between two ticks: the tick that arms the
@@ -746,6 +752,7 @@ extern "C" fn mouse_up(_this: &Object, _sel: Sel, event: id) {
         let is_click = rust_pill_shared::release_is_a_click(
             was_dragging,
             ctx.state.drag_cancelled.get(),
+            began_on_body,
             (
                 ctx.state.long_press_start_x.get(),
                 ctx.state.long_press_start_y.get(),
