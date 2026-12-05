@@ -2594,6 +2594,11 @@ export const DictationSideEffects = () => {
           // next take's place in the insertion order, so it is given back only
           // once that has stopped, and it is given back even if the wait fails.
           await settleBeforeRelease(res.settles);
+          // That wait is bounded, so a hung handler can outlive it with the
+          // session still typing. The flag the cancel path would have set is
+          // set here instead: it is the answer every insert checks, so the next
+          // take cannot interleave with words this one is still writing.
+          take.cancelled = true;
           take.slot.release();
         } finally {
           takeRegistryRef.current.remove(take);
@@ -3625,16 +3630,7 @@ export const DictationSideEffects = () => {
     void cancelDictationNow();
   }, [cancelDictationNow]);
 
-  const promptCancelTranscription = useCallback(() => {
-    if (cancelPromptTimerRef.current) {
-      // Resolve the operation before the timer is cleared: clearing forgets
-      // which recording the prompt belonged to.
-      cancelPromptedWork();
-      clearCancelPromptTimer();
-      runToast(dismissToast());
-      return;
-    }
-
+  const openCancelPrompt = useCallback(() => {
     const CANCEL_PROMPT_DURATION = 5_000;
     cancelPromptOperationRef.current = recordingOperationRef.current;
     cancelPromptTimerRef.current = setTimeout(() => {
@@ -3658,7 +3654,24 @@ export const DictationSideEffects = () => {
       getLogger().error(`Failed to show cancel transcription toast: ${error}`);
       cancelPromptOperationRef.current = null;
     });
-  }, [cancelPromptedWork, intl]);
+  }, [intl]);
+
+  const promptCancelTranscription = useCallback(() => {
+    if (cancelPromptTimerRef.current) {
+      // The press is answered against the prompt that is open, so whether it is
+      // still that prompt's work decides what happens next: confirming it
+      // cancels that work, and a press about something newer closes the stale
+      // prompt and asks again instead of being spent on it.
+      const stillTheSameWork =
+        cancelPromptOperationRef.current === recordingOperationRef.current;
+      cancelPromptedWork();
+      clearCancelPromptTimer();
+      runToast(dismissToast());
+      if (!stillTheSameWork) openCancelPrompt();
+      return;
+    }
+    openCancelPrompt();
+  }, [cancelPromptedWork, openCancelPrompt]);
 
   useEffect(() => {
     const previous = new Set(
@@ -4051,14 +4064,19 @@ export const DictationSideEffects = () => {
     const startsRecording = getAppState().activeRecordingMode === null;
     if (startsRecording) log.beginAttempt();
     log.record("pill-click-received");
-    log.record("pill-click-accepted", `intent=${intent}`);
     // Scoped by the operation this click resolves to: the start that follows a
     // stop can arrive inside the debounce window the stop opened, and it is a
     // different press, not a repeat of it.
-    debouncedToggle(
+    const toggled = debouncedToggle(
       "dictation",
       dictationController,
       startsRecording ? "start" : "stop",
+    );
+    // A press the window drops is not an accepted one: the trace has to say so,
+    // or a report of a click that did nothing blames the wrong stage.
+    log.record(
+      toggled ? "pill-click-accepted" : "pill-click-suppressed",
+      `intent=${intent}`,
     );
   });
 

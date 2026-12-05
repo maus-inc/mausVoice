@@ -345,7 +345,7 @@ describe("detached finalize", () => {
     // take entirely.
     const prompt = bodyBetween(
       "const promptCancelTranscription = useCallback(",
-      "}, [cancelPromptedWork, intl]);",
+      "}, [cancelPromptedWork, openCancelPrompt]);",
     );
     expect(prompt).toContain("cancelPromptedWork()");
     // The prompt outlives the recording it was opened for, so confirming it
@@ -375,7 +375,7 @@ describe("detached finalize", () => {
     // asked what was live now would cancel that new recording instead.
     const body = bodyBetween(
       "const cancelPromptedWork = useCallback(",
-      "const promptCancelTranscription = useCallback(",
+      "const openCancelPrompt = useCallback(",
     );
     const ownership = body.indexOf(
       "openedAt !== recordingOperationRef.current",
@@ -386,16 +386,50 @@ describe("detached finalize", () => {
 
     // The prompt records the operation it belongs to when it opens, and forgets
     // it when the prompt is gone.
-    const prompt = bodyBetween(
-      "const promptCancelTranscription = useCallback(",
-      "}, [cancelPromptedWork, intl]);",
-    );
-    expect(prompt).toContain(
+    expect(
+      bodyBetween(
+        "const openCancelPrompt = useCallback(",
+        "const promptCancelTranscription = useCallback(",
+      ),
+    ).toContain(
       "cancelPromptOperationRef.current = recordingOperationRef.current",
     );
     expect(
       bodyBetween("const clearCancelPromptTimer = useCallback(", "}, []);"),
     ).toContain("cancelPromptOperationRef.current = null");
+
+    // A press about newer work closes the stale prompt and opens its own,
+    // rather than being spent on the work the old prompt belonged to.
+    const prompt = bodyBetween(
+      "const promptCancelTranscription = useCallback(",
+      "}, [cancelPromptedWork, openCancelPrompt]);",
+    );
+    expect(prompt).toContain("if (!stillTheSameWork) openCancelPrompt();");
+  });
+
+  it("does not record a suppressed click as accepted", () => {
+    // The debounce window drops a repeat press. The trace is what a missing
+    // click is read from afterwards, so a dropped press has to say so.
+    const body = bodyBetween(
+      'useTauriListen<void>("on-click-dictate", () => {',
+      'useTauriListen<void>("on-click-agent-talk"',
+    );
+    expect(body).toContain(
+      'toggled ? "pill-click-accepted" : "pill-click-suppressed"',
+    );
+    expect(body).toContain('startsRecording ? "start" : "stop"');
+  });
+
+  it("marks a timed-out take cancelled before it gives its slot back", () => {
+    // The settle wait is bounded, so a hung handler can still be typing when the
+    // slot is released. The flag the insert paths read is set first, which is
+    // what keeps the next take's words from interleaving with these.
+    const body = runDictationTakeBody();
+    const wait = body.indexOf("await settleBeforeRelease(res.settles)");
+    const flag = body.indexOf("take.cancelled = true");
+    const release = body.indexOf("take.slot.release()");
+    expect(flag).toBeGreaterThan(wait);
+    expect(release).toBeGreaterThan(flag);
   });
 
   it("files a click with the recording it starts, not the one that just ended", () => {

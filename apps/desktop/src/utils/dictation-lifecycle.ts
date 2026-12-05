@@ -28,6 +28,7 @@ export type DictationLifecycleEvent =
   | "pill-click-received"
   | "pill-click-accepted"
   | "pill-click-rejected"
+  | "pill-click-suppressed"
   | "start-requested"
   | "start-admitted"
   | "history-persist-started"

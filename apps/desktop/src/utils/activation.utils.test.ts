@@ -28,8 +28,8 @@ describe("debouncedToggle", () => {
   it("drops a repeated press of the same operation", () => {
     const { controller, toggle } = createController();
 
-    debouncedToggle("double-press", controller, "start");
-    debouncedToggle("double-press", controller, "start");
+    expect(debouncedToggle("double-press", controller, "start")).toBe(true);
+    expect(debouncedToggle("double-press", controller, "start")).toBe(false);
 
     expect(toggle).toHaveBeenCalledTimes(1);
   });

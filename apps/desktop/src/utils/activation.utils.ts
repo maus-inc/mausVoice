@@ -18,13 +18,16 @@ export function debouncedToggle(
   key: string,
   controller: ActivationController,
   operation: "start" | "stop" = "stop",
-): void {
+): boolean {
   const scoped = `${key}:${operation}`;
   const now = Date.now();
   const lastToggle = lastToggleByKey.get(scoped) ?? 0;
   if (now - lastToggle < 100) {
-    return;
+    // The caller reports what happened to the press, so it needs to know this
+    // one was dropped rather than performed.
+    return false;
   }
   lastToggleByKey.set(scoped, now);
   controller.toggle();
+  return true;
 }
