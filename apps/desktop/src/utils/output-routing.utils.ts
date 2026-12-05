@@ -109,13 +109,26 @@ export const insertLocalTranscriptOutputViaPaste = async (
   keybind: string | null,
   isInterim?: boolean,
   outputGeneration?: number,
-): Promise<PasteOutcome> => {
+  /**
+   * Asked again inside the clipboard queue, immediately before the paste.
+   *
+   * The checks before this point run before the write joins the shared queue,
+   * which can sit behind an earlier paste or fallback copy. A cancel that lands
+   * during that wait is not seen by them, and the paste would still reach the
+   * focused app.
+   */
+  isCancelled?: () => boolean,
+): Promise<PasteOutcome | "cancelled_before_start"> => {
   const fallbackGeneration = isInterim
     ? null
     : (outputGeneration ?? beginClipboardFallbackOutput());
   const sanitized = sanitizeIndentation(text);
 
   return runClipboardWriteInOrder(async () => {
+    if (isCancelled?.()) {
+      getLogger().info("Skipped a cancelled paste that was queued");
+      return "cancelled_before_start" as const;
+    }
     const outcome = await invoke<PasteOutcome>("paste", {
       text: sanitized,
       keybind,
@@ -226,6 +239,7 @@ const insertLocalOutput = async (
   text: string,
   isInterim?: boolean,
   outputGeneration?: number,
+  isCancelled?: () => boolean,
 ): Promise<PasteOutcome | SimulatedTypingOutcome> => {
   if (getInsertionMethod(context) === "type") {
     return insertLocalTranscriptOutputViaTyping(
@@ -239,6 +253,7 @@ const insertLocalOutput = async (
     getPasteKeybind(context),
     isInterim,
     outputGeneration,
+    isCancelled,
   );
 };
 
@@ -377,6 +392,7 @@ export const routeTranscriptOutput = async (
           outputText,
           args.isInterim,
           outputGeneration ?? undefined,
+          args.isCancelled,
         );
 
         return resolveLocalInsertResult(args, outputText, outcome);

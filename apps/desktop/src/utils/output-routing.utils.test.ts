@@ -404,6 +404,75 @@ describe("paste clipboard fallback notification", () => {
     ]);
   });
 
+  it("skips a paste cancelled while it waited in the clipboard queue", async () => {
+    // The router's checks run before this write joins the shared clipboard
+    // queue. A cancel that lands behind an earlier write is not seen by them,
+    // and without the recheck the cancelled text reaches the field.
+    let releaseFirst!: (outcome: string) => void;
+    invokeMock.mockImplementation((command: string, args: { text: string }) => {
+      expect(command).toBe("paste");
+      if (args.text === "the earlier paste") {
+        return new Promise<string>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      return Promise.resolve("pasted");
+    });
+    let cancelled = false;
+
+    const first = insertLocalTranscriptOutputViaPaste(
+      "the earlier paste",
+      null,
+    );
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(1));
+    const second = insertLocalTranscriptOutputViaPaste(
+      "words the user withdrew",
+      null,
+      false,
+      undefined,
+      () => cancelled,
+    );
+    await Promise.resolve();
+    cancelled = true;
+
+    releaseFirst("pasted");
+    await first;
+
+    await expect(second).resolves.toBe("cancelled_before_start");
+    expect(invokeMock.mock.calls.map(([, args]) => args)).toEqual([
+      { text: "the earlier paste", keybind: null },
+    ]);
+  });
+
+  it("pastes normally when the queued write is not cancelled", async () => {
+    // The control: the same wait, without a cancel, still reaches the field.
+    let releaseFirst!: (outcome: string) => void;
+    invokeMock.mockImplementation((command: string, args: { text: string }) => {
+      expect(command).toBe("paste");
+      if (args.text === "the first paste") {
+        return new Promise<string>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      return Promise.resolve("pasted");
+    });
+
+    const first = insertLocalTranscriptOutputViaPaste("the first paste", null);
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(1));
+    const second = insertLocalTranscriptOutputViaPaste(
+      "the second paste",
+      null,
+      false,
+      undefined,
+      () => false,
+    );
+
+    releaseFirst("pasted");
+    await first;
+
+    await expect(second).resolves.toBe("pasted");
+  });
+
   it("keeps editable and unknown-target native paste outcomes notification-free", async () => {
     // The native paste command treats an Unknown target as the ordinary paste
     // path; only a successful NotEditable clipboard write has its own outcome.

@@ -1139,22 +1139,27 @@ const startTranscriptHandling = (
 const FINALIZE_TIMEOUT_MS = FINALIZATION_BOUNDS.outerMs;
 
 /**
- * Stop the live typing session, then report when the deferred handling is done.
+ * Ask the live typing session to stop, then report when the deferred handling is
+ * done.
  *
  * `cancel_typing` is the same cancel the blur and Escape paths use, so this adds
- * no new native contract. The race keeps a hung session from holding the next
- * take's delivery beyond the finalize bound.
+ * no new native contract. It is sent separately and never raced: the command
+ * only sets the latch and returns, and the session it addresses reads that latch
+ * one character at a time. A race won by the acknowledgement would give the
+ * take's delivery slot back while `simulate_type` is still running, and the next
+ * take's insertion is then refused as "already in progress" -- so the wait is on
+ * the handling itself, bounded so a hung session cannot hold the slot forever.
  */
 const cancelTypingThenSettle = (
   handleTranscriptPromise: Promise<HandleTranscriptResult>,
 ): Promise<unknown> => {
-  const cancelled = invoke("cancel_typing").catch((error: unknown) => {
+  invoke("cancel_typing").catch((error: unknown) => {
     getLogger().warning(`Failed to stop typing after a timeout: ${error}`);
   });
   // A hung session must not hold the next take's delivery beyond the same bound
   // the finalize itself gets.
   const bound = delayed(FINALIZE_TIMEOUT_MS).then(() => undefined);
-  return Promise.race([handleTranscriptPromise, cancelled, bound]);
+  return Promise.race([handleTranscriptPromise, bound]);
 };
 
 const shouldDeferHistoryPersistence = (
@@ -2279,6 +2284,10 @@ export const DictationSideEffects = () => {
           appTarget,
           take.liveSelectedToneId,
           take.stylingModeAtStop,
+          // The save is deferred behind this take's finalize: a cancel that
+          // lands while it waits must not write a selection nobody wants over
+          // the one the next recording has already saved for this app.
+          () => take.cancelled,
         );
       }
 
@@ -2393,6 +2402,10 @@ export const DictationSideEffects = () => {
       takeRegistryRef.current.add(take);
       try {
         await take.slot.barrier;
+        // From here this take may type, so a cancel must not hand its place in
+        // the insertion order to the next take: this take's `finally` gives the
+        // slot back after `settleBeforeRelease`.
+        take.delivering = true;
         if (take.cancelled) return res;
         recordDictationLifecycle(
           take.lifecycle,
@@ -2467,6 +2480,42 @@ export const DictationSideEffects = () => {
       );
     });
   }, []);
+
+  /**
+   * Give back the agent turn that produced nothing.
+   *
+   * Agent mode leaves its session and strategy in place after a stop, because
+   * the conversation continues. A turn whose transcript was filtered out, or
+   * whose provider failed, is not continued: keeping the mode selected would
+   * refuse ordinary dictation until the panel is closed, and keeping the
+   * conversation would leave the next turn answering from the failed one.
+   * This is the teardown the abort path used to do for that result.
+   */
+  const discardAgentTurn = useCallback(() => {
+    const session = sessionRef.current;
+    const strategy = strategyRef.current;
+    sessionRef.current = null;
+    strategyRef.current = null;
+    try {
+      session?.cleanup();
+    } catch (error) {
+      getLogger().warning(
+        `Session cleanup failed after a failed turn: ${error}`,
+      );
+    }
+    try {
+      strategy?.cleanup().catch((error: unknown) => {
+        getLogger().warning(
+          `Strategy cleanup failed after a failed turn: ${error}`,
+        );
+      });
+    } catch (error) {
+      getLogger().warning(
+        `Strategy cleanup failed after a failed turn: ${error}`,
+      );
+    }
+    clearRecordingState();
+  }, [clearRecordingState]);
 
   /**
    * Give the recording surface back to the app.
@@ -2583,6 +2632,20 @@ export const DictationSideEffects = () => {
       // was already in flight when the user stopped.
       if (pendingProviderStartup) {
         await pendingProviderStartup.promise;
+        // The startup wait is the second window an abort can land in, and the
+        // check above happened before it. An abort during startup clears the
+        // refs and tears the session down, while this promise still settles
+        // normally: building a take here would reserve a slot for a recording
+        // the user already cancelled, and run it against a dead session.
+        if (
+          sessionRef.current !== session ||
+          strategyRef.current !== strategy
+        ) {
+          getLogger().warning(
+            "beginDictationTake: the recording was aborted during provider startup",
+          );
+          return { status: "failed" };
+        }
       }
       const audioIntakeDiscontinuous = sealAndCheckLiveAudioDiscontinuity(
         recordingSessionKind,
@@ -2621,6 +2684,9 @@ export const DictationSideEffects = () => {
         clearGeneration,
         detached,
         cancelled: false,
+        // Set once this take is past its barrier and may be typing; the cancel
+        // path reads it to decide whether the slot may be given back now.
+        delivering: false,
         retiresSurface: !isAgentMode,
       };
       // The take owns this strategy from here. Cancelling has to reach the
@@ -2674,12 +2740,14 @@ export const DictationSideEffects = () => {
       releaseGate: releaseStopGate,
       publishIdle,
       retireSurface: retireRecordingSurface,
-      retireSerialSurface: () => {
+      retireSerialSurface: (shouldContinue) => {
         // Agent mode keeps its session refs: the strategy carries the open
-        // conversation into the next turn.
+        // conversation into the next turn. A turn that produced nothing is not
+        // that turn, and closes the conversation it was holding.
         invalidateRecordingOperation();
         clearRecordingTimers();
         clearUtteranceToneSnapshots();
+        if (!shouldContinue) discardAgentTurn();
         hardResetHotkeyState();
       },
       runTake: runDictationTake,
@@ -2706,6 +2774,7 @@ export const DictationSideEffects = () => {
     clearUtteranceToneSnapshots,
     hardResetHotkeyState,
     invalidateRecordingOperation,
+    discardAgentTurn,
     publishIdle,
     releaseStopGate,
     reportStopOutcome,

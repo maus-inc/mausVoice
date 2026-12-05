@@ -1443,6 +1443,54 @@ describe("postProcessFinalizedTranscript", () => {
     }
   });
 
+  it("settles on the typing, not on the acknowledgement of the cancel", async () => {
+    // `cancel_typing` only sets a latch and returns. Treating its return as the
+    // end of the typing would give the take's delivery slot back while
+    // `simulate_type` is still running, and the next take's insertion is then
+    // refused as "already in progress".
+    vi.useFakeTimers();
+    try {
+      const { input, handleTranscript } = buildInput();
+      const eventualResult = deferred<HandleTranscriptResult>();
+      handleTranscript.mockImplementationOnce((params) => {
+        params.onSimulatedTypingStart?.();
+        return eventualResult.promise;
+      });
+      input.handleTranscriptTimeoutMs = 50;
+
+      const stopping = postProcessFinalizedTranscript(input);
+      await vi.advanceTimersByTimeAsync(50);
+      const response = await stopping;
+
+      let settled = false;
+      void response.settles?.then(() => {
+        settled = true;
+      });
+
+      // The cancel was sent and answered during the wait above; the handling it
+      // was asked to stop has not finished, so the slot is still held.
+      await vi.advanceTimersByTimeAsync(10);
+      expect(settled).toBe(false);
+
+      eventualResult.resolve({
+        shouldContinue: false,
+        transcript: "hello world",
+        sanitizedTranscript: "hello world",
+        postProcessMetadata: {},
+        postProcessWarnings: [],
+        remoteStatus: null,
+        remoteDeviceId: null,
+        historyOwner: "stop-path",
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      await Promise.resolve();
+
+      expect(settled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps a handler timeout fatal when simulated typing has not started", async () => {
     vi.useFakeTimers();
     try {

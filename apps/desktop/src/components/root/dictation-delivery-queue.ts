@@ -65,9 +65,12 @@ export const createDictationDeliveryQueue = (): DictationDeliveryQueue => {
 
   return {
     reserve: () => {
-      // Each reservation chains one link onto `tail`. The chain is bounded by
-      // the takes that are in flight, which the stop path keeps at two, and the
-      // links that have settled are collected: nothing accumulates per stop.
+      // Each reservation chains one link onto `tail`. Nothing caps how many
+      // takes may be in flight: a stop always takes its audio, so the queue
+      // cannot refuse one without dropping a recording the user made. What
+      // bounds the chain is time -- every take holds its link only until its
+      // finalize returns, and finalization is bounded -- so the links that have
+      // settled are collected and nothing accumulates per stop.
       const barrier = tail;
       let settle!: () => void;
       const done = new Promise<void>((resolve) => {

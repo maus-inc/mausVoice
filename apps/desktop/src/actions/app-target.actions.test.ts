@@ -214,6 +214,44 @@ describe("saveManualStyleForApp", () => {
     expect(getAppState().appTargetById["app-1"]?.toneId).toBe("email");
   });
 
+  it("drops a deferred write whose take was cancelled while it waited", async () => {
+    // The take released its slot at cancel time, so the next recording can
+    // already have saved its own style for this app. This take's captured
+    // selection must not land on top of it.
+    const target = targetWithTone("app-1", "default");
+    seedAppTarget(target);
+    seededUser().selectedToneId = "email";
+
+    await saveManualStyleForApp(
+      { ...target, toneId: "default" },
+      "default",
+      "manual",
+      () => true,
+    );
+
+    expect(upsertAppTargetMock).not.toHaveBeenCalled();
+    expect(getAppState().appTargetById["app-1"]?.toneId).toBe("default");
+  });
+
+  it("writes a deferred selection for a take that is still live", async () => {
+    // The control for the case above: the same deferral, no cancel, the row is
+    // written.
+    const target = targetWithTone("app-1", "email");
+    seedAppTarget(target);
+    seededUser().selectedToneId = "default";
+
+    await saveManualStyleForApp(
+      { ...target, toneId: "email" },
+      "default",
+      "manual",
+      () => false,
+    );
+
+    expect(upsertAppTargetMock.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({ id: "app-1", toneId: "default" }),
+    );
+  });
+
   it("follows the mode the take stopped in, not the live one", async () => {
     // The user switched to automatic while this take was finalizing. That switch
     // belongs to the next recording; this take stopped in manual mode and its

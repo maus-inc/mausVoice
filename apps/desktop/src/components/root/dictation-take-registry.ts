@@ -9,8 +9,11 @@
  *
  * A take that is cancelled keeps its session (which is asked to stop) and its
  * place in the delivery order (which is given back), but it must not deliver or
- * persist. Releasing the slot at cancel time is what keeps a cancelled utterance
- * from blocking the one recorded after it.
+ * persist. Giving the slot back at cancel time is what keeps a cancelled
+ * utterance from blocking the one recorded after it -- unless this take has
+ * already started delivering, in which case the typing it may be in the middle
+ * of is exactly what the next take would collide with. That case is left to the
+ * take's own `finally`, which gives the slot back after the typing settles.
  */
 
 export type CancellableDictationTake = {
@@ -20,6 +23,15 @@ export type CancellableDictationTake = {
   session: { cancel?: () => void };
   /** This take's place in the delivery order. */
   slot: { release: () => void };
+  /**
+   * True once the take has passed its delivery barrier and may be typing.
+   *
+   * Before it, a cancel has nothing left to stop: the take will never deliver,
+   * so its slot is given back immediately. After it, this take can hold a native
+   * typing session, and giving the slot back now would let the next take type
+   * into the same field while this one is still being typed.
+   */
+  delivering: boolean;
 };
 
 export type DictationTakeRegistry<Take extends CancellableDictationTake> = {
@@ -90,9 +102,12 @@ export const createDictationTakeRegistry = <
           // this one: a slot nobody gives back holds every later delivery, and
           // this take is already marked cancelled, so a retry skips it.
           reportCancelError(onCancelError, error);
-        } finally {
-          take.slot.release();
         }
+        // A take that has not reached its barrier will never type, so its place
+        // in the insertion order is free now and every later delivery is waiting
+        // on it. A delivering take may have native typing in flight; its own
+        // `finally` gives the slot back once that has settled.
+        if (!take.delivering) take.slot.release();
         cancelled += 1;
       }
       return cancelled;

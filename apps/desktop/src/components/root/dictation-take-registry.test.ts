@@ -6,6 +6,7 @@ import {
 
 const createTake = (overrides: Partial<CancellableDictationTake> = {}) => ({
   cancelled: false,
+  delivering: false,
   session: { cancel: vi.fn() },
   slot: { release: vi.fn() },
   ...overrides,
@@ -33,6 +34,22 @@ describe("dictation take registry", () => {
     registry.cancelAll();
 
     expect(take.slot.release).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the slot of a take that is already typing until it has stopped", () => {
+    // Releasing a delivering take's slot hands the field to the next take while
+    // a native typing session may still be running, and the second take's
+    // insertion is then refused as "already in progress". Its own `finally`
+    // gives the slot back, after the typing has settled.
+    const registry = createDictationTakeRegistry();
+    const typing = createTake({ delivering: true });
+    registry.add(typing);
+
+    expect(registry.cancelAll()).toBe(1);
+
+    expect(typing.cancelled).toBe(true);
+    expect(typing.session.cancel).toHaveBeenCalledTimes(1);
+    expect(typing.slot.release).not.toHaveBeenCalled();
   });
 
   it("reports that there was nothing to cancel", () => {

@@ -207,6 +207,26 @@ describe("runDictationStop", () => {
     expect(order).not.toContain("retire");
   });
 
+  it("tells the serial teardown whether the take finished", async () => {
+    // A turn that produced nothing is not the turn agent mode keeps its
+    // conversation for: it has to give the session and the mode back, or
+    // ordinary dictation is refused until the panel is closed.
+    const { deps, order } = createDeps({
+      beginTake: () =>
+        Promise.resolve({
+          status: "captured" as const,
+          take: { detached: false, retiresSurface: false },
+        }),
+      retireSerialSurface: (shouldContinue) =>
+        order.push(`retire-serial:${String(shouldContinue)}`),
+    });
+
+    await runDictationStop(deps);
+
+    // The default fake take answers `shouldContinue: false`.
+    expect(order).toContain("retire-serial:false");
+  });
+
   it("releases the gate when the capture fails", async () => {
     const { deps, order } = createDeps({
       beginTake: () =>
@@ -238,8 +258,11 @@ describe("runDictationStop", () => {
     await expect(runDictationStop(deps)).rejects.toThrow("finalize exploded");
 
     // A gate left held refuses every later recording, so the failure still pays
-    // it back; the take's own failure surface is reported elsewhere.
-    expect(order[order.length - 1]).toBe("release");
+    // it back; the take's own failure surface is reported elsewhere. The pill is
+    // on loading, and this stop is the only thing that can take it back, so the
+    // idle is asked for as well -- while the gate is still held, like every
+    // other path.
+    expect(order.slice(-2)).toEqual(["idle", "release"]);
     expect(order).not.toContain("report");
   });
 

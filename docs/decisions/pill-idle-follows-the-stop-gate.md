@@ -5,17 +5,20 @@ Status: accepted
 
 ## Context
 
-A stop is not over when the transcript is delivered. Three things then happen
-in order, and only the last of them makes a new recording possible:
+A stop is not over when the transcript is delivered. Two things then happen in
+order, and the second of them is what makes a new recording possible:
 
 1. The stop teardown runs: the audio intake is released, the recording state is
    cleared and the activation controller is reset to idle. (The session and
    strategy are handed to the take that finalizes the recording, which is why
    they are cleaned up after the gate rather than before it. See
    [dictation-finalize-after-release](dictation-finalize-after-release.md).)
-2. The recording-start gate opens. Until it does, `startRecording` refuses to
-   start and the click path answers "ignore".
-3. History persistence starts, on its own serial queue, after the gate is open.
+2. The recording-start gate opens. This is the readiness boundary: until it
+   opens, `startRecording` refuses to start and the click path answers
+   "ignore".
+
+History persistence is independent work, on its own serial queue. It may start
+before the gate opens or after it, and nothing waits on it either way.
 
 The pill draws its own idle the moment it is handed the idle phase, and a click
 on its body arrives in every phase, so the frontend is the only thing that can

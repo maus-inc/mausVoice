@@ -64,8 +64,16 @@ export type DictationStopDeps<Take extends DictationStopTake, Result> = {
   publishIdle: () => Promise<void>;
   /** Retire the recording surface the take was captured from. */
   retireSurface: () => void;
-  /** The teardown agent mode does instead of retiring: it keeps its session. */
-  retireSerialSurface: () => void;
+  /**
+   * The teardown a serial take does instead of retiring.
+   *
+   * Handed whether the take finished: agent mode keeps its session and its
+   * conversation refs for the next turn, but a turn that produced nothing --
+   * a filtered hallucination, a provider failure -- has to give them back, or
+   * the agent mode stays selected and ordinary dictation is refused until the
+   * panel is closed.
+   */
+  retireSerialSurface: (shouldContinue: boolean) => void;
   /** Finalize the take. For a detached take this is not awaited by the stop. */
   runTake: (take: Take) => Promise<Result>;
   /** Report the take's outcome once it has one. */
@@ -154,16 +162,22 @@ export const runDictationStop = async <
   try {
     result = await deps.runTake(take);
   } catch (error) {
-    // A finalize that throws still owes the gate, and a gate left held refuses
-    // every later recording.
-    deps.releaseGate();
+    // A finalize that throws still owes the pill the idle the stop asked for:
+    // the pill is on loading, and this stop is the only thing that can take it
+    // back. Asked while the gate is still held, like every other path, and the
+    // gate is released whatever the phase write does.
+    try {
+      void deps.publishIdle();
+    } finally {
+      deps.releaseGate();
+    }
     throw error;
   }
   try {
     if (take.retiresSurface) {
       deps.retireSurface();
     } else {
-      deps.retireSerialSurface();
+      deps.retireSerialSurface(result.shouldContinue);
     }
     // See `publishIdle`: asking here, while the gate is still held, keeps the
     // phase ordered by the gate.

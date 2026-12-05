@@ -56,6 +56,11 @@ const abortRecordingBody = () =>
     "const captureStopRecordingInfo = useCallback(",
   );
 
+const discardAgentTurnBody = () =>
+  bodyBetween(
+    "const discardAgentTurn = useCallback(",
+    "const retireRecordingSurface = useCallback(",
+  );
 const publishIdleBody = () =>
   bodyBetween(
     "const publishIdle = useCallback(",
@@ -106,9 +111,16 @@ describe("idle phase publication", () => {
     // a deferred idle the gate release will never pay.
     const body = abortRecordingBody();
     const idle = body.indexOf("await publishIdle()");
+    const stopNative = body.indexOf("await stopNative");
+    const strategyCleanup = body.indexOf("await strategyCleanup");
     expect(idle).toBeGreaterThanOrEqual(0);
-    expect(idle).toBeGreaterThan(body.indexOf("await stopNative"));
-    expect(idle).toBeGreaterThan(body.indexOf("await strategyCleanup"));
+    // Both waits have to exist before they can be compared: an `indexOf` of -1
+    // would satisfy every ordering assertion below while the teardown it names
+    // was gone.
+    expect(stopNative).toBeGreaterThanOrEqual(0);
+    expect(strategyCleanup).toBeGreaterThanOrEqual(0);
+    expect(idle).toBeGreaterThan(stopNative);
+    expect(idle).toBeGreaterThan(strategyCleanup);
   });
 
   it("publishes the abort's idle only while the abort still owns the operation", () => {
@@ -126,6 +138,33 @@ describe("idle phase publication", () => {
     expect(body).toContain(
       "if (recordingOperationRef.current === operationAtAbort)",
     );
+  });
+
+  it("gives back an agent turn that produced nothing", () => {
+    // The stop used to end with `abortRecording` for any result that said
+    // shouldContinue: false. Agent mode keeps its session on purpose, so that
+    // teardown has to be asked for explicitly or the mode stays selected and
+    // ordinary dictation is refused until the panel is closed.
+    const body = stopRecordingBody();
+    expect(body).toContain("if (!shouldContinue) discardAgentTurn();");
+    const discard = discardAgentTurnBody();
+    expect(discard).toContain("clearRecordingState()");
+    expect(discard).toContain("session?.cleanup()");
+    expect(discard).toContain("strategy?.cleanup()");
+  });
+
+  it("rechecks the recording after the provider startup wait", () => {
+    // The startup promise settles normally after an abort, so the check before
+    // it cannot see one: without the second check the stop builds a take with
+    // `cancelled: false`, reserves a delivery slot, and runs it on a session the
+    // abort already tore down.
+    const body = beginDictationTakeBody();
+    const wait = body.indexOf("await pendingProviderStartup.promise");
+    const recheck = body.indexOf(
+      "the recording was aborted during provider startup",
+    );
+    expect(wait).toBeGreaterThanOrEqual(0);
+    expect(recheck).toBeGreaterThan(wait);
   });
 
   it("keeps the stop gate as the only stopping flag", () => {
@@ -171,10 +210,14 @@ describe("stop path pill ordering", () => {
     expect(body).toContain('sendPhaseToPill("loading");');
     expect(body).not.toContain('sendPhaseToPill("loading").catch(');
     expect(body).not.toContain('await sendPhaseToPill("loading")');
-    // The native stop is recorded when it resolves, not after the label.
-    expect(body.indexOf('record("native-stopped")')).toBeLessThan(
-      body.indexOf("const outAudio = await stopped"),
-    );
+    // The native stop is recorded when it resolves, not after the label. Both
+    // markers must be present first: removing the trace call would otherwise
+    // leave an `indexOf` of -1 that still passes the comparison.
+    const recorded = body.indexOf('record("native-stopped")');
+    const awaited = body.indexOf("const outAudio = await stopped");
+    expect(recorded).toBeGreaterThanOrEqual(0);
+    expect(awaited).toBeGreaterThanOrEqual(0);
+    expect(recorded).toBeLessThan(awaited);
   });
 });
 

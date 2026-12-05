@@ -226,6 +226,12 @@ export class DictationStrategy extends BaseStrategy {
     newSegment?: string,
   ): Promise<boolean> {
     if (!ownsDictationBacklog(this.takeId)) return false;
+    // Ownership survives a cancellation of a detached take -- the generation and
+    // the backlog lease are not touched until finalization ends -- so the
+    // cancelled poll below would otherwise paste text the user cancelled. The
+    // check is here, at the drain itself, because this is the one path both
+    // callers reach.
+    if (this.deliveryCancelled) return false;
     try {
       const result = await drainDictationBacklog(
         newSegment,

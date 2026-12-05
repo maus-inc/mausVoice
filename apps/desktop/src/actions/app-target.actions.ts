@@ -124,6 +124,20 @@ type AppTargetChanges = Partial<
   >
 >;
 
+type AppTargetWriteOptions = {
+  /** Skip the write when the row already holds this value. */
+  skipWhenUnchanged?: keyof AppTargetChanges;
+  /**
+   * Asked inside the queued write, after the reconcile and before the persist.
+   *
+   * A deferred write belongs to the take that asked for it. If that take is
+   * cancelled while the write waits its turn, the row it would store is the
+   * choice of a recording nobody wants, and the app may already hold the choice
+   * of the recording that started after it.
+   */
+  isCancelled?: () => boolean;
+};
+
 /**
  * Whether the row already holds the value this write would store.
  *
@@ -176,10 +190,11 @@ const toUpsertRow = (
 const writeAppTargetRow = async (
   id: string,
   changes: AppTargetChanges,
-  skipWhenUnchanged: keyof AppTargetChanges | undefined,
+  { skipWhenUnchanged, isCancelled }: AppTargetWriteOptions,
   lease: LocalDataWriteLease,
 ): Promise<boolean> => {
   await reconcileAppTarget(id, lease);
+  if (isCancelled?.()) return false;
   const existing = getRec(getAppState().appTargetById, id);
   if (!existing) {
     showErrorSnackbar(
@@ -196,23 +211,23 @@ const writeAppTargetRow = async (
   return true;
 };
 
+/**
+ * Queue one change to an app target row.
+ *
+ * `skipWhenUnchanged` is answered in `writeAppTargetRow`, against the row as it
+ * stands when the queued write runs, not against whatever the caller read when
+ * it asked. Two takes can save the same app's style out of order: the later one
+ * compares against the row the earlier one has just written, not against the
+ * snapshot it took at its own stop, which is why this cannot live at the call
+ * site. The same reason applies to `isCancelled`.
+ */
 const updateAppTarget = (
   id: string,
   changes: AppTargetChanges,
-  /**
-   * Skip the write when the row already holds this value.
-   *
-   * The comparison happens in `writeAppTargetRow`, against the row as it stands
-   * when the queued write runs, not against whatever the caller read when it
-   * asked. Two takes can save the same app's style out of order: the later one
-   * compares against the row the earlier one has just written, not against the
-   * snapshot it took at its own stop, which is why this cannot live at the call
-   * site.
-   */
-  skipWhenUnchanged?: keyof AppTargetChanges,
+  options: AppTargetWriteOptions = {},
 ): Promise<boolean> =>
   enqueueAppTargetWrite((lease) =>
-    writeAppTargetRow(id, changes, skipWhenUnchanged, lease),
+    writeAppTargetRow(id, changes, options, lease),
   );
 
 const showAppTargetSaveError = () => {
@@ -244,9 +259,14 @@ export const setAppTargetTone = async (
 const setAppTargetToneIfChanged = async (
   id: string,
   toneId: string | null,
+  isCancelled?: () => boolean,
 ): Promise<boolean> => {
   try {
-    return await updateAppTarget(id, { toneId }, "toneId");
+    return await updateAppTarget(
+      id,
+      { toneId },
+      { skipWhenUnchanged: "toneId", isCancelled },
+    );
   } catch (error) {
     console.error("Failed to update app target tone", error);
     showAppTargetSaveError();
@@ -449,12 +469,22 @@ export const saveManualStyleForApp = async (
    * cannot decide whether its style is saved.
    */
   stylingMode: StylingMode = getEffectiveStylingMode(getAppState()),
+  /**
+   * Live cancellation of the take this save belongs to, if the save is deferred
+   * behind its finalize. A cancelled take must not write its selection over the
+   * one the next recording has already saved for the same app.
+   */
+  isCancelled?: () => boolean,
 ): Promise<void> => {
   if (stylingMode !== "manual") {
     return;
   }
 
-  await setAppTargetToneIfChanged(appTarget.id, manualToneId).catch((error) => {
+  await setAppTargetToneIfChanged(
+    appTarget.id,
+    manualToneId,
+    isCancelled,
+  ).catch((error) => {
     getLogger().verbose(`Failed to save app style: ${error}`);
   });
 };

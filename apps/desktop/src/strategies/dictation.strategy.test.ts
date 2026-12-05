@@ -1523,6 +1523,54 @@ describe("DictationStrategy backlog lifecycle", () => {
     expect(routeTranscriptOutputMock).not.toHaveBeenCalled();
   });
 
+  it("does not drain the backlog for a poll cancelled while the probe was pending", async () => {
+    // A detached take keeps its backlog lease and its generation until its
+    // finalize ends, so neither check above can see a cancel that lands during
+    // the probe. Draining then pastes the text the user withdrew.
+    const probeStarted = deferred<true>();
+    const probeGate = deferred<"editable">();
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "check_focused_paste_target") {
+        probeStarted.resolve(true);
+        return probeGate.promise;
+      }
+      return Promise.resolve();
+    });
+    hasDictationBacklogMock.mockReturnValue(true);
+    drainDictationBacklogMock.mockClear();
+    const strategy = new DictationStrategy();
+    let cancelled = false;
+    strategy.setCancellationCheck(() => cancelled);
+    strategy.markDetached();
+
+    const polled = strategy.checkAndDrainBacklog();
+    await probeStarted.promise;
+
+    cancelled = true;
+    probeGate.resolve("editable");
+    await polled;
+
+    expect(drainDictationBacklogMock).not.toHaveBeenCalled();
+  });
+
+  it("drains the backlog for a poll that is not cancelled", async () => {
+    // The control for the case above: the same poll, without a cancel, still
+    // reaches the drain.
+    hasDictationBacklogMock.mockReturnValue(true);
+    drainDictationBacklogMock.mockClear();
+    invokeMock.mockImplementation((command: string) =>
+      Promise.resolve(
+        command === "check_focused_paste_target" ? "editable" : undefined,
+      ),
+    );
+    const strategy = new DictationStrategy();
+    strategy.markDetached();
+
+    await strategy.checkAndDrainBacklog();
+
+    expect(drainDictationBacklogMock).toHaveBeenCalledTimes(1);
+  });
+
   it("hands the router the take's cancellation and label rules", async () => {
     // The router waits (review, hands-free delay) after the checks this class
     // makes and writes the Inserting label itself, so both rules have to travel
