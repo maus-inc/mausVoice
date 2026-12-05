@@ -2002,7 +2002,7 @@ pub fn release_is_a_click(
     start: (f64, f64),
     now: (f64, f64),
 ) -> bool {
-    !armed_as_drag && !cancelled && !(began_on_body && moved_past_drag_slop(start, now))
+    !(armed_as_drag || cancelled || began_on_body && moved_past_drag_slop(start, now))
 }
 
 /// How far the long-press outline has filled, from 0 to 1.

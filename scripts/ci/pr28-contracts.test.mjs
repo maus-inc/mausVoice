@@ -2036,9 +2036,12 @@ describe("PR28 ring-alpha render-loop policy", () => {
       /pub fn release_is_a_click\(\s*armed_as_drag: bool,\s*cancelled: bool,\s*began_on_body: bool,/,
       "release_is_a_click: the body-press flag is not part of the rule",
     );
+    // Clippy's `nonminimal_bool` rejects the `!a && !b && !(c && d)` spelling
+    // under `-D warnings`, so the body is the disjunction it asks for. The gate
+    // is the same one either way: the slop term is only reached for a body press.
     assert.match(
       source.sharedPill,
-      /!\(began_on_body && moved_past_drag_slop\(start, now\)\)/,
+      /!\(armed_as_drag \|\| cancelled \|\| began_on_body && moved_past_drag_slop\(start, now\)\)/,
       "release_is_a_click: the slop test is not gated on a body press",
     );
     for (const name of ["gtkPill", "macPill", "windowsPill"]) {
