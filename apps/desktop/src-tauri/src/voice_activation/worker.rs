@@ -107,12 +107,15 @@ impl WorkerHandle {
     /// Stops the worker. The caller releases the audio tap first, so the
     /// receiver disconnects. The stop flag ends the receive loop, and the watch
     /// send cancels the request in flight, so a disable does not wait out the
-    /// client timeout. The join is detached because the thread may still be
-    /// publishing one last state transition.
+    /// client timeout. The join waits for the thread to exit, so a disable
+    /// completes only after the worker has published its final transition and
+    /// can no longer write a wake seed or emit a start.
     pub fn stop(mut self) {
         self.stop.store(true, Ordering::SeqCst);
         let _ = self.stop_tx.send(true);
-        let _ = self.join.take();
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
     }
 }
 
@@ -293,6 +296,19 @@ impl Worker {
         self.maps.clear();
         self.sidecar_samples = 0;
         self.client.delete(&self.session_id);
+        // The old session is gone, so its id must not be reused. Clearing it
+        // forces the next append to create a live stream.
+        self.session_id.clear();
+        self.ensure_stream();
+    }
+
+    /// Creates a stream when none is live. A failed reset or an uncertain append
+    /// clears the id, so the next append always targets a live session instead
+    /// of reusing a deleted or idle-evicted one.
+    fn ensure_stream(&mut self) {
+        if !self.session_id.is_empty() {
+            return;
+        }
         match self.client.create_stream(self.sensitivity) {
             Ok(created) => self.session_id = created,
             Err(error) => {
@@ -300,13 +316,18 @@ impl Worker {
                 if self.stop.load(Ordering::SeqCst) {
                     return;
                 }
-                log::warn!("voice activation stream reset failed: {error}");
+                log::warn!("voice activation stream create failed: {error}");
                 self.record_failure();
             }
         }
     }
 
     fn flush(&mut self) {
+        self.ensure_stream();
+        if self.session_id.is_empty() {
+            self.pending.clear();
+            return;
+        }
         let batch = std::mem::take(&mut self.pending);
         match self.client.append_chunk(&self.session_id, &batch) {
             Ok(segments) => {
@@ -326,6 +347,13 @@ impl Worker {
                 if self.stop.load(Ordering::SeqCst) {
                     return;
                 }
+                // The sidecar may have consumed the batch before the response
+                // failed, so the timeline is uncertain. Start a fresh stream and
+                // timeline rather than replay the batch or subtract its length.
+                self.session_id.clear();
+                self.pending.clear();
+                self.maps.clear();
+                self.sidecar_samples = 0;
                 log::warn!(
                     "voice activation request failed ({}/{MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES}): {error}",
                     self.failures.next_attempt()

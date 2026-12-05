@@ -261,13 +261,13 @@ let startInFlight: Promise<boolean> | null = null;
  * acquire one and overwrite the slot, leaking the first, so a start already in
  * flight is shared instead of duplicated.
  */
-function startVoiceActivation(): Promise<boolean> {
+const startVoiceActivation = (): Promise<boolean> => {
   if (startInFlight) return startInFlight;
   startInFlight = startVoiceActivationInner().finally(() => {
     startInFlight = null;
   });
   return startInFlight;
-}
+};
 
 /**
  * Re-arms the worker after a restart.
