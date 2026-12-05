@@ -4,6 +4,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { MICROPHONE_READINESS_EVENT } from "@maus-inc/desktop-utils";
 import { prepareMicrophone } from "../../actions/native.actions";
 import { refreshCurrentUser } from "../../actions/user-activity.actions";
+import { restartVoiceActivationIfEnabled } from "../../actions/voice-activation.actions";
 import { getAppState, produceAppState, useAppStore } from "../../store";
 import { showSnackbar } from "../../actions/app.actions";
 import { getIntl } from "../../i18n/intl";
@@ -965,6 +966,29 @@ export const MicrophoneReadinessSideEffects = () => {
   });
 
   useReleaseOnDataClear(ownsDevice, appliedRef, release);
+
+  // Rebind the running voice-activation worker when the held device changes.
+  // The readiness hold reopens the stream on the new device, but the worker
+  // captured the old sample rate at start, so it must restart against the new
+  // stream. Skip while recording and restart once the take ends.
+  const voiceActivationDeviceRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!prefsLoaded || !enabled) {
+      voiceActivationDeviceRef.current = preferredMicrophone;
+      return;
+    }
+    if (voiceActivationDeviceRef.current === undefined) {
+      voiceActivationDeviceRef.current = preferredMicrophone;
+      return;
+    }
+    if (voiceActivationDeviceRef.current === preferredMicrophone) return;
+    if (isRecording) return;
+    voiceActivationDeviceRef.current = preferredMicrophone;
+    logOnRejection(
+      restartVoiceActivationIfEnabled(),
+      "voice activation device rebind",
+    );
+  }, [enabled, prefsLoaded, preferredMicrophone, isRecording]);
 
   return null;
 };

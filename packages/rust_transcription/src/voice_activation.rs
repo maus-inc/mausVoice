@@ -43,6 +43,18 @@ const SESSION_IDLE_TTL: Duration = Duration::from_millis(50);
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 
+/// Upper bound on one detector segment, in seconds. The desktop worker seeds a
+/// wake take from a fixed detection ring sized above this bound, so forcing a
+/// segment closed here guarantees the ring always holds a whole segment and a
+/// long utterance cannot drop its earliest post-phrase audio.
+const MAX_SEGMENT_SECONDS: u64 = 8;
+const MAX_SEGMENT_SAMPLES: u64 = MAX_SEGMENT_SECONDS * 16_000;
+
+/// sherpa-onnx 1.13.5 counts samples in an i32, so a session that runs long
+/// enough would overflow it and corrupt segment offsets. Rotate to a fresh
+/// detector before that, leaving a margin of ten minutes of audio.
+const DETECTOR_SAMPLE_LIMIT: u64 = (i32::MAX as u64).saturating_sub(16_000 * 600);
+
 /// The three user-facing sensitivity levels.
 ///
 /// The UI never exposes detector parameters. Each level maps to one coherent
@@ -120,6 +132,15 @@ pub struct VoiceActivationSession {
     language: Option<String>,
     vad: VoiceActivityDetector,
     last_activity: Instant,
+    profile: VadProfile,
+    vad_model: PathBuf,
+    /// Samples fed to the current detector since it was created.
+    fed_samples: u64,
+    /// Absolute sample offset of the current detector's zero, for a session
+    /// long enough that the detector was rotated.
+    vad_offset: u64,
+    /// Samples fed since the current segment began, used to bound its length.
+    samples_since_flush: u64,
 }
 
 impl VoiceActivationSession {
@@ -139,24 +160,7 @@ impl VoiceActivationSession {
             ));
         }
         let profile = sensitivity.profile();
-        let silero = SileroVadModelConfig {
-            model: Some(vad_model.to_string_lossy().into_owned()),
-            threshold: profile.threshold,
-            min_silence_duration: profile.min_silence_duration,
-            min_speech_duration: profile.min_speech_duration,
-            window_size: 512,
-            max_speech_duration: profile.max_speech_duration,
-        };
-        let config = VadModelConfig {
-            silero_vad: silero,
-            ten_vad: Default::default(),
-            sample_rate: 16_000,
-            num_threads: 1,
-            provider: Some("cpu".to_owned()),
-            debug: false,
-        };
-        let vad = VoiceActivityDetector::create(&config, 30.0)
-            .ok_or_else(|| "failed to create the voice activity detector".to_string())?;
+        let vad = build_detector(profile, vad_model)?;
 
         crate::onnx_inference::warm(model, &model_path, language.as_deref())?;
 
@@ -166,6 +170,11 @@ impl VoiceActivationSession {
             language,
             vad,
             last_activity: Instant::now(),
+            profile,
+            vad_model: vad_model.to_path_buf(),
+            fed_samples: 0,
+            vad_offset: 0,
+            samples_since_flush: 0,
         })
     }
 
@@ -175,9 +184,34 @@ impl VoiceActivationSession {
         if samples.is_empty() {
             return Ok(Vec::new());
         }
+        let mut segments = Vec::new();
+        if self.fed_samples.saturating_add(samples.len() as u64) > DETECTOR_SAMPLE_LIMIT {
+            segments.append(&mut self.rotate_detector()?);
+        }
         self.vad.accept_waveform(samples);
+        self.fed_samples = self.fed_samples.saturating_add(samples.len() as u64);
+        self.samples_since_flush = self
+            .samples_since_flush
+            .saturating_add(samples.len() as u64);
         self.last_activity = Instant::now();
-        self.drain_segments()
+        if self.samples_since_flush >= MAX_SEGMENT_SAMPLES {
+            self.vad.flush();
+            self.samples_since_flush = 0;
+        }
+        segments.append(&mut self.drain_segments()?);
+        Ok(segments)
+    }
+
+    /// Emit what the current detector still holds, then start a fresh one so the
+    /// i32 sample counter cannot overflow on a very long session.
+    fn rotate_detector(&mut self) -> Result<Vec<VoiceActivationSegment>, String> {
+        self.vad.flush();
+        self.samples_since_flush = 0;
+        let segments = self.drain_segments()?;
+        self.vad_offset = self.vad_offset.saturating_add(self.fed_samples);
+        self.fed_samples = 0;
+        self.vad = build_detector(self.profile, &self.vad_model)?;
+        Ok(segments)
     }
 
     /// Flush any trailing speech and return the remaining segments.
@@ -189,8 +223,9 @@ impl VoiceActivationSession {
 
     fn drain_segments(&mut self) -> Result<Vec<VoiceActivationSegment>, String> {
         let mut segments = Vec::new();
+        let base = self.vad_offset;
         while let Some(segment) = self.vad.front() {
-            let start_sample = segment.start().max(0) as u64;
+            let start_sample = base.saturating_add(segment.start().max(0) as u64);
             let end_sample = start_sample.saturating_add(segment.n().max(0) as u64);
             let transcription = crate::onnx_inference::transcribe_timed(
                 self.model,
@@ -214,6 +249,7 @@ impl VoiceActivationSession {
                     .collect(),
             });
             self.vad.pop();
+            self.samples_since_flush = 0;
         }
         Ok(segments)
     }
@@ -221,6 +257,27 @@ impl VoiceActivationSession {
     fn is_stale(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.last_activity) >= SESSION_IDLE_TTL
     }
+}
+
+fn build_detector(profile: VadProfile, vad_model: &Path) -> Result<VoiceActivityDetector, String> {
+    let silero = SileroVadModelConfig {
+        model: Some(vad_model.to_string_lossy().into_owned()),
+        threshold: profile.threshold,
+        min_silence_duration: profile.min_silence_duration,
+        min_speech_duration: profile.min_speech_duration,
+        window_size: 512,
+        max_speech_duration: profile.max_speech_duration,
+    };
+    let config = VadModelConfig {
+        silero_vad: silero,
+        ten_vad: Default::default(),
+        sample_rate: 16_000,
+        num_threads: 1,
+        provider: Some("cpu".to_owned()),
+        debug: false,
+    };
+    VoiceActivityDetector::create(&config, 30.0)
+        .ok_or_else(|| "failed to create the voice activity detector".to_string())
 }
 
 #[derive(Clone, Default)]

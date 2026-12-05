@@ -94,7 +94,7 @@ const resolveActivationConfig = (): ActivationConfig | null => {
  * Skip when the new phrases are invalid so a bad edit does not stop a working
  * worker.
  */
-const restartVoiceActivationIfEnabled = async (): Promise<void> => {
+export const restartVoiceActivationIfEnabled = async (): Promise<void> => {
   if (!resolveActivationConfig()) return;
   await stopVoiceActivation();
   await startVoiceActivation();
