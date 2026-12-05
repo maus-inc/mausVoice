@@ -193,7 +193,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: write
     steps:
       - name: Checkout source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -229,112 +228,26 @@ jobs:
             build-essential pkg-config cmake \
             libgtk-3-dev "$WEBKIT_PKG" xvfb xauth \
             libayatana-appindicator3-dev librsvg2-dev libasound2-dev libxdo-dev
-      - name: Check Rust formatting (src-tauri)
-        working-directory: apps/desktop/src-tauri
-        continue-on-error: true
+      - name: Check Rust formatting
+        # Every crate, not just the one the tests below run: the deviations that
+        # accumulated were in the pill crates and the transcription bench, and a
+        # gate that only looked at src-tauri would have reported the repo clean.
+        # `rust_windows_pill` is a crate of this repo too, and it is the one with
+        # the most deviations of the six.
+        working-directory: .
+        shell: bash
         run: |
-          cargo fmt --check > /tmp/fmt.out 2>&1
-          rc=$?
-          echo "rc=$rc"
-          head -20 /tmp/fmt.out
-          if [ $rc -ne 0 ]; then
-            {
-              echo "### $(basename "$PWD")"
-              echo '```diff'
-              cat /tmp/fmt.out
-              echo '```'
-            } >> "$GITHUB_WORKSPACE/fmt-report.md"
-            echo "PROBEFAIL $(basename "$PWD") rc=$rc" >> "$GITHUB_WORKSPACE/fmt-failures.txt"
-          fi
-          exit 0
-      - name: Check Rust formatting (rust_pill_shared)
-        working-directory: packages/rust_pill_shared
-        continue-on-error: true
-        run: |
-          cargo fmt --check > /tmp/fmt.out 2>&1
-          rc=$?
-          echo "rc=$rc"
-          head -20 /tmp/fmt.out
-          if [ $rc -ne 0 ]; then
-            {
-              echo "### $(basename "$PWD")"
-              echo '```diff'
-              cat /tmp/fmt.out
-              echo '```'
-            } >> "$GITHUB_WORKSPACE/fmt-report.md"
-            echo "PROBEFAIL $(basename "$PWD") rc=$rc" >> "$GITHUB_WORKSPACE/fmt-failures.txt"
-          fi
-          exit 0
-      - name: Check Rust formatting (rust_gtk_pill)
-        working-directory: packages/rust_gtk_pill
-        continue-on-error: true
-        run: |
-          cargo fmt --check > /tmp/fmt.out 2>&1
-          rc=$?
-          echo "rc=$rc"
-          head -20 /tmp/fmt.out
-          if [ $rc -ne 0 ]; then
-            {
-              echo "### $(basename "$PWD")"
-              echo '```diff'
-              cat /tmp/fmt.out
-              echo '```'
-            } >> "$GITHUB_WORKSPACE/fmt-report.md"
-            echo "PROBEFAIL $(basename "$PWD") rc=$rc" >> "$GITHUB_WORKSPACE/fmt-failures.txt"
-          fi
-          exit 0
-      - name: Check Rust formatting (rust_macos_pill)
-        working-directory: packages/rust_macos_pill
-        continue-on-error: true
-        run: |
-          cargo fmt --check > /tmp/fmt.out 2>&1
-          rc=$?
-          echo "rc=$rc"
-          head -20 /tmp/fmt.out
-          if [ $rc -ne 0 ]; then
-            {
-              echo "### $(basename "$PWD")"
-              echo '```diff'
-              cat /tmp/fmt.out
-              echo '```'
-            } >> "$GITHUB_WORKSPACE/fmt-report.md"
-            echo "PROBEFAIL $(basename "$PWD") rc=$rc" >> "$GITHUB_WORKSPACE/fmt-failures.txt"
-          fi
-          exit 0
-      - name: Check Rust formatting (rust_windows_pill)
-        working-directory: packages/rust_windows_pill
-        continue-on-error: true
-        run: |
-          cargo fmt --check > /tmp/fmt.out 2>&1
-          rc=$?
-          echo "rc=$rc"
-          head -20 /tmp/fmt.out
-          if [ $rc -ne 0 ]; then
-            {
-              echo "### $(basename "$PWD")"
-              echo '```diff'
-              cat /tmp/fmt.out
-              echo '```'
-            } >> "$GITHUB_WORKSPACE/fmt-report.md"
-            echo "PROBEFAIL $(basename "$PWD") rc=$rc" >> "$GITHUB_WORKSPACE/fmt-failures.txt"
-          fi
-          exit 0
-      - name: Report rustfmt results to the pull request
-        if: ${{ always() }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          if [ ! -f "$GITHUB_WORKSPACE/fmt-failures.txt" ]; then
-            echo "all crates formatted"; exit 0
-          fi
-          {
-            echo "rustfmt is not clean on $(git rev-parse --short HEAD):"
-            echo
-            cat "$GITHUB_WORKSPACE/fmt-report.md"
-          } > /tmp/report.md
-          head -c 60000 /tmp/report.md
-          if [ -n "$PR" ]; then gh pr comment "$PR" --body-file /tmp/report.md; fi
+          for crate in \
+            apps/desktop/src-tauri \
+            packages/rust_pill_shared \
+            packages/rust_gtk_pill \
+            packages/rust_macos_pill \
+            packages/rust_windows_pill \
+            packages/rust_transcription; do
+            echo "::group::$crate"
+            (cd "$crate" && cargo fmt --check) || exit 1
+            echo "::endgroup::"
+          done
       - name: Run Rust unit tests
         working-directory: apps/desktop/src-tauri
         env:
