@@ -135,52 +135,67 @@ const alreadyHolds = (
   field: keyof AppTargetChanges,
 ): boolean => (existing[field] ?? null) === (changes[field] ?? null);
 
+/**
+ * Apply one change to an app target row, inside the write queue.
+ *
+ * Named rather than inlined so the queue call site says only what it does --
+ * enqueue this write -- and this function says what the write is: reconcile
+ * against the store, refuse an unregistered app, skip a value the row already
+ * holds, otherwise persist the row with the change applied.
+ */
+const writeAppTargetRow = async (
+  id: string,
+  changes: AppTargetChanges,
+  skipWhenUnchanged: keyof AppTargetChanges | undefined,
+  lease: LocalDataWriteLease,
+): Promise<boolean> => {
+  await reconcileAppTarget(id, lease);
+  const existing = getRec(getAppState().appTargetById, id);
+  if (!existing) {
+    showErrorSnackbar(
+      getIntl().formatMessage({
+        defaultMessage: "This app is not registered.",
+      }),
+    );
+    return false;
+  }
+  if (skipWhenUnchanged && alreadyHolds(existing, changes, skipWhenUnchanged)) {
+    return false;
+  }
+  await persistAppTarget(
+    {
+      id,
+      name: existing.name,
+      toneId: existing.toneId ?? null,
+      iconPath: existing.iconPath ?? null,
+      pasteKeybind: existing.pasteKeybind ?? null,
+      insertionMethod: existing.insertionMethod ?? null,
+      typingSpeedMs: existing.typingSpeedMs ?? null,
+      ...changes,
+    },
+    lease,
+  );
+  return true;
+};
+
 const updateAppTarget = (
   id: string,
   changes: AppTargetChanges,
   /**
    * Skip the write when the row already holds this value.
    *
-   * The comparison happens here, against the row as it stands when the queued
-   * write runs, not against whatever the caller read when it asked. Two takes
-   * can save the same app's style out of order: the later one compares against
-   * the row the earlier one has just written, not against the snapshot it took
-   * at its own stop, which is why this cannot live at the call site.
+   * The comparison happens in `writeAppTargetRow`, against the row as it stands
+   * when the queued write runs, not against whatever the caller read when it
+   * asked. Two takes can save the same app's style out of order: the later one
+   * compares against the row the earlier one has just written, not against the
+   * snapshot it took at its own stop, which is why this cannot live at the call
+   * site.
    */
   skipWhenUnchanged?: keyof AppTargetChanges,
 ): Promise<boolean> =>
-  enqueueAppTargetWrite(async (lease) => {
-    await reconcileAppTarget(id, lease);
-    const existing = getRec(getAppState().appTargetById, id);
-    if (!existing) {
-      showErrorSnackbar(
-        getIntl().formatMessage({
-          defaultMessage: "This app is not registered.",
-        }),
-      );
-      return false;
-    }
-    if (
-      skipWhenUnchanged &&
-      alreadyHolds(existing, changes, skipWhenUnchanged)
-    ) {
-      return false;
-    }
-    await persistAppTarget(
-      {
-        id,
-        name: existing.name,
-        toneId: existing.toneId ?? null,
-        iconPath: existing.iconPath ?? null,
-        pasteKeybind: existing.pasteKeybind ?? null,
-        insertionMethod: existing.insertionMethod ?? null,
-        typingSpeedMs: existing.typingSpeedMs ?? null,
-        ...changes,
-      },
-      lease,
-    );
-    return true;
-  });
+  enqueueAppTargetWrite((lease) =>
+    writeAppTargetRow(id, changes, skipWhenUnchanged, lease),
+  );
 
 const showAppTargetSaveError = () => {
   showErrorSnackbar(
