@@ -3742,6 +3742,16 @@ pub async fn clear_local_data(
     let app_data_dir = app.path().app_data_dir().map_err(|error| {
         format!("Database cleared, but the app data directory could not be inspected: {error}")
     })?;
+    match std::fs::remove_dir_all(app_data_dir.join("voice-activation-samples")) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            log::error!("Failed to delete voice activation samples during clear: {error}");
+            return Err(format!(
+                "Database cleared, but voice activation sample cleanup failed: {error}"
+            ));
+        }
+    }
     crate::db::open::delete_quarantined_databases(&app_data_dir).map_err(|error| {
         log::error!(
             "Failed to delete quarantined database copies in app data dir during clear: {error}"
@@ -13125,14 +13135,26 @@ pub fn voice_activation_start(
         &args.model,
         &args.language,
     )?;
+    let _lease = CAPTURE_LEASE
+        .lock()
+        .map_err(|_| "the microphone is busy".to_owned())?;
+    // Open the warm stream before reading the capture rate. The rate is only
+    // known once the stream is open, and a readiness open may still be in
+    // flight, so reading it first can fail enabling from idle.
+    if let Err(error) = warm.warm_open(Duration::from_millis(200)) {
+        return Err(format!("could not open the microphone: {error}"));
+    }
     // The tap is attached to the warm stream, so the worker must segment and
     // resample at that stream's rate. Prefer it over the recorder's last rate,
     // which can be stale after a device change.
-    let sample_rate = warm
+    let Some(sample_rate) = warm
         .warm_sample_rate()
         .or_else(|| recorder.current_sample_rate())
-        .ok_or_else(|| "the microphone capture rate is unknown".to_owned())?;
-    let (handle, tap) = crate::voice_activation::worker::spawn(
+    else {
+        warm.warm_close();
+        return Err("the microphone capture rate is unknown".to_owned());
+    };
+    let (handle, tap) = match crate::voice_activation::worker::spawn(
         crate::voice_activation::worker::WorkerConfig {
             start_phrase: args.start_phrase,
             stop_phrase: args.stop_phrase,
@@ -13142,14 +13164,13 @@ pub fn voice_activation_start(
         client,
         recorder.inner().clone(),
         app,
-    )?;
-    // The tap only receives audio while the warm stream is open. Open and hold
-    // it here, because the feature promises the microphone stays active while
-    // it is on, and a tap on a closed stream hears nothing.
-    if let Err(error) = warm.warm_open(Duration::from_millis(200)) {
-        handle.stop();
-        return Err(format!("could not open the microphone: {error}"));
-    }
+    ) {
+        Ok(pair) => pair,
+        Err(error) => {
+            warm.warm_close();
+            return Err(error);
+        }
+    };
     // Install the tap under the same lock that replaces the worker, so a stale
     // start that loses the generation check never overwrites a newer tap.
     service.replace_if_current(handle, generation, || warm.set_audio_tap(Some(tap)));
@@ -13163,6 +13184,9 @@ pub fn voice_activation_stop(
     warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
     service: State<'_, crate::voice_activation::service::VoiceActivationState>,
 ) -> Result<(), String> {
+    let _lease = CAPTURE_LEASE
+        .lock()
+        .map_err(|_| "the microphone is busy".to_owned())?;
     // Bump first so an in-flight start fails its replace_if_current check.
     service.bump_generation();
     warm.set_audio_tap(None);
@@ -13204,6 +13228,11 @@ pub struct VoiceActivationTestResult {
     pub detected: bool,
 }
 
+/// Serializes clip capture with start and stop, so a one-off clip cannot remove
+/// or close the stream an activation owns, and an activation cannot replace a
+/// clip mid-capture.
+static CAPTURE_LEASE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Opens the warm microphone for `duration`, collects the audio, and returns it
 /// resampled to 16 kHz. It closes the microphone again unless it was already
 /// held, so a one-off capture never leaves the mic running.
@@ -13211,6 +13240,9 @@ fn capture_clip(
     warm: &dyn crate::platform::WarmCapture,
     duration: Duration,
 ) -> Result<Vec<f32>, String> {
+    let _lease = CAPTURE_LEASE
+        .lock()
+        .map_err(|_| "the microphone is busy".to_owned())?;
     let was_ready = warm.is_ready();
     if !was_ready {
         warm.warm_open(Duration::from_millis(200))?;
@@ -13375,6 +13407,10 @@ pub async fn voice_activation_record_sample(
     if service.status() != "Disabled" {
         return Err("Turn off voice activation before recording a sample.".to_owned());
     }
+    // Capture the write generation before the capture starts, so a clear that
+    // begins during the capture rejects the retained write instead of letting
+    // a sample outlive the wipe.
+    let write_generation = crate::db::local_data_write_gate::current_write_generation();
     let (samples, heard, detected) = capture_and_match(
         Arc::clone(&warm),
         args.sidecar_url,
@@ -13387,6 +13423,13 @@ pub async fn voice_activation_record_sample(
     let id = if args.retain && !samples.is_empty() {
         let id = new_sample_id();
         let wav = crate::voice_activation::sample::encode_wav(&samples, 16_000)?;
+        let Some(generation) = write_generation else {
+            return Err("Local data is being cleared".to_owned());
+        };
+        let _write_guard =
+            crate::db::local_data_write_gate::lock_local_data_write(Some(generation))
+                .await
+                .map_err(|err| err.to_string())?;
         write_sample_file(&app, &id, &wav)?;
         Some(id)
     } else {
