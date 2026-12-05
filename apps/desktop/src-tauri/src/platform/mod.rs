@@ -212,6 +212,15 @@ pub(crate) const MAX_CHUNK_EVENT_SAMPLES: usize = 256 * 1024;
 /// timeline instead of assuming every batch is contiguous.
 pub type ChunkCallback = Arc<dyn Fn(Vec<f32>, u64) + Send + Sync>;
 
+/// A native consumer of captured audio, called on the capture thread with the
+/// block and the absolute index of its first sample.
+///
+/// Voice activation uses this to feed a recognition worker without routing idle
+/// microphone audio through React or Tauri events. It runs on the audio thread,
+/// so an implementation must only hand the block to a bounded queue and must not
+/// block, allocate heavily, or run inference.
+pub type AudioTap = Arc<dyn Fn(&[f32], u64) + Send + Sync>;
+
 /// The pre-warm surface: holding a capture device open between dictations.
 ///
 /// Separate from [`Recorder`] rather than folded into it, because recording and
@@ -286,6 +295,16 @@ pub trait WarmCapture: Send + Sync {
     /// release the device.
     fn is_ready(&self) -> bool;
 
+    /// The capture rate of the held stream, if one is open.
+    ///
+    /// The voice activation worker resamples from this rate to 16 kHz, so a
+    /// wrong value would pitch-shift every phrase it recognises. A held stream
+    /// is already running, so its rate is the one a press will record at, and
+    /// it is the correct source before any recording has started.
+    fn warm_sample_rate(&self) -> Option<u32> {
+        None
+    }
+
     /// Whether a stream is held right now, usable or not.
     ///
     /// This is the structural question, and the exit path is why it exists: a
@@ -317,6 +336,16 @@ pub trait WarmCapture: Send + Sync {
         0
     }
 
+    /// Installs or clears the native voice-activation tap.
+    ///
+    /// The tap is applied to the live stream, and to every stream this manager
+    /// builds afterwards, so a rebuilt device does not silently stop feeding
+    /// recognition. `None` removes it and releases the worker.
+    fn set_audio_tap(&self, _tap: Option<AudioTap>) {}
+
+    /// Drop a wake seed that will never be used.
+    fn clear_wake_seed(&self) {}
+
     /// One readable line of policy and last-start state.
     fn status_line(&self) -> String;
 
@@ -332,6 +361,17 @@ pub trait Recorder: Send + Sync {
         level_callback: Option<LevelCallback>,
         chunk_callback: Option<ChunkCallback>,
     ) -> Result<(), Box<dyn std::error::Error>>;
+    /// Start a recording, dropping samples before `keep_from_sample`, an offset
+    /// in capture-rate samples on the sink's native stream timeline (not the
+    /// 16 kHz recognition timeline).
+    fn start_with_trim(
+        &self,
+        level_callback: Option<LevelCallback>,
+        chunk_callback: Option<ChunkCallback>,
+        _keep_from_sample: Option<u64>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.start(level_callback, chunk_callback)
+    }
     fn stop(&self) -> Result<crate::domain::RecordingResult, Box<dyn std::error::Error>>;
     /// A successful result must contain a sealed buffer. Implementations may
     /// return an explicitly failed capture while physical release is pending.
@@ -359,4 +399,10 @@ pub trait Recorder: Send + Sync {
         None
     }
     fn is_recording(&self) -> bool;
+    /// Provide audio captured after the wake phrase but before the recorder
+    /// starts, on the capture timeline at `sample_rate`. The next
+    /// `start_with_trim` drains it.
+    fn set_wake_seed(&self, _origin: u64, _sample_rate: u32, _samples: Vec<f32>) {}
+    /// Drop a wake seed that will never be used.
+    fn clear_wake_seed(&self) {}
 }

@@ -1,0 +1,573 @@
+import type { VoiceActivationSensitivity } from "@maus-inc/types";
+
+import { getIntl } from "../i18n";
+import { getVoiceActivationRepo } from "../repos";
+import type {
+  RecordedVoiceSample,
+  VoiceActivationTestResult,
+} from "../repos/voice-activation.repo";
+import { getAppState } from "../store";
+import { getLocalTranscriptionSidecarManager } from "../sidecars";
+import type { LocalWhisperModel } from "../utils/local-transcription.utils";
+import { getLogger } from "../utils/log.utils";
+import {
+  getMyUserPreferences,
+  loadMyEffectiveDictationLanguage,
+} from "../utils/user.utils";
+import {
+  capVoiceActivationSamples,
+  DEFAULT_VOICE_ACTIVATION_START_PHRASE,
+  DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
+  effectiveVoiceActivationStartPhrase,
+  effectiveVoiceActivationStopPhrase,
+  parseVoiceActivationSamples,
+  replaceVoiceActivationSampleInList,
+  serializeVoiceActivationSamples,
+  validateVoiceActivationPhrases,
+  type VoiceActivationSample,
+  type VoiceActivationSampleKind,
+} from "../utils/voice-activation.utils";
+import { updateUserPreferences } from "./user-actions-core";
+
+export type { RecordedVoiceSample, VoiceActivationTestResult };
+
+/**
+ * The model that supplies both recognition and token timestamps. SenseVoice is
+ * multilingual, fast, and reports per-token timing, which the phrase boundary
+ * uses instead of a proportional estimate.
+ */
+const VOICE_ACTIVATION_MODEL: LocalWhisperModel = "sense-voice";
+
+const saveError = (): string =>
+  getIntl().formatMessage({
+    defaultMessage:
+      "Failed to save voice activation settings. Please try again.",
+  });
+
+const voiceActivationPreferences = () => getMyUserPreferences(getAppState());
+
+const isVoiceActivationEnabled = (): boolean =>
+  voiceActivationPreferences()?.voiceActivationEnabled === true;
+
+/**
+ * Pins the sidecar for as long as the worker runs, so a long silence cannot let
+ * the idle dispose kill the process the worker posts segments to.
+ */
+let activationLease: (() => void) | null = null;
+
+const releaseActivationLease = (): void => {
+  activationLease?.();
+  activationLease = null;
+};
+
+type ActivationConfig = {
+  startPhrase: string;
+  stopPhrase: string;
+  sensitivity: VoiceActivationSensitivity;
+};
+
+/**
+ * The config to arm the worker with, or null when activation is off or the
+ * phrases are invalid. Start and restart share this gate so a bad edit never
+ * stops a working worker.
+ */
+const resolveActivationConfig = (): ActivationConfig | null => {
+  if (!isVoiceActivationEnabled()) return null;
+  const preferences = voiceActivationPreferences();
+  const startPhrase = effectiveVoiceActivationStartPhrase(
+    preferences?.voiceActivationStartPhrase,
+  );
+  const stopPhrase = effectiveVoiceActivationStopPhrase(
+    preferences?.voiceActivationStopPhrase,
+  );
+  if (validateVoiceActivationPhrases(startPhrase, stopPhrase)) return null;
+  return {
+    startPhrase,
+    stopPhrase,
+    sensitivity: preferences?.voiceActivationSensitivity ?? "balanced",
+  };
+};
+
+/**
+ * Restart the worker so it picks up a new phrase or sensitivity. The worker
+ * reads these at startup, so persisting alone leaves the running one stale.
+ * Skip when the new phrases are invalid so a bad edit does not stop a working
+ * worker.
+ */
+export const restartVoiceActivationIfEnabled = async (): Promise<void> => {
+  if (!resolveActivationConfig()) return;
+  await stopVoiceActivation();
+  await startVoiceActivation();
+};
+
+export const setVoiceActivationEnabled = async (
+  enabled: boolean,
+): Promise<boolean> => {
+  await updateUserPreferences((preferences) => {
+    preferences.voiceActivationEnabled = enabled;
+    if (!enabled) return;
+    // Persist the defaults so the stored phrases match what the worker uses
+    // when the user enables the feature without editing the fields.
+    if (!preferences.voiceActivationStartPhrase?.trim()) {
+      preferences.voiceActivationStartPhrase =
+        DEFAULT_VOICE_ACTIVATION_START_PHRASE;
+    }
+    if (!preferences.voiceActivationStopPhrase?.trim()) {
+      preferences.voiceActivationStopPhrase =
+        DEFAULT_VOICE_ACTIVATION_STOP_PHRASE;
+    }
+  }, saveError());
+  if (!enabled) {
+    await stopVoiceActivation();
+    return true;
+  }
+  const started = await startVoiceActivation();
+  if (!started) {
+    // Roll back so the toggle never reports "on" while recognition is not
+    // running, and release the microphone if a partial start held it.
+    await updateUserPreferences((preferences) => {
+      preferences.voiceActivationEnabled = false;
+    }, saveError());
+    await stopVoiceActivation().catch(() => undefined);
+    return false;
+  }
+  return true;
+};
+
+export const setVoiceActivationStartPhrase = async (
+  phrase: string,
+): Promise<void> => {
+  await updateUserPreferences((preferences) => {
+    preferences.voiceActivationStartPhrase = phrase.trim() || null;
+  }, saveError());
+  await restartVoiceActivationIfEnabled();
+};
+
+export const setVoiceActivationStopPhrase = async (
+  phrase: string,
+): Promise<void> => {
+  await updateUserPreferences((preferences) => {
+    preferences.voiceActivationStopPhrase = phrase.trim() || null;
+  }, saveError());
+  await restartVoiceActivationIfEnabled();
+};
+
+/**
+ * Restores both phrases in one preference write, so a reset cannot leave the
+ * pair half updated or restart the worker twice.
+ */
+export const resetVoiceActivationPhrases = async (): Promise<void> => {
+  await updateUserPreferences((preferences) => {
+    preferences.voiceActivationStartPhrase =
+      DEFAULT_VOICE_ACTIVATION_START_PHRASE;
+    preferences.voiceActivationStopPhrase =
+      DEFAULT_VOICE_ACTIVATION_STOP_PHRASE;
+  }, saveError());
+  await restartVoiceActivationIfEnabled();
+};
+
+export const setVoiceActivationSensitivity = async (
+  sensitivity: VoiceActivationSensitivity,
+): Promise<void> => {
+  await updateUserPreferences((preferences) => {
+    preferences.voiceActivationSensitivity = sensitivity;
+  }, saveError());
+  await restartVoiceActivationIfEnabled();
+};
+
+export const setVoiceActivationVisualFeedback = async (
+  enabled: boolean,
+): Promise<void> => {
+  await updateUserPreferences((preferences) => {
+    preferences.voiceActivationVisualFeedback = enabled;
+  }, saveError());
+};
+
+export const setVoiceActivationAudibleFeedback = async (
+  enabled: boolean,
+): Promise<void> => {
+  await updateUserPreferences((preferences) => {
+    preferences.voiceActivationAudibleFeedback = enabled;
+  }, saveError());
+};
+
+type PreparedModel = { sidecarUrl: string; model: string };
+
+/**
+ * Resolves the sidecar URL and makes sure the local model is present. Shared by
+ * the start path and the phrase test so both fail the same way.
+ */
+const prepareLocalModel = async (): Promise<PreparedModel | null> => {
+  const sidecar = getLocalTranscriptionSidecarManager();
+  const sidecarUrl = await sidecar.getBaseUrl();
+  const modelStatus = await sidecar.getModelStatus({
+    model: VOICE_ACTIVATION_MODEL,
+    preferGpu: false,
+  });
+  if (!modelStatus.downloaded || !modelStatus.valid) {
+    try {
+      const status = await sidecar.downloadModel({
+        model: VOICE_ACTIVATION_MODEL,
+        preferGpu: false,
+      });
+      // A paused or cancelled download returns null; starting the worker on an
+      // unusable model would report activation as enabled with nothing behind it.
+      if (!status) {
+        getLogger().warning(
+          `Voice activation could not prepare the ${VOICE_ACTIVATION_MODEL} model: the download did not complete`,
+        );
+        return null;
+      }
+    } catch (error) {
+      getLogger().warning(
+        `Voice activation could not prepare the ${VOICE_ACTIVATION_MODEL} model: ${error}`,
+      );
+      return null;
+    }
+  }
+  return { sidecarUrl, model: VOICE_ACTIVATION_MODEL };
+};
+
+async function startVoiceActivationInner(): Promise<boolean> {
+  const config = resolveActivationConfig();
+  if (!config) return false;
+  try {
+    // Pin the sidecar before resolving its URL so it cannot idle-dispose
+    // between prepare and start, leaving the worker on a dead port.
+    activationLease ??=
+      await getLocalTranscriptionSidecarManager().acquireActivationLease();
+    const prepared = await prepareLocalModel();
+    // A disable may land while the sidecar URL resolves, so re-check before
+    // start to avoid recognition beginning after the user turned it off.
+    if (!prepared || !isVoiceActivationEnabled()) {
+      releaseActivationLease();
+      return false;
+    }
+    // SenseVoice is multilingual and maps an unsupported code to auto, so the
+    // user's dictation language is safe to pass and non-English phrases work.
+    const language = await loadMyEffectiveDictationLanguage(getAppState());
+    await getVoiceActivationRepo().start({
+      sidecarUrl: prepared.sidecarUrl,
+      model: prepared.model,
+      language,
+      startPhrase: config.startPhrase,
+      stopPhrase: config.stopPhrase,
+      sensitivity: config.sensitivity,
+    });
+    return true;
+  } catch (error) {
+    releaseActivationLease();
+    getLogger().error(`Voice activation could not start: ${error}`);
+    return false;
+  }
+}
+
+let startInFlight: Promise<boolean> | null = null;
+
+/**
+ * Coalesces concurrent starts. Two callers that both saw no lease could each
+ * acquire one and overwrite the slot, leaking the first, so a start already in
+ * flight is shared instead of duplicated.
+ */
+const startVoiceActivation = (): Promise<boolean> => {
+  if (startInFlight) return startInFlight;
+  startInFlight = startVoiceActivationInner().finally(() => {
+    startInFlight = null;
+  });
+  return startInFlight;
+};
+
+/**
+ * Re-arms the worker after a restart.
+ *
+ * The preference survives the process, the worker does not, so startup has to
+ * start recognition again. Without this the toggle reads on while nothing
+ * listens. A failed start leaves the preference alone, because the model or the
+ * microphone may not be ready yet, and the status chip reports the real state.
+ */
+export const restoreVoiceActivation = async (): Promise<void> => {
+  if (!isVoiceActivationEnabled()) return;
+  const started = await startVoiceActivation();
+  if (!started) {
+    getLogger().warning("Voice activation could not be restored on startup.");
+  }
+};
+
+/**
+ * Records a short clip from the microphone and runs the local matcher on it, so
+ * the user can confirm a phrase is recognised before enabling voice activation.
+ */
+export const testVoiceActivationPhrase = async (
+  phrase: string,
+  durationMs = 4_000,
+): Promise<VoiceActivationTestResult> => {
+  const trimmed = phrase.trim();
+  if (!trimmed) {
+    throw new Error(
+      getIntl().formatMessage({ defaultMessage: "Enter a phrase to test." }),
+    );
+  }
+  const prepared = await prepareLocalModel();
+  if (!prepared) {
+    throw new Error(
+      getIntl().formatMessage({
+        defaultMessage: "The local model is not ready. Try again.",
+      }),
+    );
+  }
+  return getVoiceActivationRepo().testPhrase({
+    sidecarUrl: prepared.sidecarUrl,
+    model: prepared.model,
+    phrase: trimmed,
+    durationMs,
+  });
+};
+
+export const setVoiceActivationRetainSamples = async (
+  enabled: boolean,
+): Promise<void> => {
+  await updateUserPreferences((preferences) => {
+    preferences.voiceActivationRetainSamples = enabled;
+  }, saveError());
+};
+
+/**
+ * Records one clip and writes it to disk. The caller decides whether the
+ * descriptor is appended or swapped in, so a replacement cannot push out an
+ * unrelated clip at the cap.
+ */
+const captureVoiceActivationSample = async (
+  phrase: string,
+  durationMs: number,
+): Promise<{ recorded: RecordedVoiceSample; trimmed: string }> => {
+  const trimmed = phrase.trim();
+  if (!trimmed) {
+    throw new Error(
+      getIntl().formatMessage({ defaultMessage: "Enter a phrase to record." }),
+    );
+  }
+  const prepared = await prepareLocalModel();
+  if (!prepared) {
+    throw new Error(
+      getIntl().formatMessage({
+        defaultMessage: "The local model is not ready. Try again.",
+      }),
+    );
+  }
+  const retain =
+    voiceActivationPreferences()?.voiceActivationRetainSamples ?? true;
+  const recorded = await getVoiceActivationRepo().recordSample({
+    sidecarUrl: prepared.sidecarUrl,
+    model: prepared.model,
+    phrase: trimmed,
+    durationMs,
+    retain,
+  });
+  return { recorded, trimmed };
+};
+
+/**
+ * Writes the descriptor for a recorded clip. A failed preference write deletes
+ * the clip, because a WAV with no descriptor can never be replayed or removed
+ * from the settings. A replacement swaps the old descriptor in the same write,
+ * so the cap never drops a clip the user did not touch.
+ */
+const persistRecordedSample = async (
+  recorded: RecordedVoiceSample,
+  kind: VoiceActivationSampleKind,
+  phrase: string,
+  replaceId?: string,
+): Promise<void> => {
+  const id = recorded.id;
+  if (!id) return;
+  const descriptor: VoiceActivationSample = {
+    id,
+    kind,
+    durationMs: recorded.durationMs,
+    createdAt: Date.now(),
+    phrase,
+    detected: recorded.detected,
+    transcript: recorded.heard,
+  };
+  let overflow: VoiceActivationSample[] = [];
+  try {
+    await updateUserPreferences((preferences) => {
+      const samples = parseVoiceActivationSamples(
+        preferences.voiceActivationSamples,
+      );
+      const capped = replaceId
+        ? replaceVoiceActivationSampleInList(samples, replaceId, descriptor)
+        : capVoiceActivationSamples([...samples, descriptor]);
+      overflow = capped.overflow;
+      preferences.voiceActivationSamples = serializeVoiceActivationSamples(
+        capped.keep,
+      );
+    }, saveError());
+  } catch (error) {
+    await getVoiceActivationRepo()
+      .deleteSample(id)
+      .catch((deleteError) => {
+        getLogger().warning(
+          `Failed to delete an unsaved voice activation sample: ${deleteError}`,
+        );
+      });
+    throw error;
+  }
+  await Promise.all(
+    overflow.map((stale) =>
+      getVoiceActivationRepo()
+        .deleteSample(stale.id)
+        .catch((error) => {
+          getLogger().warning(
+            `Failed to delete an overflowed voice activation sample: ${error}`,
+          );
+        }),
+    ),
+  );
+};
+
+/**
+ * Records a pronunciation sample and keeps it on disk when the user chose to
+ * retain samples, appending its descriptor to the preference. The matcher does
+ * not train on samples, so this only stores the clip for replay and re-testing.
+ */
+export const recordVoiceActivationSample = async (
+  kind: VoiceActivationSampleKind,
+  phrase: string,
+  durationMs = 4_000,
+): Promise<RecordedVoiceSample> => {
+  const { recorded, trimmed } = await captureVoiceActivationSample(
+    phrase,
+    durationMs,
+  );
+  await persistRecordedSample(recorded, kind, trimmed);
+  return recorded;
+};
+
+export const deleteVoiceActivationSample = async (
+  id: string,
+): Promise<void> => {
+  // Remove the descriptor before the file, so a failed save leaves both in
+  // place instead of a descriptor that points at a deleted clip.
+  await updateUserPreferences((preferences) => {
+    const samples = parseVoiceActivationSamples(
+      preferences.voiceActivationSamples,
+    );
+    preferences.voiceActivationSamples = serializeVoiceActivationSamples(
+      samples.filter((sample) => sample.id !== id),
+    );
+  }, saveError());
+  await getVoiceActivationRepo()
+    .deleteSample(id)
+    .catch((error) => {
+      getLogger().warning(
+        `Failed to delete a voice activation sample file: ${error}`,
+      );
+    });
+};
+
+/**
+ * Records a fresh clip for a phrase and swaps it in for the clip it replaces,
+ * so the count stays the same and no unrelated clip is dropped at the cap.
+ */
+export const replaceVoiceActivationSample = async (
+  kind: VoiceActivationSampleKind,
+  phrase: string,
+  previousId: string,
+  durationMs = 4_000,
+): Promise<RecordedVoiceSample> => {
+  const { recorded, trimmed } = await captureVoiceActivationSample(
+    phrase,
+    durationMs,
+  );
+  await persistRecordedSample(recorded, kind, trimmed, previousId);
+  if (recorded.id) {
+    await getVoiceActivationRepo()
+      .deleteSample(previousId)
+      .catch((error) => {
+        getLogger().warning(
+          `Failed to delete the replaced voice activation sample: ${error}`,
+        );
+      });
+  }
+  return recorded;
+};
+
+/**
+ * Re-tags saved clips with the phrase they were just used to configure, so a
+ * clip recorded against a draft phrase is not marked stale once the derived
+ * phrase is saved.
+ */
+export const retagVoiceActivationSamples = async (
+  ids: string[],
+  phrase: string,
+): Promise<void> => {
+  if (ids.length === 0) return;
+  const idSet = new Set(ids);
+  await updateUserPreferences((preferences) => {
+    const samples = parseVoiceActivationSamples(
+      preferences.voiceActivationSamples,
+    );
+    preferences.voiceActivationSamples = serializeVoiceActivationSamples(
+      samples.map((sample) =>
+        idSet.has(sample.id)
+          ? { ...sample, phrase, detected: undefined }
+          : sample,
+      ),
+    );
+  }, saveError());
+};
+
+/**
+ * Deletes every saved clip and clears the descriptor list in one preference
+ * write. Deleting each clip through `deleteVoiceActivationSample` in parallel
+ * would race on the same list, so one write owns the clear.
+ */
+export const clearVoiceActivationSamples = async (): Promise<void> => {
+  const samples = parseVoiceActivationSamples(
+    voiceActivationPreferences()?.voiceActivationSamples,
+  );
+  const deletedIds = new Set(samples.map((sample) => sample.id));
+  // Commit the descriptor removal before deleting the files, so a failed save
+  // leaves both the descriptors and the files intact. Filtering by the ids
+  // captured here keeps a clip recorded while the clear runs.
+  await updateUserPreferences((preferences) => {
+    const current = parseVoiceActivationSamples(
+      preferences.voiceActivationSamples,
+    );
+    preferences.voiceActivationSamples = serializeVoiceActivationSamples(
+      current.filter((sample) => !deletedIds.has(sample.id)),
+    );
+  }, saveError());
+  await Promise.all(
+    samples.map((sample) =>
+      getVoiceActivationRepo()
+        .deleteSample(sample.id)
+        .catch((error) => {
+          getLogger().warning(
+            `Failed to delete a voice activation sample: ${error}`,
+          );
+        }),
+    ),
+  );
+};
+
+export const loadVoiceActivationSampleAudio = async (
+  id: string,
+): Promise<Blob> => {
+  const bytes = await getVoiceActivationRepo().sampleAudio(id);
+  return new Blob([new Uint8Array(bytes)], { type: "audio/wav" });
+};
+
+async function stopVoiceActivation(): Promise<void> {
+  releaseActivationLease();
+  await getVoiceActivationRepo().stop();
+}
+
+/**
+ * Tell the worker a wake was rejected because the renderer's own controller
+ * already owns the take, so it returns to armed without touching that take.
+ */
+export const declineVoiceActivationWake = async (): Promise<void> => {
+  await getVoiceActivationRepo().decline();
+};

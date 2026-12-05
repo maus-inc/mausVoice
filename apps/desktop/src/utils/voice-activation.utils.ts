@@ -1,0 +1,316 @@
+export const MIN_VOICE_ACTIVATION_PHRASE_CHARS = 2;
+export const MAX_VOICE_ACTIVATION_PHRASE_CHARS = 64;
+
+/**
+ * Retained sample cap. Each clip is a short WAV on disk, so this bounds both
+ * the descriptor list and the total audio the feature keeps. The newest clips
+ * win when the cap is reached.
+ */
+export const MAX_VOICE_ACTIVATION_SAMPLES = 10;
+
+/**
+ * Splits a sample list into what to keep and what the cap pushes out. The
+ * newest clips win, and the caller deletes the overflow files after the
+ * preference write succeeds.
+ */
+export const capVoiceActivationSamples = (
+  samples: VoiceActivationSample[],
+): { keep: VoiceActivationSample[]; overflow: VoiceActivationSample[] } => {
+  const keep = samples.slice(-MAX_VOICE_ACTIVATION_SAMPLES);
+  return { keep, overflow: samples.slice(0, samples.length - keep.length) };
+};
+
+/**
+ * Swaps one descriptor for a fresh clip, then applies the cap. The replaced
+ * descriptor is removed before the cap runs, so replacing at the limit cannot
+ * drop a clip the user did not choose to replace.
+ */
+export const replaceVoiceActivationSampleInList = (
+  samples: VoiceActivationSample[],
+  previousId: string,
+  descriptor: VoiceActivationSample,
+): { keep: VoiceActivationSample[]; overflow: VoiceActivationSample[] } =>
+  capVoiceActivationSamples([
+    ...samples.filter((sample) => sample.id !== previousId),
+    descriptor,
+  ]);
+
+/**
+ * Phrases used when none is stored, so the feature works on first run instead
+ * of showing an enable switch that is disabled with no explanation. "Hey Maus"
+ * is the product name, which a person is unlikely to say by accident.
+ */
+export const DEFAULT_VOICE_ACTIVATION_START_PHRASE = "Hey Maus";
+export const DEFAULT_VOICE_ACTIVATION_STOP_PHRASE = "Stop listening";
+
+export const effectiveVoiceActivationStartPhrase = (
+  value: string | null | undefined,
+): string => value?.trim() || DEFAULT_VOICE_ACTIVATION_START_PHRASE;
+
+export const effectiveVoiceActivationStopPhrase = (
+  value: string | null | undefined,
+): string => value?.trim() || DEFAULT_VOICE_ACTIVATION_STOP_PHRASE;
+
+/** Unicode letters, marks and digits, the characters a phrase keeps. */
+const WORD_CLASS = String.raw`\p{L}\p{M}\p{N}`;
+/**
+ * A word boundary: anything that is not a letter, mark, digit, apostrophe or
+ * hyphen. Matching on this instead of `\W` keeps an accented letter adjacent to
+ * a phrase from being read as a boundary, so a phrase is only stripped when it
+ * is a whole word.
+ */
+const NON_WORD = `[^${WORD_CLASS}'-]`;
+/** A run of separators between two phrase words; apostrophe and hyphen count. */
+const WORD_GAP = `[^${WORD_CLASS}]+`;
+/** CJK script characters, which separate words without using spaces. */
+const CJK_CLASS = String.raw`\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}`;
+/**
+ * A single CJK character. Trimming treats a CJK edge as a word boundary even
+ * though CJK is a letter, because CJK does not use spaces, so an English phrase
+ * glued to CJK is a whole-word match there. It is asserted with a lookaround
+ * rather than consumed, so the CJK speech next to the phrase is kept.
+ * `normalizePhrase` keeps CJK as word characters, so CJK phrases remain
+ * configurable; only trimming treats the script edge as a boundary.
+ */
+const CJK_ONE = `[${CJK_CLASS}]`;
+
+export type VoiceActivationPhraseError =
+  | "empty-start"
+  | "empty-stop"
+  | "no-letters"
+  | "same"
+  | "too-short"
+  | "too-long";
+
+/**
+ * Composes to NFC, lowercases, and replaces every punctuation run with one
+ * space.
+ *
+ * The detector compares text, so "Hey, Maus!" and "hey maus" have to be the
+ * same phrase, and a decomposed accent has to match its precomposed spelling.
+ * Apostrophes and hyphens stay because they are part of words such as "don't"
+ * and "start-stop".
+ */
+const APOSTROPHES = /[\u2018\u2019\u02BC\uFF07]/g;
+
+export const normalizePhrase = (input: string): string =>
+  input
+    .normalize("NFC")
+    .replace(APOSTROPHES, "'")
+    .replace(/[^\p{L}\p{M}\p{N}'-]+/gu, " ")
+    .trim()
+    .toLowerCase();
+
+type PhraseProblem = "empty" | "too-short" | "too-long" | "no-letters";
+
+/** The first problem with one normalized phrase, or null when it is usable. */
+const phraseProblem = (normalized: string): PhraseProblem | null => {
+  if (!normalized) return "empty";
+  const length = [...normalized].length;
+  if (length < MIN_VOICE_ACTIVATION_PHRASE_CHARS) return "too-short";
+  if (length > MAX_VOICE_ACTIVATION_PHRASE_CHARS) return "too-long";
+  if (!/[\p{L}\p{N}]/u.test(normalized)) return "no-letters";
+  return null;
+};
+
+/**
+ * Whether one phrase is usable on its own, ignoring the other phrase.
+ *
+ * The setup checklist marks each step done as its phrase becomes usable, and
+ * the phrase inputs mark only the field that is wrong, so both read the same
+ * rule the pair validation uses instead of re-deriving it.
+ */
+export const isVoiceActivationPhraseUsable = (value: string): boolean =>
+  phraseProblem(normalizePhrase(value)) === null;
+
+/** Returns the first problem with the pair, or null when it is usable. */
+export const validateVoiceActivationPhrases = (
+  start: string,
+  stop: string,
+): VoiceActivationPhraseError | null => {
+  const normalizedStart = normalizePhrase(start);
+  const normalizedStop = normalizePhrase(stop);
+  const startProblem = phraseProblem(normalizedStart);
+  if (startProblem) {
+    return startProblem === "empty" ? "empty-start" : startProblem;
+  }
+  const stopProblem = phraseProblem(normalizedStop);
+  if (stopProblem) {
+    return stopProblem === "empty" ? "empty-stop" : stopProblem;
+  }
+  if (normalizedStart === normalizedStop) return "same";
+  return null;
+};
+
+const escapeRegExp = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+
+const phrasePattern = (phrase: string): string | null => {
+  const normalized = normalizePhrase(phrase);
+  if (!normalized) return null;
+  return normalized.split(" ").map(escapeRegExp).join(WORD_GAP);
+};
+
+export type VoiceActivationTrim = {
+  text: string;
+  stopped: boolean;
+};
+
+/**
+ * Removes a leading start phrase and a trailing stop phrase from a transcript.
+ *
+ * The phrases match on their normalised form but are removed from the original
+ * text, so the remaining words keep their punctuation and casing. `stopped`
+ * reports whether the stop phrase closed the utterance.
+ */
+const removeSpans = (text: string, spans: Array<[number, number]>): string => {
+  if (spans.length === 0) return text;
+  const merged: Array<[number, number]> = [];
+  for (const [start, end] of [...spans].sort((a, b) => a[0] - b[0])) {
+    const last = merged.at(-1);
+    if (last && start <= last[1]) {
+      last[1] = Math.max(last[1], end);
+    } else {
+      merged.push([start, end]);
+    }
+  }
+  let result = "";
+  let cursor = 0;
+  for (const [start, end] of merged) {
+    result += text.slice(cursor, start);
+    cursor = Math.max(cursor, end);
+  }
+  return result + text.slice(cursor);
+};
+
+export const trimVoiceActivationPhrases = (
+  transcript: string,
+  startPhrase: string,
+  stopPhrase: string,
+): VoiceActivationTrim => {
+  const text = transcript.normalize("NFC");
+  const matchText = text.replace(APOSTROPHES, "'");
+  const spans: Array<[number, number]> = [];
+  let stopped = false;
+  const stopPattern = phrasePattern(stopPhrase);
+  if (stopPattern) {
+    const stopRegex = new RegExp(
+      `(?:^|${NON_WORD}+|(?<=${CJK_ONE}))${stopPattern}${NON_WORD}*$`,
+      "iu",
+    );
+    const match = stopRegex.exec(matchText);
+    if (match) {
+      spans.push([match.index, match.index + match[0].length]);
+      stopped = true;
+    }
+  }
+  const startPattern = phrasePattern(startPhrase);
+  if (startPattern) {
+    const startRegex = new RegExp(
+      `^${NON_WORD}*${startPattern}(?:${NON_WORD}+|(?=${CJK_ONE})|$)`,
+      "iu",
+    );
+    const match = startRegex.exec(matchText);
+    if (match) {
+      spans.push([match.index, match.index + match[0].length]);
+    }
+  }
+  return { text: removeSpans(text, spans).trim(), stopped };
+};
+
+export type VoiceActivationPhrases = {
+  startPhrase: string;
+  stopPhrase: string;
+};
+
+export type VoiceActivationSampleKind = "start" | "stop";
+
+export type VoiceActivationSample = {
+  id: string;
+  kind: VoiceActivationSampleKind;
+  durationMs: number;
+  createdAt: number;
+  /** The phrase the clip was recorded for. Absent on clips saved before this field existed. */
+  phrase?: string;
+  /** Whether the clip was recognised as the phrase when it was recorded. */
+  detected?: boolean;
+  /** What the local model heard in the clip. */
+  transcript?: string;
+};
+
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+const isOptionalString = (value: unknown): boolean =>
+  value === undefined || typeof value === "string";
+const isOptionalBoolean = (value: unknown): boolean =>
+  value === undefined || typeof value === "boolean";
+const isSampleKind = (value: unknown): boolean =>
+  value === "start" || value === "stop";
+
+const isSample = (value: unknown): value is VoiceActivationSample => {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.id === "string" &&
+    isSampleKind(candidate.kind) &&
+    isFiniteNumber(candidate.durationMs) &&
+    isFiniteNumber(candidate.createdAt) &&
+    isOptionalString(candidate.phrase) &&
+    isOptionalBoolean(candidate.detected) &&
+    isOptionalString(candidate.transcript)
+  );
+};
+
+/**
+ * Whether a retained clip was recorded for the phrase now configured. Clips
+ * saved before the phrase was stored carry no phrase and match anything, so an
+ * upgrade does not mark existing recordings stale.
+ */
+export const sampleMatchesPhrase = (
+  sample: VoiceActivationSample,
+  phrase: string,
+): boolean =>
+  sample.phrase === undefined ||
+  normalizePhrase(sample.phrase) === normalizePhrase(phrase);
+
+/**
+ * Reads the retained-sample descriptor list. A malformed row is treated as
+ * empty rather than crashing settings: the audio files are separate, so a bad
+ * descriptor can be discarded without losing the recordings.
+ */
+export const parseVoiceActivationSamples = (
+  value: string | null | undefined,
+): VoiceActivationSample[] => {
+  if (!value) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter(isSample) : [];
+  } catch {
+    return [];
+  }
+};
+
+export const serializeVoiceActivationSamples = (
+  samples: VoiceActivationSample[],
+): string => JSON.stringify(samples);
+
+/**
+ * Picks the phrase that the most recordings transcribed to. Ties keep the
+ * earliest recording, so the order the user recorded in decides the result.
+ */
+export const derivePhraseFromTranscripts = (transcripts: string[]): string => {
+  const counts = new Map<string, { text: string; count: number }>();
+  for (const raw of transcripts) {
+    const text = raw.trim();
+    const key = normalizePhrase(text);
+    if (!key) continue;
+    const entry = counts.get(key);
+    if (entry) entry.count += 1;
+    else counts.set(key, { text, count: 1 });
+  }
+  let best: { text: string; count: number } | null = null;
+  for (const entry of counts.values()) {
+    if (!best || entry.count > best.count) best = entry;
+  }
+  return best?.text ?? "";
+};

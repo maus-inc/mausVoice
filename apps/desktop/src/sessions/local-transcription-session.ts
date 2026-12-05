@@ -18,6 +18,7 @@ import {
   collectDictionaryEntries,
 } from "../utils/prompt.utils";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
+import type { VoiceActivationPhrases } from "../utils/voice-activation.utils";
 import {
   listenToAudioChunks,
   matchesAudioChunkAdmission,
@@ -46,6 +47,8 @@ const ASSUMED_STARTUP_SAMPLE_RATE = 48_000;
 type LocalSessionContext = {
   prompt: string;
   hallucinationFilterEnabled: boolean;
+  activationOrigin: boolean;
+  activationPhrases: VoiceActivationPhrases | null;
 };
 
 /**
@@ -89,6 +92,8 @@ export class LocalTranscriptionSession implements TranscriptionSession {
 
   constructor(
     private readonly getAdmission: () => AudioChunkAdmission | null,
+    private readonly activationOrigin = false,
+    private readonly activationPhrases: VoiceActivationPhrases | null = null,
   ) {}
 
   // Capture emits chunks as soon as the microphone opens and Tauri does not
@@ -134,10 +139,14 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       // Snapshot before anything below can fail, so the whole-recording
       // fallback records the same filter choice and prompt the spans would
       // have used rather than a preference the user may have changed since.
+      const activationOrigin = this.activationOrigin;
+      const activationPhrases = this.activationPhrases;
       this.context = {
         prompt,
         hallucinationFilterEnabled:
           state.userPrefs?.hallucinationFilterEnabled !== false,
+        activationOrigin,
+        activationPhrases,
       };
       const { hallucinationFilterEnabled } = this.context;
 
@@ -152,6 +161,8 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       const pretranscriber = createActionPretranscriber(sampleRate, {
         config: LOCAL_PRETRANSCRIPTION,
         hallucinationFilterEnabled,
+        activationOrigin,
+        activationPhrases,
         selectText: (result) => result.sanitizedTranscript,
       });
       this.pretranscriber = pretranscriber;
@@ -372,6 +383,8 @@ export class LocalTranscriptionSession implements TranscriptionSession {
         samples: payloadSamples,
         sampleRate: rate,
         hallucinationFilterEnabled: this.context?.hallucinationFilterEnabled,
+        activationOrigin: this.context?.activationOrigin ?? false,
+        activationPhrases: this.context?.activationPhrases ?? null,
         signal: this.abortScope.signal,
       });
       getLogger().info(
@@ -379,7 +392,13 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       );
 
       return {
-        rawTranscript: result.rawTranscript,
+        // The pretranscription path delivers `sanitizedTranscript`, which has
+        // the wake and stop phrases trimmed. The whole-recording fallback must
+        // deliver the same text, or a voice-activated take that falls back keeps
+        // the spoken phrases in the transcript.
+        rawTranscript: this.context?.activationOrigin
+          ? result.sanitizedTranscript
+          : result.rawTranscript,
         metadata: result.metadata,
         warnings: [...warnings, ...result.warnings],
       };

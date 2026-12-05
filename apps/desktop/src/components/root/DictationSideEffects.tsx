@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { type UnlistenFn } from "@tauri-apps/api/event";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AppTarget } from "@maus-inc/types";
 import { delayed } from "@maus-inc/utilities";
@@ -17,6 +17,7 @@ import {
   sendChatMessage,
 } from "../../actions/chat.actions";
 import { refreshMember } from "../../actions/member.actions";
+import { declineVoiceActivationWake } from "../../actions/voice-activation.actions";
 import { withAssistantMode } from "../../actions/assistant-mode.actions";
 import {
   getFastStyleTruncationMessage,
@@ -185,6 +186,12 @@ import {
 } from "../../utils/tone.utils";
 import { withTimeout } from "../../utils/timeout.utils";
 import {
+  effectiveVoiceActivationStartPhrase,
+  effectiveVoiceActivationStopPhrase,
+  trimVoiceActivationPhrases,
+  type VoiceActivationPhrases,
+} from "../../utils/voice-activation.utils";
+import {
   getEffectivePillVisibility,
   getIsDictationUnlocked,
   getIsOnboarded,
@@ -207,6 +214,172 @@ const reportConversationOpenFailure = (error: unknown): void => {
     `Failed to open the conversation: ${error instanceof Error ? error.message : String(error)}`,
   );
 };
+
+type ActivationCue = "start" | "stop";
+
+const playActivationCue = (
+  cue: ActivationCue,
+  currentCue: ActivationCue | null,
+  audible: boolean | undefined,
+): void => {
+  if (currentCue !== cue || audible !== false) {
+    tryPlayAudioChime(
+      cue === "start" ? "start_recording_clip" : "stop_recording_clip",
+    );
+  }
+};
+
+const currentAudibleFeedback = (): boolean | undefined =>
+  getMyUserPreferences(getAppState())?.voiceActivationAudibleFeedback;
+
+const currentVisualFeedback = (): boolean | undefined =>
+  getMyUserPreferences(getAppState())?.voiceActivationVisualFeedback;
+
+const revealPillForActivityIfHidden = async (): Promise<void> => {
+  if (
+    getEffectivePillVisibility(
+      getAppState().userPrefs?.dictationPillVisibility,
+    ) !== "hidden"
+  ) {
+    return;
+  }
+  try {
+    await invoke("set_pill_visibility", { visibility: "while_active" });
+  } catch (error) {
+    getLogger().error(`Failed to reveal pill: ${error}`);
+  }
+};
+
+const revealPillForVisualCue = async (
+  revealPill: () => Promise<void>,
+): Promise<void> => {
+  if (currentVisualFeedback() !== false) {
+    await revealPill();
+  }
+};
+
+const consumeActivationCue = (
+  cue: ActivationCue,
+  cueRef: { current: ActivationCue | null },
+): void => {
+  playActivationCue(cue, cueRef.current, currentAudibleFeedback());
+  cueRef.current = null;
+};
+
+type VoiceActivationController = Pick<
+  ActivationController,
+  "isActive" | "toggle"
+>;
+
+type VoiceTakeRefs = {
+  origin: { current: boolean };
+  keepFromSample: { current: number | null };
+};
+
+type VoiceActivationPayload = {
+  kind: string;
+  cue?: string | null;
+  phraseEndSample?: number;
+};
+
+const beginVoiceTake = (
+  payload: VoiceActivationPayload,
+  cueRef: { current: ActivationCue | null },
+  controllerRef: { current: VoiceActivationController | null },
+  voiceRefs: VoiceTakeRefs,
+): void => {
+  // Route through the shared controller so a later pill or hotkey gesture
+  // stops this take instead of starting a second one. If the controller is not
+  // ready yet (initial mount), drop the event instead of leaving the refs set,
+  // because a later manual start would otherwise inherit this wake boundary.
+  const controller = controllerRef.current;
+  // Tell the worker to release the wake in both rejection cases. Otherwise it
+  // would adopt this manual take and later stop or trim audio it does not own.
+  if (!controller) {
+    logOnRejection(declineVoiceActivationWake(), "voice activation decline");
+    return;
+  }
+  // A start that lands while a take is already running must not set the refs:
+  // the running take owns them, and leaving them set would make the next manual
+  // dictation inherit a stale wake boundary and phrase trimming.
+  if (controller.isActive) {
+    logOnRejection(declineVoiceActivationWake(), "voice activation decline");
+    return;
+  }
+  cueRef.current = payload.cue === "start" ? "start" : null;
+  // Bind the wake boundary to this specific attempt instead of a module
+  // global, so an unrelated manual start cannot inherit it.
+  voiceRefs.keepFromSample.current = payload.phraseEndSample ?? null;
+  // Mark the take as voice-activated so phrase trimming applies only to it.
+  voiceRefs.origin.current = true;
+  controller.toggle();
+};
+
+const endVoiceTake = (
+  payload: VoiceActivationPayload,
+  cueRef: { current: ActivationCue | null },
+  controllerRef: { current: VoiceActivationController | null },
+): void => {
+  cueRef.current = payload.cue === "stop" ? "stop" : null;
+  if (controllerRef.current?.isActive) controllerRef.current?.toggle();
+};
+
+const handleVoiceActivationEvent = (
+  payload: VoiceActivationPayload,
+  cueRef: { current: ActivationCue | null },
+  controllerRef: { current: VoiceActivationController | null },
+  voiceRefs: VoiceTakeRefs,
+): void => {
+  if (payload.kind === "start") {
+    beginVoiceTake(payload, cueRef, controllerRef, voiceRefs);
+  } else if (payload.kind === "stop") {
+    endVoiceTake(payload, cueRef, controllerRef);
+  }
+};
+
+const subscribeVoiceActivation = (
+  cueRef: { current: ActivationCue | null },
+  controllerRef: { current: VoiceActivationController | null },
+  voiceRefs: VoiceTakeRefs,
+): (() => void) => {
+  let unlisten: (() => void) | undefined;
+  let cancelled = false;
+  void listen<{
+    kind: string;
+    state: string;
+    phraseStartSample: number;
+    phraseEndSample: number;
+    cue: string | null;
+  }>("voice-activation://event", (event) => {
+    handleVoiceActivationEvent(event.payload, cueRef, controllerRef, voiceRefs);
+  }).then((cleanup) => {
+    if (cancelled) cleanup();
+    else unlisten = cleanup;
+  });
+  return () => {
+    cancelled = true;
+    unlisten?.();
+  };
+};
+
+const useVoiceActivationSubscription = (
+  controllerRef: { current: VoiceActivationController | null },
+  voiceRefs: VoiceTakeRefs,
+): { cueRef: { current: ActivationCue | null } } => {
+  const cueRef = useRef<ActivationCue | null>(null);
+  useEffect(() => {
+    // Only the main window drives recording, so a composer webview must not
+    // react to the same voice event and start a second recording.
+    if (getCurrentWindow().label !== "main") return undefined;
+    return subscribeVoiceActivation(cueRef, controllerRef, voiceRefs);
+  }, [controllerRef, voiceRefs]);
+  return { cueRef };
+};
+
+const finalizeDictationActivation = (
+  activation: ReturnType<typeof bindRecordingActivation>,
+): ActivationController =>
+  new ActivationController(activation.start, activation.stop, true);
 
 const openPillConversationImpl = async (
   conversationId: string | undefined,
@@ -284,6 +457,26 @@ const logFinalizedTranscript = (
   getLogger().verbose(
     `Transcription result: rawTranscript=${transcriptSummary}, toneId=${toneId ?? "none"}, app=${appName ?? "unknown"}`,
   );
+};
+
+const trimVoiceActivatedResult = (
+  result: TranscriptionSessionResult | undefined,
+  phrases: VoiceActivationPhrases | null,
+): TranscriptionSessionResult | undefined => {
+  const transcript = result?.rawTranscript;
+  if (!transcript || !phrases) return result;
+  // The local sidecar seeds the recording after the start phrase, so the
+  // transcript no longer contains it and only the stop phrase is trimmed. An
+  // api take keeps the start phrase, so both edges are trimmed.
+  const nativeSeeded = result?.metadata?.transcriptionMode === "local";
+  const trimmed = trimVoiceActivationPhrases(
+    transcript,
+    nativeSeeded ? "" : phrases.startPhrase,
+    phrases.stopPhrase,
+  ).text;
+  return trimmed === transcript
+    ? result
+    : { ...result, rawTranscript: trimmed };
 };
 
 type DictationToastOptions = {
@@ -1270,34 +1463,45 @@ export const DictationSideEffects = () => {
    * Resolves once the visibility change has been applied, so callers can
    * start recording only after the pill is on screen.
    */
-  const revealPillForActivityIfHidden = useCallback(async () => {
-    if (
-      getEffectivePillVisibility(
-        getAppState().userPrefs?.dictationPillVisibility,
-      ) !== "hidden"
-    ) {
-      return;
-    }
-    try {
-      await invoke("set_pill_visibility", { visibility: "while_active" });
-    } catch (error) {
-      getLogger().error(`Failed to reveal pill: ${error}`);
-    }
-  }, []);
+  const dictationControllerRef = useRef<ActivationController | null>(null);
+  const voiceOriginRef = useRef(false);
+  const takeVoiceActivatedRef = useRef(false);
+  const takeActivationPhrasesRef = useRef<VoiceActivationPhrases | null>(null);
+  const voiceKeepFromSampleRef = useRef<number | null>(null);
+  const voiceTakeRefs = useMemo(
+    () => ({ origin: voiceOriginRef, keepFromSample: voiceKeepFromSampleRef }),
+    [],
+  );
+  const { cueRef: voiceActivationCueRef } = useVoiceActivationSubscription(
+    dictationControllerRef,
+    voiceTakeRefs,
+  );
 
-  // Each shortcut owns only the operation it actually started. Use the
-  // ref at release time, not the (possibly stale) state from a render.
   const dictationController = useMemo(() => {
     const activation = bindRecordingActivation(
       async (claim) => {
-        await revealPillForActivityIfHidden();
+        // The visual feedback preference belongs to a voice-activated start.
+        // A manual hotkey always reveals the pill, as it did before voice
+        // activation existed.
+        if (voiceOriginRef.current) {
+          await revealPillForVisualCue(revealPillForActivityIfHidden);
+        } else {
+          await revealPillForActivityIfHidden();
+        }
         await startDictationRecording(claim);
       },
       () => recordingOperationRef.current,
       () => stopDictationRecording(),
     );
-    return new ActivationController(activation.start, activation.stop, true);
-  }, [revealPillForActivityIfHidden]);
+    return finalizeDictationActivation(activation);
+  }, []);
+
+  useEffect(() => {
+    dictationControllerRef.current = dictationController;
+    return () => {
+      dictationControllerRef.current = null;
+    };
+  }, [dictationController]);
 
   const agentController = useMemo(() => {
     const activation = bindRecordingActivation(
@@ -1309,7 +1513,7 @@ export const DictationSideEffects = () => {
       () => stopAgentRecording(),
     );
     return new ActivationController(activation.start, activation.stop);
-  }, [revealPillForActivityIfHidden]);
+  }, []);
 
   const additionalLanguageControllers = useMemo(
     () =>
@@ -1333,7 +1537,7 @@ export const DictationSideEffects = () => {
           ),
         };
       }),
-    [additionalLanguageEntries, revealPillForActivityIfHidden],
+    [additionalLanguageEntries],
   );
 
   const systemVolumeDim = useMemo(
@@ -1603,7 +1807,7 @@ export const DictationSideEffects = () => {
     persistAllowedAtCapture: boolean;
   }> => {
     const persistAllowedAtCapture = isPersistenceAllowed();
-    tryPlayAudioChime("stop_recording_clip");
+    consumeActivationCue("stop", voiceActivationCueRef);
     getLogger().verbose("Invoking stop_recording and fetching a11y info");
     // Focus/app lookups (accessibility tree walk, icon extraction, app
     // target upsert) only feed post-processing and history, so they resolve
@@ -1923,11 +2127,17 @@ export const DictationSideEffects = () => {
         liveSelectedToneId: getManuallySelectedToneId(getAppState()),
         appTargetToneId: appTarget?.toneId ?? null,
       });
-      const transcribeResult = await transcription;
+      const finalizedResult = await transcription;
       markPipeline(pipelineTraceRef.current, "audioFinalized");
       if (!pipelineTraceRef.current?.marks.transcribed) {
         markPipeline(pipelineTraceRef.current, "transcribed");
       }
+      const transcribeResult = takeVoiceActivatedRef.current
+        ? trimVoiceActivatedResult(
+            finalizedResult,
+            takeActivationPhrasesRef.current,
+          )
+        : finalizedResult;
       const rawTranscript = transcribeResult?.rawTranscript;
       logFinalizedTranscript(rawTranscript, toneId, appTarget?.name);
 
@@ -2343,6 +2553,14 @@ export const DictationSideEffects = () => {
     }
   };
 
+  const NO_VOICE_TAKE: {
+    activated: boolean;
+    keepFromSample: number | null;
+  } = {
+    activated: false,
+    keepFromSample: null,
+  };
+
   const startRecording = useCallback(
     async (
       {
@@ -2350,13 +2568,36 @@ export const DictationSideEffects = () => {
         language: requestedLanguage,
       }: { mode: RecordingMode; language?: string | null },
       claim: (operation: number) => void,
+      voiceTake: {
+        activated: boolean;
+        keepFromSample: number | null;
+      } = NO_VOICE_TAKE,
     ) => {
+      const keepFromSample = voiceTake.keepFromSample;
+      const voiceActivated = voiceTake.activated;
       const state = getAppState();
+      const activationPreferences = getMyUserPreferences(state);
+      const activationPhrases = voiceActivated
+        ? {
+            startPhrase: effectiveVoiceActivationStartPhrase(
+              activationPreferences?.voiceActivationStartPhrase,
+            ),
+            stopPhrase: effectiveVoiceActivationStopPhrase(
+              activationPreferences?.voiceActivationStopPhrase,
+            ),
+          }
+        : null;
       assertDictationStartAvailable(
         hasActiveTakeRef.current,
         isStoppingRef.current,
         { current: state.activeRecordingMode, requested: mode },
       );
+      // Assign only once admission succeeds. A competing start that the guard
+      // rejects (for example an additional-language hotkey passing NO_VOICE_TAKE)
+      // must not clear the active take's voice origin and phrases, or its final
+      // phrase trim would be skipped and the stop command kept in the transcript.
+      takeVoiceActivatedRef.current = voiceActivated;
+      takeActivationPhrasesRef.current = activationPhrases;
       const clearGeneration = getLocalDataClearGeneration();
       const operationId = ++recordingOperationRef.current;
       hasActiveTakeRef.current = true;
@@ -2426,6 +2667,8 @@ export const DictationSideEffects = () => {
         const session = createTranscriptionSession(
           transcriptPrefs,
           getChunkAdmission,
+          voiceActivated,
+          activationPhrases,
         );
         activeSession = session;
         getLogger().info(
@@ -2475,7 +2718,7 @@ export const DictationSideEffects = () => {
         releaseAudioIntake(audioChunkUnlistenRef);
         audioChunkUnlistenRef.current = intake.unlisten;
 
-        tryPlayAudioChime("start_recording_clip");
+        consumeActivationCue("start", voiceActivationCueRef);
         if (session.supportsStreaming()) {
           session.setInterimResultCallback(
             createCurrentSegmentGuard(
@@ -2533,6 +2776,7 @@ export const DictationSideEffects = () => {
               onAdmission: (handle) => {
                 chunkAdmission = handle;
               },
+              ...(keepFromSample != null ? { keepFromSample } : {}),
             }).then((result) => {
               // Track the admission before anything can abort this start, so a
               // stop that lands now addresses the stream this start opened.
@@ -2664,6 +2908,14 @@ export const DictationSideEffects = () => {
 
   const startDictationRecording = useCallback(
     async (claim: (operation: number) => void) => {
+      // Consume the wake boundary and origin once at entry, so a rejected start
+      // cannot leave them for a later manual start to inherit.
+      const voiceTake = {
+        activated: voiceOriginRef.current,
+        keepFromSample: voiceKeepFromSampleRef.current,
+      };
+      voiceOriginRef.current = false;
+      voiceKeepFromSampleRef.current = null;
       const state = getAppState();
       if (!getIsDictationUnlocked(state)) {
         getLogger().verbose("Dictation not unlocked, ignoring start");
@@ -2676,7 +2928,7 @@ export const DictationSideEffects = () => {
       }
 
       getLogger().info("Starting dictation recording");
-      await startRecording({ mode: "dictate" }, claim);
+      await startRecording({ mode: "dictate" }, claim, voiceTake);
     },
     [startRecording],
   );

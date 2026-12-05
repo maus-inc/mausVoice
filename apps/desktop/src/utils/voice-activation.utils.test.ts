@@ -1,0 +1,341 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  capVoiceActivationSamples,
+  DEFAULT_VOICE_ACTIVATION_START_PHRASE,
+  DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
+  derivePhraseFromTranscripts,
+  effectiveVoiceActivationStartPhrase,
+  effectiveVoiceActivationStopPhrase,
+  isVoiceActivationPhraseUsable,
+  MAX_VOICE_ACTIVATION_SAMPLES,
+  normalizePhrase,
+  parseVoiceActivationSamples,
+  replaceVoiceActivationSampleInList,
+  sampleMatchesPhrase,
+  serializeVoiceActivationSamples,
+  trimVoiceActivationPhrases,
+  validateVoiceActivationPhrases,
+  type VoiceActivationSample,
+} from "./voice-activation.utils";
+
+const sample = (id: string, kind: "start" | "stop"): VoiceActivationSample => ({
+  id,
+  kind,
+  durationMs: 900,
+  createdAt: 1,
+});
+
+describe("normalizePhrase", () => {
+  it("lowercases and collapses whitespace", () => {
+    expect(normalizePhrase("  Hey   MAUS  ")).toBe("hey maus");
+  });
+
+  it("replaces punctuation with spaces but keeps apostrophes and hyphens", () => {
+    expect(normalizePhrase("Hey, Maus!")).toBe("hey maus");
+    expect(normalizePhrase("don't stop.")).toBe("don't stop");
+    expect(normalizePhrase("start-stop")).toBe("start-stop");
+  });
+
+  it("normalizes curly apostrophes and keeps other Unicode punctuation as separators", () => {
+    expect(normalizePhrase("don\u2019t stop")).toBe("don't stop");
+    expect(normalizePhrase("start\u2013stop")).toBe("start stop");
+  });
+
+  it("treats decomposed accents as precomposed", () => {
+    expect(normalizePhrase("cafe\u0301")).toBe("café");
+    expect(normalizePhrase("café")).toBe("café");
+  });
+});
+
+describe("validateVoiceActivationPhrases", () => {
+  it("accepts distinct usable phrases", () => {
+    expect(validateVoiceActivationPhrases("hey maus", "stop now")).toBeNull();
+  });
+
+  it("rejects empty, short, same and long phrases", () => {
+    expect(validateVoiceActivationPhrases("  ", "stop")).toBe("empty-start");
+    expect(validateVoiceActivationPhrases("go", "  ")).toBe("empty-stop");
+    expect(validateVoiceActivationPhrases("a", "stop")).toBe("too-short");
+    expect(validateVoiceActivationPhrases("---", "stop")).toBe("no-letters");
+    expect(validateVoiceActivationPhrases("hey maus", "---")).toBe(
+      "no-letters",
+    );
+    expect(validateVoiceActivationPhrases("hey maus", "Hey, Maus!")).toBe(
+      "same",
+    );
+    expect(validateVoiceActivationPhrases("a".repeat(65), "stop")).toBe(
+      "too-long",
+    );
+  });
+});
+
+describe("isVoiceActivationPhraseUsable", () => {
+  it("accepts a usable phrase and rejects each invalid shape", () => {
+    expect(isVoiceActivationPhraseUsable("hey maus")).toBe(true);
+    expect(isVoiceActivationPhraseUsable("  ")).toBe(false);
+    expect(isVoiceActivationPhraseUsable("a")).toBe(false);
+    expect(isVoiceActivationPhraseUsable("---")).toBe(false);
+    expect(isVoiceActivationPhraseUsable("a".repeat(65))).toBe(false);
+  });
+});
+
+describe("trimVoiceActivationPhrases", () => {
+  it("removes the start and stop phrases and keeps the dictation", () => {
+    expect(
+      trimVoiceActivationPhrases(
+        "Hey, Maus! open the pod bay doors, stop listening.",
+        "Hey Maus",
+        "stop listening",
+      ),
+    ).toEqual({ text: "open the pod bay doors", stopped: true });
+  });
+
+  it("leaves a transcript without the phrases untouched", () => {
+    expect(
+      trimVoiceActivationPhrases(
+        "open the pod bay doors",
+        "Hey Maus",
+        "stop listening",
+      ),
+    ).toEqual({ text: "open the pod bay doors", stopped: false });
+  });
+
+  it("matches phrases across different punctuation and spacing", () => {
+    expect(
+      trimVoiceActivationPhrases("hey   MAUS  ship it", "Hey, Maus!", "never"),
+    ).toEqual({ text: "ship it", stopped: false });
+  });
+
+  it("does not remove a phrase in the middle of the text", () => {
+    expect(
+      trimVoiceActivationPhrases(
+        "please stop listening now",
+        "hey",
+        "stop listening",
+      ),
+    ).toEqual({ text: "please stop listening now", stopped: false });
+  });
+
+  it("does not strip a phrase that is only part of a word", () => {
+    expect(trimVoiceActivationPhrases("heyday plans", "hey", "never")).toEqual({
+      text: "heyday plans",
+      stopped: false,
+    });
+    expect(trimVoiceActivationPhrases("the backstop", "never", "stop")).toEqual(
+      { text: "the backstop", stopped: false },
+    );
+  });
+
+  it("trims an English phrase glued to CJK without eating the CJK speech", () => {
+    expect(
+      trimVoiceActivationPhrases("Hey Maus你好 再说一遍", "Hey Maus", "never"),
+    ).toEqual({ text: "你好 再说一遍", stopped: false });
+  });
+
+  it("detects a stop phrase preceded by CJK characters", () => {
+    expect(
+      trimVoiceActivationPhrases("打开文件你好stop", "never", "stop"),
+    ).toEqual({ text: "打开文件你好", stopped: true });
+  });
+
+  it("matches a curly apostrophe in the transcript against an ASCII phrase", () => {
+    expect(
+      trimVoiceActivationPhrases("Let’s go, draft this", "Let's go", "never"),
+    ).toEqual({ text: "draft this", stopped: false });
+  });
+
+  it("removes overlapping start and stop phrases from the original text", () => {
+    expect(trimVoiceActivationPhrases("Hey Maus", "Hey Maus", "Maus")).toEqual({
+      text: "",
+      stopped: true,
+    });
+    expect(
+      trimVoiceActivationPhrases("Hey Maus draft Maus", "Hey Maus", "Maus"),
+    ).toEqual({ text: "draft", stopped: true });
+  });
+});
+
+describe("sample descriptors", () => {
+  it("round-trips valid samples", () => {
+    const samples = [sample("a", "start"), sample("b", "stop")];
+    expect(
+      parseVoiceActivationSamples(serializeVoiceActivationSamples(samples)),
+    ).toEqual(samples);
+  });
+
+  it("treats malformed input as empty", () => {
+    expect(parseVoiceActivationSamples("not json")).toEqual([]);
+    expect(parseVoiceActivationSamples('{"id":"a"}')).toEqual([]);
+    expect(parseVoiceActivationSamples(null)).toEqual([]);
+  });
+
+  it("keeps the phrase a clip was recorded for", () => {
+    const withPhrase = { ...sample("a", "start"), phrase: "Hey Maus" };
+    expect(
+      parseVoiceActivationSamples(
+        serializeVoiceActivationSamples([withPhrase]),
+      ),
+    ).toEqual([withPhrase]);
+  });
+
+  it("drops a clip whose phrase is not a string", () => {
+    const raw = JSON.stringify([{ ...sample("a", "start"), phrase: 7 }]);
+    expect(parseVoiceActivationSamples(raw)).toEqual([]);
+  });
+
+  it("matches a clip recorded for the current phrase", () => {
+    const clip = { ...sample("a", "start"), phrase: "Hey, Maus!" };
+    expect(sampleMatchesPhrase(clip, "hey maus")).toBe(true);
+  });
+
+  it("marks a clip recorded for a different phrase stale", () => {
+    const clip = { ...sample("a", "start"), phrase: "Hey Maus" };
+    expect(sampleMatchesPhrase(clip, "Hello Maus")).toBe(false);
+  });
+
+  it("treats a clip saved before the phrase field as current", () => {
+    expect(sampleMatchesPhrase(sample("a", "start"), "Hey Maus")).toBe(true);
+  });
+});
+
+describe("default phrases", () => {
+  it("uses the stored phrase when it has content", () => {
+    expect(effectiveVoiceActivationStartPhrase("  Wake up  ")).toBe("Wake up");
+    expect(effectiveVoiceActivationStopPhrase("Enough")).toBe("Enough");
+  });
+
+  it("falls back to the default when the stored phrase is empty", () => {
+    expect(effectiveVoiceActivationStartPhrase(null)).toBe(
+      DEFAULT_VOICE_ACTIVATION_START_PHRASE,
+    );
+    expect(effectiveVoiceActivationStartPhrase("   ")).toBe(
+      DEFAULT_VOICE_ACTIVATION_START_PHRASE,
+    );
+    expect(effectiveVoiceActivationStopPhrase(undefined)).toBe(
+      DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
+    );
+  });
+
+  it("ships defaults that validate against each other", () => {
+    expect(
+      validateVoiceActivationPhrases(
+        DEFAULT_VOICE_ACTIVATION_START_PHRASE,
+        DEFAULT_VOICE_ACTIVATION_STOP_PHRASE,
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("capVoiceActivationSamples", () => {
+  it("keeps every sample below the cap", () => {
+    const samples = [sample("a", "start"), sample("b", "stop")];
+    expect(capVoiceActivationSamples(samples)).toEqual({
+      keep: samples,
+      overflow: [],
+    });
+  });
+
+  it("keeps the newest samples and reports the oldest as overflow", () => {
+    const samples = Array.from(
+      { length: MAX_VOICE_ACTIVATION_SAMPLES + 2 },
+      (_, index) => sample(String(index), "start"),
+    );
+    const { keep, overflow } = capVoiceActivationSamples(samples);
+    expect(keep).toHaveLength(MAX_VOICE_ACTIVATION_SAMPLES);
+    expect(keep[0]?.id).toBe("2");
+    expect(overflow.map((entry) => entry.id)).toEqual(["0", "1"]);
+  });
+});
+
+describe("replaceVoiceActivationSampleInList", () => {
+  it("keeps every unrelated clip when replacing at the cap", () => {
+    const samples = Array.from(
+      { length: MAX_VOICE_ACTIVATION_SAMPLES },
+      (_, index) => sample(String(index), "start"),
+    );
+    const { keep, overflow } = replaceVoiceActivationSampleInList(
+      samples,
+      "3",
+      sample("new", "start"),
+    );
+    expect(overflow).toHaveLength(0);
+    expect(keep).toHaveLength(MAX_VOICE_ACTIVATION_SAMPLES);
+    expect(keep.map((entry) => entry.id)).not.toContain("3");
+    expect(keep.map((entry) => entry.id)).toContain("new");
+    expect(keep.map((entry) => entry.id)).toContain("0");
+    expect(keep.map((entry) => entry.id)).toContain("9");
+  });
+
+  it("still applies the cap when the replaced clip is already gone", () => {
+    const samples = Array.from(
+      { length: MAX_VOICE_ACTIVATION_SAMPLES },
+      (_, index) => sample(String(index), "start"),
+    );
+    const { keep, overflow } = replaceVoiceActivationSampleInList(
+      samples,
+      "missing",
+      sample("new", "start"),
+    );
+    expect(keep).toHaveLength(MAX_VOICE_ACTIVATION_SAMPLES);
+    expect(overflow.map((entry) => entry.id)).toEqual(["0"]);
+    expect(keep.map((entry) => entry.id)).toContain("new");
+  });
+});
+
+describe("sample detection fields", () => {
+  it("round-trips detected and transcript", () => {
+    const withDetection: VoiceActivationSample = {
+      ...sample("a", "start"),
+      phrase: "hey maus",
+      detected: true,
+      transcript: "hey mouse",
+    };
+    expect(
+      parseVoiceActivationSamples(
+        serializeVoiceActivationSamples([withDetection]),
+      ),
+    ).toEqual([withDetection]);
+  });
+
+  it("drops a sample whose detected flag is not a boolean", () => {
+    const parsed = parseVoiceActivationSamples(
+      JSON.stringify([
+        {
+          id: "a",
+          kind: "start",
+          durationMs: 900,
+          createdAt: 1,
+          detected: "yes",
+        },
+      ]),
+    );
+    expect(parsed).toEqual([]);
+  });
+});
+
+describe("derivePhraseFromTranscripts", () => {
+  it("picks the most frequent transcript", () => {
+    expect(
+      derivePhraseFromTranscripts(["hey mouse", "hey maus", "hey maus"]),
+    ).toBe("hey maus");
+  });
+
+  it("counts transcripts that differ only in case and punctuation together", () => {
+    expect(
+      derivePhraseFromTranscripts(["Hey Maus", "hey, maus", "hey maus"]),
+    ).toBe("Hey Maus");
+  });
+
+  it("ignores empty transcripts", () => {
+    expect(derivePhraseFromTranscripts(["", "  ", "stop now"])).toBe(
+      "stop now",
+    );
+  });
+
+  it("keeps the first transcript on a tie", () => {
+    expect(derivePhraseFromTranscripts(["hey maus", "stop now"])).toBe(
+      "hey maus",
+    );
+  });
+});

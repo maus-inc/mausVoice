@@ -157,11 +157,39 @@ pub struct UserPreferences {
     /// How long the device stays open after a dictation stops, in ms.
     #[serde(default)]
     pub microphone_linger_ms: i64,
+    /// Opt-in: detect a start phrase while idle and a stop phrase while
+    /// dictating. Disabled by default because the microphone stays active.
+    #[serde(default)]
+    pub voice_activation_enabled: bool,
+    #[serde(default)]
+    pub voice_activation_start_phrase: Option<String>,
+    #[serde(default)]
+    pub voice_activation_stop_phrase: Option<String>,
+    #[serde(default = "default_voice_activation_sensitivity")]
+    pub voice_activation_sensitivity: String,
+    #[serde(default = "default_true")]
+    pub voice_activation_visual_feedback: bool,
+    #[serde(default = "default_true")]
+    pub voice_activation_audible_feedback: bool,
+    #[serde(default = "default_true")]
+    pub voice_activation_retain_samples: bool,
+    /// JSON array of retained sample descriptors. Audio files live beside the
+    /// database; this column only describes them.
+    #[serde(default = "default_voice_activation_samples")]
+    pub voice_activation_samples: String,
     /// Which loading indicator the native pill draws: `verbatim` (the sweeping
     /// bar and text), `circular`, `circular-only`, `text-only`, or `line-only`.
     /// A missing or unknown value reads as `verbatim`.
     #[serde(default = "default_pill_loading_indicator")]
     pub pill_loading_indicator: String,
+}
+
+fn default_voice_activation_sensitivity() -> String {
+    "balanced".to_string()
+}
+
+fn default_voice_activation_samples() -> String {
+    "[]".to_string()
 }
 
 /// The accepted loading indicator values. Anything else is `verbatim`, the
@@ -251,6 +279,25 @@ fn default_pill_locate_gesture_modifier() -> String {
 /// slider untouched.
 fn default_microphone_preroll_seconds() -> f64 {
     0.5
+}
+
+#[cfg(test)]
+mod voice_activation_tests {
+    use super::UserPreferences;
+    use serde_json::json;
+
+    #[test]
+    fn voice_activation_defaults_are_off_and_balanced() {
+        let payload = json!({ "userId": "user-1" });
+        let prefs: UserPreferences = serde_json::from_value(payload).unwrap();
+        assert!(!prefs.voice_activation_enabled);
+        assert_eq!(prefs.voice_activation_sensitivity, "balanced");
+        assert!(prefs.voice_activation_visual_feedback);
+        assert!(prefs.voice_activation_audible_feedback);
+        assert!(prefs.voice_activation_retain_samples);
+        assert_eq!(prefs.voice_activation_samples, "[]");
+        assert!(prefs.voice_activation_start_phrase.is_none());
+    }
 }
 
 #[cfg(test)]

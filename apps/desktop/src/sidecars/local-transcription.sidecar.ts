@@ -208,6 +208,15 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
 
   protected onError(_message: string): void {}
 
+  /**
+   * Pins the sidecar for a long-lived consumer that holds its base URL, such
+   * as voice activation, so the idle dispose cannot kill it between segments.
+   * Returns a release function (safe to call multiple times).
+   */
+  acquireActivityLease(): () => void {
+    return this.beginActivityLease();
+  }
+
   protected async checkHealthResponse(response: Response): Promise<boolean> {
     const payload = (await response.json()) as SidecarHealthResponse;
     return payload.status === "ok" && payload.mode === this.mode;

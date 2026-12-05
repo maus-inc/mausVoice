@@ -28,6 +28,7 @@ import {
   isEphemeralSessionActive,
   isPersistenceAllowed,
 } from "../utils/incognito.utils";
+import { type VoiceActivationPhrases } from "../utils/voice-activation.utils";
 import {
   coerceToDictationLanguage,
   mapDictationLanguageToWhisperLanguage,
@@ -102,6 +103,12 @@ export type TranscribeAudioInput = {
   dictationLanguage?: string;
   /** Preserve the recording's filter snapshot when retrying streamed audio. */
   hallucinationFilterEnabled?: boolean;
+  /** True only for a recording started by voice activation, so phrase trimming
+   *  never touches manual dictation, imported audio or batch sessions. */
+  activationOrigin?: boolean;
+  /** Phrases the voice-activated take was armed with. Present only for a take
+   *  voice activation started, so the trim matches what the worker detected. */
+  activationPhrases?: VoiceActivationPhrases | null;
   trace?: PipelineTrace | null;
   /** Optional style id for fast transcription-time styling (no LLM). */
   toneId?: string | null;
@@ -334,6 +341,8 @@ export const transcribeAudio = async (
     `Transcription complete in ${Math.round(transcribeDuration)}ms (${rawTranscript.length} raw chars, ${sanitizedTranscript.length} sanitized chars, mode=${transcribeOutput.metadata?.transcriptionMode ?? "unknown"})`,
   );
 
+  const deliveredTranscript = sanitizedTranscript;
+
   const metadata = buildTranscriptionMetadata({
     transcribeOutput,
     state,
@@ -346,7 +355,7 @@ export const transcribeAudio = async (
 
   return {
     rawTranscript,
-    sanitizedTranscript,
+    sanitizedTranscript: deliveredTranscript,
     warnings: dedup(warnings),
     metadata,
     segments: transcribeOutput.segments ?? null,

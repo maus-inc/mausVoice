@@ -11,6 +11,8 @@ import type {
   UpdateChannel,
 } from "./common.types";
 
+export type VoiceActivationSensitivity = "low" | "balanced" | "high";
+
 export type UserPreferences = {
   userId: string;
   transcriptionMode: Nullable<TranscriptionMode>;
@@ -108,6 +110,23 @@ export type UserPreferences = {
    * recording.
    */
   microphoneLingerMs: number;
+
+  /**
+   * Opt-in: recognise a start phrase while idle and a stop phrase while
+   * dictating, entirely offline. Disabled by default because the microphone
+   * stays active while armed.
+   */
+  voiceActivationEnabled: boolean;
+  voiceActivationStartPhrase: Nullable<string>;
+  voiceActivationStopPhrase: Nullable<string>;
+  /** Simplified control; the engine thresholds stay internal. */
+  voiceActivationSensitivity: VoiceActivationSensitivity;
+  voiceActivationVisualFeedback: boolean;
+  voiceActivationAudibleFeedback: boolean;
+  /** Keep recorded samples on disk after configuration. */
+  voiceActivationRetainSamples: boolean;
+  /** JSON array of retained sample descriptors. */
+  voiceActivationSamples: string;
 
   // deprecated
 };

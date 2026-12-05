@@ -9,6 +9,7 @@ import {
   TranscriptionSessionResult,
 } from "../types/transcription-session.types";
 import { getLogger } from "../utils/log.utils";
+import type { VoiceActivationPhrases } from "../utils/voice-activation.utils";
 import {
   PauseChunkedPretranscriber,
   type PauseChunkingConfig,
@@ -38,6 +39,10 @@ export const LOCAL_PRETRANSCRIPTION: PauseChunkingConfig = {
 type PretranscriptionOptions = {
   config: PauseChunkingConfig;
   hallucinationFilterEnabled?: boolean;
+  /** Marks the take as voice-activated so each span has the phrases trimmed. */
+  activationOrigin?: boolean;
+  /** Phrases the take was armed with, so a span trims what the worker detected. */
+  activationPhrases?: VoiceActivationPhrases | null;
   /** Which transcript field represents a span; mirrors the session's whole-recording path. */
   selectText: (result: TranscribeAudioResult) => string;
 };
@@ -49,7 +54,13 @@ type PretranscriptionOptions = {
  */
 export const createActionPretranscriber = (
   sampleRate: number,
-  { config, hallucinationFilterEnabled, selectText }: PretranscriptionOptions,
+  {
+    config,
+    hallucinationFilterEnabled,
+    activationOrigin,
+    activationPhrases,
+    selectText,
+  }: PretranscriptionOptions,
 ): PauseChunkedPretranscriber =>
   new PauseChunkedPretranscriber(
     sampleRate,
@@ -58,6 +69,8 @@ export const createActionPretranscriber = (
         samples,
         sampleRate: rate,
         hallucinationFilterEnabled,
+        activationOrigin,
+        activationPhrases,
         signal,
       });
       return {
@@ -101,10 +114,17 @@ export class BatchTranscriptionSession implements TranscriptionSession {
   /** Per recording, not per session instance: `onRecordingStart` re-arms it. */
   private abortScope = new SessionAbortScope();
 
+  constructor(
+    private readonly activationOrigin = false,
+    private readonly activationPhrases: VoiceActivationPhrases | null = null,
+  ) {}
+
   onRecordingStart(sampleRate: number): Promise<void> {
     this.resetForRecording();
     this.pretranscriber = createActionPretranscriber(sampleRate, {
       config: CLOUD_PRETRANSCRIPTION,
+      activationOrigin: this.activationOrigin,
+      activationPhrases: this.activationPhrases,
       selectText: (result) => result.rawTranscript,
     });
     return Promise.resolve();
@@ -202,6 +222,8 @@ export class BatchTranscriptionSession implements TranscriptionSession {
         samples: payloadSamples,
         sampleRate: rate,
         toneId: options?.toneId ?? null,
+        activationOrigin: this.activationOrigin,
+        activationPhrases: this.activationPhrases,
         signal: this.abortScope.signal,
       });
 

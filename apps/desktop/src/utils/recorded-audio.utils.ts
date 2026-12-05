@@ -27,6 +27,8 @@ const CAPTURE_FAULT_BIT = 0b1;
  */
 // prettier-ignore
 const CAPTURE_TRAILER_MAGIC = 0x43_41_50_54;
+/** `TRIM_TRAILER_MAGIC` in `commands.rs`: the ASCII bytes `T`, `R`, `I`, `M`. */
+const TRIM_TRAILER_MAGIC = 0x54_52_49_4d;
 
 /**
  * The top bit of the sample-rate header means the capture failed partway
@@ -82,6 +84,23 @@ export const encodeRecordedAudio = (
 };
 
 /**
+ * Reads the 16-byte trailer a voice stop appends after the capture trailer:
+ * `[trimmed_samples: u32 LE][0][0][magic]`. Returns the trimmed count and the
+ * body length without the trailer, or null when the magic is absent.
+ */
+const readTrimTrailer = (
+  view: DataView,
+  byteLength: number,
+): { trimmedSamples: number; byteLength: number } | null => {
+  if (byteLength < HEADER_BYTES + TRAILER_BYTES) return null;
+  if (view.getUint32(byteLength - 4, true) !== TRIM_TRAILER_MAGIC) return null;
+  return {
+    trimmedSamples: view.getUint32(byteLength - TRAILER_BYTES, true),
+    byteLength: byteLength - TRAILER_BYTES,
+  };
+};
+
+/**
  * The capture facts a faulted recording carries, if any.
  *
  * Returns `null` for every ordinary recording: the trailer is only read once its
@@ -111,6 +130,41 @@ const readCaptureTrailer = (
   };
 };
 
+const captureFailedField = (value: unknown): Partial<StopRecordingResponse> =>
+  readCaptureFailed(value) ? { captureFailed: true } : {};
+
+const captureTrailerField = (
+  trailer: ReturnType<typeof readCaptureTrailer>,
+): Partial<StopRecordingResponse> =>
+  trailer
+    ? {
+        captureFault: "fatal",
+        capturedMs: trailer.durationMs,
+        expectedMs: trailer.expectedMs,
+      }
+    : {};
+
+const trimField = (
+  trim: ReturnType<typeof readTrimTrailer>,
+): Partial<StopRecordingResponse> =>
+  trim ? { trimmedSamples: trim.trimmedSamples } : {};
+
+const readSamples = (
+  bytes: Uint8Array,
+  view: DataView,
+  offset: number,
+  count: number,
+): Float32Array => {
+  if (IS_LITTLE_ENDIAN && offset % 4 === 0) {
+    return new Float32Array(bytes.buffer, offset, count);
+  }
+  const samples = new Float32Array(count);
+  for (let index = 0; index < count; index += 1) {
+    samples[index] = view.getFloat32(HEADER_BYTES + index * 4, true);
+  }
+  return samples;
+};
+
 const decodeBinary = (bytes: Uint8Array): StopRecordingResponse => {
   if (bytes.byteLength < HEADER_BYTES) {
     return EMPTY_RESULT();
@@ -118,33 +172,19 @@ const decodeBinary = (bytes: Uint8Array): StopRecordingResponse => {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const header = view.getUint32(0, true);
   const sampleRate = header & SAMPLE_RATE_MASK;
-  const failure = readCaptureFailed(header) ? { captureFailed: true } : {};
-  const trailer = readCaptureTrailer(view, bytes.byteLength);
-  const audioBytes = trailer
-    ? bytes.byteLength - TRAILER_BYTES
-    : bytes.byteLength;
+  const trim = readTrimTrailer(view, bytes.byteLength);
+  const captureLength = trim ? trim.byteLength : bytes.byteLength;
+  const trailer = readCaptureTrailer(view, captureLength);
+  const audioBytes = trailer ? captureLength - TRAILER_BYTES : captureLength;
   const sampleCount = Math.floor((audioBytes - HEADER_BYTES) / 4);
   const samplesOffset = bytes.byteOffset + HEADER_BYTES;
-  const capture = trailer
-    ? {
-        captureFault: "fatal" as const,
-        capturedMs: trailer.durationMs,
-        expectedMs: trailer.expectedMs,
-      }
-    : {};
-  if (IS_LITTLE_ENDIAN && samplesOffset % 4 === 0) {
-    return {
-      samples: new Float32Array(bytes.buffer, samplesOffset, sampleCount),
-      sampleRate,
-      ...capture,
-      ...failure,
-    };
-  }
-  const samples = new Float32Array(sampleCount);
-  for (let index = 0; index < sampleCount; index += 1) {
-    samples[index] = view.getFloat32(HEADER_BYTES + index * 4, true);
-  }
-  return { samples, sampleRate, ...capture, ...failure };
+  return {
+    samples: readSamples(bytes, view, samplesOffset, sampleCount),
+    sampleRate,
+    ...trimField(trim),
+    ...captureTrailerField(trailer),
+    ...captureFailedField(header),
+  };
 };
 
 /**
@@ -188,6 +228,21 @@ const finiteOrZero = (value: unknown): number =>
  * the fault -- the preview runtime and the test doubles -- was the one path
  * where a faulted capture reported nothing at all.
  */
+const fatalFaultField = (value: unknown): Partial<StopRecordingResponse> =>
+  value === "fatal" ? { captureFault: "fatal" } : {};
+
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+const capturedMsField = (value: unknown): Partial<StopRecordingResponse> =>
+  isFiniteNumber(value) ? { capturedMs: value } : {};
+
+const expectedMsField = (value: unknown): Partial<StopRecordingResponse> =>
+  isFiniteNumber(value) ? { expectedMs: value } : {};
+
+const trimmedSamplesField = (value: unknown): Partial<StopRecordingResponse> =>
+  isFiniteNumber(value) && value > 0 ? { trimmedSamples: value } : {};
+
 const decodeObjectPayload = (fields: {
   samples: unknown;
   sampleRate: unknown;
@@ -195,6 +250,7 @@ const decodeObjectPayload = (fields: {
   capturedMs?: unknown;
   expectedMs?: unknown;
   captureFailed?: unknown;
+  trimmedSamples?: unknown;
 }): StopRecordingResponse => {
   const {
     samples,
@@ -203,6 +259,7 @@ const decodeObjectPayload = (fields: {
     capturedMs,
     expectedMs,
     captureFailed,
+    trimmedSamples,
   } = fields;
   if (!isSampleArray(samples)) {
     return EMPTY_RESULT();
@@ -215,16 +272,13 @@ const decodeObjectPayload = (fields: {
         ? samples.slice()
         : Float32Array.from(samples),
     sampleRate: finiteOrZero(sampleRate),
-    ...(readCaptureFailed(captureFailed) ? { captureFailed: true } : {}),
+    ...captureFailedField(captureFailed),
     // Only a fatal fault is reported; anything else is silence, which is what
     // an older caller already assumed.
-    ...(captureFault === "fatal" ? { captureFault: "fatal" as const } : {}),
-    ...(typeof capturedMs === "number" && Number.isFinite(capturedMs)
-      ? { capturedMs }
-      : {}),
-    ...(typeof expectedMs === "number" && Number.isFinite(expectedMs)
-      ? { expectedMs }
-      : {}),
+    ...fatalFaultField(captureFault),
+    ...capturedMsField(capturedMs),
+    ...expectedMsField(expectedMs),
+    ...trimmedSamplesField(trimmedSamples),
   };
 };
 

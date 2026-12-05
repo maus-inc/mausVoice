@@ -72,6 +72,14 @@ const USER_PREFERENCES_COLUMNS: &[&str] = &[
     "keep_microphone_ready",
     "microphone_preroll_seconds",
     "microphone_linger_ms",
+    "voice_activation_enabled",
+    "voice_activation_start_phrase",
+    "voice_activation_stop_phrase",
+    "voice_activation_sensitivity",
+    "voice_activation_visual_feedback",
+    "voice_activation_audible_feedback",
+    "voice_activation_retain_samples",
+    "voice_activation_samples",
     "pill_loading_indicator",
 ];
 
@@ -218,6 +226,14 @@ pub async fn upsert_user_preferences(
     .bind(preferences.keep_microphone_ready)
     .bind(preferences.microphone_preroll_seconds)
     .bind(preferences.microphone_linger_ms)
+    .bind(preferences.voice_activation_enabled)
+    .bind(&preferences.voice_activation_start_phrase)
+    .bind(&preferences.voice_activation_stop_phrase)
+    .bind(&preferences.voice_activation_sensitivity)
+    .bind(preferences.voice_activation_visual_feedback)
+    .bind(preferences.voice_activation_audible_feedback)
+    .bind(preferences.voice_activation_retain_samples)
+    .bind(&preferences.voice_activation_samples)
     .bind(&preferences.pill_loading_indicator)
     .fetch_all(&pool)
     .await?;
@@ -449,6 +465,34 @@ fn user_preferences_from_row(row: SqliteRow) -> UserPreferences {
             .try_get::<f64, _>("microphone_preroll_seconds")
             .unwrap_or(0.5),
         microphone_linger_ms: row.try_get::<i64, _>("microphone_linger_ms").unwrap_or(0),
+        voice_activation_enabled: row
+            .try_get::<i64, _>("voice_activation_enabled")
+            .map(|value| value != 0)
+            .unwrap_or(false),
+        voice_activation_start_phrase: row
+            .try_get::<Option<String>, _>("voice_activation_start_phrase")
+            .unwrap_or(None),
+        voice_activation_stop_phrase: row
+            .try_get::<Option<String>, _>("voice_activation_stop_phrase")
+            .unwrap_or(None),
+        voice_activation_sensitivity: row
+            .try_get::<String, _>("voice_activation_sensitivity")
+            .unwrap_or_else(|_| "balanced".to_string()),
+        voice_activation_visual_feedback: row
+            .try_get::<i64, _>("voice_activation_visual_feedback")
+            .map(|value| value != 0)
+            .unwrap_or(true),
+        voice_activation_audible_feedback: row
+            .try_get::<i64, _>("voice_activation_audible_feedback")
+            .map(|value| value != 0)
+            .unwrap_or(true),
+        voice_activation_retain_samples: row
+            .try_get::<i64, _>("voice_activation_retain_samples")
+            .map(|value| value != 0)
+            .unwrap_or(true),
+        voice_activation_samples: row
+            .try_get::<String, _>("voice_activation_samples")
+            .unwrap_or_else(|_| "[]".to_string()),
         pill_loading_indicator: row
             .try_get::<String, _>("pill_loading_indicator")
             .map(|v| crate::domain::normalize_pill_loading_indicator(&v).to_string())
@@ -550,6 +594,46 @@ mod tests {
         }
 
         pool
+    }
+
+    #[tokio::test]
+    async fn voice_activation_fields_round_trip_through_storage() {
+        let pool = migrated_pool().await;
+        let preferences: UserPreferences = serde_json::from_value(serde_json::json!({
+            "userId": "voice-activation-user",
+            "voiceActivationEnabled": true,
+            "voiceActivationStartPhrase": "hey maus",
+            "voiceActivationStopPhrase": "stop listening",
+            "voiceActivationSensitivity": "high",
+            "voiceActivationVisualFeedback": false,
+            "voiceActivationAudibleFeedback": false,
+            "voiceActivationRetainSamples": false,
+            "voiceActivationSamples": "[{\"id\":\"a\",\"kind\":\"start\",\"durationMs\":900,\"createdAt\":1}]",
+        }))
+        .expect("deserialize preferences");
+
+        upsert_user_preferences(pool.clone(), &preferences)
+            .await
+            .expect("save preferences");
+        let loaded = fetch_user_preferences(pool, "voice-activation-user")
+            .await
+            .expect("load preferences")
+            .expect("saved preferences must exist");
+
+        assert!(loaded.voice_activation_enabled);
+        assert_eq!(
+            loaded.voice_activation_start_phrase.as_deref(),
+            Some("hey maus")
+        );
+        assert_eq!(
+            loaded.voice_activation_stop_phrase.as_deref(),
+            Some("stop listening")
+        );
+        assert_eq!(loaded.voice_activation_sensitivity, "high");
+        assert!(!loaded.voice_activation_visual_feedback);
+        assert!(!loaded.voice_activation_audible_feedback);
+        assert!(!loaded.voice_activation_retain_samples);
+        assert!(loaded.voice_activation_samples.contains("\"start\""));
     }
 
     #[tokio::test]
