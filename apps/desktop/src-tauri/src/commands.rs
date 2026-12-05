@@ -3742,7 +3742,16 @@ pub async fn clear_local_data(
     let app_data_dir = app.path().app_data_dir().map_err(|error| {
         format!("Database cleared, but the app data directory could not be inspected: {error}")
     })?;
-    match std::fs::remove_dir_all(app_data_dir.join("voice-activation-samples")) {
+    let samples_dir = app_data_dir.join("voice-activation-samples");
+    let removed =
+        tauri::async_runtime::spawn_blocking(move || std::fs::remove_dir_all(samples_dir))
+            .await
+            .map_err(|error| {
+                format!(
+                    "Database cleared, but voice activation sample cleanup task failed: {error}"
+                )
+            })?;
+    match removed {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => {

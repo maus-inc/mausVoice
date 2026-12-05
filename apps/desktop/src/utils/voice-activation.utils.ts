@@ -167,7 +167,7 @@ const removeSpans = (text: string, spans: Array<[number, number]>): string => {
   if (spans.length === 0) return text;
   const merged: Array<[number, number]> = [];
   for (const [start, end] of [...spans].sort((a, b) => a[0] - b[0])) {
-    const last = merged[merged.length - 1];
+    const last = merged.at(-1);
     if (last && start <= last[1]) {
       last[1] = Math.max(last[1], end);
     } else {
