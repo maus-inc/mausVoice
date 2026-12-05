@@ -2138,6 +2138,30 @@ describe("PR28 ring-alpha render-loop policy", () => {
     assert.match(tick, /arm_drag\(/, "the tick must be able to arm a drag at all");
   });
 
+  it("records a Windows frame as painted only when the system took it", () => {
+    // `mark_painted` closes the boundary rig's redraw gate. Recording a frame the
+    // system rejected says the deformed shape is on screen while the screen still
+    // shows the old one, and with `needs_paint` false nothing is left to ask for
+    // the retry -- a permanently stale dent. The mark is therefore inside the
+    // presented arm, and the other arm keeps the gate open.
+    const draw = scope("windowsPill", "fn draw_and_present(");
+    const markAt = draw.indexOf("mark_painted()");
+    assert.ok(markAt > 0, "a presented frame is never recorded");
+    const guard = draw.slice(0, markAt);
+    assert.match(
+      guard,
+      /if presented == Some\(true\)/,
+      "the painted mark is not gated on the presentation succeeding",
+    );
+    // And the rejected arm has to re-dirty the state, or nothing asks again.
+    const tail = draw.slice(markAt);
+    assert.match(tail, /else \{\s*state\.dirty\.set\(true\);/, "a rejected frame is not retried");
+    // A lost target returns its size instead of presenting, so the caller can
+    // rebuild; that arm must come before any presentation is recorded.
+    const lostAt = draw.indexOf("FrameResult::Lost");
+    assert.ok(lostAt > 0 && lostAt < markAt, "a lost target must not be recorded as painted");
+  });
+
   it("re-asks for a lost Direct2D target instead of forgetting it", () => {
     // A device loss is detected inside the frame's borrow and cannot be repaired
     // there, so the size is parked and rebuilt after it. If that rebuild fails and
@@ -2161,14 +2185,16 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // is skipped while the slot is empty, so a retry after it runs only on a tick
     // that already lost a target -- and the tick after a failed rebuild is exactly
     // the one that has nothing to draw.
-    const tick = scope("windowsPill", "fn on_anim_tick(");
-    const retryAt = tick.indexOf("retry_lost_surface()");
-    const drawAt = tick.indexOf("GFX.with");
+    const paint = scope("windowsPill", "fn paint_frame(");
+    const retryAt = paint.indexOf("retry_lost_surface()");
+    const drawAt = paint.indexOf("draw_if_needed(");
     assert.ok(retryAt > 0, "the frame loop never retries the rebuild");
     assert.ok(
       retryAt < drawAt,
-      "the retry must run before the draw block it is standing in for",
+      "the retry must run before the draw it is standing in for",
     );
+    // And the tick has to reach the paint, or the retry is unreachable.
+    assert.match(scope("windowsPill", "fn on_anim_tick("), /paint_frame\(hwnd\)/);
   });
 
   it("forgets the boundary reading that belonged to the place a reset left", () => {
@@ -4204,8 +4230,12 @@ describe("native gesture adapter contracts", () => {
     // GTK's retry lives in the frame body, which used to be a closure inside
     // `run` and is now the free `frame_tick`; naming `fn run` would read the
     // launcher and pass on a comment rather than on the retry.
+    // Windows' retry moved with the frame body: the tick is now three calls, and
+    // the one that walks the springs is where the deadline is read. The marker
+    // follows the code rather than pinning the launcher, which is the same
+    // distinction GTK's comment above records.
     for (const [name, marker] of [
-      ["windowsPill", "fn on_anim_tick"],
+      ["windowsPill", "fn write_due_drag_position"],
       ["macApp", "fn reposition_window"],
       ["gtkPill", "fn frame_tick"],
     ]) {

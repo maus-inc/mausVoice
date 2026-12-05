@@ -772,7 +772,26 @@ unsafe fn on_wm_destroy(hwnd: HWND) -> LRESULT {
     LRESULT(0)
 }
 
+/// Advance one animation frame: messages, then the springs, then a paint.
+///
+/// Kept to three calls so the ordering it exists to enforce is visible: a message
+/// arrives before the frame that would have shown its effect, the springs all
+/// move on the same `dt`, and the paint is the last thing because everything
+/// above it changes what the paint sees.
 fn on_anim_tick(hwnd: HWND) {
+    if !drain_messages(hwnd) {
+        return;
+    }
+    let dt = frame_delta();
+    advance_frame(hwnd, dt);
+    paint_frame(hwnd);
+}
+
+/// Apply every message the desktop has queued, and report whether to keep going.
+///
+/// The repaint is skipped once a quit is pending, because the frame that would
+/// follow is for a window that is about to stop existing.
+fn drain_messages(hwnd: HWND) -> bool {
     RECEIVER.with(|r| {
         STATE.with(|s| {
             if let (Some(ref rx), Some(ref state)) = (&*r.borrow(), &*s.borrow()) {
@@ -787,19 +806,29 @@ fn on_anim_tick(hwnd: HWND) {
         unsafe {
             DestroyWindow(hwnd).ok();
         }
-        return;
+        return false;
     }
+    true
+}
 
+/// The `dt` this frame gets, clamped so a stall cannot jump the springs.
+///
+/// The first tick of a session has no previous sample, so it takes a nominal
+/// frame rather than the duration since boot.
+fn frame_delta() -> f64 {
     let now = Instant::now();
-    let dt = LAST_TICK.with(|cell| {
+    LAST_TICK.with(|cell| {
         let prev = cell.get();
         cell.set(Some(now));
         match prev {
             Some(prev) => now.duration_since(prev).as_secs_f64().clamp(0.001, 0.05),
             None => 1.0 / 60.0,
         }
-    });
+    })
+}
 
+/// Everything a frame advances before it paints.
+fn advance_frame(hwnd: HWND, dt: f64) {
     STATE.with(|s| {
         if let Some(ref state) = *s.borrow() {
             // Safety net: if the button was released without us receiving the
@@ -810,20 +839,7 @@ fn on_anim_tick(hwnd: HWND) {
             // takes a second immutable borrow. Two immutable RefCell borrows are
             // safe; do NOT upgrade either to borrow_mut() or this path panics.
             tick_drag_release_fallback(hwnd, state);
-            // A drop the display change held back is written once its deadline
-            // passes. The frame loop is the retry: the drop is reported once, so
-            // nothing else would come back for it. The deadline also covers a
-            // record whose monitor could not be resolved, which is scheduled a
-            // quarter second out; retrying every frame spent a native monitor
-            // lookup at the refresh rate for nothing.
-            let drop_clock = drag_now();
-            if state
-                .drag_save_due
-                .get()
-                .is_some_and(|due| drop_clock >= due)
-            {
-                write_drag_position(hwnd, state, drop_clock);
-            }
+            write_due_drag_position(hwnd, state);
             // Hover intent is sampled every animation frame (~16.7 ms at
             // 60 Hz) so the 50 ms ARM_DWELL is measured at display rate.
             // The 60 ms WM_TIMER remains only for monitor repositioning;
@@ -838,7 +854,27 @@ fn on_anim_tick(hwnd: HWND) {
             update_typing_focus(hwnd, state);
         }
     });
+}
 
+/// Write a drop the display change held back, once its deadline passes.
+///
+/// The frame loop is the retry: the drop is reported once, so nothing else would
+/// come back for it. The deadline also covers a record whose monitor could not be
+/// resolved, which is scheduled a quarter second out; retrying every frame spent a
+/// native monitor lookup at the refresh rate for nothing.
+fn write_due_drag_position(hwnd: HWND, state: &PillState) {
+    let drop_clock = drag_now();
+    if state
+        .drag_save_due
+        .get()
+        .is_some_and(|due| drop_clock >= due)
+    {
+        write_drag_position(hwnd, state, drop_clock);
+    }
+}
+
+/// Paint the frame, and keep the surface usable across a lost device.
+fn paint_frame(hwnd: HWND) {
     maybe_reassert_topmost(hwnd, Instant::now());
 
     STATE.with(|s| {
@@ -847,64 +883,64 @@ fn on_anim_tick(hwnd: HWND) {
         }
     });
 
-    // Whether the last frame left the target unusable, decided inside the borrow
-    // and acted on after it: rebuilding a target means replacing the `Gfx` the
-    // frame was drawn with, which cannot happen while that frame's borrow is live.
-    //
     // A device loss whose rebuild also failed waits for this: the draw block only
     // runs while a `Gfx` exists, so a failed rebuild undone by clearing the slot
     // would never be retried by anything.
     retry_lost_surface();
+    if let Some(size) = draw_if_needed(hwnd) {
+        // The attempt is made now, on this tick, and a failure is kept for the
+        // next one -- see `retry_lost_surface`.
+        LOST_SURFACE.with(|cell| cell.set(Some(size)));
+        retry_lost_surface();
+    }
+}
+
+/// Draw and present one frame, or answer the size of a target that was lost.
+fn draw_if_needed(hwnd: HWND) -> Option<(i32, i32)> {
     let mut lost_surface = None;
     GFX.with(|g| {
         STATE.with(|s| {
             if let (Some(ref mut gfx), Some(ref state)) = (&mut *g.borrow_mut(), &*s.borrow()) {
                 if state.needs_redraw() {
-                    state.dirty.set(false);
-                    // A frame counts only when Direct2D drew it *and* the system
-                    // took it. `EndDraw` is where Direct2D reports the failures
-                    // that happened anywhere in the frame, so a draw that never
-                    // landed fails here rather than uploading an unchanged bitmap.
-                    let frame = draw::draw_all(gfx, state);
-                    let presented = match frame {
-                        crate::gfx::FrameResult::Presented => update_layered(hwnd, gfx),
-                        crate::gfx::FrameResult::Lost => {
-                            lost_surface = Some((gfx.width, gfx.height));
-                            false
-                        }
-                        crate::gfx::FrameResult::Failed => false,
-                    };
-                    // The boundary rig's gate is "differs from what was drawn", so
-                    // this is the only correct place to record a draw: doing it in
-                    // the tick would consume the change before any frame showed it.
-                    //
-                    // Only when the system accepted the frame. A rejected
-                    // presentation leaves the previous shape on screen, and marking
-                    // it painted would say the shape is current while the screen
-                    // still shows the old one -- with `needs_paint` false there is
-                    // nothing left to ask for the retry. Leaving the mark alone
-                    // keeps the gate open, and the next tick presents again; the
-                    // redraw itself is cheap next to a permanently stale dent.
-                    if presented {
-                        state.boundary.borrow().mark_painted();
-                    } else {
-                        state.dirty.set(true);
+                    if let Some(size) = draw_and_present(hwnd, gfx, state) {
+                        lost_surface = size;
                     }
                 }
                 update_edit_overlay(hwnd, state);
             }
         });
     });
-    // The device is gone: nothing draws until the target is rebuilt, so the retry
-    // the dirty mark asks for would spin forever. Rebuilding is a few calls and
-    // keeps recovery on this one path; if it fails the pill stays marked dirty and
-    // the next tick tries again, which is the same trade the font path makes.
-    if let Some(size) = lost_surface {
-        // The attempt is made now, on this tick, and a failure is kept for the
-        // next one -- see `retry_lost_surface`.
-        LOST_SURFACE.with(|cell| cell.set(Some(size)));
-        retry_lost_surface();
+    lost_surface
+}
+
+/// Draw one frame and record what reached the screen, answering a loss.
+fn draw_and_present(hwnd: HWND, gfx: &mut Gfx, state: &PillState) -> Option<(i32, i32)> {
+    state.dirty.set(false);
+    // A frame counts only when Direct2D drew it *and* the system took it.
+    // `EndDraw` is where Direct2D reports the failures that happened anywhere in
+    // the frame, so a draw that never landed fails here rather than uploading an
+    // unchanged bitmap.
+    let presented = match draw::draw_all(gfx, state) {
+        crate::gfx::FrameResult::Presented => Some(update_layered(hwnd, gfx)),
+        crate::gfx::FrameResult::Lost => return Some((gfx.width, gfx.height)),
+        crate::gfx::FrameResult::Failed => Some(false),
+    };
+    // The boundary rig's gate is "differs from what was drawn", so this is the
+    // only correct place to record a draw: doing it in the tick would consume the
+    // change before any frame showed it.
+    //
+    // Only when the system accepted the frame. A rejected presentation leaves the
+    // previous shape on screen, and marking it painted would say the shape is
+    // current while the screen still shows the old one -- with `needs_paint` false
+    // there is nothing left to ask for the retry. Leaving the mark alone keeps the
+    // gate open, and the next tick presents again; the redraw itself is cheap next
+    // to a permanently stale dent.
+    if presented == Some(true) {
+        state.boundary.borrow().mark_painted();
+    } else {
+        state.dirty.set(true);
     }
+    None
 }
 
 /// Rebuild a target that a previous frame could not.
