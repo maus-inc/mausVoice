@@ -227,13 +227,22 @@ impl VoiceActivationSession {
         while let Some(segment) = self.vad.front() {
             let start_sample = base.saturating_add(segment.start().max(0) as u64);
             let end_sample = start_sample.saturating_add(segment.n().max(0) as u64);
-            let transcription = crate::onnx_inference::transcribe_timed(
+            let transcription = match crate::onnx_inference::transcribe_timed(
                 self.model,
                 &self.model_path,
                 segment.samples(),
                 self.language.as_deref(),
                 None,
-            )?;
+            ) {
+                Ok(transcription) => transcription,
+                Err(error) => {
+                    // Drop the failing segment so it cannot block the queue head
+                    // and wedge every later append on the same audio.
+                    self.vad.pop();
+                    self.samples_since_flush = 0;
+                    return Err(error);
+                }
+            };
             segments.push(VoiceActivationSegment {
                 start_sample,
                 end_sample,
