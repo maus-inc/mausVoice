@@ -544,16 +544,14 @@ fn horizontal_proximity(pill: MonitorRect, window: MonitorRect, band: f64) -> Op
     } else {
         (from_right, PRESS_LEFT)
     };
-    // `gap < 0.0` is "not approaching" -- the pill has reached or passed the line,
-    // and the crossed arms measure from there. The touching point itself (`gap ==
-    // 0.0`) belongs to this arm, because this is the value the approach has been
-    // converging on and the crossed arms start from nothing: letting the guard take
-    // it would drop the cue from its ceiling to zero on the single frame the pill
-    // arrives, which is the seam this join exists to remove. A NaN from either
-    // rectangle has to read the same way rather than fall through as a comparison
-    // that happens to be false: a NaN gap would otherwise pass this guard and mint a
-    // contact from it.
-    if gap.is_nan() || gap < 0.0 || gap >= reach {
+    // `gap <= 0.0` is "not approaching", and a NaN from either rectangle has to
+    // read the same way rather than fall through as a comparison that happens to be
+    // false: a NaN gap would otherwise pass this guard and mint a contact from it.
+    // The touching point belongs to the crossed arms below, not to this one: they
+    // measure what has crossed the line, and this arm only knows about the gap
+    // before it. Handing `gap == 0.0` to this arm would replace the real crossing
+    // with the approach ceiling and pin contact at 0.06 on the frame the pill lands.
+    if gap.is_nan() || gap <= 0.0 || gap >= reach {
         return None;
     }
     Some((WINDOW_PROXIMITY_CEIL * smoothstep(1.0 - gap / reach), side))
@@ -575,13 +573,11 @@ fn vertical_proximity(pill: MonitorRect, window: MonitorRect, band: f64) -> Opti
     } else {
         (from_bottom, PRESS_TOP)
     };
-    // `gap < 0.0` is "not approaching" -- the pill has reached or passed the line,
-    // and the crossed arms measure from there. The touching point itself (`gap ==
-    // 0.0`) belongs to this arm so the approach cue joins the contact cue instead of
-    // falling to zero for a frame, exactly as on x. A NaN from either rectangle has
-    // to read the same way rather than fall through as a comparison that happens to
-    // be false: a NaN gap would otherwise pass this guard and mint a contact from it.
-    if gap.is_nan() || gap < 0.0 || gap >= reach {
+    // `gap <= 0.0` is "not approaching", exactly as on the horizontal axis: the
+    // touching point is the crossed arms' to measure. A NaN from either rectangle
+    // has to read the same way rather than fall through as a comparison that happens
+    // to be false: a NaN gap would otherwise pass this guard and mint a contact.
+    if gap.is_nan() || gap <= 0.0 || gap >= reach {
         return None;
     }
     Some((WINDOW_PROXIMITY_CEIL * smoothstep(1.0 - gap / reach), side))

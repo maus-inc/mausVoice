@@ -163,19 +163,7 @@ jobs:
           xvfb-run -a /usr/bin/python3 tests/review_escape.py "${CARGO_TARGET_DIR:-target}/debug/mausvoice-gtk-pill"
       - name: Test shared pill geometry
         if: matrix.os == 'ubuntu-22.04'
-        run: |
-          # TEMP DIAGNOSTIC: publish failing test output instead of just the exit code.
-          set +e
-          out=$(cargo test --locked --manifest-path packages/rust_pill_shared/Cargo.toml 2>&1)
-          rc=$?
-          if [ $rc -ne 0 ]; then
-            d=$(printf '%s' "$out" | grep -E "^(test .*FAILED|failures:|---- |thread |assertion|  left:|  right:| *left:| *right:|error)" | head -c 3400)
-            d=${d//'%'/'%25'}
-            d=${d//$'\r'/'%0D'}
-            d=${d//$'\n'/'%0A'}
-            printf '::error::SHAREDFAIL %s\n' "$d"
-            exit $rc
-          fi
+        run: cargo test --locked --manifest-path packages/rust_pill_shared/Cargo.toml
       - name: Verify app icons
         if: matrix.os == 'ubuntu-22.04'
         run: node scripts/generate-app-icons.mjs --check
