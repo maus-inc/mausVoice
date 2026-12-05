@@ -297,6 +297,34 @@ describe("DictationStrategy backlog lifecycle", () => {
     expect(appendToDictationBacklogMock).not.toHaveBeenCalled();
   });
 
+  it("gives a local interim segment the take's live cancellation answer", async () => {
+    seedState();
+    setTargetState("editable");
+    const strategy = new DictationStrategy();
+    let cancelled = false;
+    strategy.setCancellationCheck(() => cancelled);
+
+    strategy.handleInterimSegment("local interim");
+    await vi.waitFor(() => {
+      expect(routeTranscriptOutputMock).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "local interim " }),
+        null,
+        expect.any(Object),
+      );
+    });
+
+    const args = routeTranscriptOutputMock.mock.calls.at(-1)?.[0] as {
+      isCancelled?: () => boolean;
+    };
+    // The answer is read live, not captured: the cancel lands after the route
+    // was called, inside the clipboard queue the router rechecks in. Before
+    // this, only the remote branch carried it, so a cancelled take's last
+    // interim segment could still be pasted.
+    expect(args.isCancelled?.()).toBe(false);
+    cancelled = true;
+    expect(args.isCancelled?.()).toBe(true);
+  });
+
   it("keeps pasting interim segments after a queued callback rejects", async () => {
     const strategy = new DictationStrategy();
     const firstBacklogAttempt = deferred<void>();

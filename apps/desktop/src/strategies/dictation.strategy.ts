@@ -419,6 +419,11 @@ export class DictationStrategy extends BaseStrategy {
           currentAppId: this.currentAppId,
           isInterim: true,
           skipReview: true,
+          // A segment can still arrive after the take was cancelled, and the
+          // router waits inside the clipboard queue after the checks above. The
+          // generation check cannot see that cancel for a detached take, whose
+          // generation is frozen until its finalize ends.
+          ...this.takeRoutingGates,
         },
         null,
         this.routeOutputHooks,
