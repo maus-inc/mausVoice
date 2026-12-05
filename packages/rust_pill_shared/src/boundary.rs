@@ -2429,10 +2429,9 @@ mod tests {
         assert!(approaching.x > pill.x + pill.width);
         // The pill's centre is the point the pickers used to ask about, and this
         // window does not hold it -- which is exactly why the old probe never saw it.
-        let (centre_x, _) = (pill.x + pill.width / 2.0, pill.y + pill.height / 2.0);
+        let centre_x = pill.x + pill.width / 2.0;
         assert!(centre_x < approaching.x);
         // The probe meets it, which is what lets the picker return it at all...
-        let (px, py, pw, ph) = window_probe(pill);
         assert!(px + pw >= approaching.x);
         // ...and the model then reports an approach rather than a crossing: contact
         // exists, so the picker's answer is used, but the depth is still below full.
