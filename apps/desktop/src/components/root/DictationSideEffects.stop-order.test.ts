@@ -169,10 +169,15 @@ describe("idle phase publication", () => {
       "const startupCancelledTake = async (",
       "const readTakeShape = (",
     );
-    const wait = allow.indexOf("await pending.promise");
+    const wait = allow.indexOf("await pending?.promise");
     const recheck = allow.indexOf("if (isStillLive()) return false;");
     expect(wait).toBeGreaterThanOrEqual(0);
     expect(recheck).toBeGreaterThan(wait);
+    // The await is unconditional. Returning early when no start is pending left
+    // the microtask boundary between the capture's liveness check and
+    // `reserve()` unguarded, and an abort queued behind it cleared the refs the
+    // take was about to be built from.
+    expect(allow).not.toContain("if (!pending) return false;");
 
     const body = beginDictationTakeBody();
     const refusal = body.indexOf("if (await startupCancelledTake(");
@@ -301,6 +306,19 @@ describe("detached finalize", () => {
     expect(body.slice(body.indexOf("} finally {"))).toContain(
       "take.slot.release()",
     );
+  });
+
+  it("bounds the focus context a take waits for before it delivers", () => {
+    // The lookups behind the stop's context walk another app's accessibility
+    // tree. Nothing about the transcript needs the answer, and a take that waits
+    // on a stalled one holds the slot every later take's insert is queued
+    // behind, so the wait is bounded and the take goes on without it.
+    const body = finalizeCapturedTakeBody();
+    const bounded = body.indexOf("await withTimeout(");
+    const context = body.indexOf("\n        context,\n", bounded);
+    expect(bounded).toBeGreaterThanOrEqual(0);
+    expect(context).toBeGreaterThan(bounded);
+    expect(body).toContain("continuing without focus context");
   });
 
   it("reads nothing from the recording surface after the handoff", () => {

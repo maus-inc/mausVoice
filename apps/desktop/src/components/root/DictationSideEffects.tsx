@@ -1188,11 +1188,14 @@ const startupCancelledTake = async (
   pending: PendingProviderStartup | null,
   isStillLive: () => boolean,
 ): Promise<boolean> => {
-  if (!pending) return false;
-  await pending.promise;
+  // Awaited even when there is no start to wait for. The await is a microtask
+  // boundary, and an abort queued behind it -- a local-data clear, a native
+  // cancel -- clears the refs this take is about to be built from. Reading
+  // liveness only after a real wait left that window uncovered.
+  await pending?.promise;
   if (isStillLive()) return false;
   getLogger().warning(
-    "startupCancelledTake: the recording was aborted during provider startup",
+    "startupCancelledTake: the recording was aborted before its take was built",
   );
   return true;
 };
@@ -1253,6 +1256,16 @@ const releaseCapturedIntake = (
  * below reads it, and the timeout cluster it used to sit in is further down.
  */
 const FINALIZE_TIMEOUT_MS = FINALIZATION_BOUNDS.outerMs;
+
+/**
+ * How long a take waits for the focus context before it goes on without it.
+ *
+ * The lookups behind it walk another application's accessibility tree, which a
+ * busy or unresponsive app can stall indefinitely. Nothing about the transcript
+ * needs the answer, and a take that waits forever holds the delivery slot every
+ * later take's insert is queued behind.
+ */
+const STOP_CONTEXT_TIMEOUT_MS = 2_000;
 
 /**
  * Ask the live typing session to stop, then report when the deferred handling is
@@ -2412,7 +2425,20 @@ export const DictationSideEffects = () => {
           return finalizeFailedResult(error);
         });
 
-      const { a11yInfo, appTarget } = await context;
+      // Bounded: a focus lookup that never answers must not hold this take's
+      // place in the insertion order behind it, because every later take's
+      // insert waits on this one's slot. The words are transcribed either way;
+      // post-processing simply runs without the accessibility text.
+      const { a11yInfo, appTarget } = await withTimeout(
+        context,
+        STOP_CONTEXT_TIMEOUT_MS,
+        "stop context",
+      ).catch((error: unknown) => {
+        getLogger().warning(
+          `Finalize: ${error instanceof Error ? error.message : String(error)}; continuing without focus context`,
+        );
+        return { a11yInfo: null, appTarget: null };
+      });
       trackAppUsed(appTarget?.name ?? "Unknown");
 
       if (appTarget) {
