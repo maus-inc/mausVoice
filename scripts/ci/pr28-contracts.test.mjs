@@ -2110,6 +2110,88 @@ describe("PR28 ring-alpha render-loop policy", () => {
     );
   });
 
+  it("answers a Windows press with the same guard the other two backends use", () => {
+    // The Windows hold tick tested `assistant_active` alone, so a transcript under
+    // review -- which owns the panel with no assistant session open -- was the one
+    // surface the hand could still drag out from under the user. GTK and macOS
+    // both ask one question that covers every owner; Windows now asks the same one.
+    const gate = scope("windowsPill", "fn drag_available(");
+    assert.match(gate, /phase\.get\(\) == Phase::Idle/, "the phase term is missing");
+    assert.match(gate, /!state\.owns_panel\(\)/, "the ownership term is missing");
+
+    const tick = scope("windowsPill", "fn tick_long_press(");
+    assert.match(
+      tick,
+      /if !drag_available\(state\)/,
+      "the hold tick does not ask the shared question",
+    );
+    assert.doesNotMatch(
+      tick,
+      /assistant_active\.get\(\)/,
+      "the hold tick is still testing the session instead of the panel owner",
+    );
+
+    // The same question has to gate the slop branch, or a pushing hand arms the
+    // drag the hold refused. On Windows both ways in go through `arm_drag`, so the
+    // call site inside the hold tick is the whole of it -- asserted above -- and
+    // the arm itself must not be reachable past the guard.
+    assert.match(tick, /arm_drag\(/, "the tick must be able to arm a drag at all");
+  });
+
+  it("re-asks for a lost Direct2D target instead of forgetting it", () => {
+    // A device loss is detected inside the frame's borrow and cannot be repaired
+    // there, so the size is parked and rebuilt after it. If that rebuild fails and
+    // the slot is simply left empty, nothing ever draws again: the draw block runs
+    // only while a target exists, so there is no frame left that could retry it.
+    // The pill then keeps its window and its input region with nothing painted.
+    const retry = scope("windowsPill", "fn retry_lost_surface(");
+    assert.match(retry, /LOST_SURFACE/, "the parked size is not read");
+    assert.match(
+      retry,
+      /Err\(_\)[\s\S]*LOST_SURFACE[\s\S]*set\(Some/,
+      "a failed rebuild must keep the size for the next tick",
+    );
+    assert.match(
+      retry,
+      /Ok\(rebuilt\)[\s\S]*GFX/,
+      "a successful rebuild must be installed",
+    );
+    // And the retry has to happen *before* the frame tries to draw, or it is
+    // never reached on the ticks that need it: the draw block is the thing that
+    // is skipped while the slot is empty, so a retry after it runs only on a tick
+    // that already lost a target -- and the tick after a failed rebuild is exactly
+    // the one that has nothing to draw.
+    const tick = scope("windowsPill", "fn on_anim_tick(");
+    const retryAt = tick.indexOf("retry_lost_surface()");
+    const drawAt = tick.indexOf("GFX.with");
+    assert.ok(retryAt > 0, "the frame loop never retries the rebuild");
+    assert.ok(
+      retryAt < drawAt,
+      "the retry must run before the draw block it is standing in for",
+    );
+  });
+
+  it("forgets the boundary reading that belonged to the place a reset left", () => {
+    // The rig's `reset` clears its target and depths, but the frame composes
+    // those from a cached window contact refilled only by a throttled poll, plus
+    // a drag pressure sample only a drag frame writes. Left standing, the first
+    // frame after a reset deforms the pill toward a window it has just left.
+    const forget = scope("windowsPill", "fn forget_boundary(");
+    for (const [pattern, why] of [
+      [/boundary_window[\s\S]*WindowContact::NONE/, "the cached window reading"],
+      [/drag_edge_contact[\s\S]*EdgeContact::NONE/, "the drag pressure sample"],
+      [/\.reset\(\)/, "the rig's own reset"],
+      [/\.invalidate\(\)/, "the poll clock"],
+    ]) {
+      assert.match(forget, pattern, `${why} survives the reset`);
+    }
+    assert.match(
+      scope("windowsPill", "fn on_reset_position("),
+      /forget_boundary\(state\)/,
+      "the reset path does not use it",
+    );
+  });
+
   it("confirms the arm with a pulse that survives the ring's own alpha", () => {
     // The pulse lives on the shared `RingState`, so the arm call and the idle
     // sentinel are written once for all three platforms.
@@ -4641,17 +4723,35 @@ describe("native gesture adapter contracts", () => {
       /last_draw_error\.get\(\).*Duration::from_secs\(2\)/,
     );
     assert.match(source.gtkPill, /last_draw_error\.set\(Some\(now\)\)/);
-    // And the mark that closes the deformation's redraw gate is inside the success
-    // arm: recording it first would tell the gate a failed frame is on screen and
-    // suppress the redraw that repairs it. Asserting the order, not the syntax, so
-    // the `if let` / `match` shape is free to change.
-    const statusAt = source.gtkPill.indexOf("cr.status()");
-    const markAt = source.gtkPill.indexOf(".mark_painted()", statusAt);
-    assert.ok(statusAt > 0, "the frame boundary must read the context status");
-    assert.ok(
-      markAt > statusAt,
-      "the painted mark must follow the success check, not precede it",
+    // And the two things a finished frame records live in one place, behind one
+    // status check: the painted mark that closes the deformation's redraw gate,
+    // and the stale flag that a paint-only change sets to ask for the frame in
+    // the first place. Recording the mark before checking would tell the gate a
+    // failed frame is on screen and suppress the redraw that repairs it; clearing
+    // the flag before checking would answer a request the frame never satisfied.
+    //
+    // Asserted through the helper both rules are written in rather than by offset
+    // into the handler: the rules had to move out of the signal closure to be
+    // reachable from a test at all, and an offset assertion cannot see which arm
+    // a statement is in -- it only fails when the text moves.
+    assert.match(source.gtkPill, /fn record_draw_outcome\(/);
+    assert.match(source.gtkPill, /fn record_draw_outcome\(\s*status: Result</);
+    const helper = source.gtkPill.slice(
+      source.gtkPill.indexOf("fn record_draw_outcome"),
+      source.gtkPill.indexOf("fn record_draw_outcome") + 600,
     );
+    const okArm = helper.slice(helper.indexOf("Ok(())"));
+    assert.ok(okArm.includes(".mark_painted()"), "a drawn frame is recorded");
+    // The stale flag is consumed on exactly the same arm, so a failed draw keeps
+    // the request the flag is.
+    assert.ok(okArm.includes("stale.set(false)"), "a drawn frame answers its request");
+    assert.ok(
+      !helper.slice(helper.indexOf("Err(")).includes("mark_painted"),
+      "a failed draw must not be recorded as painted",
+    );
+    // The handler passes the status it read, so the helper's arm is the one that
+    // actually ran; calling it with anything else would be a status nobody read.
+    assert.match(source.gtkPill, /record_draw_outcome\(cr\.status\(\)/);
   });
 
   it("aborts failed Cairo saves before applying the frame offset", () => {

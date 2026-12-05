@@ -36,6 +36,13 @@ const TOPMOST_REASSERT_INTERVAL: Duration = Duration::from_secs(2);
 
 thread_local! {
     static STATE: RefCell<Option<PillState>> = const { RefCell::new(None) };
+    /// The size of a target that was lost, while it is still being rebuilt.
+    ///
+    /// A device loss is detected inside the frame's borrow and cannot be repaired
+    /// there, so the size has to outlive that borrow. It is `None` in the ordinary
+    /// case, and holding it means "paint is owed and the surface to paint on does
+    /// not exist yet".
+    static LOST_SURFACE: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
     static GFX: RefCell<Option<Gfx>> = const { RefCell::new(None) };
     static RECEIVER: RefCell<Option<Receiver<InMessage>>> = const { RefCell::new(None) };
     static QUIT: Cell<bool> = const { Cell::new(false) };
@@ -843,6 +850,11 @@ fn on_anim_tick(hwnd: HWND) {
     // Whether the last frame left the target unusable, decided inside the borrow
     // and acted on after it: rebuilding a target means replacing the `Gfx` the
     // frame was drawn with, which cannot happen while that frame's borrow is live.
+    //
+    // A device loss whose rebuild also failed waits for this: the draw block only
+    // runs while a `Gfx` exists, so a failed rebuild undone by clearing the slot
+    // would never be retried by anything.
+    retry_lost_surface();
     let mut lost_surface = None;
     GFX.with(|g| {
         STATE.with(|s| {
@@ -887,9 +899,33 @@ fn on_anim_tick(hwnd: HWND) {
     // the dirty mark asks for would spin forever. Rebuilding is a few calls and
     // keeps recovery on this one path; if it fails the pill stays marked dirty and
     // the next tick tries again, which is the same trade the font path makes.
-    if let Some((width, height)) = lost_surface {
-        let rebuilt = Gfx::new(width, height).ok();
-        GFX.with(|g| *g.borrow_mut() = rebuilt);
+    if let Some(size) = lost_surface {
+        // The attempt is made now, on this tick, and a failure is kept for the
+        // next one -- see `retry_lost_surface`.
+        LOST_SURFACE.with(|cell| cell.set(Some(size)));
+        retry_lost_surface();
+    }
+}
+
+/// Rebuild a target that a previous frame could not.
+///
+/// Only the frame loop can repair a lost device, and the draw block runs only
+/// while a `Gfx` exists -- so a rebuild that fails cannot be left to a future
+/// draw, because the draw block is skipped entirely once the slot is empty. The
+/// lost size is kept rather than dropped, and the attempt is made again at the
+/// top of every tick until it succeeds. Without this, one device loss with a
+/// failed rebuild left the pill permanently invisible: the window stayed up and
+/// kept its input region with nothing painted in it.
+fn retry_lost_surface() {
+    let Some((width, height)) = LOST_SURFACE.with(Cell::take) else {
+        return;
+    };
+    match Gfx::new(width, height) {
+        Ok(rebuilt) => GFX.with(|g| *g.borrow_mut() = Some(rebuilt)),
+        // Put the size back so the next tick tries again; the state is still
+        // marked dirty by the frame that lost the device, so nothing else has to
+        // remember that a paint is owed.
+        Err(_) => LOST_SURFACE.with(|cell| cell.set(Some((width, height)))),
     }
 }
 
@@ -1250,6 +1286,34 @@ fn on_assistant_state(state: &PillState, msg: InMessage) {
     );
 }
 
+/// Drops every boundary reading that belonged to the place the pill is leaving.
+///
+/// The window a boundary was measured against is gone with the placement, so the
+/// shape it produced goes too rather than persisting across the move. The rig's
+/// own `reset` clears the target and the depths, but not the three things the
+/// frame composes them from:
+///
+/// - the cached window reading, which is refilled only by a poll throttled to
+///   once per half second, so the first frame after a reset re-deforms the pill
+///   toward a window it has just been moved away from;
+/// - the drag's pressure sample, which only a drag frame writes, and a cancelled
+///   gesture runs none;
+/// - the poll clock, which has to be made due again for the new place to be
+///   measured before that half second is up.
+///
+/// GTK does all three in its reset and macOS the first two; Windows did none, so
+/// a reset could hand the new position a contact measured somewhere else.
+fn forget_boundary(state: &PillState) {
+    state
+        .boundary_window
+        .set(rust_pill_shared::boundary::WindowContact::NONE);
+    state
+        .drag_edge_contact
+        .set(rust_pill_shared::boundary::EdgeContact::NONE);
+    state.boundary.borrow_mut().reset();
+    state.boundary.borrow_mut().invalidate();
+}
+
 /// Cancels the gesture and clears the stored placement, then answers the desktop.
 fn on_reset_position(state: &PillState, msg: InMessage) {
     let InMessage::ResetPosition { strategy, ack } = msg else {
@@ -1274,9 +1338,7 @@ fn on_reset_position(state: &PillState, msg: InMessage) {
     state.pending_restore.set(None);
     state.selector_placement.borrow_mut().reset();
     state.crossing.borrow_mut().reset();
-    // The window a boundary was measured against is gone with the placement, so
-    // the shape it produced goes too rather than persisting across the move.
-    state.boundary.borrow_mut().reset();
+    forget_boundary(state);
     // A reset names its destination, so the anchor carries it.
     state
         .anchor
@@ -3663,13 +3725,24 @@ fn advance_crossing(
     (output, changed)
 }
 
+/// Whether a held press may still turn into a drag.
+///
+/// Only from the idle body. Typing, a transcript under review and assistant mode
+/// all own the surface, and a drag would pull it out from under whatever is
+/// waiting for an answer. GTK gates its hold tick and its slop branch on the same
+/// `drag_available`, and macOS on `owns_panel`; Windows tested `assistant_active`
+/// alone, so a transcript under review -- which owns the panel with no assistant
+/// session open -- was the one surface the hand could still drag away.
+fn drag_available(state: &PillState) -> bool {
+    state.phase.get() == Phase::Idle && !state.owns_panel()
+}
+
 fn tick_long_press(state: &PillState, dt: f64) {
     if !state.long_press_active.get() {
         return;
     }
 
-    let phase = state.phase.get();
-    if phase != Phase::Idle || state.assistant_active.get() {
+    if !drag_available(state) {
         state.long_press_active.set(false);
         state.long_press_elapsed.set(0.0);
         return;
@@ -5160,5 +5233,108 @@ mod boundary_window_tests {
     fn an_invisible_window_has_no_edge_to_meet() {
         assert!(!is_boundary_window(OWN_PID + 1, OWN_PID, false));
         assert!(is_boundary_window(OWN_PID + 1, OWN_PID, true));
+    }
+}
+
+#[cfg(test)]
+mod interaction_tests {
+    use super::*;
+
+    /// A press may only become a drag from the idle, unowned body.
+    ///
+    /// The other two backends gate on the same question and Windows did not: it
+    /// tested `assistant_active` alone, so a transcript under review -- which owns
+    /// the panel with no assistant session open -- could be dragged out from under
+    /// the buttons the user was about to answer with.
+    ///
+    /// Each refusal is asserted separately, because a guard written as one
+    /// conjunction passes just as happily with a term dropped.
+    #[test]
+    fn a_drag_is_only_available_from_the_idle_unowned_body() {
+        let state = initial_state(None, None, None, None);
+        assert_eq!(state.phase.get(), Phase::Idle);
+        assert!(
+            drag_available(&state),
+            "the fixture must start draggable, or every refusal below is vacuous"
+        );
+
+        // A transcript under review: no assistant session, but the panel is the
+        // user's to answer, and moving the window away loses the question.
+        *state.assistant_review.borrow_mut() = Some(rust_pill_shared::messages::PillReview {
+            id: "review-1".to_string(),
+            text: "a transcript to answer".to_string(),
+            edit_label: None,
+            insert_label: None,
+            copy_label: None,
+            cancel_label: None,
+            hint: None,
+        });
+        assert!(
+            !state.assistant_active.get(),
+            "the fixture must be a review with no session: that is the case that slipped"
+        );
+        assert!(state.owns_panel(), "a review owns the panel");
+        assert!(!drag_available(&state), "a review owns the surface");
+
+        // And a session owns it in its own right.
+        *state.assistant_review.borrow_mut() = None;
+        state.assistant_active.set(true);
+        assert!(!drag_available(&state), "an assistant session owns the surface");
+
+        // Phase is the other axis. A recording is running on its own; the button
+        // that would stop it must not move the window instead.
+        state.assistant_active.set(false);
+        for phase in [Phase::Recording, Phase::Loading, Phase::Paused] {
+            state.phase.set(phase);
+            assert!(!drag_available(&state), "{phase:?} is not draggable");
+        }
+    }
+
+    /// A reset must drop every reading that belonged to the place it left.
+    ///
+    /// The rig's own `reset` clears its target and depths, but the frame composes
+    /// those from a cached window contact and a drag pressure sample, and refills
+    /// the cache only on a throttled poll. Left standing, the first frame after a
+    /// reset re-deforms the pill toward a window it has just been moved away from,
+    /// for up to half a second.
+    #[test]
+    fn a_reset_drops_the_window_reading_that_belonged_to_the_old_place() {
+        let state = initial_state(None, None, None, None);
+        state
+            .boundary_window
+            .set(rust_pill_shared::boundary::WindowContact::on_axes(1.0, 1.0));
+        state
+            .drag_edge_contact
+            .set(rust_pill_shared::boundary::EdgeContact::of_pressure(
+                0.0, 0.0, 0.0, 1.0,
+            ));
+        // A poll that has just happened, so the assertion below is about what the
+        // reset cleared rather than about what a due poll would have replaced.
+        state.boundary.borrow().note_poll(1.0);
+        assert!(
+            !state.boundary.borrow().is_due(1.0),
+            "the fixture's poll must be fresh, or this test proves nothing"
+        );
+
+        forget_boundary(&state);
+
+        assert_eq!(
+            state.boundary_window.get(),
+            rust_pill_shared::boundary::WindowContact::NONE,
+            "the window reading belongs to the place the pill was reset out of"
+        );
+        assert_eq!(
+            state.drag_edge_contact.get(),
+            rust_pill_shared::boundary::EdgeContact::NONE,
+            "the pressure sample belongs to the gesture the reset cancelled"
+        );
+        assert!(
+            state.boundary.borrow().is_due(1.0),
+            "the poll must be due again, so the new place is measured on the next frame"
+        );
+        assert!(
+            !state.boundary.borrow().needs_paint(),
+            "a reset must not leave a shape owed: the reading it produced is gone"
+        );
     }
 }

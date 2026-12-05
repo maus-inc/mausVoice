@@ -668,6 +668,43 @@ fn frame_tick(
     ControlFlow::Continue
 }
 
+/// Records what a finished draw pass actually put on the surface, and decides
+/// whether the frame gate still owes a paint.
+///
+/// Cairo reports failures through the context's sticky `status()`, not by
+/// returning them from each call, so a surface that could not be painted arrives
+/// here looking exactly like one that was. Only a context that says `Ok` has
+/// drawn the frame, and only then may the boundary rig record it: marking a
+/// failed frame as painted tells the gate the deformed shape is on screen and
+/// suppresses the redraw that would have repaired it, turning a transient
+/// surface error into a permanently wrong shape.
+///
+/// The stale flag is the same question in the other direction. It is set by
+/// changes that move no spring -- a tooltip name, a blue tint coming off -- so
+/// the motion gate would otherwise never paint them. Consuming it on a failed
+/// draw drops that request instead of answering it: the flag is what asks for
+/// the frame, so it has to survive until a frame is really on the surface.
+///
+/// Split out of the `connect_draw` handler so both rules can be tested: it takes
+/// the status rather than the context, because a real cairo surface cannot be
+/// made to fail on demand -- the error is latched by the backend, so the only
+/// stack that produces one is a finished or resized surface, which would test
+/// cairo instead of this rule. The handler keeps only the error log and the
+/// input-region update, neither of which can be exercised without a window.
+fn record_draw_outcome(
+    status: Result<(), gtk::cairo::Error>,
+    state: &PillState,
+) -> Result<(), gtk::cairo::Error> {
+    match status {
+        Ok(()) => {
+            state.boundary.borrow().mark_painted();
+            state.stale.set(false);
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// The things a signal handler needs to reach. Passed as one value because the
 /// alternative is seven positional arguments of which four are clones of the same
 /// three widgets.
@@ -733,27 +770,15 @@ fn wire_entry_and_keys(wiring: Wiring) {
         let width_before = state_draw.tooltip_width.get();
         let flash_before = input::flash_click_signature(&state_draw);
         draw::draw_all(cr, &state_draw);
-        // What just reached the screen, for the boundary rig's redraw gate. Recorded
-        // here and not in the tick: marking before the draw pass consumes the change
-        // and the deformed frame is then considered painted and never redrawn.
-        //
-        // Only once the context says the frame was drawn. Cairo reports failures
-        // through `status()` rather than by returning them from each call, so a
-        // surface that could not be painted reaches here looking exactly like one
-        // that was. Recording the mark first tells the gate the deformed frame is on
-        // screen and suppresses the redraw that would have repaired it, which turns a
-        // transient surface error into a permanently wrong shape.
-        match cr.status() {
-            Ok(()) => state_draw.boundary.borrow().mark_painted(),
-            Err(error) => {
-                let now = Instant::now();
-                if last_draw_error
-                    .get()
-                    .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(2))
-                {
-                    eprintln!("pill drawing failed: {error}");
-                    last_draw_error.set(Some(now));
-                }
+        let outcome = record_draw_outcome(cr.status(), &state_draw);
+        if let Err(error) = outcome {
+            let now = Instant::now();
+            if last_draw_error
+                .get()
+                .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(2))
+            {
+                eprintln!("pill drawing failed: {error}");
+                last_draw_error.set(Some(now));
             }
         }
         let shape_is_stale = state_draw.tooltip_width.get() != width_before
@@ -761,11 +786,6 @@ fn wire_entry_and_keys(wiring: Wiring) {
         if let Some(gdk_win) = win_draw.window().filter(|_| shape_is_stale) {
             input::update_input_region(&gdk_win, &state_draw);
         }
-        // The stale flag is consumed by the draw that answers it, so a paint-only
-        // change costs exactly one frame and the resting pill goes quiet again.
-        // This is what lets the frame gate stay a motion predicate rather than
-        // repainting at rest.
-        state_draw.stale.set(false);
         glib::Propagation::Proceed
     });
 
@@ -4196,5 +4216,62 @@ mod painted_deformation_tests {
         let (_, _, w_rm, h_rm) = painted_silhouette(&state);
         assert!((w_rm - w).abs() <= 1.0 && (h_rm - h).abs() <= 1.0);
         assert!((w_rm - pw).abs() <= 2.0 && (h_rm - ph).abs() <= 2.0);
+    }
+
+    /// A draw that cairo could not perform must neither be recorded as painted
+    /// nor consume the request that asked for it.
+    ///
+    /// Both halves matter to the same frame, in opposite directions. The boundary
+    /// rig's gate is "differs from what was drawn", so recording a failed frame
+    /// tells it the deformed shape is on screen and the redraw is never asked for:
+    /// one transient surface error becomes a permanently wrong shape. The stale
+    /// flag is the opposite -- it is what asks for a paint that no spring would,
+    /// and a tooltip name that is dropped here is a name that never appears.
+    ///
+    /// Exercised through `record_draw_outcome`, which is the whole of both rules.
+    /// It takes the context's status rather than the context because the failure
+    /// arm cannot be reached on a surface this test can build: cairo reports
+    /// errors through a sticky status set by the backend, so a stack of finished
+    /// or resized surfaces would be the only way to produce one, and that would
+    /// be a test of cairo rather than of this rule.
+    #[test]
+    fn a_failed_draw_is_not_recorded_and_keeps_the_frame_it_asked_for() {
+        let state = recording_state();
+        // Ask for a shape the rig has not painted yet, so `mark_painted` is
+        // observable: a fresh rig is due a paint, one that believes it has painted
+        // this shape is not.
+        settle(
+            &state,
+            rust_pill_shared::boundary::WindowContact::on_axes(1.0, 1.0),
+        );
+        assert!(
+            state.boundary.borrow().needs_paint(),
+            "the fixture must be owed a paint, or the assertion below says nothing"
+        );
+        state.stale.set(true);
+
+        let outcome = record_draw_outcome(Err(cairo::Error::SurfaceFinished), &state);
+        assert!(outcome.is_err(), "a failed draw must report its error");
+        assert!(
+            state.boundary.borrow().needs_paint(),
+            "a frame that never reached the surface must not be recorded as painted"
+        );
+        assert!(
+            state.stale.get(),
+            "the flag that asked for this frame must survive a draw that failed"
+        );
+
+        // And the success path still does both, so the test cannot pass by never
+        // consuming anything: a successful draw records the shape and clears the
+        // request.
+        assert!(record_draw_outcome(Ok(()), &state).is_ok());
+        assert!(
+            !state.boundary.borrow().needs_paint(),
+            "a frame that did reach the surface is the record the gate reads"
+        );
+        assert!(
+            !state.stale.get(),
+            "the draw that answered the request is the one that consumes it"
+        );
     }
 }
