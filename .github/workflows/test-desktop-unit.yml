@@ -233,65 +233,90 @@ jobs:
         working-directory: apps/desktop/src-tauri
         continue-on-error: true
         run: |
-          set +e
-          out=$(cargo fmt --check 2>&1)
+          cargo fmt --check > /tmp/fmt.out 2>&1
           rc=$?
+          echo "rc=$rc"
+          head -20 /tmp/fmt.out
           if [ $rc -ne 0 ]; then
-            echo "$out" | base64 -w0 > "fmt-${{ github.job }}.b64" 2>/dev/null || true
-            echo "::error::FMTDIAG-$(basename $PWD) $out" | head -c 60000
-            echo "PROBEFAIL $(basename $PWD)" >> "$GITHUB_WORKSPACE/fmt-failures.txt"
+            {
+              echo "### $(basename "$PWD")"
+              echo '```diff'
+              cat /tmp/fmt.out
+              echo '```'
+            } >> "$GITHUB_WORKSPACE/fmt-report.md"
+            echo "PROBEFAIL $(basename "$PWD") rc=$rc" >> "$GITHUB_WORKSPACE/fmt-failures.txt"
           fi
           exit 0
       - name: Check Rust formatting (rust_pill_shared)
         working-directory: packages/rust_pill_shared
         continue-on-error: true
         run: |
-          set +e
-          out=$(cargo fmt --check 2>&1)
+          cargo fmt --check > /tmp/fmt.out 2>&1
           rc=$?
+          echo "rc=$rc"
+          head -20 /tmp/fmt.out
           if [ $rc -ne 0 ]; then
-            echo "$out" | base64 -w0 > "fmt-${{ github.job }}.b64" 2>/dev/null || true
-            echo "::error::FMTDIAG-$(basename $PWD) $out" | head -c 60000
-            echo "PROBEFAIL $(basename $PWD)" >> "$GITHUB_WORKSPACE/fmt-failures.txt"
+            {
+              echo "### $(basename "$PWD")"
+              echo '```diff'
+              cat /tmp/fmt.out
+              echo '```'
+            } >> "$GITHUB_WORKSPACE/fmt-report.md"
+            echo "PROBEFAIL $(basename "$PWD") rc=$rc" >> "$GITHUB_WORKSPACE/fmt-failures.txt"
           fi
           exit 0
       - name: Check Rust formatting (rust_gtk_pill)
         working-directory: packages/rust_gtk_pill
         continue-on-error: true
         run: |
-          set +e
-          out=$(cargo fmt --check 2>&1)
+          cargo fmt --check > /tmp/fmt.out 2>&1
           rc=$?
+          echo "rc=$rc"
+          head -20 /tmp/fmt.out
           if [ $rc -ne 0 ]; then
-            echo "$out" | base64 -w0 > "fmt-${{ github.job }}.b64" 2>/dev/null || true
-            echo "::error::FMTDIAG-$(basename $PWD) $out" | head -c 60000
-            echo "PROBEFAIL $(basename $PWD)" >> "$GITHUB_WORKSPACE/fmt-failures.txt"
+            {
+              echo "### $(basename "$PWD")"
+              echo '```diff'
+              cat /tmp/fmt.out
+              echo '```'
+            } >> "$GITHUB_WORKSPACE/fmt-report.md"
+            echo "PROBEFAIL $(basename "$PWD") rc=$rc" >> "$GITHUB_WORKSPACE/fmt-failures.txt"
           fi
           exit 0
       - name: Check Rust formatting (rust_macos_pill)
         working-directory: packages/rust_macos_pill
         continue-on-error: true
         run: |
-          set +e
-          out=$(cargo fmt --check 2>&1)
+          cargo fmt --check > /tmp/fmt.out 2>&1
           rc=$?
+          echo "rc=$rc"
+          head -20 /tmp/fmt.out
           if [ $rc -ne 0 ]; then
-            echo "$out" | base64 -w0 > "fmt-${{ github.job }}.b64" 2>/dev/null || true
-            echo "::error::FMTDIAG-$(basename $PWD) $out" | head -c 60000
-            echo "PROBEFAIL $(basename $PWD)" >> "$GITHUB_WORKSPACE/fmt-failures.txt"
+            {
+              echo "### $(basename "$PWD")"
+              echo '```diff'
+              cat /tmp/fmt.out
+              echo '```'
+            } >> "$GITHUB_WORKSPACE/fmt-report.md"
+            echo "PROBEFAIL $(basename "$PWD") rc=$rc" >> "$GITHUB_WORKSPACE/fmt-failures.txt"
           fi
           exit 0
       - name: Check Rust formatting (rust_windows_pill)
         working-directory: packages/rust_windows_pill
         continue-on-error: true
         run: |
-          set +e
-          out=$(cargo fmt --check 2>&1)
+          cargo fmt --check > /tmp/fmt.out 2>&1
           rc=$?
+          echo "rc=$rc"
+          head -20 /tmp/fmt.out
           if [ $rc -ne 0 ]; then
-            echo "$out" | base64 -w0 > "fmt-${{ github.job }}.b64" 2>/dev/null || true
-            echo "::error::FMTDIAG-$(basename $PWD) $out" | head -c 60000
-            echo "PROBEFAIL $(basename $PWD)" >> "$GITHUB_WORKSPACE/fmt-failures.txt"
+            {
+              echo "### $(basename "$PWD")"
+              echo '```diff'
+              cat /tmp/fmt.out
+              echo '```'
+            } >> "$GITHUB_WORKSPACE/fmt-report.md"
+            echo "PROBEFAIL $(basename "$PWD") rc=$rc" >> "$GITHUB_WORKSPACE/fmt-failures.txt"
           fi
           exit 0
       - name: Report rustfmt results to the pull request
@@ -300,25 +325,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          set +e
           if [ ! -f "$GITHUB_WORKSPACE/fmt-failures.txt" ]; then
-            echo "all crates are formatted"
-            echo 'COMMENT="rustfmt: every crate is clean"' > /tmp/c.txt
-          else
-            {
-              echo 'COMMENT="rustfmt failed in:'
-              cat "$GITHUB_WORKSPACE/fmt-failures.txt"
-              cd "$GITHUB_WORKSPACE"
-              for f in fmt-*.b64; do
-                [ -e "$f" ] || continue
-                echo "--- $f"
-                base64 -d "$f"
-              done
-              echo '"'
-            } > /tmp/c.txt
+            echo "all crates formatted"; exit 0
           fi
-          if [ -n "$PR" ]; then
-            gh pr comment "$PR" --body-file /tmp/c.txt || echo "::error::comment failed"; fi
+          {
+            echo "rustfmt is not clean on $(git rev-parse --short HEAD):"
+            echo
+            cat "$GITHUB_WORKSPACE/fmt-report.md"
+          } > /tmp/report.md
+          head -c 60000 /tmp/report.md
+          if [ -n "$PR" ]; then gh pr comment "$PR" --body-file /tmp/report.md; fi
       - name: Run Rust unit tests
         working-directory: apps/desktop/src-tauri
         env:
