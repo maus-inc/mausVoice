@@ -587,6 +587,11 @@ unsafe fn on_wm_lbuttondown(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                 state.long_press_elapsed.set(0.0);
                 state.long_press_start_x.set(x);
                 state.long_press_start_y.set(y);
+                // The point inside the window this press grabbed, in window
+                // coordinates, taken now. If the drag arms by movement, the hand
+                // has already travelled by then, and measuring the offset there
+                // bakes that travel in for the rest of the gesture.
+                state.drag_grab.set((x, y));
                 // The origin the press point is relative to, read once and kept.
                 // `tick_long_press` compares a live `GetCursorPos` reading against
                 // this press point, and re-reading the origin there meant a window
@@ -877,8 +882,14 @@ fn write_due_drag_position(hwnd: HWND, state: &PillState) {
 fn paint_frame(hwnd: HWND) {
     maybe_reassert_topmost(hwnd, Instant::now());
 
+    // The size a resize is waiting to apply, read here because the rebuild below
+    // needs it: with no target there is nothing for `retry_pending_surface` to
+    // resize, so it leaves the request standing, and the rebuild is what makes it
+    // applicable.
+    let mut pending = None;
     STATE.with(|s| {
         if let Some(ref state) = *s.borrow() {
+            pending = state.pending_surface.get();
             retry_pending_surface(state);
         }
     });
@@ -886,12 +897,12 @@ fn paint_frame(hwnd: HWND) {
     // A device loss whose rebuild also failed waits for this: the draw block only
     // runs while a `Gfx` exists, so a failed rebuild undone by clearing the slot
     // would never be retried by anything.
-    retry_lost_surface();
+    retry_lost_surface(pending);
     if let Some(size) = draw_if_needed(hwnd) {
         // The attempt is made now, on this tick, and a failure is kept for the
         // next one -- see `retry_lost_surface`.
         LOST_SURFACE.with(|cell| cell.set(Some(size)));
-        retry_lost_surface();
+        retry_lost_surface(None);
     }
 }
 
@@ -952,17 +963,33 @@ fn draw_and_present(hwnd: HWND, gfx: &mut Gfx, state: &PillState) -> Option<(i32
 /// top of every tick until it succeeds. Without this, one device loss with a
 /// failed rebuild left the pill permanently invisible: the window stayed up and
 /// kept its input region with nothing painted in it.
-fn retry_lost_surface() {
-    let Some((width, height)) = LOST_SURFACE.with(Cell::take) else {
+fn retry_lost_surface(pending: Option<(i32, i32)>) {
+    let Some(lost) = LOST_SURFACE.with(Cell::take) else {
         return;
     };
+    let (width, height) = rebuild_size(lost, pending);
     match Gfx::new(width, height) {
         Ok(rebuilt) => GFX.with(|g| *g.borrow_mut() = Some(rebuilt)),
-        // Put the size back so the next tick tries again; the state is still
-        // marked dirty by the frame that lost the device, so nothing else has to
-        // remember that a paint is owed.
-        Err(_) => LOST_SURFACE.with(|cell| cell.set(Some((width, height)))),
+        // Put the *parked* size back, not the one this attempt used: a pending
+        // resize is still pending, and `retry_pending_surface` is what applies it
+        // once a target exists again.
+        Err(_) => LOST_SURFACE.with(|cell| cell.set(Some(lost))),
     }
+}
+
+/// The size a rebuilt target should take.
+///
+/// A surface that was lost keeps the size it was drawn at, but that is not
+/// necessarily the size wanted now: a DPI change or a layout change can arrive
+/// while the rebuild is failing, and it lands in `pending_surface` because there
+/// is no target to resize. Rebuilding at the parked size would then hand back a
+/// target for a window that no longer exists, and the frames until the pending
+/// resize is applied would be drawn at the old scale.
+///
+/// The pending size wins when there is one. It is the newer request, and applying
+/// it here means the first frame after recovery is already right.
+fn rebuild_size(lost: (i32, i32), pending: Option<(i32, i32)>) -> (i32, i32) {
+    pending.unwrap_or(lost)
 }
 
 fn on_cursor_tick(hwnd: HWND) {
@@ -2728,6 +2755,7 @@ fn initial_state(
         drag_cancelled: Cell::new(false),
         drag_cursor_x: Cell::new(0.0),
         drag_cursor_y: Cell::new(0.0),
+        drag_grab: Cell::new((f64::NAN, f64::NAN)),
         drag_motion: RefCell::new(DragController::new()),
         last_monitor_topology: RefCell::new(None),
         monitor_scratch: RefCell::new(Vec::new()),
@@ -3861,10 +3889,27 @@ fn arm_drag(hwnd: HWND, state: &PillState) {
 
         // Arm the shared controller with the grab point, and seed it
         // with the arm sample so a quick release still has velocity data.
+        //
+        // The grab is the one the press recorded, not the pointer now: arming by
+        // movement happens a tick after the hand passed the slop, so measuring
+        // here silently discards that travel and the pill then trails the pointer
+        // by it for the whole drag. The window has also not moved since the press,
+        // so the offset is in the same frame as `rect` -- unless a layout change
+        // moved it under a still hand, which is exactly the case the press-time
+        // origin exists to keep out of the comparison.
+        let (grab_x, grab_y) = state.drag_grab.get();
+        let (grab_x, grab_y) = if grab_x.is_finite() && grab_y.is_finite() {
+            (grab_x, grab_y)
+        } else {
+            (
+                cursor.x as f64 - rect.left as f64,
+                cursor.y as f64 - rect.top as f64,
+            )
+        };
         let now = drag_now();
         state.drag_motion.borrow_mut().begin_drag(
-            cursor.x as f64 - rect.left as f64,
-            cursor.y as f64 - rect.top as f64,
+            grab_x,
+            grab_y,
             rect.left as f64,
             rect.top as f64,
             now,

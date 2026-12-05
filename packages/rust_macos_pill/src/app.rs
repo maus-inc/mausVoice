@@ -51,6 +51,26 @@ unsafe fn convert_point_to_view(view: id, point: NSPoint) -> NSPoint {
     msg_send![view, convertPoint:point fromView:nil]
 }
 
+/// The grab offset a press latches, in the space the drag controller works in.
+///
+/// The view the press arrives in is flipped: its y grows downward from the top of
+/// the window, while the controller subtracts this offset from a bottom-up screen
+/// pointer and hands the result straight to `set_window_origin`. The two have to
+/// agree, so the vertical component is taken from the window's own height and the
+/// horizontal one is left alone -- x is not flipped.
+///
+/// A press 80 points above the bottom of a 600-point window therefore latches 80,
+/// not 520. The wrong one made the first held frame ask for an origin 440 points
+/// below where the window already sat, which reads as the pill diving away from
+/// the hand the moment the drag arms.
+///
+/// Its own function because it is the whole of a units conversion, and the mistake
+/// it fixes is invisible in the callers: both spaces are "window coordinates", and
+/// only the direction of y differs.
+fn drag_grab_for(view_y: f64, window_height: f64) -> f64 {
+    window_height - view_y
+}
+
 /// Returns all screens.
 unsafe fn screens() -> id {
     msg_send![class!(NSScreen), screens]
@@ -626,7 +646,25 @@ extern "C" fn mouse_down(_this: &Object, _sel: Sel, event: id) {
                 // anchoring there threw that travel away and the pill lagged the
                 // hand. Window coordinates, because the anchor is measured against
                 // the window that is about to move.
-                ctx.state.drag_grab.set((view_loc.x, view_loc.y));
+                //
+                // Flipped into the controller's space, which is the window's own:
+                // the view this point came from is y-down, while the controller
+                // subtracts the offset from a bottom-up screen pointer and hands
+                // its answer straight to `set_window_origin`. Storing the view's y
+                // made the offset the pill's height minus the press, so a press 80
+                // points above a 600-point window's bottom stored 520 -- and the
+                // first held frame then asked for an origin 440 points below where
+                // the window already was. The x axis needs nothing: it is not
+                // flipped. Windows and GTK measure their grab at arm time, in the
+                // space their pointer is already in, which is why this is the only
+                // backend that has to convert.
+                //
+                // The height comes from the frame rather than the view: the view
+                // is flipped, so `isFlipped` is true and its own bounds are y-down.
+                let flip_h = window_frame(ctx.window).size.height;
+                ctx.state
+                    .drag_grab
+                    .set((view_loc.x, drag_grab_for(view_loc.y, flip_h)));
                 // Through `set_drag_cursor` rather than a closed hand written
                 // here, so the press, the entry and the interior motion all name
                 // the cursor from one rule and cannot drift apart.
@@ -4180,6 +4218,28 @@ mod typing_geometry_tests {
         for layer in [-1, 1, 20, 25, -2147483623] {
             assert!(!is_boundary_window(layer, 900, OWN), "layer {layer}");
         }
+    }
+
+    /// The press latch has to be in the space the controller subtracts in.
+    ///
+    /// Both halves are called "window coordinates", and only the direction of y
+    /// differs -- which is why this cannot be caught by reading either side. A
+    /// press 80 points above the bottom of a 600-point window latches 80; latching
+    /// the view's own 520 makes the first held frame ask for an origin 440 points
+    /// below where the window already sits.
+    #[test]
+    fn a_press_latches_its_offset_bottom_up() {
+        assert_eq!(drag_grab_for(520.0, 600.0), 80.0);
+        // The extremes, where an off-by-one in a flip is easiest to see.
+        assert_eq!(drag_grab_for(600.0, 600.0), 0.0, "the bottom edge is 0");
+        assert_eq!(
+            drag_grab_for(0.0, 600.0),
+            600.0,
+            "the top edge is the height"
+        );
+        // And x is untouched by any of this, so a press in the middle latches the
+        // middle rather than being pushed to one end by a stray flip.
+        assert_eq!(drag_grab_for(300.0, 600.0), 300.0);
     }
 
     #[test]

@@ -157,7 +157,18 @@ impl Gfx {
             let hdc = CreateCompatibleDC(Some(screen_dc));
             ReleaseDC(None, screen_dc);
 
-            let bitmap = create_dib(hdc, width, height)?;
+            // The DC is released by hand on the failure path, because nothing owns
+            // it until the `Gfx` below is built: an early return here would leak
+            // one device context per attempt. That matters more than it used to --
+            // a lost target is rebuilt on every tick until it succeeds, so a
+            // persistent DIB failure would leak at frame rate.
+            let bitmap = match create_dib(hdc, width, height) {
+                Ok(bitmap) => bitmap,
+                Err(error) => {
+                    let _ = DeleteDC(hdc);
+                    return Err(error);
+                }
+            };
 
             SelectObject(hdc, HGDIOBJ(bitmap.0));
 

@@ -2138,6 +2138,22 @@ describe("PR28 ring-alpha render-loop policy", () => {
     assert.match(tick, /arm_drag\(/, "the tick must be able to arm a drag at all");
   });
 
+  it("releases the Windows device context when the DIB cannot be created", () => {
+    // Nothing owns the DC until the `Gfx` is built, so an early return from
+    // `create_dib` leaks one device context per attempt. That used to be one leak
+    // on a path that ran once; the lost-target retry now runs every tick until it
+    // succeeds, so a persistent DIB failure would leak at frame rate.
+    const ctor = scope("windowsGfx", "pub(crate) fn new(");
+    const dibAt = ctor.indexOf("create_dib(hdc, width, height)");
+    assert.ok(dibAt > 0, "the DIB is still created with the `?` that leaks the DC");
+    const failureArm = ctor.slice(dibAt);
+    assert.match(
+      failureArm,
+      /Err\(error\)[\s\S]*DeleteDC\(hdc\)[\s\S]*return Err\(error\)/,
+      "a failed DIB leaves the device context behind",
+    );
+  });
+
   it("records a Windows frame as painted only when the system took it", () => {
     // `mark_painted` closes the boundary rig's redraw gate. Recording a frame the
     // system rejected says the deformed shape is on screen while the screen still
@@ -2162,6 +2178,51 @@ describe("PR28 ring-alpha render-loop policy", () => {
     assert.ok(lostAt > 0 && lostAt < markAt, "a lost target must not be recorded as painted");
   });
 
+  it("latches the macOS grab in the space the drag controller works in", () => {
+    // The view the press arrives in is y-down; the controller subtracts the offset
+    // from a bottom-up screen pointer and hands the answer to `set_window_origin`.
+    // Both are "window coordinates", so the mistake is invisible in the call site:
+    // a press 80 points above a 600-point window's bottom latched 520, and the
+    // first held frame asked for an origin 440 points below where the window was.
+    const flip = scope("macApp", "fn drag_grab_for(");
+    assert.match(flip, /window_height - view_y/, "the latch is not flipped bottom-up");
+
+    const press = scope("macApp", "fn mouse_down(");
+    assert.match(
+      press,
+      /drag_grab_for\(view_loc\.y/,
+      "the press stores the view's own y, which is the wrong end of the window",
+    );
+    assert.doesNotMatch(
+      press,
+      /drag_grab\s*\.set\(\(view_loc\.x, view_loc\.y\)\)/,
+      "the press still latches the unflipped point",
+    );
+  });
+
+  it("anchors a Windows drag to the point the press grabbed", () => {
+    // The movement route arms a tick after the hand passed the slop. Measuring the
+    // grab offset at that moment bakes the travel into it, and the controller
+    // subtracts it on every held frame after -- so the pill trails the pointer by
+    // exactly the distance it took to arm. The still-hand route measures the same
+    // point twice, which is why a click-and-hold looked right and a press-and-drag
+    // did not.
+    const press = scope("windowsPill", "fn on_wm_lbuttondown(");
+    assert.match(press, /drag_grab\.set\(\(x, y\)\)/, "the press does not latch its grab point");
+
+    const arm = scope("windowsPill", "fn arm_drag(");
+    assert.match(arm, /state\.drag_grab\.get\(\)/, "the arm ignores the latched grab point");
+    // And it still falls back to the pointer, for a press that somehow never
+    // recorded one; without that an arm would anchor at (NAN, NAN) and the
+    // controller would ignore the whole gesture.
+    assert.match(
+      arm,
+      /grab_x\.is_finite\(\) && grab_y\.is_finite\(\)/,
+      "the fallback for a missing grab point is gone",
+    );
+    assert.match(arm, /begin_drag\(\s*grab_x,\s*grab_y,/, "the latched grab is not what arms");
+  });
+
   it("re-asks for a lost Direct2D target instead of forgetting it", () => {
     // A device loss is detected inside the frame's borrow and cannot be repaired
     // there, so the size is parked and rebuilt after it. If that rebuild fails and
@@ -2180,13 +2241,19 @@ describe("PR28 ring-alpha render-loop policy", () => {
       /Ok\(rebuilt\)[\s\S]*GFX/,
       "a successful rebuild must be installed",
     );
+    // A resize that arrived while the rebuild was failing is the newer request,
+    // and rebuilding at the parked size would hand back a target for a window
+    // that no longer exists.
+    assert.match(retry, /rebuild_size\(lost, pending\)/, "the pending size is ignored");
+    const pick = scope("windowsPill", "fn rebuild_size(");
+    assert.match(pick, /pending\.unwrap_or\(lost\)/, "the pending size must win");
     // And the retry has to happen *before* the frame tries to draw, or it is
     // never reached on the ticks that need it: the draw block is the thing that
     // is skipped while the slot is empty, so a retry after it runs only on a tick
     // that already lost a target -- and the tick after a failed rebuild is exactly
     // the one that has nothing to draw.
     const paint = scope("windowsPill", "fn paint_frame(");
-    const retryAt = paint.indexOf("retry_lost_surface()");
+    const retryAt = paint.indexOf("retry_lost_surface(pending)");
     const drawAt = paint.indexOf("draw_if_needed(");
     assert.ok(retryAt > 0, "the frame loop never retries the rebuild");
     assert.ok(

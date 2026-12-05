@@ -200,6 +200,17 @@ pub(crate) struct PillState {
     pub(crate) drag_cancelled: Cell<bool>,
     pub(crate) drag_cursor_x: Cell<f64>,
     pub(crate) drag_cursor_y: Cell<f64>,
+    /// The point inside the window the press grabbed, in window coordinates, taken
+    /// when the press arrives rather than when the drag arms.
+    ///
+    /// The movement route arms on the first tick past the drag slop, by which time
+    /// the pointer has already travelled. Measuring the offset at that moment adds
+    /// that travel to it, and the controller subtracts it on every held frame after
+    /// -- so the pill trails the hand by exactly the distance it took to arm. The
+    /// still-hand route happens to measure the same point twice, which is why the
+    /// bug only shows on a press-and-drag. `NAN` means no press recorded one, and
+    /// the arm falls back to measuring then.
+    pub(crate) drag_grab: Cell<(f64, f64)>,
     /// Where the pointer asked the window to go this frame, before the drag's
     /// clamp and the edge ease had their say, as a window origin. Non-finite when
     /// no drag frame has run.
