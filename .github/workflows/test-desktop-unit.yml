@@ -245,8 +245,16 @@ jobs:
             packages/rust_windows_pill \
             packages/rust_transcription; do
             echo "::group::$crate"
-            # TEMP DIAGNOSTIC: print the exact diff rustfmt wants.
-            (cd "$crate" && cargo fmt --check) || { (cd "$crate" && cargo fmt; git diff -- "$crate") ; exit 1; }
+            # TEMP DIAGNOSTIC: publish the exact diff rustfmt wants as annotations.
+            (cd "$crate" && cargo fmt --check) || {
+              (cd "$crate" && cargo fmt)
+              d=$(git diff -- "$crate")
+              d=${d//'%'/'%25'}
+              d=${d//$'\r'/'%0D'}
+              d=${d//$'\n'/'%0A'}
+              printf '::error::FMTDIFF %s: %s\n' "$crate" "${d:0:7000}"
+              exit 1
+            }
             echo "::endgroup::"
           done
       - name: Run Rust unit tests
