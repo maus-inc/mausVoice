@@ -239,7 +239,11 @@ pub fn phrase_span_tokens(tokens: &[VoiceActivationToken], phrase: &str) -> Opti
     let mut text = String::new();
     let mut token_map: Vec<usize> = Vec::new();
     for (index, token) in tokens.iter().enumerate() {
-        if token.text.starts_with('\u{2581}') && !text.is_empty() {
+        // sherpa-onnx replaces the SentencePiece marker with an ordinary space
+        // before returning tokens, so both forms mark a new word.
+        let starts_word =
+            token.text.starts_with('\u{2581}') || token.text.starts_with(char::is_whitespace);
+        if starts_word && !text.is_empty() {
             text.push(' ');
             token_map.push(index);
         }
@@ -248,24 +252,32 @@ pub fn phrase_span_tokens(tokens: &[VoiceActivationToken], phrase: &str) -> Opti
         token_map.extend(map);
     }
 
+    let span = find_timed_span(&text, &phrase).or_else(|| {
+        phrase
+            .chars()
+            .any(is_cjk)
+            .then(|| cjk_compact_span(&text, &phrase))
+            .flatten()
+    });
+    let (start_char, end_char) = span?;
+    let first = tokens.get(*token_map.get(start_char)?)?;
+    let last = tokens.get(*token_map.get(end_char.saturating_sub(1))?)?;
+    Some((first.start, last.end.max(first.start)))
+}
+
+fn find_timed_span(text: &str, phrase: &str) -> Option<(usize, usize)> {
     let mut search_from = 0;
-    let mut span = None;
-    while let Some(offset) = text[search_from..].find(&phrase) {
+    while let Some(offset) = text[search_from..].find(phrase) {
         let start = search_from + offset;
         let end = start + phrase.len();
         let before = text[..start].chars().next_back();
         let after = text[end..].chars().next();
         if (start == 0 || before == Some(' ')) && after.is_none_or(|character| character == ' ') {
-            span = Some((text[..start].chars().count(), text[..end].chars().count()));
-            break;
+            return Some((text[..start].chars().count(), text[..end].chars().count()));
         }
         search_from = end;
     }
-
-    let (start_char, end_char) = span?;
-    let first = tokens.get(*token_map.get(start_char)?)?;
-    let last = tokens.get(*token_map.get(end_char.saturating_sub(1))?)?;
-    Some((first.start, last.end.max(first.start)))
+    None
 }
 
 fn is_cjk(character: char) -> bool {
@@ -468,5 +480,42 @@ mod tests {
             end: 0.3,
         }];
         assert_eq!(phrase_span_tokens(&tokens, "hey"), None);
+    }
+
+    #[test]
+    fn phrase_span_tokens_keeps_ordinary_leading_spaces_as_boundaries() {
+        let tokens = vec![
+            VoiceActivationToken {
+                text: " stop".to_string(),
+                start: 0.0,
+                end: 0.2,
+            },
+            VoiceActivationToken {
+                text: " listening".to_string(),
+                start: 0.2,
+                end: 0.4,
+            },
+        ];
+        assert_eq!(
+            phrase_span_tokens(&tokens, "stop listening"),
+            Some((0.0, 0.4))
+        );
+    }
+
+    #[test]
+    fn phrase_span_tokens_matches_compact_cjk_phrases() {
+        let tokens = vec![
+            VoiceActivationToken {
+                text: "你好".to_string(),
+                start: 0.0,
+                end: 0.2,
+            },
+            VoiceActivationToken {
+                text: "世界".to_string(),
+                start: 0.2,
+                end: 0.4,
+            },
+        ];
+        assert_eq!(phrase_span_tokens(&tokens, "你好"), Some((0.0, 0.2)));
     }
 }

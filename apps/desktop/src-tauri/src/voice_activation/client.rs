@@ -420,10 +420,12 @@ mod tests {
     fn stop_cancels_an_in_flight_request() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
+        let (accepted_tx, accepted_rx) = std::sync::mpsc::channel();
         let server = std::thread::spawn(move || {
             if let Ok((stream, _)) = listener.accept() {
-                // Hold the connection open without answering, so only the stop
-                // signal can end the request.
+                // Signal the accept before the client starts waiting, so a stop
+                // that fires first cannot leave this thread blocked in accept.
+                let _ = accepted_tx.send(());
                 std::thread::sleep(Duration::from_millis(400));
                 drop(stream);
             }
@@ -432,7 +434,9 @@ mod tests {
             VoiceActivationClient::new(&format!("http://{address}"), "model", "en").unwrap();
         let stop = client.stop_handle();
         let canceller = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
+            if accepted_rx.recv_timeout(Duration::from_secs(5)).is_err() {
+                return;
+            }
             let _ = stop.send(true);
         });
         let started = Instant::now();
