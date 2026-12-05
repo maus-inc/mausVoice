@@ -348,6 +348,14 @@ describe("local style engine", () => {
     );
   });
 
+  it("keeps an object whose name opens with a postmodifier word", () => {
+    // "General Correspondence" is a name, so "in" introduces the object being
+    // replaced rather than describing the noun before it.
+    expect(
+      run("File the report in General Correspondence, no, a separate folder."),
+    ).toBe("File the report in a separate folder.");
+  });
+
   it("replaces a phrase a preposition describes", () => {
     // "in charge" describes "the person", so the determiner in front of it
     // opens the phrase the speaker replaced.

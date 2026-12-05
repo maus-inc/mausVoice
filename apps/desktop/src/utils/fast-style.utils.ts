@@ -436,7 +436,9 @@ const cutBackToPreposition = (words: readonly string[]): string[] | null => {
 /**
  * Prepositional phrases that describe the noun before them ("the person in
  * charge") instead of naming a new object. The determiner in front of one of
- * these opens the phrase the speaker replaced, so the cut may cross it.
+ * these opens the phrase the speaker replaced, so the cut may cross it. The
+ * entries are lower case on purpose: "in General Correspondence" opens a name,
+ * not a postmodifier, and a capitalised word never matches.
  */
 const SELF_CORRECTION_POSTMODIFIERS: ReadonlySet<string> = new Set([
   "in charge",
@@ -469,9 +471,7 @@ const cutBackToDeterminer = (
     if (SELF_CORRECTION_DETERMINERS.has(word)) return words.slice(0, index);
     if (
       SELF_CORRECTION_PREPOSITIONS.has(word) &&
-      !SELF_CORRECTION_POSTMODIFIERS.has(
-        `${word} ${(words[index + 1] ?? "").toLowerCase()}`,
-      )
+      !SELF_CORRECTION_POSTMODIFIERS.has(`${word} ${words[index + 1] ?? ""}`)
     ) {
       return null;
     }
