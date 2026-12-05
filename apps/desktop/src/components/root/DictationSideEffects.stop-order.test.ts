@@ -140,9 +140,10 @@ describe("idle phase publication", () => {
     const idle = body.indexOf("await publishIdle()");
     expect(capture).toBeGreaterThanOrEqual(0);
     expect(idle).toBeGreaterThan(capture);
-    expect(body).toContain(
-      "if (recordingOperationRef.current === operationAtAbort)",
-    );
+    // The decision itself is `shouldAbortPublishIdle`, whose "stands down when a
+    // newer recording took the pill" case drives it with a newer operation.
+    expect(body).toContain("shouldAbortPublishIdle({");
+    expect(body).toContain("operationAtAbort,");
   });
 
   it("gives back an agent turn that produced nothing", () => {

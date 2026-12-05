@@ -99,3 +99,17 @@ export const shouldHeartbeatPublishIdle = (input: {
   !input.idleSettled &&
   !input.idleInFlight &&
   !input.teardownOwnsIdle;
+
+/**
+ * Whether a teardown may publish the idle it owes.
+ *
+ * A standalone abort gives up its operation before it waits for the native stop
+ * and the strategy cleanup, so a recording can be admitted during that wait. The
+ * pill then belongs to that recording: publishing idle afterwards would paint a
+ * ready pill over a live microphone, and the press it invites is refused by the
+ * start guard. The abort's own publication is the only one this decides.
+ */
+export const shouldAbortPublishIdle = (input: {
+  currentOperation: number;
+  operationAtAbort: number;
+}): boolean => input.currentOperation === input.operationAtAbort;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createDictationStopGate,
+  shouldAbortPublishIdle,
   shouldHeartbeatPublishIdle,
 } from "./dictation-stop-gate";
 
@@ -109,6 +110,24 @@ describe("shouldHeartbeatPublishIdle", () => {
     // torn down. Publishing idle there invites a press the teardown refuses.
     expect(
       shouldHeartbeatPublishIdle({ ...quiet, teardownOwnsIdle: true }),
+    ).toBe(false);
+  });
+});
+
+describe("shouldAbortPublishIdle", () => {
+  it("publishes while the teardown still owns the operation", () => {
+    // The control: nothing happened during the teardown, so the idle it owes is
+    // the one the pill is waiting for.
+    expect(
+      shouldAbortPublishIdle({ currentOperation: 7, operationAtAbort: 7 }),
+    ).toBe(true);
+  });
+
+  it("stands down when a newer recording took the pill", () => {
+    // A start admitted during the teardown takes the next operation. Painting
+    // idle then advertises a ready pill over a live microphone.
+    expect(
+      shouldAbortPublishIdle({ currentOperation: 8, operationAtAbort: 7 }),
     ).toBe(false);
   });
 });

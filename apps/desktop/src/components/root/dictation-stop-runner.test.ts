@@ -170,6 +170,36 @@ describe("runDictationStop", () => {
     ]);
   });
 
+  it("pays the idle and reports when serial retirement throws", async () => {
+    // Serial retirement runs inside the gate, before the idle is asked for. A
+    // throw there used to skip the request, so the gate opened with the pill
+    // still on loading and nothing left to take it off.
+    const { deps, order } = createDeps({
+      beginTake: () =>
+        Promise.resolve({
+          status: "captured" as const,
+          take: { detached: false, retiresSurface: false },
+        }),
+      retireSerialSurface: () => {
+        order.push("retire-serial");
+        throw new Error("surface already gone");
+      },
+    });
+
+    await runDictationStop(deps);
+
+    expect(order).toEqual([
+      "hold",
+      "capture",
+      "run",
+      "retire-serial",
+      "retire-error:Error: surface already gone",
+      "idle",
+      "release",
+      "report",
+    ]);
+  });
+
   it("keeps a serial take inside the gate", async () => {
     const finalize = deferred<Result>();
     const { deps, order } = createDeps({

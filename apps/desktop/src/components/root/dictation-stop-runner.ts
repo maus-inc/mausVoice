@@ -179,10 +179,18 @@ const finishSerialTake = async <
   );
   try {
     if (outcome.ok) {
-      if (take.retiresSurface) {
-        deps.retireSurface();
-      } else {
-        deps.retireSerialSurface(outcome.result.shouldContinue);
+      // A retirement that throws is the surface's problem, not this stop's: the
+      // take already delivered, and the pill is still on loading. Letting the
+      // throw reach the `finally` would release the gate without the idle it is
+      // owed, leaving a pill that shows a stop in progress forever.
+      try {
+        if (take.retiresSurface) {
+          deps.retireSurface();
+        } else {
+          deps.retireSerialSurface(outcome.result.shouldContinue);
+        }
+      } catch (error) {
+        deps.onRetireError(error);
       }
     }
     // See `publishIdle`: asking here, while the gate is still held, keeps the

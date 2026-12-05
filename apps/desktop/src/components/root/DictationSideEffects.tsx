@@ -101,6 +101,7 @@ import {
 import { createSystemVolumeDim } from "./dictation-volume-dim";
 import {
   createDictationStopGate,
+  shouldAbortPublishIdle,
   shouldHeartbeatPublishIdle,
 } from "./dictation-stop-gate";
 import {
@@ -2016,7 +2017,12 @@ export const DictationSideEffects = () => {
         // owns the gate, so an abort inside one cannot publish idle ahead of it
         // either. Only while this abort still owns the operation: a recording
         // admitted during the wait above owns the pill now.
-        if (recordingOperationRef.current === operationAtAbort) {
+        if (
+          shouldAbortPublishIdle({
+            currentOperation: recordingOperationRef.current,
+            operationAtAbort,
+          })
+        ) {
           await publishIdle();
         }
       } finally {
