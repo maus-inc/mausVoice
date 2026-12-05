@@ -197,7 +197,7 @@ export const setAppTargetTone = async (
  *
  * The check is made inside the queued write, against the row as it stands then.
  */
-export const setAppTargetToneIfChanged = async (
+const setAppTargetToneIfChanged = async (
   id: string,
   toneId: string | null,
 ): Promise<boolean> => {
