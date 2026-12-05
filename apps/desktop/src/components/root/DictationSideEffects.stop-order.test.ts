@@ -55,6 +55,12 @@ const captureBody = () =>
     "const processFinalizedRecording",
   );
 
+const retireRecordingSurfaceBody = () =>
+  bodyBetween(
+    "const retireRecordingSurface = useCallback(",
+    "const captureStopForTake = useCallback(",
+  );
+
 const abortRecordingBody = () =>
   bodyBetween(
     "const abortRecording = useCallback(",
@@ -396,26 +402,22 @@ describe("detached finalize", () => {
       "const cancelPromptedWork = useCallback(",
       "const openCancelPrompt = useCallback(",
     );
-    const ownership = body.indexOf(
-      "openedAt !== recordingOperationRef.current",
-    );
+    const ownership = body.indexOf("openedAt !== utteranceRef.current");
     const cancel = body.indexOf("void cancelDictationNow()");
     expect(ownership).toBeGreaterThanOrEqual(0);
     expect(cancel).toBeGreaterThan(ownership);
 
-    // The prompt records the operation it belongs to when it opens, and forgets
+    // The prompt records the utterance it belongs to when it opens, and forgets
     // it when the prompt is gone.
     expect(
       bodyBetween(
         "const openCancelPrompt = useCallback(",
         "const promptCancelTranscription = useCallback(",
       ),
-    ).toContain(
-      "cancelPromptOperationRef.current = recordingOperationRef.current",
-    );
+    ).toContain("cancelPromptUtteranceRef.current = utteranceRef.current");
     expect(
       bodyBetween("const clearCancelPromptTimer = useCallback(", "}, []);"),
-    ).toContain("cancelPromptOperationRef.current = null");
+    ).toContain("cancelPromptUtteranceRef.current = null");
 
     // A press about newer work closes the stale prompt and opens its own,
     // rather than being spent on the work the old prompt belonged to.
@@ -439,16 +441,42 @@ describe("detached finalize", () => {
     expect(body).toContain('startsRecording ? "start" : "stop"');
   });
 
-  it("marks a timed-out take cancelled before it gives its slot back", () => {
+  it("closes delivery before giving a timed-out take's slot back", () => {
     // The settle wait is bounded, so a hung handler can still be typing when the
-    // slot is released. The flag the insert paths read is set first, which is
-    // what keeps the next take's words from interleaving with these.
+    // slot is released. Closing delivery first is what keeps the next take's
+    // words from interleaving with these.
     const body = runDictationTakeBody();
     const wait = body.indexOf("await settleBeforeRelease(res.settles)");
-    const flag = body.indexOf("take.cancelled = true");
+    const flag = body.indexOf("take.deliveryClosed = true");
     const release = body.indexOf("take.slot.release()");
     expect(flag).toBeGreaterThan(wait);
     expect(release).toBeGreaterThan(flag);
+  });
+
+  it("keeps a late take's transcript out of the field but not out of History", () => {
+    // Closing delivery is not a cancel: the user never asked for these words to
+    // be dropped, and a transcript that arrived too late to be typed is still
+    // one they spoke. Delivery reads both flags; the History gate reads only the
+    // user's cancel, so the row is still written.
+    const begin = beginDictationTakeBody();
+    expect(begin).toContain("() => take.cancelled || take.deliveryClosed");
+    expect(finalizeCapturedTakeBody()).toContain(
+      "isCancelled: () => take.cancelled,",
+    );
+  });
+
+  it("keeps the cancel prompt's identity across the stop and not across a start", () => {
+    // The prompt is opened before the recording ends and confirmed after it, so
+    // its identity has to survive the stop. Retiring a detached take bumps the
+    // operation token, which is exactly why the prompt does not use it.
+    const retire = retireRecordingSurfaceBody();
+    expect(retire).not.toContain("utteranceRef");
+    expect(
+      bodyBetween(
+        "const startRecording = useCallback(",
+        "const startDictationRecording = useCallback(",
+      ),
+    ).toContain("utteranceRef.current += 1;");
   });
 
   it("files a click with the recording it starts, not the one that just ended", () => {

@@ -247,6 +247,9 @@ export class DictationStrategy extends BaseStrategy {
         this.currentAppId,
         this.routeOutputHooks,
         this.takeId,
+        // The queue wait this call joins is not the take's own: the write can
+        // be behind an earlier paste, so the answer is asked again there.
+        () => this.deliveryCancelled,
       );
       // Only add a trailing separator when this is a standalone drain
       // (no newSegment).  When the caller provides newSegment it has

@@ -956,6 +956,50 @@ describe("dictation backlog lease", () => {
     expect(state.dictationBacklog).toEqual(["mine", "and mine"]);
   });
 
+  it("skips a backlog paste cancelled while it waited in the clipboard queue", async () => {
+    // The drain itself runs inside the take's queued work, but its write joins
+    // the shared clipboard queue and can sit behind an earlier one. A cancel
+    // that lands during that wait is asked about again, right before the paste.
+    installBacklog(["words the user withdrew"]);
+    let releaseEarlier!: (outcome: string) => void;
+    invokeMock.mockImplementation((command: string, args: { text: string }) => {
+      expect(command).toBe("paste");
+      if (args.text === "the earlier paste") {
+        return new Promise<string>((resolve) => {
+          releaseEarlier = resolve;
+        });
+      }
+      return Promise.resolve("pasted");
+    });
+    let cancelled = false;
+
+    const earlier = insertLocalTranscriptOutputViaPaste(
+      "the earlier paste",
+      null,
+    );
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(1));
+
+    const drained = drainDictationBacklog(
+      undefined,
+      null,
+      {},
+      undefined,
+      () => cancelled,
+    );
+    cancelled = true;
+    releaseEarlier("pasted");
+
+    await expect(drained).resolves.toEqual({
+      delivered: false,
+      copiedToClipboard: false,
+    });
+    await earlier;
+    const pasted = invokeMock.mock.calls
+      .filter(([command]) => command === "paste")
+      .map(([, args]) => (args as { text: string }).text);
+    expect(pasted).toEqual(["the earlier paste"]);
+  });
+
   it("refuses to drain a backlog it does not own", async () => {
     installBacklog(["someone else's words"]);
     const { claimDictationBacklog, drainDictationBacklog } =

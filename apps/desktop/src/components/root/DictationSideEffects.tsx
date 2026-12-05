@@ -1417,6 +1417,16 @@ type DictationTake = CancellableDictationTake & {
    */
   cancelled: boolean;
   /**
+   * Set when this take's place in the field is closed, whether or not the user
+   * cancelled it: a timed-out handler keeps running after its slot was given
+   * back, and its words must not land behind the next take's.
+   *
+   * It is deliberately not `cancelled`. History is written from the take's
+   * answer, and a transcript that arrived too late to be typed is still one the
+   * user spoke -- only a cancel by the user may drop the row.
+   */
+  deliveryClosed: boolean;
+  /**
    * Whether ending this take gives the surface back. Agent mode keeps its refs
    * across turns so the conversation stays open; a dictation take owns its
    * session until its transcript has landed.
@@ -1524,6 +1534,17 @@ export const DictationSideEffects = () => {
   const audioChunkUnlistenRef = useRef<UnlistenFn | null>(null);
   const audioIntakeRef = useRef<SessionAudioIntake | null>(null);
   const recordingOperationRef = useRef(0);
+  /**
+   * Identity of the recording and the work it produced.
+   *
+   * A new start takes the next value; nothing else does. That is what makes it
+   * usable as the identity a cancel prompt is opened against, because the prompt
+   * has to keep addressing the same utterance after the recording ended. The
+   * operation token cannot serve that purpose: retiring a detached stop
+   * invalidates it, so a prompt opened before the stop would stop matching the
+   * take it is meant to cancel.
+   */
+  const utteranceRef = useRef(0);
   // The agent panel can stay open across multiple takes. Its mode is not a
   // microphone claim, and sessionRef is not set yet while preparing a start.
   const hasActiveTakeRef = useRef(false);
@@ -1545,8 +1566,8 @@ export const DictationSideEffects = () => {
   const providerWarningTimerRef = useRef<NodeJS.Timeout | null>(null);
   const providerAutoStopTimerRef = useRef<NodeJS.Timeout | null>(null);
   const cancelPromptTimerRef = useRef<NodeJS.Timeout | null>(null);
-  /** The recording operation the open cancel prompt belongs to. */
-  const cancelPromptOperationRef = useRef<number | null>(null);
+  /** The utterance the open cancel prompt belongs to. */
+  const cancelPromptUtteranceRef = useRef<number | null>(null);
   /**
    * How many teardowns are running that own the pill's next idle.
    *
@@ -1776,7 +1797,7 @@ export const DictationSideEffects = () => {
       cancelPromptTimerRef.current = null;
     }
     // Nothing is left to confirm once the prompt is gone.
-    cancelPromptOperationRef.current = null;
+    cancelPromptUtteranceRef.current = null;
   }, []);
 
   const clearUtteranceToneSnapshots = useCallback(() => {
@@ -2627,10 +2648,12 @@ export const DictationSideEffects = () => {
           // once that has stopped, and it is given back even if the wait fails.
           await settleBeforeRelease(res.settles);
           // That wait is bounded, so a hung handler can outlive it with the
-          // session still typing. The flag the cancel path would have set is
-          // set here instead: it is the answer every insert checks, so the next
-          // take cannot interleave with words this one is still writing.
-          take.cancelled = true;
+          // session still typing. Closing delivery is what keeps it out of the
+          // field -- the next take's words are already queued behind this
+          // slot -- while its answer still reaches History: the user did not
+          // cancel, and a transcript that arrived too late to be typed is still
+          // one they spoke.
+          take.deliveryClosed = true;
           take.slot.release();
         } finally {
           takeRegistryRef.current.remove(take);
@@ -2925,6 +2948,7 @@ export const DictationSideEffects = () => {
         clearGeneration,
         detached,
         cancelled: false,
+        deliveryClosed: false,
         // Set once this take is past its barrier and may be typing; the cancel
         // path reads it to decide whether the slot may be given back now.
         delivering: false,
@@ -2936,7 +2960,12 @@ export const DictationSideEffects = () => {
       // suppresses the progress and stage labels this take would otherwise
       // write, and `publishIdleForTake` decides the idle separately, only when
       // no recording holds the pill.
-      strategy.setCancellationCheck(() => take.cancelled);
+      // Delivery stops for either reason: the user's cancel, or the take's place
+      // in the field closing when it gave its slot back. Persistence reads
+      // `cancelled` alone, so a late transcript is still written to History.
+      strategy.setCancellationCheck(
+        () => take.cancelled || take.deliveryClosed,
+      );
       if (detached) strategy.markDetached();
       return { status: "captured", take };
     }, [captureStopForTake, clearRecordingTimers, systemVolumeDim]);
@@ -3271,6 +3300,9 @@ export const DictationSideEffects = () => {
       lifecycleLogRef.current.record("start-requested", `mode=${mode}`);
       const clearGeneration = getLocalDataClearGeneration();
       const operationId = ++recordingOperationRef.current;
+      // The recording that is starting, for the cancel prompt's identity. Taken
+      // here, before anything else in the start can suspend.
+      utteranceRef.current += 1;
       hasActiveTakeRef.current = true;
       let activeSession: TranscriptionSession | null = null;
       try {
@@ -3644,16 +3676,17 @@ export const DictationSideEffects = () => {
    * Cancel the work the prompt was opened for, and nothing else.
    *
    * The prompt outlives the moment it was opened in: five seconds is enough for
-   * the pill to go idle and the user to start the next recording. Confirming
-   * after that used to cancel the *new* recording, because the handler asked
-   * what was live now instead of what the prompt was about. The recording
-   * operation is that identity -- a start takes the next value -- so a prompt
-   * whose operation has been superseded does nothing but go away.
+   * the recording to end, the pill to go idle and the user to start the next
+   * one. Confirming after that used to cancel the *new* recording, because the
+   * handler asked what was live now instead of what the prompt was about. The
+   * utterance is that identity -- a start takes the next value, a stop does not
+   * -- so the prompt still reaches the take its recording produced, and stops
+   * reaching anything once the next recording begins.
    */
   const cancelPromptedWork = useCallback(() => {
-    const openedAt = cancelPromptOperationRef.current;
-    cancelPromptOperationRef.current = null;
-    if (openedAt === null || openedAt !== recordingOperationRef.current) {
+    const openedAt = cancelPromptUtteranceRef.current;
+    cancelPromptUtteranceRef.current = null;
+    if (openedAt === null || openedAt !== utteranceRef.current) {
       return;
     }
     // Confirming reaches the recording when one is live and the unfinished
@@ -3664,10 +3697,10 @@ export const DictationSideEffects = () => {
 
   const openCancelPrompt = useCallback(() => {
     const CANCEL_PROMPT_DURATION = 5_000;
-    cancelPromptOperationRef.current = recordingOperationRef.current;
+    cancelPromptUtteranceRef.current = utteranceRef.current;
     cancelPromptTimerRef.current = setTimeout(() => {
       cancelPromptTimerRef.current = null;
-      cancelPromptOperationRef.current = null;
+      cancelPromptUtteranceRef.current = null;
     }, CANCEL_PROMPT_DURATION);
 
     // Only a live-streaming provider already holds the audio at this point, so
@@ -3684,7 +3717,7 @@ export const DictationSideEffects = () => {
       duration: CANCEL_PROMPT_DURATION,
     }).catch((error) => {
       getLogger().error(`Failed to show cancel transcription toast: ${error}`);
-      cancelPromptOperationRef.current = null;
+      cancelPromptUtteranceRef.current = null;
     });
   }, [intl]);
 
@@ -3695,7 +3728,7 @@ export const DictationSideEffects = () => {
       // cancels that work, and a press about something newer closes the stale
       // prompt and asks again instead of being spent on it.
       const stillTheSameWork =
-        cancelPromptOperationRef.current === recordingOperationRef.current;
+        cancelPromptUtteranceRef.current === utteranceRef.current;
       cancelPromptedWork();
       clearCancelPromptTimer();
       runToast(dismissToast());

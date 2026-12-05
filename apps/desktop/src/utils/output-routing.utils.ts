@@ -518,12 +518,17 @@ const takeBacklogSnapshot = (): BacklogSnapshot => {
  *                      insertion method and paste keybind preferences.
  * @param owner  The take draining the backlog. Another take's text is never
  *               delivered into this one's position in the field.
+ * @param isCancelled  Asked again inside the clipboard queue, immediately before
+ *                     the paste. The drain runs inside the take's queued work,
+ *                     but the write itself can still sit behind an earlier one,
+ *                     and a cancel that lands during that wait must win.
  */
 export const drainDictationBacklog = async (
   newSegment?: string,
   currentAppId?: string | null,
   hooks: RouteTranscriptOutputHooks = {},
   owner?: string,
+  isCancelled?: () => boolean,
 ): Promise<{ delivered: boolean; copiedToClipboard: boolean }> => {
   if (owner !== undefined && !ownsDictationBacklog(owner)) {
     return { delivered: false, copiedToClipboard: false };
@@ -563,7 +568,13 @@ export const drainDictationBacklog = async (
       : null,
   };
   const pasteOutcome = await runWithSimulatedTypingHooks(context, hooks, () =>
-    insertLocalOutput(context, combinedText, false, outputGeneration),
+    insertLocalOutput(
+      context,
+      combinedText,
+      false,
+      outputGeneration,
+      isCancelled,
+    ),
   );
 
   if (pasteOutcome === "cancelled_before_start") {
