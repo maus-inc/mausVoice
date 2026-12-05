@@ -436,9 +436,7 @@ const cutBackToPreposition = (words: readonly string[]): string[] | null => {
 /**
  * Prepositional phrases that describe the noun before them ("the person in
  * charge") instead of naming a new object. The determiner in front of one of
- * these opens the phrase the speaker replaced, so the cut may cross it. The
- * entries are lower case on purpose: "in General Correspondence" opens a name,
- * not a postmodifier, and a capitalised word never matches.
+ * these opens the phrase the speaker replaced, so the cut may cross it.
  */
 const SELF_CORRECTION_POSTMODIFIERS: ReadonlySet<string> = new Set([
   "in charge",
@@ -469,11 +467,15 @@ const cutBackToDeterminer = (
   for (let index = words.length - 1; index >= 0; index -= 1) {
     const word = (words[index] ?? "").toLowerCase();
     if (SELF_CORRECTION_DETERMINERS.has(word)) return words.slice(0, index);
-    if (
-      SELF_CORRECTION_PREPOSITIONS.has(word) &&
-      !SELF_CORRECTION_POSTMODIFIERS.has(`${word} ${words[index + 1] ?? ""}`)
-    ) {
-      return null;
+    if (SELF_CORRECTION_PREPOSITIONS.has(word)) {
+      // A postmodifier only counts when it ends the lead. "in General
+      // Correspondence" is a name that continues past the pair, and "in
+      // Charge" is a role that ends there.
+      const tail = `${word} ${(words[index + 1] ?? "").toLowerCase()}`;
+      const endsLead = index + 1 === words.length - 1;
+      if (!(endsLead && SELF_CORRECTION_POSTMODIFIERS.has(tail))) {
+        return null;
+      }
     }
   }
   return null;

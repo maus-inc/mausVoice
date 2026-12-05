@@ -348,6 +348,12 @@ describe("local style engine", () => {
     );
   });
 
+  it("replaces a titled role a preposition describes", () => {
+    expect(run("Contact the Officer in Charge, no, a colleague.")).toBe(
+      "Contact a colleague.",
+    );
+  });
+
   it("keeps an object whose name opens with a postmodifier word", () => {
     // "General Correspondence" is a name, so "in" introduces the object being
     // replaced rather than describing the noun before it.
