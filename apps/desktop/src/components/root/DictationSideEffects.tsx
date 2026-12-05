@@ -2531,7 +2531,11 @@ export const DictationSideEffects = () => {
         retiresSurface: !isAgentMode,
       };
       // The take owns this strategy from here. Cancelling has to reach the
-      // delivery that is still ahead; a detached take draws no pill label.
+      // delivery that is still ahead. A detached take draws no progress label,
+      // though it may publish idle when the pill is free: `markDetached` below
+      // suppresses the progress and stage labels this take would otherwise
+      // write, and `publishIdleForTake` decides the idle separately, only when
+      // no recording holds the pill.
       strategy.setCancellationCheck(() => take.cancelled);
       if (detached) strategy.markDetached();
       return { status: "captured", take };
