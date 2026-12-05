@@ -1043,8 +1043,10 @@ const assemble = (
     out += text.slice(cursor, cut);
     // A boundary replaces a weak trailing mark rather than stacking on it. The
     // speaker dictated "Tuesday," and the next clause starts a sentence, so the
-    // comma goes and the full stop takes its place, not "Tuesday,.".
-    if (boundary.mark !== ",") out = out.replace(/[,;:]$/u, "");
+    // comma goes and the full stop takes its place, not "Tuesday,.". A full
+    // stop already there is the same case, so "Acme Inc." does not become
+    // "Acme Inc..".
+    if (boundary.mark !== ",") out = out.replace(/[,;:.]$/u, "");
     const width = firstCharLength(text, boundary.textStart);
     out += boundary.mark + separatorText(separator);
     out += boundaryHead(

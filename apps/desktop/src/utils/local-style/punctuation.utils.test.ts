@@ -27,6 +27,14 @@ describe("restorePunctuation", () => {
     );
   });
 
+  it("reuses a stop the speaker already dictated", () => {
+    // "Inc." ends the sentence, so the boundary after it must not add a second
+    // stop on top of the one already there.
+    expect(restore("We work at Acme Inc. then we ship.")).toBe(
+      "We work at Acme Inc. Then we ship.",
+    );
+  });
+
   it("splits every step of a long dictated list", () => {
     // Prose is capped at one boundary per four words so a chatty sentence is
     // not chopped up. A list step is short by nature, and the cap merged the

@@ -436,7 +436,9 @@ const cutBackToPreposition = (words: readonly string[]): string[] | null => {
 /**
  * A replacement that opens with a determiner ("a blue one") names a phrase of
  * its own, so the phrase it replaces is the last determiner phrase in the lead,
- * not just its final word.
+ * not just its final word. The scan stops at the last preposition: in "send the
+ * report to Bob" the determiner before "report" belongs to the request, and
+ * cutting there would delete it.
  */
 const cutBackToDeterminer = (
   words: readonly string[],
@@ -445,9 +447,9 @@ const cutBackToDeterminer = (
   const first = correction.toLowerCase().split(/\s+/)[0] ?? "";
   if (!SELF_CORRECTION_DETERMINERS.has(first)) return null;
   for (let index = words.length - 1; index >= 0; index -= 1) {
-    if (SELF_CORRECTION_DETERMINERS.has((words[index] ?? "").toLowerCase())) {
-      return words.slice(0, index);
-    }
+    const word = (words[index] ?? "").toLowerCase();
+    if (SELF_CORRECTION_DETERMINERS.has(word)) return words.slice(0, index);
+    if (SELF_CORRECTION_PREPOSITIONS.has(word)) return null;
   }
   return null;
 };

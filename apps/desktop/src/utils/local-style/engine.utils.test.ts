@@ -348,6 +348,14 @@ describe("local style engine", () => {
     );
   });
 
+  it("keeps the request before a preposition when a correction names a phrase", () => {
+    // "the report" is the request, and "Bob" is what the speaker replaced, so
+    // the determiner scan must not walk past "to".
+    expect(run("Send the report to Bob, no, a colleague.")).toBe(
+      "Send the report to a colleague.",
+    );
+  });
+
   it("replaces the determiner phrase a correction names", () => {
     // The replacement is a noun phrase of its own, so cutting one word would
     // leave "I want a red a blue one."
