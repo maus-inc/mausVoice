@@ -752,7 +752,7 @@ impl DragController {
             // only. Cleared here rather than decayed because there is no edge left
             // for it to give back to; ending a dwell against a live edge still
             // eases, which is the decay below.
-            if !frame.edge_work.is_some_and(EdgeWork::active) {
+            if !frame.edge_work.is_some_and(|work| work.active()) {
                 self.edge_x = 0.0;
                 self.edge_y = 0.0;
                 self.edge_vx = 0.0;

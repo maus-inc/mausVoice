@@ -3511,10 +3511,7 @@ unsafe fn foreground_window_at(x: f64, y: f64) -> Option<rust_pill_shared::bound
 /// callback's own predicate -- a local copy of the comparison would stay green if
 /// this one's bounds were changed.
 fn rect_holds_point(rect: RECT, point: POINT) -> bool {
-    point.x >= rect.left
-        && point.x < rect.right
-        && point.y >= rect.top
-        && point.y < rect.bottom
+    point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom
 }
 
 unsafe extern "system" fn collect_foreground_candidate(window: HWND, data: LPARAM) -> BOOL {

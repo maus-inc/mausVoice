@@ -365,15 +365,16 @@ fn is_boundary_window(
 /// area but are the boundary the pill is about to press, and answering "no" there
 /// is the same one-frame seam the shared crate's proximity arms were widened to
 /// close.
-fn rect_meets(rect: (c_int, c_int, c_int, c_int), probe: (f64, f64, f64, f64)) -> bool {
+fn rect_meets(
+    rect: (c_int, c_int, c_int, c_int),
+    probe: (f64, f64, f64, f64),
+) -> bool {
     let (x, y, w, h) = rect;
     let (px, py, pw, ph) = probe;
     if pw < 0.0 || ph < 0.0 {
         return false;
     }
-    px <= (x.saturating_add(w)) as f64
-        && px + pw >= x as f64
-        && py <= (y.saturating_add(h)) as f64
+    px <= (x.saturating_add(w)) as f64 && px + pw >= x as f64 && py <= (y.saturating_add(h)) as f64
         && py + ph >= y as f64
 }
 
@@ -385,7 +386,10 @@ fn rect_meets(rect: (c_int, c_int, c_int, c_int), probe: (f64, f64, f64, f64)) -
 /// that touches an edge has zero overlap area and still has to count, which is easy
 /// to get wrong and is exactly what these tests pin down.
 #[cfg(test)]
-fn rect_contains(rect: (c_int, c_int, c_int, c_int), point: (f64, f64)) -> bool {
+fn rect_contains(
+    rect: (c_int, c_int, c_int, c_int),
+    point: (f64, f64),
+) -> bool {
     let (x, y, w, h) = rect;
     point.0 >= x as f64
         && point.0 < (x.saturating_add(w)) as f64
@@ -419,8 +423,10 @@ pub(crate) fn application_window_at(
     window: &gtk::Window,
     probe: (f64, f64, f64, f64),
 ) -> Option<WindowCover> {
-    if !probe.0.is_finite() || !probe.1.is_finite() || !probe.2.is_finite() || !probe.3.is_finite()
-    {
+    // Every number has to be real: a NaN extent would make `rect_meets` answer
+    // false for every window, which is silence rather than a wrong boundary.
+    let (px, py, pw, ph) = probe;
+    if !px.is_finite() || !py.is_finite() || !pw.is_finite() || !ph.is_finite() {
         return None;
     }
     let own = toplevel_xid(window);
@@ -760,13 +766,14 @@ impl CandidateQuery {
             }
             let (left, top) = window_rect(self.display, xdisplay, client, self.root)?;
             let rect = (left, top, attributes.width, attributes.height);
-            // Reject what cannot be the boundary here, before the type read. That
-            // read is a round trip to the server plus a property fetch per
-            // candidate, and the walk runs on the GTK event loop while the pointer
-            // moves: paying it for windows that are not under the point stalls
-            // input and paint for no answer. This is the same predicate the verdict
-            // below applies, asked early; `cover_verdict` still runs it, so a
-            // candidate accepted here is judged exactly once.
+            // Answer the cheap rejections here, before the type read. That read is
+            // a round trip to the server plus a property fetch per candidate, and
+            // the walk runs on the GTK event loop while the pointer moves: paying it
+            // for a window that is not under the probe stalls input and paint for an
+            // answer already known to be no. The predicate is the same pair
+            // `cover_verdict` applies -- eligibility, then the rectangle -- so a
+            // candidate that reaches the read is one that will be judged, not one
+            // that is about to be discarded.
             if !is_boundary_window(
                 self.own,
                 client,
