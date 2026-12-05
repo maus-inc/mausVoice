@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+import { findProtectedSpans } from "./protected-spans.utils";
+import { isProtectedIndex, sentenceSpans } from "./sentences.utils";
+
+const split = (text: string): string[] =>
+  sentenceSpans(text, findProtectedSpans(text)).map((span) =>
+    text.slice(span.start, span.end),
+  );
+
+describe("sentenceSpans", () => {
+  it("splits on a terminator outside a protected span", () => {
+    expect(split("we shipped. then we checked.")).toEqual([
+      "we shipped.",
+      "then we checked.",
+    ]);
+  });
+
+  it("keeps a dot inside a URL out of the split", () => {
+    expect(split("read http://example.com/docs now. then reply.")).toEqual([
+      "read http://example.com/docs now.",
+      "then reply.",
+    ]);
+  });
+
+  it("keeps a dot inside a code span out of the split", () => {
+    expect(split("run `npm run build.clean` first. then ship.")).toEqual([
+      "run `npm run build.clean` first.",
+      "then ship.",
+    ]);
+  });
+
+  it("reports an index inside a span as protected", () => {
+    const text = "read http://example.com now";
+    const spans = findProtectedSpans(text);
+    expect(isProtectedIndex(spans, text.indexOf("example"))).toBe(true);
+    expect(isProtectedIndex(spans, 0)).toBe(false);
+  });
+
+  it("does not split at the dot of a title", () => {
+    expect(split("ask dr. smith to call. then ship.")).toEqual([
+      "ask dr. smith to call.",
+      "then ship.",
+    ]);
+  });
+
+  it("does not split at the dot of an initial", () => {
+    expect(split("ask J. Smith to sign. then ship.")).toEqual([
+      "ask J. Smith to sign.",
+      "then ship.",
+    ]);
+  });
+
+  it("splits after a single capital that ends a sentence", () => {
+    expect(split("we chose plan B. then we ship.")).toEqual([
+      "we chose plan B.",
+      "then we ship.",
+    ]);
+  });
+
+  it("does not split a decimal", () => {
+    expect(split("we measured 3.5 seconds. then we stopped.")).toEqual([
+      "we measured 3.5 seconds.",
+      "then we stopped.",
+    ]);
+  });
+
+  it("does not split a clock time", () => {
+    expect(split("it runs at 3 p.m. then it stops.")).toEqual([
+      "it runs at 3 p.m. then it stops.",
+    ]);
+  });
+
+  it("does not split a two-dot shortening", () => {
+    expect(split("use the draft e.g. the short one. then send it.")).toEqual([
+      "use the draft e.g. the short one.",
+      "then send it.",
+    ]);
+    expect(split("send it i.e. the short one. then stop.")).toEqual([
+      "send it i.e. the short one.",
+      "then stop.",
+    ]);
+  });
+
+  it("keeps a line whose only dot belongs to a shortening whole", () => {
+    expect(split("we met in the u.s. then we flew home.")).toEqual([
+      "we met in the u.s. then we flew home.",
+    ]);
+  });
+});

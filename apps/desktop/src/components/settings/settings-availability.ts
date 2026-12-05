@@ -7,6 +7,7 @@ import {
   getTranscriptionAudioDisclosure,
 } from "../../utils/transcription-privacy.utils";
 import {
+  getEffectivePostProcessingMode,
   getHasEmailProvider,
   getIsLoggedIn,
   getMyUserPreferences,
@@ -14,7 +15,6 @@ import {
 } from "../../utils/user.utils";
 import { globalKeyStreamIsLive } from "../../utils/keyboard.utils";
 import { getPlatform } from "../../utils/platform.utils";
-import { isPostProcessingOff } from "../../utils/post-processing.utils";
 import { isPillPlacementAvailable } from "./PillPlacementSetting";
 import type { SettingAvailability } from "../../utils/settings-registry";
 
@@ -41,7 +41,7 @@ export const useSettingsAvailability = (): SettingAvailability => {
         transcriptionPrefs.mode,
       ),
       stylingMode: getEffectiveStylingMode(state),
-      postProcessingOff: isPostProcessingOff(state),
+      postProcessingMode: getEffectivePostProcessingMode(state),
       incognitoModeEnabled: preferences?.incognitoModeEnabled ?? false,
       transcriptionProvider:
         transcriptionPrefs.mode === "api" ? transcriptionPrefs.provider : null,
@@ -89,7 +89,7 @@ export const useSettingsAvailability = (): SettingAvailability => {
   const {
     dictationLimitEnabled,
     stylingMode,
-    postProcessingOff,
+    postProcessingMode,
     incognitoModeEnabled,
     transcriptionProvider,
     audioDisclosureVisible,
@@ -120,11 +120,10 @@ export const useSettingsAvailability = (): SettingAvailability => {
       dictation_limit: dictationLimitEnabled,
       automatic_style_loading: stylingMode === "manual",
       // Hidden, not disabled. The preference decides whether a short dictation
-      // skips the provider call; with post-processing off there is no provider
-      // call to skip, because local styling is the only thing that can run.
-      // Keeping a switch on screen for a choice that no longer exists was what
-      // made the off state read as a partial setting rather than as one.
-      fast_styling_for_short_dictations: !postProcessingOff,
+      // skips the provider call. Off and Local have no provider call to skip,
+      // because local styling is the only thing that runs, so keeping the
+      // switch on screen would offer a choice that does nothing.
+      fast_styling_for_short_dictations: postProcessingMode === "api",
       include_incognito_in_stats: incognitoModeEnabled,
       learn_from_corrections: supportsCorrectionWatch,
       always_run_as_administrator: isWindows,
@@ -146,7 +145,7 @@ export const useSettingsAvailability = (): SettingAvailability => {
     [
       dictationLimitEnabled,
       stylingMode,
-      postProcessingOff,
+      postProcessingMode,
       incognitoModeEnabled,
       supportsCorrectionWatch,
       isWindows,

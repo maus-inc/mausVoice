@@ -1,0 +1,1412 @@
+import {
+  Box,
+  Button,
+  Stack,
+  Tab,
+  Tabs,
+  TextField,
+  Typography,
+  type Theme,
+} from "@mui/material";
+import {
+  Baseline,
+  CircleCheck,
+  Globe,
+  Hash,
+  Heading1,
+  Link,
+  List,
+  MessageSquare,
+  Minimize2,
+  Palette,
+  PenLine,
+  Pilcrow,
+  Quote,
+  Repeat2,
+  Replace,
+  ShieldCheck,
+  SpellCheck,
+  Split,
+  Type,
+  Undo2,
+  VolumeX,
+} from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type SyntheticEvent,
+} from "react";
+import { FormattedMessage, useIntl } from "react-intl";
+import {
+  setLocalStyleProfileOverrides,
+  setLocalStyleProfiles,
+  type LocalStyleProfileOverridesUpdate,
+  type LocalStyleProfilesUpdate,
+} from "../../actions/user.actions";
+import { getAppState, useAppStore } from "../../store";
+import { useWindowFocusRefresh } from "../../hooks/window-focus.hooks";
+import { applyLocalStyle } from "../../utils/local-style/engine.utils";
+import { isEnglishSanitizeLanguage } from "../../utils/sanitize-language.utils";
+import { getLogger } from "../../utils/log.utils";
+import { collectStyleDictionaryTerms } from "../../utils/prompt.utils";
+import { visuallyHidden } from "../../styles/a11y";
+import { ConfirmDialog } from "../common/ConfirmDialog";
+import { LocalModeNotice } from "../styling/LocalModeNotice";
+import {
+  LOCAL_PROFILE_LIMIT,
+  LOCAL_PROFILE_NAME_MAX_LENGTH,
+  type LocalStyleProfile,
+  type LocalStyleProfileDefinition,
+  type LocalStyleProfileOverrides,
+  type LocalStyleProfilesConfig,
+} from "../../utils/local-style/local-style.types";
+import {
+  getBuiltInLocalProfileToneIds,
+  localProfileToneId,
+  parseLocalProfileToneId,
+  resolveLocalStyleProfile,
+  resolveLocalStyleProfileForTone,
+} from "../../utils/local-style/profiles.utils";
+import { createId } from "../../utils/id.utils";
+import { POLISHED_TONE_ID } from "../../utils/tone.utils";
+import {
+  getMyDictationLanguage,
+  loadMyEffectiveDictationLanguage,
+} from "../../utils/user.utils";
+import {
+  SettingCard,
+  SettingGroup,
+  SettingRow,
+  SettingToggleRow,
+} from "./SettingRow";
+import { SettingSelect } from "./SettingRowControls";
+import { SettingsNoticeCard } from "./SettingsNoticeCard";
+import { settingGlyphProps } from "./setting-row-chassis";
+
+/**
+ * Merge one control's change into the stored overrides, not into the resolved
+ * profile. Storing the whole resolved profile would pin every field and make
+ * the chosen base style stop mattering after the first edit.
+ */
+const mergeOverrides = (
+  base: LocalStyleProfileOverrides,
+  patch: LocalStyleProfileOverrides,
+): LocalStyleProfileOverrides => ({
+  ...base,
+  ...patch,
+  cleanup: patch.cleanup ? { ...base.cleanup, ...patch.cleanup } : base.cleanup,
+  grammar: patch.grammar ? { ...base.grammar, ...patch.grammar } : base.grammar,
+});
+
+const LocalProfileNameField = ({
+  definition,
+  onCommit,
+}: {
+  definition: LocalStyleProfileDefinition;
+  onCommit: (name: string) => void;
+}) => {
+  const [name, setName] = useState(definition.name);
+  const [savedName, setSavedName] = useState(definition.name);
+  const [committedName, setCommittedName] = useState<string | null>(null);
+  // A rename that collides with another profile saves a suffixed name, and the
+  // field would otherwise keep showing the text it sent. Comparing against the
+  // last committed name leaves an unsaved edit alone through unrelated renders,
+  // and the committed-name check leaves a newer edit alone when an older save
+  // lands after it.
+  if (definition.name !== savedName) {
+    setSavedName(definition.name);
+    if (committedName === null || name === committedName) {
+      setName(definition.name);
+    }
+    setCommittedName(null);
+  }
+  return (
+    <TextField
+      size="small"
+      fullWidth
+      value={name}
+      label={<FormattedMessage defaultMessage="Profile name" />}
+      slotProps={{ htmlInput: { maxLength: LOCAL_PROFILE_NAME_MAX_LENGTH } }}
+      onChange={(event) => setName(event.target.value)}
+      onBlur={() => {
+        const trimmed = name.trim();
+        if (!trimmed) {
+          setName(definition.name);
+          return;
+        }
+        if (trimmed !== definition.name) {
+          // The raw text is what the field still shows, so it is what the next
+          // store change is compared against.
+          setCommittedName(name);
+          onCommit(trimmed);
+        }
+      }}
+    />
+  );
+};
+
+/**
+ * The label the select shows for a style, so the sentence above it names the
+ * same string. A style missing from the options falls back to its own id, which
+ * is what the options themselves fall back to.
+ */
+export const profileOptionLabel = (
+  options: { value: string; label: string }[],
+  toneId: string,
+): string => options.find((option) => option.value === toneId)?.label ?? toneId;
+
+type LocalSection = "corrections" | "grammar" | "writing";
+
+const LOCAL_SECTIONS: LocalSection[] = ["corrections", "grammar", "writing"];
+
+const sectionValues = (
+  profile: LocalStyleProfile,
+  section: LocalSection,
+): unknown[] =>
+  ({
+    corrections: [profile.strictness, profile.cleanup],
+    grammar: [profile.grammar],
+    writing: [
+      profile.register,
+      profile.concision,
+      profile.contractions,
+      profile.spellingVariant,
+      profile.paragraphs,
+      profile.listMarker,
+      profile.headings,
+    ],
+  })[section];
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+
+/** One level deep is all the profile needs, since every nested value is a flag. */
+const sameValue = (left: unknown, right: unknown): boolean => {
+  if (left === right) return true;
+  if (!isRecord(left) || !isRecord(right)) return false;
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  return [...keys].every((key) => left[key] === right[key]);
+};
+
+/**
+ * Whether a section holds a value that differs from the style's own defaults.
+ *
+ * The comparison runs on the resolved profile, not on which keys the stored
+ * overrides happen to name. Switching a setting off and back on leaves the
+ * stored key behind with the default value, and a dot that answered "was this
+ * key ever written" would keep claiming a change the reader cannot find.
+ */
+const sectionIsCustomized = (
+  profile: LocalStyleProfile,
+  base: LocalStyleProfile | null,
+  section: LocalSection,
+): boolean => {
+  if (!base) return false;
+  const values = sectionValues(profile, section);
+  const defaults = sectionValues(base, section);
+  return values.some((value, index) => !sameValue(value, defaults[index]));
+};
+
+const cardFooterSx = {
+  display: "flex",
+  justifyContent: "flex-end",
+  gap: 1,
+  px: 2,
+  py: 1,
+} as const;
+
+const tabsSx = (theme: Theme) => ({
+  minHeight: 0,
+  "& .MuiTabs-indicator": { height: 2, bgcolor: "text.primary" },
+  "& .MuiTab-root": {
+    ...theme.typography.labelMedium,
+    minHeight: 0,
+    minWidth: 0,
+    py: 1,
+    px: 0,
+    mr: 3,
+    textTransform: "none",
+    color: "text.secondary",
+    "&.Mui-selected": { color: "text.primary" },
+    "&:last-of-type": { mr: 0 },
+  },
+});
+
+const customizedDotSx = {
+  display: "inline-block",
+  width: 5,
+  height: 5,
+  borderRadius: "50%",
+  bgcolor: "currentColor",
+} as const;
+
+/**
+ * The style being tuned, its name and its base when it is a custom profile, and
+ * the actions that belong to that one object. Reset sits in the header beside
+ * create so that gaining the first change never moves the card the change was
+ * made in; delete sits at the foot, apart from the action that adds a profile.
+ */
+const LocalProfileCard = ({
+  intl,
+  profileOptions,
+  selectedToneId,
+  customDefinition,
+  toneById,
+  selectedName,
+  hasOverrides,
+  atProfileLimit,
+  onSelectTone,
+  onRename,
+  onSelectBase,
+  onCreate,
+  onReset,
+  onRequestDelete,
+}: {
+  intl: ReturnType<typeof useIntl>;
+  profileOptions: { value: string; label: string }[];
+  selectedToneId: string;
+  customDefinition: LocalStyleProfileDefinition | undefined;
+  toneById: Record<string, { name?: string } | undefined>;
+  selectedName: string;
+  hasOverrides: boolean;
+  atProfileLimit: boolean;
+  onSelectTone: (toneId: string) => void;
+  onRename: (name: string) => void;
+  onSelectBase: (baseToneId: string) => void;
+  onCreate: () => void;
+  onReset: () => void;
+  onRequestDelete: () => void;
+}) => (
+  <SettingGroup
+    flush
+    surface="flat"
+    title={<FormattedMessage defaultMessage="Local styles" />}
+    description={
+      atProfileLimit ? (
+        <FormattedMessage
+          defaultMessage="You can keep up to {limit} local styles. Delete one to create another."
+          values={{ limit: LOCAL_PROFILE_LIMIT }}
+        />
+      ) : undefined
+    }
+    action={
+      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+        {hasOverrides && (
+          <Button size="small" onClick={onReset}>
+            <FormattedMessage defaultMessage="Reset to defaults" />
+          </Button>
+        )}
+        <Button
+          variant="outlined"
+          size="small"
+          onClick={onCreate}
+          disabled={atProfileLimit}
+        >
+          <FormattedMessage defaultMessage="New profile" />
+        </Button>
+      </Stack>
+    }
+  >
+    <SettingRow
+      settingKey="local-style-profile"
+      icon={<Palette {...settingGlyphProps} />}
+      title={<FormattedMessage defaultMessage="Style to tune" />}
+      description={
+        <FormattedMessage
+          defaultMessage="Applies to {name} wherever it is selected."
+          values={{ name: selectedName }}
+        />
+      }
+      control={
+        <SettingSelect
+          value={selectedToneId}
+          options={profileOptions}
+          onChange={onSelectTone}
+          ariaLabel={intl.formatMessage({
+            defaultMessage: "Local style to tune",
+          })}
+        />
+      }
+    />
+    {customDefinition && (
+      <>
+        <SettingRow
+          settingKey="local-style-name"
+          icon={<PenLine {...settingGlyphProps} />}
+          title={<FormattedMessage defaultMessage="Name" />}
+          control={
+            <LocalProfileNameField
+              key={customDefinition.id}
+              definition={customDefinition}
+              onCommit={onRename}
+            />
+          }
+        />
+        <SettingRow
+          settingKey="local-style-base"
+          icon={<Split {...settingGlyphProps} />}
+          title={<FormattedMessage defaultMessage="Starts from" />}
+          description={
+            <FormattedMessage defaultMessage="The built-in style whose formatting and defaults this profile begins with." />
+          }
+          control={
+            <SettingSelect
+              value={customDefinition.baseToneId}
+              options={getBuiltInLocalProfileToneIds().map((toneId) => ({
+                value: toneId,
+                label: toneById[toneId]?.name ?? toneId,
+              }))}
+              onChange={onSelectBase}
+              ariaLabel={intl.formatMessage({
+                defaultMessage: "Base style",
+              })}
+            />
+          }
+        />
+      </>
+    )}
+    {customDefinition && (
+      <Box sx={cardFooterSx}>
+        <Button size="small" color="error" onClick={onRequestDelete}>
+          <FormattedMessage defaultMessage="Delete profile" />
+        </Button>
+      </Box>
+    )}
+  </SettingGroup>
+);
+
+/**
+ * One section at a time, with the section names as the only navigation. The
+ * panel holds twenty controls; a single column of them scrolled for three
+ * screens, and the live preview sat below all of it, so the one thing that
+ * explains a toggle was out of sight while the toggle was in hand.
+ */
+const LocalSectionTabs = ({
+  intl,
+  section,
+  customized,
+  onChange,
+  children,
+}: {
+  intl: ReturnType<typeof useIntl>;
+  section: LocalSection;
+  customized: Record<LocalSection, boolean>;
+  onChange: (section: LocalSection) => void;
+  children: ReactNode;
+}) => {
+  const labels: Record<LocalSection, string> = {
+    corrections: intl.formatMessage({ defaultMessage: "Corrections" }),
+    grammar: intl.formatMessage({ defaultMessage: "Grammar" }),
+    writing: intl.formatMessage({ defaultMessage: "Writing" }),
+  };
+  const descriptions: Record<LocalSection, ReactNode> = {
+    corrections: (
+      <FormattedMessage defaultMessage="What the engine fixes in the spoken transcript, and how sure it must be." />
+    ),
+    grammar: (
+      <FormattedMessage defaultMessage="Deterministic corrections. When a rule is not certain, the original words stay." />
+    ),
+    writing: (
+      <FormattedMessage defaultMessage="Register, wording and layout, changed only where the engine is certain." />
+    ),
+  };
+
+  return (
+    <Box sx={{ width: "100%", minWidth: 0 }}>
+      <Tabs
+        value={section}
+        onChange={(_event: SyntheticEvent, next: LocalSection) =>
+          onChange(next)
+        }
+        aria-label={intl.formatMessage({
+          defaultMessage: "Local style sections",
+        })}
+        sx={tabsSx}
+      >
+        {LOCAL_SECTIONS.map((candidate) => (
+          <Tab
+            key={candidate}
+            value={candidate}
+            id={`local-style-tab-${candidate}`}
+            aria-controls={
+              candidate === section ? `local-style-panel-${section}` : undefined
+            }
+            label={
+              <Stack
+                direction="row"
+                spacing={0.75}
+                sx={{ alignItems: "center" }}
+              >
+                <span>{labels[candidate]}</span>
+                <Box
+                  component="span"
+                  aria-hidden
+                  sx={[
+                    customizedDotSx,
+                    ...(customized[candidate]
+                      ? []
+                      : [{ visibility: "hidden" }]),
+                  ]}
+                />
+                {customized[candidate] && (
+                  <Box component="span" sx={visuallyHidden}>
+                    {intl.formatMessage({ defaultMessage: "customized" })}
+                  </Box>
+                )}
+              </Stack>
+            }
+          />
+        ))}
+      </Tabs>
+      <Typography
+        variant="body2"
+        sx={{ color: "text.secondary", mt: 1.5, mb: 1 }}
+      >
+        {descriptions[section]}
+      </Typography>
+      <Box
+        role="tabpanel"
+        id={`local-style-panel-${section}`}
+        aria-labelledby={`local-style-tab-${section}`}
+      >
+        {children}
+      </Box>
+    </Box>
+  );
+};
+
+const LocalCorrectionsCard = ({
+  intl,
+  profile,
+  updateProfile,
+}: {
+  intl: ReturnType<typeof useIntl>;
+  profile: LocalStyleProfile;
+  updateProfile: (patch: LocalStyleProfileOverrides) => void;
+}) => (
+  <SettingCard surface="flat">
+    <SettingRow
+      settingKey="local-style-strictness"
+      icon={<ShieldCheck {...settingGlyphProps} />}
+      title={<FormattedMessage defaultMessage="Correction strictness" />}
+      description={
+        <FormattedMessage defaultMessage="Balanced applies every rule. Conservative keeps a phrase unless the correction is near certain." />
+      }
+      control={
+        <SettingSelect
+          value={profile.strictness}
+          options={[
+            {
+              value: "balanced",
+              label: intl.formatMessage({ defaultMessage: "Balanced" }),
+            },
+            {
+              value: "conservative",
+              label: intl.formatMessage({ defaultMessage: "Conservative" }),
+            },
+          ]}
+          onChange={(strictness) => updateProfile({ strictness })}
+          ariaLabel={intl.formatMessage({
+            defaultMessage: "Correction strictness",
+          })}
+        />
+      }
+    />
+    <SettingToggleRow
+      settingKey="local-style-fillers"
+      icon={<VolumeX {...settingGlyphProps} />}
+      title={<FormattedMessage defaultMessage="Remove filler words" />}
+      description={
+        <FormattedMessage defaultMessage='Hesitations and discourse markers such as "um" and "you know".' />
+      }
+      checked={profile.cleanup.fillers}
+      onChange={(event) =>
+        updateProfile({
+          cleanup: { fillers: event.target.checked },
+        })
+      }
+    />
+    <SettingToggleRow
+      settingKey="local-style-stutters"
+      icon={<Repeat2 {...settingGlyphProps} />}
+      title={<FormattedMessage defaultMessage="Remove stutters" />}
+      description={
+        <FormattedMessage defaultMessage="Repeated words and abandoned phrases." />
+      }
+      checked={profile.cleanup.stutters}
+      onChange={(event) =>
+        updateProfile({
+          cleanup: { stutters: event.target.checked },
+        })
+      }
+    />
+    <SettingToggleRow
+      settingKey="local-style-self-corrections"
+      icon={<Undo2 {...settingGlyphProps} />}
+      title={<FormattedMessage defaultMessage="Keep the corrected version" />}
+      description={
+        <FormattedMessage defaultMessage='Keep only the corrected version of "Monday, no wait Tuesday".' />
+      }
+      checked={profile.cleanup.selfCorrections}
+      onChange={(event) =>
+        updateProfile({
+          cleanup: { selfCorrections: event.target.checked },
+        })
+      }
+    />
+    <SettingToggleRow
+      settingKey="local-style-spoken-punctuation"
+      icon={<Quote {...settingGlyphProps} />}
+      title={<FormattedMessage defaultMessage="Write spoken punctuation" />}
+      description={
+        <FormattedMessage defaultMessage='Turn "comma", "new line" and emoji names into characters.' />
+      }
+      checked={profile.cleanup.spokenPunctuation}
+      onChange={(event) =>
+        updateProfile({
+          cleanup: { spokenPunctuation: event.target.checked },
+        })
+      }
+    />
+    <SettingToggleRow
+      settingKey="local-style-spoken-forms"
+      icon={<Hash {...settingGlyphProps} />}
+      title={<FormattedMessage defaultMessage="Write spoken numbers" />}
+      description={
+        <FormattedMessage defaultMessage="Write spoken numbers, dates, times and currency in their written form." />
+      }
+      checked={profile.cleanup.spokenForms}
+      onChange={(event) =>
+        updateProfile({
+          cleanup: { spokenForms: event.target.checked },
+        })
+      }
+    />
+  </SettingCard>
+);
+
+const LocalGrammarCard = ({
+  profile,
+  updateProfile,
+}: {
+  profile: LocalStyleProfile;
+  updateProfile: (patch: LocalStyleProfileOverrides) => void;
+}) => (
+  <SettingCard surface="flat">
+    <SettingToggleRow
+      settingKey="local-style-spelling"
+      icon={<SpellCheck {...settingGlyphProps} />}
+      title={<FormattedMessage defaultMessage="Fix spelling" />}
+      description={
+        <FormattedMessage defaultMessage="Misspellings the engine is sure about." />
+      }
+      checked={profile.grammar.spelling}
+      onChange={(event) =>
+        updateProfile({
+          grammar: { spelling: event.target.checked },
+        })
+      }
+    />
+    <SettingToggleRow
+      settingKey="local-style-agreement"
+      icon={<CircleCheck {...settingGlyphProps} />}
+      title={<FormattedMessage defaultMessage="Fix agreement" />}
+      description={
+        <FormattedMessage defaultMessage='Subject-verb agreement such as "there is many".' />
+      }
+      checked={profile.grammar.agreement}
+      onChange={(event) =>
+        updateProfile({
+          grammar: { agreement: event.target.checked },
+        })
+      }
+    />
+    <SettingToggleRow
+      settingKey="local-style-articles"
+      icon={<Type {...settingGlyphProps} />}
+      title={<FormattedMessage defaultMessage="Fix articles" />}
+      description={
+        <FormattedMessage defaultMessage='"a apple" becomes "an apple".' />
+      }
+      checked={profile.grammar.articles}
+      onChange={(event) =>
+        updateProfile({
+          grammar: { articles: event.target.checked },
+        })
+      }
+    />
+    <SettingToggleRow
+      settingKey="local-style-word-confusion"
+      icon={<Replace {...settingGlyphProps} />}
+      title={<FormattedMessage defaultMessage="Fix confused words" />}
+      description={
+        <FormattedMessage defaultMessage='Common mix-ups such as "more then".' />
+      }
+      checked={profile.grammar.wordConfusion}
+      onChange={(event) =>
+        updateProfile({
+          grammar: { wordConfusion: event.target.checked },
+        })
+      }
+    />
+    <SettingToggleRow
+      settingKey="local-style-punctuation"
+      icon={<Baseline {...settingGlyphProps} />}
+      title={
+        <FormattedMessage defaultMessage="Fix capitalization and punctuation" />
+      }
+      description={
+        <FormattedMessage defaultMessage="Sentence starts, standalone I, spacing and question marks. Email, Bullets and Notes keep sentence boundaries either way." />
+      }
+      checked={profile.grammar.punctuation}
+      onChange={(event) =>
+        updateProfile({
+          grammar: { punctuation: event.target.checked },
+        })
+      }
+    />
+  </SettingCard>
+);
+
+const LocalWritingCard = ({
+  intl,
+  profile,
+  format,
+  showsListMarker,
+  updateProfile,
+}: {
+  intl: ReturnType<typeof useIntl>;
+  profile: LocalStyleProfile;
+  format: LocalStyleProfile["format"];
+  showsListMarker: boolean;
+  updateProfile: (patch: LocalStyleProfileOverrides) => void;
+}) => (
+  <SettingCard surface="flat">
+    <SettingRow
+      settingKey="local-style-register"
+      icon={<MessageSquare {...settingGlyphProps} />}
+      title={<FormattedMessage defaultMessage="Register" />}
+      description={
+        <FormattedMessage defaultMessage="Neutral, formal or casual voice." />
+      }
+      control={
+        <SettingSelect
+          value={profile.register}
+          options={[
+            {
+              value: "neutral",
+              label: intl.formatMessage({ defaultMessage: "Neutral" }),
+            },
+            {
+              value: "formal",
+              label: intl.formatMessage({ defaultMessage: "Formal" }),
+            },
+            {
+              value: "casual",
+              label: intl.formatMessage({ defaultMessage: "Casual" }),
+            },
+          ]}
+          onChange={(register) => updateProfile({ register })}
+          ariaLabel={intl.formatMessage({ defaultMessage: "Register" })}
+        />
+      }
+    />
+    <SettingRow
+      settingKey="local-style-concision"
+      icon={<Minimize2 {...settingGlyphProps} />}
+      title={<FormattedMessage defaultMessage="Concision" />}
+      description={
+        <FormattedMessage defaultMessage="Remove redundant phrasing without dropping meaning." />
+      }
+      control={
+        <SettingSelect
+          value={profile.concision}
+          options={[
+            {
+              value: "off",
+              label: intl.formatMessage({
+                defaultMessage: "Keep every word",
+              }),
+            },
+            {
+              value: "light",
+              label: intl.formatMessage({
+                defaultMessage: "Trim redundancy",
+              }),
+            },
+            {
+              value: "strong",
+              label: intl.formatMessage({ defaultMessage: "Tighten" }),
+            },
+          ]}
+          onChange={(concision) => updateProfile({ concision })}
+          ariaLabel={intl.formatMessage({ defaultMessage: "Concision" })}
+        />
+      }
+    />
+    <SettingRow
+      settingKey="local-style-contractions"
+      icon={<Link {...settingGlyphProps} />}
+      title={<FormattedMessage defaultMessage="Contractions" />}
+      description={
+        <FormattedMessage defaultMessage="Match register expands contractions in Formal and contracts them in Casual." />
+      }
+      control={
+        <SettingSelect
+          value={profile.contractions}
+          options={[
+            {
+              value: "keep",
+              label: intl.formatMessage({
+                defaultMessage: "Match register",
+              }),
+            },
+            {
+              value: "expand",
+              label: intl.formatMessage({
+                defaultMessage: "Always expand",
+              }),
+            },
+            {
+              value: "contract",
+              label: intl.formatMessage({
+                defaultMessage: "Always contract",
+              }),
+            },
+          ]}
+          onChange={(contractions) => updateProfile({ contractions })}
+          ariaLabel={intl.formatMessage({ defaultMessage: "Contractions" })}
+        />
+      }
+    />
+    <SettingRow
+      settingKey="local-style-spelling-variant"
+      icon={<Globe {...settingGlyphProps} />}
+      title={<FormattedMessage defaultMessage="Regional spelling" />}
+      description={
+        <FormattedMessage defaultMessage="American or British conventions." />
+      }
+      control={
+        <SettingSelect
+          value={profile.spellingVariant}
+          options={[
+            {
+              value: "keep",
+              label: intl.formatMessage({
+                defaultMessage: "Keep as dictated",
+              }),
+            },
+            {
+              value: "american",
+              label: intl.formatMessage({ defaultMessage: "American" }),
+            },
+            {
+              value: "british",
+              label: intl.formatMessage({ defaultMessage: "British" }),
+            },
+          ]}
+          onChange={(spellingVariant) => updateProfile({ spellingVariant })}
+          ariaLabel={intl.formatMessage({
+            defaultMessage: "Regional spelling",
+          })}
+        />
+      }
+    />
+    {format === "prose" && (
+      <SettingRow
+        settingKey="local-style-paragraphs"
+        icon={<Pilcrow {...settingGlyphProps} />}
+        title={<FormattedMessage defaultMessage="Paragraphs" />}
+        description={
+          <FormattedMessage defaultMessage="Where line breaks fall in prose." />
+        }
+        control={
+          <SettingSelect
+            value={profile.paragraphs}
+            options={[
+              {
+                value: "auto",
+                label: intl.formatMessage({ defaultMessage: "Automatic" }),
+              },
+              {
+                value: "single",
+                label: intl.formatMessage({
+                  defaultMessage: "One paragraph",
+                }),
+              },
+              {
+                value: "sentence",
+                label: intl.formatMessage({
+                  defaultMessage: "One per line",
+                }),
+              },
+            ]}
+            onChange={(paragraphs) => updateProfile({ paragraphs })}
+            ariaLabel={intl.formatMessage({ defaultMessage: "Paragraphs" })}
+          />
+        }
+      />
+    )}
+    {showsListMarker && (
+      <SettingRow
+        settingKey="local-style-list-marker"
+        icon={<List {...settingGlyphProps} />}
+        title={<FormattedMessage defaultMessage="List marker" />}
+        control={
+          <SettingSelect
+            value={profile.listMarker}
+            options={[
+              {
+                value: "bullet",
+                label: intl.formatMessage({ defaultMessage: "Bullets" }),
+              },
+              {
+                value: "numbered",
+                label: intl.formatMessage({ defaultMessage: "Numbers" }),
+              },
+            ]}
+            onChange={(listMarker) => updateProfile({ listMarker })}
+            ariaLabel={intl.formatMessage({
+              defaultMessage: "List marker",
+            })}
+          />
+        }
+      />
+    )}
+    {format === "notes" && (
+      <SettingToggleRow
+        settingKey="local-style-headings"
+        icon={<Heading1 {...settingGlyphProps} />}
+        title={<FormattedMessage defaultMessage="Headings" />}
+        description={
+          <FormattedMessage defaultMessage="Group notes and action items under headings." />
+        }
+        checked={profile.headings}
+        onChange={(event) => updateProfile({ headings: event.target.checked })}
+      />
+    )}
+  </SettingCard>
+);
+
+const findCustomDefinition = (
+  config: LocalStyleProfilesConfig,
+  customProfileId: string | null,
+): LocalStyleProfileDefinition | undefined =>
+  customProfileId
+    ? config.custom.find((profile) => profile.id === customProfileId)
+    : undefined;
+
+const withCustomProfile = (
+  config: LocalStyleProfilesConfig,
+  id: string,
+  update: (profile: LocalStyleProfileDefinition) => LocalStyleProfileDefinition,
+): LocalStyleProfilesConfig => ({
+  ...config,
+  custom: config.custom.map((candidate) =>
+    candidate.id === id ? update(candidate) : candidate,
+  ),
+});
+
+const buildCustomProfileUpdate = (
+  config: LocalStyleProfilesConfig,
+  customDefinition: LocalStyleProfileDefinition,
+  patch: LocalStyleProfileOverrides,
+): LocalStyleProfilesConfig =>
+  withCustomProfile(config, customDefinition.id, (candidate) => ({
+    ...candidate,
+    overrides: mergeOverrides(candidate.overrides, patch),
+  }));
+
+/** A name no other profile holds, suffixed the same way creation does it. */
+const uniqueProfileName = (
+  usedNames: ReadonlySet<string>,
+  baseName: string,
+): string => {
+  let name = baseName;
+  let suffix = 2;
+  while (usedNames.has(name)) {
+    const tail = ` ${suffix}`;
+    // The stored name has to fit the schema, or normalization drops the whole
+    // profile along with every setting the person made on it.
+    name = `${baseName.slice(0, LOCAL_PROFILE_NAME_MAX_LENGTH - tail.length)}${tail}`;
+    suffix += 1;
+  }
+  return name;
+};
+
+const withNewProfile = (
+  current: LocalStyleProfilesConfig,
+  id: string,
+  baseName: string,
+): LocalStyleProfilesConfig => {
+  const name = uniqueProfileName(
+    new Set(current.custom.map((profile) => profile.name)),
+    baseName,
+  );
+  return {
+    ...current,
+    custom: [
+      ...current.custom,
+      { id, name, baseToneId: POLISHED_TONE_ID, overrides: {} },
+    ],
+  };
+};
+
+const useLocalProfileWrites = ({
+  customDefinition,
+  hasProfile,
+  intl,
+  selectedToneId,
+  setSelectedToneId,
+}: {
+  customDefinition: LocalStyleProfileDefinition | undefined;
+  hasProfile: boolean;
+  intl: ReturnType<typeof useIntl>;
+  selectedToneId: string;
+  setSelectedToneId: (toneId: string) => void;
+}) => {
+  const saveProfiles = useCallback((update: LocalStyleProfilesUpdate): void => {
+    setLocalStyleProfiles(update).catch((error: unknown) => {
+      getLogger().error("Failed to save local style profiles", error);
+    });
+  }, []);
+
+  const saveOverrides = useCallback(
+    (toneId: string, update: LocalStyleProfileOverridesUpdate): void => {
+      setLocalStyleProfileOverrides(toneId, update).catch((error: unknown) => {
+        getLogger().error("Failed to save local style overrides", error);
+      });
+    },
+    [],
+  );
+
+  const updateProfile = useCallback(
+    (patch: LocalStyleProfileOverrides) => {
+      if (!hasProfile) return;
+      if (customDefinition) {
+        saveProfiles((current) =>
+          buildCustomProfileUpdate(current, customDefinition, patch),
+        );
+        return;
+      }
+      saveOverrides(selectedToneId, (current) =>
+        mergeOverrides(current, patch),
+      );
+    },
+    [customDefinition, hasProfile, saveOverrides, saveProfiles, selectedToneId],
+  );
+
+  const createProfile = useCallback(() => {
+    const id = createId();
+    const baseName = intl.formatMessage({ defaultMessage: "My style" });
+    saveProfiles((current) => withNewProfile(current, id, baseName));
+    setSelectedToneId(localProfileToneId(id));
+  }, [intl, saveProfiles, setSelectedToneId]);
+
+  const resetProfile = useCallback(() => {
+    if (customDefinition) {
+      saveProfiles((current) =>
+        withCustomProfile(current, customDefinition.id, (candidate) => ({
+          ...candidate,
+          overrides: {},
+        })),
+      );
+      return;
+    }
+    saveOverrides(selectedToneId, {});
+  }, [customDefinition, saveOverrides, saveProfiles, selectedToneId]);
+
+  const deleteProfile = useCallback(() => {
+    if (!customDefinition) return;
+    saveProfiles((current) => ({
+      ...current,
+      custom: current.custom.filter(
+        (candidate) => candidate.id !== customDefinition.id,
+      ),
+    }));
+    setSelectedToneId(POLISHED_TONE_ID);
+  }, [customDefinition, saveProfiles]);
+
+  const renameProfile = useCallback(
+    (name: string) => {
+      if (!customDefinition) return;
+      saveProfiles((current) =>
+        withCustomProfile(current, customDefinition.id, (candidate) => ({
+          ...candidate,
+          name: uniqueProfileName(
+            new Set(
+              current.custom
+                .filter((profile) => profile.id !== candidate.id)
+                .map((profile) => profile.name),
+            ),
+            name,
+          ),
+        })),
+      );
+    },
+    [customDefinition, saveProfiles],
+  );
+
+  const setBaseTone = useCallback(
+    (baseToneId: string) => {
+      if (!customDefinition) return;
+      saveProfiles((current) =>
+        withCustomProfile(current, customDefinition.id, (candidate) => ({
+          ...candidate,
+          baseToneId,
+        })),
+      );
+    },
+    [customDefinition, saveProfiles],
+  );
+
+  return {
+    updateProfile,
+    createProfile,
+    resetProfile,
+    deleteProfile,
+    renameProfile,
+    setBaseTone,
+  };
+};
+
+const useLocalProfileEditor = () => {
+  const intl = useIntl();
+  const config = useAppStore((state) => state.settings.localStyleProfiles);
+  const toneById = useAppStore((state) => state.toneById);
+  const [selectedToneId, setSelectedToneId] =
+    useState<string>(POLISHED_TONE_ID);
+
+  const customProfileId = parseLocalProfileToneId(selectedToneId);
+  const customDefinition = findCustomDefinition(config, customProfileId);
+
+  // A stable profile keeps the preview's memo from recomputing on every
+  // keystroke elsewhere on the page.
+  const profile = useMemo(
+    () =>
+      resolveLocalStyleProfileForTone(
+        selectedToneId,
+        config,
+        customProfileId,
+      ) ??
+      resolveLocalStyleProfileForTone(POLISHED_TONE_ID, config) ??
+      null,
+    [config, customProfileId, selectedToneId],
+  );
+
+  // The dot and the reset link answer "does this profile still differ from the
+  // style it is built on". A built-in is compared with the tone as shipped, so
+  // its own overrides are what the dot reports. A custom profile is compared
+  // with the base the user configured, because it inherits those overrides and
+  // only its own layer should count as a difference.
+  const baseProfile = useMemo(
+    () =>
+      customDefinition
+        ? resolveLocalStyleProfileForTone(customDefinition.baseToneId, config)
+        : resolveLocalStyleProfile(selectedToneId),
+    [config, customDefinition, selectedToneId],
+  );
+
+  const profileOptions = useMemo(
+    () => [
+      ...getBuiltInLocalProfileToneIds().map((toneId) => ({
+        value: toneId,
+        label: toneById[toneId]?.name ?? toneId,
+      })),
+      ...config.custom.map((definition) => ({
+        value: localProfileToneId(definition.id),
+        label: definition.name,
+      })),
+    ],
+    [config.custom, toneById],
+  );
+
+  const writes = useLocalProfileWrites({
+    customDefinition,
+    hasProfile: Boolean(profile),
+    intl,
+    selectedToneId,
+    setSelectedToneId,
+  });
+
+  useEffect(() => {
+    if (customProfileId && !customDefinition) {
+      setSelectedToneId(POLISHED_TONE_ID);
+    }
+  }, [customDefinition, customProfileId]);
+
+  return {
+    intl,
+    config,
+    toneById,
+    selectedToneId,
+    setSelectedToneId,
+    customDefinition,
+    profile,
+    baseProfile,
+    profileOptions,
+    ...writes,
+  };
+};
+
+const PREVIEW_SAMPLE =
+  "um so i think we should move the review to friday and uh let me know if that works for you";
+
+/**
+ * The engine is deterministic and instant, so the settings page can show what a
+ * style actually does instead of asking the user to trust a list of switches.
+ * The sample is editable because the sentence a person dictates is the one they
+ * want to judge.
+ */
+/** One full-width row of the preview card, inset like the rows beside it. */
+const previewRowSx = { px: 2, py: 1.5, width: "100%" };
+
+const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
+  // The preview has to read the same language a dictation would, including the
+  // saved one and the keyboard layout, or it shows English punctuation to a
+  // speaker whose dictations never get it.
+  const dictationLanguage = useAppStore(getMyDictationLanguage);
+  const [language, setLanguage] = useState<string>(dictationLanguage);
+  // The lookup can finish after a later one, when the OS answers the older
+  // request last, so a result only lands if it belongs to the newest request.
+  const generation = useRef(0);
+  const resolve = useCallback(() => {
+    const request = ++generation.current;
+    loadMyEffectiveDictationLanguage(getAppState())
+      .then((resolved) => {
+        if (request === generation.current) setLanguage(resolved);
+      })
+      // A failed resolve keeps the language the store already showed.
+      .catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    setLanguage(dictationLanguage);
+    resolve();
+  }, [dictationLanguage, resolve]);
+  // Following the keyboard layout means the OS, not the store, holds the
+  // answer, so a layout the speaker switched while the app was in the
+  // background is only read again on the next focus.
+  useWindowFocusRefresh(resolve);
+  const [sample, setSample] = useState(PREVIEW_SAMPLE);
+  // The same terms the live path hands the engine, so a dictionary name in the
+  // sample previews with the spelling a dictation would get.
+  const dictionaryTerms = useAppStore(
+    collectStyleDictionaryTerms,
+    (a, b) =>
+      a.length === b.length && a.every((term, index) => term === b[index]),
+  );
+  const preview = useMemo(
+    () =>
+      // Local mode leaves a non-English dictation alone, so the preview shows
+      // the sample unchanged rather than formatting text the engine skips.
+      isEnglishSanitizeLanguage(language)
+        ? applyLocalStyle(sample, profile, { language, dictionaryTerms }).text
+        : sample,
+    [dictionaryTerms, language, profile, sample],
+  );
+  return (
+    <SettingGroup
+      flush
+      surface="flat"
+      title={<FormattedMessage defaultMessage="Preview" />}
+      description={
+        <FormattedMessage defaultMessage="See what this style does to a sentence." />
+      }
+    >
+      <Box sx={previewRowSx}>
+        <TextField
+          size="small"
+          fullWidth
+          multiline
+          minRows={3}
+          value={sample}
+          onChange={(event) => setSample(event.target.value)}
+          label={<FormattedMessage defaultMessage="Sample dictation" />}
+        />
+      </Box>
+      <Box sx={previewRowSx}>
+        <Typography
+          variant="caption"
+          component="p"
+          sx={{ color: "text.secondary", mb: 0.5 }}
+        >
+          <FormattedMessage defaultMessage="Result" />
+        </Typography>
+        <Typography
+          variant="body2"
+          sx={{
+            whiteSpace: "pre-wrap",
+            overflowWrap: "anywhere",
+            color: preview ? "text.primary" : "text.secondary",
+          }}
+        >
+          {preview || (
+            <FormattedMessage defaultMessage="Nothing to preview yet." />
+          )}
+        </Typography>
+      </Box>
+    </SettingGroup>
+  );
+};
+
+/**
+ * The promise Local mode makes, beside the preview it applies to. It sits in
+ * the reading column rather than between the controls, because it answers a
+ * question about the result and not a question about a setting.
+ */
+const LocalPrivacyCard = () => (
+  <SettingsNoticeCard
+    icon={<ShieldCheck size={18} strokeWidth={1.9} aria-hidden />}
+  >
+    <LocalModeNotice />
+  </SettingsNoticeCard>
+);
+
+const profileFlags = (
+  config: LocalStyleProfilesConfig,
+  profile: LocalStyleProfile,
+  base: LocalStyleProfile | null,
+) => ({
+  atProfileLimit: config.custom.length >= LOCAL_PROFILE_LIMIT,
+  hasOverrides: LOCAL_SECTIONS.some((section) =>
+    sectionIsCustomized(profile, base, section),
+  ),
+  showsListMarker: profile.format === "bullets" || profile.format === "notes",
+});
+
+export const LocalStyleProfilesSettings = () => {
+  const {
+    intl,
+    config,
+    toneById,
+    selectedToneId,
+    setSelectedToneId,
+    customDefinition,
+    profile,
+    baseProfile,
+    profileOptions,
+    updateProfile,
+    createProfile,
+    resetProfile,
+    deleteProfile,
+    renameProfile,
+    setBaseTone,
+  } = useLocalProfileEditor();
+  const [section, setSection] = useState<LocalSection>("corrections");
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+
+  if (!profile) return null;
+
+  const selectedName = profileOptionLabel(profileOptions, selectedToneId);
+  const { atProfileLimit, hasOverrides, showsListMarker } = profileFlags(
+    config,
+    profile,
+    baseProfile,
+  );
+  const customized: Record<LocalSection, boolean> = {
+    corrections: sectionIsCustomized(profile, baseProfile, "corrections"),
+    grammar: sectionIsCustomized(profile, baseProfile, "grammar"),
+    writing: sectionIsCustomized(profile, baseProfile, "writing"),
+  };
+  const sectionContent: Record<LocalSection, ReactNode> = {
+    corrections: (
+      <LocalCorrectionsCard
+        intl={intl}
+        profile={profile}
+        updateProfile={updateProfile}
+      />
+    ),
+    grammar: (
+      <LocalGrammarCard profile={profile} updateProfile={updateProfile} />
+    ),
+    writing: (
+      <LocalWritingCard
+        intl={intl}
+        profile={profile}
+        format={profile.format}
+        showsListMarker={showsListMarker}
+        updateProfile={updateProfile}
+      />
+    ),
+  };
+
+  return (
+    <Box
+      sx={{
+        width: "100%",
+        containerType: "inline-size",
+        containerName: "local-style-panel",
+      }}
+    >
+      <Box
+        sx={{
+          display: "grid",
+          gridTemplateColumns: "minmax(0, 1fr)",
+          gap: 3,
+          alignItems: "start",
+          "@container local-style-panel (min-width: 820px)": {
+            gridTemplateColumns: "minmax(0, 1fr) 300px",
+          },
+        }}
+      >
+        <Stack spacing={2} sx={{ minWidth: 0 }}>
+          <LocalProfileCard
+            intl={intl}
+            profileOptions={profileOptions}
+            selectedToneId={selectedToneId}
+            customDefinition={customDefinition}
+            toneById={toneById}
+            selectedName={selectedName}
+            hasOverrides={hasOverrides}
+            atProfileLimit={atProfileLimit}
+            onSelectTone={setSelectedToneId}
+            onRename={renameProfile}
+            onSelectBase={setBaseTone}
+            onCreate={createProfile}
+            onReset={resetProfile}
+            onRequestDelete={() => setDeleteConfirmOpen(true)}
+          />
+          <LocalSectionTabs
+            intl={intl}
+            section={section}
+            customized={customized}
+            onChange={setSection}
+          >
+            {sectionContent[section]}
+          </LocalSectionTabs>
+        </Stack>
+        <Stack
+          spacing={2}
+          sx={{
+            minWidth: 0,
+            "@container local-style-panel (min-width: 820px)": {
+              position: "sticky",
+              top: 0,
+            },
+          }}
+        >
+          <LocalPreviewCard profile={profile} />
+          <LocalPrivacyCard />
+        </Stack>
+      </Box>
+      <ConfirmDialog
+        isOpen={deleteConfirmOpen}
+        destructive
+        title={<FormattedMessage defaultMessage="Delete profile" />}
+        content={
+          <FormattedMessage defaultMessage="This removes the profile from this computer and cannot be undone." />
+        }
+        confirmLabel={<FormattedMessage defaultMessage="Delete" />}
+        onCancel={() => setDeleteConfirmOpen(false)}
+        onConfirm={() => {
+          setDeleteConfirmOpen(false);
+          deleteProfile();
+        }}
+      />
+    </Box>
+  );
+};

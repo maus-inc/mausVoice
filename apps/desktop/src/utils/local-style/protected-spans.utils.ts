@@ -1,0 +1,286 @@
+/**
+ * Spans a correction rule must not rewrite.
+ *
+ * A deterministic engine earns trust by leaving the things a speaker cannot
+ * afford to lose alone: addresses, paths, code, quoted text, numbers, and the
+ * names in the user's dictionary. Every rule asks this module before it edits.
+ * A specific, unambiguous rule such as self-correction is allowed to overlap a
+ * span, because dropping the abandoned half of a correction is the whole point
+ * of that rule.
+ */
+import { stripTrailingCharacters } from "@maus-inc/utilities";
+
+export type ProtectedSpanKind =
+  | "url"
+  | "email"
+  | "code"
+  | "file-path"
+  | "quoted"
+  | "number"
+  | "identifier"
+  | "handle"
+  | "checkbox"
+  | "dictionary";
+
+export type ProtectedSpan = {
+  start: number;
+  end: number;
+  /**
+   * Every kind that covers the range. Overlapping matches merge into one range,
+   * so a dictionary term inside an identifier keeps its own kind instead of
+   * being relabelled by whichever match happened to sort first.
+   */
+  kinds: ProtectedSpanKind[];
+};
+
+type ProtectedPattern = {
+  kind: ProtectedSpanKind;
+  pattern: RegExp;
+};
+
+/** Longest first, so a short extension never shadows a longer one. */
+const FILE_EXTENSIONS = [
+  "html",
+  "json",
+  "scss",
+  "toml",
+  "yaml",
+  "cpp",
+  "css",
+  "hpp",
+  "jsx",
+  "php",
+  "sql",
+  "tsx",
+  "txt",
+  "yml",
+  "cc",
+  "cs",
+  "go",
+  "js",
+  "md",
+  "py",
+  "rb",
+  "rs",
+  "sh",
+  "ts",
+  "c",
+  "h",
+];
+
+/**
+ * An inline code span. The formatter and the corrections both have to agree on
+ * what one is, so the source lives here and the engine builds its own regex.
+ */
+export const INLINE_CODE_SOURCE = "`[^`]{1,500}`";
+
+const INLINE_CODE_SPAN_RE = new RegExp(INLINE_CODE_SOURCE, "gu");
+
+/**
+ * Run a transform over text whose inline spans are masked as single words, then
+ * put the spans back byte for byte. A pass that splits sentences, cuts chunks on
+ * whitespace or rewrites words would otherwise reach inside a span, and a cut
+ * between its backticks leaves two halves neither pass recognises as code.
+ */
+export const withMaskedInlineCode = (
+  text: string,
+  transform: (masked: string) => string,
+): string => {
+  const spans = Array.from(text.matchAll(INLINE_CODE_SPAN_RE), (m) => m[0]);
+  if (spans.length === 0) return transform(text);
+  // A prefix the input does not already hold keeps a dictated "zzmask0zz" out
+  // of the restore, which would otherwise swap in a span the speaker never
+  // wrote and lose the word they did. The restore matches without regard to
+  // case, so the search for a free prefix has to ignore it too.
+  let prefix = "zzmask";
+  const lowerText = text.toLowerCase();
+  while (lowerText.includes(prefix)) prefix = `${prefix}x`;
+  let maskIndex = 0;
+  const masked = text.replace(
+    INLINE_CODE_SPAN_RE,
+    () => `${prefix}${maskIndex++}zz`,
+  );
+  return transform(masked).replace(
+    new RegExp(String.raw`${prefix}(\d+)zz`, "giu"),
+    (mask, digits: string) => spans[Number(digits)] ?? mask,
+  );
+};
+
+// Unicode letters and digits, so a name like `recieve-é.ts` is protected too.
+const NAME_CHAR = String.raw`\p{L}\p{N}_.-`;
+const NOT_NAME_CHAR_BEFORE = `(?<![${NAME_CHAR}])`;
+
+// Words that open a sentence rather than continue a folder name.
+const PATH_STOP_WORDS = String.raw`(?:Next|Then|Now|So|But|Also|Finally|Please|And|Or|The|This|That|These|Those|We|I|You|He|She|They|It|If|When)\b`;
+
+const FILENAME_RE = new RegExp(
+  String.raw`${NOT_NAME_CHAR_BEFORE}[${NAME_CHAR}]+\.(?:${FILE_EXTENSIONS.join("|")})(?![${NAME_CHAR}])`,
+  "gu",
+);
+
+const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
+  { kind: "url", pattern: /\bhttps?:\/\/[^\s<>"'`]+/giu },
+  { kind: "url", pattern: /\bwww\.[^\s<>"'`]+/giu },
+  {
+    kind: "email",
+    pattern: /\b[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+\b/gu,
+  },
+  { kind: "code", pattern: /```[\s\S]*?```/gu },
+  { kind: "code", pattern: new RegExp(INLINE_CODE_SOURCE, "gu") },
+  { kind: "quoted", pattern: /"[^"\n]{1,500}"/gu },
+  { kind: "quoted", pattern: /“[^”\n]{1,500}”/gu },
+  // A single-quoted phrase counts only when the opening quote starts a word,
+  // so possessives and contractions are left to the grammar rules. A quote
+  // inside the phrase is an apostrophe when a letter follows it, as in
+  // "don't", so the phrase still closes at a quote that a space or the end of
+  // the text follows.
+  {
+    kind: "quoted",
+    pattern:
+      /(?:^|(?<=[\s([{"“‘]))'(?:[^'\n]|'(?=[\p{L}\p{N}])){1,500}'(?=[\s.,!?;:)\]}”’]|$)/gu,
+  },
+  {
+    kind: "file-path",
+    // A segment may carry a space before a capitalised word, which is how a
+    // folder like "My Documents" appears. A word that opens a sentence ends the
+    // match instead, so prose after a path stays outside it.
+    pattern: new RegExp(
+      String.raw`(?:[\p{L}]:\\[^\s"'\x60]+|/(?:[${NAME_CHAR}]+(?: (?!${PATH_STOP_WORDS})[\p{Lu}][${NAME_CHAR}]*)*/)+[${NAME_CHAR}]+(?: (?!${PATH_STOP_WORDS})[\p{Lu}][${NAME_CHAR}]*)*)`,
+      "gu",
+    ),
+  },
+  {
+    kind: "file-path",
+    // A one-segment absolute path such as `/tmp`, which the nested pattern
+    // above cannot match. The lookarounds keep it to a path that starts a
+    // token, so "and/or" and "24/7" stay prose.
+    pattern: new RegExp(
+      String.raw`(?<![${NAME_CHAR}])\/[${NAME_CHAR}]+(?![${NAME_CHAR}/])`,
+      "gu",
+    ),
+  },
+  { kind: "file-path", pattern: FILENAME_RE },
+  {
+    kind: "number",
+    pattern: /\b\d{1,2}:\d{2}(?::\d{2})?(?:\s?[ap]\.?m\.?)?\b/giu,
+  },
+  { kind: "number", pattern: /\b\d{4}-\d{2}-\d{2}\b/gu },
+  { kind: "number", pattern: /\$\d[\d,]*(?:\.\d+)?/gu },
+  {
+    kind: "number",
+    pattern: /\b\d[\d,]*(?:\.\d+)?(?:%|st|nd|rd|th)?\b/gu,
+  },
+  { kind: "identifier", pattern: /\b[A-Z]{2,}s?\b/gu },
+  {
+    kind: "identifier",
+    pattern: /\b[\p{L}\p{N}_]*\p{Ll}\p{Lu}[\p{L}\p{N}_]*\b/gu,
+  },
+  {
+    kind: "identifier",
+    pattern: /\b[\p{L}\p{N}]+(?:_[\p{L}\p{N}]+)+\b/gu,
+  },
+  { kind: "identifier", pattern: /\bv?\d+\.\d+(?:\.\d+)*\b/gu },
+  { kind: "handle", pattern: /[@#][\p{L}\p{N}_-]{2,}/gu },
+  { kind: "checkbox", pattern: /\[[ xX]\]/gu },
+];
+
+// A URL or a path can end a sentence, and the final dot, comma or question
+// mark belongs to the sentence rather than to the span. Keeping it inside the
+// span hid the terminator from the boundary pass and let a cue word add a
+// second dot.
+const TRAILING_PUNCTUATION = ".,;:!?";
+
+const TRIM_TRAILING_PUNCTUATION_KINDS: ReadonlySet<ProtectedSpanKind> =
+  new Set<ProtectedSpanKind>(["url", "file-path"]);
+
+const escapeRegExp = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+
+const dictionaryTermSpans = (
+  text: string,
+  terms: readonly string[],
+): ProtectedSpan[] => {
+  const spans: ProtectedSpan[] = [];
+  for (const term of terms) {
+    if (term.length < 2) continue;
+    const pattern = new RegExp(
+      String.raw`(?<![\p{L}\p{N}])${escapeRegExp(term)}(?![\p{L}\p{N}])`,
+      "giu",
+    );
+    for (const match of text.matchAll(pattern)) {
+      if (match.index === undefined) continue;
+      spans.push({
+        start: match.index,
+        end: match.index + match[0].length,
+        kinds: ["dictionary"],
+      });
+    }
+  }
+  return spans;
+};
+
+const mergeSpans = (spans: ProtectedSpan[]): ProtectedSpan[] => {
+  if (spans.length <= 1) return spans;
+  const sorted = [...spans].sort(
+    (left, right) => left.start - right.start || left.end - right.end,
+  );
+  const merged: ProtectedSpan[] = [{ ...sorted[0] }];
+  for (const span of sorted.slice(1)) {
+    const last = merged.at(-1);
+    if (!last) break;
+    if (span.start <= last.end) {
+      last.end = Math.max(last.end, span.end);
+      last.kinds = [...new Set([...last.kinds, ...span.kinds])];
+      continue;
+    }
+    merged.push({ ...span });
+  }
+  return merged;
+};
+
+/**
+ * Every span in `text` that a generic correction must leave alone.
+ *
+ * Dictionary terms are included so a user's canonical spelling is never
+ * rewritten by a spelling or grammar rule. The dictionary casing pass runs
+ * after every correction and is the one thing allowed to touch them.
+ */
+export const findProtectedSpans = (
+  text: string,
+  dictionaryTerms: readonly string[] = [],
+): ProtectedSpan[] => {
+  if (!text) return [];
+  const spans: ProtectedSpan[] = [];
+  for (const { kind, pattern } of PROTECTED_PATTERNS) {
+    for (const match of text.matchAll(pattern)) {
+      if (match.index === undefined) continue;
+      const matched = TRIM_TRAILING_PUNCTUATION_KINDS.has(kind)
+        ? stripTrailingCharacters(match[0], TRAILING_PUNCTUATION)
+        : match[0];
+      if (!matched) continue;
+      spans.push({
+        start: match.index,
+        end: match.index + matched.length,
+        kinds: [kind],
+      });
+    }
+  }
+  spans.push(...dictionaryTermSpans(text, dictionaryTerms));
+  return mergeSpans(spans);
+};
+
+/**
+ * Whether `[start, end)` touches a protected span. Half-open, so a rule that
+ * ends exactly where a span starts is allowed.
+ */
+export const overlapsProtectedSpan = (
+  start: number,
+  end: number,
+  spans: readonly ProtectedSpan[],
+): boolean => {
+  for (const span of spans) {
+    if (span.start >= end) return false;
+    if (span.end > start) return true;
+  }
+  return false;
+};

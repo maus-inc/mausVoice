@@ -10,6 +10,7 @@ import { normalizeAppTargetId } from "../utils/apptarget.utils";
 import { createMutationQueue } from "../utils/mutation-queue";
 import { getEffectiveStylingMode } from "../utils/feature.utils";
 import { getLogger } from "../utils/log.utils";
+import { orNull } from "../utils/nullable.utils";
 import { buildAppIconPath, decodeBase64Icon } from "../utils/storage.utils";
 import {
   getActiveManualToneIds,
@@ -24,7 +25,7 @@ import {
   withLocalDataWrite,
 } from "../utils/local-data-write-gate";
 import { showErrorSnackbar } from "./app.actions";
-import { setSelectedToneId } from "./user.actions";
+import { setSelectedToneId } from "./user-style.actions";
 
 // Reads and whole-row mutations share a queue so a late refresh cannot restore
 // a snapshot taken before a save. This is scoped to this renderer only.
@@ -124,34 +125,51 @@ type AppTargetChanges = Partial<
   >
 >;
 
+/** The row's stored fields, with a change layered on top. */
+const upsertParamsFor = (
+  target: AppTarget,
+  changes: AppTargetChanges,
+): AppTargetUpsertParams => ({
+  id: target.id,
+  name: target.name,
+  toneId: orNull(target.toneId),
+  iconPath: orNull(target.iconPath),
+  pasteKeybind: orNull(target.pasteKeybind),
+  insertionMethod: orNull(target.insertionMethod),
+  typingSpeedMs: orNull(target.typingSpeedMs),
+  ...changes,
+});
+
+const reportUnknownAppTarget = () => {
+  showErrorSnackbar(
+    getIntl().formatMessage({
+      defaultMessage: "This app is not registered.",
+    }),
+  );
+};
+
+const alwaysWrite = () => true;
+
 const updateAppTarget = (
   id: string,
   changes: AppTargetChanges,
+  // A guarded write decides inside the queued task, against the row as it is
+  // then, so a value written while the task waited is not overwritten.
+  guard: (existing: AppTarget) => boolean = alwaysWrite,
+  // A dependency the write needs at the time it runs. A dependency that is gone
+  // is a failed save, not a guard that skips the row.
+  canWrite: () => boolean = alwaysWrite,
 ): Promise<boolean> =>
   enqueueAppTargetWrite(async (lease) => {
     await reconcileAppTarget(id, lease);
     const existing = getRec(getAppState().appTargetById, id);
     if (!existing) {
-      showErrorSnackbar(
-        getIntl().formatMessage({
-          defaultMessage: "This app is not registered.",
-        }),
-      );
+      reportUnknownAppTarget();
       return false;
     }
-    await persistAppTarget(
-      {
-        id,
-        name: existing.name,
-        toneId: existing.toneId ?? null,
-        iconPath: existing.iconPath ?? null,
-        pasteKeybind: existing.pasteKeybind ?? null,
-        insertionMethod: existing.insertionMethod ?? null,
-        typingSpeedMs: existing.typingSpeedMs ?? null,
-        ...changes,
-      },
-      lease,
-    );
+    if (!canWrite()) return false;
+    if (!guard(existing)) return true;
+    await persistAppTarget(upsertParamsFor(existing, changes), lease);
     return true;
   });
 
@@ -167,13 +185,50 @@ export const setAppTargetTone = async (
   id: string,
   toneId: string | null,
 ): Promise<boolean> => {
+  // A style deleted while this write waited would otherwise be written back,
+  // and the app would style with a style that no longer exists. The check runs
+  // inside the queued task, because that is where the row is written.
+  const toneExists = (): boolean =>
+    toneId == null || getRec(getAppState().toneById, toneId) != null;
   try {
-    return await updateAppTarget(id, { toneId });
+    return await updateAppTarget(id, { toneId }, alwaysWrite, toneExists);
   } catch (error) {
     console.error("Failed to update app target tone", error);
     showAppTargetSaveError();
     return false;
   }
+};
+
+/**
+ * Clears assignments that point at styles that no longer exist. A stale
+ * assignment resolves to nothing, so automatic styling would hand back the raw
+ * transcript for that app instead of the style the person meant to keep.
+ */
+export const clearDeletedToneAssignments = async (
+  toneIds: ReadonlySet<string>,
+): Promise<boolean> => {
+  if (toneIds.size === 0) return true;
+  const stale = Object.values(getAppState().appTargetById).filter(
+    (target) => target.toneId != null && toneIds.has(target.toneId),
+  );
+  // One failed write must not stop the others, and the caller must not report
+  // success while a target still points at the style that is gone. The guard
+  // reads the row inside the queued write, so a style the person assigned while
+  // this clear waited is kept.
+  const results = await Promise.all(
+    stale.map((target) =>
+      updateAppTarget(
+        target.id,
+        { toneId: null },
+        (existing) => existing.toneId != null && toneIds.has(existing.toneId),
+      ).catch((error: unknown) => {
+        console.error("Failed to clear a deleted app target style", error);
+        showAppTargetSaveError();
+        return false;
+      }),
+    ),
+  );
+  return results.every(Boolean);
 };
 
 export const setAppTargetPasteKeybind = async (
@@ -253,17 +308,22 @@ const persistRegisteredAppTarget = async (
       const latest = getRec(getAppState().appTargetById, appTargetId);
       const defaultPasteKeybind =
         getMyUserPreferences(getAppState())?.pasteKeybind ?? null;
+      const inherited = latest ?? {
+        toneId: null,
+        iconPath: null,
+        pasteKeybind: defaultPasteKeybind,
+        insertionMethod: null,
+        typingSpeedMs: null,
+      };
       await persistAppTarget(
         {
           id: appTargetId,
           name: appName,
-          toneId: latest?.toneId ?? null,
-          iconPath: iconPath ?? latest?.iconPath ?? null,
-          pasteKeybind: latest
-            ? (latest.pasteKeybind ?? null)
-            : defaultPasteKeybind,
-          insertionMethod: latest?.insertionMethod ?? null,
-          typingSpeedMs: latest?.typingSpeedMs ?? null,
+          toneId: inherited.toneId,
+          iconPath: iconPath ?? inherited.iconPath,
+          pasteKeybind: inherited.pasteKeybind,
+          insertionMethod: inherited.insertionMethod,
+          typingSpeedMs: inherited.typingSpeedMs,
         },
         writeLease,
       );

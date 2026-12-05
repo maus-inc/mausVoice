@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+
+import { findProtectedSpans } from "./protected-spans.utils";
+
+const spanAt = (text: string, start: number, end: number, terms: string[]) =>
+  findProtectedSpans(text, terms).find(
+    (span) => span.start === start && span.end === end,
+  );
+
+describe("findProtectedSpans", () => {
+  it("keeps a dictionary kind when the term sits inside an identifier", () => {
+    const text = "ship it to API_v2 today";
+
+    const span = spanAt(text, 11, 17, ["API_v2"]);
+
+    expect(span?.kinds).toEqual(["identifier", "dictionary"]);
+  });
+
+  it("keeps a dictionary kind when the term covers an identifier partly", () => {
+    const text = "call build_v2 now";
+
+    const span = spanAt(text, 5, 17, ["build_v2 now"]);
+
+    expect(span?.kinds).toEqual(["identifier", "dictionary"]);
+  });
+
+  it("keeps a checkbox marker intact for the spacing rules", () => {
+    const text = "actions - [ ] call mom";
+
+    expect(spanAt(text, 10, 13, [])?.kinds).toEqual(["checkbox"]);
+  });
+
+  it("protects a filename that carries a non-ASCII letter", () => {
+    const text = "rename recieve-é.ts before the standup";
+
+    const spans = findProtectedSpans(text, []);
+
+    expect(spans.map((span) => text.slice(span.start, span.end))).toContain(
+      "recieve-é.ts",
+    );
+  });
+
+  it("returns sorted ranges that never overlap, so a caller can slice", () => {
+    const spans = findProtectedSpans("mail me@a.com or read /tmp/x.json", []);
+
+    for (const [index, span] of spans.entries()) {
+      if (index > 0)
+        expect(span.start).toBeGreaterThanOrEqual(spans[index - 1].end);
+    }
+    expect(spans.map((span) => span.kinds[0])).toEqual(["email", "file-path"]);
+  });
+
+  it("gives a plain match its single kind", () => {
+    const spans = findProtectedSpans("read /tmp/x.json", []);
+
+    expect(spans).toHaveLength(1);
+    expect(spans[0].kinds).toEqual(["file-path"]);
+  });
+
+  it("protects a single-quoted phrase", () => {
+    const text = "he called it 'the big one' and left";
+
+    expect(spanAt(text, 13, 26, [])?.kinds).toEqual(["quoted"]);
+  });
+
+  it("protects a fenced code block across lines", () => {
+    const text = "run this:\n```\nte h\n```\nthen stop";
+
+    expect(
+      findProtectedSpans(text, []).map((span) =>
+        text.slice(span.start, span.end),
+      ),
+    ).toContain("```\nte h\n```");
+  });
+
+  it("leaves a possessive apostrophe out of the quoted spans", () => {
+    const text = "the users' files are ready";
+
+    expect(
+      findProtectedSpans(text, []).map((span) => span.kinds[0]),
+    ).not.toContain("quoted");
+  });
+
+  it("protects a path whose folder name carries a capitalised space", () => {
+    const text = "open /Users/me/My Documents/README now";
+
+    expect(
+      findProtectedSpans(text, []).map((span) =>
+        text.slice(span.start, span.end),
+      ),
+    ).toContain("/Users/me/My Documents/README");
+  });
+
+  it("does not stretch a path across the prose that follows it", () => {
+    const text = "read /etc/hosts and then the /var/log file";
+
+    expect(
+      findProtectedSpans(text, []).map((span) =>
+        text.slice(span.start, span.end),
+      ),
+    ).toContain("/etc/hosts");
+  });
+
+  it("stops a path at the word that opens the next sentence", () => {
+    const text = "read /etc/hosts Next we can ship today";
+
+    expect(
+      findProtectedSpans(text, []).map((span) =>
+        text.slice(span.start, span.end),
+      ),
+    ).toContain("/etc/hosts");
+  });
+
+  it("protects a one-segment absolute path", () => {
+    const text = "write it to /tmp and tell me";
+
+    expect(
+      findProtectedSpans(text, []).map((span) =>
+        text.slice(span.start, span.end),
+      ),
+    ).toContain("/tmp");
+  });
+
+  it("leaves a slash between two words to the spelling rules", () => {
+    const text = "either and/or 24/7 works";
+
+    expect(
+      findProtectedSpans(text, []).map((span) => span.kinds[0]),
+    ).not.toContain("file-path");
+  });
+
+  it("protects a fenced block longer than four thousand characters", () => {
+    const body = "x".repeat(5000);
+    const text = `here it is\n\`\`\`\n${body}\n\`\`\`\ndone`;
+    const spans = findProtectedSpans(text, []);
+
+    expect(
+      spans.some(
+        (span) =>
+          span.kinds.includes("code") &&
+          span.end - span.start > 4000 &&
+          text.slice(span.start, span.end).includes(body),
+      ),
+    ).toBe(true);
+  });
+});

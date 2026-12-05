@@ -88,32 +88,49 @@ const REPO_ROOT_PATH = fileURLToPath(REPO_ROOT);
  * counter reads both as tag boundaries and returns half a row. Outside braces,
  * the first `>` that is not part of a `/>` closes the tag.
  */
-const rowBlocks = (source: string): string[] => {
-  const blocks: string[] = [];
+const QUOTE_CHARS = new Set(['"', "'", "`"]);
+const BRACE_DELTAS: ReadonlyMap<string, number> = new Map([
+  ["{", 1],
+  ["}", -1],
+]);
+
+const closesQuote = (char: string, quote: string, previous: string): boolean =>
+  char === quote && previous !== "\\";
+
+/**
+ * The index of the `>` that closes the tag opened at `start`, skipping any `>`
+ * inside braces or quotes. Returns the source length when the tag never closes.
+ */
+const tagEnd = (source: string, start: number): number => {
+  let braces = 0;
+  let quote: string | null = null;
+  for (let index = start; index < source.length; index += 1) {
+    const char = source[index];
+    if (quote !== null) {
+      if (closesQuote(char, quote, source[index - 1])) quote = null;
+      continue;
+    }
+    if (QUOTE_CHARS.has(char)) {
+      quote = char;
+      continue;
+    }
+    const bracesDelta = BRACE_DELTAS.get(char);
+    if (bracesDelta !== undefined) {
+      braces += bracesDelta;
+      continue;
+    }
+    if (char === ">" && braces === 0) return index;
+  }
+  return source.length;
+};
+
+const rowBlocks = (source: string): string[] =>
   // Every row kind the settings tree renders, including the overview's own:
   // a summary row leads a card the same way a page row leads a list, and it was
   // the one shape this walk could see but not read.
-  for (const match of source.matchAll(
-    /<(SettingRow|SettingToggleRow|SettingSummaryRow)\b/g,
-  )) {
-    let index = match.index;
-    let braces = 0;
-    let quote: string | null = null;
-    while (index < source.length) {
-      const char = source[index];
-      if (quote) {
-        if (char === quote && source[index - 1] !== "\\") quote = null;
-      } else if (char === '"' || char === "'" || char === "`") {
-        quote = char;
-      } else if (char === "{") braces += 1;
-      else if (char === "}") braces -= 1;
-      else if (char === ">" && braces === 0) break;
-      index += 1;
-    }
-    blocks.push(source.slice(match.index, index + 1));
-  }
-  return blocks;
-};
+  [
+    ...source.matchAll(/<(SettingRow|SettingToggleRow|SettingSummaryRow)\b/g),
+  ].map((match) => source.slice(match.index, tagEnd(source, match.index) + 1));
 
 /**
  * Whether the row routes its mark through a helper that owns the choice.
@@ -317,6 +334,7 @@ describe("settings row icon coverage", () => {
     // the audit is known to cover, and a surface that renders rows without
     // appearing here means the walk broke, not that the surface is fine.
     expect(sources.map(({ path }) => path).sort()).toEqual([
+      "apps/desktop/src/components/settings/LocalStyleProfilesSettings.tsx",
       "apps/desktop/src/components/settings/PillLoadingIndicatorSetting.tsx",
       "apps/desktop/src/components/settings/PillPlacementSetting.tsx",
       "apps/desktop/src/components/settings/UpdateChannelSetting.tsx",
@@ -327,6 +345,7 @@ describe("settings row icon coverage", () => {
       "apps/desktop/src/components/settings/pages/AiModelsSettingsPage.tsx",
       "apps/desktop/src/components/settings/pages/AppearanceSettingsPage.tsx",
       "apps/desktop/src/components/settings/pages/DictationSettingsPage.tsx",
+      "apps/desktop/src/components/settings/pages/PostProcessingGroup.tsx",
       "apps/desktop/src/components/settings/pages/PrivacyDataSettingsPage.tsx",
       "apps/desktop/src/components/settings/pages/ShortcutsSettingsPage.tsx",
       "apps/desktop/src/components/settings/pages/SystemSettingsPage.tsx",
@@ -410,6 +429,61 @@ describe("settings row icon coverage", () => {
     expect(chassis).toContain("var(--app-palette-action-disabled)");
   });
 
+  const LUCIDE_IMPORT_RE = /import\s*\{([^}]+)\}\s*from\s*"lucide-react"/gu;
+  const LUCIDE_ELEMENT_RE = /<([A-Za-z0-9]+)\b([^>]*)>/gu;
+  const STROKE_WIDTH_RE = /strokeWidth=\{\s*([^}]+?)\s*\}/gu;
+  const SHARED_STROKE_SPREADS = [
+    "settingGlyphProps",
+    "settingSearchGlyphProps",
+    "settingDisabledGlyphProps",
+  ];
+
+  const lucideImportsOf = (source: string): Set<string> => {
+    const imported = new Set<string>();
+    for (const match of source.matchAll(LUCIDE_IMPORT_RE)) {
+      for (const name of match[1].split(",")) {
+        const trimmed = name.trim();
+        if (trimmed) imported.add(trimmed);
+      }
+    }
+    return imported;
+  };
+
+  /**
+   * A later prop wins in JSX, so `<ChevronDown {...settingGlyphProps}
+   * strokeWidth={2} />` draws at 2 however right the spread looks. Any
+   * `strokeWidth` that is not literally 1.9 is therefore a defect on its own,
+   * before the spread is considered at all.
+   */
+  const strokeIsShared = (props: string): boolean => {
+    const strokes = [...props.matchAll(STROKE_WIDTH_RE)].map((match) =>
+      match[1].trim(),
+    );
+    if (strokes.some((value) => value !== "1.9")) return false;
+    if (SHARED_STROKE_SPREADS.some((name) => props.includes(name))) return true;
+    return strokes.length > 0;
+  };
+
+  const unsharedStrokeOffenders = ({
+    path,
+    source,
+  }: {
+    path: string;
+    source: string;
+  }): string[] => {
+    const imported = lucideImportsOf(source);
+    if (imported.size === 0) return [];
+    const offenders: string[] = [];
+    for (const match of source.matchAll(LUCIDE_ELEMENT_RE)) {
+      const [, name, props] = match;
+      if (!imported.has(name)) continue;
+      if (strokeIsShared(props)) continue;
+      const line = source.slice(0, match.index).split("\n").length;
+      offenders.push(`${path}:${line} <${name}> without the shared stroke`);
+    }
+    return offenders;
+  };
+
   it("gives every lucide glyph in the settings surface the shared stroke", () => {
     // Lucide 0.544.0 defaults `strokeWidth` to 2, not to the 1.9 the surface
     // draws. The row checks above only see a row's leading mark, so a glyph in a
@@ -421,42 +495,8 @@ describe("settings row icon coverage", () => {
       "apps/desktop/src/components/settings/",
       REPO_ROOT,
     );
-    const offenders: string[] = [];
-
-    for (const { path, source } of everySource(settingsRoot)) {
-      const imported = new Set<string>();
-      for (const match of source.matchAll(
-        /import\s*\{([^}]+)\}\s*from\s*"lucide-react"/gu,
-      )) {
-        for (const name of match[1].split(",")) {
-          const trimmed = name.trim();
-          if (trimmed) imported.add(trimmed);
-        }
-      }
-      if (imported.size === 0) continue;
-
-      for (const match of source.matchAll(/<([A-Za-z0-9]+)\b([^>]*)>/gu)) {
-        const [, name, props] = match;
-        if (!imported.has(name)) continue;
-        // A later prop wins in JSX, so `<ChevronDown {...settingGlyphProps}
-        // strokeWidth={2} />` draws at 2 however right the spread looks. Any
-        // `strokeWidth` that is not literally 1.9 is therefore a defect on its own,
-        // before the spread is considered at all.
-        const strokes = [
-          ...props.matchAll(/strokeWidth=\{\s*([^}]+?)\s*\}/gu),
-        ].map((match) => match[1].trim());
-        const overridden = strokes.some((value) => value !== "1.9");
-        const spread =
-          props.includes("settingGlyphProps") ||
-          props.includes("settingSearchGlyphProps") ||
-          props.includes("settingDisabledGlyphProps");
-        if (spread && !overridden) continue;
-        if (strokes.length > 0 && !overridden && !spread) continue;
-        const line = source.slice(0, match.index).split("\n").length;
-        offenders.push(`${path}:${line} <${name}> without the shared stroke`);
-      }
-    }
-
-    expect(offenders).toEqual([]);
+    expect(everySource(settingsRoot).flatMap(unsharedStrokeOffenders)).toEqual(
+      [],
+    );
   });
 });

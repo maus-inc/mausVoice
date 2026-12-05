@@ -14,6 +14,7 @@ import { getRec } from "@maus-inc/utilities";
 import { FormattedMessage, useIntl } from "react-intl";
 import { openToneEditorDialog } from "../../actions/tone.actions";
 import { produceAppState, useAppStore } from "../../store";
+import { isToneReadOnly } from "../../utils/tone.utils";
 
 const closeStylingDialog = () => {
   produceAppState((draft) => {
@@ -30,7 +31,7 @@ export const StylingDialog = () => {
   const isOpen = useAppStore((state) => state.tones.viewingToneOpen);
 
   const isGlobal = tone?.isGlobal === true;
-  const isSystem = tone?.isSystem === true;
+  const readOnly = tone ? isToneReadOnly(tone) : false;
 
   const handleEdit = () => {
     if (!viewingToneId) return;
@@ -66,7 +67,7 @@ export const StylingDialog = () => {
                 <PublicOutlined fontSize="small" color="disabled" />
               </Tooltip>
             )}
-            {!isGlobal && !isSystem && (
+            {!readOnly && (
               <Tooltip
                 disableInteractive
                 title={<FormattedMessage defaultMessage="Edit style" />}

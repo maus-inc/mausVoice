@@ -21,12 +21,358 @@
  *   write ("zero point five percent"), and a scale word on its own in front of
  *   an attributive currency name is not a quantity ("the million dollar
  *   question"), so both keep the words the speaker used.
+ * - A spoken address is only joined when a frame word promises one ("go to
+ *   example dot com", "send it to mike at example dot org"), so "the dot com
+ *   bubble" keeps its words.
  *
  * Only English number words are handled. Every other input passes through
  * unchanged, which is what keeps the pass safe for the other dictation
  * languages the app supports.
  */
 import { stripTrailingCharacters } from "@maus-inc/utilities";
+
+const SPOKEN_TLD_SOURCE = "com|org|net|io|ai|co|dev|app";
+
+// Grammar rather than content. In front of "dot" these words make a phrase
+// ("the dot com bubble"), not a domain, and as the local part of a spoken
+// address they are what "at" already said ("look at example.com"), so both
+// address rules refuse them.
+const SPOKEN_ADDRESS_STOPWORDS = new Set([
+  "a",
+  "an",
+  "the",
+  "this",
+  "that",
+  "these",
+  "those",
+  "my",
+  "your",
+  "our",
+  "their",
+  "its",
+  "his",
+  "her",
+  "him",
+  "them",
+  "me",
+  "it",
+  "us",
+  "you",
+  "i",
+  "we",
+  "they",
+  "he",
+  "she",
+  "there",
+  "here",
+  "now",
+  "then",
+  "look",
+  "back",
+  "no",
+  "not",
+  "each",
+  "every",
+  "one",
+  "all",
+  "some",
+  "any",
+]);
+
+// A spoken domain is "<host> dot <tld>". The host is what keeps the space in
+// "example dot com" from becoming "example .com", and it has to be introduced
+// the way an address is: "to", "at", "is", a preposition, or one of the words
+// that name a site. Without that, the host is whatever noun sat in front of
+// "dot" -- the earlier rule that joined the pair on its own wrote
+// "The.com bubble" and "in the.com folder", and matching any two words wrote
+// "we use.com". "dot" is as common as "at", so the frame is the evidence that
+// separates an address from a phrase, exactly as it does for the email rule. A
+// dictation that is only a domain ("example dot com" on its own) therefore keeps
+// its words, which is the price of never inventing one.
+const SPOKEN_DOMAIN_FRAME_SOURCE = "to|is|at|on|from|via|visit|called|named";
+const SPOKEN_DOMAIN_FRAMES: ReadonlySet<string> = new Set(
+  SPOKEN_DOMAIN_FRAME_SOURCE.split("|"),
+);
+// The left boundary is a lookbehind rather than \b, because \b is defined on
+// ASCII word characters: before "ecole" with an accent it finds no boundary and
+// the match starts at the first ASCII letter, inside the label.
+const SPOKEN_DOMAIN_RE = new RegExp(
+  String.raw`(?<![\p{L}\p{N}])([\p{L}\p{N}][\p{L}\p{N}\p{M}-]*)\s+dot\s?(${SPOKEN_TLD_SOURCE})\b`,
+  "giu",
+);
+
+// A spoken email address: "<local part> at <domain>.<tld>". "at" is one of the
+// commonest words in English, so the local part must be introduced by a frame
+// that promises an address ("to", "is", "contact"...) and must not itself be a
+// function word, otherwise "look at example.com" would lose its verb.
+const SPOKEN_EMAIL_FRAME_SOURCE = "to|is|contact|reach";
+const SPOKEN_EMAIL_RE = new RegExp(
+  String.raw`(?<![\p{L}\p{N}])(${SPOKEN_EMAIL_FRAME_SOURCE})\s+([\p{L}\p{N}\p{M}._%+-]{2,})\s+at\s+([\p{L}\p{N}\p{M}-]+\.(?:${SPOKEN_TLD_SOURCE}))\b`,
+  "giu",
+);
+/**
+ * The frames that promise an address on their own. "is" needs its noun: "the
+ * event is happening at example.com" has the shape of an address and is not
+ * one, so "is" only counts when the word before it names what the address is.
+ */
+const ADDRESS_FRAMES_WITHOUT_NOUN: ReadonlySet<string> = new Set([
+  "to",
+  "contact",
+  "reach",
+]);
+/**
+ * "to" is the commonest preposition in English, so on its own it promises
+ * nothing: "we plan to meet at example.com" has the shape of an address and is
+ * not one. It only introduces an address after a verb that delivers something.
+ */
+const DELIVERY_VERBS: ReadonlySet<string> = new Set([
+  "send",
+  "sent",
+  "mail",
+  "mailed",
+  "email",
+  "emailed",
+  "forward",
+  "forwarded",
+  "reply",
+  "respond",
+  "write",
+  "cc",
+  "bcc",
+  "copy",
+  "share",
+  "give",
+  "hand",
+  "pass",
+  "drop",
+  "ping",
+  "message",
+]);
+
+/**
+ * A clause ends at a sentence break or a coordinator, so a verb in an earlier
+ * clause ("we sent the report and plan to meet at example.com") does not turn
+ * the later address-shaped phrase into an address.
+ */
+const CLAUSE_BREAK_RE =
+  /[.!?…。！？]\s|[,;]\s|\b(?:and|but|so|then|because|while|when|if)\s/giu;
+
+/** The words of the clause that contains `offset`, before that offset. */
+const wordsBeforeOffset = (whole: string, offset: number): string[] => {
+  const head = whole.slice(0, offset);
+  let cut = 0;
+  for (const match of head.matchAll(CLAUSE_BREAK_RE)) {
+    cut = (match.index ?? 0) + match[0].length;
+  }
+  return head
+    .slice(cut)
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+};
+/** Words that can sit between a delivery verb and the recipient it introduces. */
+const RECIPIENT_WORDS: ReadonlySet<string> = new Set([
+  "it",
+  "them",
+  "him",
+  "her",
+  "me",
+  "us",
+  "you",
+  "this",
+  "that",
+  "these",
+  "those",
+]);
+
+/**
+ * Verbs that follow "to" as an infinitive. "send the team to work at
+ * example dot com" has an address shape and is a plan, not a recipient, so the
+ * local part is checked against them before "to" introduces anything.
+ */
+const INFINITIVE_VERBS: ReadonlySet<string> = new Set([
+  "work",
+  "meet",
+  "arrive",
+  "start",
+  "finish",
+  "look",
+  "talk",
+  "stay",
+  "eat",
+  "go",
+  "come",
+  "see",
+  "call",
+  "join",
+  "visit",
+  "check",
+  "find",
+  "leave",
+  "take",
+  "make",
+  "keep",
+  "sit",
+  "stand",
+  "wait",
+  "play",
+  "read",
+  "run",
+  "walk",
+  "drive",
+  "fly",
+  "travel",
+  "sleep",
+  "shop",
+  "study",
+  "learn",
+  "teach",
+  "pay",
+  "book",
+  "order",
+]);
+
+/** Determiners that turn the word before them into a noun phrase. */
+const DETERMINERS: ReadonlySet<string> = new Set([
+  "the",
+  "a",
+  "an",
+  "this",
+  "that",
+  "these",
+  "those",
+  "my",
+  "your",
+  "his",
+  "her",
+  "its",
+  "our",
+  "their",
+  "some",
+  "any",
+  "each",
+  "every",
+  "no",
+  "another",
+]);
+
+/** How far the determiner that opens a noun phrase may sit from its head. */
+const DETERMINER_WINDOW = 3;
+
+/** A word that ends the noun phrase a determiner opened, so the scan stops. */
+const PHRASE_BREAKERS: ReadonlySet<string> = new Set([
+  "to",
+  "at",
+  "on",
+  "in",
+  "for",
+  "from",
+  "with",
+  "by",
+  "into",
+  "onto",
+  "of",
+  "about",
+  "over",
+  "under",
+  "after",
+  "before",
+  "near",
+  "and",
+  "but",
+  "or",
+]);
+
+/**
+ * Whether the words before the frame introduce the recipient rather than an
+ * infinitive verb. "the email says to meet at example.com" has the shape of an
+ * address, and "says" is a verb, so only a delivery verb, a pronoun object or a
+ * noun phrase after a determiner can introduce one. The determiner is read from
+ * a short window, because modifiers sit between it and the noun: "send the final
+ * report to mike at example dot com" delivers the report, not a "final".
+ */
+const introducesRecipient = (words: readonly string[]): boolean => {
+  const last = words.at(-1);
+  if (!last) return false;
+  if (DELIVERY_VERBS.has(last) || RECIPIENT_WORDS.has(last)) return true;
+  const from = Math.max(0, words.length - DETERMINER_WINDOW - 1);
+  for (let index = words.length - 2; index >= from; index -= 1) {
+    const word = words[index] ?? "";
+    if (DETERMINERS.has(word)) return true;
+    if (PHRASE_BREAKERS.has(word)) return false;
+  }
+  return false;
+};
+
+const ADDRESS_NOUNS: ReadonlySet<string> = new Set([
+  "address",
+  "email",
+  "mail",
+]);
+
+/**
+ * The last word that ends before `offset`, requiring whitespace between it and
+ * the offset. Replaces `/(\S+)\s+$/`, whose greedy capture backtracks
+ * super-linearly on a long run of spaces.
+ */
+const wordBeforeOffset = (whole: string, offset: number): string => {
+  const head = whole.slice(0, offset);
+  let end = head.length;
+  while (end > 0 && /\s/.test(head.charAt(end - 1))) end -= 1;
+  if (end === head.length) return "";
+  let start = end;
+  while (start > 0 && !/\s/.test(head.charAt(start - 1))) start -= 1;
+  return head.slice(start, end);
+};
+
+const joinSpokenDomains = (text: string): string =>
+  text.replace(
+    SPOKEN_DOMAIN_RE,
+    (
+      match,
+      host: string,
+      tld: string,
+      offset: number,
+      whole: string,
+    ): string => {
+      if (SPOKEN_ADDRESS_STOPWORDS.has(host.toLowerCase())) return match;
+      const frame = wordBeforeOffset(whole, offset)
+        .toLowerCase()
+        .replace(/[^a-z]/g, "");
+      return SPOKEN_DOMAIN_FRAMES.has(frame) ? `${host}.${tld}` : match;
+    },
+  );
+
+const joinSpokenEmails = (text: string): string =>
+  text.replace(
+    SPOKEN_EMAIL_RE,
+    (
+      match,
+      frame: string,
+      localPart: string,
+      domain: string,
+      offset: number,
+      whole: string,
+    ) => {
+      if (SPOKEN_ADDRESS_STOPWORDS.has(localPart.toLowerCase())) return match;
+      const frameWord = frame.toLowerCase();
+      if (frameWord === "to") {
+        if (INFINITIVE_VERBS.has(localPart.toLowerCase())) return match;
+        const before = wordsBeforeOffset(whole, offset);
+        const delivered = before.some((word) => DELIVERY_VERBS.has(word));
+        if (!delivered || !introducesRecipient(before)) return match;
+      }
+      if (!ADDRESS_FRAMES_WITHOUT_NOUN.has(frameWord)) {
+        const noun = wordBeforeOffset(whole, offset).toLowerCase();
+        if (!ADDRESS_NOUNS.has(noun)) return match;
+      }
+      return `${frame} ${localPart}@${domain}`;
+    },
+  );
+
+/** Spoken domains and addresses, joined into the written form. */
+const joinSpokenAddresses = (text: string): string =>
+  joinSpokenEmails(joinSpokenDomains(text));
 
 const SMALL_NUMBERS: Readonly<Record<string, number>> = {
   zero: 0,
@@ -969,7 +1315,11 @@ const applyCardinalRules = (text: string): string => {
 export const normalizeSpokenForms = (text: string): string => {
   if (!text || !/[a-z]/i.test(text)) return text;
   try {
-    let out = applyTimeRules(text);
+    // Addresses go first. "dot" and "at" are ordinary words, so a number word
+    // beside them ("three dot com") must be read as an address before the
+    // cardinal rules could claim it.
+    let out = joinSpokenAddresses(text);
+    out = applyTimeRules(out);
     out = applyDateRules(out);
     out = applyCardinalRules(out);
     return out;

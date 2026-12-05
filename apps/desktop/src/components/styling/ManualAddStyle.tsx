@@ -13,6 +13,7 @@ import { useAppStore } from "../../store";
 import {
   getActiveManualToneIds,
   getSortedToneIds,
+  isToneReadOnly,
 } from "../../utils/tone.utils";
 import {
   MenuPopoverBuilder,
@@ -85,8 +86,7 @@ export function ManualAddStyle() {
       ...allTones.map((tone): MenuPopoverItem => {
         const isActive = activeSet.has(tone.id);
         const isGlobal = tone.isGlobal === true;
-        const isSystem = tone.isSystem === true;
-        const canEdit = !isGlobal && !isSystem;
+        const canEdit = !isToneReadOnly(tone);
         const canDeselect = isActive && activeSet.size > 1;
         const isLastActive = isActive && !canDeselect;
 

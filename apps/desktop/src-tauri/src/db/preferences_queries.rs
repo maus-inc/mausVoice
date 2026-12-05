@@ -59,6 +59,7 @@ const USER_PREFERENCES_COLUMNS: &[&str] = &[
     "pill_locate_gesture_modifier",
     "hallucination_filter_enabled",
     "fast_style_short_dictations_enabled",
+    "local_style_profiles",
     "review_before_insert",
     "agent_enabled_tools",
     "agent_max_iterations",
@@ -205,6 +206,7 @@ pub async fn upsert_user_preferences(
     .bind(&preferences.pill_locate_gesture_modifier)
     .bind(preferences.hallucination_filter_enabled)
     .bind(preferences.fast_style_short_dictations_enabled)
+    .bind(&preferences.local_style_profiles)
     .bind(preferences.review_before_insert)
     .bind(&preferences.agent_enabled_tools)
     .bind(preferences.agent_max_iterations)
@@ -400,6 +402,9 @@ fn user_preferences_from_row(row: SqliteRow) -> UserPreferences {
             .try_get::<i64, _>("hallucination_filter_enabled")
             .map(|v| v != 0)
             .unwrap_or(true),
+        local_style_profiles: row
+            .try_get::<Option<String>, _>("local_style_profiles")
+            .unwrap_or(None),
         fast_style_short_dictations_enabled: row
             .try_get::<i64, _>("fast_style_short_dictations_enabled")
             .map(|v| v != 0)

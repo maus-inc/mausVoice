@@ -1,0 +1,986 @@
+import { describe, expect, it } from "vitest";
+import {
+  BULLETS_TONE_ID,
+  CHAT_TONE_ID,
+  CONCISE_TONE_ID,
+  EMAIL_TONE_ID,
+  FORMAL_TONE_ID,
+  NOTES_TONE_ID,
+  POLISHED_TONE_ID,
+  PROMPT_TONE_ID,
+} from "../tone.utils";
+import { applyLocalStyle, applyLocalStyleToTone } from "./engine.utils";
+import {
+  LOCAL_PROFILE_LIMIT,
+  type LocalStyleProfileOverrides,
+  type LocalStyleProfilesConfig,
+} from "./local-style.types";
+import {
+  localProfileToneId,
+  normalizeLocalStyleProfilesConfig,
+  resolveLocalStyleProfile,
+} from "./profiles.utils";
+
+const runTone = (
+  input: string,
+  toneId: string,
+  overrides: LocalStyleProfileOverrides = {},
+): string => {
+  const profile = resolveLocalStyleProfile(toneId, { [toneId]: overrides });
+  if (!profile) throw new Error(`${toneId} profile missing`);
+  return applyLocalStyle(input, profile).text;
+};
+
+const run = (
+  input: string,
+  overrides: LocalStyleProfileOverrides = {},
+): string => {
+  const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {
+    [POLISHED_TONE_ID]: overrides,
+  });
+  if (!profile) throw new Error("polished profile missing");
+  return applyLocalStyle(input, profile).text;
+};
+
+describe("local style profile resolution", () => {
+  it("does not resolve a prototype key as a built-in profile", () => {
+    expect(resolveLocalStyleProfile("__proto__")).toBeNull();
+    expect(resolveLocalStyleProfile("constructor")).toBeNull();
+  });
+});
+
+describe("local style engine", () => {
+  it("removes hesitation fillers and capitalizes", () => {
+    expect(run("um so we shipped the release")).toBe("We shipped the release.");
+  });
+
+  it("removes a spoken self-correction", () => {
+    expect(run("send it Monday no wait Tuesday")).toBe("Send it Tuesday.");
+  });
+
+  it("removes the spoken aside with the separator before it", () => {
+    expect(run("so, you know what i mean, the build is green")).toBe(
+      "The build is green.",
+    );
+    expect(run("you know what i mean the build is green")).toBe(
+      "The build is green.",
+    );
+    expect(run("the build is green, you know what i mean")).toBe(
+      "The build is green.",
+    );
+  });
+
+  it("leaves a relative that are alone and repairs the demonstrative", () => {
+    // "that" here is the pronoun for "files", so the plural verb is right.
+    expect(run("delete the files that are empty")).toBe(
+      "Delete the files that are empty.",
+    );
+    // A relative clause cannot open a sentence, so this "that" is the
+    // demonstrative and the verb agrees with the singular subject.
+    expect(run("that are broken")).toBe("That is broken.");
+    expect(run("this are broken")).toBe("This is broken.");
+    expect(run("these is broken")).toBe("These are broken.");
+  });
+
+  it("names the spoken-form rule when it writes a spoken form", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID);
+    if (!profile) throw new Error("polished profile missing");
+    const result = applyLocalStyle("we ship at three thirty", profile);
+    expect(result.text).toContain("3:30");
+    expect(result.ruleIds).toContain("spoken-forms.written");
+
+    const untouched = applyLocalStyle("we ship on friday", profile);
+    expect(untouched.ruleIds).not.toContain("spoken-forms.written");
+  });
+
+  it("keeps a dictated paragraph break that a filler sat between", () => {
+    expect(
+      run("we finished\n\nyou know what i mean\n\nnext we shipped the build"),
+    ).toBe("We finished\n\nNext we shipped the build.");
+  });
+
+  it("leaves a single-quoted phrase out of the spelling rule", () => {
+    expect(run("He wrote 'recieve it twice' down.")).toBe(
+      "He wrote 'recieve it twice' down.",
+    );
+  });
+
+  it("leaves a word that merely contains the aside untouched", () => {
+    expect(run("sayou know what i mean builds fine")).toBe(
+      "Sayou know what I mean builds fine.",
+    );
+  });
+
+  it("scans a long separator run in linear time", () => {
+    // Inside the text, so the trim at the entry point cannot hide the run from
+    // the rules, and under the chunk cap so one chunk walks all of it.
+    const input = `the build is green${" ".repeat(12000)}today`;
+    const started = performance.now();
+    expect(run(input)).toBe("The build is green today.");
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it("collapses a repeated word", () => {
+    expect(run("we we need to ship")).toBe("We need to ship.");
+  });
+
+  it("collapses a phrase the speaker repeated", () => {
+    expect(run("ship it now ship it now ship it now")).toBe("Ship it now.");
+  });
+
+  it("keeps the request that a comma-marked correction only partly replaces", () => {
+    // "friday, no, thursday" replaces the day, not the sentence.
+    expect(run("please send the report by friday, no, thursday")).toBe(
+      "Please send the report by Thursday.",
+    );
+    expect(run("we will ship on friday, actually, thursday")).toBe(
+      "We will ship on Thursday.",
+    );
+  });
+
+  it("drops the clause a comma-marked correction repeats", () => {
+    expect(run("it broke, i mean, it broke loudly")).toBe("It broke loudly.");
+  });
+
+  it("collapses the seam a spoken correction leaves", () => {
+    expect(run("send it to john no wait send it to jane")).toBe(
+      "Send it to jane.",
+    );
+  });
+
+  it("keeps a sentence boundary inside inline code in a list", () => {
+    expect(
+      runTone("run `npm test. Then ship` and report", BULLETS_TONE_ID),
+    ).toBe("- Run `npm test. Then ship` and report");
+  });
+
+  it("keeps a word that looks like the inline-code mask", () => {
+    // The restore step matches its own placeholders, so a dictated word with
+    // the same shape would be replaced by the first span and the word lost.
+    expect(run("keep zzmask0zz and use `npm run build` here")).toBe(
+      "Keep zzmask0zz and use `npm run build` here.",
+    );
+    // The restore ignores case, so an uppercase placeholder counts as taken
+    // and the next prefix has to be chosen.
+    expect(run("keep ZZMASK0ZZ and use `npm run build` here")).toBe(
+      "Keep ZZMASK0ZZ and use `npm run build` here.",
+    );
+  });
+
+  it("keeps every inline span when the text holds more than one", () => {
+    expect(runTone("run `x` and `y. Then z` now", BULLETS_TONE_ID)).toBe(
+      "- Run `x` and `y. Then z` now",
+    );
+  });
+
+  it("converts unambiguous spoken punctuation", () => {
+    expect(run("hello comma how are you question mark")).toBe(
+      "Hello, how are you?",
+    );
+  });
+
+  it("does not convert an ambiguous punctuation word used as a noun", () => {
+    expect(run("the period of time is long")).toBe(
+      "The period of time is long.",
+    );
+  });
+
+  it("removes spaces before a closing bracket", () => {
+    expect(run("call ( the office ) now")).toBe("Call (the office) now.");
+  });
+
+  it("fixes common spelling errors", () => {
+    expect(run("teh adress is wrong")).toBe("The address is wrong.");
+  });
+
+  it("keeps word boundaries across chunk seams", () => {
+    const input =
+      "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu ".repeat(
+        60,
+      );
+    const output = run(input);
+    expect(output).not.toMatch(/[a-z][A-Z]/);
+    expect(output).toContain("alpha bravo charlie");
+  });
+
+  it("never glues the two words either side of a chunk seam", () => {
+    const vocabulary = [
+      "alpha",
+      "bravo",
+      "charlie",
+      "delta",
+      "echo",
+      "foxtrot",
+      "golf",
+      "hotel",
+      "india",
+      "juliet",
+      "kilo",
+      "lima",
+      "mike",
+      "november",
+      "oscar",
+      "papa",
+      "quebec",
+      "romeo",
+      "sierra",
+      "tango",
+      "uniform",
+      "victor",
+      "whiskey",
+      "xray",
+      "yankee",
+      "zulu",
+    ];
+    const glued = new Set<string>();
+    for (const first of vocabulary) {
+      for (const second of vocabulary) glued.add(`${first}${second}`);
+    }
+    // Over the 15,000 character chunk cap, so the dictation is split and the
+    // seam is exercised. Anything shorter is a single chunk and never reaches it.
+    const input = `${vocabulary.join(" ")} `.repeat(130).trimEnd();
+    const output = run(input);
+    // Word tokens, so a glued pair carrying a full stop is still caught.
+    const tokens = [...output.toLowerCase().matchAll(/[\p{L}]+/gu)].map(
+      (match) => match[0],
+    );
+    expect(tokens.filter((token) => glued.has(token))).toEqual([]);
+  });
+
+  it("keeps a fenced block byte for byte", () => {
+    // A formatter that folds the block's line breaks turns a snippet the speaker
+    // dictated exactly into one unreadable line, and a boundary pass that ends
+    // the block with a stop corrupts it further.
+    const input =
+      "code below\n\n```\nconst a = 1;\n\nconst b = 2;\n```\n\nthanks";
+    expect(run(input)).toBe(
+      "Code below.\n\n```\nconst a = 1;\n\nconst b = 2;\n```\n\nThanks.",
+    );
+  });
+
+  it("keeps a fenced block on its own lines in single paragraph mode", () => {
+    const input = "code below\n\n```\nconst a = 1;\n```\n\nthanks";
+    expect(run(input, { paragraphs: "single" })).toBe(
+      "Code below.\n\n```\nconst a = 1;\n```\n\nThanks.",
+    );
+  });
+
+  it("does not start a paragraph after an abbreviation", () => {
+    // The dot of "dr." closes the abbreviation, so the line stays whole. The
+    // name after a title is the dictionary's job, not the engine's.
+    expect(run("dr. smith arrived", { paragraphs: "sentence" })).toBe(
+      "Dr. smith arrived.",
+    );
+    expect(
+      run("dr. smith arrived. we started", { paragraphs: "sentence" }),
+    ).toBe("Dr. smith arrived.\nWe started.");
+  });
+
+  it("does not split a sentence inside a fenced block", () => {
+    const input = "```\nconst a = 1.5;\n```";
+    expect(run(input, { paragraphs: "sentence" })).toBe(input);
+  });
+
+  it("keeps a fenced block in the email and bullet layouts", () => {
+    const input =
+      "here is the fix new paragraph ```\nconst a = 1;\nconst b = 2;\n``` new paragraph then run the tests";
+    expect(runTone(input, EMAIL_TONE_ID)).toBe(
+      "Here is the fix.\n\n```\nconst a = 1;\nconst b = 2;\n```\n\nThen run the tests.",
+    );
+    // A block cannot be a bullet item, so it sits between the two items rather
+    // than being indented under one.
+    expect(runTone(input, BULLETS_TONE_ID)).toBe(
+      "- Here is the fix\n\n```\nconst a = 1;\nconst b = 2;\n```\n\n- Then run the tests",
+    );
+  });
+
+  it("numbers the item after a fence that opens and closes on one line", () => {
+    const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
+      [NOTES_TONE_ID]: { headings: true, listMarker: "numbered" },
+    });
+    if (!profile) throw new Error("notes profile missing");
+    const text = applyLocalStyle(
+      "- Buy milk\n```const a = 1;```\n- Call mom",
+      profile,
+    ).text;
+    // The line carries two fence marks, so it leaves no block open and the
+    // second item still gets its own number.
+    expect(text).toMatch(/^2\. /mu);
+    expect(text).not.toContain("- - ");
+  });
+
+  it("keeps a multi-line inline span out of the dictionary casing pass", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {});
+    if (!profile) throw new Error("polished profile missing");
+    const text = applyLocalStyle("keep `first\nsecond` as is", profile, {
+      language: "en",
+      dictionaryTerms: ["SECOND"],
+    }).text;
+    // The span is code, so the dictionary rewrites the term outside it and
+    // never inside, which is the same contract a fenced block already had.
+    expect(text).toBe("Keep `first\nsecond` as is.");
+  });
+
+  it("treats an unbalanced fence as prose", () => {
+    // Without a closing marker there is no block to keep, so the text takes the
+    // ordinary prose path rather than pretending the dictation was valid.
+    expect(run("code below\n\n```\nconst a = 1;")).toBe(
+      "Code below\n\n``` Const a = 1.",
+    );
+  });
+
+  it("keeps a repeated sentence that a period separates", () => {
+    // "Buy milk. Buy milk." is two dictated sentences. The stutter rule reads
+    // the repeat as a slip only when nothing terminates the first copy, so the
+    // terminator inside the last word is what has to stop the collapse.
+    expect(run("Buy milk. Buy milk.")).toBe("Buy milk. Buy milk.");
+    expect(run("buy milk buy milk")).toBe("Buy milk.");
+  });
+
+  it("keeps the second destination of a self-correction whole", () => {
+    // The phrase the speaker abandoned spans two words after the preposition,
+    // so the cut goes back to the preposition instead of keeping "San".
+    expect(run("Send the package to San Francisco, no, Boston")).toBe(
+      "Send the package to Boston.",
+    );
+    expect(run("Please send the report by Friday, no, Thursday")).toBe(
+      "Please send the report by Thursday.",
+    );
+  });
+
+  it("replaces a titled role a preposition describes", () => {
+    expect(run("Contact the Officer in Charge, no, a colleague.")).toBe(
+      "Contact a colleague.",
+    );
+  });
+
+  it("keeps an object whose name opens with a postmodifier word", () => {
+    // "General Correspondence" is a name, so "in" introduces the object being
+    // replaced rather than describing the noun before it.
+    expect(
+      run("File the report in General Correspondence, no, a separate folder."),
+    ).toBe("File the report in a separate folder.");
+  });
+
+  it("replaces a phrase a preposition describes", () => {
+    // "in charge" describes "the person", so the determiner in front of it
+    // opens the phrase the speaker replaced.
+    expect(run("Contact the person in charge, no, a colleague.")).toBe(
+      "Contact a colleague.",
+    );
+  });
+
+  it("keeps the request before a preposition when a correction names a phrase", () => {
+    // "the report" is the request, and "Bob" is what the speaker replaced, so
+    // the determiner scan must not walk past "to".
+    expect(run("Send the report to Bob, no, a colleague.")).toBe(
+      "Send the report to a colleague.",
+    );
+  });
+
+  it("replaces the determiner phrase a correction names", () => {
+    // The replacement is a noun phrase of its own, so cutting one word would
+    // leave "I want a red a blue one."
+    expect(run("I want a red shirt, no, a blue one.")).toBe(
+      "I want a blue one.",
+    );
+  });
+
+  it("stops the cut at the nearest preposition", () => {
+    // "Monday" is one word, so the nearest preposition is where the abandoned
+    // value starts. Walking past "on" to the earlier "to" would delete the
+    // recipient along with the date.
+    expect(run("Send it to Bob on Monday, no, Tuesday.")).toBe(
+      "Send it to Bob on Tuesday.",
+    );
+  });
+
+  it("keeps a full auxiliary that ends its clause", () => {
+    // "you are." cannot become "you're." A contraction needs a word after the
+    // auxiliary, and a terminator, comma, semicolon or colon is not one.
+    expect(run("I know you are.", { contractions: "contract" })).toBe(
+      "I know you are.",
+    );
+    expect(run("I know you are ready.", { contractions: "contract" })).toBe(
+      "I know you're ready.",
+    );
+    // A negative contraction is a finished clause on its own, so the guard
+    // that stops "you're." must not stop "don't.".
+    expect(run("I do not.", { contractions: "contract" })).toBe("I don't.");
+    expect(run("It is not.", { contractions: "contract" })).toBe("It isn't.");
+  });
+
+  it("keeps inline code a self-correction marker points at", () => {
+    // The span is protected, so the marker inside it is ordinary prose and the
+    // correction does not fire. Masking the span as a placeholder let the
+    // correction read the placeholder as the abandoned value and delete it,
+    // which lost the code entirely.
+    expect(run("keep `alpha` no wait beta")).toBe("Keep `alpha` no wait beta.");
+  });
+
+  it("keeps a parenthetical that continues the clause after a comma", () => {
+    // "and" after the marker continues the clause, so the sentence is not a
+    // correction and nothing is removed.
+    expect(run("I like tea, actually, and coffee.")).toBe(
+      "I like tea, actually, and coffee.",
+    );
+  });
+
+  it("keeps a delivery that a non-number introduced", () => {
+    // "make that" only replaces a value when the value before it is a number.
+    // Here it is an ordinary verb phrase and the text stays as dictated.
+    expect(run("the app will automatically make that change")).toBe(
+      "The app will automatically make that change.",
+    );
+  });
+
+  it("keeps a sentence that sequences two actions with then", () => {
+    // A comparison needs an object. Without one, "then" sequences the next
+    // action and rewriting it to "than" would invent an error.
+    expect(run("Try harder then take a break.")).toBe(
+      "Try harder then take a break.",
+    );
+    expect(run("This is harder then expected.")).toBe(
+      "This is harder than expected.",
+    );
+    expect(run("more then five people")).toBe("More than five people.");
+    // A comparison object can be a number with more than one digit, which the
+    // old alternation could not match because it tested a single digit.
+    expect(run("more then 55 people")).toBe("More than 55 people.");
+    expect(run("fewer then 1 percent")).toBe("Fewer than 1 percent.");
+    // A contracted pronoun still names the object being compared.
+    expect(run("This is better then I'd hoped.")).toBe(
+      "This is better than I'd hoped.",
+    );
+  });
+
+  it("keeps the alternative half of an or-then sentence", () => {
+    expect(run("We can ship this today or then we can wait until Monday")).toBe(
+      "We can ship this today or then we can wait until Monday.",
+    );
+  });
+
+  it("keeps an exclamation the speaker dictated", () => {
+    expect(run("Can you send the file!")).toBe("Can you send the file!");
+  });
+
+  it("closes a four-backtick fence on a run at least as long", () => {
+    // A three-backtick line inside a four-backtick block is content, not the
+    // closer, and the item after the block still numbers.
+    const profile = resolveLocalStyleProfile(BULLETS_TONE_ID, {
+      [BULLETS_TONE_ID]: { listMarker: "numbered" },
+    });
+    if (!profile) throw new Error("bullets profile missing");
+    const text = applyLocalStyle(
+      "````\n- flag\n```\nconst a = 1;\n````\n- call mom",
+      profile,
+    ).text;
+    expect(text).toContain("````\n- flag\n```\nconst a = 1;\n````");
+    expect(text).toContain("1. call mom");
+  });
+
+  it("numbers the items either side of a checkbox", () => {
+    const profile = resolveLocalStyleProfile(BULLETS_TONE_ID, {
+      [BULLETS_TONE_ID]: { listMarker: "numbered" },
+    });
+    if (!profile) throw new Error("bullets profile missing");
+    const text = applyLocalStyle(
+      "- Buy milk\n- [ ] Call mom\n- Pick up keys",
+      profile,
+    ).text;
+    // The checkbox neither resets the count nor consumes a number.
+    expect(text).toBe("1. Buy milk\n- [ ] Call mom\n2. Pick up keys");
+  });
+
+  it("keeps the space around an inline span in one paragraph", () => {
+    expect(run("`a  b` tail", { paragraphs: "single" })).toBe("`a  b` tail.");
+  });
+
+  it("keeps a fenced Notes line from standing in for the heading", () => {
+    const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
+      [NOTES_TONE_ID]: { format: "notes", headings: true },
+    });
+    if (!profile) throw new Error("notes profile missing");
+    const text = applyLocalStyle("```\nNotes\n```\n- buy milk", profile).text;
+    expect(text.startsWith("Notes\n")).toBe(true);
+  });
+
+  it("keeps an inline span whole across a chunk cut", () => {
+    // The span opens just inside the window and closes just past it, so the
+    // last space before the cut is the one between "um" and "blue". The cut
+    // moves back to the span start, because a split between the backticks
+    // leaves both halves reading as prose and the filler inside it deleted.
+    const prefix = "word ".repeat(2998);
+    const input = `${prefix}\`um blue tail\` end`;
+    expect(run(input)).toContain("`um blue tail`");
+  });
+
+  it("keeps a space after a sentence at a chunk seam", () => {
+    // Over the 15,000 character cap, so the seam falls inside a run of
+    // sentences rather than after the last one.
+    const input = "This is a test sentence. ".repeat(800);
+    const output = run(input);
+    expect(output).not.toMatch(/[.!?][A-Z]/);
+    expect(output).toContain("sentence. This");
+  });
+
+  it("fixes word confusion and article agreement", () => {
+    expect(run("more then five people want a apple")).toBe(
+      "More than five people want an apple.",
+    );
+  });
+
+  it("applies light concision", () => {
+    expect(
+      run("we need to ship in order to hit the date", {
+        concision: "light",
+      }),
+    ).toBe("We need to ship to hit the date.");
+  });
+
+  it("expands contractions for the formal register", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {
+      [POLISHED_TONE_ID]: { register: "formal" },
+    });
+    if (!profile) throw new Error("profile missing");
+    expect(applyLocalStyle("we don't wanna go", profile).text).toBe(
+      "We do not want to go.",
+    );
+  });
+
+  it("contracts for a casual profile that asks for it", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {
+      [POLISHED_TONE_ID]: {
+        register: "casual",
+        contractions: "contract",
+      },
+    });
+    if (!profile) throw new Error("profile missing");
+    expect(applyLocalStyle("we do not want to go", profile).text).toBe(
+      "We don't want to go.",
+    );
+  });
+
+  it("contracts for the casual register without a second setting", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {
+      [POLISHED_TONE_ID]: { register: "casual" },
+    });
+    if (!profile) throw new Error("profile missing");
+    expect(applyLocalStyle("we do not want to go", profile).text).toBe(
+      "We don't want to go.",
+    );
+  });
+
+  it("lets an explicit contraction choice win over the register", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {
+      [POLISHED_TONE_ID]: { register: "formal", contractions: "contract" },
+    });
+    if (!profile) throw new Error("profile missing");
+    expect(applyLocalStyle("we do not want to go", profile).text).toBe(
+      "We don't want to go.",
+    );
+  });
+
+  it("converts regional spelling", () => {
+    expect(run("the colour is grey", { spellingVariant: "american" })).toBe(
+      "The color is gray.",
+    );
+  });
+
+  it("preserves protected addresses and paths", () => {
+    expect(run("email john@example.com about the file src/utils/test.ts")).toBe(
+      "Email john@example.com about the file src/utils/test.ts.",
+    );
+  });
+
+  it("preserves every protected file extension", () => {
+    for (const file of ["App.tsx", "tsconfig.json", "engine.js", "main.c"]) {
+      expect(run(`open ${file} now`)).toContain(file);
+    }
+  });
+
+  it("does not turn a period inside a URL into a question mark", () => {
+    expect(run("can you open https://example.com")).toBe(
+      "Can you open https://example.com?",
+    );
+  });
+
+  it("leaves a calendar word inside a code span alone", () => {
+    expect(run("run `echo monday` before the meeting")).toBe(
+      "Run `echo monday` before the meeting.",
+    );
+  });
+
+  it("leaves a dictionary term that looks like a spoken time alone", () => {
+    expect(run("the two pm meeting moved")).toContain("2 PM");
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {});
+    if (!profile) throw new Error("polished profile missing");
+    expect(
+      applyLocalStyle("the two pm meeting moved", profile, {
+        dictionaryTerms: ["Two PM"],
+      }).text,
+    ).toContain("Two PM");
+  });
+
+  it("keeps a dictionary term that a self correction would delete with it", () => {
+    // The term sits inside an identifier, so the merged span used to lose its
+    // dictionary kind and the abandoned half of the correction took the term
+    // with it.
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {});
+    if (!profile) throw new Error("polished profile missing");
+    expect(
+      applyLocalStyle("ship it to API_v2, no, API_v3", profile, {
+        dictionaryTerms: ["API_v2"],
+      }).text,
+    ).toContain("API_v2");
+  });
+
+  it("keeps a filler when the Fillers setting is off, even for Prompt", () => {
+    // The Prompt formatter deleted a leading filler as politeness framing, so
+    // the setting was ignored for that style alone.
+    expect(
+      runTone("um build the report", PROMPT_TONE_ID, {
+        cleanup: { fillers: false },
+      }),
+    ).toBe("Um build the report.");
+    expect(runTone("um build the report", PROMPT_TONE_ID)).toBe(
+      "Build the report.",
+    );
+  });
+
+  it("keeps a disabled cleanup category disabled", () => {
+    expect(run("um we shipped", { cleanup: { fillers: false } })).toBe(
+      "Um we shipped.",
+    );
+  });
+
+  it("is idempotent", () => {
+    const first = run("um teh colour is wrong in order to test");
+    expect(run(first)).toBe(first);
+  });
+
+  it("numbers note items and leaves action items as checkboxes", () => {
+    const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
+      [NOTES_TONE_ID]: { listMarker: "numbered" },
+    });
+    if (!profile) throw new Error("notes profile missing");
+    // Every imperative is an action item, so "buy milk" and "call mom" belong
+    // in the checkbox section and the numbered list numbers only the notes.
+    expect(
+      applyLocalStyle("the budget is approved. buy milk. call mom.", profile)
+        .text,
+    ).toBe(
+      "Notes\n1. The budget is approved\n\nActions\n- [ ] Buy milk\n- [ ] Call mom",
+    );
+    // The opening position is what makes the word an instruction. The same
+    // verb mid-sentence is a note about something that already happens.
+    expect(
+      applyLocalStyle("we already buy milk here. call mom.", profile).text,
+    ).toBe("Notes\n1. We already buy milk here\n\nActions\n- [ ] Call mom");
+  });
+
+  it("keeps a paragraph break the speaker dictated", () => {
+    expect(run("we shipped the build\n\nthen we checked the logs")).toBe(
+      "We shipped the build.\n\nThen we checked the logs.",
+    );
+  });
+
+  it("leaves notes that already carry headings and list items intact", () => {
+    const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
+      [NOTES_TONE_ID]: { headings: true, listMarker: "bullet" },
+    });
+    if (!profile) throw new Error("notes profile missing");
+    const dictated =
+      "Notes\n- The budget is approved\n\nActions\n- [ ] Call mom";
+
+    expect(applyLocalStyle(dictated, profile).text).toBe(dictated);
+  });
+
+  it("keeps a fenced block whole while it heads the notes", () => {
+    const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
+      [NOTES_TONE_ID]: { headings: true, listMarker: "numbered" },
+    });
+    if (!profile) throw new Error("notes profile missing");
+    const fence = "```\nconst a = 1;\n\n- [ ] not an action\n```";
+    const dictated = `the migration is done\n\n${fence}\n\ncall mom`;
+
+    const text = applyLocalStyle(dictated, profile).text;
+    // The block keeps its blank line and its checkbox-looking line, and only
+    // the dictated instruction moves to the actions section.
+    expect(text).toContain(fence);
+    expect(text.startsWith("Notes\n")).toBe(true);
+    expect(text.endsWith("Actions\n- [ ] Call mom")).toBe(true);
+  });
+
+  it("does not convert list items inside a fenced block", () => {
+    const profile = resolveLocalStyleProfile(BULLETS_TONE_ID, {
+      [BULLETS_TONE_ID]: { listMarker: "numbered" },
+    });
+    if (!profile) throw new Error("bullets profile missing");
+    const dictated = "buy milk\n\n```\n- flag\n- other\n```\n\ncall mom";
+    const text = applyLocalStyle(dictated, profile).text;
+    expect(text).toContain("```\n- flag\n- other\n```");
+    expect(text).toContain("1. Buy milk");
+    expect(text).toContain("2. Call mom");
+  });
+
+  it("applies dictionary casing to prose and never inside a fence", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID);
+    if (!profile) throw new Error("polished profile missing");
+    const dictated = "the mausvoice app\n\n```\nconst mausvoice = 1;\n```";
+    const text = applyLocalStyle(dictated, profile, {
+      dictionaryTerms: ["mausVoice"],
+    }).text;
+    expect(text).toContain("The mausVoice app");
+    expect(text).toContain("const mausvoice = 1;");
+  });
+
+  it("keeps a checked item in the actions section", () => {
+    const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
+      [NOTES_TONE_ID]: { headings: true, listMarker: "numbered" },
+    });
+    if (!profile) throw new Error("notes profile missing");
+    const dictated = "- [x] Sent the invoice\n- [ ] Call mom";
+
+    expect(applyLocalStyle(dictated, profile).text).toBe(
+      "Actions\n- [x] Sent the invoice\n- [ ] Call mom",
+    );
+  });
+
+  it("heads a notes dictation that is all action items", () => {
+    const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
+      [NOTES_TONE_ID]: { headings: true, listMarker: "bullet" },
+    });
+    if (!profile) throw new Error("notes profile missing");
+    const text = applyLocalStyle(
+      "- [ ] Call mom\n- [ ] Send the invoice",
+      profile,
+    ).text;
+    expect(text).toBe("Actions\n- [ ] Call mom\n- [ ] Send the invoice");
+    expect(applyLocalStyle(text, profile).text).toBe(text);
+  });
+
+  it("formats bullets", () => {
+    const result = applyLocalStyleToTone(
+      "buy milk. call mom. send the invoice.",
+      BULLETS_TONE_ID,
+      undefined,
+    );
+    expect(result?.text).toBe("- Buy milk\n- Call mom\n- Send the invoice");
+  });
+
+  it("formats a chat message", () => {
+    const result = applyLocalStyleToTone(
+      "hey can you send the file over",
+      CHAT_TONE_ID,
+      undefined,
+    );
+    expect(result?.text).toBe("Hey, can you send the file over?");
+  });
+
+  it("formats an email with a greeting and a closing", () => {
+    const result = applyLocalStyleToTone(
+      "hi team. the release is ready. thanks.",
+      EMAIL_TONE_ID,
+      undefined,
+    );
+    expect(result?.text).toContain("Hi team.");
+    expect(result?.text).toContain("Thanks.");
+  });
+
+  it("formats notes with an action", () => {
+    const result = applyLocalStyleToTone(
+      "the weather is wet. we need to ship today.",
+      NOTES_TONE_ID,
+      undefined,
+    );
+    expect(result?.text).toContain("- The weather is wet");
+    expect(result?.text).toContain("- [ ] We need to ship today");
+  });
+
+  it("returns null for a tone with no local profile", () => {
+    expect(applyLocalStyleToTone("hello", "custom-prompt", undefined)).toBe(
+      null,
+    );
+  });
+});
+
+describe("local style profiles", () => {
+  const config: LocalStyleProfilesConfig = {
+    builtIn: { [POLISHED_TONE_ID]: { contractions: "expand" } },
+    custom: [
+      {
+        id: "p1",
+        name: "Formal notes",
+        baseToneId: NOTES_TONE_ID,
+        overrides: { register: "formal", contractions: "expand" },
+      },
+    ],
+  };
+
+  it("applies a built-in override", () => {
+    const result = applyLocalStyleToTone(
+      "we're shipping the release today",
+      POLISHED_TONE_ID,
+      config,
+    );
+    expect(result?.text).toBe("We are shipping the release today.");
+  });
+
+  it("resolves a custom profile over its base style", () => {
+    const result = applyLocalStyleToTone(
+      "we're shipping the release",
+      localProfileToneId("p1"),
+      config,
+      {},
+      "p1",
+    );
+    expect(result?.text).toContain("- We are shipping the release");
+  });
+
+  it("returns null for a prompt-only tone", () => {
+    expect(
+      applyLocalStyleToTone("hello there", "custom-prompt", config),
+    ).toBeNull();
+  });
+
+  it("returns null for a custom profile that no longer exists", () => {
+    expect(
+      applyLocalStyleToTone(
+        "hello there",
+        localProfileToneId("missing"),
+        config,
+        {},
+        "missing",
+      ),
+    ).toBeNull();
+  });
+
+  it("drops unknown built-in overrides and invalid custom bases", () => {
+    const normalized = normalizeLocalStyleProfilesConfig({
+      builtIn: { unknown: { concision: "strong" }, [POLISHED_TONE_ID]: {} },
+      custom: [
+        { id: "ok", name: "Ok", baseToneId: POLISHED_TONE_ID, overrides: {} },
+        { id: "bad", name: "Bad", baseToneId: "unknown", overrides: {} },
+        { id: "broken", name: "", baseToneId: POLISHED_TONE_ID },
+        { id: "ok", name: "Duplicate", baseToneId: POLISHED_TONE_ID },
+      ],
+    });
+    expect(Object.keys(normalized.builtIn)).toEqual([POLISHED_TONE_ID]);
+    expect(normalized.custom.map((profile) => profile.id)).toEqual(["ok"]);
+    expect(normalized.custom[0].name).toBe("Ok");
+  });
+
+  it("drops profile ids that are unsafe as tone ids", () => {
+    const normalized = normalizeLocalStyleProfilesConfig({
+      custom: [
+        {
+          id: "local:break",
+          name: "Break",
+          baseToneId: POLISHED_TONE_ID,
+          overrides: {},
+        },
+        {
+          id: "has space",
+          name: "Space",
+          baseToneId: POLISHED_TONE_ID,
+          overrides: {},
+        },
+        {
+          id: "x".repeat(65),
+          name: "Long",
+          baseToneId: POLISHED_TONE_ID,
+          overrides: {},
+        },
+        {
+          id: "safe",
+          name: "Safe",
+          baseToneId: POLISHED_TONE_ID,
+          overrides: {},
+        },
+      ],
+    });
+    expect(normalized.custom.map((profile) => profile.id)).toEqual(["safe"]);
+  });
+
+  it("keeps built-in overrides when the custom list is not an array", () => {
+    const normalized = normalizeLocalStyleProfilesConfig({
+      builtIn: { [POLISHED_TONE_ID]: { concision: "strong" } },
+      custom: "not a list",
+    });
+    expect(normalized.builtIn[POLISHED_TONE_ID]).toEqual({
+      concision: "strong",
+    });
+    expect(normalized.custom).toEqual([]);
+  });
+
+  it("caps the number of stored profiles", () => {
+    const normalized = normalizeLocalStyleProfilesConfig({
+      custom: Array.from({ length: LOCAL_PROFILE_LIMIT + 5 }, (_, index) => ({
+        id: `p${index}`,
+        name: `Profile ${index}`,
+        baseToneId: POLISHED_TONE_ID,
+        overrides: {},
+      })),
+    });
+    expect(normalized.custom).toHaveLength(LOCAL_PROFILE_LIMIT);
+  });
+});
+
+describe("profile controls", () => {
+  it("keeps contractions and casual words when a formal profile asks", () => {
+    expect(
+      runTone("we're gonna ship it", FORMAL_TONE_ID, {
+        contractions: "keep",
+        register: "neutral",
+      }),
+    ).toBe("We're gonna ship it.");
+  });
+
+  it("keeps hedges and redundant phrases when concision is off", () => {
+    expect(
+      runTone("I think in order to ship we need tests", CONCISE_TONE_ID, {
+        concision: "off",
+      }),
+    ).toBe("I think in order to ship we need tests.");
+  });
+
+  it("keeps a formal connective when a chat profile has concision off", () => {
+    expect(
+      runTone("Furthermore, we need tests", CHAT_TONE_ID, {
+        concision: "off",
+      }),
+    ).toBe("Furthermore, we need tests.");
+  });
+
+  it("leaves punctuation and casing alone when punctuation is off", () => {
+    expect(run("we need tests", { grammar: { punctuation: false } })).toBe(
+      "we need tests",
+    );
+  });
+
+  it("leaves a dictionary term inside inline code alone", () => {
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID);
+    if (!profile) throw new Error("polished profile missing");
+    const text = applyLocalStyle(
+      "use `const mausvoice = 1` and mausvoice here",
+      profile,
+      { dictionaryTerms: ["mausVoice"] },
+    ).text;
+    expect(text).toContain("`const mausvoice = 1`");
+    expect(text).toContain("mausVoice here");
+  });
+
+  it("does not infer a question mark in an email with punctuation off", () => {
+    expect(
+      run("can you send the file", {
+        format: "email",
+        grammar: { punctuation: false },
+      }),
+    ).not.toMatch(/\?/u);
+  });
+
+  it("still infers the question mark in an email with punctuation on", () => {
+    expect(run("can you send the file", { format: "email" })).toMatch(/\?$/u);
+  });
+});

@@ -46,9 +46,9 @@ const readSource = (relative: string) =>
   readFileSync(new URL(relative, import.meta.url), "utf8");
 
 /**
- * Every file that can carry a `settingKey` anchor. The three standalone
- * components are here because they own rows their page renders, and leaving
- * them out would make the anchor assertions below silently incomplete.
+ * Every file that can carry a `settingKey` anchor. The standalone components
+ * are here because they own rows their page renders, and leaving them out
+ * would make the anchor assertions below silently incomplete.
  */
 const SETTINGS_SOURCES = [
   ...SETTINGS_PAGES.map((page) => ({
@@ -78,6 +78,10 @@ const SETTINGS_SOURCES = [
     source: readSource(
       "../components/settings/VoquillMigrationSettingsSection.tsx",
     ),
+  },
+  {
+    page: "ai-models" as SettingsPageId,
+    source: readSource("../components/settings/pages/PostProcessingGroup.tsx"),
   },
 ];
 

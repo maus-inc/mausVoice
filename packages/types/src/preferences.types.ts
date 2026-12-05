@@ -62,12 +62,18 @@ export type UserPreferences = {
   /** Suppress common silence hallucinations before post-processing. */
   hallucinationFilterEnabled: boolean;
   /**
-   * Style short dictations with the deterministic local transforms instead of
-   * sending them to the configured provider. Long dictations always use the
-   * provider. Defaults to on; only meaningful while post-processing mode is
-   * "api", because "none" already styles every dictation locally.
+   * Style a short English dictation in a prose style on this device instead of
+   * sending it to the provider. Only consulted in "api" mode, because "local"
+   * styles every dictation on the device and "none" inserts the transcript as
+   * spoken. A dictation that is not short, not English, or in a tone without a
+   * local transform still takes the provider.
    */
   fastStyleShortDictationsEnabled: boolean;
+  /**
+   * JSON object of tone id -> local style profile overrides. Null keeps every
+   * built-in style on its built-in profile.
+   */
+  localStyleProfiles: Nullable<string>;
   /** Review transcript text in the composer before inserting it. */
   reviewBeforeInsert: Nullable<boolean>;
   /** Tools enabled for agent mode; null means use the built-in registry defaults. */

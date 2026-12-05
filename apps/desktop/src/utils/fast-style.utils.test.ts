@@ -1693,6 +1693,50 @@ describe("fast style written-form passes", () => {
     ).toBe("My email is jane@mausvoice.com.");
   });
 
+  it("needs a delivery verb before the to that introduces an address", () => {
+    // "to" is the commonest preposition in English, so an infinitive after it
+    // is not an address. "plan to meet at" used to become "plan to meet@".
+    expect(
+      applyFastStyle("we plan to meet at example dot com", "default"),
+    ).toBe("We plan to meet at example.com.");
+    expect(
+      applyFastStyle("send it to mike at example dot com", "default"),
+    ).toBe("Send it to mike@example.com.");
+  });
+
+  it("needs a recipient after the to that introduces an address", () => {
+    // "the email" is a noun, and the delivery-verb test read it as the verb, so
+    // an infinitive after "to" became an address.
+    expect(
+      applyFastStyle("the email says to meet at example dot com", "default"),
+    ).toBe("The email says to meet at example.com.");
+    expect(
+      applyFastStyle("send the report to mike at example dot com", "default"),
+    ).toBe("Send the report to mike@example.com.");
+  });
+
+  it("needs a noun before the is that introduces an address", () => {
+    // "is" is the commonest frame in English, and any subject can sit before
+    // it, so on its own it turns an ordinary sentence into an address.
+    expect(
+      applyFastStyle("the event is happening at example dot com", "default"),
+    ).toBe("The event is happening at example.com.");
+    expect(
+      applyFastStyle("the email address is mike at example dot com", "default"),
+    ).toBe("The email address is mike@example.com.");
+  });
+
+  it("joins a spoken domain whose label starts with a non-ASCII letter", () => {
+    expect(applyFastStyle("visit école dot com", "default")).toBe(
+      "Visit école.com.",
+    );
+    // The whole label joins, so the match started at its first letter rather
+    // than at the first ASCII one inside it.
+    expect(applyFastStyle("visit überécole dot com", "default")).toBe(
+      "Visit überécole.com.",
+    );
+  });
+
   it("does not turn a preposition into an at sign", () => {
     expect(applyFastStyle("look at example.com", "default")).toBe(
       "Look at example.com.",

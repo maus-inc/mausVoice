@@ -1,0 +1,342 @@
+import { describe, expect, it } from "vitest";
+import { restorePunctuation } from "./punctuation.utils";
+
+const restore = (
+  text: string,
+  options: {
+    listMode?: boolean;
+    terms?: readonly string[];
+    capitalize?: boolean;
+    language?: string;
+    inferQuestionMark?: boolean;
+  } = {},
+): string =>
+  restorePunctuation(text, options.terms ?? [], {
+    listMode: options.listMode ?? false,
+    capitalize: options.capitalize,
+    language: options.language,
+    inferQuestionMark: options.inferQuestionMark,
+  }).text;
+
+describe("restorePunctuation", () => {
+  it("does not treat an abbreviation dot as a sentence end", () => {
+    // "Dr." closes an abbreviation. Counting its dot as a boundary resets the
+    // word count, so the pronoun clause after it was never split off.
+    expect(restore("I met Dr. Smith he was late.")).toBe(
+      "I met Dr. Smith. He was late.",
+    );
+  });
+
+  it("reuses a stop the speaker already dictated", () => {
+    // "Inc." ends the sentence, so the boundary after it must not add a second
+    // stop on top of the one already there.
+    expect(restore("We work at Acme Inc. then we ship.")).toBe(
+      "We work at Acme Inc. Then we ship.",
+    );
+  });
+
+  it("splits every step of a long dictated list", () => {
+    // Prose is capped at one boundary per four words so a chatty sentence is
+    // not chopped up. A list step is short by nature, and the cap merged the
+    // later steps into one bullet.
+    expect(
+      restore(
+        "call mom then buy milk then call dad then buy eggs then send mail then review deck then fix bug then ship build",
+        { listMode: true },
+      ),
+    ).toBe(
+      "Call mom. Buy milk. Call dad. Buy eggs. Send mail. Review deck. Fix bug. Ship build",
+    );
+  });
+
+  it("keeps the alternative half of an or-then sentence", () => {
+    expect(
+      restore("we can ship this today or then we can wait until monday"),
+    ).toBe("We can ship this today or then we can wait until monday");
+  });
+
+  it("keeps an exclamation the speaker dictated", () => {
+    expect(restore("can you send the file!")).toBe("Can you send the file!");
+  });
+
+  it("drops a question mark the pass was told not to infer", () => {
+    // The option has to reach the boundary marks, not only the closing one.
+    expect(
+      restore("can you send the file then we can review it", {
+        inferQuestionMark: false,
+      }),
+    ).toBe("Can you send the file. Then we can review it");
+  });
+
+  it("puts the comma a greeting needs after the name", () => {
+    expect(restore("hey john can you send me the report by friday")).toBe(
+      "Hey John, can you send me the report by friday",
+    );
+  });
+
+  it("does not read a pronoun as a name", () => {
+    expect(restore("hi i wanted to ask about the release")).toBe(
+      "Hi, i wanted to ask about the release",
+    );
+  });
+
+  it("puts the comma a leading adverb needs", () => {
+    expect(restore("basically we should ship it")).toBe(
+      "Basically, we should ship it",
+    );
+  });
+
+  it("splits a clause the speaker opened with then", () => {
+    expect(
+      restore("i need to buy milk and eggs then call the dentist about it"),
+    ).toBe("I need to buy milk and eggs. Then call the dentist about it");
+  });
+
+  it("splits a request that follows a statement", () => {
+    expect(
+      restore(
+        "the meeting moved to tuesday at three pm let me know if it works",
+      ),
+    ).toBe("The meeting moved to tuesday at three pm. Let me know if it works");
+  });
+
+  it("takes the conjunction with the clause it introduces", () => {
+    expect(
+      restore("we shipped the release and then we started the migration work"),
+    ).toBe("We shipped the release. Then we started the migration work");
+  });
+
+  it("puts a comma before but when a clause follows", () => {
+    expect(restore("the tests pass but the docs still need an update")).toBe(
+      "The tests pass, but the docs still need an update",
+    );
+  });
+
+  it("splits before a pronoun that opens a long clause", () => {
+    expect(
+      restore(
+        "i wanted to share the launch update we finished the migration today",
+      ),
+    ).toBe(
+      "I wanted to share the launch update. We finished the migration today",
+    );
+  });
+
+  it("marks an inverted question", () => {
+    expect(restore("can you send the file over before the standup")).toBe(
+      "Can you send the file over before the standup?",
+    );
+  });
+
+  it("marks an is there or must you question", () => {
+    // `there` is a subject and `must` an auxiliary, so both open a question the
+    // same way "is it" and "can you" do.
+    expect(restore("is there anything left in the queue")).toBe(
+      "Is there anything left in the queue?",
+    );
+    expect(restore("must you close the laptop before the call")).toBe(
+      "Must you close the laptop before the call?",
+    );
+  });
+
+  it("marks a wh question with an auxiliary", () => {
+    expect(restore("how do we get the report into the shared drive")).toBe(
+      "How do we get the report into the shared drive?",
+    );
+  });
+
+  it("leaves a statement that opens with what or will alone", () => {
+    expect(restore("what i need is a break")).toBe("What i need is a break");
+    expect(restore("will smith is here for the review")).toBe(
+      "Will smith is here for the review",
+    );
+  });
+
+  it("drops the sequence word in list mode", () => {
+    expect(
+      restore("buy milk then call the dentist and finish the report", {
+        listMode: true,
+      }),
+    ).toBe("Buy milk. Call the dentist. Finish the report");
+  });
+
+  it("only capitalizes a short dictation", () => {
+    expect(restore("ship it")).toBe("Ship it");
+  });
+
+  it("skips the greeting comma when the name is a protected term", () => {
+    expect(
+      restore("hey acmecorp can you send the deck", { terms: ["AcmeCorp"] }),
+    ).toBe("Hey acmecorp can you send the deck");
+  });
+
+  it("skips the greeting comma inside a quoted span", () => {
+    expect(restore('he said "hello team we shipped it" and left')).toBe(
+      'He said "hello team we shipped it" and left',
+    );
+  });
+
+  it("never rewrites a protected span", () => {
+    expect(
+      restore("the file is at src/index.ts then we can ship it to prod"),
+    ).toBe("The file is at src/index.ts. Then we can ship it to prod");
+  });
+
+  it("leaves a dictation in another language alone", () => {
+    const german = "ich denke wir sollten das meeting auf freitag verschieben";
+    expect(restore(german, { language: "de" })).toBe(german);
+    expect(restore(german, { language: "en-US" })).not.toBe(german);
+  });
+
+  it("keeps the speaker's casing when capitalization is off", () => {
+    expect(
+      restorePunctuation(
+        "the meeting is on monday then we ship the release",
+        [],
+        { capitalize: false },
+      ).text,
+    ).toBe("the meeting is on monday. then we ship the release");
+  });
+
+  it("keeps a dictated paragraph break and puts the mark before it", () => {
+    // Collapsing the blank line to a space merged two paragraphs the speaker
+    // had separated on purpose.
+    expect(restore("we shipped the build\n\nthen we checked the logs")).toBe(
+      "We shipped the build.\n\nThen we checked the logs",
+    );
+    expect(restore("we shipped the build then we checked the logs")).toBe(
+      "We shipped the build. Then we checked the logs",
+    );
+  });
+
+  it("keeps an emoji whole when a list cue is dropped before it", () => {
+    // The drop moves the new sentence's start onto the emoji, which is a
+    // surrogate pair in UTF-16. Slicing it one unit wide emitted half a pair.
+    const out = restore("book the flight then \u{1F44D} add the hotel", {
+      listMode: true,
+    });
+    expect(out).toContain("\u{1F44D}");
+    expect(out).not.toContain("\uFFFD");
+  });
+
+  it("keeps a code span whole when a list split would cut into it", () => {
+    // The imperative split drops everything between "and" and the verb, which
+    // used to delete the opening backtick and capitalize the first word inside.
+    const out = restore("buy milk eggs and `finish the report` today", {
+      listMode: true,
+    });
+    expect(out).toContain("`finish the report`");
+  });
+
+  it("splits a list on an imperative that follows a plain conjunction", () => {
+    const out = restore("buy milk eggs and finish the report today", {
+      listMode: true,
+    });
+    expect(out).toContain(". Finish the report today");
+  });
+
+  it("keeps numbers, times, versions and money intact", () => {
+    expect(
+      restore(
+        "the build is 3.5 seconds the version is v1.2 and the call is at 3:30 it costs 10 to 12 dollars",
+      ),
+    ).toBe(
+      "The build is 3.5 seconds the version is v1.2 and the call is at 3:30 it costs 10 to 12 dollars",
+    );
+  });
+
+  it("returns empty and whitespace-only input unchanged", () => {
+    expect(restore("")).toBe("");
+    expect(restore("   \n\t ")).toBe("");
+  });
+
+  it("leaves a single word alone", () => {
+    expect(restore("thanks")).toBe("Thanks");
+  });
+
+  it("leaves CJK input untouched", () => {
+    const cjk = "\u4f1a\u8bae\u5b89\u6392\u5728\u5468\u4e94";
+    expect(restore(cjk)).toBe(cjk);
+  });
+
+  it("is idempotent", () => {
+    const once = restore(
+      "hey team i wanted to share the update then we can plan the next step",
+    );
+    expect(restore(once)).toBe(once);
+  });
+
+  it("leaves the first character of a protected span alone", () => {
+    expect(restore("http://example.com is down")).toBe(
+      "http://example.com is down",
+    );
+  });
+
+  it("reads a bare auxiliary and determiner as a command, not a question", () => {
+    expect(restore("do the dishes")).toBe("Do the dishes");
+    expect(restore("do the dishes need washing")).toBe(
+      "Do the dishes need washing?",
+    );
+  });
+
+  it("keeps a thanks the speaker is saying inside the sentence", () => {
+    expect(restore("i just wanted to say thanks for the help today")).toBe(
+      "I just wanted to say thanks for the help today",
+    );
+  });
+
+  it("drops the absorbed conjunction before a dictated break", () => {
+    expect(restore("we shipped the build\nand then we checked the logs")).toBe(
+      "We shipped the build.\nThen we checked the logs",
+    );
+  });
+
+  it("keeps the dot of a title inside the sentence", () => {
+    expect(restore("can you ask dr. smith to call")).toBe(
+      "Can you ask dr. smith to call?",
+    );
+  });
+
+  it("does not split a decimal", () => {
+    expect(restore("we measured 3.5 seconds of latency")).toBe(
+      "We measured 3.5 seconds of latency",
+    );
+  });
+
+  it("keeps thanks to inside the clause it belongs to", () => {
+    expect(restore("we shipped the whole thing thanks to you")).toBe(
+      "We shipped the whole thing thanks to you",
+    );
+  });
+
+  it("leaves a list cue alone when its words sit inside a code span", () => {
+    expect(
+      restore("we shipped the build after `that` we checked the logs", {
+        listMode: true,
+      }),
+    ).toBe("We shipped the build after `that` we checked the logs");
+  });
+
+  it("keeps the line break a list cue leaves behind", () => {
+    expect(
+      restore("we shipped the build then\n\nwe checked the logs", {
+        listMode: true,
+      }),
+    ).toBe("We shipped the build.\n\nWe checked the logs");
+  });
+
+  it("leaves a question unmarked when the inference is off", () => {
+    expect(
+      restore("can you send the file", { inferQuestionMark: false }),
+    ).not.toMatch(/\?$/u);
+    expect(restore("can you send the file")).toMatch(/\?$/u);
+  });
+
+  it("leaves an inner question unmarked when the inference is off", () => {
+    // The option covers the clause marks as well as the closing one, so a cue
+    // in the middle of the dictation cannot add a question mark either.
+    const text = "can you send the file then we can review it";
+    expect(restore(text, { inferQuestionMark: false })).not.toContain("?");
+    expect(restore(text)).toContain("?");
+  });
+});

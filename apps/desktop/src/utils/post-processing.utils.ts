@@ -38,5 +38,16 @@ export const isStyleSelectionAvailable = (_state: AppState): boolean => true;
  * without a provider.
  */
 export const toneNeedsLlm = (
-  tone: Pick<Tone, "id" | "shouldDisablePostProcessing">,
-): boolean => !tone.shouldDisablePostProcessing && !canApplyFastStyle(tone.id);
+  tone: Pick<
+    Tone,
+    "id" | "shouldDisablePostProcessing" | "localProfileId" | "isLocalStyle"
+  >,
+): boolean =>
+  !tone.shouldDisablePostProcessing &&
+  !tone.localProfileId &&
+  !tone.isLocalStyle &&
+  !canApplyFastStyle(tone.id);
+
+/** Whether the user chose the on-device pipeline and no provider may run. */
+export const isLocalOnlyPostProcessing = (state: AppState): boolean =>
+  getEffectivePostProcessingMode(state) === "local";

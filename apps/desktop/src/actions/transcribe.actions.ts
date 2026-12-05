@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
   Nullable,
+  Tone,
   Transcription,
   TranscriptionAudioSnapshot,
 } from "@maus-inc/types";
@@ -30,6 +31,7 @@ import {
 } from "../utils/incognito.utils";
 import {
   coerceToDictationLanguage,
+  KEYBOARD_LAYOUT_LANGUAGE,
   mapDictationLanguageToWhisperLanguage,
 } from "../utils/language.utils";
 import { encodeRecordedAudio } from "../utils/recorded-audio.utils";
@@ -48,7 +50,7 @@ import {
   isGlossaryPromptTruncated,
   buildSystemPostProcessingTonePrompt,
   collectDictionaryEntries,
-  collectVocabularyTerms,
+  collectStyleDictionaryTerms,
   PostProcessingPromptInput,
   PROCESSED_TRANSCRIPTION_JSON_RESPONSE,
   getPostProcessMaxTokens,
@@ -58,19 +60,27 @@ import {
   applyHallucinationFiltering,
   type TranscriptionSegment,
 } from "../utils/hallucination.utils";
-import { getToneById, getToneConfig } from "../utils/tone.utils";
+import {
+  getToneById,
+  getToneConfig,
+  resolveEffectiveToneId,
+} from "../utils/tone.utils";
 import {
   getMyDictationLanguage,
   getMyEffectiveUserId,
   getMyUserName,
   loadMyEffectiveDictationLanguage,
+  resolveKeyboardDictationLanguage,
 } from "../utils/user.utils";
 import {
   measureFastStyleTruncation,
   applyFastStyle,
   canApplyFastStyle,
 } from "../utils/fast-style.utils";
+import { applyLocalStyleToTone } from "../utils/local-style/engine.utils";
+import { parseLocalProfileToneId } from "../utils/local-style/profiles.utils";
 import { resolvePostProcessingRoute } from "../utils/post-processing-routing.utils";
+import { isEnglishSanitizeLanguage } from "../utils/sanitize-language.utils";
 import { getIntl } from "../i18n/intl";
 import { nextPostProcessEditFailureCount } from "../utils/post-process-retry.utils";
 import { showErrorSnackbar } from "./app.actions";
@@ -366,15 +376,21 @@ export const transcribeAudio = async (
  * ASR. Retranscription keeps the row's existing polished text in that case
  * instead of overwriting it, and it can only do that if it is told.
  */
-const resolvePostProcessedTranscript = (
-  reply: string,
-  rawTranscript: string,
-): {
+/** Why a reply produced no styling, or null when it produced some. */
+type PostProcessParseReason =
+  "empty" | "unparseable" | "unreadable-edits" | "partial-edits";
+
+type PostProcessParseResult = {
   transcript: string;
   warning: string | null;
   unusable: boolean;
-  reason: "empty" | "unparseable" | "unreadable-edits" | "partial-edits" | null;
-} => {
+  reason: PostProcessParseReason | null;
+};
+
+const resolvePostProcessedTranscript = (
+  reply: string,
+  rawTranscript: string,
+): PostProcessParseResult => {
   const resolution = resolveProcessedTranscription(reply, rawTranscript);
   if (resolution.status === "cleaned") {
     return {
@@ -409,21 +425,30 @@ type RunPostProcessingRequestArgs = {
 const fallbackValue = (value: Nullable<string>, fallback: string): string =>
   value ?? fallback;
 
-const resolvePostProcessingLanguage = async (
+const resolveDictationLanguage = async (
+  state: AppState,
+  override?: string,
+): Promise<string> => {
+  // An explicit keyboard-layout choice names the keyboard, not the saved
+  // preference, so the retranscribe dialog cannot be answered with the
+  // language the preference happens to hold.
+  if (override === KEYBOARD_LAYOUT_LANGUAGE) {
+    return resolveKeyboardDictationLanguage();
+  }
+  const language = override ?? getMyDictationLanguage(state);
+  return language === KEYBOARD_LAYOUT_LANGUAGE
+    ? await loadMyEffectiveDictationLanguage(state)
+    : language;
+};
+
+/** The language the provider prompt names, coerced to a supported code. */
+const resolvePromptLanguage = async (
   state: AppState,
   override?: string,
 ): Promise<string> =>
   override
     ? coerceToDictationLanguage(override)
     : await loadMyEffectiveDictationLanguage(state);
-
-/**
- * The dictionary's canonical spellings, for the local casing pass. The same
- * entries the provider is given as a glossary, read from one place so the two
- * paths cannot disagree about how a term is spelled.
- */
-const getFastStyleDictionaryTerms = (state: AppState): string[] =>
-  collectVocabularyTerms(collectDictionaryEntries(state));
 
 const buildPostProcessingRequest = (
   state: AppState,
@@ -448,57 +473,70 @@ const buildPostProcessingRequest = (
   };
 };
 
-const applyPostProcessSuccess = (
-  genOutput: GenerateTextOutput,
-  processedTranscript: string,
+const recordPostProcessDuration = (
   metadata: PostProcessMetadata,
-  warnings: string[],
   postprocessStart: number,
-  previousEditFailureCount: number | null | undefined,
-): string => {
+): void => {
   const postprocessDuration = performance.now() - postprocessStart;
   metadata.postprocessDurationMs = Math.round(postprocessDuration);
-
   getLogger().info(
     `Post-processing complete in ${Math.round(postprocessDuration)}ms`,
   );
-  getLogger().verbose("LLM raw output length:", genOutput.text.length);
+};
 
-  const parseResult = resolvePostProcessedTranscript(
-    genOutput.text,
-    processedTranscript,
+/** An edit failure is counted, so the retry claim knows how many came before. */
+const isEditsFailure = (reason: PostProcessParseReason | null): boolean =>
+  reason === "partial-edits" || reason === "unreadable-edits";
+
+const markDegradedReply = (
+  metadata: PostProcessMetadata,
+  parseResult: PostProcessParseResult,
+  previousEditFailureCount: number | null | undefined,
+): void => {
+  // The request succeeded, so `postProcessFailed` stays false and the reason it
+  // was dropped rides on `warnings`. The row still has to be marked degraded:
+  // the transcript being stored is the raw ASR, and a caller that only reads
+  // the failure sentinel would treat this as a finished retranscription and
+  // overwrite text the user already had polished.
+  metadata.postProcessFallback = true;
+  if (!isEditsFailure(parseResult.reason)) return;
+  metadata.postProcessEditFailed = true;
+  metadata.postProcessEditFailureCount = nextPostProcessEditFailureCount(
+    previousEditFailureCount,
   );
-  const nextTranscript = parseResult.transcript;
+};
+
+const recordReplyOutcome = (
+  parseResult: PostProcessParseResult,
+  metadata: PostProcessMetadata,
+  warnings: string[],
+  previousEditFailureCount: number | null | undefined,
+): void => {
   if (parseResult.warning) {
     getLogger().warning(parseResult.warning);
     warnings.push(parseResult.warning);
   } else {
-    getLogger().verbose("Processed transcript length:", nextTranscript.length);
+    getLogger().verbose(
+      "Processed transcript length:",
+      parseResult.transcript.length,
+    );
   }
   if (parseResult.unusable) {
-    // The request succeeded, so `postProcessFailed` stays false and the reason
-    // it was dropped rides on `warnings`. The row still has to be marked
-    // degraded: the transcript being stored is the raw ASR, and a caller that
-    // only reads the failure sentinel would treat this as a finished
-    // retranscription and overwrite text the user already had polished.
-    metadata.postProcessFallback = true;
-    if (
-      parseResult.reason === "partial-edits" ||
-      parseResult.reason === "unreadable-edits"
-    ) {
-      metadata.postProcessEditFailed = true;
-      metadata.postProcessEditFailureCount = nextPostProcessEditFailureCount(
-        previousEditFailureCount,
-      );
-    }
+    markDegradedReply(metadata, parseResult, previousEditFailureCount);
   }
+};
 
+/** What actually answered, so the row records the provider it really used. */
+const recordReplyProvenance = (
+  genOutput: GenerateTextOutput,
+  metadata: PostProcessMetadata,
+): void => {
   metadata.postProcessMode =
     genOutput.metadata?.postProcessingMode || metadata.postProcessMode;
   metadata.postProcessDevice = genOutput.metadata?.inferenceDevice || null;
   metadata.postProcessModel = genOutput.metadata?.model || null;
-  // Clear any prior failure flags so a successful run never leaves a
-  // stale postProcessFailed=true on an updated row.
+  // Clear any prior failure flags so a successful run never leaves a stale
+  // postProcessFailed=true on an updated row.
   metadata.postProcessFailed = false;
   metadata.postProcessError = null;
   getLogger().verbose(
@@ -509,7 +547,25 @@ const applyPostProcessSuccess = (
     "model:",
     metadata.postProcessModel,
   );
-  return nextTranscript;
+};
+
+const applyPostProcessSuccess = (
+  genOutput: GenerateTextOutput,
+  processedTranscript: string,
+  metadata: PostProcessMetadata,
+  warnings: string[],
+  postprocessStart: number,
+  previousEditFailureCount: number | null | undefined,
+): string => {
+  recordPostProcessDuration(metadata, postprocessStart);
+  getLogger().verbose("LLM raw output length:", genOutput.text.length);
+  const parseResult = resolvePostProcessedTranscript(
+    genOutput.text,
+    processedTranscript,
+  );
+  recordReplyOutcome(parseResult, metadata, warnings, previousEditFailureCount);
+  recordReplyProvenance(genOutput, metadata);
+  return parseResult.transcript;
 };
 
 const redactTranscriptContent = (text: string, transcript?: string): string => {
@@ -651,31 +707,167 @@ const recordFastStyleTruncation = (
  * Returns the styled text and its own duration, or null when the tone has no
  * local transform or the transform threw.
  */
-export const applyFastLocalStyle = ({
-  rawTranscript,
-  toneId,
-  metadata,
-  warnings,
-  reason,
-  dictionaryTerms,
-}: {
+const markLocalModeUnsupported = (
+  metadata: PostProcessMetadata,
+  reason: NonNullable<PostProcessMetadata["postProcessUnsupportedLocalReason"]>,
+): void => {
+  metadata.postProcessUnsupportedLocal = true;
+  metadata.postProcessUnsupportedLocalReason = reason;
+};
+
+/** Everything one local styling attempt needs to read, in one place. */
+type LocalStyleAttempt = {
   rawTranscript: string;
   toneId: Nullable<string>;
-  metadata: PostProcessMetadata;
-  warnings: string[];
-  reason: "no-llm" | "llm-failed" | "short-input";
-  dictionaryTerms?: readonly string[];
-}): { styled: string; fastDurationMs: number } | null => {
-  if (!canApplyFastStyle(toneId)) return null;
+  customProfileId: string | null;
+  state: AppState;
+  dictionaryTerms: readonly string[] | undefined;
+  reason: string;
+  language: string;
+};
 
-  const startedAt = performance.now();
-  let styled: string;
+const applyEngineStyle = ({
+  rawTranscript,
+  toneId,
+  customProfileId,
+  state,
+  dictionaryTerms,
+  reason,
+  language,
+}: LocalStyleAttempt): { styled: string | null; failed: boolean } => {
   try {
-    styled = applyFastStyle(rawTranscript, toneId ?? null, { dictionaryTerms });
+    return {
+      styled:
+        applyLocalStyleToTone(
+          rawTranscript,
+          toneId,
+          state.settings.localStyleProfiles,
+          { dictionaryTerms, language },
+          customProfileId,
+        )?.text ?? null,
+      failed: false,
+    };
+  } catch (error) {
+    getLogger().warning(
+      `Local style engine failed for tone=${toneId}, reason=${reason}: ${error}`,
+    );
+    return { styled: null, failed: true };
+  }
+};
+
+const applyLegacyFastStyle = (
+  rawTranscript: string,
+  toneId: Nullable<string>,
+  dictionaryTerms: readonly string[] | undefined,
+  reason: string,
+): string | null => {
+  if (!canApplyFastStyle(toneId)) return null;
+  try {
+    return applyFastStyle(rawTranscript, toneId ?? null, { dictionaryTerms });
   } catch (error) {
     getLogger().warning(
       `Fast local style failed for tone=${toneId}, reason=${reason}: ${error}`,
     );
+    return null;
+  }
+};
+
+const isLocalLanguageSupported = (
+  language: string,
+  metadata: PostProcessMetadata,
+  reason: string,
+): boolean => {
+  if (isEnglishSanitizeLanguage(language)) return true;
+  if (reason === "local-mode") {
+    markLocalModeUnsupported(metadata, "language");
+  }
+  return false;
+};
+
+const resolveStyledText = (
+  attempt: LocalStyleAttempt,
+): { styled: string | null; failed: boolean } => {
+  const engine = applyEngineStyle(attempt);
+  if (engine.styled !== null || attempt.reason === "local-mode") return engine;
+  return {
+    styled: applyLegacyFastStyle(
+      attempt.rawTranscript,
+      attempt.toneId,
+      attempt.dictionaryTerms,
+      attempt.reason,
+    ),
+    failed: engine.failed,
+  };
+};
+
+const reportMissingStyle = (
+  metadata: PostProcessMetadata,
+  reason: string,
+  toneId: Nullable<string>,
+  failed: boolean,
+): void => {
+  if (reason !== "local-mode") return;
+  markLocalModeUnsupported(metadata, failed ? "error" : "style");
+  getLogger().warning(
+    failed
+      ? `Local mode failed to style tone=${toneId}`
+      : `Local mode has no local profile for tone=${toneId}`,
+  );
+};
+
+const reportEmptyStyle = (
+  metadata: PostProcessMetadata,
+  reason: string,
+  toneId: Nullable<string>,
+): void => {
+  if (reason === "local-mode") {
+    markLocalModeUnsupported(metadata, "empty");
+  }
+  getLogger().warning(
+    `Fast local style produced no output for tone=${toneId}, reason=${reason}`,
+  );
+};
+
+type LocalStyleRequest = {
+  rawTranscript: string;
+  toneId: Nullable<string>;
+  metadata: PostProcessMetadata;
+  warnings: string[];
+  reason: "no-llm" | "llm-failed" | "short-input" | "local-mode";
+  dictionaryTerms?: readonly string[];
+  /** The dictation language. The local rules are English-only. */
+  language: string;
+};
+
+const buildFastLocalStyle = ({
+  rawTranscript,
+  toneId,
+  metadata,
+  dictionaryTerms,
+  reason,
+  language,
+}: LocalStyleRequest): { styled: string; fastDurationMs: number } | null => {
+  const state = getAppState();
+  // The provider path styles with the default tone when no style is set, so the
+  // local path has to resolve the same one or the dictation comes back raw.
+  const effectiveToneId = resolveEffectiveToneId(toneId);
+  const tone = getToneById(state, effectiveToneId);
+  const customProfileId =
+    tone?.localProfileId ?? parseLocalProfileToneId(effectiveToneId);
+
+  const startedAt = performance.now();
+  const { styled, failed } = resolveStyledText({
+    rawTranscript,
+    toneId: effectiveToneId,
+    customProfileId,
+    state,
+    dictionaryTerms,
+    reason,
+    language,
+  });
+
+  if (styled === null) {
+    reportMissingStyle(metadata, reason, effectiveToneId, failed);
     return null;
   }
 
@@ -689,14 +881,21 @@ export const applyFastLocalStyle = ({
   // raw transcript when no provider is configured, the provider request when
   // one is.
   if (styled.trim().length === 0) {
-    getLogger().warning(
-      `Fast local style produced no output for tone=${toneId}, reason=${reason}`,
-    );
+    reportEmptyStyle(metadata, reason, effectiveToneId);
     return null;
   }
 
-  const fastDurationMs = Math.round(performance.now() - startedAt);
-  metadata.postProcessMode = "fast";
+  return {
+    styled,
+    fastDurationMs: Math.round(performance.now() - startedAt),
+  };
+};
+
+const recordFastLocalStyle = (
+  { rawTranscript, toneId, metadata, warnings, reason }: LocalStyleRequest,
+  fastDurationMs: number,
+): void => {
+  metadata.postProcessMode = reason === "local-mode" ? "local" : "fast";
   metadata.postProcessModel = null;
   metadata.postprocessDurationMs = fastDurationMs;
   recordFastStyleTruncation(
@@ -708,7 +907,29 @@ export const applyFastLocalStyle = ({
   getLogger().info(
     `Fast local style applied for tone=${toneId}, reason=${reason}, in ${fastDurationMs}ms`,
   );
-  return { styled, fastDurationMs };
+};
+
+export const applyFastLocalStyle = (
+  request: LocalStyleRequest,
+): { styled: string; fastDurationMs: number } | null => {
+  // The rules delete words that are fillers in English and content elsewhere,
+  // so a non-English dictation must never reach them. The short-input router
+  // already checked this; the provider-less and provider-failure paths did not,
+  // which is the same bug in a different caller.
+  if (
+    !isLocalLanguageSupported(
+      request.language,
+      request.metadata,
+      request.reason,
+    )
+  ) {
+    return null;
+  }
+
+  const result = buildFastLocalStyle(request);
+  if (result === null) return null;
+  recordFastLocalStyle(request, result.fastDurationMs);
+  return result;
 };
 
 const runPostProcessingRequest = async ({
@@ -731,7 +952,7 @@ const runPostProcessingRequest = async ({
     genProvider,
   });
 
-  const dictationLanguage = await resolvePostProcessingLanguage(
+  const dictationLanguage = await resolvePromptLanguage(
     state,
     dictationLanguageOverride,
   );
@@ -799,7 +1020,8 @@ const runPostProcessingRequest = async ({
       metadata,
       warnings,
       reason: "llm-failed",
-      dictionaryTerms: getFastStyleDictionaryTerms(state),
+      dictionaryTerms: collectStyleDictionaryTerms(state),
+      language: dictationLanguage,
     });
     if (fast !== null) {
       recordPostProcessFailure(
@@ -841,79 +1063,232 @@ const runPostProcessingRequest = async ({
   }
 };
 
-const applyPostProcessing = async (
+const pushLocalUnsupportedWarning = (
+  reason: PostProcessMetadata["postProcessUnsupportedLocalReason"],
+  warnings: string[],
+): void => {
+  // Each branch keeps its own literal defaultMessage so the extractor ships
+  // these strings instead of dropping them as a computed value.
+  switch (reason) {
+    case "language":
+      warnings.push(
+        getIntl().formatMessage({
+          id: "local_styling_supports_english_only_so_this_dictation_was_le",
+          defaultMessage:
+            "Local styling supports English only, so this dictation was left unchanged.",
+        }),
+      );
+      return;
+    case "style":
+      warnings.push(
+        getIntl().formatMessage({
+          id: "this_style_needs_a_provider_so_the_transcript_was_left_uncha",
+          defaultMessage:
+            "This style needs a provider, so the transcript was left unchanged.",
+        }),
+      );
+      return;
+    case "error":
+      warnings.push(
+        getIntl().formatMessage({
+          id: "local_styling_failed_so_the_transcript_was_left_unchanged",
+          defaultMessage:
+            "Local styling failed, so the transcript was left unchanged.",
+        }),
+      );
+      return;
+    default:
+      warnings.push(
+        getIntl().formatMessage({
+          id: "local_styling_removed_the_whole_transcript_so_the_original_t",
+          defaultMessage:
+            "Local styling removed the whole transcript, so the original text was kept.",
+        }),
+      );
+  }
+};
+
+type RoutablePostProcessInput = Pick<
+  PostProcessInput,
+  "rawTranscript" | "toneId" | "onPolishStart"
+> & { dictationLanguage: string };
+
+const applyLocalModePostProcessing = (
   {
     rawTranscript,
     toneId,
     dictationLanguage,
-    postProcessEditFailureCount,
     onPolishStart,
-  }: PostProcessInput,
+  }: RoutablePostProcessInput,
   state: AppState,
-  gen: ReturnType<typeof getGenerateTextRepo>,
   metadata: PostProcessMetadata,
   warnings: string[],
-): Promise<string> => {
-  const tone = getToneById(state, toneId);
-  if (tone?.shouldDisablePostProcessing) {
-    getLogger().info(`Post-processing disabled for tone=${toneId}`);
-    metadata.postProcessMode = "none";
-    return rawTranscript;
-  }
-  if (!gen.repo) {
-    const fast = applyFastLocalStyle({
-      rawTranscript,
-      toneId,
-      metadata,
-      warnings,
-      reason: "no-llm",
-      dictionaryTerms: getFastStyleDictionaryTerms(state),
-    });
-    if (fast !== null) {
-      onPolishStart?.();
-      return fast.styled;
-    }
-    getLogger().info("No post-processing repo configured, skipping");
-    metadata.postProcessMode = "none";
-    return rawTranscript;
-  }
+): string => {
   onPolishStart?.();
+  const local = applyFastLocalStyle({
+    rawTranscript,
+    toneId,
+    metadata,
+    warnings,
+    reason: "local-mode",
+    dictionaryTerms: collectStyleDictionaryTerms(state),
+    language: dictationLanguage,
+  });
+  if (local !== null) return local.styled;
+
+  pushLocalUnsupportedWarning(
+    metadata.postProcessUnsupportedLocalReason,
+    warnings,
+  );
+  metadata.postProcessMode = "none";
+  return rawTranscript;
+};
+
+const applyNoProviderFallback = (
+  {
+    rawTranscript,
+    toneId,
+    dictationLanguage,
+    onPolishStart,
+  }: RoutablePostProcessInput,
+  state: AppState,
+  metadata: PostProcessMetadata,
+  warnings: string[],
+): string => {
+  const fast = applyFastLocalStyle({
+    rawTranscript,
+    toneId,
+    metadata,
+    warnings,
+    reason: "no-llm",
+    dictionaryTerms: collectStyleDictionaryTerms(state),
+    language: dictationLanguage,
+  });
+  if (fast !== null) {
+    onPolishStart?.();
+    return fast.styled;
+  }
+  getLogger().info("No post-processing repo configured, skipping");
+  metadata.postProcessMode = "none";
+  return rawTranscript;
+};
+
+const applyShortInputRoute = (
+  { rawTranscript, toneId, dictationLanguage }: RoutablePostProcessInput,
+  state: AppState,
+  metadata: PostProcessMetadata,
+  warnings: string[],
+): string | null => {
   // A short English dictation in a prose style is styled by the local
   // transforms instead of the provider. The request carries the whole style
   // prompt and a reasoning-token floor, so the round trip costs the same for
   // three words as for three paragraphs; for three words it buys very little.
   // The decision and its reason are logged because the row records what ran,
   // not why.
-  // The import path knows the file's language; a live dictation carries it on
-  // the state, resolved the same way the transcription call resolved it.
-  const language = dictationLanguage ?? getMyDictationLanguage(state);
+  // The import path knows the file's language; a live dictation carries the
+  // language the router resolved, the same way the transcription call did.
   const route = resolvePostProcessingRoute({
     transcript: rawTranscript,
     toneId,
     enabled: state.settings.fastStyleShortDictationsEnabled,
-    language,
+    language: dictationLanguage,
   });
-  if (route.route === "local") {
-    getLogger().info(
-      `Short dictation styled locally (${route.reason}), skipping the provider for tone=${toneId}, language=${language}`,
-    );
-    const fast = applyFastLocalStyle({
-      rawTranscript,
-      toneId,
+  if (route.route !== "local") return null;
+
+  getLogger().info(
+    `Short dictation styled locally (${route.reason}), skipping the provider for tone=${toneId}, language=${dictationLanguage}`,
+  );
+  const fast = applyFastLocalStyle({
+    rawTranscript,
+    toneId,
+    metadata,
+    warnings,
+    reason: "short-input",
+    dictionaryTerms: collectStyleDictionaryTerms(state),
+    language: dictationLanguage,
+  });
+  // The local transform produced nothing usable (filler-only input, or a
+  // throw). The provider is still configured and the user asked it to style
+  // this dictation, so the request that was skipped is the fallback rather
+  // than handing back raw text.
+  if (fast !== null) return fast.styled;
+  getLogger().info(
+    "Short dictation produced no local output; falling back to the provider",
+  );
+  return null;
+};
+
+const applyPreProviderRoute = (
+  tone: Nullable<Tone>,
+  input: RoutablePostProcessInput,
+  state: AppState,
+  metadata: PostProcessMetadata,
+  warnings: string[],
+): string | null => {
+  if (tone?.shouldDisablePostProcessing) {
+    getLogger().info(`Post-processing disabled for tone=${input.toneId}`);
+    metadata.postProcessMode = "none";
+    return input.rawTranscript;
+  }
+  // A local style is an explicit on-device promise, so it runs locally even
+  // while API mode is selected. A local profile has no prompt, and a local
+  // style's prompt documents the on-device behaviour, so sending either to a
+  // provider would ask it to do nothing or to break the promise.
+  const localRequested =
+    state.settings.aiPostProcessing.mode === "local" ||
+    Boolean(tone?.localProfileId) ||
+    tone?.isLocalStyle === true;
+  if (!localRequested) return null;
+  return applyLocalModePostProcessing(input, state, metadata, warnings);
+};
+
+const applyPostProcessing = async (
+  input: PostProcessInput,
+  state: AppState,
+  metadata: PostProcessMetadata,
+  warnings: string[],
+): Promise<string> => {
+  const { rawTranscript, toneId, onPolishStart } = input;
+  // One resolution for every route. A keyboard-layout preference reaches the
+  // local rules as the language the keyboard reports rather than as a sentinel
+  // the English gate would reject. Every other preference passes through
+  // untouched, so a dictation in an unsupported language stays non-English.
+  const dictationLanguage = await resolveDictationLanguage(
+    state,
+    input.dictationLanguage,
+  );
+  const tone = getToneById(state, toneId);
+  const routed = applyPreProviderRoute(
+    tone,
+    { rawTranscript, toneId, dictationLanguage, onPolishStart },
+    state,
+    metadata,
+    warnings,
+  );
+  if (routed !== null) return routed;
+
+  // Built only now, because its construction warns about a missing provider
+  // key. A Local run never calls a provider, so that warning would be false.
+  const gen = getGenerateTextRepo();
+  warnings.push(...gen.warnings);
+
+  if (!gen.repo) {
+    return applyNoProviderFallback(
+      { rawTranscript, toneId, dictationLanguage, onPolishStart },
+      state,
       metadata,
       warnings,
-      reason: "short-input",
-      dictionaryTerms: getFastStyleDictionaryTerms(state),
-    });
-    // The local transform produced nothing usable (filler-only input, or a
-    // throw). The provider is still configured and the user asked it to style
-    // this dictation, so the request that was skipped is the fallback rather
-    // than handing back raw text.
-    if (fast !== null) return fast.styled;
-    getLogger().info(
-      "Short dictation produced no local output; falling back to the provider",
     );
   }
+  onPolishStart?.();
+  const shortInput = applyShortInputRoute(
+    { rawTranscript, toneId, dictationLanguage },
+    state,
+    metadata,
+    warnings,
+  );
+  if (shortInput !== null) return shortInput;
+
   return await runPostProcessingRequest({
     state,
     rawTranscript,
@@ -925,7 +1300,7 @@ const applyPostProcessing = async (
     genProvider: gen.provider,
     metadata,
     warnings,
-    previousEditFailureCount: postProcessEditFailureCount,
+    previousEditFailureCount: input.postProcessEditFailureCount,
   });
 };
 
@@ -937,13 +1312,9 @@ export const postProcessTranscript = async (
   const metadata: PostProcessMetadata = {};
   const warnings: string[] = [];
 
-  const gen = getGenerateTextRepo();
-  warnings.push(...gen.warnings);
-
   const transcript = await applyPostProcessing(
     input,
     state,
-    gen,
     metadata,
     warnings,
   );
@@ -1044,6 +1415,96 @@ const persistAudioSnapshot = async (
   }
 };
 
+type BuildTranscriptionParams = {
+  input: StoreTranscriptionInput;
+  transcriptionId: string;
+  audioSnapshot: TranscriptionAudioSnapshot | undefined;
+  warnings: string[];
+  recordingDurationMs: number | null;
+  transcriptionFailed: boolean;
+  createdAt: string;
+  createdByUserId: string;
+};
+
+/** What the transcription leg recorded: model, device, prompt and key. */
+const transcriptionLegFields = (
+  input: StoreTranscriptionInput,
+): Pick<
+  Transcription,
+  | "modelSize"
+  | "inferenceDevice"
+  | "sanitizedTranscript"
+  | "transcriptionPrompt"
+  | "transcriptionApiKeyId"
+  | "transcriptionMode"
+  | "transcriptionDurationMs"
+> => ({
+  modelSize: orNull(input.transcriptionMetadata.modelSize),
+  inferenceDevice: orNull(input.transcriptionMetadata.inferenceDevice),
+  sanitizedTranscript: orNull(input.sanitizedTranscript),
+  transcriptionPrompt: orNull(input.transcriptionMetadata.transcriptionPrompt),
+  transcriptionApiKeyId: orNull(
+    input.transcriptionMetadata.transcriptionApiKeyId,
+  ),
+  transcriptionMode: orNull(input.transcriptionMetadata.transcriptionMode),
+  transcriptionDurationMs: orNull(
+    input.transcriptionMetadata.transcriptionDurationMs,
+  ),
+});
+
+/** What the post-processing leg recorded, including its degraded sentinels. */
+const postProcessLegFields = (
+  input: StoreTranscriptionInput,
+): Pick<
+  Transcription,
+  | "postProcessPrompt"
+  | "postProcessApiKeyId"
+  | "postProcessMode"
+  | "postProcessDevice"
+  | "postProcessModel"
+  | "postProcessProvider"
+  | "postProcessFailed"
+  | "postProcessEditFailed"
+  | "postProcessEditFailureCount"
+  | "postProcessEditAutoRetryUsed"
+  | "postProcessEditRetryToneId"
+  | "postProcessEditRetryLanguageCode"
+  | "postProcessEditRetryClaimCount"
+  | "postProcessFallback"
+  | "postProcessError"
+  | "postprocessDurationMs"
+> => {
+  const metadata = input.postProcessMetadata;
+  return {
+    postProcessPrompt: orNull(metadata.postProcessPrompt),
+    postProcessApiKeyId: orNull(metadata.postProcessApiKeyId),
+    postProcessMode: orNull(metadata.postProcessMode),
+    postProcessDevice: orNull(metadata.postProcessDevice),
+    postProcessModel: orNull(metadata.postProcessModel),
+    postProcessProvider: orNull(metadata.postProcessProvider),
+    postProcessFailed: orNull(metadata.postProcessFailed),
+    postProcessEditFailed: orNull(metadata.postProcessEditFailed),
+    postProcessEditFailureCount: orNull(metadata.postProcessEditFailureCount),
+    postProcessEditAutoRetryUsed: orNull(metadata.postProcessEditAutoRetryUsed),
+    // Retry context is written only when a recovery pass claims the row.
+    postProcessEditRetryToneId: null,
+    postProcessEditRetryLanguageCode: null,
+    postProcessEditRetryClaimCount: null,
+    postProcessFallback: orNull(metadata.postProcessFallback),
+    postProcessError: orNull(metadata.postProcessError),
+    postprocessDurationMs: orNull(metadata.postprocessDurationMs),
+  };
+};
+
+/** The text a failed run stores in place of a transcript it never produced. */
+const storedTranscript = (
+  input: StoreTranscriptionInput,
+  transcriptionFailed: boolean,
+): string => {
+  if (transcriptionFailed) return "[Transcription Failed]";
+  return input.transcript ?? "";
+};
+
 const buildTranscriptionRecord = ({
   input,
   transcriptionId,
@@ -1053,59 +1514,17 @@ const buildTranscriptionRecord = ({
   transcriptionFailed,
   createdAt,
   createdByUserId,
-}: {
-  input: StoreTranscriptionInput;
-  transcriptionId: string;
-  audioSnapshot: TranscriptionAudioSnapshot | undefined;
-  warnings: string[];
-  recordingDurationMs: number | null;
-  transcriptionFailed: boolean;
-  createdAt: string;
-  createdByUserId: string;
-}): Transcription => ({
+}: BuildTranscriptionParams): Transcription => ({
   id: transcriptionId,
-  transcript: !transcriptionFailed
-    ? (input.transcript ?? "")
-    : "[Transcription Failed]",
+  transcript: storedTranscript(input, transcriptionFailed),
   createdAt,
   createdByUserId,
   isDeleted: false,
   audio: audioSnapshot,
   recordingDurationMs,
-  modelSize: orNull(input.transcriptionMetadata.modelSize),
-  inferenceDevice: orNull(input.transcriptionMetadata.inferenceDevice),
+  ...transcriptionLegFields(input),
   rawTranscript: input.rawTranscript ?? input.transcript ?? "",
-  sanitizedTranscript: orNull(input.sanitizedTranscript),
-  transcriptionPrompt: orNull(input.transcriptionMetadata.transcriptionPrompt),
-  postProcessPrompt: orNull(input.postProcessMetadata.postProcessPrompt),
-  transcriptionApiKeyId: orNull(
-    input.transcriptionMetadata.transcriptionApiKeyId,
-  ),
-  postProcessApiKeyId: orNull(input.postProcessMetadata.postProcessApiKeyId),
-  transcriptionMode: orNull(input.transcriptionMetadata.transcriptionMode),
-  postProcessMode: orNull(input.postProcessMetadata.postProcessMode),
-  postProcessDevice: orNull(input.postProcessMetadata.postProcessDevice),
-  postProcessModel: orNull(input.postProcessMetadata.postProcessModel),
-  postProcessProvider: orNull(input.postProcessMetadata.postProcessProvider),
-  postProcessFailed: input.postProcessMetadata.postProcessFailed ?? null,
-  postProcessEditFailed:
-    input.postProcessMetadata.postProcessEditFailed ?? null,
-  postProcessEditFailureCount:
-    input.postProcessMetadata.postProcessEditFailureCount ?? null,
-  postProcessEditAutoRetryUsed:
-    input.postProcessMetadata.postProcessEditAutoRetryUsed ?? null,
-  // Retry context is written only when a recovery pass claims the row.
-  postProcessEditRetryToneId: null,
-  postProcessEditRetryLanguageCode: null,
-  postProcessEditRetryClaimCount: null,
-  postProcessFallback: input.postProcessMetadata.postProcessFallback ?? null,
-  postProcessError: orNull(input.postProcessMetadata.postProcessError),
-  transcriptionDurationMs: orNull(
-    input.transcriptionMetadata.transcriptionDurationMs,
-  ),
-  postprocessDurationMs: orNull(
-    input.postProcessMetadata.postprocessDurationMs,
-  ),
+  ...postProcessLegFields(input),
   warnings: warnings.length > 0 ? warnings : null,
   remoteStatus: orNull(input.remoteStatus),
   remoteDeviceId: orNull(input.remoteDeviceId),
@@ -1402,10 +1821,26 @@ const getAudioSnapshotLossWarning = (input: {
   return null;
 };
 
-const persistStoredRow = async (
+/** A copy of the recorded samples, in the shape the snapshot command takes. */
+const snapshotSamples = (plan: StorePlan): number[] | Float32Array => {
+  // A payload that decoded without samples still needs a writable snapshot, and
+  // `slice` copies a Float32Array into another Float32Array, so no boxed
+  // number[] is allocated on the way to `encodeRecordedAudio`, which packs the
+  // samples into f32 bytes either way.
+  return plan.input.audio.samples?.slice() ?? [];
+};
+
+/**
+ * Decide whether this run stores its audio, write the snapshot when it does,
+ * and report the warning when a snapshot the user asked for is not there.
+ */
+const prepareStoreAudio = async (
   plan: StorePlan,
-): Promise<StoreTranscriptionOutput> => {
-  const { input, lease, rate, sampleCount, transcriptionFailed } = plan;
+): Promise<{
+  audioSnapshot: TranscriptionAudioSnapshot | undefined;
+  warnings: string[];
+}> => {
+  const { rate, sampleCount, transcriptionFailed } = plan;
   const { preserveAudioOnFailure } = readStoragePreferences(plan.state);
   const persistAudio = shouldPersistAudioSnapshot({
     rate,
@@ -1413,16 +1848,12 @@ const persistStoredRow = async (
     transcriptionFailed,
     preserveAudioOnFailure,
   });
-  const recordingDurationMs = getRecordingDurationMs(sampleCount, rate);
-  const payloadSamples = Array.isArray(input.audio.samples)
-    ? input.audio.samples.slice()
-    : Array.from(input.audio.samples ?? []);
   const audioSnapshot = persistAudio
     ? await persistAudioSnapshot(
         plan.transcriptionId,
-        payloadSamples,
+        snapshotSamples(plan),
         rate,
-        lease,
+        plan.lease,
       )
     : undefined;
   const audioLossWarning = getAudioSnapshotLossWarning({
@@ -1434,52 +1865,73 @@ const persistStoredRow = async (
     sampleCount,
   });
   const warnings =
-    audioLossWarning && !input.warnings.includes(audioLossWarning)
-      ? [...input.warnings, audioLossWarning]
-      : input.warnings;
+    audioLossWarning && !plan.input.warnings.includes(audioLossWarning)
+      ? [...plan.input.warnings, audioLossWarning]
+      : plan.input.warnings;
+  return { audioSnapshot, warnings };
+};
 
-  const transcription = buildTranscriptionRecord({
-    input,
-    transcriptionId: plan.transcriptionId,
-    audioSnapshot,
-    warnings,
-    recordingDurationMs,
-    transcriptionFailed,
-    createdAt: input.createdAt ?? dayjs().toISOString(),
-    createdByUserId: getMyEffectiveUserId(plan.state),
-  });
-
-  const storedTranscription = await persistTranscription(transcription, lease);
-  if (!storedTranscription) {
-    if (audioSnapshot) {
-      // Housekeeping, deliberately not awaited. The pill goes idle as soon as
-      // the transcript is inserted, so it accepts clicks while the stop path is
-      // still unwinding; a click in that gap is taken natively and then dropped.
-      // A sweep that hangs would hold the session locked for as long as it
-      // takes, so it runs on its own and the row is already durable.
-      plan.deferWriteReleaseUntil(purgeStaleAudioSnapshots(lease));
-    }
-    return EMPTY_STORE_RESULT;
-  }
-
-  // `transcription_create` commits this row, its live usage event, and the
-  // profile counters in one SQLite transaction. Refreshing frontend state and
-  // notifying the heatmap are presentation work only. Keep them detached while
-  // the stop path remains locked; the next dashboard refresh can read the
-  // durable profile and activity aggregate if this refresh fails or the app exits.
+/**
+ * `transcription_create` commits this row, its live usage event, and the
+ * profile counters in one SQLite transaction. Refreshing frontend state and
+ * notifying the heatmap are presentation work only. Keep them detached while
+ * the stop path remains locked; the next dashboard refresh can read the durable
+ * profile and activity aggregate if this refresh fails or the app exits.
+ */
+const schedulePostSaveWork = (
+  plan: StorePlan,
+  storedTranscription: Transcription,
+): void => {
   if (
     shouldRefreshUsageAfterSave({
       wordsAdded: plan.wordsAdded,
-      transcriptionFailed,
+      transcriptionFailed: plan.transcriptionFailed,
       remoteStatus: storedTranscription.remoteStatus,
     })
   ) {
     plan.deferWriteReleaseUntil(refreshUsageAfterSavedTranscription());
   }
-  plan.deferWriteReleaseUntil(purgeStaleAudioSnapshots(lease));
+  plan.deferWriteReleaseUntil(purgeStaleAudioSnapshots(plan.lease));
+};
 
+/**
+ * A row the store refused. Housekeeping is deliberately not awaited: the pill
+ * goes idle as soon as the transcript is inserted, so it accepts clicks while
+ * the stop path is still unwinding; a click in that gap is taken natively and
+ * then dropped. A sweep that hangs would hold the session locked for as long as
+ * it takes, so it runs on its own.
+ */
+const abandonStoredRow = (
+  plan: StorePlan,
+  audioSnapshot: TranscriptionAudioSnapshot | undefined,
+): StoreTranscriptionOutput => {
+  if (audioSnapshot) {
+    plan.deferWriteReleaseUntil(purgeStaleAudioSnapshots(plan.lease));
+  }
+  return EMPTY_STORE_RESULT;
+};
+
+const persistStoredRow = async (
+  plan: StorePlan,
+): Promise<StoreTranscriptionOutput> => {
+  const { input, lease, rate, sampleCount, transcriptionFailed } = plan;
+  const { audioSnapshot, warnings } = await prepareStoreAudio(plan);
+  const transcription = buildTranscriptionRecord({
+    input,
+    transcriptionId: plan.transcriptionId,
+    audioSnapshot,
+    warnings,
+    recordingDurationMs: getRecordingDurationMs(sampleCount, rate),
+    transcriptionFailed,
+    createdAt: input.createdAt ?? dayjs().toISOString(),
+    createdByUserId: getMyEffectiveUserId(plan.state),
+  });
+  const storedTranscription = await persistTranscription(transcription, lease);
+  if (!storedTranscription) {
+    return abandonStoredRow(plan, audioSnapshot);
+  }
+  schedulePostSaveWork(plan, storedTranscription);
   recordProviderTiming(input, lease);
-
   return { transcription: storedTranscription, wordCount: plan.wordsAdded };
 };
 

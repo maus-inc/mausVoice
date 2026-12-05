@@ -1,0 +1,412 @@
+import {
+  applyDictionaryCasing,
+  applyFastStyleFormatting,
+  capitalizeCalendarWords,
+} from "../fast-style.utils";
+import {
+  BULLETS_TONE_ID,
+  CHAT_TONE_ID,
+  EMAIL_TONE_ID,
+  NOTES_TONE_ID,
+  POLISHED_TONE_ID,
+  PROMPT_TONE_ID,
+} from "../tone.utils";
+import { runLocalCorrections } from "./corrections.utils";
+import type {
+  LocalStyleFormat,
+  LocalStyleProfile,
+  LocalStyleProfilesConfig,
+} from "./local-style.types";
+import {
+  emptyLocalStyleProfilesConfig,
+  resolveLocalStyleProfileForTone,
+} from "./profiles.utils";
+import {
+  findProtectedSpans,
+  INLINE_CODE_SOURCE,
+  withMaskedInlineCode,
+} from "./protected-spans.utils";
+import { sentenceSpans } from "./sentences.utils";
+
+const capitalizeCalendarWordsOutsideProtected = (
+  text: string,
+  dictionaryTerms: readonly string[],
+): string => {
+  const spans = findProtectedSpans(text, dictionaryTerms);
+  if (spans.length === 0) return capitalizeCalendarWords(text);
+  let out = "";
+  let cursor = 0;
+  for (const span of spans) {
+    out += capitalizeCalendarWords(text.slice(cursor, span.start));
+    out += text.slice(span.start, span.end);
+    cursor = span.end;
+  }
+  return out + capitalizeCalendarWords(text.slice(cursor));
+};
+
+const FORMAT_TO_TONE: Readonly<Record<LocalStyleFormat, string>> = {
+  prose: POLISHED_TONE_ID,
+  email: EMAIL_TONE_ID,
+  chat: CHAT_TONE_ID,
+  prompt: PROMPT_TONE_ID,
+  bullets: BULLETS_TONE_ID,
+  notes: NOTES_TONE_ID,
+};
+
+export type LocalStyleOptions = {
+  dictionaryTerms?: readonly string[];
+  /**
+   * The dictation language. The punctuation cues are English-only, so a
+   * non-English dictation skips that pass instead of having English sentence
+   * boundaries written into it.
+   */
+  language?: string;
+};
+
+export type LocalStyleResult = {
+  text: string;
+  /** Rule ids that changed the text, in the order they first fired. */
+  ruleIds: readonly string[];
+};
+
+const LIST_LINE_RE = /^(?:[-*•]|\d+\.)\s+/u;
+/** A checklist item, in either state. A checked item is an action too. */
+const TASK_ITEM_RE = /^- \[[ xX]\]/u;
+const isTaskItem = (line: string): boolean => TASK_ITEM_RE.test(line);
+const NOTE_HEADING_RE = /^(?:Notes|Actions)$/u;
+
+const bodyLines = (text: string, skipHeadings: boolean): string[] =>
+  text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .filter((line) => !skipHeadings || !NOTE_HEADING_RE.test(line));
+
+/**
+ * Whether the text is already a list. A second run must not re-bullet a list,
+ * because the sentence splitter reads "1. Buy milk" as prose and would fold
+ * every item into one. Preserving a list is also the correct behaviour for a
+ * speaker who dictated one. Notes also carry `Notes` and `Actions` headings, so
+ * those lines are not list items to be re-bulleted.
+ */
+const isAlreadyStructuredList = (
+  text: string,
+  skipHeadings = false,
+): boolean => {
+  const lines = bodyLines(text, skipHeadings);
+  return lines.length > 0 && lines.every((line) => LIST_LINE_RE.test(line));
+};
+
+/** Notes carry `Notes` and `Actions` lines, and a second pass must not add them twice. */
+const hasNoteHeadings = (text: string): boolean =>
+  splitCodeFences(text).some(
+    (segment, index) =>
+      index % 2 === 0 &&
+      segment.split("\n").some((line) => NOTE_HEADING_RE.test(line.trim())),
+  );
+
+const FENCE_RUN_RE = /`{3,}/gu;
+
+/**
+ * Split into prose and fenced segments, alternating, so an odd index is always
+ * a fence. A fence closes on a run at least as long as the one that opened it,
+ * per CommonMark, so a four-backtick block may hold a three-backtick line. An
+ * unclosed run is prose, as it always was.
+ */
+const splitCodeFences = (text: string): string[] => {
+  const segments: string[] = [];
+  let cursor = 0;
+  let openLength = 0;
+  for (const run of text.matchAll(FENCE_RUN_RE)) {
+    const start = run.index ?? 0;
+    const length = run[0].length;
+    if (openLength === 0) {
+      openLength = length;
+      segments.push(text.slice(cursor, start));
+      cursor = start;
+    } else if (length >= openLength) {
+      segments.push(text.slice(cursor, start + length));
+      cursor = start + length;
+      openLength = 0;
+    }
+  }
+  if (openLength > 0) {
+    segments.push(`${segments.pop() ?? ""}${text.slice(cursor)}`);
+    return segments;
+  }
+  segments.push(text.slice(cursor));
+  return segments;
+};
+
+/**
+ * Run `transform` over the prose around each fenced block and keep the block
+ * byte for byte. A formatter that folds a snippet's line breaks, or a boundary
+ * pass that appends a stop after it, corrupts text the speaker dictated exactly.
+ */
+const mapAroundCodeFences = (
+  text: string,
+  transform: (segment: string) => string,
+): string => {
+  const segments = splitCodeFences(text);
+  if (segments.length === 1) return transform(text);
+  return segments
+    .map((segment, index) => (index % 2 === 1 ? segment : transform(segment)))
+    .filter((segment) => segment.length > 0)
+    .join("\n\n");
+};
+
+/** An inline code span, which a prose pass must leave alone the way it leaves a fence. */
+const INLINE_CODE_RE = new RegExp(`(${INLINE_CODE_SOURCE})`, "gu");
+
+/**
+ * Run `transform` over the text between inline code spans and keep each span
+ * byte for byte. The protected-span contract classifies both fences and inline
+ * spans as code, so a casing pass has no business inside either.
+ */
+const mapOutsideInlineCode = (
+  text: string,
+  transform: (prose: string) => string,
+): string => {
+  const segments = text.split(INLINE_CODE_RE);
+  if (segments.length === 1) return transform(text);
+  return segments
+    .map((segment, index) => (index % 2 === 1 ? segment : transform(segment)))
+    .join("");
+};
+
+/**
+ * Run a pass over the prose only, with the surrounding whitespace trimmed so
+ * the join that rebuilds the text supplies one blank line around each fence.
+ */
+const mapProseOnly = (
+  text: string,
+  transform: (prose: string) => string,
+): string =>
+  mapAroundCodeFences(text, (segment) => {
+    const prose = segment.trim();
+    return prose ? mapOutsideInlineCode(prose, transform) : "";
+  });
+
+/**
+ * One line per sentence, split on the same spans the correction pass uses, so
+ * a title or a clock time does not open a paragraph. The generic splitter reads
+ * a dot before a capital as a boundary, which turns "Dr. Smith arrived." into
+ * two lines.
+ */
+const applyParagraphMode = (
+  text: string,
+  mode: LocalStyleProfile["paragraphs"],
+  dictionaryTerms: readonly string[],
+): string => {
+  if (mode === "auto") return text;
+  // An inline span is code: neither the whitespace collapse nor the sentence
+  // split may reach inside it, and the spans are masked so a newline inside one
+  // is not read as a paragraph boundary.
+  return mapAroundCodeFences(text, (segment) => {
+    if (!segment.trim()) return "";
+    if (mode === "single") {
+      return mapOutsideInlineCode(segment, (prose) =>
+        prose.replace(/\s+/gu, " "),
+      ).trim();
+    }
+    return withMaskedInlineCode(segment, (masked) => {
+      const normalized = masked.replace(/\s+/gu, " ").trim();
+      if (!normalized) return "";
+      const spans = sentenceSpans(
+        normalized,
+        findProtectedSpans(normalized, dictionaryTerms),
+      );
+      return spans
+        .map((span) => normalized.slice(span.start, span.end).trim())
+        .filter(Boolean)
+        .join("\n");
+    });
+  });
+};
+
+/**
+ * Which lines belong to a fenced block, opener and closer included. A line
+ * carries as many runs as it holds, so a fence that opens and closes on one
+ * line closes again, and a closer after code on the same line clears the block.
+ */
+const fencedLines = (lines: readonly string[]): boolean[] => {
+  let openLength = 0;
+  return lines.map((line) => {
+    const runs = Array.from(
+      line.matchAll(FENCE_RUN_RE),
+      (run) => run[0].length,
+    );
+    const belongs = openLength > 0 || runs.length > 0;
+    for (const length of runs) {
+      if (openLength === 0) openLength = length;
+      else if (length >= openLength) openLength = 0;
+    }
+    return belongs;
+  });
+};
+
+const applyListMarker = (
+  text: string,
+  marker: LocalStyleProfile["listMarker"],
+): string => {
+  let index = 0;
+  const lines = text.split("\n");
+  const fenced = fencedLines(lines);
+  return lines
+    .map((line, lineIndex) => {
+      // A fence holds code the speaker dictated exactly. A line in it that
+      // starts like a list item is part of the snippet, not an item to convert.
+      if (fenced[lineIndex]) return line;
+      // The counter restarts at each heading, so the two sections number
+      // separately. A checkbox is an action item that neither resets the count
+      // nor consumes a number.
+      if (NOTE_HEADING_RE.test(line.trim())) {
+        index = 0;
+        return line;
+      }
+      if (isTaskItem(line)) return line;
+      const item = LIST_LINE_RE.exec(line);
+      if (!item) return line;
+      const body = line.slice(item[0].length);
+      if (marker !== "numbered") return `- ${body}`;
+      // A list that already carries numbers counts too, so a mixed list keeps
+      // one sequence instead of repeating "1.".
+      index += 1;
+      return `${index}. ${body}`;
+    })
+    .join("\n");
+};
+
+type NoteItem = { text: string; isAction: boolean };
+
+/**
+ * The notes formatter sorts lines into notes and actions, so a fenced block has
+ * to be one item: a line inside it that looks like a checkbox is part of the
+ * snippet, and the blank lines inside it are layout the speaker dictated.
+ */
+const noteItems = (text: string): NoteItem[] => {
+  const items: NoteItem[] = [];
+  splitCodeFences(text).forEach((segment, segmentIndex) => {
+    if (segmentIndex % 2 === 1) {
+      items.push({ text: segment, isAction: false });
+      return;
+    }
+    for (const line of segment.split("\n")) {
+      const item = line.trim();
+      if (!item) continue;
+      items.push({ text: item, isAction: isTaskItem(item) });
+    }
+  });
+  return items;
+};
+
+const applyNoteHeadings = (text: string): string => {
+  // Each item is sorted on its own, so a note that follows an action stays a
+  // note, and the order inside each section is the order it was dictated in.
+  const items = noteItems(text);
+  const notes = items.filter((item) => !item.isAction).map((item) => item.text);
+  const actions = items
+    .filter((item) => item.isAction)
+    .map((item) => item.text);
+  const parts: string[] = [];
+  if (notes.length > 0) parts.push(`Notes\n${notes.join("\n")}`);
+  if (actions.length > 0) parts.push(`Actions\n${actions.join("\n")}`);
+  return parts.join("\n\n");
+};
+
+/**
+ * Apply a profile to one dictation.
+ *
+ * The correction layer runs first, honouring every category switch, and the
+ * tone's formatting runs second on the cleaned text. Formatting never cleans
+ * again, so a profile that switched a category off does not get it back.
+ */
+export const applyLocalStyle = (
+  raw: string,
+  profile: LocalStyleProfile,
+  options: LocalStyleOptions = {},
+): LocalStyleResult => {
+  const trimmed = raw.trim();
+  if (!trimmed) return { text: trimmed, ruleIds: [] };
+
+  const dictionaryTerms = options.dictionaryTerms ?? [];
+  const corrections: string[] = [];
+  const corrected = mapAroundCodeFences(trimmed, (segment) => {
+    if (!segment.trim()) return "";
+    const result = runLocalCorrections(segment, profile, dictionaryTerms, {
+      language: options.language,
+    });
+    corrections.push(...result.ruleIds);
+    return result.text;
+  });
+  const ruleIds = [...new Set(corrections)];
+  if (!corrected.trim()) return { text: corrected, ruleIds };
+
+  const structured = profile.format === "bullets" || profile.format === "notes";
+  const noteHeadings = profile.format === "notes" && profile.headings;
+  const alreadyStructured =
+    structured && isAlreadyStructuredList(corrected, noteHeadings);
+  let formatted = alreadyStructured
+    ? corrected
+    : mapAroundCodeFences(corrected, (segment) => {
+        if (!segment.trim()) return "";
+        // The structured check above sees the whole dictation, so one fenced
+        // block anywhere makes it false. A segment that is already a list on
+        // its own must still keep its items instead of folding into one.
+        if (structured && isAlreadyStructuredList(segment, noteHeadings)) {
+          return segment.trim();
+        }
+        return withMaskedInlineCode(segment, (masked) =>
+          applyFastStyleFormatting(masked, FORMAT_TO_TONE[profile.format]),
+        );
+      });
+
+  if (profile.format === "bullets") {
+    formatted = applyListMarker(formatted, profile.listMarker);
+  } else if (profile.format === "notes") {
+    // A dictation that is all actions is still a list, so the heading check is
+    // about the headings themselves rather than about the list shape.
+    if (noteHeadings && !hasNoteHeadings(formatted)) {
+      formatted = applyNoteHeadings(formatted);
+    }
+    formatted = applyListMarker(formatted, profile.listMarker);
+  } else if (profile.format === "prose") {
+    formatted = applyParagraphMode(
+      formatted,
+      profile.paragraphs,
+      dictionaryTerms,
+    );
+  }
+
+  // A fence is code, so neither the calendar pass nor the dictionary may reach
+  // inside it: changing the case of an identifier the speaker dictated breaks
+  // the snippet.
+  const withCalendar = mapProseOnly(formatted, (prose) =>
+    capitalizeCalendarWordsOutsideProtected(prose, dictionaryTerms),
+  );
+  const withDictionary = mapProseOnly(withCalendar, (prose) =>
+    applyDictionaryCasing(prose, dictionaryTerms),
+  );
+  return { text: withDictionary, ruleIds };
+};
+
+/**
+ * The local result for a tone, or null when the tone has no deterministic
+ * local implementation. Null is the honest answer for a custom prompt, and the
+ * caller must report it rather than substituting another profile.
+ */
+export const applyLocalStyleToTone = (
+  raw: string,
+  toneId: string | null,
+  config: LocalStyleProfilesConfig | undefined,
+  options: LocalStyleOptions = {},
+  customProfileId?: string | null,
+): LocalStyleResult | null => {
+  const profile = resolveLocalStyleProfileForTone(
+    toneId,
+    config ?? emptyLocalStyleProfilesConfig(),
+    customProfileId,
+  );
+  if (!profile) return null;
+  return applyLocalStyle(raw, profile, options);
+};

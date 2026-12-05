@@ -1,20 +1,15 @@
-import { Brush, RefreshCw, Zap } from "lucide-react";
+import { Brush, RefreshCw } from "lucide-react";
 import { ProviderLogo } from "../../common/provider-logos/ProviderLogo";
-import { Alert, Box, Chip, Stack } from "@mui/material";
+import { Alert, Chip, Stack } from "@mui/material";
 import type { ApiKey, StylingMode } from "@maus-inc/types";
 import type { ChangeEvent } from "react";
 import { useEffect, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { produceAppState, useAppStore } from "../../../store";
 import type { ActionStatus } from "../../../types/state.types";
-import { getMyUserPreferences } from "../../../utils/user.utils";
-import {
-  setFastStyleShortDictationsEnabled,
-  setStylingMode,
-} from "../../../actions/user.actions";
+import { setStylingMode } from "../../../actions/user.actions";
 import { logOnRejection } from "../../../utils/promise.utils";
 import { getEffectiveStylingMode } from "../../../utils/feature.utils";
-import { isPostProcessingOff } from "../../../utils/post-processing.utils";
 import {
   apiKeyNeedsAttention,
   apiKeyNeedsReentry,
@@ -23,25 +18,18 @@ import {
 } from "../../../utils/api-key.utils";
 import { findPersonalApiKey } from "../../../utils/personal-use.utils";
 import { SegmentedControl } from "../../common/SegmentedControl";
-import {
-  AssistantJobGlyph,
-  PostProcessingJobGlyph,
-  TranscriptionJobGlyph,
-} from "../model-job-glyphs";
+import { AssistantJobGlyph, TranscriptionJobGlyph } from "../model-job-glyphs";
 import { SettingGroup, SettingRow, SettingToggleRow } from "../SettingRow";
 import { openAssistantModeDialog } from "../../../actions/assistant-mode.actions";
 import { setTipAction } from "../../onboarding/tip-actions";
 import { useSettingsFocus } from "../settings-highlight";
 import { useSettingsAvailability } from "../settings-availability";
-import { LocalStylingNotice } from "../../styling/LocalStylingNotice";
-import {
-  settingGlyphProps,
-  settingsRowLeadingSlotFloor,
-} from "../setting-row-chassis";
+import { settingGlyphProps } from "../setting-row-chassis";
 import {
   PersonalApiKeyDialog,
   type PersonalApiKeyProvider,
 } from "../PersonalApiKeyDialog";
+import { PostProcessingGroup } from "./PostProcessingGroup";
 
 const openDialog = (
   key: "aiTranscriptionDialogOpen" | "aiPostProcessingDialogOpen",
@@ -206,7 +194,6 @@ export default function AiModelsSettingsPage() {
     removedCloudModesCount,
     stylingMode,
     disableAutoStyleLoading,
-    fastStyleShortDictationsEnabled,
   ] = useAppStore(
     (state) =>
       [
@@ -235,26 +222,11 @@ export default function AiModelsSettingsPage() {
         state.voquillMigration.report?.removedModesReset.length ?? 0,
         getEffectiveStylingMode(state),
         state.local.disableAutoStyleLoading ?? false,
-        getMyUserPreferences(state)?.fastStyleShortDictationsEnabled ?? true,
       ] as const,
   );
 
-  // Sourced from the engine's own predicate rather than from the switch's
-  // stored preference: the notice describes what will run, and the preference
-  // only says what the user would like to run.
-  const postProcessingOff = useAppStore(isPostProcessingOff);
-
   const handleStylingModeChange = (value: StylingMode) => {
     logOnRejection(setStylingMode(value), "settings page: setStylingMode");
-  };
-
-  const handleToggleFastStyleShortDictations = (
-    event: ChangeEvent<HTMLInputElement>,
-  ) => {
-    logOnRejection(
-      setFastStyleShortDictationsEnabled(event.target.checked),
-      "settings page: setFastStyleShortDictationsEnabled",
-    );
   };
 
   const handleToggleAutoStyleLoading = (
@@ -300,59 +272,16 @@ export default function AiModelsSettingsPage() {
         />
       </SettingGroup>
 
-      <SettingGroup
-        title={<FormattedMessage defaultMessage="Post processing" />}
-      >
-        <SettingRow
-          settingKey="groq_api_key"
-          title={<FormattedMessage defaultMessage="Groq API key" />}
-          description={
-            <FormattedMessage defaultMessage="Your own Groq key, for transcription and text generation." />
-          }
-          icon={<ProviderLogo provider="groq" size={settingGlyphProps.size} />}
-          control={renderPersonalKeyChip(groqKey, apiKeysStatus)}
-          onClick={() => setKeyDialog("groq")}
-        />
-        <SettingRow
-          settingKey="ai_post_processing"
-          title={<FormattedMessage defaultMessage="AI post processing" />}
-          description={
-            <FormattedMessage defaultMessage="Cleanup and rewriting applied to dictated text before it is inserted." />
-          }
-          icon={<PostProcessingJobGlyph {...settingGlyphProps} />}
-          control={
-            postProcessingAttentionState ? (
-              <SelectedKeyAttentionChip state={postProcessingAttentionState} />
-            ) : undefined
-          }
-          onClick={() => openDialog("aiPostProcessingDialogOpen")}
-        />
-        {availability.fast_styling_for_short_dictations && (
-          <SettingToggleRow
-            settingKey="fast_styling_for_short_dictations"
-            title={
-              <FormattedMessage defaultMessage="Fast styling for short dictations" />
-            }
-            description={
-              <FormattedMessage defaultMessage="Style a word, a sentence, or about two sentences on your device instead of waiting for the post-processing provider. Longer dictations always use the provider." />
-            }
-            icon={<Zap {...settingGlyphProps} />}
-            checked={fastStyleShortDictationsEnabled}
-            onChange={handleToggleFastStyleShortDictations}
-          />
-        )}
-        {postProcessingOff && (
-          <Box sx={{ display: "flex", gap: 2, px: 2, py: 1.5 }}>
-            {/* The row's leading lane, held open so the notice starts on the
-                same column as the titles it explains. */}
-            <Box
-              aria-hidden
-              sx={{ width: settingsRowLeadingSlotFloor, flexShrink: 0 }}
-            />
-            <LocalStylingNotice />
-          </Box>
-        )}
-      </SettingGroup>
+      <PostProcessingGroup
+        groqKeyChip={renderPersonalKeyChip(groqKey, apiKeysStatus)}
+        attentionChip={
+          postProcessingAttentionState ? (
+            <SelectedKeyAttentionChip state={postProcessingAttentionState} />
+          ) : undefined
+        }
+        onOpenGroqKey={() => setKeyDialog("groq")}
+        onOpenDialog={() => openDialog("aiPostProcessingDialogOpen")}
+      />
 
       <SettingGroup title={<FormattedMessage defaultMessage="Assistant" />}>
         <SettingRow

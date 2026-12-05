@@ -1,0 +1,902 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { IntlProvider } from "react-intl";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  LOCAL_PROFILE_LIMIT,
+  type LocalStyleProfilesConfig,
+} from "../../utils/local-style/local-style.types";
+import { normalizeLocalStyleProfilesConfig } from "../../utils/local-style/profiles.utils";
+
+const {
+  setLocalStyleProfileOverridesMock,
+  setLocalStyleProfilesMock,
+  invokeMock,
+} = vi.hoisted(() => ({
+  setLocalStyleProfileOverridesMock: vi.fn(
+    (_toneId: string, _overrides: unknown): Promise<void> => Promise.resolve(),
+  ),
+  setLocalStyleProfilesMock: vi.fn(
+    (
+      _update:
+        | LocalStyleProfilesConfig
+        | ((current: LocalStyleProfilesConfig) => LocalStyleProfilesConfig),
+    ): Promise<void> => Promise.resolve(),
+  ),
+  invokeMock: vi.fn((_command: string): Promise<unknown> => Promise.resolve()),
+}));
+
+vi.mock("@tauri-apps/api/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tauri-apps/api/core")>();
+  return { ...actual, invoke: invokeMock };
+});
+
+vi.mock("react-intl", async (importOriginal) => {
+  const { reactIntlMockModule } =
+    await import("../../../test/helpers/react-intl-mock");
+  return reactIntlMockModule(importOriginal);
+});
+
+vi.mock("../../actions/user.actions", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../actions/user.actions")>();
+  return {
+    ...actual,
+    setLocalStyleProfileOverrides: setLocalStyleProfileOverridesMock,
+    setLocalStyleProfiles: setLocalStyleProfilesMock,
+  };
+});
+
+import { INITIAL_APP_STATE } from "../../state/app.state";
+import { KEYBOARD_LAYOUT_LANGUAGE } from "../../utils/language.utils";
+import { getAppState, setAppState } from "../../store";
+import {
+  LocalStyleProfilesSettings,
+  profileOptionLabel,
+} from "./LocalStyleProfilesSettings";
+import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
+
+ensureUiHarness();
+
+/** The config the action would have stored after the last edit. */
+let lastStoredProfiles: LocalStyleProfilesConfig | undefined;
+/** Each overrides write, resolved against the record the store held. */
+let overrideWrites: Array<{ toneId: string; overrides: unknown }> = [];
+
+let container: HTMLDivElement;
+let root: Root;
+
+const seed = (mutate?: (draft: typeof INITIAL_APP_STATE) => void) => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.toneById = {};
+  state.settings.localStyleProfiles = { builtIn: {}, custom: [] };
+  mutate?.(state);
+  setAppState(state, true);
+};
+
+const render = () =>
+  act(() => {
+    root.render(
+      createElement(
+        IntlProvider,
+        { locale: "en", messages: {} },
+        createElement(LocalStyleProfilesSettings),
+      ),
+    );
+  });
+
+const must = <T extends Element>(element: T | null, what: string): T => {
+  if (!element) throw new Error(`missing ${what}`);
+  return element;
+};
+
+const selectProfile = (name: string) => {
+  const combobox = must(
+    container.querySelector<HTMLElement>('[role="combobox"]'),
+    "profile select",
+  );
+  act(() => {
+    combobox.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+    );
+  });
+  const option = must(
+    Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
+      (candidate) => candidate.textContent?.includes(name),
+    ) ?? null,
+    `${name} option`,
+  );
+  act(() => option.click());
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  overrideWrites = [];
+  lastStoredProfiles = undefined;
+  setLocalStyleProfileOverridesMock.mockImplementation(
+    (toneId: string, update: unknown) => {
+      const stored = getAppState().settings.localStyleProfiles
+        .builtIn as Record<string, unknown>;
+      const current = stored[toneId] ?? {};
+      const overrides =
+        typeof update === "function"
+          ? (update as (value: unknown) => unknown)(current)
+          : update;
+      overrideWrites.push({ toneId, overrides });
+      return Promise.resolve();
+    },
+  );
+  setLocalStyleProfilesMock.mockImplementation((update) => {
+    const current = getAppState().settings.localStyleProfiles;
+    const next = typeof update === "function" ? update(current) : update;
+    lastStoredProfiles = next;
+    setAppState((draft) => {
+      draft.settings.localStyleProfiles = next;
+      return draft;
+    });
+    return Promise.resolve();
+  });
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+describe("profileOptionLabel", () => {
+  it("names the style the way the select does, and falls back to its id", () => {
+    const options = [
+      { value: "default", label: "Polished" },
+      { value: "local-custom-p1", label: "My style" },
+    ];
+
+    expect(profileOptionLabel(options, "local-custom-p1")).toBe("My style");
+    expect(profileOptionLabel(options, "default")).toBe("Polished");
+    expect(profileOptionLabel(options, "deleted-style")).toBe("deleted-style");
+  });
+});
+
+describe("LocalStyleProfilesSettings", () => {
+  it("turns off a cleanup category for the selected built-in style", () => {
+    seed();
+    render();
+
+    const input = must(
+      container.querySelector<HTMLInputElement>(
+        "#setting-local-style-fillers input",
+      ),
+      "filler words switch",
+    );
+    act(() => input.click());
+
+    expect(overrideWrites.at(-1)).toMatchObject({
+      toneId: "default",
+      overrides: expect.objectContaining({
+        cleanup: expect.objectContaining({ fillers: false }),
+      }),
+    });
+  });
+
+  it("creates a local profile and selects it", () => {
+    seed();
+    render();
+
+    const button = must(
+      Array.from(container.querySelectorAll("button")).find((candidate) =>
+        candidate.textContent?.includes("New profile"),
+      ) ?? null,
+      "new profile button",
+    );
+    act(() => button.click());
+
+    expect(lastStoredProfiles).toMatchObject({
+      custom: [
+        expect.objectContaining({
+          baseToneId: "default",
+          name: "My style",
+        }),
+      ],
+    });
+  });
+
+  it("explains the profile limit in text instead of a hover tooltip", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: Array.from({ length: LOCAL_PROFILE_LIMIT }, (_, index) => ({
+          id: `p${index}`,
+          name: `Style ${index}`,
+          baseToneId: "default",
+          overrides: {},
+        })),
+      };
+    });
+    render();
+
+    expect(container.textContent).toContain(
+      "You can keep up to {limit} local styles. Delete one to create another.",
+    );
+    const button = must(
+      Array.from(container.querySelectorAll("button")).find((candidate) =>
+        candidate.textContent?.includes("New profile"),
+      ) ?? null,
+      "new profile button",
+    );
+    expect(button.disabled).toBe(true);
+  });
+
+  it("stores only the changed field so the base style still applies", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          {
+            id: "p1",
+            name: "My profile",
+            baseToneId: "formal",
+            overrides: {},
+          },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "My profile",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+    });
+    render();
+
+    selectProfile("My profile");
+
+    const input = must(
+      container.querySelector<HTMLInputElement>(
+        "#setting-local-style-fillers input",
+      ),
+      "filler words switch",
+    );
+    act(() => input.click());
+
+    expect(lastStoredProfiles).toMatchObject({
+      custom: [
+        expect.objectContaining({
+          id: "p1",
+          baseToneId: "formal",
+          overrides: { cleanup: { fillers: false } },
+        }),
+      ],
+    });
+  });
+
+  it("resets a built-in profile to its defaults", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: { default: { cleanup: { fillers: false } } },
+        custom: [],
+      };
+    });
+    render();
+
+    const button = must(
+      Array.from(container.querySelectorAll("button")).find((candidate) =>
+        candidate.textContent?.includes("Reset"),
+      ) ?? null,
+      "reset button",
+    );
+    act(() => button.click());
+
+    expect(overrideWrites.at(-1)).toEqual({ toneId: "default", overrides: {} });
+  });
+
+  it("compares a custom profile with the base the user configured", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: { default: { cleanup: { fillers: false } } },
+        custom: [
+          {
+            id: "p1",
+            name: "My profile",
+            baseToneId: "default",
+            overrides: {},
+          },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "My profile",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+    });
+    render();
+
+    selectProfile("My profile");
+
+    const reset = Array.from(container.querySelectorAll("button")).find(
+      (candidate) => candidate.textContent?.includes("Reset"),
+    );
+    expect(reset).toBeUndefined();
+  });
+
+  it("edits a custom profile instead of a built-in one", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          {
+            id: "p1",
+            name: "My profile",
+            baseToneId: "default",
+            overrides: {},
+          },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "My profile",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+    });
+    render();
+
+    selectProfile("My profile");
+
+    expect(
+      must(
+        container.querySelector<HTMLElement>('[role="combobox"]'),
+        "profile select",
+      ).textContent,
+    ).toContain("My profile");
+  });
+
+  it("confirms before deleting a custom profile", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          {
+            id: "p1",
+            name: "My profile",
+            baseToneId: "default",
+            overrides: {},
+          },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "My profile",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+    });
+    render();
+    selectProfile("My profile");
+
+    const findButton = (label: string) =>
+      must(
+        Array.from(document.querySelectorAll("button")).find(
+          (candidate) => candidate.textContent?.trim() === label,
+        ) ?? null,
+        `${label} button`,
+      );
+
+    act(() => findButton("Delete profile").click());
+    expect(setLocalStyleProfilesMock).not.toHaveBeenCalled();
+
+    act(() => findButton("Cancel").click());
+    expect(setLocalStyleProfilesMock).not.toHaveBeenCalled();
+
+    act(() => findButton("Delete profile").click());
+    act(() => findButton("Delete").click());
+
+    expect(lastStoredProfiles).toMatchObject({
+      builtIn: {},
+      custom: [],
+    });
+  });
+
+  it("keeps a renamed profile distinct from the one it would match", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          { id: "p1", name: "Mine", baseToneId: "default", overrides: {} },
+          { id: "p2", name: "Other", baseToneId: "default", overrides: {} },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "Mine",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+      draft.toneById["local:p2"] = {
+        id: "local:p2",
+        name: "Other",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_001,
+        localProfileId: "p2",
+      };
+    });
+    render();
+    selectProfile("Mine");
+
+    const field = must(
+      container.querySelector<HTMLInputElement>("input[maxlength]"),
+      "profile name field",
+    );
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    act(() => {
+      setValue?.call(field, "Other");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      field.dispatchEvent(new FocusEvent("blur", { bubbles: false }));
+    });
+
+    // Creation suffixes a duplicate name, and a rename has to do the same or
+    // two styles in the picker read as one.
+    expect(lastStoredProfiles?.custom.map((profile) => profile.name)).toEqual([
+      "Other 2",
+      "Other",
+    ]);
+    // The saved name is what the store now holds, so the next render has to put
+    // it in the field rather than leave the text that was sent.
+    render();
+    expect(field.value).toBe("Other 2");
+  });
+
+  it("keeps a suffixed rename inside the name limit", () => {
+    // A name at the limit has no room for a suffix. Overflowing it would make
+    // normalization drop the profile and every setting stored on it.
+    const longest = "n".repeat(120);
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          { id: "p1", name: "Mine", baseToneId: "default", overrides: {} },
+          { id: "p2", name: longest, baseToneId: "default", overrides: {} },
+        ],
+      };
+      for (const [id, name] of [
+        ["p1", "Mine"],
+        ["p2", longest],
+      ] as const) {
+        draft.toneById[`local:${id}`] = {
+          id: `local:${id}`,
+          name,
+          promptTemplate: "",
+          isSystem: false,
+          createdAt: 0,
+          sortOrder: 10_000,
+          localProfileId: id,
+        };
+      }
+    });
+    render();
+    selectProfile("Mine");
+
+    const field = must(
+      container.querySelector<HTMLInputElement>("input[maxlength]"),
+      "profile name field",
+    );
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    act(() => {
+      setValue?.call(field, longest);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      field.dispatchEvent(new FocusEvent("blur", { bubbles: false }));
+    });
+
+    const names = lastStoredProfiles?.custom.map((profile) => profile.name);
+    expect(names?.[0]).toBe(`${"n".repeat(118)} 2`);
+    expect(names?.[0]?.length).toBe(120);
+    expect(
+      normalizeLocalStyleProfilesConfig(lastStoredProfiles)?.custom,
+    ).toHaveLength(2);
+  });
+
+  it("shows the saved name after a padded rename", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          { id: "p1", name: "Mine", baseToneId: "default", overrides: {} },
+          { id: "p2", name: "Other", baseToneId: "default", overrides: {} },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "Mine",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+      draft.toneById["local:p2"] = {
+        id: "local:p2",
+        name: "Other",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_001,
+        localProfileId: "p2",
+      };
+    });
+    render();
+    selectProfile("Mine");
+
+    const field = must(
+      container.querySelector<HTMLInputElement>("input[maxlength]"),
+      "profile name field",
+    );
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    act(() => {
+      setValue?.call(field, " Other ");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      field.dispatchEvent(new FocusEvent("blur", { bubbles: false }));
+    });
+    render();
+
+    // The text that was sent carries the padding, so the field has to compare
+    // against that and not against the trimmed name the store received.
+    expect(lastStoredProfiles?.custom.map((profile) => profile.name)).toEqual([
+      "Other 2",
+      "Other",
+    ]);
+    expect(field.value).toBe("Other 2");
+  });
+
+  it("keeps an unsaved name through an unrelated render", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          { id: "p1", name: "Mine", baseToneId: "default", overrides: {} },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "Mine",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+    });
+    render();
+    selectProfile("Mine");
+
+    const field = must(
+      container.querySelector<HTMLInputElement>("input[maxlength]"),
+      "profile name field",
+    );
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    act(() => {
+      setValue?.call(field, "Draft");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    // No commit happened, so the store still holds the old name and a render
+    // for any other reason must not throw the edit away.
+    render();
+    expect(field.value).toBe("Draft");
+    expect(lastStoredProfiles).toBeUndefined();
+  });
+
+  it("keeps a newer edit when an older save lands", async () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          { id: "p1", name: "Mine", baseToneId: "default", overrides: {} },
+          { id: "p2", name: "Other", baseToneId: "default", overrides: {} },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "Mine",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+      draft.toneById["local:p2"] = {
+        id: "local:p2",
+        name: "Other",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_001,
+        localProfileId: "p2",
+      };
+    });
+    render();
+    selectProfile("Mine");
+
+    const field = must(
+      container.querySelector<HTMLInputElement>("input[maxlength]"),
+      "profile name field",
+    );
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    const type = (value: string) =>
+      act(() => {
+        setValue?.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+
+    // Hold the write open so a newer keystroke lands before the older save.
+    let finish: (() => void) | undefined;
+    setLocalStyleProfilesMock.mockImplementationOnce((update) => {
+      const current = getAppState().settings.localStyleProfiles;
+      const next = typeof update === "function" ? update(current) : update;
+      return new Promise<void>((resolve) => {
+        finish = () =>
+          act(() => {
+            lastStoredProfiles = next;
+            setAppState((draft) => {
+              draft.settings.localStyleProfiles = next;
+              return draft;
+            });
+            resolve();
+          });
+      });
+    });
+
+    type("Other");
+    act(() => {
+      field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      field.dispatchEvent(new FocusEvent("blur", { bubbles: false }));
+    });
+    type("Other draft");
+    finish?.();
+    // The store now holds the suffixed name the older save produced, and the
+    // render that follows it must leave the newer keystrokes alone.
+    render();
+
+    expect(lastStoredProfiles?.custom.map((profile) => profile.name)).toEqual([
+      "Other 2",
+      "Other",
+    ]);
+    expect(field.value).toBe("Other draft");
+  });
+
+  it("shows one section at a time and keeps the rest a click away", () => {
+    seed();
+    render();
+
+    expect(
+      container.querySelector("#setting-local-style-fillers"),
+    ).not.toBeNull();
+    expect(container.querySelector("#setting-local-style-spelling")).toBeNull();
+
+    const tab = must(
+      Array.from(container.querySelectorAll<HTMLElement>('[role="tab"]')).find(
+        (candidate) => candidate.textContent?.startsWith("Grammar"),
+      ) ?? null,
+      "grammar tab",
+    );
+    act(() => tab.click());
+
+    expect(container.querySelector("#setting-local-style-fillers")).toBeNull();
+    expect(
+      container.querySelector("#setting-local-style-spelling"),
+    ).not.toBeNull();
+  });
+
+  it("marks the section that holds a change from the defaults", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: { default: { grammar: { spelling: false } } },
+        custom: [],
+      };
+    });
+    render();
+
+    const tabs = Array.from(
+      container.querySelectorAll<HTMLElement>('[role="tab"]'),
+    );
+    const grammar = must(
+      tabs.find((candidate) => candidate.textContent?.startsWith("Grammar")) ??
+        null,
+      "grammar tab",
+    );
+    const writing = must(
+      tabs.find((candidate) => candidate.textContent?.startsWith("Writing")) ??
+        null,
+      "writing tab",
+    );
+
+    expect(grammar.textContent).toContain("customized");
+    expect(writing.textContent).not.toContain("customized");
+
+    // Every tab reserves the dot's width, so gaining a change cannot move the
+    // tabs beside it.
+    for (const tab of tabs) {
+      expect(tab.querySelectorAll('[aria-hidden="true"]')).toHaveLength(1);
+    }
+  });
+
+  it("stops marking a section once its values match the defaults again", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {
+          default: { cleanup: { fillers: true }, grammar: { spelling: false } },
+        },
+        custom: [],
+      };
+    });
+    render();
+
+    const tabs = Array.from(
+      container.querySelectorAll<HTMLElement>('[role="tab"]'),
+    );
+    const corrections = must(
+      tabs.find((candidate) =>
+        candidate.textContent?.startsWith("Corrections"),
+      ) ?? null,
+      "corrections tab",
+    );
+    const grammar = must(
+      tabs.find((candidate) => candidate.textContent?.startsWith("Grammar")) ??
+        null,
+      "grammar tab",
+    );
+
+    // Filler removal defaults to on, so an override that names it and leaves it
+    // on is not a change, and the dot would point at nothing.
+    expect(corrections.textContent).not.toContain("customized");
+    expect(grammar.textContent).toContain("customized");
+  });
+
+  it("stores correction strictness for the style being tuned", () => {
+    seed();
+    render();
+
+    const combobox = must(
+      container.querySelector<HTMLElement>(
+        '[role="combobox"][aria-label="Correction strictness"]',
+      ),
+      "strictness select",
+    );
+    act(() => {
+      combobox.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+      );
+    });
+    const option = must(
+      Array.from(document.querySelectorAll<HTMLElement>("[role=option]")).find(
+        (candidate) => candidate.textContent?.includes("Conservative"),
+      ) ?? null,
+      "conservative option",
+    );
+    act(() => option.click());
+
+    expect(overrideWrites.at(-1)).toMatchObject({
+      toneId: "default",
+      overrides: expect.objectContaining({ strictness: "conservative" }),
+    });
+  });
+
+  it("re-reads the keyboard layout when the window regains focus", async () => {
+    seed((draft) => {
+      draft.dictationLanguageOverride = KEYBOARD_LAYOUT_LANGUAGE;
+    });
+    invokeMock.mockResolvedValue("en");
+    await act(async () => {
+      render();
+      await Promise.resolve();
+    });
+
+    const sample = must(
+      container.querySelector<HTMLTextAreaElement>("textarea"),
+      "sample dictation",
+    ).value;
+    const previewText = () =>
+      Array.from(container.querySelectorAll("p"))
+        .map((paragraph) => paragraph.textContent ?? "")
+        .find((text) => text.toLowerCase().includes("friday")) ?? "";
+
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(previewText()).not.toBe(sample);
+
+    invokeMock.mockResolvedValue("de");
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await Promise.resolve();
+    });
+
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    // German is not English, so the engine leaves the sample as it is.
+    expect(previewText()).toBe(sample);
+  });
+
+  it("ignores a language lookup that a later one replaced", async () => {
+    seed((draft) => {
+      draft.dictationLanguageOverride = KEYBOARD_LAYOUT_LANGUAGE;
+    });
+    const pending: Array<(language: string) => void> = [];
+    invokeMock.mockImplementation(
+      () => new Promise<string>((resolve) => pending.push(resolve)),
+    );
+    await act(async () => {
+      render();
+      await Promise.resolve();
+    });
+
+    const sample = must(
+      container.querySelector<HTMLTextAreaElement>("textarea"),
+      "sample dictation",
+    ).value;
+    const previewText = () =>
+      Array.from(container.querySelectorAll("p"))
+        .map((paragraph) => paragraph.textContent ?? "")
+        .find((text) => text.toLowerCase().includes("friday")) ?? "";
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await Promise.resolve();
+    });
+    expect(pending).toHaveLength(2);
+
+    // The newer request answers first and settles the preview on German, then
+    // the older request answers with English and must not undo it.
+    await act(async () => {
+      pending[1]?.("de");
+      await Promise.resolve();
+    });
+    await act(async () => {
+      pending[0]?.("en");
+      await Promise.resolve();
+    });
+
+    expect(previewText()).toBe(sample);
+  });
+});

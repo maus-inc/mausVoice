@@ -7,7 +7,7 @@ sidebar:
 
 Open **Writing Styles** and choose **New style** or **Add Style → New style**. A style needs a name (up to 120 characters) and a non-empty prompt (up to 8,000 characters). In Based on app mode, creating from an app row immediately assigns the new style to that target. Closing a draft with changes asks whether to discard it; choose Cancel to keep editing. While creation is in progress, wait for it to finish before closing the wizard.
 
-A custom style is a prompt for the provider, so it only applies while **AI post processing** is on. With it off, the built-in styles still run on this computer and a custom style takes the raw transcript.
+A custom style is a prompt for the provider, so it only applies while **AI post processing** is set to **API**. With **Local**, a custom style has no deterministic implementation, so the raw transcript is returned with a notice that the style needs a provider. With post-processing off, the built-in styles still run on this computer and a custom style takes the raw transcript. Local profiles are the on-device alternative to a prompt, and they are configured under the Local mode rather than in this editor.
 
 A useful prompt says what to preserve as well as what to change:
 

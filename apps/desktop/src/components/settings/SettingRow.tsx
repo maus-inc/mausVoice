@@ -19,10 +19,12 @@ import {
   interactiveSx,
   rowSx,
   settingsCardContentInset,
+  settingsCardFlatSx,
   settingsCardSx,
   settingsRowLeadingSlotFloor,
   SettingRowText,
   type SettingIconTone,
+  type SettingsCardSurface,
   SettingRowValue,
   trailingGlyphColumnSx,
   TrailingGlyph,
@@ -60,6 +62,21 @@ const leadingSlotSx: SystemStyleObject<Theme> = {
 
 /** A destructive row's glyph, in the palette's destructive colour. */
 const dangerSlotSx: SystemStyleObject<Theme> = { color: "error.main" };
+
+/**
+ * The leading slot for one row.
+ *
+ * A glyph names the row's subject, so it belongs on the title's line. Centred
+ * through a label that carries a description, the mark lands between the two
+ * lines and reads as belonging to neither; a single-line label has nothing to
+ * choose between, so it keeps the slot centred.
+ */
+const leadingSlotForRow = (
+  hasDescription: boolean,
+): SystemStyleObject<Theme> =>
+  hasDescription
+    ? { ...leadingSlotSx, alignSelf: "flex-start" }
+    : leadingSlotSx;
 
 const highlightSx: SxProps<Theme> = {
   outline: "2px solid",
@@ -318,7 +335,10 @@ export const SettingRow = ({
       <Box
         component="span"
         aria-hidden
-        sx={[leadingSlotSx, ...(iconTone === "danger" ? [dangerSlotSx] : [])]}
+        sx={[
+          leadingSlotForRow(Boolean(description)),
+          ...(iconTone === "danger" ? [dangerSlotSx] : []),
+        ]}
       >
         {icon}
       </Box>
@@ -484,7 +504,10 @@ export const SettingToggleRow = ({
       <Box
         component="span"
         aria-hidden
-        sx={[leadingSlotSx, ...(iconTone === "danger" ? [dangerSlotSx] : [])]}
+        sx={[
+          leadingSlotForRow(Boolean(description)),
+          ...(iconTone === "danger" ? [dangerSlotSx] : []),
+        ]}
       >
         {icon}
       </Box>
@@ -537,9 +560,52 @@ export const SettingToggleRow = ({
   );
 };
 
+/**
+ * The card treatment for a dangerous group: the error colour at a low alpha,
+ * taken from the theme channel so it follows the palette in both schemes rather
+ * than naming a red.
+ */
+const dangerCardSx = (theme: Theme): SystemStyleObject<Theme> => ({
+  borderColor: `rgb(${theme.vars?.palette?.error.mainChannel} / 0.35)`,
+  bgcolor: `rgb(${theme.vars?.palette?.error.mainChannel} / 0.04)`,
+});
+
+/**
+ * A card of rows with no heading, for a group whose name is already in view.
+ *
+ * It exists so the panel that draws its sections inside a dialog does not
+ * restate the card's border, radius and row rules three times; those copies are
+ * how the section cards and the headed groups drifted to different surfaces.
+ */
+export const SettingCard = ({
+  surface = "raised",
+  danger = false,
+  children,
+}: {
+  surface?: SettingsCardSurface;
+  /** Tints the card for a group of destructive settings. */
+  danger?: boolean;
+  children: ReactNode;
+}) => (
+  <Box
+    sx={[
+      surface === "flat" ? settingsCardFlatSx : settingsCardSx,
+      ...(danger ? [dangerCardSx] : []),
+    ]}
+  >
+    {children}
+  </Box>
+);
+
 export type SettingGroupProps = {
   title: ReactNode;
   description?: ReactNode;
+  /**
+   * Which card the group draws. `raised` is the page's resting surface; `flat`
+   * is for a group inside a dialog, where the dialog already owns the
+   * elevation and a second rim would stack two light sources in one picture.
+   */
+  surface?: SettingsCardSurface;
   /** Marks the group as destructive: the heading takes the error colour. */
   danger?: boolean;
   /**
@@ -592,17 +658,32 @@ const groupActionSx: SxProps<Theme> = (theme) => ({
   marginRight: settingsCardContentInset(theme),
 });
 
-/**
- * The card treatment for a dangerous group: the error colour at a low alpha,
- * taken from the theme channel so it follows the palette in both schemes rather
- * than naming a red.
- */
-const dangerCardSx: SxProps<Theme> = {
-  borderColor: (theme: Theme) =>
-    `rgb(${theme.vars?.palette?.error.mainChannel} / 0.35)`,
-  bgcolor: (theme: Theme) =>
-    `rgb(${theme.vars?.palette?.error.mainChannel} / 0.04)`,
-};
+/** The heading line of a group, with its action on the same baseline. */
+const SettingGroupHeading = ({
+  title,
+  description,
+  danger,
+  action,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  danger?: boolean;
+  action?: ReactNode;
+}) => (
+  <Box sx={groupHeadingRowSx}>
+    <Typography
+      // A destructive group is presented as a label rather than as an equal of
+      // the section headings above it. Same words, different weight: the
+      // difference is the signal, and it costs the page no extra space.
+      variant={danger ? "caption" : "h6"}
+      component="h2"
+      sx={groupHeadingSx(Boolean(danger), Boolean(description))}
+    >
+      {title}
+    </Typography>
+    {action && <Box sx={groupActionSx}>{action}</Box>}
+  </Box>
+);
 
 /**
  * A titled card of rows. The card supplies the enclosure and the shared
@@ -617,6 +698,7 @@ const dangerCardSx: SxProps<Theme> = {
 export const SettingGroup = ({
   title,
   description,
+  surface = "raised",
   danger,
   action,
   flush = false,
@@ -628,19 +710,12 @@ export const SettingGroup = ({
 
   return (
     <Box component="section" sx={{ mb: flush ? 0 : 4 }}>
-      <Box sx={groupHeadingRowSx}>
-        <Typography
-          // A destructive group is presented as a label rather than as an equal
-          // of the section headings above it. Same words, different weight: the
-          // difference is the signal, and it costs the page no extra space.
-          variant={danger ? "caption" : "h6"}
-          component="h2"
-          sx={groupHeadingSx(Boolean(danger), Boolean(description))}
-        >
-          {title}
-        </Typography>
-        {action && <Box sx={groupActionSx}>{action}</Box>}
-      </Box>
+      <SettingGroupHeading
+        title={title}
+        description={description}
+        danger={danger}
+        action={action}
+      />
       {description && (
         <Typography
           variant="body2"
@@ -649,9 +724,9 @@ export const SettingGroup = ({
           {description}
         </Typography>
       )}
-      <Box sx={[settingsCardSx, ...(danger ? [dangerCardSx] : [])]}>
+      <SettingCard surface={surface} danger={danger}>
         {children}
-      </Box>
+      </SettingCard>
     </Box>
   );
 };

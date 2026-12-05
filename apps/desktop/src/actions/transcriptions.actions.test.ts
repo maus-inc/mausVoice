@@ -141,6 +141,8 @@ vi.mock("../i18n/intl", async () => {
 const {
   importAudioFile,
   importAudioFile: runImportAudioFile,
+  isUnstyledPostProcess,
+  resolveRetranscribedText,
   resumeAllInterruptedPostProcessEditRetries,
   resumeInterruptedPostProcessEditRetries,
   retranscribeTranscription,
@@ -1047,6 +1049,9 @@ describe("retranscribeTranscription unstyled post-processing", () => {
     "The unreadable styling reply was discarded, leaving the previous text in place.";
   const UNREADABLE_EMPTY_COPY =
     "The invalid styling reply was discarded, and the raw transcript was saved instead.";
+  /** The sentence Local mode pushes when the dictation language is not English. */
+  const LOCAL_LANGUAGE_COPY =
+    "Local styling supports English only, so this dictation was left unchanged.";
 
   const seedStyledRow = (id: string, transcript: string) => {
     produceAppState((draft) => {
@@ -1270,6 +1275,41 @@ describe("retranscribeTranscription unstyled post-processing", () => {
       "Failed to retranscribe audio",
       unparsed.warnings[0],
     );
+  });
+
+  it("keeps the polished transcript when Local mode could not style the run", async () => {
+    seedStyledRow("local-unsupported", POLISHED);
+    // Local mode reports why it delivered the raw ASR and records no failure
+    // sentinel, because no request left the machine.
+    mockUnstyledPostProcess(
+      {
+        postProcessUnsupportedLocal: true,
+        postProcessUnsupportedLocalReason: "language",
+      },
+      [LOCAL_LANGUAGE_COPY],
+    );
+
+    await retranscribeTranscription({ transcriptionId: "local-unsupported" });
+
+    expect(updateTranscription).toHaveBeenCalledWith(
+      expect.objectContaining({
+        // The row keeps the polished text it already had.
+        transcript: POLISHED,
+        rawTranscript: RAW_ASR,
+        warnings: [LOCAL_LANGUAGE_COPY],
+        // An unsupported local run is not a provider failure.
+        postProcessFailed: null,
+      }),
+      expect.any(Object),
+    );
+    expect(
+      getAppState().transcriptionById["local-unsupported"]?.transcript,
+    ).toBe(POLISHED);
+    expect(getAppState().transcriptions.retranscriptionSuccessIds).toEqual([]);
+    expect(showCompletionToast).not.toHaveBeenCalled();
+    // The user is told why nothing changed, in the sentence the run already
+    // localized, rather than with the generic failure copy.
+    expect(showErrorSnackbar).toHaveBeenCalledWith(LOCAL_LANGUAGE_COPY);
   });
 
   it("falls back to the new raw ASR when the row was never styled", async () => {
@@ -2570,5 +2610,50 @@ describe("importAudioFile post-processing feedback", () => {
       expect.objectContaining({ mode: "info" }),
     );
     expect(showSnackbar.mock.calls.at(-1)?.[0]).not.toContain("local style");
+  });
+});
+
+describe("the unstyled retranscription guard", () => {
+  it.each([
+    ["a provider failure", { postProcessFailed: true }],
+    ["an edit failure", { postProcessEditFailed: true }],
+    ["an unsupported Local result", { postProcessUnsupportedLocal: true }],
+    ["a fallback with no error", { postProcessFallback: true }],
+  ])("treats %s as unstyled", (_label, metadata) => {
+    expect(isUnstyledPostProcess(metadata)).toBe(true);
+  });
+
+  it("treats a fallback that recorded an error as styled", () => {
+    expect(
+      isUnstyledPostProcess({
+        postProcessFallback: true,
+        postProcessError: "x",
+      }),
+    ).toBe(false);
+  });
+
+  it("keeps the stored transcript when the run was unstyled", () => {
+    const previous = {
+      ...sampleTranscription("row-1"),
+      transcript: "Polished text.",
+    };
+    expect(resolveRetranscribedText(previous, "raw asr", true)).toBe(
+      "Polished text.",
+    );
+  });
+
+  it("takes the new transcript when the run was styled", () => {
+    const previous = {
+      ...sampleTranscription("row-2"),
+      transcript: "Old text.",
+    };
+    expect(resolveRetranscribedText(previous, "new text", false)).toBe(
+      "new text",
+    );
+  });
+
+  it("takes the new transcript when the row held only blanks", () => {
+    const previous = { ...sampleTranscription("row-3"), transcript: "   " };
+    expect(resolveRetranscribedText(previous, "raw asr", true)).toBe("raw asr");
   });
 });

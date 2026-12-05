@@ -22,6 +22,7 @@ import {
   isLocalDataClearRequested,
   withLocalDataWrite,
 } from "../utils/local-data-write-gate";
+import { clearDeletedToneAssignments } from "./app-target.actions";
 import { showErrorSnackbar, showSnackbar } from "./app.actions";
 import { showToast } from "./toast.actions";
 import { activateAndSelectTone, setSelectedToneId } from "./user.actions";
@@ -69,6 +70,11 @@ export const upsertTone = async (
 ): Promise<Tone> =>
   withLocalDataWrite(async (lease) => {
     try {
+      if (tone.localProfileId) {
+        throw new Error(
+          "Local profile styles are edited in the local profiles panel.",
+        );
+      }
       const saved = await getToneRepo().upsertTone(tone, lease);
 
       produceAppState((draft) => {
@@ -111,6 +117,12 @@ export const deleteTone = async (id: string): Promise<void> =>
         }
       }, lease);
 
+      // The assignment cleanup belongs to the delete itself, so a failed
+      // default-style save cannot leave an app pointing at a deleted style.
+      const assignmentsCleared = await clearDeletedToneAssignments(
+        new Set([id]),
+      );
+
       try {
         await updateUserPreferences(
           (preferences) => {
@@ -135,7 +147,14 @@ export const deleteTone = async (id: string): Promise<void> =>
         return;
       }
 
-      showSnackbar("Tone deleted successfully", { mode: "success" });
+      if (assignmentsCleared) {
+        showSnackbar(
+          getIntl().formatMessage({
+            defaultMessage: "Tone deleted successfully",
+          }),
+          { mode: "success" },
+        );
+      }
     } catch (error) {
       console.error("Failed to delete tone", error);
       showErrorSnackbar(
@@ -175,18 +194,6 @@ export const setActiveTone = async (toneId: string | null): Promise<void> =>
       throw error;
     }
   });
-
-export const getActiveTone = (): Tone | null => {
-  const state = getAppState();
-  const prefs = state.userPrefs;
-  const activeToneId = prefs?.activeToneId;
-
-  if (!activeToneId) {
-    return null;
-  }
-
-  return state.toneById[activeToneId] ?? null;
-};
 
 export const openToneEditorDialog = (options: {
   mode: ToneEditorMode;

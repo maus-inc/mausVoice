@@ -5,15 +5,34 @@ import { AppState } from "../state/app.state";
 import { getEffectiveStylingMode } from "./feature.utils";
 import { getMyUser, getMyUserPreferences } from "./user.utils";
 
-export const POLISHED_TONE_ID = "default";
-export const VERBATIM_TONE_ID = "verbatim";
-export const EMAIL_TONE_ID = "email";
-export const CHAT_TONE_ID = "chat";
-export const FORMAL_TONE_ID = "formal";
-export const PROMPT_TONE_ID = "prompt";
-export const BULLETS_TONE_ID = "bullets";
-export const CONCISE_TONE_ID = "concise";
-export const NOTES_TONE_ID = "notes";
+import {
+  BULLETS_TONE_ID,
+  CHAT_TONE_ID,
+  CONCISE_TONE_ID,
+  EMAIL_TONE_ID,
+  FORMAL_TONE_ID,
+  LOCAL_CASUAL_TONE_ID,
+  LOCAL_CLEAN_TONE_ID,
+  LOCAL_CUSTOM_TONE_ID,
+  LOCAL_PROFESSIONAL_TONE_ID,
+  LOCAL_STANDARD_TONE_ID,
+  NOTES_TONE_ID,
+  POLISHED_TONE_ID,
+  PROMPT_TONE_ID,
+  VERBATIM_TONE_ID,
+} from "./tone-ids";
+
+export {
+  BULLETS_TONE_ID,
+  CHAT_TONE_ID,
+  CONCISE_TONE_ID,
+  EMAIL_TONE_ID,
+  FORMAL_TONE_ID,
+  NOTES_TONE_ID,
+  POLISHED_TONE_ID,
+  PROMPT_TONE_ID,
+  VERBATIM_TONE_ID,
+};
 
 export const getDefaultSystemTones = (): Tone[] => {
   const intl = getIntl();
@@ -223,6 +242,81 @@ Use short headings or bullets when helpful. Never invent a decision or task that
       createdAt: 0,
       sortOrder: 8,
     },
+    {
+      id: LOCAL_STANDARD_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local standard" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Clean up the dictation on this computer and format it as prose.",
+      }),
+      promptTemplate:
+        "Runs on this computer. Cleans up speech, spelling, grammar and punctuation, then formats the result as prose. No provider request is made.",
+      category: "local",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 9,
+    },
+    {
+      id: LOCAL_CLEAN_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local cleanup" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Fix speech, spelling and grammar on this computer without changing the wording.",
+      }),
+      promptTemplate:
+        "Runs on this computer. Fixes speech, spelling and grammar but keeps your wording and does not rewrite sentences.",
+      category: "local",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 10,
+    },
+    {
+      id: LOCAL_CASUAL_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local casual" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Clean up a message on this computer and keep it casual and short.",
+      }),
+      promptTemplate:
+        "Runs on this computer. Cleans up the dictation and formats it as a casual chat message.",
+      category: "local",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 11,
+    },
+    {
+      id: LOCAL_PROFESSIONAL_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local professional" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Clean up the dictation on this computer in a professional register.",
+      }),
+      promptTemplate:
+        "Runs on this computer. Cleans up the dictation, expands contractions and rewrites casual wording in a professional register.",
+      category: "local",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 12,
+    },
+    {
+      id: LOCAL_CUSTOM_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local custom" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Your own on-device style. Change its options in AI post processing settings.",
+      }),
+      promptTemplate:
+        "Runs on this computer with the cleanup, register and format options you choose in AI post processing settings.",
+      category: "local",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 13,
+    },
     ...getDeprecatedSystemTones(),
   ];
 };
@@ -325,6 +419,16 @@ export const getToneById = (
   return getRec(state.toneById, id) ?? null;
 };
 
+/**
+ * Whether a tone can be opened in the prompt editor. A local profile is
+ * synthesized from preferences and has no prompt or database row, so editing
+ * it through the tone editor would write to nothing. It is edited in the local
+ * profiles panel instead.
+ */
+export const isToneReadOnly = (
+  tone: Pick<Tone, "isSystem" | "isGlobal" | "localProfileId">,
+): boolean => Boolean(tone.isSystem || tone.isGlobal || tone.localProfileId);
+
 export type TemplateToneConfig = {
   kind: "template";
   promptTemplate: string;
@@ -365,11 +469,23 @@ const toneToConfig = (tone: Tone): ToneConfig => {
   };
 };
 
+/** The style a dictation takes when the caller named none. */
+const DEFAULT_TONE_ID = "default";
+
+/**
+ * The tone a request actually styles with. A request that names no tone takes
+ * the default one, the same way `getToneConfig` reads it, while a tone that is
+ * named and missing stays missing so a caller can report it rather than
+ * silently styling with a different one.
+ */
+export const resolveEffectiveToneId = (id: Nullable<string>): string =>
+  id ?? DEFAULT_TONE_ID;
+
 export const getToneConfig = (
   state: AppState,
   id: Nullable<string>,
 ): ToneConfig => {
-  const tone = getToneById(state, id) ?? getToneById(state, "default");
+  const tone = getToneById(state, id) ?? getToneById(state, DEFAULT_TONE_ID);
   if (!tone) {
     throw new Error("Default tone not found in state");
   }
@@ -380,7 +496,7 @@ export const getActiveManualToneIds = (state: AppState): string[] => {
   const user = getMyUser(state);
   const toneIds = user?.activeToneIds ?? [];
   const validToneIds = toneIds.filter((id) => Boolean(getToneById(state, id)));
-  return validToneIds.length > 0 ? validToneIds : ["default"];
+  return validToneIds.length > 0 ? validToneIds : [DEFAULT_TONE_ID];
 };
 
 export const getManuallySelectedToneId = (state: AppState): string => {
@@ -393,7 +509,7 @@ export const getManuallySelectedToneId = (state: AppState): string => {
     return tone.id;
   }
 
-  return activeIds.at(0) || "default";
+  return activeIds.at(0) || DEFAULT_TONE_ID;
 };
 
 const toneGroupOrder = (tone: Tone): number => {

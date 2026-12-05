@@ -14,8 +14,8 @@ import type {
   TranscriptionMode,
 } from "../types/ai.types";
 import dayjs from "dayjs";
-import { detectLocale, matchSupportedLocale } from "../i18n";
-import { DEFAULT_LOCALE, type Locale } from "../i18n/config";
+import { detectLocale } from "../i18n";
+import { DEFAULT_LOCALE } from "../i18n/config";
 import type { TranscriptionPrefs } from "../types/transcription-prefs.types";
 import type { AppState } from "../state/app.state";
 import { applyAiPreferences } from "./ai.utils";
@@ -26,6 +26,7 @@ import {
   AUTO_LANGUAGE,
   coerceToDictationLanguage,
   DictationLanguageCode,
+  toDictationLanguage,
   KEYBOARD_LAYOUT_LANGUAGE,
   PRIMARY_LANGUAGE_SENTINEL,
 } from "./language.utils";
@@ -90,15 +91,6 @@ export const getMyProfileImage = (state: AppState): Nullable<string> => {
   );
 };
 
-export const getMyPreferredLocale = (state: AppState): Locale => {
-  const user = getMyUser(state);
-  return (
-    matchSupportedLocale(user?.preferredLanguage) ??
-    detectLocale() ??
-    DEFAULT_LOCALE
-  );
-};
-
 export const getDetectedSystemLocale = (): string => {
   return detectLocale() ?? DEFAULT_LOCALE;
 };
@@ -160,29 +152,32 @@ export const getMyDictationLanguage = (state: AppState): string => {
   return getMyPrimaryDictationLanguage(state);
 };
 
+/**
+ * The language of the keyboard the operating system reports. A layout the app
+ * cannot map falls back to auto-detect: throwing here would abort a dictation
+ * because the OS named a layout in its own shape.
+ */
+export const resolveKeyboardDictationLanguage =
+  async (): Promise<DictationLanguageCode> => {
+    const lang = await invoke<string>("get_keyboard_language").catch((e) => {
+      console.error("Failed to get keyboard language:", e);
+      return "en";
+    });
+    return toDictationLanguage(lang) ?? AUTO_LANGUAGE;
+  };
+
 export const loadMyEffectiveDictationLanguage = async (
   state: AppState,
 ): Promise<DictationLanguageCode> => {
-  let lang = getMyDictationLanguage(state);
+  const lang = getMyDictationLanguage(state);
   if (lang === AUTO_LANGUAGE) {
     return AUTO_LANGUAGE;
   }
   if (lang === KEYBOARD_LAYOUT_LANGUAGE) {
-    lang = await invoke<string>("get_keyboard_language").catch((e) => {
-      console.error("Failed to get keyboard language:", e);
-      return "en";
-    });
+    return resolveKeyboardDictationLanguage();
   }
 
   return coerceToDictationLanguage(lang);
-};
-
-export const formatDictationLanguageCode = (language: string): string => {
-  if (language === AUTO_LANGUAGE) {
-    return "AUTO";
-  }
-  const baseCode = language.split("-")[0];
-  return baseCode.toUpperCase().slice(0, 2);
 };
 
 export const getMyUserPreferences = (
@@ -222,10 +217,6 @@ export const getMyUserFirstName = (state: AppState): string => {
   const fullName = user?.name || "";
   const { firstName } = getFirstAndLastName(fullName);
   return firstName || fullName || "Guest";
-};
-
-export const getIsSignedIn = (state: AppState): boolean => {
-  return !!state.auth;
 };
 
 export const setCurrentUser = (draft: AppState, user: User): void => {
@@ -431,11 +422,60 @@ export type NoneGenerativePrefs = BaseGenerativePrefs & {
   mode: "none";
 };
 
-export type GenerativePrefs = ApiGenerativePrefs | NoneGenerativePrefs;
+/** Every dictation is styled on this device; no provider is called. */
+export type LocalGenerativePrefs = BaseGenerativePrefs & {
+  mode: "local";
+};
+
+export type GenerativePrefs =
+  ApiGenerativePrefs | NoneGenerativePrefs | LocalGenerativePrefs;
 
 type GenerativeConfigInput = {
-  mode: "none" | "api" | null;
+  mode: "none" | "api" | "local" | null;
   selectedApiKeyId: string | null;
+};
+
+/** Ollama and compatible endpoints run locally and accept an empty key. */
+const keylessProvider = (provider: ApiKeyProvider | undefined): boolean =>
+  provider === "ollama" || provider === "openai-compatible";
+
+/**
+ * The warning that stops the API mode being usable, or null when it is usable.
+ * Reported through the caller's warning list so the settings copy can explain
+ * which key is missing or unusable.
+ */
+const apiUnusableWarning = (
+  selectedApiKey: AppState["apiKeyById"][string] | undefined,
+  apiKey: string | null | undefined,
+  context: GenerativeWarningContext,
+): string | null => {
+  const unusable = getGenerativeUnusableKeyWarning(selectedApiKey, context);
+  if (unusable) return unusable;
+  if (apiKey || keylessProvider(selectedApiKey?.provider)) return null;
+  return `No API key configured for API ${context}.`;
+};
+
+const resolveApiGenerativePrefs = (
+  state: AppState,
+  config: GenerativeConfigInput,
+  context: GenerativeWarningContext,
+  warnings: string[],
+): ApiGenerativePrefs | null => {
+  const selectedApiKey = getRec(state.apiKeyById, config.selectedApiKeyId);
+  const apiKey = selectedApiKey?.keyFull;
+  const unusable = apiUnusableWarning(selectedApiKey, apiKey, context);
+  if (unusable) {
+    warnings.push(unusable);
+    return null;
+  }
+  return {
+    mode: "api",
+    provider: selectedApiKey?.provider ?? "groq",
+    apiKeyId: config.selectedApiKeyId!,
+    apiKeyValue: apiKey ?? "",
+    postProcessingModel: selectedApiKey?.postProcessingModel ?? null,
+    warnings,
+  };
 };
 
 const getGenPrefsInternal = ({
@@ -448,35 +488,20 @@ const getGenPrefsInternal = ({
   context: GenerativeWarningContext;
 }): GenerativePrefs => {
   const mode = resolveMode(config.mode, "none");
-  const apiKey = getRec(state.apiKeyById, config.selectedApiKeyId)?.keyFull;
   const warnings: string[] = [];
 
-  if (mode === "api") {
-    const selectedApiKey = getRec(state.apiKeyById, config.selectedApiKeyId);
-    const provider = selectedApiKey?.provider;
-    const noKeyRequired =
-      provider === "ollama" || provider === "openai-compatible";
-    const unusableWarning = getGenerativeUnusableKeyWarning(
-      selectedApiKey,
-      context,
-    );
-    if (unusableWarning) {
-      warnings.push(unusableWarning);
-    } else if (apiKey || noKeyRequired) {
-      return {
-        mode: "api",
-        provider: provider ?? "groq",
-        apiKeyId: config.selectedApiKeyId!,
-        apiKeyValue: apiKey ?? "",
-        postProcessingModel: selectedApiKey?.postProcessingModel ?? null,
-        warnings,
-      };
-    } else {
-      warnings.push(`No API key configured for API ${context}.`);
-    }
+  if (mode === "local") {
+    return { mode: "local", warnings };
   }
-
-  return { mode: "none", warnings };
+  if (mode !== "api") {
+    return { mode: "none", warnings };
+  }
+  return (
+    resolveApiGenerativePrefs(state, config, context, warnings) ?? {
+      mode: "none",
+      warnings,
+    }
+  );
 };
 
 export const getGenerativePrefs = (state: AppState): GenerativePrefs => {
@@ -494,16 +519,22 @@ export type OpenClawGenerativePrefs = {
   warnings: string[];
 };
 
-export type AgentModePrefs = GenerativePrefs | OpenClawGenerativePrefs;
+export type AgentModePrefs =
+  ApiGenerativePrefs | NoneGenerativePrefs | OpenClawGenerativePrefs;
 
 export const getAgentModePrefs = (state: AppState): AgentModePrefs => {
   const agentMode = state.settings.agentMode;
 
-  return getGenPrefsInternal({
+  const prefs = getGenPrefsInternal({
     state,
     config: agentMode as GenerativeConfigInput,
     context: "agent mode",
   });
+  // Agent mode's own union has no "local" member, so this branch cannot be
+  // reached from a stored preference. It exists so the return type is honest.
+  return prefs.mode === "local"
+    ? { mode: "none", warnings: prefs.warnings }
+    : prefs;
 };
 
 export const getEffectiveStreak = (state: AppState): number => {

@@ -1,7 +1,7 @@
 import type { AppTarget } from "@maus-inc/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../state/app.state";
-import { getAppState, setAppState } from "../store";
+import { getAppState, produceAppState, setAppState } from "../store";
 import { LOCAL_USER_ID } from "../utils/user.utils";
 import {
   beginLocalDataClear,
@@ -9,6 +9,7 @@ import {
   type LocalDataWriteLease,
 } from "../utils/local-data-write-gate";
 import {
+  clearDeletedToneAssignments,
   saveManualStyleForApp,
   loadAppTargets,
   setAppTargetTone,
@@ -191,6 +192,13 @@ describe("setAppTargetTone result", () => {
     seedAppTarget(targetWithTone("app", "default"));
     expect(await setAppTargetTone("missing", "email")).toBe(false);
   });
+  it("refuses a style that no longer exists", async () => {
+    seedAppTarget(targetWithTone("app", "default"));
+    upsertAppTargetMock.mockClear();
+    expect(await setAppTargetTone("app", "deleted-style")).toBe(false);
+    expect(getAppState().appTargetById.app.toneId).toBe("default");
+    expect(upsertAppTargetMock).not.toHaveBeenCalled();
+  });
   it("reports failed persistence and preserves the existing assignment", async () => {
     seedAppTarget(targetWithTone("app", "default"));
     upsertAppTargetMock.mockImplementationOnce(() => {
@@ -238,6 +246,36 @@ describe("concurrent app target changes", () => {
     } finally {
       release({ ...target, typingSpeedMs: 10 });
       await Promise.allSettled([first, second, third]);
+    }
+  });
+
+  it("refuses a style deleted while its write waited", async () => {
+    const target = targetWithTone("app", "default");
+    seedAppTarget(target);
+    let release!: (target: AppTarget) => void;
+    const pending = new Promise<AppTarget>((resolve) => {
+      release = resolve;
+    });
+    upsertAppTargetMock.mockImplementationOnce(() => pending);
+    const first = setAppTargetTypingSpeed("app", 10);
+    const second = setAppTargetTone("app", "email");
+    try {
+      await vi.waitFor(() =>
+        expect(upsertAppTargetMock).toHaveBeenCalledTimes(1),
+      );
+      // The style is gone by the time the queued write runs, so the write must
+      // not put its id back on the target.
+      produceAppState((draft) => {
+        delete draft.toneById.email;
+      });
+      release({ ...target, typingSpeedMs: 10 });
+      expect(await second).toBe(false);
+      await first;
+      expect(upsertAppTargetMock).toHaveBeenCalledTimes(1);
+      expect(getAppState().appTargetById.app.toneId).toBe("default");
+    } finally {
+      release({ ...target, typingSpeedMs: 10 });
+      await Promise.allSettled([first, second]);
     }
   });
 
@@ -385,5 +423,54 @@ describe("concurrent app target changes", () => {
     await expect(Promise.all([first, second])).resolves.toEqual([false, true]);
     expect(upsertAppTargetMock).toHaveBeenCalledTimes(2);
     expect(getAppState().appTargetById.app.typingSpeedMs).toBe(30);
+  });
+
+  it("clears an assignment that points at a deleted style", async () => {
+    seedAppTarget(targetWithTone("app", "email"));
+    upsertAppTargetMock.mockClear();
+
+    await clearDeletedToneAssignments(new Set(["email"]));
+
+    expect(getAppState().appTargetById.app.toneId).toBeNull();
+    expect(upsertAppTargetMock).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "app", toneId: null }),
+      expect.anything(),
+    );
+  });
+
+  it("keeps an assignment the person changed while the clear waited", async () => {
+    seedAppTarget(targetWithTone("app", "email"));
+    produceAppState((draft) => {
+      draft.appTargetById.other = targetWithTone("other", "email");
+    });
+    let releaseFirstWrite!: () => void;
+    const firstWrite = new Promise<void>((resolve) => {
+      releaseFirstWrite = resolve;
+    });
+    upsertAppTargetMock.mockImplementationOnce(async (params) => {
+      await firstWrite;
+      return {
+        ...targetWithTone(params.id, params.toneId),
+        name: params.name,
+      };
+    });
+
+    const clearing = clearDeletedToneAssignments(new Set(["email"]));
+    const reassign = setAppTargetTone("other", "default");
+    releaseFirstWrite();
+    await Promise.all([clearing, reassign]);
+
+    expect(getAppState().appTargetById.app.toneId).toBeNull();
+    expect(getAppState().appTargetById.other.toneId).toBe("default");
+  });
+
+  it("leaves an assignment that points at a style that still exists", async () => {
+    seedAppTarget(targetWithTone("app", "email"));
+    upsertAppTargetMock.mockClear();
+
+    await clearDeletedToneAssignments(new Set(["default"]));
+
+    expect(getAppState().appTargetById.app.toneId).toBe("email");
+    expect(upsertAppTargetMock).not.toHaveBeenCalled();
   });
 });

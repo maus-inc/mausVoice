@@ -183,6 +183,7 @@ export const createDefaultPreferences = (): UserPreferences => ({
   pillLoadingIndicator: "verbatim",
   hallucinationFilterEnabled: true,
   fastStyleShortDictationsEnabled: true,
+  localStyleProfiles: "{}",
   reviewBeforeInsert: null,
   agentEnabledTools: null,
   agentMaxIterations: 20,

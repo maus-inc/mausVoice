@@ -1,4 +1,4 @@
-import type { LlmMessage, UserPreferences } from "@maus-inc/types";
+import type { UserPreferences } from "@maus-inc/types";
 import { unknownToMessage } from "@maus-inc/utilities";
 import { AppState } from "../state/app.state";
 import { CPU_DEVICE_VALUE, DEFAULT_MODEL_SIZE } from "../types/ai.types";
@@ -7,6 +7,9 @@ import {
   normalizeTranscriptionDevice,
   supportsGpuTranscriptionDevice,
 } from "./local-transcription.utils";
+import type { LocalStyleProfilesConfig } from "./local-style/local-style.types";
+import { applyLocalProfileTones } from "./local-style/local-profile-tones.utils";
+import { normalizeLocalStyleProfilesConfig } from "./local-style/profiles.utils";
 
 export const extractJsonFromMarkdown = (text: string): string => {
   // Try to extract JSON from markdown code blocks
@@ -623,6 +626,17 @@ const applyGenerativePreferences = (
   );
 };
 
+const parseLocalStyleProfiles = (
+  value: string | null | undefined,
+): LocalStyleProfilesConfig => {
+  if (!value) return { builtIn: {}, custom: [] };
+  try {
+    return normalizeLocalStyleProfilesConfig(JSON.parse(value));
+  } catch {
+    return { builtIn: {}, custom: [] };
+  }
+};
+
 const applyFeaturePreferences = (
   draft: AppState,
   preferences: UserPreferences,
@@ -639,6 +653,10 @@ const applyFeaturePreferences = (
     preferences.fastStyleShortDictationsEnabled,
     true,
   );
+  draft.settings.localStyleProfiles = parseLocalStyleProfiles(
+    preferences.localStyleProfiles,
+  );
+  applyLocalProfileTones(draft);
   draft.settings.reviewBeforeInsert = preferences.reviewBeforeInsert === true;
   // `preferenceOr` preserves an explicit `[]` (deny-all) because `[] ?? null`
   // is `[]`, and defaults to `null` ("follow registry defaults") rather than
@@ -665,38 +683,3 @@ export const applyAiPreferences = (
   applyGenerativePreferences(draft, preferences);
   applyFeaturePreferences(draft, preferences);
 };
-
-export function formatMessagesAsPrompt(messages: LlmMessage[]): {
-  system: string | undefined;
-  prompt: string;
-} {
-  const systemMsg = messages.find((m) => m.role === "system");
-  const nonSystemMessages = messages.filter((m) => m.role !== "system");
-
-  if (nonSystemMessages.length <= 1) {
-    const lastMsg = nonSystemMessages[0];
-    return {
-      system: systemMsg?.content,
-      prompt:
-        lastMsg?.role === "user"
-          ? lastMsg.content
-          : lastMsg?.role === "assistant"
-            ? (lastMsg.content ?? "")
-            : "",
-    };
-  }
-
-  const formatted = nonSystemMessages
-    .map((m) => {
-      if (m.role === "user") return `User: ${m.content}`;
-      if (m.role === "assistant") return `Assistant: ${m.content ?? ""}`;
-      return "";
-    })
-    .filter(Boolean)
-    .join("\n\n");
-
-  return {
-    system: systemMsg?.content,
-    prompt: formatted,
-  };
-}
