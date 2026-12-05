@@ -64,7 +64,8 @@ import {
 } from "./dictation-live-start";
 import {
   getSessionProvider,
-  isStartStillValidAfterStyleLoad,
+  claimResolvedLanguage,
+  settleStyleLoadStart,
   resolveDictationLanguage,
 } from "./dictation-start-guards";
 import { FINALIZATION_BOUNDS } from "../../sessions/finalization-bounds";
@@ -3449,27 +3450,30 @@ export const DictationSideEffects = () => {
         const resolvedLanguage =
           await resolveConcreteDictationLanguage(language);
         // The await above is a place an abort, a clear, or the next start can
-        // land. If one did, this start stops here: writing the mode marked an
-        // aborted recording live, the override described a recording that never
-        // opened, and the strategy below would adopt this start's place in the
-        // queue. Whatever replaced it owns those refs already.
+        // land. If one did, the mode, the override, the tracking event and the
+        // strategy slot below all belong to a recording that never opened, so
+        // this start stops here instead of marking an aborted one live.
         if (
-          operationId !== recordingOperationRef.current ||
-          !attemptSurvivedNoClear(clearGeneration)
+          !claimResolvedLanguage(
+            resolvedLanguage,
+            {
+              attempt: operationId,
+              currentAttempt: recordingOperationRef.current,
+              survivedNoClear: attemptSurvivedNoClear(clearGeneration),
+            },
+            (claimed) => {
+              recordingLanguageRef.current = claimed;
+            },
+            () => {
+              hasActiveTakeRef.current = false;
+            },
+          )
         ) {
           getLogger().warning(
             "Recording start superseded while resolving its language",
           );
-          // Give back what this start took. A newer start owns the flag by now,
-          // and must keep it; when the operation is still ours, a clear is what
-          // ended this start, and leaving the flag set would refuse the next
-          // press as if a recording were running.
-          if (operationId === recordingOperationRef.current) {
-            hasActiveTakeRef.current = false;
-          }
           return;
         }
-        recordingLanguageRef.current = resolvedLanguage;
         produceAppState((draft) => {
           draft.activeRecordingMode = mode;
           draft.dictationLanguageOverride = language;
@@ -3497,24 +3501,17 @@ export const DictationSideEffects = () => {
           return;
         }
 
-        // Extracted with the rest of the start-failure handling: another nested
-        // branch set that was counting against `startRecording`'s cognitive
-        // complexity. False means a newer start took over while the style loaded,
-        // so the caller must stop.
+        // Extracted with the rest of the start-failure handling. False means a
+        // newer start took over while the style loaded, so the caller must stop.
         if (
-          !isStartStillValidAfterStyleLoad(
+          !settleStyleLoadStart(
             await prepareAutoStyle(mode, state, operationId),
             operationId,
             recordingOperationRef.current,
             clearGeneration,
+            invalidateRecordingOperation,
           )
         ) {
-          // Only release the take claim if this operation still owns it. A
-          // newer start has already claimed the next operation; clearing
-          // here would unblock a competing start mid-take.
-          if (recordingOperationRef.current === operationId) {
-            invalidateRecordingOperation();
-          }
           return;
         }
 

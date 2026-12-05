@@ -508,7 +508,7 @@ describe("detached finalize", () => {
   it("stops a start whose surface was taken while its language was resolved", () => {
     // Reading the keyboard layout is an await. An abort, a clear or a new start
     // can land inside it, and the older start must not go on to write the mode,
-    // the override, or its place in the delivery queue.
+    // the override, its tracking event, or its place in the delivery queue.
     const start = bodyBetween(
       "const resolvedLanguage =",
       "trackStartByMode(mode, requestedLanguage);",
@@ -516,27 +516,23 @@ describe("detached finalize", () => {
     expect(start).toContain(
       "await resolveConcreteDictationLanguage(language);",
     );
-    expect(start).toContain("operationId !== recordingOperationRef.current");
-    expect(start).toContain("!attemptSurvivedNoClear(clearGeneration)");
-    const guard = start.indexOf("!attemptSurvivedNoClear(clearGeneration)");
-    const stop = start.indexOf("return;");
+    const claim = start.indexOf("!claimResolvedLanguage(");
+    const stop = start.indexOf("return;", claim);
     const mode = start.indexOf("draft.activeRecordingMode = mode;");
     const override = start.indexOf(
       "draft.dictationLanguageOverride = language;",
     );
-    expect(stop).toBeGreaterThan(guard);
+    expect(claim).toBeGreaterThan(-1);
+    expect(stop).toBeGreaterThan(claim);
     expect(mode).toBeGreaterThan(stop);
     expect(override).toBeGreaterThan(stop);
-    // The flag this start took is given back when the operation is still ours
-    // (a clear ended it). A newer start owns it and keeps it.
-    const release = start.indexOf("hasActiveTakeRef.current = false;");
-    expect(release).toBeGreaterThan(guard);
-    expect(release).toBeLessThan(mode);
+    // The ref is written through the claim's accept callback, not before it.
     expect(
-      start
-        .slice(0, release)
-        .lastIndexOf("operationId === recordingOperationRef.current"),
-    ).toBeGreaterThan(guard);
+      start.indexOf("recordingLanguageRef.current = claimed"),
+    ).toBeGreaterThan(claim);
+    expect(
+      start.indexOf("recordingLanguageRef.current = claimed"),
+    ).toBeLessThan(stop);
   });
 
   it("files a take under the utterance that produced it", () => {
