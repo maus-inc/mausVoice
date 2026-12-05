@@ -16,6 +16,23 @@ describe("normalizeSpokenForms", () => {
     );
   });
 
+  it("reads the determiner through the modifiers of its noun phrase", () => {
+    // The recipient is "mike", and the object "send" delivers is "the final
+    // report". Reading only the word before the noun would see "final" and
+    // leave the address as prose.
+    expect(
+      normalizeSpokenForms("send the final report to mike at example dot com"),
+    ).toBe("send the final report to mike@example.com");
+    expect(
+      normalizeSpokenForms(
+        "email the signed contract to dana at example dot com",
+      ),
+    ).toBe("email the signed contract to dana@example.com");
+    expect(
+      normalizeSpokenForms("send the report to mike at example dot com"),
+    ).toBe("send the report to mike@example.com");
+  });
+
   it("joins a host that carries a combining mark", () => {
     // \p{L} does not match a combining accent, so the host has to allow \p{M}
     // or the address keeps its spaces.

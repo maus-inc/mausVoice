@@ -256,17 +256,52 @@ const DETERMINERS: ReadonlySet<string> = new Set([
   "another",
 ]);
 
+/** How far the determiner that opens a noun phrase may sit from its head. */
+const DETERMINER_WINDOW = 3;
+
+/** A word that ends the noun phrase a determiner opened, so the scan stops. */
+const PHRASE_BREAKERS: ReadonlySet<string> = new Set([
+  "to",
+  "at",
+  "on",
+  "in",
+  "for",
+  "from",
+  "with",
+  "by",
+  "into",
+  "onto",
+  "of",
+  "about",
+  "over",
+  "under",
+  "after",
+  "before",
+  "near",
+  "and",
+  "but",
+  "or",
+]);
+
 /**
- * Whether the word before the frame introduces the recipient rather than an
+ * Whether the words before the frame introduce the recipient rather than an
  * infinitive verb. "the email says to meet at example.com" has the shape of an
  * address, and "says" is a verb, so only a delivery verb, a pronoun object or a
- * noun phrase after a determiner can introduce one.
+ * noun phrase after a determiner can introduce one. The determiner is read from
+ * a short window, because modifiers sit between it and the noun: "send the final
+ * report to mike at example dot com" delivers the report, not a "final".
  */
 const introducesRecipient = (words: readonly string[]): boolean => {
   const last = words.at(-1);
   if (!last) return false;
   if (DELIVERY_VERBS.has(last) || RECIPIENT_WORDS.has(last)) return true;
-  return DETERMINERS.has(words.at(-2) ?? "");
+  const from = Math.max(0, words.length - DETERMINER_WINDOW - 1);
+  for (let index = words.length - 2; index >= from; index -= 1) {
+    const word = words[index] ?? "";
+    if (DETERMINERS.has(word)) return true;
+    if (PHRASE_BREAKERS.has(word)) return false;
+  }
+  return false;
 };
 
 const ADDRESS_NOUNS: ReadonlySet<string> = new Set([
