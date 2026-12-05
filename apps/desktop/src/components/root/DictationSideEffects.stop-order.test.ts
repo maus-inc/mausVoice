@@ -163,13 +163,22 @@ describe("idle phase publication", () => {
     // it cannot see one: without the second check the stop builds a take with
     // `cancelled: false`, reserves a delivery slot, and runs it on a session the
     // abort already tore down.
-    const body = beginDictationTakeBody();
-    const wait = body.indexOf("await pendingProviderStartup.promise");
-    const recheck = body.indexOf(
-      "the recording was aborted during provider startup",
+    // The wait and the recheck live in `startupCancelledTake`; the stop has to
+    // still route through it before it builds anything.
+    const allow = bodyBetween(
+      "const startupCancelledTake = async (",
+      "const readTakeShape = (",
     );
+    const wait = allow.indexOf("await pending.promise");
+    const recheck = allow.indexOf("if (isStillLive()) return false;");
     expect(wait).toBeGreaterThanOrEqual(0);
     expect(recheck).toBeGreaterThan(wait);
+
+    const body = beginDictationTakeBody();
+    const refusal = body.indexOf("if (await startupCancelledTake(");
+    const take = body.indexOf("const take: DictationTake = {");
+    expect(refusal).toBeGreaterThanOrEqual(0);
+    expect(take).toBeGreaterThan(refusal);
   });
 
   it("keeps the stop gate as the only stopping flag", () => {
@@ -365,13 +374,17 @@ describe("detached finalize", () => {
     );
     expect(finalize).toContain("isCancelled: () => take.cancelled");
     // An abort during capture leaves the locals pointing at a torn-down
-    // session, so the take is refused rather than finalized.
-    expect(
-      bodyBetween(
-        "const beginDictationTake =",
-        "const stopRecording = useCallback(",
-      ),
-    ).toContain("sessionRef.current !== session");
+    // session, so the take is refused rather than finalized. Both waits answer
+    // the question by comparing the locals with the live refs at the moment
+    // they ask, not with a copy taken before the wait.
+    expect(source).toContain(
+      "liveSession === session && liveStrategy === strategy",
+    );
+    expect(captureStopForTakeBody()).toContain("recordingStillLive(");
+    const begin = beginDictationTakeBody();
+    expect(begin).toContain("recordingStillLive(");
+    expect(begin).toContain("sessionRef.current");
+    expect(begin).toContain("strategyRef.current");
   });
 
   it("gives a new take the delivery barrier it must not insert past", () => {

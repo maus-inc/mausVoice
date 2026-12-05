@@ -74,7 +74,7 @@ import {
   finalizeTimeoutResult,
   isFinalizeTimeoutError,
 } from "../../sessions/finalize-timeout.utils";
-import { RecordingMode } from "../../state/app.state";
+import { AppState, RecordingMode } from "../../state/app.state";
 import { getAppState, produceAppState, useAppStore } from "../../store";
 import { AgentStrategy } from "../../strategies/agent.strategy";
 import { BaseStrategy } from "../../strategies/base.strategy";
@@ -1131,6 +1131,94 @@ const startTranscriptHandling = (
     },
     trace: input.trace ?? null,
   });
+
+/**
+ * Whether the recording this stop was capturing is still the live one.
+ *
+ * An abort clears the refs and tears the session down, while the values read
+ * before a wait still point at it, so the locals are compared with the live refs
+ * rather than trusted.
+ */
+const recordingStillLive = (
+  session: TranscriptionSession,
+  strategy: BaseStrategy,
+  liveSession: TranscriptionSession | null,
+  liveStrategy: BaseStrategy | null,
+): boolean => liveSession === session && liveStrategy === strategy;
+
+/** Whether the next stop should hold the transcript for review before insert. */
+const prefersReviewBeforeInsert = (state: AppState): boolean =>
+  getMyUserPreferences(state)?.reviewBeforeInsert === true;
+
+/**
+ * The refs a stop captures from, or null when an abort cleared them first.
+ *
+ * The warning is part of the answer: a stop that finds no session has nothing
+ * left to capture, and the log says which half was gone.
+ */
+const readCaptureRefs = (
+  session: TranscriptionSession | null,
+  strategy: BaseStrategy | null,
+): { session: TranscriptionSession; strategy: BaseStrategy } | null => {
+  if (session && strategy) return { session, strategy };
+  getLogger().warning(
+    `captureStopForTake: refs cleared (session=${String(Boolean(session))}, strategy=${String(Boolean(strategy))})`,
+  );
+  return null;
+};
+
+/**
+ * Wait out a start that was already in flight, and say whether it took the take
+ * down with it.
+ *
+ * The recorder is not free while a start is still opening: the provider startup
+ * owns the stream handle the next take would claim, so this is the one wait a
+ * stop cannot move behind the gate. It is bounded by a start that was already in
+ * flight when the user stopped. An abort during that wait clears the refs and
+ * tears the session down while the promise still settles normally, so liveness
+ * is read after it: building a take there would reserve a slot for a recording
+ * the user already cancelled, and run it against a dead session.
+ */
+const startupCancelledTake = async (
+  pending: PendingProviderStartup | null,
+  isStillLive: () => boolean,
+): Promise<boolean> => {
+  if (!pending) return false;
+  await pending.promise;
+  if (isStillLive()) return false;
+  getLogger().warning(
+    "startupCancelledTake: the recording was aborted during provider startup",
+  );
+  return true;
+};
+
+/**
+ * How a take captured from this stop will finish.
+ *
+ * Agent mode answers on the pill and never retires the surface; review-before-
+ * insert holds the pill by design, so it stays serial. Everything else may
+ * detach, which is the only case where the stop hands off and the pill goes idle
+ * before the transcript lands.
+ */
+const readTakeShape = (
+  isAgentMode: boolean,
+  reviewBeforeInsert: boolean,
+): { detached: boolean; retiresSurface: boolean } => ({
+  detached: shouldDetachFinalize({
+    mode: isAgentMode ? "agent" : "dictate",
+    reviewBeforeInsert,
+  }),
+  retiresSurface: !isAgentMode,
+});
+
+/** The style and mode a take opens with, read once at its own stop. */
+const readOpeningTakeState = (state: AppState) => ({
+  stylingModeAtStop: getEffectiveStylingMode(state),
+  liveSelectedToneId: getManuallySelectedToneId(state),
+  languageCode: state.dictationLanguageOverride,
+  isAgentMode: state.activeRecordingMode === "agent",
+  reviewBeforeInsert: prefersReviewBeforeInsert(state),
+});
 
 /**
  * Give the intake this stop captured back to the audio layer.
@@ -2572,15 +2660,12 @@ export const DictationSideEffects = () => {
   ]);
 
   /**
-   * Stop capture and hand the finished audio to a take.
+   * Capture the stop and confirm the recording is still the live one.
    *
-   * This is the only part of a stop that the pill still waits on, and it ends
-   * where the microphone does: `stop_recording` has returned, the live intake is
+   * This is the only part of a stop the pill still waits on, and it ends where
+   * the microphone does: `stop_recording` has returned, the live intake is
    * released, and every value the finalize path needs has been copied out of the
    * refs. Anything slower than that belongs to the take.
-   */
-  /**
-   * Capture the stop and confirm the recording is still the live one.
    *
    * Apart from `beginDictationTake` so the take is built by a function that only
    * has to decide what survived the waits: this one owns the audio and the refs,
@@ -2604,19 +2689,14 @@ export const DictationSideEffects = () => {
   > => {
     const ownedAudioChunkUnlisten = audioChunkUnlistenRef.current;
     const ownedAudioIntake = audioIntakeRef.current;
-    const session = sessionRef.current;
-    const strategy = strategyRef.current;
-    if (!session || !strategy) {
-      getLogger().warning(
-        `beginDictationTake: refs cleared (session=${String(Boolean(session))}, strategy=${String(Boolean(strategy))})`,
-      );
-      return { status: "failed" };
-    }
+    const refs = readCaptureRefs(sessionRef.current, strategyRef.current);
+    if (!refs) return { status: "failed" };
+    const { session, strategy } = refs;
 
     const { audio, context, createdAt, persistAllowedAtCapture } =
       await captureStopRecordingInfo();
     if (!audio) {
-      getLogger().warning("beginDictationTake: no audio data received");
+      getLogger().warning("captureStopForTake: no audio data received");
       return {
         status: "failed",
         message: {
@@ -2628,9 +2708,16 @@ export const DictationSideEffects = () => {
     }
     // The capture awaited the loading-phase IPC, and an abort can land in that
     // window.
-    if (sessionRef.current !== session || strategyRef.current !== strategy) {
+    if (
+      !recordingStillLive(
+        session,
+        strategy,
+        sessionRef.current,
+        strategyRef.current,
+      )
+    ) {
       getLogger().warning(
-        "beginDictationTake: the recording was aborted during capture",
+        "captureStopForTake: the recording was aborted during capture",
       );
       return { status: "failed" };
     }
@@ -2664,21 +2751,25 @@ export const DictationSideEffects = () => {
       const audioIntakeSubscriptionFailed =
         audioIntakeSubscriptionFailedRef.current;
       const recordingSessionKind = recordingSessionKindRef.current;
-      const state = getAppState();
       const tones = utteranceTonesRef.current.read();
-      // The mode the take stopped in. Finalization reads it instead of the live
-      // one: a switch to automatic while this take is finalizing is a choice
-      // for the next recording, and letting it through would restyle text the
-      // user already spoke under the other mode.
-      const stylingModeAtStop = getEffectiveStylingMode(state);
-      const liveSelectedToneId = getManuallySelectedToneId(state);
-      const languageCode = state.dictationLanguageOverride;
+      // Read once, at this take's own stop. Finalization uses these values
+      // instead of the live ones: a switch made while this take finalizes is a
+      // choice for the next recording, and letting it through would restyle
+      // text the user already spoke under the other mode.
+      const {
+        stylingModeAtStop,
+        liveSelectedToneId,
+        languageCode,
+        isAgentMode,
+        reviewBeforeInsert,
+      } = readOpeningTakeState(getAppState());
+      const { detached, retiresSurface } = readTakeShape(
+        isAgentMode,
+        reviewBeforeInsert,
+      );
       const pipelineTrace = pipelineTraceRef.current;
       const lifecycle = lifecycleLogRef.current.trace();
-      const reviewBeforeInsert =
-        getMyUserPreferences(state)?.reviewBeforeInsert === true;
       const clearGeneration = getLocalDataClearGeneration();
-      const isAgentMode = state.activeRecordingMode === "agent";
 
       getLogger().info("Stopping recording");
       clearRecordingTimers();
@@ -2695,32 +2786,19 @@ export const DictationSideEffects = () => {
       const { audio, context, createdAt, persistAllowedAtCapture } = captured;
       const { session, strategy } = captured;
 
-      // The recorder is not free while a start is still opening: the provider
-      // startup owns the stream handle the next take would claim. This is the one
-      // wait that cannot move behind the gate, and it is bounded by a start that
-      // was already in flight when the user stopped.
-      if (pendingProviderStartup) {
-        await pendingProviderStartup.promise;
-        // The startup wait is the second window an abort can land in, and the
-        // check above happened before it. An abort during startup clears the
-        // refs and tears the session down, while this promise still settles
-        // normally: building a take here would reserve a slot for a recording
-        // the user already cancelled, and run it against a dead session.
-        if (
-          sessionRef.current !== session ||
-          strategyRef.current !== strategy
-        ) {
-          getLogger().warning(
-            "beginDictationTake: the recording was aborted during provider startup",
-          );
-          return { status: "failed" };
-        }
+      // The second window an abort can land in, and the one wait a stop cannot
+      // move behind the gate; the helper says why liveness is read after it.
+      const stillLive = () =>
+        recordingStillLive(
+          session,
+          strategy,
+          sessionRef.current,
+          strategyRef.current,
+        );
+      if (await startupCancelledTake(pendingProviderStartup, stillLive)) {
+        return { status: "failed" };
       }
 
-      const detached = shouldDetachFinalize({
-        mode: state.activeRecordingMode ?? "dictate",
-        reviewBeforeInsert,
-      });
       const take: DictationTake = {
         slot: deliveryQueueRef.current.reserve(),
         sequence: ++takeSequenceRef.current,
@@ -2747,7 +2825,7 @@ export const DictationSideEffects = () => {
         // Set once this take is past its barrier and may be typing; the cancel
         // path reads it to decide whether the slot may be given back now.
         delivering: false,
-        retiresSurface: !isAgentMode,
+        retiresSurface,
       };
       // The take owns this strategy from here. Cancelling has to reach the
       // delivery that is still ahead. A detached take draws no progress label,

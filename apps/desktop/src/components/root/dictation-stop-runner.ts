@@ -95,73 +95,84 @@ export type DictationStopDeps<Take extends DictationStopTake, Result> = {
 };
 
 /**
- * Run one stop, from the gate hold to the idle it owes the pill.
+ * Capture the take this stop will run, or the failure the abort path owns.
  *
- * Answers with the take's result when the stop finalized inside the gate, and
- * with `null` when it handed the take off or failed before capturing anything.
+ * A capture that throws is treated like a failed start: nothing was taken, so
+ * the failure surface belongs to the abort path, and the gate still closes.
  */
-export const runDictationStop = async <
+const captureTake = async <Take extends DictationStopTake, Result>(
+  deps: DictationStopDeps<Take, Result>,
+): Promise<
+  { status: "captured"; take: Take } | { status: "failed"; message?: unknown }
+> => {
+  try {
+    return await deps.beginTake();
+  } catch (error) {
+    deps.onCaptureError(error);
+    return { status: "failed", message: error };
+  }
+};
+
+/** Close a stop that never captured anything. */
+const closeFailedStop = async <Take extends DictationStopTake, Result>(
+  deps: DictationStopDeps<Take, Result>,
+  message: unknown,
+): Promise<null> => {
+  try {
+    await deps.abortFailedStart(message);
+  } finally {
+    deps.releaseGate();
+  }
+  return null;
+};
+
+/**
+ * Hand a detached take off, and let it finish without the pill waiting.
+ *
+ * The microphone is free and the take owns everything it still needs, so the
+ * pill can accept the next recording while this one is transcribed. Retirement
+ * runs first, while the gate is held, and the gate opens after it whatever it
+ * did: a held gate refuses every later recording, and a skipped idle leaves the
+ * pill on loading.
+ */
+const handOffDetached = <Take extends DictationStopTake, Result>(
+  deps: DictationStopDeps<Take, Result>,
+  take: Take,
+): null => {
+  try {
+    deps.retireSurface();
+  } catch (error) {
+    // A retirement that throws must not take the pill or the take with it.
+    deps.onRetireError(error);
+  } finally {
+    void deps.publishIdle();
+    deps.releaseGate();
+  }
+  deps.onDetachedHandoff();
+  void deps
+    .runTake(take)
+    .then(deps.reportOutcome)
+    .catch((error: unknown) => deps.onDetachedError(error));
+  return null;
+};
+
+/**
+ * Finish a serial take inside the gate.
+ *
+ * Agent mode answers on the pill and keeps its conversation open, and
+ * review-before-insert holds the pill by design. Both still finish inside the
+ * stop gate, exactly as they did before the split. A finalize that throws still
+ * owes the pill the idle the stop asked for -- it is on loading, and this stop is
+ * the only thing that can take it back -- and it still owes the gate. Both are
+ * paid whichever way the take answered, and the outcome is rethrown afterwards.
+ */
+const finishSerialTake = async <
   Take extends DictationStopTake,
   Result extends DictationStopResult,
 >(
   deps: DictationStopDeps<Take, Result>,
-): Promise<Result | null> => {
-  deps.holdGate();
-
-  let started: Awaited<
-    ReturnType<DictationStopDeps<Take, Result>["beginTake"]>
-  >;
-  try {
-    started = await deps.beginTake();
-  } catch (error) {
-    deps.onCaptureError(error);
-    started = { status: "failed", message: error };
-  }
-
-  if (started.status === "failed") {
-    // Nothing was captured, so there is no take to hand off: the abort path
-    // owns the failure surface, and the gate closes this stop either way.
-    try {
-      await deps.abortFailedStart(started.message);
-    } finally {
-      deps.releaseGate();
-    }
-    return null;
-  }
-
-  const { take } = started;
-
-  if (take.detached) {
-    // The microphone is free and the take owns everything it still needs, so
-    // the pill can accept the next recording while this one is transcribed.
-    try {
-      deps.retireSurface();
-    } catch (error) {
-      // A retirement that throws must not take the pill or the take with it.
-      deps.onRetireError(error);
-    } finally {
-      // Recorded while the gate is held, so the release pays it in the same
-      // order as every other stop: gate open, then idle. Both run whatever
-      // retirement did: a held gate refuses every later recording, and a
-      // skipped idle leaves the pill on loading.
-      void deps.publishIdle();
-      deps.releaseGate();
-    }
-    deps.onDetachedHandoff();
-    void deps
-      .runTake(take)
-      .then(deps.reportOutcome)
-      .catch((error: unknown) => deps.onDetachedError(error));
-    return null;
-  }
-
-  // Agent mode answers on the pill and keeps its conversation open, and
-  // review-before-insert holds the pill by design. Both still finish inside the
-  // stop gate, exactly as they did before the split.
-  // A finalize that throws still owes the pill the idle the stop asked for -- it
-  // is on loading, and this stop is the only thing that can take it back -- and
-  // it still owes the gate. Both are paid below whichever way the take answered,
-  // and the outcome is rethrown afterwards.
+  take: Take,
+): Promise<Result> => {
   const outcome = await deps.runTake(take).then(
     (result) => ({ ok: true as const, result }),
     (error: unknown) => ({ ok: false as const, error }),
@@ -183,4 +194,31 @@ export const runDictationStop = async <
   if (!outcome.ok) throw outcome.error;
   deps.reportOutcome(outcome.result);
   return outcome.result;
+};
+
+/**
+ * Run one stop, from the gate hold to the idle it owes the pill.
+ *
+ * Answers with the take's result when the stop finalized inside the gate, and
+ * with `null` when it handed the take off or failed before capturing anything.
+ */
+export const runDictationStop = async <
+  Take extends DictationStopTake,
+  Result extends DictationStopResult,
+>(
+  deps: DictationStopDeps<Take, Result>,
+): Promise<Result | null> => {
+  deps.holdGate();
+
+  const started = await captureTake(deps);
+  if (started.status === "failed") {
+    // Nothing was captured, so there is no take to hand off: the abort path owns
+    // the failure surface, and the gate closes this stop either way.
+    return closeFailedStop(deps, started.message);
+  }
+
+  const { take } = started;
+  return take.detached
+    ? handOffDetached(deps, take)
+    : finishSerialTake(deps, take);
 };
