@@ -245,7 +245,7 @@ jobs:
             packages/rust_windows_pill \
             packages/rust_transcription; do
             echo "::group::$crate"
-            (cd "$crate" && cargo fmt --check) || exit 1
+            (cd "$crate" && cargo fmt --check 2>&1 | head -200 | sed 's/^/::error::FMTDIAG /' && exit 1)
             echo "::endgroup::"
           done
       - name: Run Rust unit tests
