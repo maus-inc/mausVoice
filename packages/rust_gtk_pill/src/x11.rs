@@ -2048,8 +2048,24 @@ mod boundary_window_tests {
     fn the_pills_own_toplevel_is_never_the_boundary() {
         // Own window first in the walk (topmost): without this rejection the pill
         // would meet its own edge every frame and never stop deforming.
-        assert!(!is_boundary_window(Some(7), 7, VIEWABLE, DRAWS, 800, 600, false));
-        assert!(is_boundary_window(Some(7), 8, VIEWABLE, DRAWS, 800, 600, false));
+        assert!(!is_boundary_window(
+            Some(7),
+            7,
+            VIEWABLE,
+            DRAWS,
+            800,
+            600,
+            false,
+        ));
+        assert!(is_boundary_window(
+            Some(7),
+            8,
+            VIEWABLE,
+            DRAWS,
+            800,
+            600,
+            false,
+        ));
     }
 
     #[test]
@@ -2058,25 +2074,41 @@ mod boundary_window_tests {
         // a mapped parent: neither occupies visible screen.
         assert!(!is_boundary_window(None, 3, 0, DRAWS, 800, 600, false));
         assert!(!is_boundary_window(None, 3, 1, DRAWS, 800, 600, false));
-        assert!(is_boundary_window(None, 3, VIEWABLE, DRAWS, 800, 600, false));
+        assert!(is_boundary_window(
+            None, 3, VIEWABLE, DRAWS, 800, 600, false
+        ));
     }
 
     #[test]
     fn a_zero_extent_window_has_no_edge_to_meet() {
         assert!(!is_boundary_window(None, 3, VIEWABLE, DRAWS, 0, 600, false));
         assert!(!is_boundary_window(None, 3, VIEWABLE, DRAWS, 800, 0, false));
-        assert!(!is_boundary_window(None, 3, VIEWABLE, DRAWS, -1, 600, false));
+        assert!(!is_boundary_window(
+            None, 3, VIEWABLE, DRAWS, -1, 600, false
+        ));
     }
 
     #[test]
     fn an_override_redirect_popup_is_not_a_window_edge() {
         // Menus, tooltips and dropdowns are override-redirect root children. A
         // context menu opening under the pill must not make it deform.
-        assert!(!is_boundary_window(None, 3, VIEWABLE, DRAWS, 200, 300, true));
-        assert!(is_boundary_window(None, 3, VIEWABLE, DRAWS, 200, 300, false));
+        assert!(!is_boundary_window(
+            None, 3, VIEWABLE, DRAWS, 200, 300, true
+        ));
+        assert!(is_boundary_window(
+            None, 3, VIEWABLE, DRAWS, 200, 300, false
+        ));
         // Every other rule still applies on top of it.
         assert!(!is_boundary_window(None, 3, 0, DRAWS, 200, 300, true));
-        assert!(!is_boundary_window(Some(3), 3, VIEWABLE, DRAWS, 200, 300, false));
+        assert!(!is_boundary_window(
+            Some(3),
+            3,
+            VIEWABLE,
+            DRAWS,
+            200,
+            300,
+            false,
+        ));
     }
 
     #[test]
@@ -2084,9 +2116,13 @@ mod boundary_window_tests {
         // A mapped `InputOnly` child can carry a real size and skip
         // override-redirect, so every geometric test passes it -- but it draws
         // nothing, and stopping the walk on it hid the visible window below.
-        assert!(!is_boundary_window(None, 3, VIEWABLE, NO_PIXELS, 800, 600, false));
+        assert!(!is_boundary_window(
+            None, 3, VIEWABLE, NO_PIXELS, 800, 600, false
+        ));
         // The identical window that draws is the application it sits in front of.
-        assert!(is_boundary_window(None, 3, VIEWABLE, DRAWS, 800, 600, false));
+        assert!(is_boundary_window(
+            None, 3, VIEWABLE, DRAWS, 800, 600, false
+        ));
     }
 
     #[test]
@@ -2095,7 +2131,9 @@ mod boundary_window_tests {
         // a fullscreen window covers the monitor exactly and must still deform.
         let screen_sized = (0, 0, 1920, 1080);
         assert!(screen_sized.2 > 0 && screen_sized.3 > 0);
-        assert!(is_boundary_window(None, 3, VIEWABLE, DRAWS, 1920, 1080, false));
+        assert!(is_boundary_window(
+            None, 3, VIEWABLE, DRAWS, 1920, 1080, false
+        ));
     }
 
     #[test]
