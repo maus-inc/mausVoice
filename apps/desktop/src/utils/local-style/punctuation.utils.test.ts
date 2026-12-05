@@ -112,6 +112,17 @@ describe("restorePunctuation", () => {
     );
   });
 
+  it("marks an is there or must you question", () => {
+    // `there` is a subject and `must` an auxiliary, so both open a question the
+    // same way "is it" and "can you" do.
+    expect(restore("is there anything left in the queue")).toBe(
+      "Is there anything left in the queue?",
+    );
+    expect(restore("must you close the laptop before the call")).toBe(
+      "Must you close the laptop before the call?",
+    );
+  });
+
   it("marks a wh question with an auxiliary", () => {
     expect(restore("how do we get the report into the shared drive")).toBe(
       "How do we get the report into the shared drive?",

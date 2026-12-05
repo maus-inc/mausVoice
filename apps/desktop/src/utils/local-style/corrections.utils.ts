@@ -41,7 +41,6 @@ import type { ProtectedSpan, ProtectedSpanKind } from "./protected-spans.utils";
 import {
   findProtectedSpans,
   overlapsProtectedSpan,
-  withMaskedInlineCode,
 } from "./protected-spans.utils";
 
 type PatternRule = {
@@ -1238,6 +1237,14 @@ const opensClause = (text: string, index: number): boolean =>
   index === 0 ||
   /[.!?\u2026\u3002\uFF01\uFF1F]\s*$/u.test(text.slice(0, index));
 
+/**
+ * Whether a match ends its clause. "I know you are." needs the full auxiliary,
+ * because a contraction cannot close a sentence, and the same holds before the
+ * comma or colon that ends the clause.
+ */
+const endsClause = (text: string, end: number): boolean =>
+  /^\s*(?:[.!?\u2026\u3002\uFF01\uFF1F,;:]|$)/u.test(text.slice(end));
+
 const CASUAL_CONTRACTION_RULE: PatternRule = {
   ruleId: "register.contract",
   category: "register",
@@ -1253,6 +1260,7 @@ const CASUAL_CONTRACTION_RULE: PatternRule = {
   replacement: (match) => {
     const contraction = CASUAL_CONTRACTIONS[match[0].toLowerCase()];
     if (!contraction) return null;
+    if (endsClause(match.input, match.index + match[0].length)) return null;
     // "let us" is "let's" only when it opens a suggestion. In "they let us
     // leave" the same words are the verb and its object.
     if (
@@ -1770,7 +1778,10 @@ const correctChunks = (
   context: CorrectionContext,
 ): { text: string; ruleIds: string[] } => {
   const ruleIds: string[] = [];
-  const chunks = splitIntoChunks(raw);
+  // The cut has to stay outside a protected span. One that lands between the
+  // backticks of an inline span leaves half of it in each chunk, where neither
+  // half is recognized as code and the rules rewrite what was dictated exactly.
+  const chunks = splitIntoChunks(raw, findProtectedSpans(raw, dictionaryTerms));
   const joined = chunks
     .map((chunk, index) => {
       const leadingLength = chunk.text.length - chunk.text.trimStart().length;
@@ -1809,25 +1820,10 @@ const correctChunks = (
   return { text, ruleIds: [...new Set(ruleIds)] };
 };
 
-/**
- * The chunker cuts on whitespace, so a long dictation can be cut between the
- * backticks of an inline span. Each half then reads as prose and the rules
- * rewrite code the speaker dictated exactly. The spans are masked as single
- * words for the whole run, so no cut can land inside one.
- */
 export const runLocalCorrections = (
   raw: string,
   profile: LocalStyleProfile,
   dictionaryTerms: readonly string[] = [],
   context: CorrectionContext = {},
-): { text: string; ruleIds: string[] } => {
-  let corrected: { text: string; ruleIds: string[] } = {
-    text: raw,
-    ruleIds: [],
-  };
-  const text = withMaskedInlineCode(raw, (masked) => {
-    corrected = correctChunks(masked, profile, dictionaryTerms, context);
-    return corrected.text;
-  });
-  return { text, ruleIds: corrected.ruleIds };
-};
+): { text: string; ruleIds: string[] } =>
+  correctChunks(raw, profile, dictionaryTerms, context);

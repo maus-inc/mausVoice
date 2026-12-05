@@ -343,6 +343,34 @@ describe("local style engine", () => {
     );
   });
 
+  it("stops the cut at the nearest preposition", () => {
+    // "Monday" is one word, so the nearest preposition is where the abandoned
+    // value starts. Walking past "on" to the earlier "to" would delete the
+    // recipient along with the date.
+    expect(run("Send it to Bob on Monday, no, Tuesday.")).toBe(
+      "Send it to Bob on Tuesday.",
+    );
+  });
+
+  it("keeps a full auxiliary that ends its clause", () => {
+    // "you are." cannot become "you're." A contraction needs a word after the
+    // auxiliary, and a terminator, comma, semicolon or colon is not one.
+    expect(run("I know you are.", { contractions: "contract" })).toBe(
+      "I know you are.",
+    );
+    expect(run("I know you are ready.", { contractions: "contract" })).toBe(
+      "I know you're ready.",
+    );
+  });
+
+  it("keeps inline code a self-correction marker points at", () => {
+    // The span is protected, so the marker inside it is ordinary prose and the
+    // correction does not fire. Masking the span as a placeholder let the
+    // correction read the placeholder as the abandoned value and delete it,
+    // which lost the code entirely.
+    expect(run("keep `alpha` no wait beta")).toBe("Keep `alpha` no wait beta.");
+  });
+
   it("keeps a parenthetical that continues the clause after a comma", () => {
     // "and" after the marker continues the clause, so the sentence is not a
     // correction and nothing is removed.
@@ -423,11 +451,13 @@ describe("local style engine", () => {
   });
 
   it("keeps an inline span whole across a chunk cut", () => {
-    // The cut lands on whitespace, so a span near the cap could be split
-    // between its backticks and both halves read as prose. The span is masked
-    // for the run, so the filler inside it survives.
-    const input = `${"alpha beta gamma ".repeat(1000)}\`um blue\` tail`;
-    expect(run(input)).toContain("`um blue`");
+    // The span opens just inside the window and closes just past it, so the
+    // last space before the cut is the one between "um" and "blue". The cut
+    // moves back to the span start, because a split between the backticks
+    // leaves both halves reading as prose and the filler inside it deleted.
+    const prefix = "word ".repeat(2998);
+    const input = `${prefix}\`um blue tail\` end`;
+    expect(run(input)).toContain("`um blue tail`");
   });
 
   it("keeps a space after a sentence at a chunk seam", () => {

@@ -465,6 +465,10 @@ describe("LocalStyleProfilesSettings", () => {
       "Other 2",
       "Other",
     ]);
+    // The saved name is what the store now holds, so the next render has to put
+    // it in the field rather than leave the text that was sent.
+    render();
+    expect(field.value).toBe("Other 2");
   });
 
   it("shows one section at a time and keeps the rest a click away", () => {

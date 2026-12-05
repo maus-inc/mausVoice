@@ -190,6 +190,27 @@ export const findChunkCut = (
 type Chunk = { text: string; startsSentence: boolean };
 
 /**
+ * Moves a cut out of a protected span. A cut inside an inline code span leaves
+ * one backtick on each side of the seam, and each half then reads as prose, so a
+ * filler rule inside the span deletes words the speaker dictated exactly. The
+ * cut moves to the start of the span, or past its end when the span opened at or
+ * before the chunk start, which is the only case where a span can be longer than
+ * the window.
+ */
+const keepCutOutsideSpans = (
+  cut: number,
+  start: number,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): number => {
+  for (const span of spans) {
+    if (span.start >= cut) break;
+    if (span.end <= cut) continue;
+    return span.start > start ? span.start : Math.max(span.end, cut);
+  }
+  return cut;
+};
+
+/**
  * Splits a dictation into chunks of at most `MAX_INPUT_CHARS`, each ending on a
  * boundary `findChunkCut` approves, so every transform can run over the whole
  * utterance instead of over a prefix of it.
@@ -207,7 +228,10 @@ type Chunk = { text: string; startsSentence: boolean };
  * under four tones, because the whitespace fallback returns the index OF a space and the
  * trim removed the one character that had marked the chunk as mid-sentence.
  */
-export const splitIntoChunks = (text: string): Chunk[] => {
+export const splitIntoChunks = (
+  text: string,
+  protectedSpans: ReadonlyArray<{ start: number; end: number }> = [],
+): Chunk[] => {
   if (text.length <= MAX_INPUT_CHARS) return [{ text, startsSentence: true }];
 
   const chunks: Chunk[] = [];
@@ -225,7 +249,11 @@ export const splitIntoChunks = (text: string): Chunk[] => {
     // `findChunkCut` returns an index above `start` for any window wider than
     // one character, but a cut that fails to advance would spin forever, so the
     // window end is the floor.
-    const nextStart = cut > start ? cut : windowEnd;
+    const nextStart = keepCutOutsideSpans(
+      cut > start ? cut : windowEnd,
+      start,
+      protectedSpans,
+    );
     chunks.push({ text: text.slice(start, nextStart), startsSentence });
     // A cut at a real sentence boundary is the one case where the next chunk opens a
     // sentence, and `findChunkCut` does not say which tier produced the cut -- so the
@@ -388,15 +416,17 @@ const SELF_CORRECTION_PREPOSITIONS: ReadonlySet<string> = new Set([
  * The head cut back to a preposition when the replaced value is a multi-word
  * object. "send the package to san francisco, no, boston" replaces the city, so
  * the preposition and both of its words stay out of the result.
+ *
+ * The search stops at the nearest preposition. In "send it to bob on monday, no,
+ * tuesday" the corrected value is "monday", so the cut belongs at "on" and not at
+ * the earlier "to", which would delete the recipient as well.
  */
 const cutBackToPreposition = (words: readonly string[]): string[] | null => {
   for (let index = words.length - 1; index >= 0; index -= 1) {
-    if (
-      SELF_CORRECTION_PREPOSITIONS.has((words[index] ?? "").toLowerCase()) &&
-      words.length - index - 1 >= 2
-    ) {
-      return words.slice(0, index + 1);
+    if (!SELF_CORRECTION_PREPOSITIONS.has((words[index] ?? "").toLowerCase())) {
+      continue;
     }
+    return words.length - index - 1 >= 2 ? words.slice(0, index + 1) : null;
   }
   return null;
 };
