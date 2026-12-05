@@ -187,7 +187,7 @@ import { withTimeout } from "../../utils/timeout.utils";
 import {
   effectiveVoiceActivationStartPhrase,
   effectiveVoiceActivationStopPhrase,
-  trimVoiceActivationTranscript,
+  trimVoiceActivationPhrases,
   type VoiceActivationPhrases,
 } from "../../utils/voice-activation.utils";
 import {
@@ -455,8 +455,16 @@ const trimVoiceActivatedResult = (
   phrases: VoiceActivationPhrases | null,
 ): TranscriptionSessionResult | undefined => {
   const transcript = result?.rawTranscript;
-  if (!transcript) return result;
-  const trimmed = trimVoiceActivationTranscript(transcript, phrases);
+  if (!transcript || !phrases) return result;
+  // The local sidecar seeds the recording after the start phrase, so the
+  // transcript no longer contains it and only the stop phrase is trimmed. An
+  // api take keeps the start phrase, so both edges are trimmed.
+  const nativeSeeded = result?.metadata?.transcriptionMode === "local";
+  const trimmed = trimVoiceActivationPhrases(
+    transcript,
+    nativeSeeded ? "" : phrases.startPhrase,
+    phrases.stopPhrase,
+  ).text;
   return trimmed === transcript
     ? result
     : { ...result, rawTranscript: trimmed };
