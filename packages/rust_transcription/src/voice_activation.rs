@@ -223,44 +223,52 @@ impl VoiceActivationSession {
 
     fn drain_segments(&mut self) -> Result<Vec<VoiceActivationSegment>, String> {
         let mut segments = Vec::new();
+        let mut failure: Option<String> = None;
         let base = self.vad_offset;
         while let Some(segment) = self.vad.front() {
             let start_sample = base.saturating_add(segment.start().max(0) as u64);
             let end_sample = start_sample.saturating_add(segment.n().max(0) as u64);
-            let transcription = match crate::onnx_inference::transcribe_timed(
+            match crate::onnx_inference::transcribe_timed(
                 self.model,
                 &self.model_path,
                 segment.samples(),
                 self.language.as_deref(),
                 None,
             ) {
-                Ok(transcription) => transcription,
-                Err(error) => {
-                    // Drop the failing segment so it cannot block the queue head
-                    // and wedge every later append on the same audio.
-                    self.vad.pop();
-                    self.samples_since_flush = 0;
-                    return Err(error);
-                }
-            };
-            segments.push(VoiceActivationSegment {
-                start_sample,
-                end_sample,
-                text: transcription.text,
-                tokens: transcription
-                    .tokens
-                    .into_iter()
-                    .map(|token| VoiceActivationToken {
-                        text: token.text,
-                        start: token.start,
-                        end: token.end,
-                    })
-                    .collect(),
-            });
+                Ok(transcription) => segments.push(VoiceActivationSegment {
+                    start_sample,
+                    end_sample,
+                    text: transcription.text,
+                    tokens: transcription
+                        .tokens
+                        .into_iter()
+                        .map(|token| VoiceActivationToken {
+                            text: token.text,
+                            start: token.start,
+                            end: token.end,
+                        })
+                        .collect(),
+                }),
+                // Drop only the failing segment so it cannot block the queue
+                // head, and keep transcribing the rest of the batch rather than
+                // discarding the segments that already succeeded.
+                Err(error) => failure = Some(error),
+            }
             self.vad.pop();
             self.samples_since_flush = 0;
         }
-        Ok(segments)
+        match failure {
+            // Nothing transcribed: report the failure so the worker can mark
+            // the sidecar unavailable instead of silently returning nothing.
+            Some(error) if segments.is_empty() => Err(error),
+            Some(error) => {
+                tracing::warn!(
+                    "voice activation dropped a segment that failed to transcribe: {error}"
+                );
+                Ok(segments)
+            }
+            None => Ok(segments),
+        }
     }
 
     fn is_stale(&self, now: Instant) -> bool {

@@ -13222,8 +13222,11 @@ pub fn voice_activation_decline(
     // The renderer's own controller already owns the take, so only release the
     // wake: reset the worker to armed and drop the seed. Do not stop the
     // recorder, because the manual take must keep running.
-    service.decline();
+    let declined = service.decline();
     warm.clear_wake_seed();
+    if !declined {
+        log::debug!("voice activation decline ignored: no worker is running");
+    }
     Ok(())
 }
 
@@ -13267,10 +13270,13 @@ fn capture_clip(
     let _lease = CAPTURE_LEASE
         .lock()
         .map_err(|_| "the microphone is busy".to_owned())?;
-    // Check ownership under the lease. Activation holds this same lease while it
-    // installs its tap, so a check here cannot be raced by a start that slips in
-    // between the command guard and the capture and would then lose its tap to
-    // this clip's cleanup.
+    // Reject while any worker exists, not only while it holds a take. The tap
+    // is owned by start and stop, not by the worker state, so it can still be
+    // attached while the worker is Initialising (the Armed transition is
+    // asynchronous) or Unavailable (the worker failed without clearing it).
+    // Opening a second stream in those states would contend with the held one.
+    // Checking under the lease serializes this with start's tap install, so a
+    // start that slips in between cannot lose its tap to this clip's cleanup.
     if app
         .state::<crate::voice_activation::service::VoiceActivationState>()
         .status()
