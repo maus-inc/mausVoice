@@ -5315,7 +5315,10 @@ mod interaction_tests {
         // And a session owns it in its own right.
         *state.assistant_review.borrow_mut() = None;
         state.assistant_active.set(true);
-        assert!(!drag_available(&state), "an assistant session owns the surface");
+        assert!(
+            !drag_available(&state),
+            "an assistant session owns the surface"
+        );
 
         // Phase is the other axis. A recording is running on its own; the button
         // that would stop it must not move the window instead.
