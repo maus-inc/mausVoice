@@ -245,9 +245,19 @@ jobs:
             packages/rust_windows_pill \
             packages/rust_transcription; do
             echo "::group::$crate"
-            (cd "$crate" && cargo fmt --check) || exit 1
+            # TEMP DIAGNOSTIC: report every crate in one run, do not stop at the first.
+            (cd "$crate" && cargo fmt --check) || {
+              (cd "$crate" && cargo fmt)
+              d=$(git diff -- "$crate" | grep -E '^(\+\+\+|@@|\+)' | grep -v '^+++ ')
+              d=${d//'%'/'%25'}
+              d=${d//$'\r'/'%0D'}
+              d=${d//$'\n'/'%0A'}
+              printf '::error::FMTWANT %s: %s\n' "$crate" "${d:0:3600}"
+              bad=1
+            }
             echo "::endgroup::"
           done
+          [ -z "$bad" ] || exit 1
       - name: Run Rust unit tests
         working-directory: apps/desktop/src-tauri
         env:
