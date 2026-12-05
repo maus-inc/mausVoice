@@ -46,6 +46,7 @@ vi.mock("../../utils/log.utils", () => ({
 
 import {
   createPhaseBookkeeper,
+  orderExternalPhaseWrite,
   formatReviewPersistenceFailure,
   handleEmptyTranscriptionResult,
   postProcessFinalizedTranscript,
@@ -640,6 +641,42 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
 
     expect(result).toEqual({ handled: false });
     expect(showToast).not.toHaveBeenCalled();
+  });
+});
+
+describe("orderExternalPhaseWrite", () => {
+  it("makes an older write's retry stale before the recording lands", async () => {
+    // The recording phase does not go through `sendPhaseToPill`, so the
+    // bookkeeper would not know a newer write had been sent. An idle whose first
+    // attempt failed could then retry and store idle over the live recording,
+    // which the heartbeat reads as settled and never repairs.
+    const bookkeeper = createPhaseBookkeeper();
+    const idle = bookkeeper.issue("idle");
+    bookkeeper.markFailed(idle);
+    expect(bookkeeper.isLatest(idle)).toBe(true);
+
+    const write = vi.fn().mockResolvedValue(undefined);
+    await orderExternalPhaseWrite(bookkeeper, "recording", write);
+
+    expect(write).toHaveBeenCalledOnce();
+    expect(bookkeeper.isLatest(idle)).toBe(false);
+    expect(bookkeeper.getLastSent()).toBe("recording");
+    // A recording is not an idle, so the heartbeat keeps its hands off.
+    expect(bookkeeper.isIdleSettled()).toBe(false);
+    expect(bookkeeper.isIdleInFlight()).toBe(false);
+  });
+
+  it("issues before the write so a write that never lands still orders", async () => {
+    const bookkeeper = createPhaseBookkeeper();
+    const idle = bookkeeper.issue("idle");
+    let latestDuringWrite = false;
+    await expect(
+      orderExternalPhaseWrite(bookkeeper, "recording", async () => {
+        latestDuringWrite = bookkeeper.isLatest(idle);
+        throw new Error("set_phase failed");
+      }),
+    ).rejects.toThrow("set_phase failed");
+    expect(latestDuringWrite).toBe(false);
   });
 });
 

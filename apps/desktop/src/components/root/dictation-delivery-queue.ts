@@ -126,9 +126,22 @@ export const settleBeforeRelease = async (
  */
 export const shouldPublishTakeIdle = (
   detached: boolean,
-  pill: { hasActiveTake: boolean; activeRecordingMode: string | null },
-): boolean =>
-  !detached || (!pill.hasActiveTake && pill.activeRecordingMode === null);
+  pill: {
+    hasActiveTake: boolean;
+    activeRecordingMode: string | null;
+    /**
+     * A standalone abort still owns the idle: its native stop and cleanup have
+     * not finished, so the microphone is still held. An idle from a take that
+     * finished meanwhile would paint a pill a press cannot use yet.
+     */
+    teardownOwnsIdle?: boolean;
+  },
+): boolean => {
+  if (pill.teardownOwnsIdle === true) return false;
+  return (
+    !detached || (!pill.hasActiveTake && pill.activeRecordingMode === null)
+  );
+};
 
 /** What a stop hands to the queue once its recorder is free. */
 export type DetachedFinalizeDecision = {

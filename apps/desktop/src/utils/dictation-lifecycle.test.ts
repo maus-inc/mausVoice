@@ -118,6 +118,33 @@ describe("dictation lifecycle trace", () => {
     expect(second.steps).toEqual([]);
   });
 
+  it("opens the new attempt before the click that starts the next take", () => {
+    // The pill is idle while the previous utterance is still finishing, so the
+    // click that starts the next take arrives after that attempt admitted its
+    // start. The handler opens the attempt before it records the click, which is
+    // what keeps the click on the trace its own start will be written to.
+    const log = createDictationLifecycleLog("test", clockFrom([0, 1, 2, 3]));
+
+    const previous = log.beginAttempt();
+    log.record("start-requested", "mode=dictate");
+    log.record("start-admitted", "op=1");
+
+    log.beginAttempt();
+    log.record("pill-click-received");
+    log.record("pill-click-accepted", "intent=toggle");
+
+    const current = log.trace();
+    expect(current).not.toBe(previous);
+    expect(current?.steps.map((step) => step.event)).toEqual([
+      "pill-click-received",
+      "pill-click-accepted",
+    ]);
+    expect(previous.steps.map((step) => step.event)).toEqual([
+      "start-requested",
+      "start-admitted",
+    ]);
+  });
+
   it("keeps a start the guard refused on the trace its click opened", () => {
     // A refusal admits nothing, so the click that caused it and the next real
     // start stay readable in the order they happened.

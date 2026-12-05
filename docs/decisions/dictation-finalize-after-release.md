@@ -16,8 +16,12 @@ still-running work.
 
 The cost of that coupling is paid at the worst moment. Transcribing five minutes
 of audio through a network provider takes seconds, and a local sidecar on a
-loaded machine takes longer; a hung provider is bounded at thirty seconds before
-it is abandoned. During all of it the microphone was idle and the app refused to
+loaded machine takes longer; a hung provider is bounded before it is abandoned.
+The bounds live in
+[`finalization-bounds.ts`](../../apps/desktop/src/sessions/finalization-bounds.ts):
+the outer guard that abandons the wait is 90 seconds, and the provider-specific
+stream bounds below it are 10 seconds (Deepgram, ElevenLabs, Azure) and 15
+seconds (AssemblyAI). During all of it the microphone was idle and the app refused to
 use it. The disk write was already moved off this path (the History row is
 enqueued with a PCM snapshot and never awaited), so the remaining wait was
 almost entirely the transcription itself, which is the work the user cannot see

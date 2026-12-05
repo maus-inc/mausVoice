@@ -633,6 +633,27 @@ export type PhaseBookkeeper = {
 };
 
 /**
+ * Give a phase written outside `sendPhaseToPill` its place in the bookkeeper.
+ *
+ * The bookkeeper is what orders the pill's writes: a retry of an older write is
+ * dropped once a newer one has been issued. The recording phase is written by
+ * the strategy through `set_phase` directly, so without this an idle whose first
+ * attempt failed could still retry afterwards -- its sequence was the newest one
+ * as far as the bookkeeper knew -- and store idle over a live recording, which
+ * the heartbeat then treats as settled. Issuing before the write is what makes
+ * the older retry stale; marking it sent is what stops it reading as in flight.
+ */
+export const orderExternalPhaseWrite = async (
+  bookkeeper: PhaseBookkeeper,
+  phase: OverlayPhase,
+  write: () => Promise<void>,
+): Promise<void> => {
+  const seq = bookkeeper.issue(phase);
+  await write();
+  bookkeeper.markSent(seq, phase);
+};
+
+/**
  * What the reconciliation heartbeat needs to know.
  *
  * `getLastSent` answers with the phase the pill last *acknowledged*, and that
@@ -2191,6 +2212,9 @@ export const DictationSideEffects = () => {
       const mayPublish = shouldPublishTakeIdle(detached, {
         hasActiveTake: hasActiveTakeRef.current,
         activeRecordingMode: getAppState().activeRecordingMode,
+        // An abort in progress holds the microphone until its own cleanup ends,
+        // and it publishes the idle itself when no newer recording took over.
+        teardownOwnsIdle: idleTeardownRef.current > 0,
       });
       if (!mayPublish) return;
       await publishIdle(lifecycle);
@@ -2419,7 +2443,9 @@ export const DictationSideEffects = () => {
       getLogger().info("Finalizing transcription session");
       // Transcription needs only the audio, so it starts before the focus
       // context and style persistence below instead of queueing behind them.
-      const finalize = take.session.finalize(audio);
+      const finalize = take.session.finalize(audio, {
+        dictationLanguage: take.languageCode,
+      });
       const transcription = withTimeout(
         finalize,
         FINALIZE_TIMEOUT_MS,
@@ -3477,7 +3503,12 @@ export const DictationSideEffects = () => {
           return;
         }
         const [, startRecordingResult] = await Promise.all([
-          strategy.setPhase("recording"),
+          // The recording phase goes through the bookkeeper like every other
+          // write to the pill: a failed idle retry issued before it must not
+          // land after it and store idle over a live recording.
+          orderExternalPhaseWrite(phaseBookkeeperRef.current, "recording", () =>
+            strategy.setPhase("recording"),
+          ),
           settleRecordingStart(
             invokeGuardedRecordingStart(preferredMicrophone, {
               onAdmission: (handle) => {
@@ -3581,7 +3612,12 @@ export const DictationSideEffects = () => {
           return;
         }
 
-        await startedSession.onRecordingStart(sampleRate);
+        // The language is part of the recording: a take that outlives the pill
+        // must not be transcribed in whatever language is selected when its
+        // audio finally reaches the provider.
+        await startedSession.onRecordingStart(sampleRate, undefined, {
+          dictationLanguage: language,
+        });
 
         if (!isCurrentStart()) {
           getLogger().warning(

@@ -43,6 +43,32 @@ describe("debouncedToggle", () => {
     expect(toggle).toHaveBeenCalledTimes(2);
   });
 
+  it("drops a stop that follows an admitted start inside the window", () => {
+    // The key can arrive twice, and the second one resolves to a stop once the
+    // start has set the recording mode. Dropping it keeps a bounce from ending
+    // the take it just began.
+    const { controller, toggle } = createController();
+
+    expect(debouncedToggle("start-then-bounce", controller, "start")).toBe(
+      true,
+    );
+    expect(debouncedToggle("start-then-bounce", controller, "stop")).toBe(
+      false,
+    );
+
+    expect(toggle).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts a stop once the window after a start has passed", () => {
+    const { controller, toggle } = createController();
+
+    debouncedToggle("start-then-stop", controller, "start");
+    vi.advanceTimersByTime(101);
+    expect(debouncedToggle("start-then-stop", controller, "stop")).toBe(true);
+
+    expect(toggle).toHaveBeenCalledTimes(2);
+  });
+
   it("accepts the same operation again once the window has passed", () => {
     const { controller, toggle } = createController();
 

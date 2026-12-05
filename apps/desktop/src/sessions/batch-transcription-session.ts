@@ -4,6 +4,7 @@ import {
   transcribeAudio,
 } from "../actions/transcribe.actions";
 import {
+  RecordingSessionOptions,
   StopRecordingResponse,
   TranscriptionSession,
   TranscriptionSessionResult,
@@ -38,6 +39,8 @@ export const LOCAL_PRETRANSCRIPTION: PauseChunkingConfig = {
 type PretranscriptionOptions = {
   config: PauseChunkingConfig;
   hallucinationFilterEnabled?: boolean;
+  /** The language the recording was started in, not the one live now. */
+  dictationLanguage?: string | null;
   /** Which transcript field represents a span; mirrors the session's whole-recording path. */
   selectText: (result: TranscribeAudioResult) => string;
 };
@@ -49,7 +52,12 @@ type PretranscriptionOptions = {
  */
 export const createActionPretranscriber = (
   sampleRate: number,
-  { config, hallucinationFilterEnabled, selectText }: PretranscriptionOptions,
+  {
+    config,
+    hallucinationFilterEnabled,
+    dictationLanguage,
+    selectText,
+  }: PretranscriptionOptions,
 ): PauseChunkedPretranscriber =>
   new PauseChunkedPretranscriber(
     sampleRate,
@@ -58,6 +66,9 @@ export const createActionPretranscriber = (
         samples,
         sampleRate: rate,
         hallucinationFilterEnabled,
+        // A detached take's spans are still being produced after the pill was
+        // freed, so the language is the recording's, captured at its start.
+        dictationLanguage: dictationLanguage ?? undefined,
         signal,
       });
       return {
@@ -101,10 +112,15 @@ export class BatchTranscriptionSession implements TranscriptionSession {
   /** Per recording, not per session instance: `onRecordingStart` re-arms it. */
   private abortScope = new SessionAbortScope();
 
-  onRecordingStart(sampleRate: number): Promise<void> {
+  onRecordingStart(
+    sampleRate: number,
+    _signal?: AbortSignal,
+    options?: RecordingSessionOptions,
+  ): Promise<void> {
     this.resetForRecording();
     this.pretranscriber = createActionPretranscriber(sampleRate, {
       config: CLOUD_PRETRANSCRIPTION,
+      dictationLanguage: options?.dictationLanguage,
       selectText: (result) => result.rawTranscript,
     });
     return Promise.resolve();
@@ -121,7 +137,7 @@ export class BatchTranscriptionSession implements TranscriptionSession {
 
   async finalize(
     audio: StopRecordingResponse,
-    options?: { toneId?: string | null },
+    options?: { toneId?: string | null } & RecordingSessionOptions,
   ): Promise<TranscriptionSessionResult> {
     try {
       const pretranscriber = this.pretranscriber;
@@ -180,7 +196,7 @@ export class BatchTranscriptionSession implements TranscriptionSession {
 
   private async transcribeWholeRecording(
     audio: StopRecordingResponse,
-    options?: { toneId?: string | null },
+    options?: { toneId?: string | null } & RecordingSessionOptions,
   ): Promise<TranscriptionSessionResult> {
     const payloadSamples = audio.samples ?? [];
     const rate = audio.sampleRate;
@@ -202,6 +218,9 @@ export class BatchTranscriptionSession implements TranscriptionSession {
         samples: payloadSamples,
         sampleRate: rate,
         toneId: options?.toneId ?? null,
+        // The take's language, not whatever is selected when the upload finally
+        // runs: a detached take can finish long after the user moved on.
+        dictationLanguage: options?.dictationLanguage ?? undefined,
         signal: this.abortScope.signal,
       });
 

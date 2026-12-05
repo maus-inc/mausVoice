@@ -214,6 +214,22 @@ describe("shouldPublishTakeIdle", () => {
     ).toBe(false);
   });
 
+  it("keeps every take off the pill while an abort still holds it", () => {
+    // The abort's native stop and cleanup have not finished, so the microphone
+    // is still held. The abort publishes the idle itself afterwards, which is
+    // why standing down here does not leave the pill stuck on loading.
+    const pill = { hasActiveTake: false, activeRecordingMode: null };
+    expect(
+      shouldPublishTakeIdle(true, { ...pill, teardownOwnsIdle: true }),
+    ).toBe(false);
+    expect(
+      shouldPublishTakeIdle(false, { ...pill, teardownOwnsIdle: true }),
+    ).toBe(false);
+    expect(
+      shouldPublishTakeIdle(true, { ...pill, teardownOwnsIdle: false }),
+    ).toBe(true);
+  });
+
   it("lets a detached take fill an idle pill", () => {
     expect(
       shouldPublishTakeIdle(true, {
