@@ -58,8 +58,15 @@ const ICON_LANE_WIDTH = 36;
 const ICON_LABEL_GAP = 1.75;
 const PRIMARY_PROVIDER_LOGO_SIZE = 32;
 const PRIMARY_GLYPH_SIZE = 30;
+const PRIMARY_MODEL_LETTER_SPACING = "-0.015em";
 const SUPPORTING_MARK_SIZE = 16;
+// Keep concise capability labels on one line while yielding gracefully in
+// narrow panes or verbose translations.
+const SUPPORTING_LABEL_MAX_WIDTH = "52%";
 const CHEVRON_LANE_WIDTH = 20;
+// Trim the trailing button gap from 14px to 8px so it matches
+// `SettingSummaryRow` before its chevron without shifting the label column.
+const SUPPORTING_CHEVRON_MARGIN_ADJUSTMENT = -0.75;
 const PRIMARY_CHEVRON_SIZE = 20;
 const SUPPORTING_CHEVRON_SIZE = 16;
 const CHEVRON_CLASS = "models-card-chevron";
@@ -174,10 +181,8 @@ const supportingLabelSx: SystemStyleObject<Theme> = {
   color: "text.secondary",
   lineHeight: 1.3,
   minWidth: 0,
-  // Keep concise capability labels on one line while yielding gracefully in
-  // very narrow panes or verbose translations.
   flexShrink: 0,
-  maxWidth: "52%",
+  maxWidth: SUPPORTING_LABEL_MAX_WIDTH,
 };
 
 const supportingValueClusterSx: SystemStyleObject<Theme> = {
@@ -198,9 +203,7 @@ const supportingChevronLaneSx: SystemStyleObject<Theme> = {
   justifyContent: "center",
   flexShrink: 0,
   width: CHEVRON_LANE_WIDTH,
-  // Trim the trailing button gap to 8px so it matches `SettingSummaryRow`
-  // before its chevron without shifting the leading label column.
-  ml: -0.75,
+  ml: SUPPORTING_CHEVRON_MARGIN_ADJUSTMENT,
   color: "text.secondary",
   opacity: 0.7,
 };
@@ -312,6 +315,10 @@ const localTranscriptionSummary = (
         LOCAL_MODEL_SHORT_LABELS[localModel.value] ?? localModel.label,
       )
     : model;
+  // A loaded status that says "not on disk" is the only thing that makes the
+  // missing-model word true; before statuses load, the store carries no error
+  // distinction and intentionally displays the selected model as active so
+  // startup does not flash a false missing warning.
   const missing = statusesLoaded && !downloaded;
   const unchecked = statusesLoaded && downloaded && !checked;
 
@@ -416,9 +423,11 @@ const PrimaryTranscriptionButton = ({
           component="span"
           sx={{
             color: isInactive ? "text.secondary" : "text.primary",
-            letterSpacing: "-0.015em",
+            letterSpacing: PRIMARY_MODEL_LETTER_SPACING,
             lineHeight: 1.25,
             mt: 0.25,
+            // `anywhere` participates in CSS flex min-content sizing so long
+            // unspaced model identifiers wrap inside narrow panes without overflow.
             overflowWrap: "anywhere",
           }}
         >
@@ -437,6 +446,7 @@ const PrimaryTranscriptionButton = ({
       <TrailingGlyph>
         <Box
           component="span"
+          aria-hidden
           className={CHEVRON_CLASS}
           sx={{ display: "inline-flex", opacity: 0.75 }}
         >
@@ -519,7 +529,9 @@ const SupportingCapabilityButton = ({
               sx={{
                 color: "text.secondary",
                 lineHeight: 1.3,
-                overflowWrap: "break-word",
+                // Match model wrapping so verbose translations never exceed
+                // narrow flex panes on min-content calculation.
+                overflowWrap: "anywhere",
               }}
             >
               {summary.location}

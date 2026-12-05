@@ -514,6 +514,12 @@ describe("HomeSettingsPage", () => {
     expect(primary.getAttribute("data-model-role")).toBe("primary");
     expect(primary.getAttribute("data-model-tone")).toBe("active");
     expect(supportingGroup.contains(primary)).toBe(false);
+    expect(
+      Boolean(
+        primary.compareDocumentPosition(supportingGroup) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
     expect(supportingGroup.contains(postProcessing)).toBe(true);
     expect(supportingGroup.contains(assistant)).toBe(true);
     expect(postProcessing.getAttribute("data-model-role")).toBe("supporting");
@@ -540,6 +546,11 @@ describe("HomeSettingsPage", () => {
       expect(button.querySelector("div, p")).toBeNull();
       const iconLane = button.firstElementChild;
       expect(iconLane?.getAttribute("aria-hidden")).toBe("true");
+      const chevronWrapper = requireElement(
+        button.querySelector(".models-card-chevron"),
+        "decorative chevron wrapper",
+      );
+      expect(chevronWrapper.getAttribute("aria-hidden")).toBe("true");
     }
   });
 
@@ -585,6 +596,12 @@ describe("HomeSettingsPage", () => {
     expect(reentryButton.textContent).not.toContain("Cloud");
     expect(reentryButton.getAttribute("data-model-tone")).toBe("attention");
     expect(reentryButton.querySelector("svg.lucide-audio-lines")).toBeNull();
+    const reentryLogoBox = requireElement(
+      reentryButton.firstElementChild?.firstElementChild,
+      "primary re-entry provider logo wrapper",
+    );
+    expect(reentryLogoBox.querySelector("svg")).not.toBeNull();
+    expect(Number.parseFloat(getComputedStyle(reentryLogoBox).width)).toBe(32);
 
     act(() => {
       setAppState((state) => ({

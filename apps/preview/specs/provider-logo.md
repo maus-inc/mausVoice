@@ -47,8 +47,10 @@ drawn on, measured by `ProviderLogo.test.tsx`:
 
 ## Sizes
 
-16px in the provider menu and the disclosure sentence, 14px in a key card
-caption, 20px on the overview card, 22px leading a settings row. House rule
+16px in the provider menu, the disclosure sentence, and supporting rows on the
+overview card, 14px in a key card caption, 20px in `PersonalApiKeyDialog`,
+22px leading a settings row, and 32px on the primary transcription row of the
+overview card. House rule
 (`.agents/skills/brand/references/logo-usage-rules.md`): 24px minimum for a mark
 standing alone, so a mark is never the only thing labelling a control at these
 sizes — the name is always beside it.

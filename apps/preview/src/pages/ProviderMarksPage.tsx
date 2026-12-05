@@ -214,7 +214,7 @@ export const ProviderMarksPage = () => {
 
       <Section title="Every mark at the sizes the surfaces use">
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
-          {[14, 16, 18, 20, 22].map((size) => (
+          {[14, 16, 18, 20, 22, 32].map((size) => (
             <Box
               key={size}
               sx={{ display: "flex", alignItems: "center", gap: 0.5 }}
