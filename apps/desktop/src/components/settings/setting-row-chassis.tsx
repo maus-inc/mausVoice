@@ -24,7 +24,7 @@ import { premiumSurface } from "../../styles/shadows";
 const settingsCardBorderWidth = 1;
 
 /** The horizontal inset a row takes inside its card, in theme spacing units. */
-const settingsRowInset = 2;
+export const settingsRowInset = 2;
 
 /** The gap between a row's leading mark and the words beside it, in spacing units. */
 const settingsRowLabelGap = 2;
