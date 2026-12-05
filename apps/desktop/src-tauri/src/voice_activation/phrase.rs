@@ -87,7 +87,13 @@ fn normalize_with_map(input: &str, token_index: usize) -> (String, Vec<usize>) {
             '\u{2018}' | '\u{2019}' | '\u{02BC}' | '\u{FF07}' => '\'',
             other => other,
         };
-        let is_separator = !(character.is_alphanumeric() || character == '\'' || character == '-');
+        // Keep combining marks, as the renderer does. A Devanagari virama is not
+        // alphabetic in Rust, so without this a phrase such as "क्" would lose a
+        // character and fall below the minimum the renderer already accepted.
+        let is_separator = !(character.is_alphanumeric()
+            || character == '\''
+            || character == '-'
+            || unicode_normalization::char::is_combining_mark(character));
         if is_separator {
             pending_space = true;
             continue;
@@ -339,6 +345,14 @@ mod tests {
     fn normalization_treats_decomposed_accents_as_precomposed() {
         assert_eq!(normalize_phrase("cafe\u{301}"), "café");
         assert_eq!(normalize_phrase("café"), "café");
+    }
+
+    #[test]
+    fn normalization_keeps_combining_marks_the_renderer_keeps() {
+        // A virama is a combining mark, not alphabetic, so a plain alphanumeric
+        // filter would drop it and shrink the phrase below the renderer minimum.
+        assert_eq!(normalize_phrase("क्").chars().count(), 2);
+        assert_eq!(normalize_phrase("हिन्दी").chars().count(), 6);
     }
 
     #[test]

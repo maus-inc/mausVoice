@@ -251,8 +251,14 @@ impl VoiceActivationSession {
                 }),
                 // Drop only the failing segment so it cannot block the queue
                 // head, and keep transcribing the rest of the batch rather than
-                // discarding the segments that already succeeded.
-                Err(error) => failure = Some(error),
+                // discarding the segments that already succeeded. Log every
+                // failure; only the last is kept for the return.
+                Err(error) => {
+                    tracing::warn!(
+                        "voice activation dropped a segment that failed to transcribe: {error}"
+                    );
+                    failure = Some(error);
+                }
             }
             self.vad.pop();
             self.samples_since_flush = 0;
@@ -261,13 +267,7 @@ impl VoiceActivationSession {
             // Nothing transcribed: report the failure so the worker can mark
             // the sidecar unavailable instead of silently returning nothing.
             Some(error) if segments.is_empty() => Err(error),
-            Some(error) => {
-                tracing::warn!(
-                    "voice activation dropped a segment that failed to transcribe: {error}"
-                );
-                Ok(segments)
-            }
-            None => Ok(segments),
+            _ => Ok(segments),
         }
     }
 
