@@ -372,6 +372,19 @@ describe("edit-watch toast supersession", () => {
     expect(dismissToast).toHaveBeenCalledTimes(1);
   });
 
+  it("does not dismiss when no proposal is up, so a just-shown Copy toast survives", async () => {
+    // A dictation that falls back to the clipboard shows a Copy toast during
+    // its paste, before this watch begins. An unconditional dismiss here
+    // would remove that Copy toast (and advance the toast generation,
+    // invalidating its action). With no proposal up, there is nothing to
+    // supersede, so nothing is dismissed.
+    (dismissToast as ReturnType<typeof vi.fn>).mockClear();
+
+    beginEditWatch("a dictation that fell back to the clipboard");
+
+    expect(dismissToast).not.toHaveBeenCalled();
+  });
+
   it("leaves an expired prompt alone, because its click is still answerable", async () => {
     // The negative control, and the reason the dismiss is not inside
     // `clearVisibleProposalId`. A TTL expiry clears the store proposal while the

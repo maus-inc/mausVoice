@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { combineLatest, from, Observable, of } from "rxjs";
 import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
+import { handleClipboardFallbackToastAction } from "../../actions/clipboard-fallback.actions";
 import { openAssistantModeSettings } from "../../actions/assistant-mode.actions";
 import { createGlossaryTerms } from "../../actions/dictionary.actions";
 import {
@@ -916,7 +917,8 @@ export const AppSideEffects = () => {
     await checkForAppUpdates();
   }, [isMainWindow]);
 
-  useToastAction((payload) => {
+  useToastAction(async (payload) => {
+    if (await handleClipboardFallbackToastAction(payload, isMainWindow)) return;
     if (payload.action === "open_agent_settings") {
       // The toast is raised where the person is: the pill, or a window that
       // has no settings surface mounted at all. `AIAgentModeDialog` lives in
