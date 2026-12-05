@@ -139,6 +139,22 @@ describe("trimVoiceActivationPhrases", () => {
       trimVoiceActivationPhrases("打开文件你好stop", "never", "stop"),
     ).toEqual({ text: "打开文件你好", stopped: true });
   });
+
+  it("matches a curly apostrophe in the transcript against an ASCII phrase", () => {
+    expect(
+      trimVoiceActivationPhrases("Let’s go, draft this", "Let's go", "never"),
+    ).toEqual({ text: "draft this", stopped: false });
+  });
+
+  it("removes overlapping start and stop phrases from the original text", () => {
+    expect(trimVoiceActivationPhrases("Hey Maus", "Hey Maus", "Maus")).toEqual({
+      text: "",
+      stopped: true,
+    });
+    expect(
+      trimVoiceActivationPhrases("Hey Maus draft Maus", "Hey Maus", "Maus"),
+    ).toEqual({ text: "draft", stopped: true });
+  });
 });
 
 describe("sample descriptors", () => {

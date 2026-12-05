@@ -1,7 +1,11 @@
-import { invoke } from "@tauri-apps/api/core";
 import type { VoiceActivationSensitivity } from "@maus-inc/types";
 
 import { getIntl } from "../i18n";
+import { getVoiceActivationRepo } from "../repos";
+import type {
+  RecordedVoiceSample,
+  VoiceActivationTestResult,
+} from "../repos/voice-activation.repo";
 import { getAppState } from "../store";
 import { getLocalTranscriptionSidecarManager } from "../sidecars";
 import type { LocalWhisperModel } from "../utils/local-transcription.utils";
@@ -24,6 +28,8 @@ import {
   type VoiceActivationSampleKind,
 } from "../utils/voice-activation.utils";
 import { updateUserPreferences } from "./user-actions-core";
+
+export type { RecordedVoiceSample, VoiceActivationTestResult };
 
 /**
  * The model that supplies both recognition and token timestamps. SenseVoice is
@@ -232,15 +238,13 @@ async function startVoiceActivationInner(): Promise<boolean> {
     // SenseVoice is multilingual and maps an unsupported code to auto, so the
     // user's dictation language is safe to pass and non-English phrases work.
     const language = await loadMyEffectiveDictationLanguage(getAppState());
-    await invoke("voice_activation_start", {
-      args: {
-        sidecarUrl: prepared.sidecarUrl,
-        model: prepared.model,
-        language,
-        startPhrase: config.startPhrase,
-        stopPhrase: config.stopPhrase,
-        sensitivity: config.sensitivity,
-      },
+    await getVoiceActivationRepo().start({
+      sidecarUrl: prepared.sidecarUrl,
+      model: prepared.model,
+      language,
+      startPhrase: config.startPhrase,
+      stopPhrase: config.stopPhrase,
+      sensitivity: config.sensitivity,
     });
     return true;
   } catch (error) {
@@ -281,11 +285,6 @@ export const restoreVoiceActivation = async (): Promise<void> => {
   }
 };
 
-export type VoiceActivationTestResult = {
-  heard: string;
-  detected: boolean;
-};
-
 /**
  * Records a short clip from the microphone and runs the local matcher on it, so
  * the user can confirm a phrase is recognised before enabling voice activation.
@@ -308,21 +307,12 @@ export const testVoiceActivationPhrase = async (
       }),
     );
   }
-  return invoke<VoiceActivationTestResult>("voice_activation_test_phrase", {
-    args: {
-      sidecarUrl: prepared.sidecarUrl,
-      model: prepared.model,
-      phrase: trimmed,
-      durationMs,
-    },
+  return getVoiceActivationRepo().testPhrase({
+    sidecarUrl: prepared.sidecarUrl,
+    model: prepared.model,
+    phrase: trimmed,
+    durationMs,
   });
-};
-
-export type RecordedVoiceSample = {
-  id: string | null;
-  heard: string;
-  detected: boolean;
-  durationMs: number;
 };
 
 export const setVoiceActivationRetainSamples = async (
@@ -358,18 +348,13 @@ const captureVoiceActivationSample = async (
   }
   const retain =
     voiceActivationPreferences()?.voiceActivationRetainSamples ?? true;
-  const recorded = await invoke<RecordedVoiceSample>(
-    "voice_activation_record_sample",
-    {
-      args: {
-        sidecarUrl: prepared.sidecarUrl,
-        model: prepared.model,
-        phrase: trimmed,
-        durationMs,
-        retain,
-      },
-    },
-  );
+  const recorded = await getVoiceActivationRepo().recordSample({
+    sidecarUrl: prepared.sidecarUrl,
+    model: prepared.model,
+    phrase: trimmed,
+    durationMs,
+    retain,
+  });
   return { recorded, trimmed };
 };
 
@@ -411,24 +396,24 @@ const persistRecordedSample = async (
       );
     }, saveError());
   } catch (error) {
-    await invoke("voice_activation_delete_sample", { id }).catch(
-      (deleteError) => {
+    await getVoiceActivationRepo()
+      .deleteSample(id)
+      .catch((deleteError) => {
         getLogger().warning(
           `Failed to delete an unsaved voice activation sample: ${deleteError}`,
         );
-      },
-    );
+      });
     throw error;
   }
   await Promise.all(
     overflow.map((stale) =>
-      invoke("voice_activation_delete_sample", { id: stale.id }).catch(
-        (error) => {
+      getVoiceActivationRepo()
+        .deleteSample(stale.id)
+        .catch((error) => {
           getLogger().warning(
             `Failed to delete an overflowed voice activation sample: ${error}`,
           );
-        },
-      ),
+        }),
     ),
   );
 };
@@ -464,11 +449,13 @@ export const deleteVoiceActivationSample = async (
       samples.filter((sample) => sample.id !== id),
     );
   }, saveError());
-  await invoke("voice_activation_delete_sample", { id }).catch((error) => {
-    getLogger().warning(
-      `Failed to delete a voice activation sample file: ${error}`,
-    );
-  });
+  await getVoiceActivationRepo()
+    .deleteSample(id)
+    .catch((error) => {
+      getLogger().warning(
+        `Failed to delete a voice activation sample file: ${error}`,
+      );
+    });
 };
 
 /**
@@ -487,13 +474,13 @@ export const replaceVoiceActivationSample = async (
   );
   await persistRecordedSample(recorded, kind, trimmed, previousId);
   if (recorded.id) {
-    await invoke("voice_activation_delete_sample", { id: previousId }).catch(
-      (error) => {
+    await getVoiceActivationRepo()
+      .deleteSample(previousId)
+      .catch((error) => {
         getLogger().warning(
           `Failed to delete the replaced voice activation sample: ${error}`,
         );
-      },
-    );
+      });
   }
   return recorded;
 };
@@ -532,32 +519,39 @@ export const clearVoiceActivationSamples = async (): Promise<void> => {
   const samples = parseVoiceActivationSamples(
     voiceActivationPreferences()?.voiceActivationSamples,
   );
+  const deletedIds = new Set(samples.map((sample) => sample.id));
+  // Commit the descriptor removal before deleting the files, so a failed save
+  // leaves both the descriptors and the files intact. Filtering by the ids
+  // captured here keeps a clip recorded while the clear runs.
+  await updateUserPreferences((preferences) => {
+    const current = parseVoiceActivationSamples(
+      preferences.voiceActivationSamples,
+    );
+    preferences.voiceActivationSamples = serializeVoiceActivationSamples(
+      current.filter((sample) => !deletedIds.has(sample.id)),
+    );
+  }, saveError());
   await Promise.all(
     samples.map((sample) =>
-      invoke("voice_activation_delete_sample", { id: sample.id }).catch(
-        (error) => {
+      getVoiceActivationRepo()
+        .deleteSample(sample.id)
+        .catch((error) => {
           getLogger().warning(
             `Failed to delete a voice activation sample: ${error}`,
           );
-        },
-      ),
+        }),
     ),
   );
-  await updateUserPreferences((preferences) => {
-    preferences.voiceActivationSamples = "[]";
-  }, saveError());
 };
 
 export const loadVoiceActivationSampleAudio = async (
   id: string,
 ): Promise<Blob> => {
-  const bytes = await invoke<number[]>("voice_activation_sample_audio", {
-    id,
-  });
+  const bytes = await getVoiceActivationRepo().sampleAudio(id);
   return new Blob([new Uint8Array(bytes)], { type: "audio/wav" });
 };
 
 async function stopVoiceActivation(): Promise<void> {
   releaseActivationLease();
-  await invoke("voice_activation_stop");
+  await getVoiceActivationRepo().stop();
 }

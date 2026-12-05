@@ -163,12 +163,34 @@ export type VoiceActivationTrim = {
  * text, so the remaining words keep their punctuation and casing. `stopped`
  * reports whether the stop phrase closed the utterance.
  */
+const removeSpans = (text: string, spans: Array<[number, number]>): string => {
+  if (spans.length === 0) return text;
+  const merged: Array<[number, number]> = [];
+  for (const [start, end] of [...spans].sort((a, b) => a[0] - b[0])) {
+    const last = merged[merged.length - 1];
+    if (last && start <= last[1]) {
+      last[1] = Math.max(last[1], end);
+    } else {
+      merged.push([start, end]);
+    }
+  }
+  let result = "";
+  let cursor = 0;
+  for (const [start, end] of merged) {
+    result += text.slice(cursor, start);
+    cursor = Math.max(cursor, end);
+  }
+  return result + text.slice(cursor);
+};
+
 export const trimVoiceActivationPhrases = (
   transcript: string,
   startPhrase: string,
   stopPhrase: string,
 ): VoiceActivationTrim => {
-  let text = transcript.normalize("NFC");
+  const text = transcript.normalize("NFC");
+  const matchText = text.replace(APOSTROPHES, "'");
+  const spans: Array<[number, number]> = [];
   let stopped = false;
   const stopPattern = phrasePattern(stopPhrase);
   if (stopPattern) {
@@ -176,8 +198,9 @@ export const trimVoiceActivationPhrases = (
       `(?:^|${NON_WORD}+|(?<=${CJK_ONE}))${stopPattern}${NON_WORD}*$`,
       "iu",
     );
-    if (stopRegex.test(text)) {
-      text = text.replace(stopRegex, "").trim();
+    const match = stopRegex.exec(matchText);
+    if (match) {
+      spans.push([match.index, match.index + match[0].length]);
       stopped = true;
     }
   }
@@ -187,9 +210,12 @@ export const trimVoiceActivationPhrases = (
       `^${NON_WORD}*${startPattern}(?:${NON_WORD}+|(?=${CJK_ONE})|$)`,
       "iu",
     );
-    text = text.replace(startRegex, "").trim();
+    const match = startRegex.exec(matchText);
+    if (match) {
+      spans.push([match.index, match.index + match[0].length]);
+    }
   }
-  return { text, stopped };
+  return { text: removeSpans(text, spans).trim(), stopped };
 };
 
 export type VoiceActivationPhrases = {

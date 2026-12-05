@@ -756,7 +756,32 @@ mod cpal_impl {
         ) -> (Arc<Mutex<Vec<f32>>>, usize) {
             let mut state = self.lock();
             let (mut seed, seed_origin) = match seed_override {
-                Some((origin, samples)) => (samples, origin),
+                Some((origin, samples)) => {
+                    let mut seed = samples;
+                    // The wake seed ends at the worker's segment end, which sits
+                    // behind the live head. Keep the warm pre-roll tail that
+                    // follows it so speech between the segment end and this
+                    // switch is not lost.
+                    let seed_end = origin + seed.len() as u64;
+                    if let SinkMode::Warm {
+                        preroll: warm_preroll,
+                    } = &*state
+                    {
+                        let mut warm = warm_preroll.lock().unwrap_or_else(PoisonError::into_inner);
+                        let delivered = self.delivered_samples.load(Ordering::Acquire);
+                        let tail = warm.drain();
+                        let tail_start = delivered.saturating_sub(tail.len() as u64);
+                        if seed_end > tail_start {
+                            let skip = (seed_end - tail_start) as usize;
+                            if skip < tail.len() {
+                                seed.extend_from_slice(&tail[skip..]);
+                            }
+                        } else {
+                            seed.extend_from_slice(&tail);
+                        }
+                    }
+                    (seed, origin)
+                }
                 None => {
                     let seed = match &*state {
                         SinkMode::Warm {
@@ -1307,6 +1332,11 @@ mod cpal_impl {
         /// sample. The stop trim maps an absolute phrase boundary onto a buffer
         /// index by subtracting this.
         buffer_origin: u64,
+        /// Whether the buffer was seeded from a previous stream (a cold open)
+        /// rather than this sink's own pre-roll. A cold seed's live samples
+        /// start at zero on this sink, so the stop boundary needs the seed
+        /// length added before it indexes the buffer.
+        cold_seed: bool,
         start: Instant,
         buffer: Option<Arc<Mutex<Vec<f32>>>>,
         sample_rate: u32,
@@ -2416,6 +2446,7 @@ mod cpal_impl {
                 preroll_after_stop: warm_ring(&self.preroll, self.hold_after_stop()),
                 seed_samples: seed_len,
                 buffer_origin,
+                cold_seed: false,
                 start: Instant::now(),
                 buffer: Some(buffer),
                 sample_rate: warm.sample_rate,
@@ -3192,6 +3223,13 @@ mod cpal_impl {
     ) -> RecordingResult {
         let sample_rate = recording.sample_rate;
         let seed_samples = recording.seed_samples;
+        // A cold open seeds the buffer from another stream's tail, so this
+        // sink's stop boundary counts from zero while the buffer's origin is
+        // the old stream's. Rebase it so the trim indexes the buffer.
+        let keep_to_sample = match (keep_to_sample, recording.cold_seed) {
+            (Some(keep_to), true) => Some(recording.buffer_origin + seed_samples as u64 + keep_to),
+            _ => keep_to_sample,
+        };
         let (mut samples, poisoned) =
             recording
                 .buffer
@@ -4439,6 +4477,7 @@ mod cpal_impl {
         } else {
             None
         };
+        let cold_seed = seed_override.is_some();
         let (buffer, seed_samples) = sink.start_recording_trimmed(
             level_emitter,
             chunk_emitter,
@@ -4458,6 +4497,7 @@ mod cpal_impl {
             preroll_after_stop: warm_ring(hold.ring, hold.hold_after_stop),
             seed_samples,
             buffer_origin,
+            cold_seed,
             start: Instant::now(),
             buffer: Some(buffer),
             sample_rate,
@@ -5213,6 +5253,7 @@ mod cpal_impl {
                 preroll_after_stop: Some(Arc::clone(&manager.preroll)),
                 seed_samples: 0,
                 buffer_origin: 0,
+                cold_seed: false,
                 start: Instant::now(),
                 buffer: None,
                 sample_rate: 1000,
@@ -5244,6 +5285,7 @@ mod cpal_impl {
                     preroll_after_stop: None,
                     seed_samples: seed.len(),
                     buffer_origin: 0,
+                    cold_seed: false,
                     start: Instant::now(),
                     buffer: Some(Arc::new(Mutex::new(seed))),
                     sample_rate: 1000,
@@ -5268,6 +5310,7 @@ mod cpal_impl {
                 preroll_after_stop: None,
                 seed_samples: 0,
                 buffer_origin: origin,
+                cold_seed: false,
                 start: Instant::now(),
                 buffer: Some(Arc::new(Mutex::new(vec![0.1f32; len]))),
                 sample_rate: 16_000,
@@ -5294,6 +5337,27 @@ mod cpal_impl {
         }
 
         #[test]
+        fn a_cold_open_seed_rebases_the_stop_boundary_to_the_buffer() {
+            let recording = ActiveRecording {
+                stream: None,
+                sink: None,
+                preroll_after_stop: None,
+                seed_samples: 200,
+                buffer_origin: 5_000,
+                cold_seed: true,
+                start: Instant::now(),
+                buffer: Some(Arc::new(Mutex::new(vec![0.1f32; 1200]))),
+                sample_rate: 16_000,
+                device_label: String::default(),
+                preferred: None,
+                channels: 1,
+            };
+            let sealed = seal_capture_audio(&recording, None, Duration::from_secs(1), Some(600));
+            assert_eq!(sealed.audio.samples.len(), 800);
+            assert_eq!(sealed.audio.trimmed_samples, 400);
+        }
+
+        #[test]
         fn a_material_partial_capture_without_a_host_fault_is_incomplete() {
             // 1.4 s of live PCM in a 6 s dictation with no host error: the
             // samples are preserved, but the take is incomplete.
@@ -5303,6 +5367,7 @@ mod cpal_impl {
                 preroll_after_stop: None,
                 seed_samples: 0,
                 buffer_origin: 0,
+                cold_seed: false,
                 start: Instant::now(),
                 buffer: Some(Arc::new(Mutex::new(vec![0.1; 1400]))),
                 sample_rate: 1000,
@@ -5322,6 +5387,7 @@ mod cpal_impl {
                 preroll_after_stop: None,
                 seed_samples: 0,
                 buffer_origin: 0,
+                cold_seed: false,
                 start: Instant::now(),
                 buffer: Some(Arc::new(Mutex::new(vec![0.1; 5900]))),
                 sample_rate: 1000,
@@ -5346,6 +5412,7 @@ mod cpal_impl {
                 preroll_after_stop: None,
                 seed_samples: 0,
                 buffer_origin: 0,
+                cold_seed: false,
                 start: Instant::now(),
                 buffer: Some(pcm),
                 sample_rate: 1000,
@@ -5377,6 +5444,7 @@ mod cpal_impl {
                 preroll_after_stop: None,
                 seed_samples: 2,
                 buffer_origin: 0,
+                cold_seed: false,
                 start: Instant::now(),
                 buffer: Some(Arc::clone(&buffer)),
                 sample_rate: 1000,
@@ -5505,6 +5573,25 @@ mod cpal_impl {
                 "a streaming consumer never receives the start phrase"
             );
             assert_eq!(*buffer.lock().unwrap(), vec![0.3]);
+        }
+
+        #[test]
+        fn a_wake_seed_start_keeps_the_warm_preroll_after_the_seed() {
+            let ring = Arc::new(Mutex::new(Preroll::new(8)));
+            let sink = StreamSink::new(SinkMode::Warm {
+                preroll: Arc::clone(&ring),
+            });
+            sink.deliver(&[0.1, 0.2, 0.3, 0.4]);
+
+            let (buffer, count) =
+                sink.start_recording_trimmed(None, None, None, None, Some((1, vec![0.2])));
+
+            assert_eq!(
+                count, 3,
+                "the seed and the pre-roll tail are both pre-press"
+            );
+            assert_eq!(sink.recording_origin(), 1);
+            assert_eq!(*buffer.lock().unwrap(), vec![0.2, 0.3, 0.4]);
         }
 
         #[test]
@@ -6662,6 +6749,7 @@ mod cpal_impl {
                 preroll_after_stop: None,
                 seed_samples: 0,
                 buffer_origin: 0,
+                cold_seed: false,
                 start: std::time::Instant::now(),
                 buffer: None,
                 sample_rate: 48_000,
