@@ -365,10 +365,7 @@ fn is_boundary_window(
 /// area but are the boundary the pill is about to press, and answering "no" there
 /// is the same one-frame seam the shared crate's proximity arms were widened to
 /// close.
-fn rect_meets(
-    rect: (c_int, c_int, c_int, c_int),
-    probe: (f64, f64, f64, f64),
-) -> bool {
+fn rect_meets(rect: (c_int, c_int, c_int, c_int), probe: (f64, f64, f64, f64)) -> bool {
     let (x, y, w, h) = rect;
     let (px, py, pw, ph) = probe;
     if pw < 0.0 || ph < 0.0 {
@@ -386,10 +383,7 @@ fn rect_meets(
 /// that touches an edge has zero overlap area and still has to count, which is easy
 /// to get wrong and is exactly what these tests pin down.
 #[cfg(test)]
-fn rect_contains(
-    rect: (c_int, c_int, c_int, c_int),
-    point: (f64, f64),
-) -> bool {
+fn rect_contains(rect: (c_int, c_int, c_int, c_int), point: (f64, f64)) -> bool {
     let (x, y, w, h) = rect;
     point.0 >= x as f64
         && point.0 < (x.saturating_add(w)) as f64

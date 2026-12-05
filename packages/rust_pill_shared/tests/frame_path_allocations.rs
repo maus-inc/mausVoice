@@ -190,12 +190,12 @@ fn building_the_body_plan_does_not_touch_the_allocator() {
     // undeformed body -- the dent and the free-axis bulge it exists to protect were
     // never on the path at all. The assertion below is what keeps that true: with
     // the depth applied, the pressed body has to differ from the resting one.
-    let influence = WindowContact {
+    let contact = WindowContact {
         depth_x: 0.7,
         toward_x: 1,
         ..WindowContact::NONE
-    }
-    .influence();
+    };
+    let influence = contact.influence();
     let pressed = PillTransform {
         lean_x: 0.4,
         ..pill_transform((1.0, 1.0), influence)

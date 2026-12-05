@@ -245,7 +245,8 @@ jobs:
             packages/rust_windows_pill \
             packages/rust_transcription; do
             echo "::group::$crate"
-            (cd "$crate" && cargo fmt --check) || exit 1
+            # TEMP DIAGNOSTIC: print the exact diff rustfmt wants.
+            (cd "$crate" && cargo fmt --check) || { (cd "$crate" && cargo fmt; git diff -- "$crate") ; exit 1; }
             echo "::endgroup::"
           done
       - name: Run Rust unit tests
