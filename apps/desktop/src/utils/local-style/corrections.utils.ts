@@ -858,10 +858,10 @@ const WORD_CONFUSION_RULES: ReadonlyArray<PatternRule> = [
         match.input.slice(match.index + match[0].length),
       )?.[1];
       if (!object) return null;
-      if (
-        !/^\d/u.test(object) &&
-        !COMPARATIVE_OBJECTS.has(object.toLowerCase())
-      ) {
+      // "then I'd hoped" still compares against "I", so the pronoun is read
+      // before its contraction suffix.
+      const head = object.split("'")[0] ?? "";
+      if (!/^\d/u.test(head) && !COMPARATIVE_OBJECTS.has(head.toLowerCase())) {
         return null;
       }
       return `${match[1] ?? ""} than`;

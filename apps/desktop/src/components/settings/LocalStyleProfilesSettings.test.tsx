@@ -472,6 +472,64 @@ describe("LocalStyleProfilesSettings", () => {
     expect(field.value).toBe("Other 2");
   });
 
+  it("shows the saved name after a padded rename", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          { id: "p1", name: "Mine", baseToneId: "default", overrides: {} },
+          { id: "p2", name: "Other", baseToneId: "default", overrides: {} },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "Mine",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+      draft.toneById["local:p2"] = {
+        id: "local:p2",
+        name: "Other",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_001,
+        localProfileId: "p2",
+      };
+    });
+    render();
+    selectProfile("Mine");
+
+    const field = must(
+      container.querySelector<HTMLInputElement>("input[maxlength]"),
+      "profile name field",
+    );
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    act(() => {
+      setValue?.call(field, " Other ");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      field.dispatchEvent(new FocusEvent("blur", { bubbles: false }));
+    });
+    render();
+
+    // The text that was sent carries the padding, so the field has to compare
+    // against that and not against the trimmed name the store received.
+    expect(lastStoredProfiles?.custom.map((profile) => profile.name)).toEqual([
+      "Other 2",
+      "Other",
+    ]);
+    expect(field.value).toBe("Other 2");
+  });
+
   it("keeps an unsaved name through an unrelated render", () => {
     seed((draft) => {
       draft.settings.localStyleProfiles = {

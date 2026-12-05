@@ -90,9 +90,11 @@ export const withMaskedInlineCode = (
   if (spans.length === 0) return transform(text);
   // A prefix the input does not already hold keeps a dictated "zzmask0zz" out
   // of the restore, which would otherwise swap in a span the speaker never
-  // wrote and lose the word they did.
+  // wrote and lose the word they did. The restore matches without regard to
+  // case, so the search for a free prefix has to ignore it too.
   let prefix = "zzmask";
-  while (text.includes(prefix)) prefix = `${prefix}x`;
+  const lowerText = text.toLowerCase();
+  while (lowerText.includes(prefix)) prefix = `${prefix}x`;
   let maskIndex = 0;
   const masked = text.replace(
     INLINE_CODE_SPAN_RE,

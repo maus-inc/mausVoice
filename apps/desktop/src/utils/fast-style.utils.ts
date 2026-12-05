@@ -202,6 +202,8 @@ const keepCutOutsideSpans = (
   start: number,
   spans: ReadonlyArray<{ start: number; end: number }>,
 ): number => {
+  // Spans arrive sorted by start, because `findProtectedSpans` merges them in
+  // order, so the first one at or past the cut ends the search.
   for (const span of spans) {
     if (span.start >= cut) break;
     if (span.end <= cut) continue;

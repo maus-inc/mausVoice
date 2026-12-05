@@ -160,6 +160,11 @@ describe("local style engine", () => {
     expect(run("keep zzmask0zz and use `npm run build` here")).toBe(
       "Keep zzmask0zz and use `npm run build` here.",
     );
+    // The restore ignores case, so an uppercase placeholder counts as taken
+    // and the next prefix has to be chosen.
+    expect(run("keep ZZMASK0ZZ and use `npm run build` here")).toBe(
+      "Keep ZZMASK0ZZ and use `npm run build` here.",
+    );
   });
 
   it("keeps every inline span when the text holds more than one", () => {
@@ -405,6 +410,10 @@ describe("local style engine", () => {
     // old alternation could not match because it tested a single digit.
     expect(run("more then 55 people")).toBe("More than 55 people.");
     expect(run("fewer then 1 percent")).toBe("Fewer than 1 percent.");
+    // A contracted pronoun still names the object being compared.
+    expect(run("This is better then I'd hoped.")).toBe(
+      "This is better than I'd hoped.",
+    );
   });
 
   it("keeps the alternative half of an or-then sentence", () => {

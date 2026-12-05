@@ -139,7 +139,9 @@ const LocalProfileNameField = ({
           return;
         }
         if (trimmed !== definition.name) {
-          setCommittedName(trimmed);
+          // The raw text is what the field still shows, so it is what the next
+          // store change is compared against.
+          setCommittedName(name);
           onCommit(trimmed);
         }
       }}
