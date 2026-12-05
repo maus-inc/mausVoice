@@ -511,7 +511,7 @@ describe("detached finalize", () => {
     // newer take is transcribed in.
     const start = bodyBetween(
       "const language = resolveDictationLanguage(requestedLanguage, state);",
-      "produceAppState((draft) => {",
+      "else if (!requestedLanguage) draft.local.lastDictatedAt = Date.now();",
     );
     expect(start).toContain("const resolvedLanguage =");
     expect(start).toContain(
@@ -527,6 +527,11 @@ describe("detached finalize", () => {
     expect(operation).toBeGreaterThanOrEqual(0);
     expect(clear).toBeGreaterThan(operation);
     expect(write).toBeGreaterThan(clear);
+    // The mode and language override are startup side effects too: writing them
+    // from a superseded start marked an aborted recording live.
+    const mode = start.indexOf("draft.activeRecordingMode = mode;");
+    expect(mode).toBeGreaterThan(write);
+    expect(start.slice(0, write).lastIndexOf("if (")).toBeGreaterThanOrEqual(0);
   });
 
   it("files a take under the utterance that produced it", () => {
