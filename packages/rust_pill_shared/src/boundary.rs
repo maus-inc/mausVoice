@@ -16,7 +16,7 @@
 use std::cell::Cell;
 
 use crate::edge::MonitorRect;
-use crate::spring::spring_01;
+use crate::spring::{spring_01, spring_signed};
 
 /// Engagement depth that reaches full deformation, as a fraction of the
 /// window's shorter side. The window is usually smaller than a display, so the
@@ -63,6 +63,22 @@ pub const WINDOW_SQUEEZE: f64 = 0.06;
 /// pays for the squeeze on the long one and the press reads as the pill being
 /// pushed rather than eaten.
 pub const WINDOW_STRETCH: f64 = 0.07;
+
+/// How much room an axis still has to bulge into, given how pressed it is.
+///
+/// `1` at rest and `0` at full engagement, continuous in between. The bulge a
+/// pressed pill grows comes out of the axis that is *not* pressed; once that axis
+/// takes a press of its own there is less room to give, so the taper is what makes
+/// the handover read as the pill settling into the corner rather than losing a
+/// dimension. Non-finite and negative depths mean no engagement at all, which is
+/// the resting case rather than a reason to produce a `NaN` width.
+pub(crate) fn free_axis(depth: f64) -> f64 {
+    if !depth.is_finite() || depth <= 0.0 {
+        1.0
+    } else {
+        (1.0 - depth).clamp(0.0, 1.0)
+    }
+}
 
 /// How often a renderer re-reads the application window.
 ///
@@ -245,9 +261,19 @@ fn directional_scales(x: f64, y: f64, elastic: bool) -> (f64, f64) {
     if !elastic {
         return (1.0, 1.0);
     }
+    // The bulge each axis takes from the other uses the same taper the body
+    // rectangle and the contour use, so the three agree frame by frame. Without it
+    // these scales grew the pill by 1% in a corner -- the one place it should look
+    // most squeezed -- while `body_rect` shrank there, so the painted surface and the
+    // painted rect disagreed by 1% at exactly the moment the press is most visible.
+    //
+    // Both depths arrive clamped to the unit square, because every caller reaches
+    // this through [`WindowContact::influence`] or [`WindowContact::calm`], so the
+    // taper covers the whole domain and the scales stay inside
+    // `[1 - WINDOW_SQUEEZE, 1 + WINDOW_STRETCH]` throughout it.
     (
-        1.0 - WINDOW_SQUEEZE * x + WINDOW_STRETCH * y,
-        1.0 - WINDOW_SQUEEZE * y + WINDOW_STRETCH * x,
+        1.0 - WINDOW_SQUEEZE * x + WINDOW_STRETCH * y * free_axis(x),
+        1.0 - WINDOW_SQUEEZE * y + WINDOW_STRETCH * x * free_axis(y),
     )
 }
 
@@ -518,10 +544,16 @@ fn horizontal_proximity(pill: MonitorRect, window: MonitorRect, band: f64) -> Op
     } else {
         (from_right, PRESS_LEFT)
     };
-    // `gap <= 0.0` is "not approaching", and a NaN from either rectangle has to
-    // read the same way rather than fall through as a comparison that happens to be
-    // false: a NaN gap would otherwise pass this guard and mint a contact from it.
-    if gap.is_nan() || gap <= 0.0 || gap >= reach {
+    // `gap < 0.0` is "not approaching" -- the pill has reached or passed the line,
+    // and the crossed arms measure from there. The touching point itself (`gap ==
+    // 0.0`) belongs to this arm, because this is the value the approach has been
+    // converging on and the crossed arms start from nothing: letting the guard take
+    // it would drop the cue from its ceiling to zero on the single frame the pill
+    // arrives, which is the seam this join exists to remove. A NaN from either
+    // rectangle has to read the same way rather than fall through as a comparison
+    // that happens to be false: a NaN gap would otherwise pass this guard and mint a
+    // contact from it.
+    if gap.is_nan() || gap < 0.0 || gap >= reach {
         return None;
     }
     Some((WINDOW_PROXIMITY_CEIL * smoothstep(1.0 - gap / reach), side))
@@ -543,10 +575,13 @@ fn vertical_proximity(pill: MonitorRect, window: MonitorRect, band: f64) -> Opti
     } else {
         (from_bottom, PRESS_TOP)
     };
-    // `gap <= 0.0` is "not approaching", and a NaN from either rectangle has to
-    // read the same way rather than fall through as a comparison that happens to be
-    // false: a NaN gap would otherwise pass this guard and mint a contact from it.
-    if gap.is_nan() || gap <= 0.0 || gap >= reach {
+    // `gap < 0.0` is "not approaching" -- the pill has reached or passed the line,
+    // and the crossed arms measure from there. The touching point itself (`gap ==
+    // 0.0`) belongs to this arm so the approach cue joins the contact cue instead of
+    // falling to zero for a frame, exactly as on x. A NaN from either rectangle has
+    // to read the same way rather than fall through as a comparison that happens to
+    // be false: a NaN gap would otherwise pass this guard and mint a contact from it.
+    if gap.is_nan() || gap < 0.0 || gap >= reach {
         return None;
     }
     Some((WINDOW_PROXIMITY_CEIL * smoothstep(1.0 - gap / reach), side))
@@ -1645,8 +1680,11 @@ impl BoundaryRig {
         } else {
             self.lean_target.get()
         };
-        spring_01(&self.lean_x, &self.lean_x_vel, lean_x_target, stiffness, dt);
-        spring_01(&self.lean_y, &self.lean_y_vel, lean_y_target, stiffness, dt);
+        // Signed, because a lean has two directions: `spring_01` would clamp a
+        // leftward or upward target to zero, and the pill could then only lean the
+        // way positive runs.
+        spring_signed(&self.lean_x, &self.lean_x_vel, lean_x_target, stiffness, dt);
+        spring_signed(&self.lean_y, &self.lean_y_vel, lean_y_target, stiffness, dt);
         self.influence()
     }
 }
@@ -2045,15 +2083,24 @@ impl PillTransform {
         // press. Measured: a pill pressed into the desk floor painted its resting
         // 120x32, identical to no contact at all.
         let (dx, dy) = self.engaged_depths();
-        // Each axis squeezes by its own depth. An axis bulges only when the *other*
-        // axis is pressed and it is not, because that is the only case where there is
-        // room to give: a pill wedged into a corner has no free axis to bulge into, so
-        // it compresses on both. Bulging both when both are pressed made the pill grow
-        // by 1% in a corner, which is the one place it should look most squeezed.
+        // Each axis squeezes by its own depth. An axis bulges only to the extent the
+        // *other* axis is pressed and it is not, because that is the only case where
+        // there is room to give: a pill wedged into a corner has no free axis to bulge
+        // into, so it compresses on both. Bulging both when both are pressed made the
+        // pill grow by 1% in a corner, which is the one place it should look most
+        // squeezed.
+        //
+        // The freed room is tapered rather than switched, so the bulge fades as the
+        // second axis engages instead of vanishing in one frame. The switch it replaces
+        // read `dx == 0.0`, which meant the first frame of any horizontal engagement --
+        // a depth of 0.001 -- removed a 4.8 px bulge from a 120 px pill outright, while
+        // the spring that produced that depth had barely moved. At full engagement
+        // `free_axis` reaches zero, so the fully pressed corner is unchanged, and all
+        // three pills share the taper because it lives here.
         let squeeze_x = WINDOW_SQUEEZE * dx;
         let squeeze_y = WINDOW_SQUEEZE * dy;
-        let bulge_x = WINDOW_STRETCH * dy * f64::from(u8::from(dx == 0.0));
-        let bulge_y = WINDOW_STRETCH * dx * f64::from(u8::from(dy == 0.0));
+        let bulge_x = WINDOW_STRETCH * dy * free_axis(dx);
+        let bulge_y = WINDOW_STRETCH * dx * free_axis(dy);
         // `clamp` panics when its floor exceeds its ceiling, and the ceiling is a
         // multiple of an input this function does not control: a pill narrower than
         // 0.8 px gives an upper bound under the floor of 1.0. Nothing in the renderers
@@ -4022,6 +4069,40 @@ mod tests {
         // Event noise: a pixel or two of jitter between frames.
         assert_eq!(lean_for_motion(12.0, -9.0), (0.0, 0.0));
         assert_eq!(lean_for_motion(0.0, LEAN_DEADZONE_PX), (0.0, 0.0));
+    }
+
+    /// A lean reaches both signs, and the gate closes once it has.
+    ///
+    /// The lean is a direction, so the spring that carries it has to cross zero:
+    /// while it was `spring_01` the target was clamped to `0..1`, a leftward move
+    /// settled at zero, and `leaning()` compared that settled zero against the
+    /// negative target it had asked for -- so the repaint gate stayed open with the
+    /// shape at rest. Both signs are checked against the same magnitude, because the
+    /// two directions are meant to be mirror images.
+    #[test]
+    fn a_negative_lean_settles_and_closes_the_gate() {
+        let mut rig = BoundaryRig::default();
+        rig.point_lean(-1.0, 0.0);
+        for _ in 0..200 {
+            rig.advance(200.0, 1.0 / 60.0, false);
+        }
+        let (lean_x, lean_y) = rig.lean();
+        assert!(lean_x < -0.5, "a leftward lean settled at {lean_x}");
+        assert_eq!(lean_y, 0.0);
+        assert!(rig.lean_target.get().0 < 0.0);
+        assert!(
+            !rig.leaning(),
+            "the lean never came to rest: {:?} against {:?}",
+            (lean_x, lean_y),
+            rig.lean_target.get()
+        );
+
+        // The mirror direction reaches the same magnitude.
+        rig.point_lean(1.0, 0.0);
+        for _ in 0..200 {
+            rig.advance(200.0, 1.0 / 60.0, false);
+        }
+        assert!((rig.lean().0 - lean_x.abs()).abs() < 1e-9);
     }
 
     /// A fast move saturates instead of tilting without limit, and keeps its direction.

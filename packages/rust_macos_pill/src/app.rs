@@ -620,6 +620,13 @@ extern "C" fn mouse_down(_this: &Object, _sel: Sel, event: id) {
                 let screen: NSPoint = msg_send![ctx.window, convertPointToScreen: loc];
                 ctx.state.long_press_start_x.set(screen.x);
                 ctx.state.long_press_start_y.set(screen.y);
+                // The grab point for the drag this press may become, taken now
+                // rather than when it arms. The movement route arms on the first
+                // tick past the slop, by which time the pointer has already moved;
+                // anchoring there threw that travel away and the pill lagged the
+                // hand. Window coordinates, because the anchor is measured against
+                // the window that is about to move.
+                ctx.state.drag_grab.set((view_loc.x, view_loc.y));
                 // Through `set_drag_cursor` rather than a closed hand written
                 // here, so the press, the entry and the interior motion all name
                 // the cursor from one rule and cannot drift apart.
@@ -644,6 +651,9 @@ extern "C" fn draw_rect(this: &Object, _sel: Sel, _dirty: NSRect) {
         // "is this different from what was drawn?" rather than watching a spring
         // that legitimately stops moving on the frame the landed shape appears.
         ctx.state.boundary.borrow().mark_painted();
+        // The stale flag is consumed by the draw that answers it, so a paint-only
+        // change costs exactly one frame and the resting pill goes quiet again.
+        ctx.state.stale.set(false);
     });
 }
 
@@ -1237,6 +1247,13 @@ fn on_forget_position(ctx: &AppContext, msg: InMessage) {
     ctx.state.long_press_active.set(false);
     ctx.state.drag_cancelled.set(true);
     ctx.state.drag_motion.borrow_mut().reset();
+    // The edge pressure the cancelled drag was holding belongs to the gesture
+    // being dropped. Nothing refills it once the gesture is over -- the sample is
+    // only written while a drag frame runs -- so leaving it behind keeps denting
+    // the pill against an edge the hand is no longer pressing.
+    ctx.state
+        .drag_edge_contact
+        .set(rust_pill_shared::boundary::EdgeContact::NONE);
     ctx.state.save_guard.borrow_mut().drag_cancelled();
     // The clear removes the record, so a restore still owed has nothing left to
     // apply.
@@ -2193,22 +2210,37 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
         let (px, py, pw, ph) =
             draw::pill_position(state, state.draw_width.get(), state.draw_height.get());
         let (cox, coy) = state.content_offset();
-        let pill = pill_screen_rect(frame, (cox, coy), (px, py, pw, ph), primary_top_or(frame));
+        let primary_top = primary_top_or(frame);
+        let pill = pill_screen_rect(frame, (cox, coy), (px, py, pw, ph), primary_top);
         let point = (pill.x + pw / 2.0, pill.y + ph / 2.0);
+        // `worked_area_at` looks the screen up in Cocoa's bottom-up space, while
+        // `pill_screen_rect` answers in the top-down one every published rect
+        // uses. Handing it the top-down y matched the wrong screen -- or, on a
+        // display above the primary, a negative one that no screen contains, so
+        // the lookup fell back and the menu-bar inset was dropped. Converting
+        // once here keeps the two spaces from meeting.
+        let cocoa_centre_y = frame.origin.y + frame.size.height - (coy + py + ph) + ph / 2.0;
         let pill_rect = rust_pill_shared::edge::MonitorRect::without_id(
             pill.x,
             pill.y,
             pill.width,
             pill.height,
         );
-        let work = worked_area_at(point.0, point.1).map_or(monitor, |w| {
+        let work = worked_area_at(point.0, cocoa_centre_y).map_or(monitor, |w| {
             rust_pill_shared::edge::MonitorRect::without_id(w.x, w.y, w.width, w.height)
         });
         // The drag frame's own measurement when a drag is live, because it is the only
         // version measured from the pointer's request rather than from the eased
         // origin. Outside a drag nothing is being pressed, so the applied rectangle is
         // the right -- and only -- answer.
-        let pressed = state.drag_edge_contact.get();
+        // Only while the gesture is live. `dragging` is cleared by `end_drag` and
+        // by every cancellation, and the sample is not, so reading it
+        // unconditionally kept the held pressure alive after the hand was up.
+        let pressed = if state.dragging.get() {
+            state.drag_edge_contact.get()
+        } else {
+            rust_pill_shared::boundary::EdgeContact::NONE
+        };
         if pressed == rust_pill_shared::boundary::EdgeContact::NONE {
             edge_pressure_for(pill_rect, work, state.parked_edge_mask.get())
         } else {
@@ -2507,6 +2539,12 @@ fn tick_flash_blue(state: &PillState, dt: f64) {
     if elapsed >= FLASH_BLUE_DURATION {
         state.flash_blue_active.set(false);
         state.flash_blue_elapsed.set(0.0);
+        // The frame that ends the flash has to be drawn, and this tick is also
+        // what removes the last reason `needs_frame()` had to be true. Marking
+        // the surface stale is what asks for that one frame; without it the
+        // link is gated shut and the blue tint stays until something else
+        // repaints. Cleared by the draw, not here.
+        state.stale.set(true);
     } else {
         state.flash_blue_elapsed.set(elapsed);
     }
@@ -2547,9 +2585,16 @@ fn tick_long_press(state: &PillState, window: id, dt: f64) {
         return;
     }
 
-    // Don't allow long-press while recording, loading, paused, or in assistant mode
+    // Don't allow long-press while recording, loading, paused, or while anything
+    // owns the panel.
+    //
+    // `owns_panel()` rather than `assistant_active`, because a transcript review
+    // owns the panel without being an assistant session. A review can arrive
+    // between the press on the idle body and the pointer crossing the slop, and
+    // the old guard let the movement branch below arm a drag anyway -- moving the
+    // window out from under the buttons the user was about to answer with.
     let phase = state.phase.get();
-    if phase != Phase::Idle || state.assistant_active.get() {
+    if phase != Phase::Idle || state.owns_panel() {
         state.long_press_active.set(false);
         state.long_press_elapsed.set(0.0);
         return;
@@ -2615,16 +2660,25 @@ fn arm_drag(state: &PillState, window: id) {
     unsafe {
         let mouse = mouse_location();
         let origin = window_frame(window).origin;
+        // The grab point is the one the press recorded, not the pointer now.
+        // Arming by movement happens a tick after the hand passed the slop, so
+        // measuring from the current position silently discarded that travel --
+        // the first drag frame then asked for the window origin it already had and
+        // the pill did not follow those first points. Falls back to the pointer
+        // only if a press somehow reached here without recording one.
+        let (gx, gy) = state.drag_grab.get();
+        let (gx, gy) = if gx.is_finite() && gy.is_finite() {
+            (gx, gy)
+        } else {
+            (mouse.x - origin.x, mouse.y - origin.y)
+        };
         // Arm the shared controller with the grab point, and seed it
         // with the arm sample so a quick release still has velocity data.
         let now = drag_now();
-        state.drag_motion.borrow_mut().begin_drag(
-            mouse.x - origin.x,
-            mouse.y - origin.y,
-            origin.x,
-            origin.y,
-            now,
-        );
+        state
+            .drag_motion
+            .borrow_mut()
+            .begin_drag(gx, gy, origin.x, origin.y, now);
         state
             .drag_motion
             .borrow_mut()
@@ -3111,13 +3165,20 @@ fn drive_drag_frame(window: id, state: &PillState, tick: DragTick) {
     // while the hand keeps pushing and a measurement of the window reads zero at full
     // press. Measured here, where the work area and the request are the same space.
     state.drag_requested.set(output.requested);
+    // Masked by the same edges the clamp obeys, so a press the drag is allowed to
+    // carry across a shared monitor seam is not reported as travel the edge
+    // refused. Without the mask the request could report pressure inside a resting
+    // gap, and the pill dented against a seam that is not a wall. Windows and GTK
+    // already ask the masked form; this was the one platform still asking the
+    // unmasked one while its applied-position fallback below used the mask.
     state
         .drag_edge_contact
-        .set(rust_pill_shared::boundary::requested_edge_pressure(
+        .set(rust_pill_shared::boundary::requested_edge_pressure_masked(
             output.requested,
             tick.offset_in_drag_space,
             (tick.footprint.0 / 2.0, tick.footprint.1 / 2.0),
             tick.work,
+            tick.edges,
         ));
     unsafe { set_window_origin(window, NSPoint::new(output.x, output.y)) };
     if tick.settling && output.settled {
@@ -3899,6 +3960,7 @@ unsafe fn setup(
         flame_tongues: RefCell::new(Vec::new()),
         flash_blue_active: Cell::new(false),
         flash_blue_elapsed: Cell::new(0.0),
+        stale: Cell::new(false),
         transcript_text: RefCell::new(String::new()),
         transcript_time_since_update: Cell::new(0.0),
         transcript_opacity: Cell::new(0.0),
@@ -3907,6 +3969,7 @@ unsafe fn setup(
         long_press_elapsed: Cell::new(0.0),
         long_press_start_x: Cell::new(0.0),
         long_press_start_y: Cell::new(0.0),
+        drag_grab: Cell::new((f64::NAN, f64::NAN)),
         dragging: Cell::new(false),
         drag_cancelled: Cell::new(false),
         drag_requested: Cell::new((f64::NAN, f64::NAN)),

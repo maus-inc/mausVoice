@@ -8,7 +8,7 @@ use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
 /// Paints the whole pill window: begins the Direct2D frame, clears, then
 /// draws the pill, panel, transcript, and overlays in z-order.
-pub(crate) fn draw_all(gfx: &mut Gfx, state: &PillState) {
+pub(crate) fn draw_all(gfx: &mut Gfx, state: &PillState) -> crate::gfx::FrameResult {
     gfx.begin_frame();
     gfx.clear();
 
@@ -75,7 +75,7 @@ pub(crate) fn draw_all(gfx: &mut Gfx, state: &PillState) {
     }
 
     gfx.restore();
-    gfx.end_frame();
+    gfx.end_frame()
 }
 
 pub(crate) fn pill_position(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f64, f64) {

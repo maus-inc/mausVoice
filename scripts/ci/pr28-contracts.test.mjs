@@ -1514,14 +1514,24 @@ describe("PR28 ring-alpha render-loop policy", () => {
     assert.match(backstop, /msg_send!\[class!\(NSEvent\), mouseLocation\]/);
   });
 
-  it("converts the Windows release point to client coordinates before hit-testing it", () => {
-    // `pointer_to_canvas` only undoes the content scale, so a screen point
-    // tested as a client one misses the body by the window's own origin: off the
-    // screen origin the arrow stayed up over the pill until the next move.
+  it("hands the Windows release point to cursor_at as client coordinates", () => {
+    // `GetCursorPos` answers in screen space, so the window origin has to come off
+    // before the hit test: a screen point tested as a client one misses the body by
+    // the window's own origin, and off the screen origin the arrow stayed up over
+    // the pill until the next move.
+    const release = scope("windowsPill", "fn end_drag(");
     assert.match(
-      source.windowsPill,
-      /let _ = ScreenToClient\(hwnd, &mut point\);\s*let \(cx, cy\) = state\.pointer_to_canvas\(/,
-      "Windows: the release hit test runs on screen coordinates",
+      release,
+      /let _ = ScreenToClient\(hwnd, &mut point\);/,
+      "Windows: the screen point is not converted to client space",
+    );
+    // `cursor_at` undoes the content scale itself. Converting the point here as
+    // well scaled it twice -- at 0.5 the hit test read a client x of 100 as canvas
+    // x 400 -- so the region match landed on whatever control sat there.
+    assert.doesNotMatch(
+      release,
+      /pointer_to_canvas\(/,
+      "Windows: the release point is scaled before cursor_at scales it again",
     );
   });
 

@@ -4,14 +4,25 @@
 //! elapsed time, and the allowed range for the window top-left from the monitor work
 //! area. The controller answers with the window position for that frame.
 //!
-//! While held, the window tracks the pointer 1:1 with no spring in the path, so the
-//! pill cannot trail the cursor. The only motion while held is the [`crate::edge`]
-//! field, which is a function of distance to the edges and therefore resolves the same
-//! pointer position to the same origin however the pointer got there. Spring motion
-//! applies only to the release settle. Platforms own the work-area bounds, applying the
-//! output and persisting the drop; this module owns samples, release velocity and
-//! settle physics, so all three pills move identically and stay testable without a
-//! display.
+//! While held, the window tracks the pointer 1:1, so the pill cannot trail the cursor.
+//! Two things can still move it off that track, and both are stated as maps or curtains
+//! rather than as trailing motion:
+//!
+//! * The drag map in [`crate::edge::drag_point`] is position-only -- a function of the
+//!   pointer, the bounds and the work area. The same pointer position therefore resolves
+//!   to the same origin however the pointer got there, and it never runs ahead of or
+//!   behind the map.
+//! * After a dwell against an exposed edge, the window eases from the drag map out to the
+//!   resting map. That is the one time-dependent term inside a held drag, and it is a
+//!   spring: it continues while the button is down, against a target that only becomes
+//!   non-zero once the pointer has been still for [`EDGE_DWELL`]. It gives the edge back
+//!   rather than tracking the pointer, so it is not a lag in the pointer's path: the
+//!   moment the hand moves the target returns to zero and the displacement decays.
+//!
+//! Spring motion proper -- the release settle -- starts on release. Platforms own the
+//! work-area bounds, applying the output and persisting the drop; this module owns
+//! samples, release velocity and settle physics, so all three pills move identically and
+//! stay testable without a display.
 //!
 //! Where a drag may *start* is not shared and the three disagree. GTK gates on the
 //! painted rect, whose height is 6 px when collapsed. Windows and macOS gate on
@@ -733,6 +744,20 @@ impl DragController {
             let boxed = (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y);
             let (mx, my) = drag_point(cx, cy, boxed, frame.edge_work);
 
+            // No edge work, no displacement: `drag_point` already returns the
+            // hard-clamped request in that case, and the map is the constraint, so
+            // a displacement retained from an edge the frame no longer reports
+            // would be added on top of a map that never allowed it -- the window
+            // trailing the pointer on a frame that asked for hard-clamp tracking
+            // only. Cleared here rather than decayed because there is no edge left
+            // for it to give back to; ending a dwell against a live edge still
+            // eases, which is the decay below.
+            if !frame.edge_work.is_some_and(EdgeWork::active) {
+                self.edge_x = 0.0;
+                self.edge_y = 0.0;
+                self.edge_vx = 0.0;
+                self.edge_vy = 0.0;
+            }
             let (tx, ty) = if frame.reduced_motion {
                 (0.0, 0.0)
             } else if frame.now - self.last_move >= EDGE_DWELL {

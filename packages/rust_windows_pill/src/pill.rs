@@ -580,6 +580,17 @@ unsafe fn on_wm_lbuttondown(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                 state.long_press_elapsed.set(0.0);
                 state.long_press_start_x.set(x);
                 state.long_press_start_y.set(y);
+                // The origin the press point is relative to, read once and kept.
+                // `tick_long_press` compares a live `GetCursorPos` reading against
+                // this press point, and re-reading the origin there meant a window
+                // that moved between the press and the tick -- the layout re-homing
+                // the pill, a DPI change, the panel opening -- shifted only one side
+                // of the comparison, so a still pointer looked like travel and armed
+                // a drag nobody asked for. Both halves use the origin recorded here.
+                let mut origin = RECT::default();
+                let _ = unsafe { GetWindowRect(hwnd, &mut origin) };
+                state.long_press_origin_x.set(origin.left as f64);
+                state.long_press_origin_y.set(origin.top as f64);
             }
         }
     });
@@ -829,13 +840,28 @@ fn on_anim_tick(hwnd: HWND) {
         }
     });
 
+    // Whether the last frame left the target unusable, decided inside the borrow
+    // and acted on after it: rebuilding a target means replacing the `Gfx` the
+    // frame was drawn with, which cannot happen while that frame's borrow is live.
+    let mut lost_surface = None;
     GFX.with(|g| {
         STATE.with(|s| {
             if let (Some(ref mut gfx), Some(ref state)) = (&mut *g.borrow_mut(), &*s.borrow()) {
                 if state.needs_redraw() {
                     state.dirty.set(false);
-                    draw::draw_all(gfx, state);
-                    let presented = update_layered(hwnd, gfx);
+                    // A frame counts only when Direct2D drew it *and* the system
+                    // took it. `EndDraw` is where Direct2D reports the failures
+                    // that happened anywhere in the frame, so a draw that never
+                    // landed fails here rather than uploading an unchanged bitmap.
+                    let frame = draw::draw_all(gfx, state);
+                    let presented = match frame {
+                        crate::gfx::FrameResult::Presented => update_layered(hwnd, gfx),
+                        crate::gfx::FrameResult::Lost => {
+                            lost_surface = Some((gfx.width, gfx.height));
+                            false
+                        }
+                        crate::gfx::FrameResult::Failed => false,
+                    };
                     // The boundary rig's gate is "differs from what was drawn", so
                     // this is the only correct place to record a draw: doing it in
                     // the tick would consume the change before any frame showed it.
@@ -857,6 +883,14 @@ fn on_anim_tick(hwnd: HWND) {
             }
         });
     });
+    // The device is gone: nothing draws until the target is rebuilt, so the retry
+    // the dirty mark asks for would spin forever. Rebuilding is a few calls and
+    // keeps recovery on this one path; if it fails the pill stays marked dirty and
+    // the next tick tries again, which is the same trade the font path makes.
+    if let Some((width, height)) = lost_surface {
+        let rebuilt = Gfx::new(width, height).ok();
+        GFX.with(|g| *g.borrow_mut() = rebuilt);
+    }
 }
 
 fn on_cursor_tick(hwnd: HWND) {
@@ -2588,6 +2622,8 @@ fn initial_state(
         long_press_elapsed: Cell::new(0.0),
         long_press_start_x: Cell::new(0.0),
         long_press_start_y: Cell::new(0.0),
+        long_press_origin_x: Cell::new(0.0),
+        long_press_origin_y: Cell::new(0.0),
         dragging: Cell::new(false),
         drag_requested: Cell::new((f64::NAN, f64::NAN)),
         drag_edge_contact: Cell::new(rust_pill_shared::boundary::EdgeContact::NONE),
@@ -3268,7 +3304,14 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
     // ease is clamped at the resting line, so the window stops moving while the hand
     // keeps pushing. Outside a drag nothing is being pressed, so the applied
     // rectangle is the right answer.
-    let pressed = state.drag_edge_contact.get();
+    // Only while the gesture is live: `dragging` is cleared by `end_drag`, and
+    // the release settle that follows has no pointer request to re-measure from,
+    // so the sample is the held pressure and nothing else.
+    let pressed = if state.dragging.get() {
+        state.drag_edge_contact.get()
+    } else {
+        rust_pill_shared::boundary::EdgeContact::NONE
+    };
     let edge = if pressed == rust_pill_shared::boundary::EdgeContact::NONE {
         edge_pressure_for(pill_rect, work_rect, state.parked_edge_mask.get())
     } else {
@@ -3460,6 +3503,20 @@ unsafe fn foreground_window_at(x: f64, y: f64) -> Option<rust_pill_shared::bound
 ///
 /// Returning `BOOL(0)` stops the enumeration, which is how the walk asks for the
 /// frontmost match instead of collecting every window and sorting afterwards.
+/// Whether a window rectangle holds the probe point.
+///
+/// Half-open on both axes, so two abutting windows cannot both claim the boundary
+/// between them: the near edge belongs to the window on that side and the far edge
+/// to its neighbour. Extracted rather than written inline so the test exercises the
+/// callback's own predicate -- a local copy of the comparison would stay green if
+/// this one's bounds were changed.
+fn rect_holds_point(rect: RECT, point: POINT) -> bool {
+    point.x >= rect.left
+        && point.x < rect.right
+        && point.y >= rect.top
+        && point.y < rect.bottom
+}
+
 unsafe extern "system" fn collect_foreground_candidate(window: HWND, data: LPARAM) -> BOOL {
     // SAFETY: `data` is the `&mut WindowProbe` the caller keeps alive for the whole
     // synchronous enumeration; see `foreground_window_at`.
@@ -3491,11 +3548,7 @@ unsafe extern "system" fn collect_foreground_candidate(window: HWND, data: LPARA
     let Some(rect) = visible_bounds(window) else {
         return BOOL(1);
     };
-    let inside = probe.point.x >= rect.left
-        && probe.point.x < rect.right
-        && probe.point.y >= rect.top
-        && probe.point.y < rect.bottom;
-    if !inside {
+    if !rect_holds_point(rect, probe.point) {
         return BOOL(1);
     }
     probe.found = Some((window, rect));
@@ -3609,18 +3662,17 @@ fn tick_long_press(state: &PillState, dt: f64) {
     let moved = unsafe {
         let mut cursor = POINT::default();
         let _ = GetCursorPos(&mut cursor);
-        // The start position is in window-relative coordinates, so the window
-        // origin is added to put both points in the same space.
-        let mut rect = RECT::default();
-        let _ = GetWindowRect(hwnd, &mut rect);
+        // Converted with the origin recorded at press time, not one read here. A
+        // window that moved under a still pointer would otherwise change only the
+        // right-hand side of this comparison and register as travel.
         rust_pill_shared::moved_past_drag_slop(
             (
                 state.long_press_start_x.get(),
                 state.long_press_start_y.get(),
             ),
             (
-                cursor.x as f64 - rect.left as f64,
-                cursor.y as f64 - rect.top as f64,
+                cursor.x as f64 - state.long_press_origin_x.get(),
+                cursor.y as f64 - state.long_press_origin_y.get(),
             ),
         )
     };
@@ -3837,6 +3889,15 @@ fn end_drag(hwnd: HWND, state: &PillState, persist_position: bool) -> bool {
 
     state.dragging.set(false);
 
+    // The edge pressure the held drag was showing belongs to the gesture that
+    // just ended. Only a drag frame writes this sample, so once the drag is over
+    // nothing refills it -- and the settle frames that follow do not replace it.
+    // Left behind, the pill kept denting against an edge the hand had already
+    // let go of, which is most visible on a drop into the taskbar.
+    state
+        .drag_edge_contact
+        .set(rust_pill_shared::boundary::EdgeContact::NONE);
+
     // Release the capture whenever this window still owns it, even if the
     // drag flag was already cleared, so we can never strand it.
     unsafe {
@@ -3858,12 +3919,21 @@ fn end_drag(hwnd: HWND, state: &PillState, persist_position: bool) -> bool {
         // and a pill away from the screen origin leaves the arrow up over its own
         // body until the next move corrects it.
         let _ = ScreenToClient(hwnd, &mut point);
-        let (cx, cy) = state.pointer_to_canvas(point.x as f64, point.y as f64);
+        // `cursor_at` undoes the content scale itself, so this hands it client
+        // coordinates and nothing else. Converting here first scaled them twice:
+        // at 0.5 the hit test saw a client x of 100 as canvas x 400, which put
+        // the release over whatever control happened to sit there and named the
+        // wrong cursor until the next mouse event corrected it. The
+        // `WM_SETCURSOR` path already passes `point` straight through.
         // The general selector, not just "arrow unless on the body": a drag that ends
         // over an open style selector used to leave the arrow over a control whose own
         // cursor is the hand. `pointer_down` is already false here, so the held arm
         // above cannot claim it.
-        SetCursor(LoadCursorW(None, cursor_at(state, cx, cy)).ok());
+        SetCursor(LoadCursorW(
+            None,
+            cursor_at(state, point.x as f64, point.y as f64),
+        )
+        .ok());
     }
 
     was_dragging
@@ -4978,18 +5048,29 @@ mod boundary_window_tests {
         assert!(is_boundary_window(own_pid + 1, own_pid, true));
     }
 
-    /// The callback's containment test, with the same bounds arithmetic: the near
-    /// edge is inside and the far edge is outside, so two abutting windows do not
-    /// both claim the boundary between them.
+    /// The callback's own containment test: the near edge is inside and the far
+    /// edge is outside, so two abutting windows do not both claim the boundary
+    /// between them.
+    ///
+    /// This calls `rect_holds_point`, the function the enumeration callback uses,
+    /// rather than a local copy of the comparison. A copy stayed green when the
+    /// callback's right or bottom bound was made inclusive -- the mistake this test
+    /// exists to catch -- because it was asserting on itself.
     #[test]
     fn the_point_test_takes_the_near_edge_and_rejects_the_far_one() {
-        let within = |px: i32, py: i32, l: i32, t: i32, r: i32, b: i32| {
-            px >= l && px < r && py >= t && py < b
+        let rect = |l: i32, t: i32, r: i32, b: i32| RECT {
+            left: l,
+            top: t,
+            right: r,
+            bottom: b,
         };
-        assert!(within(10, 10, 10, 10, 20, 20), "near edge is inside");
-        assert!(!within(20, 10, 10, 10, 20, 20), "far edge is outside");
-        assert!(!within(9, 10, 10, 10, 20, 20));
-        assert!(!within(10, 20, 10, 10, 20, 20));
+        let within = |x: i32, y: i32| rect_holds_point(rect(10, 10, 20, 20), POINT { x, y });
+        assert!(within(10, 10), "near edge is inside");
+        assert!(within(19, 19), "last inside pixel is inside");
+        assert!(!within(20, 10), "far edge is outside");
+        assert!(!within(10, 20), "far edge is outside on y");
+        assert!(!within(9, 10));
+        assert!(!within(10, 9));
     }
 
     #[test]

@@ -183,6 +183,17 @@ pub(crate) struct PillState {
     pub(crate) flash_blue_active: Cell<bool>,
     pub(crate) flash_blue_elapsed: Cell<f64>,
 
+    /// Set by a tick that ends a paint-only effect, so the frame gate asks for
+    /// one more frame and the last painted state does not linger.
+    ///
+    /// `needs_frame()` answers "is something still moving", which cannot cover
+    /// "something stopped". The display link is gated on that predicate, so the
+    /// tick that clears `flash_blue_active` -- after which nothing reports motion
+    /// -- would otherwise leave the blue tint on screen until some unrelated
+    /// animation asked for a repaint. Windows carries the same flag for the same
+    /// reason; see `VisibleMotion::extra_motion`.
+    pub(crate) stale: Cell<bool>,
+
     // Broadcast transcript (live text above the pill)
     pub(crate) transcript_text: RefCell<String>,
     pub(crate) transcript_time_since_update: Cell<f64>,
@@ -194,6 +205,16 @@ pub(crate) struct PillState {
     pub(crate) long_press_elapsed: Cell<f64>,
     pub(crate) long_press_start_x: Cell<f64>,
     pub(crate) long_press_start_y: Cell<f64>,
+    /// Where the pointer sat inside the window when the press began, in window
+    /// coordinates. `NaN` when no press is pending.
+    ///
+    /// `arm_drag` anchors the drag to this rather than to the pointer position at
+    /// the moment it arms. Arming can happen after the pointer has already
+    /// travelled -- the movement route fires on the first tick past the slop --
+    /// and measuring from there subtracted the travel that had already happened:
+    /// the first drag frame requested the unchanged window origin and the pill
+    /// lagged the hand by however far it moved before that tick.
+    pub(crate) drag_grab: Cell<(f64, f64)>,
     pub(crate) dragging: Cell<bool>,
     pub(crate) drag_cancelled: Cell<bool>,
     /// Where the pointer asked the window to go this frame, before the drag's
@@ -420,4 +441,9 @@ impl std::ops::Deref for PillState {
 rust_pill_shared::impl_flash_host!(crate::state::PillState);
 rust_pill_shared::impl_celebration_host!(crate::state::PillState);
 
-rust_pill_shared::impl_visible_motion!(PillState, Phase::Idle, [], []);
+rust_pill_shared::impl_visible_motion!(
+    PillState,
+    Phase::Idle,
+    [expand_velocity, tooltip_velocity],
+    [stale]
+);

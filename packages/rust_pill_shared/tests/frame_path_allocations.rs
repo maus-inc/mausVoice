@@ -183,15 +183,34 @@ fn refilling_the_neighbor_list_reuses_its_allocation() {
 #[test]
 fn building_the_body_plan_does_not_touch_the_allocator() {
     let rest = pill_transform((1.0, 1.0), WindowContact::NONE.influence());
-    let pressed = PillTransform {
+    // Built through the contact's own influence, not by editing the depths on the
+    // rest transform. `pill_transform` reads the depths through `engaged_depths`,
+    // which reports zero unless the scales say the shape is deforming, so a
+    // hand-edited `depth_x` was discarded and this test measured a lean on an
+    // undeformed body -- the dent and the free-axis bulge it exists to protect were
+    // never on the path at all. The assertion below is what keeps that true: with
+    // the depth applied, the pressed body has to differ from the resting one.
+    let influence = WindowContact {
         depth_x: 0.7,
         toward_x: 1,
+        ..WindowContact::NONE
+    }
+    .influence();
+    let pressed = PillTransform {
         lean_x: 0.4,
-        ..rest
+        ..pill_transform((1.0, 1.0), influence)
     };
     let build = |transform| body_plan_for(transform, (40.0, 40.0, 120.0, 32.0), 1.0, 0.2, false);
     // Warm anything lazily initialised outside the measurement.
-    assert!(build(pressed).is_some());
+    let pressed_plan = build(pressed).expect("the pressed plan must exist");
+    let rest_plan = build(rest).expect("the resting plan must exist");
+    // The pressed body is actually deformed, so the measurement below covers the
+    // contour's dent and bulge rather than a rest shape carrying a lean.
+    assert!(
+        (pressed_plan.width - rest_plan.width).abs() > 1e-6
+            || (pressed_plan.height - rest_plan.height).abs() > 1e-6,
+        "contact did not deform the body, so the plan was measured at rest"
+    );
 
     let mut sink = 0.0;
     let allocations = allocations_during(|| {

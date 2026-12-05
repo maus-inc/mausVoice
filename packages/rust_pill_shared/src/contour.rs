@@ -356,13 +356,21 @@ fn displacement(shape: &ContourShape, half: (f64, f64), normal_x: f64, normal_y:
     // The free perpendicular axis bulges, scaled by how much volume the dents are
     // taking up. An axis that is itself pressed has nowhere to give, so it never both
     // dents and bulges: the same rule `body_rect` applies to the box.
-    if push_y > 0.0 && push_x <= 0.0 {
+    //
+    // The room to give is tapered rather than switched, with the same factor the box
+    // uses, so the outline and the rectangle agree frame by frame. Switched, the first
+    // frame in which the second axis engaged dropped the whole bulge -- the contour was
+    // a binary step at a depth where its own dent was still invisible, which is the
+    // discontinuity the spring is meant to smooth out.
+    if push_y > 0.0 {
         let reach = (normal_x.abs()).min(1.0);
-        push += CONTOUR_BULGE * half.0 * push_y * reach * reach;
+        let free = crate::boundary::free_axis(push_x);
+        push += CONTOUR_BULGE * half.0 * push_y * free * reach * reach;
     }
-    if push_x > 0.0 && push_y <= 0.0 {
+    if push_x > 0.0 {
         let reach = (normal_y.abs()).min(1.0);
-        push += CONTOUR_BULGE * half.1 * push_x * reach * reach;
+        let free = crate::boundary::free_axis(push_y);
+        push += CONTOUR_BULGE * half.1 * push_x * free * reach * reach;
     }
     push
 }

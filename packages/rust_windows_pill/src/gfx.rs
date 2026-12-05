@@ -12,6 +12,21 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::constants::{TOOLTIP_HEIGHT, WINDOW_H_TYPING, WINDOW_W_TYPING};
 
+/// What `EndDraw` reported for a completed frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FrameResult {
+    /// Direct2D drew the frame; it is safe to upload and record.
+    Presented,
+    /// An ordinary failure: the frame did not draw, but the target is still good.
+    Failed,
+    /// `D2DERR_RECREATE_TARGET`: the device was lost and the target must be
+    /// rebuilt before another frame can draw.
+    Lost,
+}
+
+/// `D2DERR_RECREATE_TARGET`, the `EndDraw` result that asks for a new target.
+const RECREATE_TARGET: i32 = 0x8899_000C_u32 as i32;
+
 /// How the fixed drawing canvas maps onto a surface of this size.
 ///
 /// The renderer lays out on a fixed canvas, so a surface that is not canvas-sized
@@ -240,7 +255,19 @@ impl Gfx {
         }
     }
 
-    pub(crate) fn end_frame(&mut self) {
+    /// Close the frame and report whether Direct2D drew it.
+    ///
+    /// `EndDraw` is where Direct2D reports the failures that happened anywhere in
+    /// the frame, so discarding its result let a frame that never rendered count
+    /// as a successful one. The caller then uploaded the bitmap and recorded the
+    /// intended shape as painted, which is exactly the state that leaves a stale
+    /// body on screen with nothing left asking for a retry.
+    ///
+    /// `D2DERR_RECREATE_TARGET` (`0x8899000C`) means the device was lost and the
+    /// target has to be rebuilt before the next frame. That is reported
+    /// separately from an ordinary failure so the caller can tell "this frame did
+    /// not draw" from "nothing will draw until the target is rebuilt".
+    pub(crate) fn end_frame(&mut self) -> FrameResult {
         while let Some(kind) = self.clip_kinds.pop() {
             unsafe {
                 match kind {
@@ -251,7 +278,11 @@ impl Gfx {
         }
         self.save_stack.clear();
         unsafe {
-            let _ = self.rt.EndDraw(None, None);
+            match self.rt.EndDraw(None, None) {
+                Ok(()) => FrameResult::Presented,
+                Err(error) if error.code().0 == RECREATE_TARGET => FrameResult::Lost,
+                Err(_) => FrameResult::Failed,
+            }
         }
     }
 
@@ -380,6 +411,22 @@ impl Gfx {
         }
     }
 
+    /// The same brush, with creation failure reported instead of a panic.
+    ///
+    /// The contour painters run every frame and already skip the paint when the
+    /// geometry cannot be built, for the same reasons: device loss and resource
+    /// exhaustion are real on a call that repeats at frame rate, and a missing
+    /// piece of the body for one frame is invisible beside taking the overlay down.
+    /// The brush was the one step in that path still unwrapping, so it was the one
+    /// step that could bring the pill down instead of skipping a frame.
+    fn try_brush(&self, rgba: [f64; 4]) -> Option<ID2D1SolidColorBrush> {
+        unsafe {
+            self.rt
+                .CreateSolidColorBrush(&color(rgba[0], rgba[1], rgba[2], rgba[3]), None)
+                .ok()
+        }
+    }
+
     /// Build one Direct2D geometry from a sampled contour and hand it to `paint`.
     ///
     /// The pill body is a shared contour rather than a rounded rectangle, so the two
@@ -425,7 +472,11 @@ impl Gfx {
         outline: &rust_pill_shared::contour::Contour,
         rgba: [f64; 4],
     ) {
-        let brush = self.brush(rgba);
+        // Skipped, not fatal, for the same reason the geometry is: both run every
+        // frame and both can fail for reasons the pill cannot act on.
+        let Some(brush) = self.try_brush(rgba) else {
+            return;
+        };
         self.with_contour_geometry(outline, |geom| unsafe {
             self.rt.FillGeometry(geom, &brush, None);
         });
@@ -437,7 +488,9 @@ impl Gfx {
         rgba: [f64; 4],
         width: f64,
     ) {
-        let brush = self.brush(rgba);
+        let Some(brush) = self.try_brush(rgba) else {
+            return;
+        };
         self.with_contour_geometry(outline, |geom| unsafe {
             self.rt.DrawGeometry(
                 geom,

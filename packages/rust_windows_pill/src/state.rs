@@ -186,6 +186,16 @@ pub(crate) struct PillState {
     pub(crate) long_press_elapsed: Cell<f64>,
     pub(crate) long_press_start_x: Cell<f64>,
     pub(crate) long_press_start_y: Cell<f64>,
+    /// The window origin `long_press_start_*` is relative to, recorded at press
+    /// time.
+    ///
+    /// The movement test compares the stored press point against a live cursor
+    /// reading, so both sides have to be relative to the same origin. Reading the
+    /// origin at comparison time instead let a window that moved between the press
+    /// and the tick shift only one side, which made a still pointer look like
+    /// travel and armed a drag the user never asked for.
+    pub(crate) long_press_origin_x: Cell<f64>,
+    pub(crate) long_press_origin_y: Cell<f64>,
     pub(crate) dragging: Cell<bool>,
     pub(crate) drag_cancelled: Cell<bool>,
     pub(crate) drag_cursor_x: Cell<f64>,

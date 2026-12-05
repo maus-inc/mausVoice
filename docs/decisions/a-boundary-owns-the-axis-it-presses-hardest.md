@@ -75,14 +75,16 @@ crate rather than once per adapter also means the three platforms cannot disagre
 about where a resting line is, which is a difference nobody would notice until it
 was on one platform and not the others.
 
-The adapters still differ in one respect, and it is deliberate: **which half of a
-contact is on the poll clock.** GTK composes both halves every frame -- its window half
-is resolved from geometry the frame already has, so there is nothing to throttle. Windows
-and macOS walk the application window list, which is a round trip and stays gated, so
-their *window* half can be up to one interval late.
+**Which half of a contact is on the poll clock is the same on all three, and it is
+deliberate.** The *window* half is gated everywhere: GTK queries the X server for the
+window under its probe, Windows walks the root window's children, and macOS calls
+`CGWindowListCopyWindowInfo`, so all three pay a round trip and all three hold their
+window measurement for up to one interval. The window half is therefore up to one
+interval late on every platform, which is why it is the half that answers "did the pill
+meet something" rather than the half that answers "is it being pressed into it".
 
 The screen-edge half is on the frame clock on all three. It is local arithmetic against a
 work-area rectangle the frame already holds, and it is the half a press lands on: 100 ms
-of held latency would swallow a flick into the taskbar and back. Both platforms cache the
-window measurement and recompose the edge beside it, so the platform difference is a
-latency on one half and not an equivalence of behaviour on the same geometry.
+of held latency would swallow a flick into the taskbar and back. Each platform caches the
+window measurement and recomposes the edge beside it every frame, so the gated half is a
+latency on the window half only and never on the geometry a press is measured against.

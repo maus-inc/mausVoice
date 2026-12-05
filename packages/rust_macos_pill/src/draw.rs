@@ -242,13 +242,19 @@ fn draw_pill(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         ctx.stroke();
     }
 
-    // What was painted is what can be clicked; the laid-out rect would keep a
-    // strip that is no longer drawn looking clickable.
+    // What was painted is what can be clicked. This is `paint.body()`, which is
+    // the silhouette the draw above filled, and not the content rect the interior
+    // is laid out against -- that one is what a press pulls inward on the axis
+    // that gave way, so using it here shrank the clickable pill to the side away
+    // from the pointer, leaving the pressed strip painted but dead. GTK and
+    // Windows already register the body rect; this was the one platform still on
+    // the content rect.
+    let (body_x, body_y, body_w, body_h) = paint.body();
     state.click_regions.borrow_mut().push(ClickRegion {
-        x: bx,
-        y: by,
-        w: bw,
-        h: bh,
+        x: body_x,
+        y: body_y,
+        w: body_w,
+        h: body_h,
         action: ClickAction::Pill,
     });
 }

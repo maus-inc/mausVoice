@@ -186,6 +186,19 @@ pub(crate) struct PillState {
     pub(crate) flash_blue_active: Cell<bool>,
     pub(crate) flash_blue_elapsed: Cell<f64>,
 
+    /// Set by a change that only alters what is painted, so the frame gate asks
+    /// for one more frame and the last painted state does not linger.
+    ///
+    /// `needs_frame()` answers "is something still moving" and cannot cover
+    /// "something stopped" or "something was replaced". Two cases fall in that
+    /// gap: the tick that ends the blue flash, after which nothing reports
+    /// motion, and a `StyleInfo` message that changes only the style name, which
+    /// leaves every spring target alone. The redraw gate here is the only thing
+    /// that repaints what `tick` advances, so both would hold the previous frame
+    /// until some unrelated animation asked for a repaint. Windows carries the
+    /// same flag; see `VisibleMotion::extra_motion`.
+    pub(crate) stale: Cell<bool>,
+
     // Broadcast transcript (live text above the pill)
     pub(crate) transcript_text: RefCell<String>,
     pub(crate) transcript_time_since_update: Cell<f64>,
@@ -261,6 +274,17 @@ pub(crate) struct PillState {
     /// pill cross it, so pressure must not read it as a wall. Recorded where the
     /// clamp is built, because the edge measurement runs on later frames.
     pub(crate) parked_edge_mask: std::cell::Cell<rust_pill_shared::edge::EdgeMask>,
+
+    /// The work area of the same monitor the parked mask was derived from.
+    ///
+    /// Kept beside the mask because the two have to describe one display. The
+    /// mask comes from the placement the clamp was built from, which follows the
+    /// pointer; reading the work area separately, from the display under the
+    /// applied pill centre, described a different display whenever the pointer
+    /// crossed a seam before the pill did. Pressure measured that way could dent
+    /// the pill against an open seam, or ignore a real wall, until the centre
+    /// caught up. `None` until a placement has been resolved.
+    pub(crate) parked_work: std::cell::Cell<Option<(f64, f64, f64, f64)>>,
     // Latest hover probe (hit test plus pointer position). Motion, enter,
     // leave, and release handlers only record; the frame tick runs the probe
     // through the controller so bursts coalesce into one decision per frame.
@@ -545,5 +569,5 @@ rust_pill_shared::impl_visible_motion!(
     PillState,
     Phase::Idle,
     [expand_velocity, tooltip_velocity],
-    []
+    [stale]
 );

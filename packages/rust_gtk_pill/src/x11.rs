@@ -148,6 +148,14 @@ impl Default for XWindowAttributes {
 
 /// `IsViewable`, the `map_state` of a window the user can actually see.
 const IS_VIEWABLE: c_int = 2;
+
+/// `InputOnly`, the `class` of a window that draws nothing and only takes input.
+///
+/// Such a window can be mapped, have a real size and skip `override_redirect`,
+/// so every other test in [`is_boundary_window`] passes it -- but there are no
+/// pixels under it, so it cannot be the application the pill has met. Treating
+/// it as a boundary stopped the walk before reaching the visible window below.
+const INPUT_ONLY: c_int = 2;
 /// How many top-level windows the walk will look at.
 ///
 /// A busy desktop has a few dozen; a session that has leaked thousands of
@@ -217,7 +225,7 @@ fn cover_verdict(
     own: Option<XWindow>,
     client: XWindow,
     rect: (c_int, c_int, c_int, c_int),
-    point: (f64, f64),
+    probe: (f64, f64, f64, f64),
     is_desktop: bool,
 ) -> Option<WindowCover> {
     let attributes = attributes?;
@@ -225,13 +233,14 @@ fn cover_verdict(
         own,
         client,
         attributes.map_state,
+        attributes.class,
         attributes.width,
         attributes.height,
         attributes.override_redirect != 0,
     ) {
         return None;
     }
-    if !rect_contains(rect, point) {
+    if !rect_meets(rect, probe) {
         return None;
     }
     let cover = rust_pill_shared::edge::MonitorRect::without_id(
@@ -322,6 +331,7 @@ fn is_boundary_window(
     own: Option<XWindow>,
     candidate: XWindow,
     map_state: c_int,
+    class: c_int,
     width: c_int,
     height: c_int,
     override_redirect: bool,
@@ -329,7 +339,13 @@ fn is_boundary_window(
     if Some(candidate) == own {
         return false;
     }
-    !override_redirect && map_state == IS_VIEWABLE && width > 0 && height > 0
+    // `InputOnly` is rejected on its class, not on its geometry: a mapped one
+    // can carry a real size and still draw nothing at all.
+    class != INPUT_ONLY
+        && !override_redirect
+        && map_state == IS_VIEWABLE
+        && width > 0
+        && height > 0
 }
 
 /// Whether a root-space rectangle contains `point`.
@@ -337,6 +353,38 @@ fn is_boundary_window(
 /// Half-open, matching how monitor containment is decided elsewhere: a point
 /// exactly on the right or bottom edge belongs to the next window, so the pill
 /// does not read as touching two windows at once. The top-left corner is inside.
+/// Whether a window rectangle shares any area with the probe rectangle.
+///
+/// The probe is the area the pill can be felt in, not a point. Containment would
+/// only ever return a window the pill already overlaps, which is exactly the case
+/// the approach response exists for and cannot see: a window four pixels beyond
+/// the pill's edge holds no part of the pill, so nothing would ever report it and
+/// the response could not start.
+///
+/// Touching counts. A probe and a window that share an edge have zero overlap
+/// area but are the boundary the pill is about to press, and answering "no" there
+/// is the same one-frame seam the shared crate's proximity arms were widened to
+/// close.
+fn rect_meets(rect: (c_int, c_int, c_int, c_int), probe: (f64, f64, f64, f64)) -> bool {
+    let (x, y, w, h) = rect;
+    let (px, py, pw, ph) = probe;
+    if pw < 0.0 || ph < 0.0 {
+        return false;
+    }
+    px <= (x.saturating_add(w)) as f64
+        && px + pw >= x as f64
+        && py <= (y.saturating_add(h)) as f64
+        && py + ph >= y as f64
+}
+
+/// Whether a point lies inside a window rectangle, half-open on both axes.
+///
+/// The window-selection path takes a probe rectangle now -- see [`rect_meets`] --
+/// so this is used only by the coordinate fixtures below. Kept rather than deleted
+/// because it is the reference the half-open comparison is checked against: a probe
+/// that touches an edge has zero overlap area and still has to count, which is easy
+/// to get wrong and is exactly what these tests pin down.
+#[cfg(test)]
 fn rect_contains(rect: (c_int, c_int, c_int, c_int), point: (f64, f64)) -> bool {
     let (x, y, w, h) = rect;
     point.0 >= x as f64
@@ -369,9 +417,10 @@ fn rect_contains(rect: (c_int, c_int, c_int, c_int), point: (f64, f64)) -> bool 
 /// monitor with a negative origin.
 pub(crate) fn application_window_at(
     window: &gtk::Window,
-    point: (f64, f64),
+    probe: (f64, f64, f64, f64),
 ) -> Option<WindowCover> {
-    if !point.0.is_finite() || !point.1.is_finite() {
+    if !probe.0.is_finite() || !probe.1.is_finite() || !probe.2.is_finite() || !probe.3.is_finite()
+    {
         return None;
     }
     let own = toplevel_xid(window);
@@ -395,7 +444,7 @@ pub(crate) fn application_window_at(
             display,
             xdisplay,
             root,
-            point,
+            probe,
             own,
             desktop_atom,
             client_list: client_stacking_list(display, xdisplay, root),
@@ -685,7 +734,11 @@ struct CandidateQuery {
     display: *mut GdkDisplay,
     xdisplay: *mut XDisplay,
     root: XWindow,
-    point: (f64, f64),
+    /// The area the pill can be felt in, in physical root pixels -- the pill plus
+    /// the band in front of it. A point would only ever return a window the pill
+    /// already sat inside, which is the one case where the approach response has
+    /// nothing to say.
+    probe: (f64, f64, f64, f64),
     own: Option<XWindow>,
     desktop_atom: XAtom,
     /// The manager's stacking order, front to back, or empty when it published none.
@@ -706,6 +759,26 @@ impl CandidateQuery {
                 return None;
             }
             let (left, top) = window_rect(self.display, xdisplay, client, self.root)?;
+            let rect = (left, top, attributes.width, attributes.height);
+            // Reject what cannot be the boundary here, before the type read. That
+            // read is a round trip to the server plus a property fetch per
+            // candidate, and the walk runs on the GTK event loop while the pointer
+            // moves: paying it for windows that are not under the point stalls
+            // input and paint for no answer. This is the same predicate the verdict
+            // below applies, asked early; `cover_verdict` still runs it, so a
+            // candidate accepted here is judged exactly once.
+            if !is_boundary_window(
+                self.own,
+                client,
+                attributes.map_state,
+                attributes.class,
+                attributes.width,
+                attributes.height,
+                attributes.override_redirect != 0,
+            ) || !rect_meets(rect, self.probe)
+            {
+                return None;
+            }
             let is_desktop = is_desktop_type(
                 &window_types(self.display, xdisplay, client),
                 self.desktop_atom,
@@ -714,8 +787,8 @@ impl CandidateQuery {
                 Some(&attributes),
                 self.own,
                 client,
-                (left, top, attributes.width, attributes.height),
-                self.point,
+                rect,
+                self.probe,
                 is_desktop,
             )
         }
@@ -1109,7 +1182,15 @@ pub(crate) fn tick_drag_frame(window: &gtk::Window, state: &PillState, now: f64,
     // The seam mask the clamp was built from, kept for the edge measurement: a side
     // another display continues past is open, and pressure must agree with the clamp
     // that let the pill through it.
+    //
+    // The work area is recorded here with it, from the same placement, because the
+    // two have to describe one display. The mask follows the pointer; the work area
+    // used to be looked up separately from the display under the applied pill
+    // centre, so a pointer that crossed a seam first put the two on different
+    // displays -- pressure could then dent the pill against an open seam, or ignore
+    // a real wall, until the centre caught up.
     state.parked_edge_mask.set(p.edge_mask);
+    state.parked_work.set(Some((p.work_x, p.work_y, p.work_w, p.work_h)));
     let mut motion = state.drag_motion.borrow_mut();
     if dragging && motion.phase() != DragPhase::Held {
         // A re-grab while the previous release still settles re-arms here too;
@@ -1957,40 +2038,54 @@ mod boundary_window_tests {
     use super::*;
 
     const VIEWABLE: c_int = IS_VIEWABLE;
+    /// `InputOutput`: the ordinary case, a window that draws.
+    const DRAWS: c_int = 1;
+    /// `InputOnly`: a window that only takes input.
+    const NO_PIXELS: c_int = INPUT_ONLY;
 
     #[test]
     fn the_pills_own_toplevel_is_never_the_boundary() {
         // Own window first in the walk (topmost): without this rejection the pill
         // would meet its own edge every frame and never stop deforming.
-        assert!(!is_boundary_window(Some(7), 7, VIEWABLE, 800, 600, false));
-        assert!(is_boundary_window(Some(7), 8, VIEWABLE, 800, 600, false));
+        assert!(!is_boundary_window(Some(7), 7, VIEWABLE, DRAWS, 800, 600, false));
+        assert!(is_boundary_window(Some(7), 8, VIEWABLE, DRAWS, 800, 600, false));
     }
 
     #[test]
     fn an_unmapped_window_has_no_edge_to_meet() {
         // Iconified is `IsUnmapped` (0), `IsUnviewable` (1) is an unmapped child of
         // a mapped parent: neither occupies visible screen.
-        assert!(!is_boundary_window(None, 3, 0, 800, 600, false));
-        assert!(!is_boundary_window(None, 3, 1, 800, 600, false));
-        assert!(is_boundary_window(None, 3, VIEWABLE, 800, 600, false));
+        assert!(!is_boundary_window(None, 3, 0, DRAWS, 800, 600, false));
+        assert!(!is_boundary_window(None, 3, 1, DRAWS, 800, 600, false));
+        assert!(is_boundary_window(None, 3, VIEWABLE, DRAWS, 800, 600, false));
     }
 
     #[test]
     fn a_zero_extent_window_has_no_edge_to_meet() {
-        assert!(!is_boundary_window(None, 3, VIEWABLE, 0, 600, false));
-        assert!(!is_boundary_window(None, 3, VIEWABLE, 800, 0, false));
-        assert!(!is_boundary_window(None, 3, VIEWABLE, -1, 600, false));
+        assert!(!is_boundary_window(None, 3, VIEWABLE, DRAWS, 0, 600, false));
+        assert!(!is_boundary_window(None, 3, VIEWABLE, DRAWS, 800, 0, false));
+        assert!(!is_boundary_window(None, 3, VIEWABLE, DRAWS, -1, 600, false));
     }
 
     #[test]
     fn an_override_redirect_popup_is_not_a_window_edge() {
         // Menus, tooltips and dropdowns are override-redirect root children. A
         // context menu opening under the pill must not make it deform.
-        assert!(!is_boundary_window(None, 3, VIEWABLE, 200, 300, true));
-        assert!(is_boundary_window(None, 3, VIEWABLE, 200, 300, false));
+        assert!(!is_boundary_window(None, 3, VIEWABLE, DRAWS, 200, 300, true));
+        assert!(is_boundary_window(None, 3, VIEWABLE, DRAWS, 200, 300, false));
         // Every other rule still applies on top of it.
-        assert!(!is_boundary_window(None, 3, 0, 200, 300, true));
-        assert!(!is_boundary_window(Some(3), 3, VIEWABLE, 200, 300, false));
+        assert!(!is_boundary_window(None, 3, 0, DRAWS, 200, 300, true));
+        assert!(!is_boundary_window(Some(3), 3, VIEWABLE, DRAWS, 200, 300, false));
+    }
+
+    #[test]
+    fn an_input_only_window_is_not_a_window_edge() {
+        // A mapped `InputOnly` child can carry a real size and skip
+        // override-redirect, so every geometric test passes it -- but it draws
+        // nothing, and stopping the walk on it hid the visible window below.
+        assert!(!is_boundary_window(None, 3, VIEWABLE, NO_PIXELS, 800, 600, false));
+        // The identical window that draws is the application it sits in front of.
+        assert!(is_boundary_window(None, 3, VIEWABLE, DRAWS, 800, 600, false));
     }
 
     #[test]
@@ -1999,7 +2094,7 @@ mod boundary_window_tests {
         // a fullscreen window covers the monitor exactly and must still deform.
         let screen_sized = (0, 0, 1920, 1080);
         assert!(screen_sized.2 > 0 && screen_sized.3 > 0);
-        assert!(is_boundary_window(None, 3, VIEWABLE, 1920, 1080, false));
+        assert!(is_boundary_window(None, 3, VIEWABLE, DRAWS, 1920, 1080, false));
     }
 
     #[test]
@@ -2018,6 +2113,32 @@ mod boundary_window_tests {
     fn containment_survives_a_negative_origin_and_an_overflowing_extent() {
         // A monitor to the left of the primary puts windows at a negative origin.
         let left_of_primary = (-1920, 100, 1920, 1080);
+    /// A probe that only touches a window still selects it.
+    ///
+    /// The probe is the area the pill can be felt in, so a window whose edge is
+    /// exactly at the probe's edge is the boundary the pill is about to press. Zero
+    /// overlap area is not zero contact, and answering `false` there would leave the
+    /// approach response dark for the one frame it matters most. A probe that is
+    /// entirely clear of the window still has to be rejected, or every window on the
+    /// screen would answer.
+    #[test]
+    fn a_touching_probe_meets_a_window_and_a_clear_one_does_not() {
+        let window = (100, 100, 200, 200);
+        // Overlapping.
+        assert!(rect_meets(window, (150.0, 150.0, 20.0, 20.0)));
+        // Touching on the right edge of the probe against the window's left edge.
+        assert!(rect_meets(window, (80.0, 150.0, 20.0, 20.0)));
+        // Touching the far corner.
+        assert!(rect_meets(window, (300.0, 300.0, 10.0, 10.0)));
+        // Clear on each side.
+        assert!(!rect_meets(window, (79.0, 150.0, 20.0, 20.0)));
+        assert!(!rect_meets(window, (301.0, 150.0, 20.0, 20.0)));
+        assert!(!rect_meets(window, (150.0, 79.0, 20.0, 20.0)));
+        assert!(!rect_meets(window, (150.0, 301.0, 20.0, 20.0)));
+        // An inverted probe describes nothing and matches nothing.
+        assert!(!rect_meets(window, (150.0, 150.0, -5.0, 20.0)));
+    }
+
         assert!(rect_contains(left_of_primary, (-1000.0, 500.0)));
         assert!(!rect_contains(left_of_primary, (10.0, 500.0)));
         // A corrupt extent must not wrap around into a false hit.

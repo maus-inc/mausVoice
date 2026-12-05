@@ -104,7 +104,14 @@ fn on_levels(levels: Vec<f32>, state_tick: &Rc<PillState>) {
 /// Applies `InMessage::StyleInfo`.
 fn on_style_info(count: u32, name: String, state_tick: &Rc<PillState>) {
     state_tick.style_count.set(count);
-    *state_tick.style_name.borrow_mut() = name;
+    let mut current = state_tick.style_name.borrow_mut();
+    if *current != name {
+        // The tooltip shows this name, and a name-only change moves no spring, so
+        // `needs_frame()` stays false and the gate would skip the frame that shows
+        // it. Marking the surface stale is what asks for that frame.
+        state_tick.stale.set(true);
+    }
+    *current = name;
 }
 
 /// Applies `InMessage::Toast`.
@@ -754,6 +761,11 @@ fn wire_entry_and_keys(wiring: Wiring) {
         if let Some(gdk_win) = win_draw.window().filter(|_| shape_is_stale) {
             input::update_input_region(&gdk_win, &state_draw);
         }
+        // The stale flag is consumed by the draw that answers it, so a paint-only
+        // change costs exactly one frame and the resting pill goes quiet again.
+        // This is what lets the frame gate stay a motion predicate rather than
+        // repainting at rest.
+        state_draw.stale.set(false);
         glib::Propagation::Proceed
     });
 
@@ -1221,6 +1233,7 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         flame_tongues: RefCell::new(Vec::new()),
         flash_blue_active: Cell::new(false),
         flash_blue_elapsed: Cell::new(0.0),
+        stale: Cell::new(false),
         transcript_text: RefCell::default(),
         transcript_time_since_update: Cell::new(0.0),
         transcript_opacity: Cell::new(0.0),
@@ -1250,6 +1263,7 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         boundary: RefCell::new(rust_pill_shared::boundary::BoundaryRig::new()),
         boundary_window: std::cell::Cell::new(rust_pill_shared::boundary::WindowContact::NONE),
         parked_edge_mask: std::cell::Cell::new(rust_pill_shared::edge::EdgeMask::ALL),
+        parked_work: std::cell::Cell::new(None),
         hover_probed: Cell::new(false),
         hover_probe_x: Cell::new(0.0),
         hover_probe_y: Cell::new(0.0),
@@ -2345,9 +2359,16 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
     // screen with a panel or a Dock, the pill can never reach `rcMonitor` on that
     // side, so pressing toward it read as no press at all -- silent on exactly the
     // edge a user pushes hardest.
-    let work = pill_monitor(window, state).map_or((mx, my, mw, mh), |monitor| {
-        let area = x11::work_area_rect(&monitor, x11::x11_root_scale(window));
-        (area.x, area.y, area.width, area.height)
+    // The same display the mask came from, when a placement has run. The mask
+    // follows the pointer's request while this used to follow the applied pill
+    // centre, so a pointer that crossed a seam first paired one display's open
+    // sides with another display's work area. The placement records both, so
+    // reading them together keeps them on one display.
+    let work = state.parked_work.get().unwrap_or_else(|| {
+        pill_monitor(window, state).map_or((mx, my, mw, mh), |monitor| {
+            let area = x11::work_area_rect(&monitor, x11::x11_root_scale(window));
+            (area.x, area.y, area.width, area.height)
+        })
     });
     let rm = reduced_motion();
     let out = state
@@ -2377,8 +2398,7 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
     let now = drag_clock_now();
     if state.boundary.borrow().is_due(now) {
         state.boundary.borrow().note_poll(now);
-        if let Some(contact) = application_window_contact(window, state, (mx, my, mw, mh), (cx, cy))
-        {
+        if let Some(contact) = application_window_contact(window, state, (mx, my, mw, mh)) {
             state.boundary_window.set(contact);
             // This measurement belongs to where the pill is now, and the re-home
             // check is what compares that against where it later drifts to.
@@ -2534,7 +2554,6 @@ fn application_window_contact(
     window: &gtk::Window,
     state: &PillState,
     monitor: (f64, f64, f64, f64),
-    centre: (f64, f64),
 ) -> Option<rust_pill_shared::boundary::WindowContact> {
     // Reduced motion is deliberately not consulted here. It removes the elastic
     // *shape*, and `BoundaryInfluence::calm` does that -- it pins both scales at
@@ -2567,9 +2586,27 @@ fn application_window_contact(
     );
     let work =
         rust_pill_shared::edge::MonitorRect::without_id(monitor.0, monitor.1, monitor.2, monitor.3);
+    // The probe is the pill widened by the approach band, not the single centre
+    // point it used to pass. A point only ever returns a window the pill already
+    // sits inside, and the shared crate's approach response -- the subtle lift and
+    // ring before the pill touches a window -- is defined for the gap in front of
+    // the edge. With a point probe that gap was never queried, so the response
+    // could not start on any platform.
+    //
+    // The band is capped by the pill's own shorter side, so widening by that side
+    // times the proximity fraction reaches at least as far as any band can. A
+    // wider probe can only return windows the shared crate then measures to zero,
+    // so over-reaching costs a query and never invents a contact.
+    let reach = pill.width.min(pill.height) * rust_pill_shared::boundary::WINDOW_PROXIMITY_FRACTION;
+    let probe = (
+        pill.x - reach,
+        pill.y - reach,
+        pill.width + reach * 2.0,
+        pill.height + reach * 2.0,
+    );
     Some(rust_pill_shared::boundary::window_contact(
         pill,
-        x11::application_window_at(window, centre),
+        x11::application_window_at(window, probe),
         work,
     ))
 }
@@ -2945,6 +2982,9 @@ fn tick_flash_blue(state: &PillState) {
     if elapsed >= FLASH_BLUE_DURATION {
         state.flash_blue_active.set(false);
         state.flash_blue_elapsed.set(0.0);
+        // This tick is also what removes the last reason `needs_frame()` had to be
+        // true, so without this the gate closes and the blue tint stays painted.
+        state.stale.set(true);
     } else {
         state.flash_blue_elapsed.set(elapsed);
     }
