@@ -12,10 +12,11 @@ const {
   routeTranscriptOutputMock,
   resolveInsertionMethodMock,
   appendToDictationBacklogMock,
-  clearDictationBacklogMock,
+  claimDictationBacklogMock,
   drainDictationBacklogMock,
   hasDictationBacklogMock,
-  incrementDictationBacklogNonceMock,
+  releaseDictationBacklogMock,
+  ownsDictationBacklogMock,
 } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
   routeTranscriptOutputMock: vi.fn(
@@ -40,13 +41,14 @@ const {
     ) => currentApp?.insertionMethod ?? prefs?.insertionMethod ?? "paste",
   ),
   appendToDictationBacklogMock: vi.fn(),
-  clearDictationBacklogMock: vi.fn(),
+  claimDictationBacklogMock: vi.fn(),
   drainDictationBacklogMock: vi.fn(async () => ({
     delivered: true,
     copiedToClipboard: false,
   })),
   hasDictationBacklogMock: vi.fn(() => false),
-  incrementDictationBacklogNonceMock: vi.fn(),
+  releaseDictationBacklogMock: vi.fn(),
+  ownsDictationBacklogMock: vi.fn(() => true),
 }));
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => {
@@ -58,10 +60,11 @@ vi.mock("../utils/output-routing.utils", () => ({
   routeTranscriptOutput: routeTranscriptOutputMock,
   resolveInsertionMethod: resolveInsertionMethodMock,
   appendToDictationBacklog: appendToDictationBacklogMock,
-  clearDictationBacklog: clearDictationBacklogMock,
+  claimDictationBacklog: claimDictationBacklogMock,
   drainDictationBacklog: drainDictationBacklogMock,
   hasDictationBacklog: hasDictationBacklogMock,
-  incrementDictationBacklogNonce: incrementDictationBacklogNonceMock,
+  releaseDictationBacklog: releaseDictationBacklogMock,
+  ownsDictationBacklog: ownsDictationBacklogMock,
 }));
 
 vi.mock("../actions/app.actions", () => ({
@@ -223,19 +226,24 @@ describe("DictationStrategy backlog lifecycle", () => {
 
     await targetRequested.promise;
     expect(settled).toBe(false);
-    expect(clearDictationBacklogMock).toHaveBeenCalledTimes(1);
-    expect(incrementDictationBacklogNonceMock).toHaveBeenCalledTimes(1);
+    // A start must not touch the shared backlog: an earlier utterance may still
+    // be waiting to deliver the text it could not paste while paused. The lease
+    // is the mutation that matters; the append is the one that would lose text.
+    expect(claimDictationBacklogMock).not.toHaveBeenCalled();
+    expect(appendToDictationBacklogMock).not.toHaveBeenCalled();
 
     targetGate.resolve(null);
     await startPromise;
     expect(settled).toBe(true);
   });
 
-  it("advances the session nonce on cleanup so stale drains self-invalidate", async () => {
+  it("gives up the shared backlog lease on cleanup", async () => {
     const strategy = new DictationStrategy();
-    incrementDictationBacklogNonceMock.mockClear();
+    releaseDictationBacklogMock.mockClear();
     await strategy.cleanup();
-    expect(incrementDictationBacklogNonceMock).toHaveBeenCalledTimes(1);
+    // Cleanup clears this take's own text through the lease, so a drain queued
+    // by an older take cannot deliver into whatever comes next.
+    expect(releaseDictationBacklogMock).toHaveBeenCalledTimes(1);
   });
 
   // The remote interim path had no test at all, which is why it shipped without
@@ -287,6 +295,34 @@ describe("DictationStrategy backlog lifecycle", () => {
     // which is the same class of bug this is meant to catch.
     expect(hasDictationBacklogMock).not.toHaveBeenCalled();
     expect(appendToDictationBacklogMock).not.toHaveBeenCalled();
+  });
+
+  it("gives a local interim segment the take's live cancellation answer", async () => {
+    seedState();
+    setTargetState("editable");
+    const strategy = new DictationStrategy();
+    let cancelled = false;
+    strategy.setCancellationCheck(() => cancelled);
+
+    strategy.handleInterimSegment("local interim");
+    await vi.waitFor(() => {
+      expect(routeTranscriptOutputMock).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "local interim " }),
+        null,
+        expect.any(Object),
+      );
+    });
+
+    const args = routeTranscriptOutputMock.mock.calls.at(-1)?.[0] as {
+      isCancelled?: () => boolean;
+    };
+    // The answer is read live, not captured: the cancel lands after the route
+    // was called, inside the clipboard queue the router rechecks in. Before
+    // this, only the remote branch carried it, so a cancelled take's last
+    // interim segment could still be pasted.
+    expect(args.isCancelled?.()).toBe(false);
+    cancelled = true;
+    expect(args.isCancelled?.()).toBe(true);
   });
 
   it("keeps pasting interim segments after a queued callback rejects", async () => {
@@ -1361,5 +1397,363 @@ describe("DictationStrategy backlog lifecycle", () => {
 
     expect(sendPillStageText).toHaveBeenCalledWith("Inserting");
     expect(drainDictationBacklogMock).toHaveBeenCalled();
+  });
+
+  it("does not treat another take's backlog as its own pending work", () => {
+    // Two takes can overlap, but only one owns the shared buffer. Polling for
+    // someone else's text would queue drain attempts behind a barrier none of
+    // them can help.
+    const strategy = new DictationStrategy();
+    hasDictationBacklogMock.mockReturnValue(true);
+    ownsDictationBacklogMock.mockReturnValue(false);
+
+    expect(strategy.hasPendingBacklog()).toBe(false);
+
+    ownsDictationBacklogMock.mockReturnValue(true);
+    expect(strategy.hasPendingBacklog()).toBe(true);
+    ownsDictationBacklogMock.mockReturnValue(true);
+    hasDictationBacklogMock.mockReturnValue(false);
+  });
+
+  it("does not park a cancelled take's text in the next take's backlog", async () => {
+    // The slot is released at cancel time, so the next take can own the buffer
+    // while this one is still finishing a paste. Its words must not surface in
+    // that take's position in the field.
+    const strategyAttribute = new DictationStrategy();
+    strategyAttribute.setCancellationCheck(() => true);
+    routeTranscriptOutputMock.mockResolvedValueOnce({
+      delivered: false,
+      remote: false,
+      deliveredText: null,
+    });
+    appendToDictationBacklogMock.mockClear();
+
+    strategyAttribute.handleInterimSegment("words nobody wants");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(appendToDictationBacklogMock).not.toHaveBeenCalled();
+  });
+
+  it("inserts nothing when the take was cancelled before delivery", async () => {
+    const strategy = new DictationStrategy();
+    strategy.setCancellationCheck(() => true);
+    routeTranscriptOutputMock.mockClear();
+
+    await strategy.handleTranscript({
+      rawTranscript: "cancelled words",
+      toneId: "default",
+      a11yInfo: null,
+      currentApp: null,
+      loadingToken: null,
+      audio: { samples: [], sampleRate: 16_000 },
+      transcriptionMetadata: {},
+      transcriptionWarnings: [],
+    });
+
+    expect(routeTranscriptOutputMock).not.toHaveBeenCalled();
+  });
+
+  it("draws no label when the take outlived its own recording", async () => {
+    const { postProcessTranscript } =
+      await import("../actions/transcribe.actions");
+    const { sendPillStageText } = await import("../utils/overlay.utils");
+    vi.mocked(sendPillStageText).mockClear();
+    vi.mocked(postProcessTranscript).mockImplementationOnce((input) => {
+      input.onPolishStart?.();
+      return Promise.resolve({
+        transcript: "polished output",
+        warnings: [],
+        metadata: { postProcessMode: "api" },
+      });
+    });
+
+    const strategy = new DictationStrategy();
+    // The surface marks a take detached when it releases the pill at stop; a
+    // recording may already own the pill by the time the label is drawn.
+    strategy.markDetached();
+    await strategy.handleTranscript({
+      rawTranscript: "um uh er spoken words",
+      toneId: "default",
+      a11yInfo: null,
+      currentApp: null,
+      loadingToken: null,
+      audio: { samples: [], sampleRate: 16_000 },
+      transcriptionMetadata: {},
+      transcriptionWarnings: [],
+    });
+
+    // The pill renders stage text inside its loading presentation, which this
+    // take gave up at stop: a label would be invisible, or worse, land on the
+    // recording that took the pill over.
+    expect(sendPillStageText).not.toHaveBeenCalled();
+  });
+
+  it("does not claim the backlog when the take was cancelled before the drain", async () => {
+    // The slot is released at cancel time, so the next take can own the buffer
+    // while this finalize is still queued. Claiming here would clear that
+    // take's undelivered text and take its lease.
+    claimDictationBacklogMock.mockClear();
+    drainDictationBacklogMock.mockClear();
+
+    const strategy = new DictationStrategy();
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "check_focused_paste_target") {
+        return Promise.resolve("not_editable");
+      }
+      return Promise.resolve();
+    });
+    hasDictationBacklogMock.mockReturnValue(true);
+    strategy.setCancellationCheck(() => true);
+
+    strategy.handleInterimSegment("first chunk");
+    await new Promise((r) => setTimeout(r, 10));
+
+    await strategy.handleTranscript({
+      rawTranscript: "first chunk",
+      toneId: "verbatim",
+      a11yInfo: null,
+      currentApp: null,
+      loadingToken: null,
+      audio: { samples: [], sampleRate: 16000 },
+      transcriptionMetadata: {},
+      transcriptionWarnings: [],
+    });
+
+    expect(claimDictationBacklogMock).not.toHaveBeenCalled();
+    expect(drainDictationBacklogMock).not.toHaveBeenCalled();
+  });
+
+  it("stops an interim paste cancelled while the target probe is pending", async () => {
+    // A detached take's generation is frozen until its finalization ends, so a
+    // cancel that lands during the probe cannot be seen by the generation check.
+    const probeStarted = deferred<true>();
+    const probeGate = deferred<"editable">();
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "check_focused_paste_target") {
+        probeStarted.resolve(true);
+        return probeGate.promise;
+      }
+      return Promise.resolve();
+    });
+    routeTranscriptOutputMock.mockClear();
+    const strategy = new DictationStrategy();
+    let cancelled = false;
+    strategy.setCancellationCheck(() => cancelled);
+    strategy.markDetached();
+
+    strategy.handleInterimSegment("words the user withdrew");
+    await probeStarted.promise;
+
+    cancelled = true;
+    probeGate.resolve("editable");
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(routeTranscriptOutputMock).not.toHaveBeenCalled();
+  });
+
+  it("does not drain the backlog for a poll cancelled while the probe was pending", async () => {
+    // A detached take keeps its backlog lease and its generation until its
+    // finalize ends, so neither check above can see a cancel that lands during
+    // the probe. Draining then pastes the text the user withdrew.
+    const probeStarted = deferred<true>();
+    const probeGate = deferred<"editable">();
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "check_focused_paste_target") {
+        probeStarted.resolve(true);
+        return probeGate.promise;
+      }
+      return Promise.resolve();
+    });
+    hasDictationBacklogMock.mockReturnValue(true);
+    drainDictationBacklogMock.mockClear();
+    const strategy = new DictationStrategy();
+    let cancelled = false;
+    strategy.setCancellationCheck(() => cancelled);
+    strategy.markDetached();
+
+    const polled = strategy.checkAndDrainBacklog();
+    await probeStarted.promise;
+
+    cancelled = true;
+    probeGate.resolve("editable");
+    await polled;
+
+    expect(drainDictationBacklogMock).not.toHaveBeenCalled();
+  });
+
+  it("drains the backlog for a poll that is not cancelled", async () => {
+    // The control for the case above: the same poll, without a cancel, still
+    // reaches the drain.
+    hasDictationBacklogMock.mockReturnValue(true);
+    drainDictationBacklogMock.mockClear();
+    invokeMock.mockImplementation((command: string) =>
+      Promise.resolve(
+        command === "check_focused_paste_target" ? "editable" : undefined,
+      ),
+    );
+    const strategy = new DictationStrategy();
+    strategy.markDetached();
+
+    await strategy.checkAndDrainBacklog();
+
+    expect(drainDictationBacklogMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands the router the take's cancellation and label rules", async () => {
+    // The router waits (review, hands-free delay) after the checks this class
+    // makes and writes the Inserting label itself, so both rules have to travel
+    // with the request rather than being re-derived there.
+    routeTranscriptOutputMock.mockClear();
+    const strategy = new DictationStrategy();
+    let cancelled = false;
+    strategy.setCancellationCheck(() => cancelled);
+    strategy.markDetached();
+
+    await strategy.handleTranscript(
+      createHandleTranscriptParams({
+        processedTranscript: "some spoken words",
+      }),
+    );
+
+    const args = routeTranscriptOutputMock.mock.calls[0]?.[0] as {
+      isCancelled?: () => boolean;
+      suppressProgressLabel?: boolean;
+    };
+    expect(args.suppressProgressLabel).toBe(true);
+    expect(args.isCancelled?.()).toBe(false);
+    cancelled = true;
+    expect(args.isCancelled?.()).toBe(true);
+  });
+
+  it("does not paste an interim segment past an earlier utterance's delivery", async () => {
+    // Two recordings can overlap: the stop releases the pill as soon as the
+    // microphone is free, so this take may already be streaming while the
+    // previous transcript is still being produced. Its words must not land in
+    // the field before the earlier utterance's text does.
+    seedState();
+    setTargetState("editable");
+    const strategy = new DictationStrategy();
+    const previousDelivery = deferred<void>();
+    strategy.adoptDeliveryBarrier(previousDelivery.promise);
+
+    invokeMock.mockClear();
+    strategy.handleInterimSegment("later words");
+    await Promise.resolve();
+    await Promise.resolve();
+    // The focus probe is the step right after the barrier, so asserting only on
+    // the routed text would pass while the segment was already on its way.
+    expect(invokeMock).not.toHaveBeenCalledWith("check_focused_paste_target");
+    expect(routeTranscriptOutputMock).not.toHaveBeenCalled();
+
+    previousDelivery.resolve();
+    await vi.waitFor(() => {
+      expect(routeTranscriptOutputMock).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "later words " }),
+        null,
+        expect.any(Object),
+      );
+    });
+  });
+
+  it("does not paste a final bulk transcript past an earlier delivery", async () => {
+    // The final insert is the one that ends an utterance, and it goes straight
+    // to the router rather than through the paste queue. An earlier take can
+    // still be typing when this one's slot opens, so the wait belongs here too:
+    // without it the newer words land in front of the older ones.
+    seedState();
+    setTargetState("editable");
+    const strategy = new DictationStrategy();
+    const previousDelivery = deferred<void>();
+    strategy.adoptDeliveryBarrier(previousDelivery.promise);
+
+    const finished = strategy.handleTranscript(
+      createHandleTranscriptParams({
+        rawTranscript: "later utterance",
+        processedTranscript: "later utterance",
+      }),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(routeTranscriptOutputMock).not.toHaveBeenCalled();
+
+    previousDelivery.resolve();
+    await finished;
+    expect(routeTranscriptOutputMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: expect.stringContaining("later utterance"),
+      }),
+      null,
+      expect.any(Object),
+    );
+  });
+
+  it("keeps a cancelled final insert from landing after the barrier", async () => {
+    // The wait is what a cancel can arrive during, so the cancellation check has
+    // to be made after it, not before.
+    seedState();
+    setTargetState("editable");
+    const strategy = new DictationStrategy();
+    const previousDelivery = deferred<void>();
+    strategy.adoptDeliveryBarrier(previousDelivery.promise);
+    let cancelled = false;
+    strategy.setCancellationCheck(() => cancelled);
+
+    const finished = strategy.handleTranscript(
+      createHandleTranscriptParams({
+        rawTranscript: "cancelled utterance",
+        processedTranscript: "cancelled utterance",
+      }),
+    );
+    cancelled = true;
+    previousDelivery.resolve();
+    await finished;
+
+    expect(routeTranscriptOutputMock).not.toHaveBeenCalled();
+  });
+
+  it("sanitizes the final transcript in the language the take recorded", async () => {
+    // Spoken commands are English-only today, so the same words in the same
+    // transcript sanitize differently depending on the language. The live
+    // preference is English here and the take recorded Spanish: a detached take
+    // can finish after the user picked the next recording's language, and the
+    // words it holds were transcribed in the one it captured.
+    seedState();
+    setTargetState("editable");
+
+    const english = await new DictationStrategy().handleTranscript(
+      createHandleTranscriptParams({
+        rawTranscript: "alpha new line beta",
+        processedTranscript: "alpha new line beta",
+      }),
+    );
+    expect(english.sanitizedTranscript).toContain("\n");
+
+    const spanish = await new DictationStrategy().handleTranscript(
+      createHandleTranscriptParams({
+        rawTranscript: "alpha new line beta",
+        processedTranscript: "alpha new line beta",
+        languageCode: "es",
+      }),
+    );
+    expect(spanish.sanitizedTranscript).not.toContain("\n");
+    expect(spanish.sanitizedTranscript).toContain("new line");
+  });
+
+  it("pastes immediately when no earlier utterance is still delivering", async () => {
+    // The barrier is not a scheduling delay: a strategy without a predecessor
+    // keeps the behaviour it had before the split.
+    seedState();
+    setTargetState("editable");
+    const strategy = new DictationStrategy();
+    strategy.adoptDeliveryBarrier(Promise.resolve());
+
+    strategy.handleInterimSegment("first words");
+    await vi.waitFor(() => {
+      expect(routeTranscriptOutputMock).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "first words " }),
+        null,
+        expect.any(Object),
+      );
+    });
   });
 });

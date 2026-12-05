@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { AppTarget } from "@maus-inc/types";
+import { AppTarget, type StylingMode } from "@maus-inc/types";
 import { delayed } from "@maus-inc/utilities";
 import dayjs from "dayjs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -74,7 +74,7 @@ import {
   finalizeTimeoutResult,
   isFinalizeTimeoutError,
 } from "../../sessions/finalize-timeout.utils";
-import { RecordingMode } from "../../state/app.state";
+import { AppState, RecordingMode } from "../../state/app.state";
 import { getAppState, produceAppState, useAppStore } from "../../store";
 import { AgentStrategy } from "../../strategies/agent.strategy";
 import { BaseStrategy } from "../../strategies/base.strategy";
@@ -99,6 +99,23 @@ import {
   type SessionAudioIntake,
 } from "./dictation-recording-intake";
 import { createSystemVolumeDim } from "./dictation-volume-dim";
+import {
+  createDictationStopGate,
+  shouldAbortPublishIdle,
+  shouldHeartbeatPublishIdle,
+} from "./dictation-stop-gate";
+import {
+  createDictationTakeRegistry,
+  type CancellableDictationTake,
+} from "./dictation-take-registry";
+import {
+  createDictationDeliveryQueue,
+  settleBeforeRelease,
+  shouldDetachFinalize,
+  shouldPublishTakeIdle,
+  type DictationDeliverySlot,
+} from "./dictation-delivery-queue";
+import { runDictationStop } from "./dictation-stop-runner";
 import {
   assertDictationStartAvailable,
   attemptSurvivedNoClear,
@@ -163,6 +180,7 @@ import {
   SWITCH_WRITING_STYLE_FORWARD_HOTKEY,
 } from "../../utils/keyboard.utils";
 import { getLogger } from "../../utils/log.utils";
+import { useDictationBacklogDrain } from "./use-dictation-backlog-drain";
 import { logOnRejection } from "../../utils/promise.utils";
 import {
   getCancelTranscriptPromptMessage,
@@ -174,7 +192,17 @@ import {
   startPipelineTrace,
   type PipelineTrace,
 } from "../../utils/pipeline-trace";
-import { resolvePillBodyClickIntent } from "../../utils/pill-click.utils";
+import {
+  resolveDictationInteractable,
+  resolvePillBodyClickIntent,
+} from "../../utils/pill-click.utils";
+import {
+  createDictationLifecycleLog,
+  recordDictationLifecycle,
+  type DictationLifecycleEvent,
+  type DictationLifecycleLog,
+  type DictationLifecycleTrace,
+} from "../../utils/dictation-lifecycle";
 import { resolvePillWindowSize } from "../../utils/pill-window-size.utils";
 import { captureFaultNotice } from "../../utils/capture-fault-notice.utils";
 import {
@@ -188,11 +216,11 @@ import {
   getEffectivePillVisibility,
   getIsDictationUnlocked,
   getIsOnboarded,
+  getMyDictationLanguage,
   getMyPreferredMicrophone,
   getMyUserPreferences,
   getTranscriptionPrefs,
 } from "../../utils/user.utils";
-import { hasDictationBacklog } from "../../utils/output-routing.utils";
 import { surfaceMainWindow } from "../../utils/window.utils";
 import { resetHotkeyFilter } from "../../utils/hotkey-filter.utils";
 import {
@@ -271,6 +299,16 @@ type RawStopResp = {
    * runs it after its teardown; failure paths never produce one.
    */
   persist?: () => Promise<void>;
+  /**
+   * Settles when the work this stop gave up waiting for has stopped touching
+   * the field.
+   *
+   * A transcript that timed out while simulated typing was running keeps
+   * typing after the stop returns. The take's delivery slot must not be given
+   * back before that settles, or the next take's text can interleave with it;
+   * the wait is bounded by the caller.
+   */
+  settles?: Promise<unknown>;
 };
 
 const logFinalizedTranscript = (
@@ -311,6 +349,7 @@ export type HandleEmptyResultInput = {
   refreshMember: () => void;
   /** Clears Transcribing before the background History write is scheduled. */
   sendIdle?: () => Promise<void>;
+  lifecycle?: DictationLifecycleTrace | null;
   createdAt?: string;
   persistAllowedAtCapture?: boolean;
 };
@@ -463,6 +502,7 @@ const queueFailedTranscriptionHistory = (
       warnings: recoveryWarnings,
       remoteStatus: null,
       remoteDeviceId: null,
+      lifecycle: input.lifecycle,
       createdAt: input.createdAt,
       persistAllowedAtCapture,
     },
@@ -579,26 +619,112 @@ export const formatReviewPersistenceFailure = (
 };
 
 export type PhaseBookkeeper = {
-  issue: () => number;
+  issue: (phase: OverlayPhase) => number;
+  /** False once a newer phase has been issued, so a retry cannot overtake it. */
+  isLatest: (seq: number) => boolean;
   markSent: (seq: number, phase: OverlayPhase) => void;
+  /** Every attempt at this write failed, so the phase is not on the pill. */
+  markFailed: (seq: number) => void;
   getLastSent: () => OverlayPhase | null;
+  /** The newest write landed as an idle: the pill is known to be idle. */
+  isIdleSettled: () => boolean;
+  /** An idle write is issued and has neither landed nor failed yet. */
+  isIdleInFlight: () => boolean;
 };
 
+/**
+ * Give a phase written outside `sendPhaseToPill` its place in the bookkeeper.
+ *
+ * The bookkeeper is what orders the pill's writes: a retry of an older write is
+ * dropped once a newer one has been issued. The recording phase is written by
+ * the strategy through `set_phase` directly, so without this an idle whose first
+ * attempt failed could still retry afterwards -- its sequence was the newest one
+ * as far as the bookkeeper knew -- and store idle over a live recording, which
+ * the heartbeat then treats as settled. Issuing before the write is what makes
+ * the older retry stale; marking it sent is what stops it reading as in flight.
+ */
+export const orderExternalPhaseWrite = async (
+  bookkeeper: PhaseBookkeeper,
+  phase: OverlayPhase,
+  write: () => Promise<void>,
+): Promise<void> => {
+  const seq = bookkeeper.issue(phase);
+  try {
+    await write();
+    bookkeeper.markSent(seq, phase);
+  } catch (error) {
+    // The write never landed. Reporting it as failed is what keeps the sequence
+    // from sitting in the in-flight set for the life of the page, and keeps the
+    // bookkeeper's answer about the newest phase honest.
+    bookkeeper.markFailed(seq);
+    throw error;
+  }
+};
+
+/**
+ * What the reconciliation heartbeat needs to know.
+ *
+ * `getLastSent` answers with the phase the pill last *acknowledged*, and that
+ * answer stops describing the pill the moment a newer write is issued. An
+ * acknowledgement that arrives after a newer phase is ignored -- it has to be,
+ * or it would repaint -- and a newer write that fails leaves the older answer
+ * standing. A stop that dispatches its loading phase and then issues an idle
+ * that fails twice therefore still reads as "idle acknowledged" and the
+ * heartbeat never repairs the pill, which stays on loading. So the heartbeat
+ * asks about the newest write instead: settled as idle, or still in flight.
+ */
 export const createPhaseBookkeeper = (): PhaseBookkeeper => {
   let issued = 0;
+  let lastIssued: OverlayPhase | null = null;
   let lastSent: OverlayPhase | null = null;
+  const inFlight = new Set<number>();
   return {
-    issue: () => {
+    issue: (phase) => {
       issued += 1;
+      lastIssued = phase;
+      inFlight.add(issued);
       return issued;
     },
+    isLatest: (seq) => seq === issued,
     markSent: (seq, phase) => {
+      inFlight.delete(seq);
       if (seq === issued) {
         lastSent = phase;
       }
     },
+    markFailed: (seq) => {
+      inFlight.delete(seq);
+      // The older acknowledgement describes a pill this write was meant to
+      // change, so it is no longer an answer about the newest phase.
+      if (seq === issued) {
+        lastSent = null;
+      }
+    },
     getLastSent: () => lastSent,
+    isIdleSettled: () => lastIssued === "idle" && lastSent === "idle",
+    isIdleInFlight: () => lastIssued === "idle" && inFlight.has(issued),
   };
+};
+
+/**
+ * Record one step of an idle request on the trace that owns it.
+ *
+ * An idle asked for by a finished take belongs to that take's trace, not to
+ * whichever recording owns the log by the time it is published: the handoff
+ * timing it writes is the take's, and putting it on the next recording would
+ * charge that recording for a phase it never asked for. Requests with no take
+ * behind them -- the heartbeat, the gate release, the abort -- write to the log.
+ */
+const recordIdleStep = (
+  trace: DictationLifecycleTrace | null | undefined,
+  log: DictationLifecycleLog,
+  event: DictationLifecycleEvent,
+): void => {
+  if (trace) {
+    recordDictationLifecycle(trace, event);
+    return;
+  }
+  log.record(event);
 };
 
 export type PostTranscriptInput = {
@@ -631,6 +757,11 @@ export type PostTranscriptInput = {
   ) => Promise<StoreTranscriptionOutput>;
   /** Pipeline timing marks threaded through to History storage. */
   trace?: PipelineTrace | null;
+  /**
+   * Lifecycle trace for this utterance, so the steps taken after delivery are
+   * attributable to the recording that produced them.
+   */
+  lifecycle?: DictationLifecycleTrace | null;
   /** Utterance end time. History rows must not stamp the delayed write. */
   createdAt?: string;
   persistAllowedAtCapture?: boolean;
@@ -840,6 +971,7 @@ const enqueueStopPathHistory = (
       remoteStatus: args.remoteStatus,
       remoteDeviceId: args.remoteDeviceId,
       trace: ctx.input.trace ?? null,
+      lifecycle: ctx.input.lifecycle ?? null,
       createdAt: ctx.input.createdAt,
       persistAllowedAtCapture: ctx.input.persistAllowedAtCapture,
     },
@@ -978,6 +1110,7 @@ const createPostProcessStopResponse = async (
   getLogger().verbose(
     `Post-processing complete: transcript=${transcript ? `${transcript.length} chars` : "empty"}, warnings=${postProcessWarnings.length}`,
   );
+  recordDictationLifecycle(input.lifecycle, "finalization-completed");
   if (shouldSendIdle) {
     await input.sendIdle();
   }
@@ -1016,6 +1149,7 @@ const startTranscriptHandling = (
 ): Promise<HandleTranscriptResult> =>
   input.strategy.handleTranscript({
     rawTranscript: input.rawTranscript,
+    languageCode: input.languageCode ?? null,
     processedTranscript: input.transcribeResult.processedTranscript,
     serverPostProcessMetadata: input.transcribeResult.postProcessMetadata,
     toneId: input.toneId,
@@ -1033,6 +1167,160 @@ const startTranscriptHandling = (
     trace: input.trace ?? null,
   });
 
+/**
+ * Whether the recording this stop was capturing is still the live one.
+ *
+ * An abort clears the refs and tears the session down, while the values read
+ * before a wait still point at it, so the locals are compared with the live refs
+ * rather than trusted.
+ */
+const recordingStillLive = (
+  session: TranscriptionSession,
+  strategy: BaseStrategy,
+  liveSession: TranscriptionSession | null,
+  liveStrategy: BaseStrategy | null,
+): boolean => liveSession === session && liveStrategy === strategy;
+
+/** Whether the next stop should hold the transcript for review before insert. */
+const prefersReviewBeforeInsert = (state: AppState): boolean =>
+  getMyUserPreferences(state)?.reviewBeforeInsert === true;
+
+/**
+ * The refs a stop captures from, or null when an abort cleared them first.
+ *
+ * The warning is part of the answer: a stop that finds no session has nothing
+ * left to capture, and the log says which half was gone.
+ */
+const readCaptureRefs = (
+  session: TranscriptionSession | null,
+  strategy: BaseStrategy | null,
+): { session: TranscriptionSession; strategy: BaseStrategy } | null => {
+  if (session && strategy) return { session, strategy };
+  getLogger().warning(
+    `captureStopForTake: refs cleared (session=${String(Boolean(session))}, strategy=${String(Boolean(strategy))})`,
+  );
+  return null;
+};
+
+/**
+ * Wait out a start that was already in flight, and say whether it took the take
+ * down with it.
+ *
+ * The recorder is not free while a start is still opening: the provider startup
+ * owns the stream handle the next take would claim, so this is the one wait a
+ * stop cannot move behind the gate. It is bounded by a start that was already in
+ * flight when the user stopped. An abort during that wait clears the refs and
+ * tears the session down while the promise still settles normally, so liveness
+ * is read after it: building a take there would reserve a slot for a recording
+ * the user already cancelled, and run it against a dead session.
+ */
+const startupCancelledTake = async (
+  pending: PendingProviderStartup | null,
+  isStillLive: () => boolean,
+): Promise<boolean> => {
+  // Awaited even when there is no start to wait for. The await is a microtask
+  // boundary, and an abort queued behind it -- a local-data clear, a native
+  // cancel -- clears the refs this take is about to be built from. Reading
+  // liveness only after a real wait left that window uncovered.
+  await pending?.promise;
+  if (isStillLive()) return false;
+  getLogger().warning(
+    "startupCancelledTake: the recording was aborted before its take was built",
+  );
+  return true;
+};
+
+/**
+ * How a take captured from this stop will finish.
+ *
+ * Agent mode answers on the pill and never retires the surface; review-before-
+ * insert holds the pill by design, so it stays serial. Everything else may
+ * detach, which is the only case where the stop hands off and the pill goes idle
+ * before the transcript lands.
+ */
+const readTakeShape = (
+  isAgentMode: boolean,
+  reviewBeforeInsert: boolean,
+): { detached: boolean; retiresSurface: boolean } => ({
+  detached: shouldDetachFinalize({
+    mode: isAgentMode ? "agent" : "dictate",
+    reviewBeforeInsert,
+  }),
+  retiresSurface: !isAgentMode,
+});
+
+/** The style and mode a take opens with, read once at its own stop. */
+const readOpeningTakeState = (state: AppState) => ({
+  stylingModeAtStop: getEffectiveStylingMode(state),
+  liveSelectedToneId: getManuallySelectedToneId(state),
+  // The effective language, not only the override: this is the language the
+  // audio is transcribed in, and the one the take's transcript is sanitized in
+  // after the pill is free. A take that outlives the pill can finish after the
+  // user picked another language for the next recording.
+  languageCode: getMyDictationLanguage(state),
+  isAgentMode: state.activeRecordingMode === "agent",
+  reviewBeforeInsert: prefersReviewBeforeInsert(state),
+});
+
+/**
+ * Give the intake this stop captured back to the audio layer.
+ *
+ * The ref is cleared only while it still points at the intake this stop owned: a
+ * start admitted in the meantime owns its own, and clearing that one would leave
+ * the next recording with no intake to release.
+ */
+const releaseCapturedIntake = (
+  unlistenRef: { current: UnlistenFn | null },
+  intakeRef: { current: SessionAudioIntake | null },
+  ownedUnlisten: UnlistenFn | null,
+  ownedIntake: SessionAudioIntake | null,
+): void => {
+  releaseAudioIntake(unlistenRef, ownedUnlisten);
+  if (intakeRef.current === ownedIntake) {
+    intakeRef.current = null;
+  }
+};
+
+/**
+ * The bound a single finalize may take. Declared here because the settle race
+ * below reads it, and the timeout cluster it used to sit in is further down.
+ */
+const FINALIZE_TIMEOUT_MS = FINALIZATION_BOUNDS.outerMs;
+
+/**
+ * How long a take waits for the focus context before it goes on without it.
+ *
+ * The lookups behind it walk another application's accessibility tree, which a
+ * busy or unresponsive app can stall indefinitely. Nothing about the transcript
+ * needs the answer, and a take that waits forever holds the delivery slot every
+ * later take's insert is queued behind.
+ */
+const STOP_CONTEXT_TIMEOUT_MS = 2_000;
+
+/**
+ * Ask the live typing session to stop, then report when the deferred handling is
+ * done.
+ *
+ * `cancel_typing` is the same cancel the blur and Escape paths use, so this adds
+ * no new native contract. It is sent separately and never raced: the command
+ * only sets the latch and returns, and the session it addresses reads that latch
+ * one character at a time. A race won by the acknowledgement would give the
+ * take's delivery slot back while `simulate_type` is still running, and the next
+ * take's insertion is then refused as "already in progress" -- so the wait is on
+ * the handling itself, bounded so a hung session cannot hold the slot forever.
+ */
+const cancelTypingThenSettle = (
+  handleTranscriptPromise: Promise<HandleTranscriptResult>,
+): Promise<unknown> => {
+  invoke("cancel_typing").catch((error: unknown) => {
+    getLogger().warning(`Failed to stop typing after a timeout: ${error}`);
+  });
+  // A hung session must not hold the next take's delivery beyond the same bound
+  // the finalize itself gets.
+  const bound = delayed(FINALIZE_TIMEOUT_MS).then(() => undefined);
+  return Promise.race([handleTranscriptPromise, bound]);
+};
+
 const shouldDeferHistoryPersistence = (
   input: PostTranscriptInput,
   state: TranscriptHandlingState,
@@ -1044,6 +1332,9 @@ const createDeferredTranscriptResponse = (
   handleTranscriptPromise: Promise<HandleTranscriptResult>,
 ): RawStopResp => ({
   shouldContinue: false,
+  // The typed text is durable through `persist` below; what still reaches the
+  // field is the typing session, so it is ended here rather than left running.
+  settles: cancelTypingThenSettle(handleTranscriptPromise),
   persist: async () => {
     const result = await handleTranscriptPromise;
     const completed = await createPostProcessStopResponse(input, result, false);
@@ -1108,19 +1399,90 @@ type StopContext = {
   appTarget: AppTarget | null;
 };
 
-type FinalizedRecording = {
+/**
+ * One finished utterance, owned by itself.
+ *
+ * A take exists because the stop no longer ends when the transcript does. It
+ * captures every value the finalize path used to read back out of the surface
+ * refs (session, strategy, tones, trace, language, mode) at the moment the
+ * microphone stopped, so the work that continues afterwards cannot be pointed
+ * at a newer recording that started in the meantime.
+ */
+type DictationTake = CancellableDictationTake & {
+  /** This take's place in the order its text may reach the field. */
+  slot: DictationDeliverySlot;
+  /** 1-based order of the take, for logs. */
+  sequence: number;
+  session: TranscriptionSession;
+  strategy: BaseStrategy;
   audio: StopRecordingResponse;
+  context: Promise<StopContext>;
+  createdAt: string;
+  persistAllowedAtCapture: boolean;
+  recordingSessionKind: TranscriptionSessionKind;
+  audioIntakeSubscriptionFailed: boolean;
+  audioIntakeDiscontinuous: boolean;
+  /** Style snapshots taken while the recording was open. */
+  tones: { start: string | null; stop: string | null };
+  /** Manual selection at stop, so a later switch cannot restyle this take. */
+  liveSelectedToneId: string | null;
+  /** Styling mode at stop, for the same reason as the selection above. */
+  stylingModeAtStop: StylingMode;
+  /**
+   * The local-data clear generation at capture. A clear while this take is
+   * finalizing must stop its History write: the grant was given before it.
+   */
+  clearGeneration: number;
+  languageCode: string | null;
+  pipelineTrace: PipelineTrace | null;
+  lifecycle: DictationLifecycleTrace | null;
+  isAgentMode: boolean;
+  reviewBeforeInsert: boolean;
+  /** True when the pill was released before this take was finalized. */
+  detached: boolean;
+  /**
+   * Set when the user cancels while this take is still finalizing. The take
+   * keeps its session and its slot, but it must not deliver or persist.
+   */
+  cancelled: boolean;
+  /**
+   * Set when this take's place in the field is closed, whether or not the user
+   * cancelled it: a timed-out handler keeps running after its slot was given
+   * back, and its words must not land behind the next take's.
+   *
+   * It is deliberately not `cancelled`. History is written from the take's
+   * answer, and a transcript that arrived too late to be typed is still one the
+   * user spoke -- only a cancel by the user may drop the row.
+   */
+  deliveryClosed: boolean;
+  /**
+   * Whether ending this take gives the surface back. Agent mode keeps its refs
+   * across turns so the conversation stays open; a dictation take owns its
+   * session until its transcript has landed.
+   */
+  retiresSurface: boolean;
+};
+
+/** What a stop produced: a take to finish, or the reason there is none. */
+type DictationTakeStart =
+  | { status: "captured"; take: DictationTake }
+  | { status: "failed"; message?: AbortMessage };
+
+type FinalizedRecording = DictationTake & {
   a11yInfo: TextFieldInfo | null;
   appTarget: AppTarget | null;
   toneId: string | null;
-  languageCode?: string | null;
   rawTranscript: string;
   transcribeResult: TranscriptionSessionResult;
-  createdAt: string;
-  persistAllowedAtCapture: boolean;
+  /**
+   * Live answers from the take this was spread from. A copy freezes `cancelled`
+   * and `clearGeneration` at the moment it was made, and both can still change
+   * while the copy is being processed.
+   */
+  isCancelled: () => boolean;
+  localDataCleared: () => boolean;
 };
 
-const FINALIZE_TIMEOUT_MS = FINALIZATION_BOUNDS.outerMs;
 const HANDLE_TRANSCRIPT_TIMEOUT_MS = 60_000;
 // Review-before-insert can remain open for its 5-minute decision window on
 // either the native pill or the composer fallback. Budget the wrapper above
@@ -1131,7 +1493,6 @@ const REVIEW_HANDLE_TRANSCRIPT_TIMEOUT_MS = 6 * 60_000;
 const PHASE_HEARTBEAT_INTERVAL_MS = 5_000;
 /** Dictation backlog poll interval: how often to check whether the user
  *  has focused an editable target so accumulated backlog can be drained. */
-const BACKLOG_DRAIN_POLL_MS = 1_000;
 const IN_DICTATION_STYLE_KEYS = ["LeftArrow", "RightArrow"];
 
 /**
@@ -1202,6 +1563,17 @@ export const DictationSideEffects = () => {
   const audioChunkUnlistenRef = useRef<UnlistenFn | null>(null);
   const audioIntakeRef = useRef<SessionAudioIntake | null>(null);
   const recordingOperationRef = useRef(0);
+  /**
+   * Identity of the recording and the work it produced.
+   *
+   * A new start takes the next value; nothing else does. That is what makes it
+   * usable as the identity a cancel prompt is opened against, because the prompt
+   * has to keep addressing the same utterance after the recording ended. The
+   * operation token cannot serve that purpose: retiring a detached stop
+   * invalidates it, so a prompt opened before the stop would stop matching the
+   * take it is meant to cancel.
+   */
+  const utteranceRef = useRef(0);
   // The agent panel can stay open across multiple takes. Its mode is not a
   // microphone claim, and sessionRef is not set yet while preparing a start.
   const hasActiveTakeRef = useRef(false);
@@ -1223,7 +1595,35 @@ export const DictationSideEffects = () => {
   const providerWarningTimerRef = useRef<NodeJS.Timeout | null>(null);
   const providerAutoStopTimerRef = useRef<NodeJS.Timeout | null>(null);
   const cancelPromptTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const isStoppingRef = useRef(false);
+  /** The utterance the open cancel prompt belongs to. */
+  const cancelPromptUtteranceRef = useRef<number | null>(null);
+  /**
+   * How many teardowns are running that own the pill's next idle.
+   *
+   * A standalone abort owns it until it has published it itself, and the
+   * reconciliation heartbeat must not publish into that window.
+   */
+  const idleTeardownRef = useRef(0);
+  // The stop gate is the single answer to "may a new recording start yet". It
+  // also owns when the pill may be told to go idle, so the two cannot drift.
+  const stopGateRef = useRef(createDictationStopGate());
+  /** Where finished utterances queue to insert their text in order. */
+  const deliveryQueueRef = useRef(createDictationDeliveryQueue());
+  /** Monotonic take number, so logs can pair a take with its delivery. */
+  const takeSequenceRef = useRef(0);
+  /** Takes that have been captured and are not finished yet. */
+  // The cancel shortcut is disabled while no session is active, but a take can
+  // still be finalizing with the pill idle. This count is what keeps the
+  // shortcut live for exactly that window.
+  const [unfinishedTakeCount, setUnfinishedTakeCount] = useState(0);
+  const takeRegistryRef = useRef(
+    createDictationTakeRegistry<DictationTake>(
+      (error) =>
+        getLogger().warning(`Could not cancel a take's finalize: ${error}`),
+      (size) => setUnfinishedTakeCount(size),
+    ),
+  );
+  const lifecycleLogRef = useRef(createDictationLifecycleLog());
   const isPausedRef = useRef(false);
   const phaseBookkeeperRef = useRef(createPhaseBookkeeper());
   const pipelineTraceRef = useRef<PipelineTrace | null>(null);
@@ -1256,8 +1656,26 @@ export const DictationSideEffects = () => {
     (state) => state.pendingPillReview !== null,
   );
   const isDictationUnlocked = useAppStore(getIsDictationUnlocked);
-  const isDictationInteractable =
-    isDictationUnlocked && !isStopping && !hasPendingReview;
+  // Drives the hotkey props, which are re-grabbed on every render. A click does
+  // not wait for that render, so the listeners read `canAcceptDictationInput`.
+  const isDictationInteractable = resolveDictationInteractable({
+    isDictationUnlocked,
+    isStopping,
+    hasPendingReview,
+  });
+  const canAcceptDictationInput = useCallback(
+    // Reads the store and the gate instead of the render values on purpose: a
+    // native click arrives between commits, and the stop that released the gate
+    // may not have rendered yet. `getAppState()` is only reachable off-render,
+    // so this is the one place the live values can be read from.
+    (): boolean =>
+      resolveDictationInteractable({
+        isDictationUnlocked: getIsDictationUnlocked(getAppState()),
+        isStopping: stopGateRef.current.isHeld(),
+        hasPendingReview: getAppState().pendingPillReview !== null,
+      }),
+    [],
+  );
   const pillVisibility = useAppStore((state) =>
     getEffectivePillVisibility(state.userPrefs?.dictationPillVisibility),
   );
@@ -1407,6 +1825,8 @@ export const DictationSideEffects = () => {
       clearTimeout(cancelPromptTimerRef.current);
       cancelPromptTimerRef.current = null;
     }
+    // Nothing is left to confirm once the prompt is gone.
+    cancelPromptUtteranceRef.current = null;
   }, []);
 
   const clearUtteranceToneSnapshots = useCallback(() => {
@@ -1443,12 +1863,23 @@ export const DictationSideEffects = () => {
    * Sends a phase to the pill with one immediate retry, and records it for
    * the reconciliation heartbeat. A failed pipe write must not leave the
    * pill stuck on a stale phase.
+   *
+   * The ordering rule for every phase write in this component: writes leave in
+   * program order, and a write is never retried once a newer phase has been
+   * issued. That is what makes it safe to dispatch a phase without awaiting its
+   * acknowledgement -- the loading label, in particular -- because the only
+   * writer that could come after it is the idle, and the idle is issued by the
+   * stop gate's release, which happens after the label has been dispatched.
    */
   const sendPhaseToPill = useCallback(async (phase: OverlayPhase) => {
+    // Every caller dispatches a phase without waiting for it, so this promise
+    // must never reject. The statements before the guard are a ref write, a
+    // stage-text call that handles its own rejection, and a counter increment:
+    // none of them can throw, and the only await that can fail is inside it.
     lastPhaseSentRef.current = phase;
     if (phase === "idle") sendPillStageText(null);
     const bookkeeper = phaseBookkeeperRef.current;
-    const seq = bookkeeper.issue();
+    const seq = bookkeeper.issue(phase);
     try {
       await invoke<void>("set_phase", { phase });
       bookkeeper.markSent(seq, phase);
@@ -1456,10 +1887,23 @@ export const DictationSideEffects = () => {
       getLogger().warning(
         `Failed to send phase ${phase} to pill: ${error}; retrying once`,
       );
+      // A newer phase may have been issued while this one was in flight. The
+      // native pill stores whatever arrives last, so a late retry of "idle"
+      // would repaint a pill whose next stop already began -- the very state a
+      // click can be refused in.
+      if (!bookkeeper.isLatest(seq)) {
+        // The newer write is the one the pill is waiting for; this one is gone.
+        bookkeeper.markFailed(seq);
+        return;
+      }
       try {
         await invoke<void>("set_phase", { phase });
         bookkeeper.markSent(seq, phase);
       } catch (retryError) {
+        // Both attempts failed. Recording that is what lets the heartbeat see
+        // that the newest phase never landed, instead of trusting the phase it
+        // acknowledged before this one.
+        bookkeeper.markFailed(seq);
         getLogger().error(
           `Failed to send phase ${phase} to pill on retry: ${retryError}`,
         );
@@ -1467,40 +1911,78 @@ export const DictationSideEffects = () => {
     }
   }, []);
 
+  /**
+   * The only way an idle phase reaches the pill.
+   *
+   * Every finalization path ends by asking for idle, and each of them used to
+   * send it directly. That is how the pill came to advertise a ready, clickable
+   * idle while the stop was still tearing down and a start was still refused:
+   * the phase went out at the first of those paths, the gate opened at the last.
+   * Routing them all through the stop gate makes the ordering a property of the
+   * mechanism instead of a property of each call site, so a finalization path
+   * added later cannot reintroduce the gap.
+   */
+  const publishIdle = useCallback(
+    async (trace?: DictationLifecycleTrace | null) => {
+      const log = lifecycleLogRef.current;
+      recordIdleStep(trace, log, "idle-requested");
+      if (stopGateRef.current.requestIdle() === "defer") {
+        recordIdleStep(trace, log, "idle-deferred");
+        return;
+      }
+      // `set_phase` is dispatched before this returns, and the phase bookkeeper
+      // records it as the last phase sent, so the step is true once issued. A
+      // failed write retries and logs inside `sendPhaseToPill`.
+      const publishing = sendPhaseToPill("idle");
+      recordIdleStep(trace, log, "idle-published");
+      await publishing;
+    },
+    [sendPhaseToPill],
+  );
+
+  /**
+   * Open the recording-start gate and pay the idle the pill is owed.
+   *
+   * The order is the fix. The gate opens first, so the phase that tells the user
+   * the pill is ready cannot arrive before the app can honour a click on it. The
+   * idle phase is dispatched without being awaited, so the stop handoff and the
+   * deferred History write do not sit behind an IPC round trip.
+   */
+  const releaseStopGate = useCallback(() => {
+    const idleWasHeld = stopGateRef.current.release();
+    lifecycleLogRef.current.record(
+      "stop-gate-released",
+      idleWasHeld ? "idle-follows" : "no-idle-pending",
+    );
+    setIsStopping(false);
+    if (idleWasHeld) void publishIdle();
+  }, [publishIdle]);
+
   // Idle-reconciliation heartbeat: if nothing is recording and the pill was
   // not last told to idle, re-send idle so a dropped phase IPC self-heals.
+  // It goes through `publishIdle` for the same reason every other path does: a
+  // heartbeat that jumped the stop gate would recreate the lost-click window on
+  // a timer, which is the hardest version of it to reproduce.
   useEffect(() => {
     if (!isMainWindow) return;
     const interval = setInterval(() => {
       const state = getAppState();
-      if (state.activeRecordingMode !== null) {
-        return;
-      }
-      if (phaseBookkeeperRef.current.getLastSent() === "idle") {
-        return;
-      }
-      sendPhaseToPill("idle");
+      const bookkeeper = phaseBookkeeperRef.current;
+      const mayPublish = shouldHeartbeatPublishIdle({
+        recordingActive: state.activeRecordingMode !== null,
+        idleSettled: bookkeeper.isIdleSettled(),
+        idleInFlight: bookkeeper.isIdleInFlight(),
+        teardownOwnsIdle: idleTeardownRef.current > 0,
+      });
+      if (!mayPublish) return;
+      void publishIdle();
     }, PHASE_HEARTBEAT_INTERVAL_MS);
     return () => clearInterval(interval);
-  }, [sendPhaseToPill]);
+  }, [publishIdle]);
 
-  // Dictation backlog drain poll: while a session is active and there is a
-  // non-empty backlog, periodically probe whether the user has focused an
-  // editable target.  When they have, drain the full backlog once.
-  // This covers the case where the user clicks an input while not speaking
-  // (no interim segment fires to trigger the drain).
-  useEffect(() => {
-    if (!isMainWindow || !isActiveSession) return;
-    const interval = setInterval(() => {
-      const strategy = strategyRef.current;
-      if (!(strategy instanceof DictationStrategy)) return;
-      if (!hasDictationBacklog()) return;
-      strategy.checkAndDrainBacklog().catch((error: unknown) => {
-        getLogger().warning(`Backlog drain poll failed: ${error}`);
-      });
-    }, BACKLOG_DRAIN_POLL_MS);
-    return () => clearInterval(interval);
-  }, [isMainWindow, isActiveSession]);
+  // While a session is active, drain backlog text into an editable target the
+  // user focuses between utterances.
+  useDictationBacklogDrain(strategyRef, isMainWindow && isActiveSession);
 
   const abortRecording = useCallback(
     async (message?: AbortMessage, preserveConcurrentCapture = false) => {
@@ -1509,6 +1991,11 @@ export const DictationSideEffects = () => {
       // act on a recording that is over, and end the dim, so a volume write
       // already in flight cannot apply after this returns.
       invalidateRecordingOperation();
+      // The counter this abort invalidated. A start admitted while the teardown
+      // below waits takes the next value, and the pill then belongs to that
+      // recording: publishing idle afterwards would paint a ready pill over a
+      // live microphone, and a press on it would be refused by the start guard.
+      const operationAtAbort = recordingOperationRef.current;
       audioIntakeSubscriptionFailedRef.current = false;
       audioIntakeRef.current = null;
       providerStartupAbortControllerRef.current?.abort(
@@ -1517,8 +2004,13 @@ export const DictationSideEffects = () => {
       providerStartupAbortControllerRef.current = null;
       providerStartupRef.current = null;
       systemVolumeDim.endRecording();
+      // The reason is formatted on its own: a template inside this one is what
+      // `typescript:S4624` refused, and the line is more readable in two parts.
+      const abortReason = message
+        ? `, reason=${String(message.body).slice(0, 120)}`
+        : "";
       getLogger().info(
-        `Aborting recording (hasSession=${!!sessionRef.current}, hasStrategy=${!!strategyRef.current}${message ? `, reason=${String(message.body).slice(0, 120)}` : ""})`,
+        `Aborting recording (hasSession=${String(Boolean(sessionRef.current))}, hasStrategy=${String(Boolean(strategyRef.current))}${abortReason})`,
       );
       clearRecordingTimers();
       clearCancelPromptTimer();
@@ -1545,24 +2037,49 @@ export const DictationSideEffects = () => {
       strategyRef.current = null;
       sessionRef.current = null;
       clearUtteranceToneSnapshots();
+      // From here this teardown owns the pill's idle, and it publishes it last.
+      // The heartbeat reads "nothing is recording" as permission, which is true
+      // from `clearRecordingState()` onwards -- before the native stop and the
+      // strategy cleanup have run -- so it has to see this count instead.
+      idleTeardownRef.current += 1;
       clearRecordingState();
 
       try {
-        session?.cleanup();
-      } catch (error) {
-        getLogger().warning(`Session cleanup failed during abort: ${error}`);
-      }
-      let strategyCleanup: Promise<void> | undefined;
-      try {
-        strategyCleanup = strategy?.cleanup().catch((error) => {
+        try {
+          session?.cleanup();
+        } catch (error) {
+          getLogger().warning(`Session cleanup failed during abort: ${error}`);
+        }
+        let strategyCleanup: Promise<void> | undefined;
+        try {
+          strategyCleanup = strategy?.cleanup().catch((error) => {
+            getLogger().warning(
+              `Strategy cleanup failed during abort: ${error}`,
+            );
+          });
+        } catch (error) {
           getLogger().warning(`Strategy cleanup failed during abort: ${error}`);
-        });
-      } catch (error) {
-        getLogger().warning(`Strategy cleanup failed during abort: ${error}`);
+        }
+        await stopNative;
+        await strategyCleanup;
+        // Idle last: the pill may not advertise a press while the native stop
+        // and the strategy cleanup are still running. Deferred while a stop
+        // owns the gate, so an abort inside one cannot publish idle ahead of it
+        // either. Only while this abort still owns the operation: a recording
+        // admitted during the wait above owns the pill now.
+        if (
+          shouldAbortPublishIdle({
+            currentOperation: recordingOperationRef.current,
+            operationAtAbort,
+          })
+        ) {
+          await publishIdle();
+        }
+      } finally {
+        // Released whichever way the teardown went: a leaked count would leave
+        // the heartbeat unable to heal a dropped idle for the rest of the run.
+        idleTeardownRef.current -= 1;
       }
-      await sendPhaseToPill("idle");
-      await stopNative;
-      await strategyCleanup;
 
       if (message) {
         playAlertSound();
@@ -1582,7 +2099,7 @@ export const DictationSideEffects = () => {
       clearUtteranceToneSnapshots,
       hardResetHotkeyState,
       invalidateRecordingOperation,
-      sendPhaseToPill,
+      publishIdle,
       systemVolumeDim,
       intl,
     ],
@@ -1621,10 +2138,27 @@ export const DictationSideEffects = () => {
 
     const audio = await getLogger().stopwatch("stopRecording", async () => {
       try {
-        const [, outAudio] = await Promise.all([
-          sendPhaseToPill("loading"),
-          invokeStopRecording(),
-        ]);
+        // The native stop is recorded on its own, not after the phase write it
+        // is raced against: the trace is read to find out how long the
+        // microphone was held, and a slow `set_phase` would otherwise be filed
+        // under the native stop.
+        const stopped = invokeStopRecording().then((outAudio) => {
+          lifecycleLogRef.current.record("native-stopped");
+          return outAudio;
+        });
+        // The loading label is dispatched before the native stop is awaited, and
+        // it is not awaited: the two writes leave in program order, and the
+        // idle that ends this stop is only issued by the gate release further
+        // down, so the label cannot overtake it. Waiting for the label's
+        // acknowledgement here would put a slow `set_phase` in front of the
+        // microphone being free, which is the wait this whole split removes. A
+        // write that fails retries inside `sendPhaseToPill`, and that retry is
+        // dropped if a newer phase has been issued by then.
+        // `sendPhaseToPill` cannot reject (`typescript:S3735` refused the `void`
+        // that used to sit here, and a `.catch` would be unreachable), so the
+        // dispatch is a plain call.
+        sendPhaseToPill("loading");
+        const outAudio = await stopped;
         getLogger().verbose(
           `Recording stopped (samples=${outAudio?.samples?.length ?? 0})`,
         );
@@ -1671,6 +2205,31 @@ export const DictationSideEffects = () => {
     };
   }, [intl, sendPhaseToPill]);
 
+  /**
+   * The idle a finished utterance may still owe the pill.
+   *
+   * A detached take keeps running long after the pill has moved on, and its
+   * finalization paths still end by asking for idle. That request is only
+   * meaningful while no newer recording owns the pill: publishing it during one
+   * would repaint a live recording as ready and read as a lost click, which is
+   * the exact defect the stop gate exists to prevent. Agent mode keeps its stop
+   * serial and its surface open, so it publishes as it always did.
+   */
+  const publishIdleForTake = useCallback(
+    async (detached: boolean, lifecycle: DictationLifecycleTrace | null) => {
+      const mayPublish = shouldPublishTakeIdle(detached, {
+        hasActiveTake: hasActiveTakeRef.current,
+        activeRecordingMode: getAppState().activeRecordingMode,
+        // An abort in progress holds the microphone until its own cleanup ends,
+        // and it publishes the idle itself when no newer recording took over.
+        teardownOwnsIdle: idleTeardownRef.current > 0,
+      });
+      if (!mayPublish) return;
+      await publishIdle(lifecycle);
+    },
+    [publishIdle],
+  );
+
   const processFinalizedRecording = useCallback(
     ({
       audio,
@@ -1682,16 +2241,33 @@ export const DictationSideEffects = () => {
       transcribeResult,
       createdAt,
       persistAllowedAtCapture,
+      strategy,
+      pipelineTrace,
+      lifecycle,
+      isAgentMode,
+      reviewBeforeInsert,
+      detached,
+      isCancelled,
+      localDataCleared,
     }: FinalizedRecording): Promise<RawStopResp> => {
-      const session = sessionRef.current;
-      const strategy = strategyRef.current;
-      if (!session || !strategy) {
-        getLogger().warning(
-          `stopRecordingRaw: refs cleared (session=${!!session}, strategy=${!!strategy})`,
+      if (isCancelled()) {
+        getLogger().info(
+          "Take cancelled before delivery; nothing will be sent",
         );
         return Promise.resolve({ shouldContinue: false });
       }
-
+      // Every History write of this take goes through one gate: the user can
+      // cancel it or clear local data while it is still finalizing, and either
+      // one must win over the grant taken at capture.
+      const storeUnlessStale: typeof storeTranscription = async (input) => {
+        if (isCancelled() || localDataCleared()) {
+          getLogger().info(
+            "Skipping History write: the take was cancelled or local data was cleared",
+          );
+          return { transcription: null, wordCount: 0 };
+        }
+        return storeTranscription(input);
+      };
       const persistReviewedTranscript = async ({
         transcript: reviewedTranscript,
         sanitizedTranscript: reviewedSanitizedTranscript,
@@ -1703,7 +2279,7 @@ export const DictationSideEffects = () => {
           // card is open and pending review already blocks a new take, so
           // start_recording cannot race this IPC. Snapshot now so the buffer
           // cannot alias if a background job is still draining.
-          const stored = await storeTranscription({
+          const stored = await storeUnlessStale({
             audio: snapshotStopRecordingAudio(audio),
             rawTranscript: rawTranscript ?? null,
             sanitizedTranscript: reviewedSanitizedTranscript,
@@ -1718,7 +2294,8 @@ export const DictationSideEffects = () => {
             remoteDeviceId: null,
             createdAt,
             persistAllowedAtCapture,
-            trace: pipelineTraceRef.current,
+            trace: pipelineTrace,
+            lifecycle,
           });
           if (stored.transcription) {
             // The scheduler returns once its claim is written and the delivery
@@ -1758,7 +2335,7 @@ export const DictationSideEffects = () => {
         postProcessWarnings: nowPostProcessWarnings,
       }: ReviewedTranscriptPersistenceInput) =>
         enqueueTranscriptionHistory(
-          storeTranscription,
+          storeUnlessStale,
           {
             audio,
             rawTranscript: rawTranscript ?? null,
@@ -1769,7 +2346,8 @@ export const DictationSideEffects = () => {
             warnings: [...transcribeResult.warnings, ...nowPostProcessWarnings],
             remoteStatus: null,
             remoteDeviceId: null,
-            trace: pipelineTraceRef.current,
+            trace: pipelineTrace,
+            lifecycle,
             createdAt,
             persistAllowedAtCapture,
           },
@@ -1785,49 +2363,65 @@ export const DictationSideEffects = () => {
         rawTranscript,
         transcribeResult,
         strategy,
-        isAgentMode: getAppState().activeRecordingMode === "agent",
-        handleTranscriptTimeoutMs: getMyUserPreferences(getAppState())
-          ?.reviewBeforeInsert
+        isAgentMode,
+        handleTranscriptTimeoutMs: reviewBeforeInsert
           ? REVIEW_HANDLE_TRANSCRIPT_TIMEOUT_MS
           : HANDLE_TRANSCRIPT_TIMEOUT_MS,
-        sendIdle: () => sendPhaseToPill("idle"),
-        storeTranscriptionFn: storeTranscription,
+        sendIdle: () => publishIdleForTake(detached, lifecycle),
+        storeTranscriptionFn: storeUnlessStale,
         refreshMember,
         showToast,
         persistReviewedTranscript,
         persistTranscriptNow,
-        trace: pipelineTraceRef.current,
+        trace: pipelineTrace,
+        lifecycle,
         createdAt,
         persistAllowedAtCapture,
       });
     },
-    [sendPhaseToPill],
+    [publishIdleForTake],
   );
 
-  const finalizeAndPostProcess = useCallback(
-    async ({
-      audio,
-      context,
-      createdAt,
-      persistAllowedAtCapture,
-      audioIntakeSubscriptionFailed,
-      audioIntakeDiscontinuous,
-      recordingSessionKind,
-    }: {
-      audio: StopRecordingResponse;
-      context: Promise<StopContext>;
-      createdAt: string;
-      persistAllowedAtCapture: boolean;
-      audioIntakeSubscriptionFailed: boolean;
-      audioIntakeDiscontinuous: boolean;
-      recordingSessionKind: TranscriptionSessionKind;
-    }): Promise<RawStopResp> => {
+  /**
+   * Finalize one take against the values it captured at stop.
+   *
+   * Nothing below reads a surface ref. The pill and the microphone belong to the
+   * next recording from the moment the gate opens, so this path can only use
+   * what the take copied: its session, its strategy, its style snapshots, its
+   * language, its trace. That is what makes the two recordings independent
+   * instead of merely interleaved.
+   */
+  const finalizeCapturedTake = useCallback(
+    async (take: DictationTake): Promise<RawStopResp> => {
+      const {
+        audio,
+        context,
+        createdAt,
+        persistAllowedAtCapture,
+        audioIntakeSubscriptionFailed,
+        audioIntakeDiscontinuous,
+        recordingSessionKind,
+        strategy,
+        lifecycle,
+      } = take;
+
+      const storeUnlessStale: typeof storeTranscription = async (input) => {
+        if (
+          take.cancelled ||
+          take.clearGeneration !== getLocalDataClearGeneration()
+        ) {
+          getLogger().info(
+            "Skipping History write: the take was cancelled or local data was cleared",
+          );
+          return { transcription: null, wordCount: 0 };
+        }
+        return storeTranscription(input);
+      };
+
       const preserveFailedRecording = (
         transcribeResult: TranscriptionSessionResult | undefined,
-      ) => {
-        const strategy = strategyRef.current;
-        if (!strategy) return null;
-        return handleEmptyTranscriptionResult({
+      ) =>
+        handleEmptyTranscriptionResult({
           audio,
           transcribeResult,
           sessionKind: recordingSessionKind,
@@ -1836,13 +2430,14 @@ export const DictationSideEffects = () => {
           strategy,
           formatMessage: intl.formatMessage,
           showToast,
-          storeTranscriptionFn: storeTranscription,
+          storeTranscriptionFn: storeUnlessStale,
           refreshMember,
-          sendIdle: () => sendPhaseToPill("idle"),
+          sendIdle: () => publishIdleForTake(take.detached, take.lifecycle),
+          lifecycle,
           createdAt,
           persistAllowedAtCapture,
         });
-      };
+
       if (
         recordingSessionKind === "live-streaming" &&
         audioIntakeDiscontinuous
@@ -1850,27 +2445,23 @@ export const DictationSideEffects = () => {
         // Do not wait for a broken live provider to finalize before preserving
         // the waveform: finalize can hang, reject, or return a plausible but
         // incomplete transcript. The caller tears the session down afterward.
-        const preservation = preserveFailedRecording(undefined);
-        if (preservation) await preservation;
+        await preserveFailedRecording(undefined);
         return { shouldContinue: false };
       }
       getLogger().info("Finalizing transcription session");
-      // Capture the language before the stop path clears the recording state.
-      // The delayed recovery pass must use the same language as this utterance,
-      // not a preference the user may choose while it is waiting.
-      const languageCode = getAppState().dictationLanguageOverride;
       // Transcription needs only the audio, so it starts before the focus
       // context and style persistence below instead of queueing behind them.
-      const finalizeSession = sessionRef.current;
-      const finalize = finalizeSession?.finalize(audio);
+      const finalize = take.session.finalize(audio, {
+        dictationLanguage: take.languageCode,
+      });
       const transcription = withTimeout(
-        finalize ?? Promise.resolve().then(() => undefined),
+        finalize,
         FINALIZE_TIMEOUT_MS,
         FINALIZE_TIMEOUT_LABEL,
         // Rejecting the race alone leaves the provider request, and any native
         // inference behind it, running with no owner. Cancelling the session
         // aborts the request so the sidecar can stop the work.
-        () => finalizeSession?.cancel?.(),
+        () => take.session.cancel?.(),
       )
         .catch((error: unknown): TranscriptionSessionResult | undefined => {
           // The outer bound exists so a hung provider cannot block the stop path
@@ -1890,147 +2481,531 @@ export const DictationSideEffects = () => {
           // user already made. The failed result flows into the empty-transcript
           // branch below, which keeps the audio with a warning that names it.
           getLogger().error(
-            `stopRecordingRaw: transcription failed: ${error instanceof Error ? error.message : String(error)}`,
+            `finalizeCapturedTake: transcription failed: ${error instanceof Error ? error.message : String(error)}`,
           );
           return finalizeFailedResult(error);
         });
 
-      const { a11yInfo, appTarget } = await context;
+      // Bounded: a focus lookup that never answers must not hold this take's
+      // place in the insertion order behind it, because every later take's
+      // insert waits on this one's slot. The words are transcribed either way;
+      // post-processing simply runs without the accessibility text.
+      const { a11yInfo, appTarget } = await withTimeout(
+        context,
+        STOP_CONTEXT_TIMEOUT_MS,
+        "stop context",
+      ).catch((error: unknown) => {
+        getLogger().warning(
+          `Finalize: ${error instanceof Error ? error.message : String(error)}; continuing without focus context`,
+        );
+        return { a11yInfo: null, appTarget: null };
+      });
       trackAppUsed(appTarget?.name ?? "Unknown");
 
       if (appTarget) {
         // Awaited so a fast next dictation cannot read the stale app tone
         // and clobber the live selection the user just switched to.
-        await saveManualStyleForApp(appTarget);
+        // The take finalized out of order with the next recording, so the
+        // selection it must save is the one captured at its own stop, under the
+        // mode it stopped in.
+        await saveManualStyleForApp(
+          appTarget,
+          take.liveSelectedToneId,
+          take.stylingModeAtStop,
+          // The save is deferred behind this take's finalize: a cancel that
+          // lands while it waits must not write a selection nobody wants over
+          // the one the next recording has already saved for this app.
+          () => take.cancelled,
+        );
       }
 
       // Manual mode: ONE style applies to the whole utterance and the LATEST
-      // selection while recording wins. The stop snapshot (captured in
-      // stopRecording) is the authoritative style, so a mid-dictation switch
-      // (pill / hotkey / Left-Right) restyles the ENTIRE final transcript,
-      // not just the words spoken after the switch — and, because the switch
-      // also persists the selection, it becomes the default for the next
-      // recording. toneIdAtStart is only the last-resort fallback when the
-      // stop snapshot was never taken. Automatic mode prefers the app-target
-      // tone and falls back to the live selection when the app has none.
+      // selection while recording wins. The stop snapshot (captured before the
+      // gate opened) is the authoritative style, so a mid-dictation switch
+      // (pill / hotkey / Left-Right) restyles the ENTIRE final transcript, and a
+      // switch made for a later take cannot restyle this one.
       // Streamed interim text is never restyled here — DictationStrategy
       // skips post-processing once segments are inserted.
-      const utteranceTones = utteranceTonesRef.current.read();
       const toneId = getEffectiveToneIdAtFinalize({
-        stylingMode: getEffectiveStylingMode(getAppState()),
-        toneIdAtStart: utteranceTones.start,
-        toneIdAtStop: utteranceTones.stop,
-        liveSelectedToneId: getManuallySelectedToneId(getAppState()),
+        // The mode this take stopped in. Reading the live one here would let a
+        // switch made while the take finalizes restyle text the user has
+        // already spoken, and the switch belongs to the next recording.
+        stylingMode: take.stylingModeAtStop,
+        toneIdAtStart: take.tones.start,
+        toneIdAtStop: take.tones.stop,
+        liveSelectedToneId: take.liveSelectedToneId,
         appTargetToneId: appTarget?.toneId ?? null,
       });
       const transcribeResult = await transcription;
-      markPipeline(pipelineTraceRef.current, "audioFinalized");
-      if (!pipelineTraceRef.current?.marks.transcribed) {
-        markPipeline(pipelineTraceRef.current, "transcribed");
+      if (take.cancelled) {
+        getLogger().info("dictation take cancelled before delivery");
+        return { shouldContinue: false };
+      }
+      markPipeline(take.pipelineTrace, "audioFinalized");
+      if (!take.pipelineTrace?.marks.transcribed) {
+        markPipeline(take.pipelineTrace, "transcribed");
       }
       const rawTranscript = transcribeResult?.rawTranscript;
       logFinalizedTranscript(rawTranscript, toneId, appTarget?.name);
 
       if (!rawTranscript || !transcribeResult) {
-        const preservation = preserveFailedRecording(transcribeResult);
-        if (preservation) await preservation;
-        getLogger().warning(
-          "stopRecordingRaw: no complete transcript from finalize",
-        );
+        await preserveFailedRecording(transcribeResult);
+        getLogger().warning("finalizeCapturedTake: no complete transcript");
         return { shouldContinue: false };
       }
 
       return processFinalizedRecording({
-        audio,
+        ...take,
         a11yInfo,
         appTarget,
         toneId,
-        languageCode,
         rawTranscript,
         transcribeResult,
-        createdAt,
-        persistAllowedAtCapture,
+        isCancelled: () => take.cancelled,
+        localDataCleared: () =>
+          take.clearGeneration !== getLocalDataClearGeneration(),
       });
     },
-    [processFinalizedRecording, sendPhaseToPill],
+    [processFinalizedRecording, publishIdleForTake],
   );
 
-  const stopRecordingRaw = useCallback(async (): Promise<RawStopResp> => {
+  /**
+   * Cancel every take that is still finalizing.
+   *
+   * The pill is idle while a transcript is being produced, so the cancel
+   * shortcut can arrive when there is no recording left to abort. The audio was
+   * already captured and belongs to a take, and cancelling has to reach that
+   * take: its session is asked to stop, its place in the delivery order is given
+   * back so the next utterance is not blocked by work nobody wants, and the
+   * take itself skips delivery and persistence.
+   *
+   * Returns true when at least one take was cancelled.
+   */
+  const cancelInFlightTakes = useCallback((): boolean => {
+    const cancelled = takeRegistryRef.current.cancelAll();
+    if (cancelled > 0) {
+      // Cancelling the provider session is not enough: text can already be being
+      // typed into the field, and cancelling the take does not stop a native
+      // typing session that is underway. `cancel_typing` is the same call the
+      // blur and Escape paths use, and ReentryGuard serialises it.
+      void invoke("cancel_typing").catch((error: unknown) => {
+        getLogger().warning(`Failed to stop typing on cancel: ${error}`);
+      });
+    }
+    return cancelled > 0;
+  }, []);
+
+  /**
+   * Cancel whatever dictation is live: the recording, or the take that outlived
+   * it.
+   *
+   * Every cancel control ends here. The keyboard shortcut, the confirmation on
+   * the cancel toast and the native pill's own cancel all used to abort only a
+   * recording, which no longer exists once the pill has gone idle; the words the
+   * user cancelled would still be transcribed and inserted.
+   */
+  const cancelDictationNow = useCallback(async (): Promise<void> => {
+    // A finalizing take and a live recording can coexist, because the take
+    // outlives the recording that produced it. The takes are cancelled first so
+    // a live recording's abort cannot hide one, and the abort still runs when
+    // there is a surface left to tear down.
+    const cancelledTake = cancelInFlightTakes();
+    if (getAppState().activeRecordingMode !== null || !cancelledTake) {
+      await abortRecording();
+    }
+  }, [abortRecording, cancelInFlightTakes]);
+
+  /**
+   * Run the detached part of a stop: wait for the utterance in front of this
+   * one, finalize, deliver, and give back everything the take owns.
+   *
+   * The slot is released here, in `finally`, so a take that fails still lets the
+   * next one deliver, and the session and strategy are cleaned up only after the
+   * delivery they belong to has finished.
+   */
+  const runDictationTake = useCallback(
+    async (take: DictationTake): Promise<RawStopResp> => {
+      const waitedFrom = performance.now();
+      let res: RawStopResp = { shouldContinue: false };
+      takeRegistryRef.current.add(take);
+      try {
+        await take.slot.barrier;
+        // From here this take may type, so a cancel must not hand its place in
+        // the insertion order to the next take: this take's `finally` gives the
+        // slot back after `settleBeforeRelease`.
+        take.delivering = true;
+        if (take.cancelled) return res;
+        recordDictationLifecycle(
+          take.lifecycle,
+          "delivery-barrier-open",
+          `waited=${Math.round(performance.now() - waitedFrom)}ms`,
+        );
+        // Only a take that owns the pill labels it: the pill draws stage text
+        // inside its loading presentation, and a detached take released that
+        // phase at stop. Writing the label anyway would either be invisible or
+        // land on the next recording's pill.
+        if (!take.detached) {
+          sendPillStageText(
+            intl.formatMessage({ defaultMessage: "Transcribing" }),
+          );
+        }
+        res = await finalizeCapturedTake(take);
+      } catch (error) {
+        const errorName = error instanceof Error ? ` [name=${error.name}]` : "";
+        getLogger().error(
+          `Error during dictation finalization: ${error}${errorName}`,
+        );
+        res = { shouldContinue: false, abortMessage: String(error) };
+      } finally {
+        // Kept registered until its typing has settled: a cancel that arrives
+        // while this take is still being typed into the field has to find it,
+        // or the cancel path has nothing to send `cancel_typing` at.
+        try {
+          if (take.retiresSurface) {
+            try {
+              take.session.cleanup();
+            } catch (error) {
+              getLogger().warning(
+                `Session cleanup failed after stop: ${error}`,
+              );
+            }
+            try {
+              await take.strategy.cleanup();
+            } catch (error) {
+              getLogger().warning(
+                `Strategy cleanup failed after stop: ${error}`,
+              );
+            }
+          }
+          // A timed-out take can still be typing into the field. Its slot is the
+          // next take's place in the insertion order, so it is given back only
+          // once that has stopped, and it is given back even if the wait fails.
+          await settleBeforeRelease(res.settles);
+          // That wait is bounded, so a hung handler can outlive it with the
+          // session still typing. Closing delivery is what keeps it out of the
+          // field -- the next take's words are already queued behind this
+          // slot -- while its answer still reaches History: the user did not
+          // cancel, and a transcript that arrived too late to be typed is still
+          // one they spoke.
+          take.deliveryClosed = true;
+          take.slot.release();
+        } finally {
+          takeRegistryRef.current.remove(take);
+        }
+      }
+      getLogger().info(
+        `dictation take ${take.sequence} finished: shouldContinue=${res.shouldContinue}, abortMessage=${res.abortMessage ?? "none"}`,
+      );
+      return res;
+    },
+    [finalizeCapturedTake, intl],
+  );
+
+  /**
+   * Report what a finished take produced, without owning the surface.
+   *
+   * History persistence is started here and never awaited: the pill has been
+   * idle since before this take began finalizing, so a start clicked during a
+   * slow save must not sit behind the disk write and the DB insert.
+   */
+  const reportStopOutcome = useCallback((res: RawStopResp) => {
+    if (res.abortMessage) {
+      playAlertSound();
+      runToast(
+        showToast({
+          message: res.abortMessage,
+          toastType: "error",
+          duration: 8_000,
+        }),
+      );
+    }
+    res.persist?.().catch((error: unknown) => {
+      getLogger().error(
+        `Deferred transcription persistence failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+  }, []);
+
+  /**
+   * Give back the agent turn that produced nothing.
+   *
+   * Agent mode leaves its session and strategy in place after a stop, because
+   * the conversation continues. A turn whose transcript was filtered out, or
+   * whose provider failed, is not continued: keeping the mode selected would
+   * refuse ordinary dictation until the panel is closed, and keeping the
+   * conversation would leave the next turn answering from the failed one.
+   * This is the teardown the abort path used to do for that result.
+   */
+  const discardAgentTurn = useCallback(() => {
+    const session = sessionRef.current;
+    const strategy = strategyRef.current;
+    sessionRef.current = null;
+    strategyRef.current = null;
+    try {
+      session?.cleanup();
+    } catch (error) {
+      getLogger().warning(
+        `Session cleanup failed after a failed turn: ${error}`,
+      );
+    }
+    try {
+      strategy?.cleanup().catch((error: unknown) => {
+        getLogger().warning(
+          `Strategy cleanup failed after a failed turn: ${error}`,
+        );
+      });
+    } catch (error) {
+      getLogger().warning(
+        `Strategy cleanup failed after a failed turn: ${error}`,
+      );
+    }
+    clearRecordingState();
+  }, [clearRecordingState]);
+
+  /**
+   * Give the recording surface back to the app.
+   *
+   * Everything here is synchronous and runs before the gate opens, so a click
+   * that the idle phase invites lands on a surface that is actually ready. The
+   * session and strategy are deliberately not cleaned up here: they belong to
+   * the take that is still finalizing, which is the whole point of the split.
+   */
+  const retireRecordingSurface = useCallback(() => {
+    sessionRef.current = null;
+    strategyRef.current = null;
+    audioIntakeSubscriptionFailedRef.current = false;
+    providerStartupRef.current = null;
+    // Invalidate the operation token so an in-flight start tail can never arm
+    // timers for this recording now that it has ended.
+    invalidateRecordingOperation();
+    // Timers must be cleared even when the transcribe chain fails or the
+    // watchdog fires, so no stale auto-stop can fire into the next session.
+    clearRecordingTimers();
+    // The take already read these; drop them so the next session cannot
+    // inherit this utterance's tone.
+    clearUtteranceToneSnapshots();
+    clearRecordingState();
+    // The controller goes idle before the gate opens, so a click that the pill
+    // invites from the idle phase published by `releaseStopGate` lands on an
+    // idle activation rather than a controller that is still stopping.
+    hardResetHotkeyState();
+  }, [
+    clearRecordingState,
+    clearRecordingTimers,
+    clearUtteranceToneSnapshots,
+    hardResetHotkeyState,
+    invalidateRecordingOperation,
+  ]);
+
+  /**
+   * Capture the stop and confirm the recording is still the live one.
+   *
+   * This is the only part of a stop the pill still waits on, and it ends where
+   * the microphone does: `stop_recording` has returned, the live intake is
+   * released, and every value the finalize path needs has been copied out of the
+   * refs. Anything slower than that belongs to the take.
+   *
+   * Apart from `beginDictationTake` so the take is built by a function that only
+   * has to decide what survived the waits: this one owns the audio and the refs,
+   * and answers with the failure the abort path owns when there is nothing to
+   * build. Both checks compare the locals with the live refs, because an abort
+   * clears the refs and tears the session down while the locals still point at
+   * it, and the capture and the provider startup are two windows it can land in.
+   */
+  const captureStopForTake = useCallback(async (): Promise<
+    | {
+        status: "captured";
+        audio: StopRecordingResponse;
+        context: Promise<StopContext>;
+        createdAt: string;
+        persistAllowedAtCapture: boolean;
+        session: TranscriptionSession;
+        strategy: BaseStrategy;
+        /**
+         * Seal this stop's live intake and give it back.
+         *
+         * The caller runs it once a provider that was still starting has
+         * settled, because the seal reads the offset the replay advances.
+         */
+        sealLiveAudio: () => boolean;
+      }
+    | { status: "failed"; message?: AbortMessage }
+  > => {
     const ownedAudioChunkUnlisten = audioChunkUnlistenRef.current;
     const ownedAudioIntake = audioIntakeRef.current;
-    const pendingProviderStartup = providerStartupRef.current;
-    const audioIntakeSubscriptionFailed =
-      audioIntakeSubscriptionFailedRef.current;
-    const recordingSessionKind = recordingSessionKindRef.current;
-    getLogger().info("Stopping recording");
-    clearRecordingTimers();
-    // The recording is over from here, so the dim is ended now rather than after
-    // transcription finishes below. A dim this recording started can still be in
-    // flight: it reads the system volume and writes the dimmed one, and a stop
-    // landing between the two has nothing to put back. Ending the dim here is
-    // what makes that dim give up, so it cannot apply after the stop with no
-    // restore following it.
-    systemVolumeDim.endRecording();
+    const refs = readCaptureRefs(sessionRef.current, strategyRef.current);
+    if (!refs) return { status: "failed" };
+    const { session, strategy } = refs;
 
-    try {
-      const { audio, context, createdAt, persistAllowedAtCapture } =
-        await captureStopRecordingInfo();
-      if (!audio) {
-        getLogger().warning("stopRecordingRaw: no audio data received");
-        return {
-          shouldContinue: false,
-          abortMessage: "No audio data received",
-        };
-      }
-      warnOfShortCapture(intl, audio);
-      if (pendingProviderStartup) {
-        await pendingProviderStartup.promise;
-      }
-      const audioIntakeDiscontinuous = sealAndCheckLiveAudioDiscontinuity(
-        recordingSessionKind,
+    const { audio, context, createdAt, persistAllowedAtCapture } =
+      await captureStopRecordingInfo();
+    if (!audio) {
+      getLogger().warning("captureStopForTake: no audio data received");
+      return {
+        status: "failed",
+        message: {
+          body: intl.formatMessage({
+            defaultMessage: "No audio data received",
+          }),
+        },
+      };
+    }
+    // The capture awaited the loading-phase IPC, and an abort can land in that
+    // window.
+    if (
+      !recordingStillLive(
+        session,
+        strategy,
+        sessionRef.current,
+        strategyRef.current,
+      )
+    ) {
+      getLogger().warning(
+        "captureStopForTake: the recording was aborted during capture",
+      );
+      return { status: "failed" };
+    }
+    warnOfShortCapture(intl, audio);
+    // Sealing is handed back rather than done here. A provider that is still
+    // connecting replays the chunks this recording buffered before it was
+    // ready, and that replay moves the offset the missing tail is measured
+    // against; sealing first would forward the whole waveform into a sink that
+    // is not installed yet and then replay it again. The caller seals once the
+    // start it was waiting for has settled, which is also the point the
+    // recording's own liveness is re-read at.
+    const sealLiveAudio = (): boolean => {
+      const discontinuous = sealAndCheckLiveAudioDiscontinuity(
+        recordingSessionKindRef.current,
         ownedAudioIntake,
         audio,
       );
-      sendPillStageText(intl.formatMessage({ defaultMessage: "Transcribing" }));
-      return await finalizeAndPostProcess({
+      releaseCapturedIntake(
+        audioChunkUnlistenRef,
+        audioIntakeRef,
+        ownedAudioChunkUnlisten,
+        ownedAudioIntake,
+      );
+      return discontinuous;
+    };
+    return {
+      status: "captured",
+      audio,
+      context,
+      createdAt,
+      persistAllowedAtCapture,
+      session,
+      strategy,
+      sealLiveAudio,
+    };
+  }, [captureStopRecordingInfo, intl]);
+
+  const beginDictationTake =
+    useCallback(async (): Promise<DictationTakeStart> => {
+      const pendingProviderStartup = providerStartupRef.current;
+      const audioIntakeSubscriptionFailed =
+        audioIntakeSubscriptionFailedRef.current;
+      const recordingSessionKind = recordingSessionKindRef.current;
+      const tones = utteranceTonesRef.current.read();
+      // Read once, at this take's own stop. Finalization uses these values
+      // instead of the live ones: a switch made while this take finalizes is a
+      // choice for the next recording, and letting it through would restyle
+      // text the user already spoke under the other mode.
+      const {
+        stylingModeAtStop,
+        liveSelectedToneId,
+        languageCode,
+        isAgentMode,
+        reviewBeforeInsert,
+      } = readOpeningTakeState(getAppState());
+      const { detached, retiresSurface } = readTakeShape(
+        isAgentMode,
+        reviewBeforeInsert,
+      );
+      const pipelineTrace = pipelineTraceRef.current;
+      const lifecycle = lifecycleLogRef.current.trace();
+      const clearGeneration = getLocalDataClearGeneration();
+
+      getLogger().info("Stopping recording");
+      clearRecordingTimers();
+      // The recording is over from here, so the dim is ended now rather than after
+      // transcription finishes below. A dim this recording started can still be in
+      // flight: it reads the system volume and writes the dimmed one, and a stop
+      // landing between the two has nothing to put back. Ending the dim here is
+      // what makes that dim give up, so it cannot apply after the stop with no
+      // restore following it.
+      systemVolumeDim.endRecording();
+
+      const captured = await captureStopForTake();
+      if (captured.status === "failed") return captured;
+      const { audio, context, createdAt, persistAllowedAtCapture } = captured;
+      const { session, strategy } = captured;
+
+      // The second window an abort can land in, and the one wait a stop cannot
+      // move behind the gate; the helper says why liveness is read after it.
+      const stillLive = () =>
+        recordingStillLive(
+          session,
+          strategy,
+          sessionRef.current,
+          strategyRef.current,
+        );
+      if (await startupCancelledTake(pendingProviderStartup, stillLive)) {
+        // The abort that cancelled this stop has already released the intake
+        // it owned, so there is nothing left here to seal.
+        return { status: "failed" };
+      }
+      // The seal belongs after that wait, not inside the capture: the audio
+      // this stop retained is measured against what the provider actually
+      // received, and a start still opening has not received it yet.
+      const audioIntakeDiscontinuous = captured.sealLiveAudio();
+
+      const take: DictationTake = {
+        slot: deliveryQueueRef.current.reserve(),
+        sequence: ++takeSequenceRef.current,
+        session,
+        strategy,
         audio,
         context,
         createdAt,
         persistAllowedAtCapture,
+        recordingSessionKind,
         audioIntakeSubscriptionFailed,
         audioIntakeDiscontinuous,
-        recordingSessionKind,
-      });
-    } catch (error) {
-      const errorName = error instanceof Error ? ` [name=${error.name}]` : "";
-      getLogger().error(`Error during stopRecording: ${error}${errorName}`);
-      clearUtteranceToneSnapshots();
-      return {
-        shouldContinue: false,
-        abortMessage: String(error),
+        tones,
+        liveSelectedToneId,
+        stylingModeAtStop,
+        languageCode,
+        pipelineTrace,
+        lifecycle,
+        isAgentMode,
+        reviewBeforeInsert,
+        clearGeneration,
+        detached,
+        cancelled: false,
+        deliveryClosed: false,
+        // Set once this take is past its barrier and may be typing; the cancel
+        // path reads it to decide whether the slot may be given back now.
+        delivering: false,
+        retiresSurface,
       };
-    } finally {
-      releaseAudioIntake(audioChunkUnlistenRef, ownedAudioChunkUnlisten);
-      if (audioIntakeRef.current === ownedAudioIntake) {
-        audioIntakeRef.current = null;
-      }
-      audioIntakeSubscriptionFailedRef.current = false;
-      // Phase convergence: every stop path (success, error, watchdog
-      // timeout) must return the pill to idle.
-      await sendPhaseToPill("idle");
-    }
-  }, [
-    captureStopRecordingInfo,
-    clearRecordingTimers,
-    clearUtteranceToneSnapshots,
-    finalizeAndPostProcess,
-    sendPhaseToPill,
-    systemVolumeDim,
-    intl,
-  ]);
+      // The take owns this strategy from here. Cancelling has to reach the
+      // delivery that is still ahead. A detached take draws no progress label,
+      // though it may publish idle when the pill is free: `markDetached` below
+      // suppresses the progress and stage labels this take would otherwise
+      // write, and `publishIdleForTake` decides the idle separately, only when
+      // no recording holds the pill.
+      // Delivery stops for either reason: the user's cancel, or the take's place
+      // in the field closing when it gave its slot back. Persistence reads
+      // `cancelled` alone, so a late transcript is still written to History.
+      strategy.setCancellationCheck(
+        () => take.cancelled || take.deliveryClosed,
+      );
+      if (detached) strategy.markDetached();
+      return { status: "captured", take };
+    }, [captureStopForTake, clearRecordingTimers, systemVolumeDim]);
 
   const stopRecording = useCallback(async () => {
-    if (isStoppingRef.current) {
+    if (stopGateRef.current.isHeld()) {
       getLogger().info("stopRecording skipped (already stopping)");
       return;
     }
@@ -2043,7 +3018,7 @@ export const DictationSideEffects = () => {
     }
 
     getLogger().info("stopRecording entered");
-    isStoppingRef.current = true;
+    lifecycleLogRef.current.record("stop-requested");
     setIsStopping(true);
     pipelineTraceRef.current = startPipelineTrace();
     markPipeline(pipelineTraceRef.current, "stopped");
@@ -2058,62 +3033,57 @@ export const DictationSideEffects = () => {
         currentAppToneId: null,
       }),
     );
-    let persistTranscript: (() => Promise<void>) | undefined;
-    try {
-      const res: RawStopResp = await stopRecordingRaw().catch(
-        (error): RawStopResp => {
-          getLogger().error(
-            `Error during stopRecording: ${error}${error instanceof Error ? ` [name=${error.name}, stack=${error.stack}]` : ""}`,
-          );
-          return {
-            shouldContinue: false,
-            abortMessage: String(error),
-          };
-        },
-      );
-      persistTranscript = res.persist;
 
-      getLogger().info(
-        `stopRecording result: shouldContinue=${res.shouldContinue}, abortMessage=${res.abortMessage ?? "none"}`,
-      );
-      if (!res.shouldContinue) {
-        await abortRecording(
-          res.abortMessage ? { body: res.abortMessage } : undefined,
+    // The ordering lives in `runDictationStop` so a test can execute it: the
+    // gate is held for the whole stop, a take that may detach hands off only
+    // after the pill is free, and every path releases the gate.
+    await runDictationStop<DictationTake, RawStopResp>({
+      holdGate: () => stopGateRef.current.hold(),
+      beginTake: beginDictationTake,
+      abortFailedStart: (message) => abortRecording(message as AbortMessage),
+      releaseGate: releaseStopGate,
+      publishIdle,
+      retireSurface: retireRecordingSurface,
+      retireSerialSurface: (shouldContinue) => {
+        // Agent mode keeps its session refs: the strategy carries the open
+        // conversation into the next turn. A turn that produced nothing is not
+        // that turn, and closes the conversation it was holding.
+        invalidateRecordingOperation();
+        clearRecordingTimers();
+        clearUtteranceToneSnapshots();
+        if (!shouldContinue) discardAgentTurn();
+        hardResetHotkeyState();
+      },
+      runTake: runDictationTake,
+      reportOutcome: reportStopOutcome,
+      onDetachedHandoff: () => {
+        lifecycleLogRef.current.record("finalize-detached");
+      },
+      onDetachedError: (error) => {
+        getLogger().error(`Detached dictation take failed: ${error}`);
+      },
+      onRetireError: (error) => {
+        getLogger().warning(`Detached surface retirement failed: ${error}`);
+      },
+      onCaptureError: (error) => {
+        getLogger().error(
+          `Error during stopRecording: ${error}${error instanceof Error ? ` [name=${error.name}, stack=${error.stack}]` : ""}`,
         );
-      }
-    } finally {
-      // Invalidate the operation token so an in-flight start tail can never arm
-      // timers for this recording now that it has ended. The dim is not guarded
-      // by this token: it retired at the top of `stopRecordingRaw`, where a stop
-      // becomes a stop rather than waiting for transcription first.
-      invalidateRecordingOperation();
-      // Timers must be cleared even when the transcribe chain fails or the
-      // watchdog fires, so no stale auto-stop can fire into the next session.
-      clearRecordingTimers();
-      hardResetHotkeyState();
-      isStoppingRef.current = false;
-      setIsStopping(false);
-      // Finalize has already read the snapshots. Drop them so a later
-      // session cannot inherit this utterance's tone if start is raced.
-      clearUtteranceToneSnapshots();
-    }
-    // History persistence runs only now that the gate above is open. The pill
-    // has shown idle since before storage began, so a start clicked during a
-    // slow save must not sit behind the disk write and the DB insert. The
-    // closure handles its own outcomes; the catch only keeps an unexpected
-    // rejection from going unhandled.
-    persistTranscript?.().catch((error: unknown) => {
-      getLogger().error(
-        `Deferred transcription persistence failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      },
     });
   }, [
     abortRecording,
+    beginDictationTake,
     clearRecordingTimers,
     clearUtteranceToneSnapshots,
     hardResetHotkeyState,
     invalidateRecordingOperation,
-    stopRecordingRaw,
+    discardAgentTurn,
+    publishIdle,
+    releaseStopGate,
+    reportStopOutcome,
+    retireRecordingSurface,
+    runDictationTake,
     setIsStopping,
     intl,
   ]);
@@ -2352,17 +3322,26 @@ export const DictationSideEffects = () => {
       claim: (operation: number) => void,
     ) => {
       const state = getAppState();
+      // The guard runs before the attempt opens: a start it refuses admitted
+      // nothing, and opening an attempt first took the live recording's trace
+      // away from the stop that recording is about to run.
       assertDictationStartAvailable(
         hasActiveTakeRef.current,
-        isStoppingRef.current,
+        stopGateRef.current.isHeld(),
         { current: state.activeRecordingMode, requested: mode },
       );
+      lifecycleLogRef.current.beginAttempt();
+      lifecycleLogRef.current.record("start-requested", `mode=${mode}`);
       const clearGeneration = getLocalDataClearGeneration();
       const operationId = ++recordingOperationRef.current;
+      // The recording that is starting, for the cancel prompt's identity. Taken
+      // here, before anything else in the start can suspend.
+      utteranceRef.current += 1;
       hasActiveTakeRef.current = true;
       let activeSession: TranscriptionSession | null = null;
       try {
         claim(operationId);
+        lifecycleLogRef.current.record("start-admitted", `op=${operationId}`);
         audioIntakeSubscriptionFailedRef.current = false;
         audioIntakeRef.current = null;
         const language = resolveDictationLanguage(requestedLanguage, state);
@@ -2375,6 +3354,11 @@ export const DictationSideEffects = () => {
         trackStartByMode(mode, requestedLanguage);
 
         const strategy = resolveRecordingStrategy(mode, strategyRef.current);
+        // Interim segments are inserted while they arrive, so this take must
+        // not paste over an earlier utterance whose transcript is still being
+        // produced. The barrier is the queue as it stands at start: it opens
+        // when every utterance that stopped before this one has delivered.
+        strategy.adoptDeliveryBarrier(deliveryQueueRef.current.tail());
 
         const validationError = strategy.validateAvailability();
         if (validationError) {
@@ -2527,7 +3511,12 @@ export const DictationSideEffects = () => {
           return;
         }
         const [, startRecordingResult] = await Promise.all([
-          strategy.setPhase("recording"),
+          // The recording phase goes through the bookkeeper like every other
+          // write to the pill: a failed idle retry issued before it must not
+          // land after it and store idle over a live recording.
+          orderExternalPhaseWrite(phaseBookkeeperRef.current, "recording", () =>
+            strategy.setPhase("recording"),
+          ),
           settleRecordingStart(
             invokeGuardedRecordingStart(preferredMicrophone, {
               onAdmission: (handle) => {
@@ -2610,7 +3599,7 @@ export const DictationSideEffects = () => {
               startupAudioBuffer.reset();
               audioForwardingReady = true;
             },
-            isStopping: () => isStoppingRef.current,
+            isStopping: () => stopGateRef.current.isHeld(),
             sendPillStageText,
             stopRecording,
             providerStartupRef,
@@ -2631,7 +3620,12 @@ export const DictationSideEffects = () => {
           return;
         }
 
-        await startedSession.onRecordingStart(sampleRate);
+        // The language is part of the recording: a take that outlives the pill
+        // must not be transcribed in whatever language is selected when its
+        // audio finally reaches the provider.
+        await startedSession.onRecordingStart(sampleRate, undefined, {
+          dictationLanguage: language,
+        });
 
         if (!isCurrentStart()) {
           getLogger().warning(
@@ -2722,17 +3716,35 @@ export const DictationSideEffects = () => {
     [],
   );
 
-  const promptCancelTranscription = useCallback(() => {
-    if (cancelPromptTimerRef.current) {
-      clearCancelPromptTimer();
-      runToast(dismissToast());
-      void abortRecording();
+  /**
+   * Cancel the work the prompt was opened for, and nothing else.
+   *
+   * The prompt outlives the moment it was opened in: five seconds is enough for
+   * the recording to end, the pill to go idle and the user to start the next
+   * one. Confirming after that used to cancel the *new* recording, because the
+   * handler asked what was live now instead of what the prompt was about. The
+   * utterance is that identity -- a start takes the next value, a stop does not
+   * -- so the prompt still reaches the take its recording produced, and stops
+   * reaching anything once the next recording begins.
+   */
+  const cancelPromptedWork = useCallback(() => {
+    const openedAt = cancelPromptUtteranceRef.current;
+    cancelPromptUtteranceRef.current = null;
+    if (openedAt === null || openedAt !== utteranceRef.current) {
       return;
     }
+    // Confirming reaches the recording when one is live and the unfinished
+    // take when the pill has already gone idle, so the words the user
+    // cancelled cannot still arrive.
+    void cancelDictationNow();
+  }, [cancelDictationNow]);
 
+  const openCancelPrompt = useCallback(() => {
     const CANCEL_PROMPT_DURATION = 5_000;
+    cancelPromptUtteranceRef.current = utteranceRef.current;
     cancelPromptTimerRef.current = setTimeout(() => {
       cancelPromptTimerRef.current = null;
+      cancelPromptUtteranceRef.current = null;
     }, CANCEL_PROMPT_DURATION);
 
     // Only a live-streaming provider already holds the audio at this point, so
@@ -2749,8 +3761,26 @@ export const DictationSideEffects = () => {
       duration: CANCEL_PROMPT_DURATION,
     }).catch((error) => {
       getLogger().error(`Failed to show cancel transcription toast: ${error}`);
+      cancelPromptUtteranceRef.current = null;
     });
   }, [intl]);
+
+  const promptCancelTranscription = useCallback(() => {
+    if (cancelPromptTimerRef.current) {
+      // The press is answered against the prompt that is open, so whether it is
+      // still that prompt's work decides what happens next: confirming it
+      // cancels that work, and a press about something newer closes the stale
+      // prompt and asks again instead of being spent on it.
+      const stillTheSameWork =
+        cancelPromptUtteranceRef.current === utteranceRef.current;
+      cancelPromptedWork();
+      clearCancelPromptTimer();
+      runToast(dismissToast());
+      if (!stillTheSameWork) openCancelPrompt();
+      return;
+    }
+    openCancelPrompt();
+  }, [cancelPromptedWork, openCancelPrompt]);
 
   useEffect(() => {
     const previous = new Set(
@@ -2846,7 +3876,11 @@ export const DictationSideEffects = () => {
 
   useHotkeyFire({
     actionName: CANCEL_TRANSCRIPTION_HOTKEY,
-    isDisabled: !isActiveSession || !isMainWindow,
+    // A finished recording leaves nothing for the shortcut to abort, but its
+    // take can still be transcribing; keeping the shortcut live for that window
+    // is what lets the user cancel words that have not landed yet.
+    isDisabled:
+      (!isActiveSession && unfinishedTakeCount === 0) || !isMainWindow,
     onFire: promptCancelTranscription,
   });
 
@@ -2897,7 +3931,7 @@ export const DictationSideEffects = () => {
     clearRecordingTimers();
     hardResetHotkeyState();
     releaseAudioIntake(audioChunkUnlistenRef);
-    void sendPhaseToPill("idle");
+    void publishIdle();
     if (hadTake) {
       void abortRecordingIntake(
         audioChunkUnlistenRef,
@@ -2997,10 +4031,10 @@ export const DictationSideEffects = () => {
   const getRecordingControlTarget = useCallback(() => {
     const session = sessionRef.current;
     const strategy = strategyRef.current;
-    if (!session || !strategy || isStoppingRef.current) return null;
+    if (!session || !strategy || stopGateRef.current.isHeld()) return null;
     const operation = recordingOperationRef.current;
     const isCurrent = () =>
-      !isStoppingRef.current &&
+      !stopGateRef.current.isHeld() &&
       operation === recordingOperationRef.current &&
       session === sessionRef.current &&
       strategy === strategyRef.current;
@@ -3079,7 +4113,7 @@ export const DictationSideEffects = () => {
 
   useTauriListen<void>("cancel-dictation", () => {
     if (!isMainWindow) return;
-    void abortRecording();
+    void cancelDictationNow();
   });
 
   useTauriListen<void>("pause-dictation", () => {
@@ -3095,28 +4129,75 @@ export const DictationSideEffects = () => {
   useToastAction(async (payload) => {
     if (payload.action === "confirm_cancel_transcription") {
       if (!isMainWindow) return;
-      await abortRecording();
+      // The same handler the shortcut uses, including its ownership check: the
+      // take outlives the recording, and the prompt outlives both.
+      cancelPromptedWork();
     }
   });
 
   useTauriListen<void>("on-click-dictate", () => {
+    if (!isMainWindow) return;
+    const log = lifecycleLogRef.current;
+    // Read live rather than from the last render: a native click does not wait
+    // for React to commit the stop that just released its gate, and a render
+    // that is one frame behind used to turn that click into nothing.
     const intent = resolvePillBodyClickIntent({
       isMainWindow,
-      isDictationInteractable,
+      isDictationInteractable: canAcceptDictationInput(),
       isPaused: isPausedRef.current,
     });
+    if (intent === "ignore") {
+      log.record("pill-click-received");
+      // The whole ordering of the utterance that refused the click is on this
+      // line, which is what a report of a dropped click needs.
+      log.record("pill-click-rejected", "dictation-not-interactable");
+      getLogger().warning(
+        `Pill click ignored: dictation is still stopping, locked, or under review (${log.format()})`,
+      );
+      return;
+    }
     if (intent === "resume") {
+      // Resuming continues the recording that is paused, so the click belongs
+      // to its trace and must not open a new attempt.
+      log.record("pill-click-received");
+      log.record("pill-click-accepted", `intent=${intent}`);
       logResumeFailure(resumeDictation());
       return;
     }
-    if (intent === "toggle") {
-      debouncedToggle("dictation", dictationController);
-    }
+    // A toggle click starts a take when nothing is recording, and stops one
+    // when something is. Only the starting click opens an attempt: opening one
+    // on a stop click would take the trace away from the recording it ends.
+    // The pill is already idle while the previous utterance is still finishing,
+    // so without this the click that starts the next take was filed with the
+    // utterance the user had just stopped.
+    const startsRecording = getAppState().activeRecordingMode === null;
+    if (startsRecording) log.beginAttempt();
+    log.record("pill-click-received");
+    // Scoped by the operation this click resolves to: the start that follows a
+    // stop can arrive inside the debounce window the stop opened, and it is a
+    // different press, not a repeat of it.
+    const toggled = debouncedToggle(
+      "dictation",
+      dictationController,
+      startsRecording ? "start" : "stop",
+    );
+    // A press the window drops is not an accepted one: the trace has to say so,
+    // or a report of a click that did nothing blames the wrong stage.
+    log.record(
+      toggled ? "pill-click-accepted" : "pill-click-suppressed",
+      `intent=${intent}`,
+    );
   });
 
   useTauriListen<void>("on-click-agent-talk", () => {
-    if (isMainWindow && isDictationInteractable) {
-      debouncedToggle("agent", agentController);
+    if (isMainWindow && canAcceptDictationInput()) {
+      // Same scoping as the dictation click: a stop and the start after it are
+      // two presses even when they share the debounce window.
+      debouncedToggle(
+        "agent",
+        agentController,
+        getAppState().activeRecordingMode === null ? "start" : "stop",
+      );
     }
   });
 
