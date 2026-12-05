@@ -13251,12 +13251,24 @@ static CAPTURE_LEASE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// resampled to 16 kHz. It closes the microphone again unless it was already
 /// held, so a one-off capture never leaves the mic running.
 fn capture_clip(
+    app: &AppHandle,
     warm: &dyn crate::platform::WarmCapture,
     duration: Duration,
 ) -> Result<Vec<f32>, String> {
     let _lease = CAPTURE_LEASE
         .lock()
         .map_err(|_| "the microphone is busy".to_owned())?;
+    // Check ownership under the lease. Activation holds this same lease while it
+    // installs its tap, so a check here cannot be raced by a start that slips in
+    // between the command guard and the capture and would then lose its tap to
+    // this clip's cleanup.
+    if app
+        .state::<crate::voice_activation::service::VoiceActivationState>()
+        .status()
+        != "Disabled"
+    {
+        return Err("Turn off voice activation before capturing a clip.".to_owned());
+    }
     let was_ready = warm.is_ready();
     if !was_ready {
         warm.warm_open(Duration::from_millis(200))?;
@@ -13346,6 +13358,7 @@ fn delete_sample_file(app: &AppHandle, id: &str) -> Result<(), String> {
 }
 
 async fn capture_and_match(
+    app: AppHandle,
     warm: Arc<dyn crate::platform::WarmCapture>,
     sidecar_url: String,
     model: String,
@@ -13354,7 +13367,7 @@ async fn capture_and_match(
 ) -> Result<(Vec<f32>, String, bool), String> {
     let duration = Duration::from_millis(duration_ms.clamp(1_500, 6_000));
     tauri::async_runtime::spawn_blocking(move || {
-        let samples = capture_clip(warm.as_ref(), duration)?;
+        let samples = capture_clip(&app, warm.as_ref(), duration)?;
         let transcriber =
             crate::voice_activation::client::HttpTranscriber::new(&sidecar_url, &model, "en")?;
         let (heard, detected) = match_phrase(&transcriber, &samples, &phrase)?;
@@ -13369,6 +13382,7 @@ async fn capture_and_match(
 #[tauri::command]
 #[specta::specta]
 pub async fn voice_activation_test_phrase(
+    app: AppHandle,
     warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
     service: State<'_, crate::voice_activation::service::VoiceActivationState>,
     args: VoiceActivationTestArgs,
@@ -13377,6 +13391,7 @@ pub async fn voice_activation_test_phrase(
         return Err("Turn off voice activation before testing a phrase.".to_owned());
     }
     let (_samples, heard, detected) = capture_and_match(
+        app.clone(),
         Arc::clone(&warm),
         args.sidecar_url,
         args.model,
@@ -13426,6 +13441,7 @@ pub async fn voice_activation_record_sample(
     // a sample outlive the wipe.
     let write_generation = crate::db::local_data_write_gate::current_write_generation();
     let (samples, heard, detected) = capture_and_match(
+        app.clone(),
         Arc::clone(&warm),
         args.sidecar_url,
         args.model,
