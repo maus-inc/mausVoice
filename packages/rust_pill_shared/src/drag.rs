@@ -766,37 +766,7 @@ impl DragController {
             } else {
                 (0.0, 0.0)
             };
-            if frame.reduced_motion {
-                self.edge_x = tx;
-                self.edge_y = ty;
-                self.edge_vx = 0.0;
-                self.edge_vy = 0.0;
-            } else if !(self.edge_x == tx
-                && self.edge_y == ty
-                && self.edge_vx == 0.0
-                && self.edge_vy == 0.0)
-            {
-                let (ex, evx) = crate::spring::spring_integrate(
-                    self.edge_x,
-                    self.edge_vx,
-                    tx,
-                    EDGE_SPRING_STIFFNESS,
-                    dt,
-                );
-                let (ey, evy) = crate::spring::spring_integrate(
-                    self.edge_y,
-                    self.edge_vy,
-                    ty,
-                    EDGE_SPRING_STIFFNESS,
-                    dt,
-                );
-                let close_x = (ex - tx).abs() < EDGE_SNAP_PX && evx.abs() < EDGE_SNAP_SPEED;
-                let close_y = (ey - ty).abs() < EDGE_SNAP_PX && evy.abs() < EDGE_SNAP_SPEED;
-                self.edge_x = if close_x { tx } else { ex };
-                self.edge_y = if close_y { ty } else { ey };
-                self.edge_vx = if close_x { 0.0 } else { evx };
-                self.edge_vy = if close_y { 0.0 } else { evy };
-            }
+            self.advance_edge_spring((tx, ty), dt, frame.reduced_motion);
             // The displacement may only move the window away from the
             // boundary, so it never crosses zero: zero is the drag map, and the
             // map is the constraint. On the left and top edges that means a
@@ -817,6 +787,56 @@ impl DragController {
             settled: false,
             requested,
         }
+    }
+
+    /// Ease the edge displacement toward `target`, snapping when it is close.
+    ///
+    /// Split out of `track_held` so the held-tracking path reads as the sequence
+    /// of decisions it is -- where the request points, what displacement it earns,
+    /// how far that has eased -- rather than carrying the spring's own arithmetic
+    /// inline. The behaviour is unchanged: reduced motion assigns, a displacement
+    /// already at rest on its target is left alone rather than re-integrated, and
+    /// the snap needs both a small distance and a small speed so a fast pass
+    /// through the target does not land as though it had settled.
+    fn advance_edge_spring(&mut self, target: (f64, f64), dt: f64, reduced_motion: bool) {
+        let (tx, ty) = target;
+        if reduced_motion {
+            self.edge_x = tx;
+            self.edge_y = ty;
+            self.edge_vx = 0.0;
+            self.edge_vy = 0.0;
+            return;
+        }
+        // Already resting on the target: integrating would move it off for a
+        // frame and then back, which is a visible twitch on a pill that is
+        // supposed to be still.
+        if self.edge_x == tx
+            && self.edge_y == ty
+            && self.edge_vx == 0.0
+            && self.edge_vy == 0.0
+        {
+            return;
+        }
+        let (ex, evx) = crate::spring::spring_integrate(
+            self.edge_x,
+            self.edge_vx,
+            tx,
+            EDGE_SPRING_STIFFNESS,
+            dt,
+        );
+        let (ey, evy) = crate::spring::spring_integrate(
+            self.edge_y,
+            self.edge_vy,
+            ty,
+            EDGE_SPRING_STIFFNESS,
+            dt,
+        );
+        let close_x = (ex - tx).abs() < EDGE_SNAP_PX && evx.abs() < EDGE_SNAP_SPEED;
+        let close_y = (ey - ty).abs() < EDGE_SNAP_PX && evy.abs() < EDGE_SNAP_SPEED;
+        self.edge_x = if close_x { tx } else { ex };
+        self.edge_y = if close_y { ty } else { ey };
+        self.edge_vx = if close_x { 0.0 } else { evx };
+        self.edge_vy = if close_y { 0.0 } else { evy };
     }
 
     /// One frame of the release settle: a critically damped spring toward the
@@ -980,6 +1000,58 @@ mod tests {
     use super::*;
 
     const FRAME_DT: f64 = 1.0 / 60.0;
+
+    /// Reduced motion assigns the displacement rather than easing to it.
+    ///
+    /// The preference exists to remove the elastic behaviour, so a displacement
+    /// that springs into place is the one thing it must not do. Speed goes to
+    /// zero with it: a leftover velocity would carry the window past the target
+    /// on the next frame even though nothing was integrated.
+    #[test]
+    fn reduced_motion_assigns_the_edge_displacement_without_springing() {
+        let mut drag = DragController::new();
+        drag.edge_x = 4.0;
+        drag.edge_vx = -12.0;
+        drag.advance_edge_spring((9.0, -3.0), FRAME_DT, true);
+        assert_eq!((drag.edge_x, drag.edge_y), (9.0, -3.0));
+        assert_eq!((drag.edge_vx, drag.edge_vy), (0.0, 0.0));
+    }
+
+    /// A displacement already resting on its target is not integrated again.
+    ///
+    /// The guard is what keeps a stationary pill stationary: integrating a
+    /// settled spring moves it a fraction of a pixel off the target and back on
+    /// the next frame, which the eye reads as a twitch on a window that is
+    /// supposed to be held still against the edge.
+    #[test]
+    fn a_settled_displacement_is_left_alone() {
+        let mut drag = DragController::new();
+        drag.edge_x = 5.0;
+        drag.edge_y = -2.0;
+        drag.edge_vx = 0.0;
+        drag.edge_vy = 0.0;
+        drag.advance_edge_spring((5.0, -2.0), FRAME_DT, false);
+        assert_eq!((drag.edge_x, drag.edge_y), (5.0, -2.0));
+        assert_eq!((drag.edge_vx, drag.edge_vy), (0.0, 0.0));
+    }
+
+    /// A moving displacement lands exactly on its target and stops.
+    ///
+    /// The snap needs a small distance *and* a small speed, so this also pins the
+    /// half a naive `abs()`-only check would miss: a fast pass through the target
+    /// must not be recorded as settled, or the window stops mid-flight and the
+    /// displacement is left where the pointer no longer is.
+    #[test]
+    fn a_displacement_closes_on_its_target_and_stops() {
+        let mut drag = DragController::new();
+        drag.edge_vx = 0.0;
+        drag.edge_vy = 0.0;
+        for _ in 0..600 {
+            drag.advance_edge_spring((20.0, 0.0), FRAME_DT, false);
+        }
+        assert_eq!((drag.edge_x, drag.edge_y), (20.0, 0.0));
+        assert_eq!((drag.edge_vx, drag.edge_vy), (0.0, 0.0));
+    }
 
     #[test]
     fn rescaling_the_grab_keeps_the_grabbed_point_under_the_pointer() {
