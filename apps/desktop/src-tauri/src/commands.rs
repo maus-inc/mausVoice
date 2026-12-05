@@ -363,6 +363,12 @@ pub fn encode_recorded_audio(samples: &[f32], sample_rate: u32) -> Vec<u8> {
 /// 32-bit constant and the last sample to have an odd bit pattern.
 pub const CAPTURE_TRAILER_MAGIC: u32 = 0x4341_5054;
 
+/// Marks the 16-byte trailer a voice stop appends after the capture trailer:
+/// `[trimmed_samples: u32 LE][0: u32][0: u32][magic: u32 LE]`. The value is the
+/// number of samples the stop phrase removed from the tail, so the live intake
+/// can tell that intentional trim from a capture gap.
+pub const TRIM_TRAILER_MAGIC: u32 = 0x5452_494D;
+
 /// Set in the trailer's flags word when the host reported the stream gone.
 ///
 /// One bit rather than a string: the token is a closed set, the frontend only
@@ -3988,7 +3994,7 @@ fn encode_recording_result(
             } else {
                 rate
             };
-            Ok(encode_recorded_audio_with_capture(
+            let mut bytes = encode_recorded_audio_with_capture(
                 &result.audio.samples,
                 header,
                 result
@@ -4002,7 +4008,14 @@ fn encode_recording_result(
                     .as_millis()
                     .min(u128::from(u32::MAX)) as u32,
                 result.metrics.capture_fault.as_deref(),
-            ))
+            );
+            if result.audio.trimmed_samples > 0 {
+                bytes.extend_from_slice(&result.audio.trimmed_samples.to_le_bytes());
+                bytes.extend_from_slice(&0u32.to_le_bytes());
+                bytes.extend_from_slice(&0u32.to_le_bytes());
+                bytes.extend_from_slice(&TRIM_TRAILER_MAGIC.to_le_bytes());
+            }
+            Ok(bytes)
         }
         None => Ok(encode_recorded_audio(&[], 0)),
     }
@@ -8285,6 +8298,7 @@ mod tests {
                     audio: crate::domain::RecordedAudio {
                         samples: vec![0.5, -1.0],
                         sample_rate: 48000,
+                        trimmed_samples: 0,
                     },
                     capture_failed: false,
                 })
@@ -8407,6 +8421,7 @@ mod tests {
                     audio: crate::domain::RecordedAudio {
                         samples: vec![0.5],
                         sample_rate: 16_000,
+                        trimmed_samples: 0,
                     },
                     capture_failed: true,
                 })
@@ -8589,6 +8604,7 @@ mod tests {
                     audio: crate::domain::RecordedAudio {
                         samples: vec![0.5],
                         sample_rate: 16000,
+                        trimmed_samples: 0,
                     },
                     capture_failed: self.partial,
                 })
@@ -8640,6 +8656,7 @@ mod tests {
             audio: crate::domain::RecordedAudio {
                 samples: vec![0.5],
                 sample_rate: 16_000,
+                trimmed_samples: 0,
             },
             capture_failed: true,
         };
@@ -8649,6 +8666,32 @@ mod tests {
             0x8000_0000 | 16_000
         );
         assert_eq!(&encoded[4..], &0.5_f32.to_le_bytes());
+    }
+
+    #[test]
+    fn trim_trailer_carries_the_intentional_trim() {
+        let result = crate::domain::RecordingResult {
+            metrics: crate::domain::RecordingMetrics {
+                duration: std::time::Duration::ZERO,
+                has_live_samples: false,
+                expected_duration: std::time::Duration::ZERO,
+                capture_fault: None,
+                size_bytes: 8,
+            },
+            audio: crate::domain::RecordedAudio {
+                samples: vec![0.5, -1.0],
+                sample_rate: 16_000,
+                trimmed_samples: 400,
+            },
+            capture_failed: false,
+        };
+        let encoded = encode_recording_result(Some(result)).unwrap();
+        assert_eq!(encoded.len(), 4 + 2 * 4 + 16);
+        assert_eq!(u32::from_le_bytes(encoded[12..16].try_into().unwrap()), 400);
+        assert_eq!(
+            u32::from_le_bytes(encoded[24..28].try_into().unwrap()),
+            TRIM_TRAILER_MAGIC
+        );
     }
 
     #[test]
@@ -8780,6 +8823,7 @@ mod tests {
                 audio: RecordedAudio {
                     samples,
                     sample_rate: 16_000,
+                    trimmed_samples: 0,
                 },
             }))
             .unwrap();
@@ -12959,6 +13003,7 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
                     audio: crate::domain::RecordedAudio {
                         samples: Vec::new(),
                         sample_rate: 16_000,
+                        trimmed_samples: 0,
                     },
                     capture_failed: false,
                 })

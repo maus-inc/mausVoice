@@ -357,8 +357,9 @@ pub trait Recorder: Send + Sync {
         level_callback: Option<LevelCallback>,
         chunk_callback: Option<ChunkCallback>,
     ) -> Result<(), Box<dyn std::error::Error>>;
-    /// Start a recording, dropping samples before `keep_from_sample` in the
-    /// 16 kHz recognition timeline from the adopted warm seed.
+    /// Start a recording, dropping samples before `keep_from_sample`, an offset
+    /// in capture-rate samples on the sink's native stream timeline (not the
+    /// 16 kHz recognition timeline).
     fn start_with_trim(
         &self,
         level_callback: Option<LevelCallback>,

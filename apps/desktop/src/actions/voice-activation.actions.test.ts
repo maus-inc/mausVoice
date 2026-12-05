@@ -118,8 +118,9 @@ const sampleRecord = (id: string, createdAt: number) => ({
 });
 
 const persistPreferences = () => {
-  vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+  vi.mocked(updateUserPreferences).mockImplementation((update) => {
     update(mocks.state.userPrefs as never);
+    return Promise.resolve();
   });
 };
 
@@ -191,9 +192,10 @@ describe("voice activation samples", () => {
       voiceActivationRetainSamples: true,
       voiceActivationSamples: JSON.stringify([sampleRecord("keep", 0)]),
     };
-    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+    vi.mocked(updateUserPreferences).mockImplementation((update) => {
       calls.push("save");
       update(mocks.state.userPrefs as never);
+      return Promise.resolve();
     });
     mocks.invoke.mockImplementation((...args: unknown[]) => {
       calls.push(String(args[0]));

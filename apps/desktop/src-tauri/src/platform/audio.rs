@@ -3257,6 +3257,7 @@ mod cpal_impl {
         // everything from there on, so the stop phrase itself never reaches
         // transcription. A boundary at or before the buffer start is left alone:
         // it cannot belong to this take.
+        let mut trimmed_samples = 0u32;
         if let Some(keep_to) = keep_to_sample {
             if keep_to > recording.buffer_origin {
                 let index = crate::voice_activation::boundary::trailing_keep(
@@ -3264,6 +3265,7 @@ mod cpal_impl {
                     keep_to,
                 );
                 if index < samples.len() {
+                    trimmed_samples = (samples.len() - index) as u32;
                     samples.truncate(index);
                 }
             }
@@ -3282,6 +3284,7 @@ mod cpal_impl {
             audio: RecordedAudio {
                 samples,
                 sample_rate,
+                trimmed_samples,
             },
         }
     }
@@ -3305,6 +3308,7 @@ mod cpal_impl {
                     audio: RecordedAudio {
                         samples: Vec::new(),
                         sample_rate: 0,
+                        trimmed_samples: 0,
                     },
                     metrics: RecordingMetrics {
                         duration: Duration::ZERO,
@@ -5274,14 +5278,19 @@ mod cpal_impl {
             let expected = Duration::from_secs(1);
             let sealed = seal_capture_audio(&build(1000, 0), None, expected, Some(600));
             assert_eq!(sealed.audio.samples.len(), 600);
+            assert_eq!(sealed.audio.trimmed_samples, 400);
             let sealed = seal_capture_audio(&build(1000, 200), None, expected, Some(600));
             assert_eq!(sealed.audio.samples.len(), 400);
+            assert_eq!(sealed.audio.trimmed_samples, 600);
             let sealed = seal_capture_audio(&build(1000, 0), None, expected, Some(5_000));
             assert_eq!(sealed.audio.samples.len(), 1000);
+            assert_eq!(sealed.audio.trimmed_samples, 0);
             let sealed = seal_capture_audio(&build(1000, 1000), None, expected, Some(600));
             assert_eq!(sealed.audio.samples.len(), 1000);
+            assert_eq!(sealed.audio.trimmed_samples, 0);
             let sealed = seal_capture_audio(&build(1000, 0), None, expected, None);
             assert_eq!(sealed.audio.samples.len(), 1000);
+            assert_eq!(sealed.audio.trimmed_samples, 0);
         }
 
         #[test]
