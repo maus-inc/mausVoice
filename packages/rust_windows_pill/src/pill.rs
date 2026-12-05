@@ -5025,7 +5025,8 @@ mod monitor_query_tests {
 
 #[cfg(test)]
 mod boundary_window_tests {
-    use super::{is_boundary_window, is_desktop_class};
+    use super::{is_boundary_window, is_desktop_class, rect_holds_point};
+    use windows::Win32::Foundation::{POINT, RECT};
 
     /// The property the walk turns on.
     ///

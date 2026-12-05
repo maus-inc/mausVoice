@@ -2263,7 +2263,7 @@ mod cover_verdict_tests {
             Some(OWN),
             CLIENT,
             (0, 0, 800, 600),
-            (10.0, 10.0),
+            (10.0, 10.0, 1.0, 1.0),
             false,
         );
         assert!(cover.is_some());
@@ -2278,7 +2278,7 @@ mod cover_verdict_tests {
             Some(OWN),
             CLIENT,
             (0, 0, 800, 600),
-            (10.0, 10.0),
+            (10.0, 10.0, 1.0, 1.0),
             true,
         );
         assert!(cover.unwrap().is_shell);
@@ -2294,7 +2294,7 @@ mod cover_verdict_tests {
             Some(CLIENT),
             CLIENT,
             (0, 0, 800, 600),
-            (10.0, 10.0),
+            (10.0, 10.0, 1.0, 1.0),
             false,
         );
         assert!(none.is_none());
@@ -2308,7 +2308,7 @@ mod cover_verdict_tests {
             Some(OWN),
             CLIENT,
             (0, 0, 800, 600),
-            (900.0, 10.0),
+            (900.0, 10.0, 1.0, 1.0),
             false,
         );
         assert!(none.is_none());
@@ -2324,7 +2324,7 @@ mod cover_verdict_tests {
             Some(OWN),
             CLIENT,
             (0, 0, 200, 100),
-            (10.0, 10.0),
+            (10.0, 10.0, 1.0, 1.0),
             false,
         );
         assert!(none.is_none());
@@ -2332,7 +2332,15 @@ mod cover_verdict_tests {
 
     #[test]
     fn an_unreadable_candidate_does_not_stop_the_walk() {
-        assert!(cover_verdict(None, Some(OWN), CLIENT, (0, 0, 1, 1), (0.0, 0.0), false).is_none());
+        assert!(cover_verdict(
+            None,
+            Some(OWN),
+            CLIENT,
+            (0, 0, 1, 1),
+            (0.0, 0.0, 1.0, 1.0),
+            false
+        )
+        .is_none());
     }
 }
 
