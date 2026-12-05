@@ -206,10 +206,18 @@ const prepareLocalModel = async (): Promise<PreparedModel | null> => {
   });
   if (!modelStatus.downloaded || !modelStatus.valid) {
     try {
-      await sidecar.downloadModel({
+      const status = await sidecar.downloadModel({
         model: VOICE_ACTIVATION_MODEL,
         preferGpu: false,
       });
+      // A paused or cancelled download returns null; starting the worker on an
+      // unusable model would report activation as enabled with nothing behind it.
+      if (!status) {
+        getLogger().warning(
+          `Voice activation could not prepare the ${VOICE_ACTIVATION_MODEL} model: the download did not complete`,
+        );
+        return null;
+      }
     } catch (error) {
       getLogger().warning(
         `Voice activation could not prepare the ${VOICE_ACTIVATION_MODEL} model: ${error}`,

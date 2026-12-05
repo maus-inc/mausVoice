@@ -821,10 +821,13 @@ function useVoiceActivationDeviceRebind(
   prefsLoaded: boolean,
   preferredMicrophone: string | null,
   isRecording: boolean,
+  ownsDevice: boolean,
 ) {
   const deviceRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    if (!prefsLoaded || !enabled) {
+    // Only the main window restarts the shared worker. A composer window that
+    // changes its device must not stop a take the main window owns.
+    if (!ownsDevice || !prefsLoaded || !enabled) {
       deviceRef.current = preferredMicrophone;
       return;
     }
@@ -1006,6 +1009,7 @@ export const MicrophoneReadinessSideEffects = () => {
     prefsLoaded,
     preferredMicrophone,
     isRecording,
+    ownsDevice,
   );
 
   return null;

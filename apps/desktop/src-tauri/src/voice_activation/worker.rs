@@ -559,14 +559,19 @@ fn phrase_span_seconds(
     normalized: &str,
     phrase: &str,
 ) -> Option<(f64, f64)> {
+    if let Some((start, end)) = phrase_span_tokens(&segment.tokens, phrase) {
+        return Some((f64::from(start), f64::from(end)));
+    }
+    // Only a segment with no timings at all may place its boundary from the
+    // character fraction. When timed tokens exist but do not match the phrase,
+    // refuse the boundary: trimming dictated audio from a text guess can cut the
+    // user's speech, so the wake or stop is simply not taken.
+    if !segment.tokens.is_empty() {
+        return None;
+    }
     let duration =
         segment.end_sample.saturating_sub(segment.start_sample) as f64 / f64::from(TARGET_RATE);
-    phrase_span_tokens(&segment.tokens, phrase)
-        .map(|(start, end)| (f64::from(start), f64::from(end)))
-        .or_else(|| {
-            phrase_span_fraction(normalized, phrase)
-                .map(|(start, end)| (start * duration, end * duration))
-        })
+    phrase_span_fraction(normalized, phrase).map(|(start, end)| (start * duration, end * duration))
 }
 
 fn span_to_sample(segment: &VoiceActivationSegment, seconds: f64) -> u64 {
@@ -793,9 +798,30 @@ fn publish(
 #[cfg(test)]
 mod tests {
     use super::{
-        map_device, prune_maps, should_recover, ChunkMap, FailureCounter, UnavailableReason,
-        VaState,
+        map_device, phrase_span_seconds, prune_maps, should_recover, ChunkMap, FailureCounter,
+        UnavailableReason, VaState, VoiceActivationSegment,
     };
+
+    #[test]
+    fn phrase_span_seconds_refuses_a_fraction_when_timed_tokens_do_not_match() {
+        use crate::voice_activation::client::VoiceActivationToken;
+        let segment = VoiceActivationSegment {
+            start_sample: 0,
+            end_sample: 32_000,
+            text: "hey maus write notes".to_string(),
+            tokens: vec![VoiceActivationToken {
+                text: "unrelated".to_string(),
+                start: 0.0,
+                end: 0.5,
+            }],
+        };
+        // Timed tokens exist but do not match, so no destructive boundary may be
+        // placed from the character fraction.
+        assert_eq!(
+            phrase_span_seconds(&segment, "hey maus write notes", "hey maus"),
+            None
+        );
+    }
 
     fn map(sidecar_start: u64, sidecar_len: u64, device_start: u64, device_len: u64) -> ChunkMap {
         ChunkMap {

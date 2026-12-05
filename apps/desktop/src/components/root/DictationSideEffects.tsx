@@ -2575,7 +2575,6 @@ export const DictationSideEffects = () => {
     ) => {
       const keepFromSample = voiceTake.keepFromSample;
       const voiceActivated = voiceTake.activated;
-      takeVoiceActivatedRef.current = voiceActivated;
       const state = getAppState();
       const activationPreferences = getMyUserPreferences(state);
       const activationPhrases = voiceActivated
@@ -2588,12 +2587,17 @@ export const DictationSideEffects = () => {
             ),
           }
         : null;
-      takeActivationPhrasesRef.current = activationPhrases;
       assertDictationStartAvailable(
         hasActiveTakeRef.current,
         isStoppingRef.current,
         { current: state.activeRecordingMode, requested: mode },
       );
+      // Assign only once admission succeeds. A competing start that the guard
+      // rejects (for example an additional-language hotkey passing NO_VOICE_TAKE)
+      // must not clear the active take's voice origin and phrases, or its final
+      // phrase trim would be skipped and the stop command kept in the transcript.
+      takeVoiceActivatedRef.current = voiceActivated;
+      takeActivationPhrasesRef.current = activationPhrases;
       const clearGeneration = getLocalDataClearGeneration();
       const operationId = ++recordingOperationRef.current;
       hasActiveTakeRef.current = true;
