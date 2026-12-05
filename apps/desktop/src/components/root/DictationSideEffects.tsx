@@ -196,6 +196,7 @@ import {
   createDictationLifecycleLog,
   recordDictationLifecycle,
   type DictationLifecycleEvent,
+  type DictationLifecycleLog,
   type DictationLifecycleTrace,
 } from "../../utils/dictation-lifecycle";
 import { resolvePillWindowSize } from "../../utils/pill-window-size.utils";
@@ -669,6 +670,27 @@ export const createPhaseBookkeeper = (): PhaseBookkeeper => {
     isIdleSettled: () => lastIssued === "idle" && lastSent === "idle",
     isIdleInFlight: () => lastIssued === "idle" && inFlight.has(issued),
   };
+};
+
+/**
+ * Record one step of an idle request on the trace that owns it.
+ *
+ * An idle asked for by a finished take belongs to that take's trace, not to
+ * whichever recording owns the log by the time it is published: the handoff
+ * timing it writes is the take's, and putting it on the next recording would
+ * charge that recording for a phase it never asked for. Requests with no take
+ * behind them -- the heartbeat, the gate release, the abort -- write to the log.
+ */
+const recordIdleStep = (
+  trace: DictationLifecycleTrace | null | undefined,
+  log: DictationLifecycleLog,
+  event: DictationLifecycleEvent,
+): void => {
+  if (trace) {
+    recordDictationLifecycle(trace, event);
+    return;
+  }
+  log.record(event);
 };
 
 export type PostTranscriptInput = {
@@ -1706,27 +1728,17 @@ export const DictationSideEffects = () => {
    */
   const publishIdle = useCallback(
     async (trace?: DictationLifecycleTrace | null) => {
-      // An idle asked for by a finished take belongs to that take's trace, not
-      // to whichever recording owns the log by the time it is published: the
-      // handoff timing it writes is the take's, and putting it on the next
-      // recording would charge that recording for a phase it never asked for.
-      const recordStep = (event: DictationLifecycleEvent) => {
-        if (trace) {
-          recordDictationLifecycle(trace, event);
-          return;
-        }
-        lifecycleLogRef.current.record(event);
-      };
-      recordStep("idle-requested");
+      const log = lifecycleLogRef.current;
+      recordIdleStep(trace, log, "idle-requested");
       if (stopGateRef.current.requestIdle() === "defer") {
-        recordStep("idle-deferred");
+        recordIdleStep(trace, log, "idle-deferred");
         return;
       }
       // `set_phase` is dispatched before this returns, and the phase bookkeeper
       // records it as the last phase sent, so the step is true once issued. A
       // failed write retries and logs inside `sendPhaseToPill`.
       const publishing = sendPhaseToPill("idle");
-      recordStep("idle-published");
+      recordIdleStep(trace, log, "idle-published");
       await publishing;
     },
     [sendPhaseToPill],

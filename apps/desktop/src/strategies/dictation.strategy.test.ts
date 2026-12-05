@@ -1498,14 +1498,14 @@ describe("DictationStrategy backlog lifecycle", () => {
   it("stops an interim paste cancelled while the target probe is pending", async () => {
     // A detached take's generation is frozen until its finalization ends, so a
     // cancel that lands during the probe cannot be seen by the generation check.
-    const probeStarted = deferred<void>();
+    const probeStarted = deferred<true>();
     const probeGate = deferred<"editable">();
     invokeMock.mockImplementation((command: string) => {
       if (command === "check_focused_paste_target") {
-        probeStarted.resolve();
+        probeStarted.resolve(true);
         return probeGate.promise;
       }
-      return Promise.resolve(undefined);
+      return Promise.resolve();
     });
     routeTranscriptOutputMock.mockClear();
     const strategy = new DictationStrategy();

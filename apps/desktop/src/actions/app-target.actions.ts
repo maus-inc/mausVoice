@@ -124,6 +124,17 @@ type AppTargetChanges = Partial<
   >
 >;
 
+/**
+ * Whether the row already holds the value this write would store.
+ *
+ * Compared at the write, not at the request: see `skipWhenUnchanged`.
+ */
+const alreadyHolds = (
+  existing: AppTarget,
+  changes: AppTargetChanges,
+  field: keyof AppTargetChanges,
+): boolean => (existing[field] ?? null) === (changes[field] ?? null);
+
 const updateAppTarget = (
   id: string,
   changes: AppTargetChanges,
@@ -149,11 +160,11 @@ const updateAppTarget = (
       );
       return false;
     }
-    if (skipWhenUnchanged) {
-      const field = skipWhenUnchanged;
-      if ((existing[field] ?? null) === (changes[field] ?? null)) {
-        return false;
-      }
+    if (
+      skipWhenUnchanged &&
+      alreadyHolds(existing, changes, skipWhenUnchanged)
+    ) {
+      return false;
     }
     await persistAppTarget(
       {

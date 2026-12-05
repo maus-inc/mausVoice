@@ -65,12 +65,14 @@ describe("dictation delivery queue", () => {
 
     let secondOpened = false;
     let thirdOpened = false;
-    void second.barrier.then(() => {
-      secondOpened = true;
-    });
-    void third.barrier.then(() => {
-      thirdOpened = true;
-    });
+    const observed = Promise.all([
+      second.barrier.then(() => {
+        secondOpened = true;
+      }),
+      third.barrier.then(() => {
+        thirdOpened = true;
+      }),
+    ]);
     second.release();
     await settle();
     expect(secondOpened).toBe(false);
@@ -88,7 +90,8 @@ describe("dictation delivery queue", () => {
 
     second.release();
     third.release();
-    await settle();
+    // Every barrier has opened by here, so this settles rather than waits.
+    await observed;
     expect(queue.pending()).toBe(0);
   });
 
