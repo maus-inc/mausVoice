@@ -505,33 +505,38 @@ describe("detached finalize", () => {
     expect(body).not.toContain("await input.sendIdle();");
   });
 
-  it("does not take a late language answer for a recording that lost the surface", () => {
-    // Reading the keyboard layout is an await. An abort followed by a new start
-    // can land inside it, and the older answer must not become the language the
-    // newer take is transcribed in.
+  it("stops a start whose surface was taken while its language was resolved", () => {
+    // Reading the keyboard layout is an await. An abort, a clear or a new start
+    // can land inside it, and the older start must not go on to write the mode,
+    // the override, or its place in the delivery queue.
     const start = bodyBetween(
-      "const language = resolveDictationLanguage(requestedLanguage, state);",
-      "else if (!requestedLanguage) draft.local.lastDictatedAt = Date.now();",
+      "const resolvedLanguage =",
+      "trackStartByMode(mode, requestedLanguage);",
     );
-    expect(start).toContain("const resolvedLanguage =");
     expect(start).toContain(
       "await resolveConcreteDictationLanguage(language);",
     );
-    const operation = start.indexOf(
-      "operationId === recordingOperationRef.current",
-    );
-    const clear = start.indexOf("attemptSurvivedNoClear(clearGeneration)");
-    const write = start.indexOf(
-      "recordingLanguageRef.current = resolvedLanguage",
-    );
-    expect(operation).toBeGreaterThanOrEqual(0);
-    expect(clear).toBeGreaterThan(operation);
-    expect(write).toBeGreaterThan(clear);
-    // The mode and language override are startup side effects too: writing them
-    // from a superseded start marked an aborted recording live.
+    expect(start).toContain("operationId !== recordingOperationRef.current");
+    expect(start).toContain("!attemptSurvivedNoClear(clearGeneration)");
+    const guard = start.indexOf("!attemptSurvivedNoClear(clearGeneration)");
+    const stop = start.indexOf("return;");
     const mode = start.indexOf("draft.activeRecordingMode = mode;");
-    expect(mode).toBeGreaterThan(write);
-    expect(start.slice(0, write).lastIndexOf("if (")).toBeGreaterThanOrEqual(0);
+    const override = start.indexOf(
+      "draft.dictationLanguageOverride = language;",
+    );
+    expect(stop).toBeGreaterThan(guard);
+    expect(mode).toBeGreaterThan(stop);
+    expect(override).toBeGreaterThan(stop);
+    // The flag this start took is given back when the operation is still ours
+    // (a clear ended it). A newer start owns it and keeps it.
+    const release = start.indexOf("hasActiveTakeRef.current = false;");
+    expect(release).toBeGreaterThan(guard);
+    expect(release).toBeLessThan(mode);
+    expect(
+      start
+        .slice(0, release)
+        .lastIndexOf("operationId === recordingOperationRef.current"),
+    ).toBeGreaterThan(guard);
   });
 
   it("files a take under the utterance that produced it", () => {

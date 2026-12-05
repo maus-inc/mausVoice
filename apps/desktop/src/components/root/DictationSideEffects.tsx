@@ -3448,12 +3448,28 @@ export const DictationSideEffects = () => {
         // the language of the recording that actually owns the surface.
         const resolvedLanguage =
           await resolveConcreteDictationLanguage(language);
+        // The await above is a place an abort, a clear, or the next start can
+        // land. If one did, this start stops here: writing the mode marked an
+        // aborted recording live, the override described a recording that never
+        // opened, and the strategy below would adopt this start's place in the
+        // queue. Whatever replaced it owns those refs already.
         if (
-          operationId === recordingOperationRef.current &&
-          attemptSurvivedNoClear(clearGeneration)
+          operationId !== recordingOperationRef.current ||
+          !attemptSurvivedNoClear(clearGeneration)
         ) {
-          recordingLanguageRef.current = resolvedLanguage;
+          getLogger().warning(
+            "Recording start superseded while resolving its language",
+          );
+          // Give back what this start took. A newer start owns the flag by now,
+          // and must keep it; when the operation is still ours, a clear is what
+          // ended this start, and leaving the flag set would refuse the next
+          // press as if a recording were running.
+          if (operationId === recordingOperationRef.current) {
+            hasActiveTakeRef.current = false;
+          }
+          return;
         }
+        recordingLanguageRef.current = resolvedLanguage;
         produceAppState((draft) => {
           draft.activeRecordingMode = mode;
           draft.dictationLanguageOverride = language;
