@@ -111,12 +111,18 @@ const LocalProfileNameField = ({
 }) => {
   const [name, setName] = useState(definition.name);
   const [savedName, setSavedName] = useState(definition.name);
+  const [committedName, setCommittedName] = useState<string | null>(null);
   // A rename that collides with another profile saves a suffixed name, and the
   // field would otherwise keep showing the text it sent. Comparing against the
-  // last committed name leaves an unsaved edit alone through unrelated renders.
+  // last committed name leaves an unsaved edit alone through unrelated renders,
+  // and the committed-name check leaves a newer edit alone when an older save
+  // lands after it.
   if (definition.name !== savedName) {
     setSavedName(definition.name);
-    setName(definition.name);
+    if (committedName === null || name === committedName) {
+      setName(definition.name);
+    }
+    setCommittedName(null);
   }
   return (
     <TextField
@@ -132,7 +138,10 @@ const LocalProfileNameField = ({
           setName(definition.name);
           return;
         }
-        if (trimmed !== definition.name) onCommit(trimmed);
+        if (trimmed !== definition.name) {
+          setCommittedName(trimmed);
+          onCommit(trimmed);
+        }
       }}
     />
   );

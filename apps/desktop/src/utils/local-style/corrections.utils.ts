@@ -786,6 +786,62 @@ const AGREEMENT_RULES: ReadonlyArray<PatternRule> = [
   },
 ];
 
+const COMPARATIVE_OBJECTS = new Set([
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+  "ten",
+  "eleven",
+  "twelve",
+  "twenty",
+  "thirty",
+  "forty",
+  "fifty",
+  "sixty",
+  "seventy",
+  "eighty",
+  "ninety",
+  "hundred",
+  "thousand",
+  "million",
+  "billion",
+  "half",
+  "double",
+  "twice",
+  "me",
+  "him",
+  "her",
+  "us",
+  "them",
+  "that",
+  "this",
+  "it",
+  "the",
+  "a",
+  "an",
+  "i",
+  "we",
+  "you",
+  "they",
+  "he",
+  "she",
+  "before",
+  "ever",
+  "expected",
+  "what",
+  "when",
+  "now",
+  "last",
+  "yesterday",
+  "today",
+]);
+
 const WORD_CONFUSION_RULES: ReadonlyArray<PatternRule> = [
   {
     // A comparison needs an object: "more then that", "older then me". Without
@@ -794,10 +850,22 @@ const WORD_CONFUSION_RULES: ReadonlyArray<PatternRule> = [
     ruleId: "grammar.comparative-then",
     category: "grammar",
     pattern:
-      /\b(more|less|greater|better|worse|rather|other|fewer|larger|smaller|older|younger|higher|lower|faster|slower|easier|harder|sooner|later)\s+then\b(?=\s+(?:\d|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|half|double|twice|me|him|her|us|them|that|this|it|the|a|an|i|we|you|they|he|she|before|ever|expected|what|when|now|last|yesterday|today)\b)/giu,
+      /\b(more|less|greater|better|worse|rather|other|fewer|larger|smaller|older|younger|higher|lower|faster|slower|easier|harder|sooner|later)\s+then\b/giu,
     priority: 44,
     confidence: 0.9,
-    replacement: (match) => `${match[1] ?? ""} than`,
+    replacement: (match) => {
+      const object = /^\s+([\p{L}\p{N}']+)/u.exec(
+        match.input.slice(match.index + match[0].length),
+      )?.[1];
+      if (!object) return null;
+      if (
+        !/^\d/u.test(object) &&
+        !COMPARATIVE_OBJECTS.has(object.toLowerCase())
+      ) {
+        return null;
+      }
+      return `${match[1] ?? ""} than`;
+    },
   },
   {
     ruleId: "grammar.too-much",
@@ -1239,8 +1307,9 @@ const opensClause = (text: string, index: number): boolean =>
 
 /**
  * Whether a match ends its clause. "I know you are." needs the full auxiliary,
- * because a contraction cannot close a sentence, and the same holds before the
- * comma or colon that ends the clause.
+ * because a pronoun plus its auxiliary cannot close a sentence, and the same
+ * holds before the comma or colon that ends the clause. A negative contraction
+ * can close one, so the caller keeps those.
  */
 const endsClause = (text: string, end: number): boolean =>
   /^\s*(?:[.!?\u2026\u3002\uFF01\uFF1F,;:]|$)/u.test(text.slice(end));
@@ -1260,7 +1329,14 @@ const CASUAL_CONTRACTION_RULE: PatternRule = {
   replacement: (match) => {
     const contraction = CASUAL_CONTRACTIONS[match[0].toLowerCase()];
     if (!contraction) return null;
-    if (endsClause(match.input, match.index + match[0].length)) return null;
+    // A negative contraction can close a clause ("I don't."), while a pronoun
+    // and its auxiliary cannot ("I know you're." is not a sentence).
+    if (
+      !contraction.endsWith("n't") &&
+      endsClause(match.input, match.index + match[0].length)
+    ) {
+      return null;
+    }
     // "let us" is "let's" only when it opens a suggestion. In "they let us
     // leave" the same words are the verb and its object.
     if (

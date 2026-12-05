@@ -99,7 +99,7 @@ export const withMaskedInlineCode = (
     () => `${prefix}${maskIndex++}zz`,
   );
   return transform(masked).replace(
-    new RegExp(`${prefix}(\\d+)zz`, "giu"),
+    new RegExp(String.raw`${prefix}(\d+)zz`, "giu"),
     (mask, digits: string) => spans[Number(digits)] ?? mask,
   );
 };

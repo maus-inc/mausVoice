@@ -494,9 +494,7 @@ export const selfCorrectionHead = (
   const words = lead.trimEnd().split(/\s+/);
   const repeatsDeterminer =
     words.length > 1 &&
-    SELF_CORRECTION_DETERMINERS.has(
-      (words[words.length - 2] ?? "").toLowerCase(),
-    );
+    SELF_CORRECTION_DETERMINERS.has((words.at(-2) ?? "").toLowerCase());
   const head =
     cutBackToPreposition(words) ??
     words.slice(0, Math.max(0, words.length - (repeatsDeterminer ? 2 : 1)));

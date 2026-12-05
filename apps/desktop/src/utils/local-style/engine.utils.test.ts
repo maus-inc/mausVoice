@@ -361,6 +361,10 @@ describe("local style engine", () => {
     expect(run("I know you are ready.", { contractions: "contract" })).toBe(
       "I know you're ready.",
     );
+    // A negative contraction is a finished clause on its own, so the guard
+    // that stops "you're." must not stop "don't.".
+    expect(run("I do not.", { contractions: "contract" })).toBe("I don't.");
+    expect(run("It is not.", { contractions: "contract" })).toBe("It isn't.");
   });
 
   it("keeps inline code a self-correction marker points at", () => {
@@ -397,6 +401,10 @@ describe("local style engine", () => {
       "This is harder than expected.",
     );
     expect(run("more then five people")).toBe("More than five people.");
+    // A comparison object can be a number with more than one digit, which the
+    // old alternation could not match because it tested a single digit.
+    expect(run("more then 55 people")).toBe("More than 55 people.");
+    expect(run("fewer then 1 percent")).toBe("Fewer than 1 percent.");
   });
 
   it("keeps the alternative half of an or-then sentence", () => {

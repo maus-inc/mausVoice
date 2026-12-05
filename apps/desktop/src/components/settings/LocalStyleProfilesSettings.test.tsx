@@ -113,6 +113,7 @@ const selectProfile = (name: string) => {
 beforeEach(() => {
   vi.clearAllMocks();
   overrideWrites = [];
+  lastStoredProfiles = undefined;
   setLocalStyleProfileOverridesMock.mockImplementation(
     (toneId: string, update: unknown) => {
       const stored = getAppState().settings.localStyleProfiles
@@ -469,6 +470,128 @@ describe("LocalStyleProfilesSettings", () => {
     // it in the field rather than leave the text that was sent.
     render();
     expect(field.value).toBe("Other 2");
+  });
+
+  it("keeps an unsaved name through an unrelated render", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          { id: "p1", name: "Mine", baseToneId: "default", overrides: {} },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "Mine",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+    });
+    render();
+    selectProfile("Mine");
+
+    const field = must(
+      container.querySelector<HTMLInputElement>("input[maxlength]"),
+      "profile name field",
+    );
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    act(() => {
+      setValue?.call(field, "Draft");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    // No commit happened, so the store still holds the old name and a render
+    // for any other reason must not throw the edit away.
+    render();
+    expect(field.value).toBe("Draft");
+    expect(lastStoredProfiles).toBeUndefined();
+  });
+
+  it("keeps a newer edit when an older save lands", async () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          { id: "p1", name: "Mine", baseToneId: "default", overrides: {} },
+          { id: "p2", name: "Other", baseToneId: "default", overrides: {} },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "Mine",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+      draft.toneById["local:p2"] = {
+        id: "local:p2",
+        name: "Other",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_001,
+        localProfileId: "p2",
+      };
+    });
+    render();
+    selectProfile("Mine");
+
+    const field = must(
+      container.querySelector<HTMLInputElement>("input[maxlength]"),
+      "profile name field",
+    );
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    const type = (value: string) =>
+      act(() => {
+        setValue?.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+
+    // Hold the write open so a newer keystroke lands before the older save.
+    let finish: (() => void) | undefined;
+    setLocalStyleProfilesMock.mockImplementationOnce((update) => {
+      const current = getAppState().settings.localStyleProfiles;
+      const next = typeof update === "function" ? update(current) : update;
+      return new Promise<void>((resolve) => {
+        finish = () =>
+          act(() => {
+            lastStoredProfiles = next;
+            setAppState((draft) => {
+              draft.settings.localStyleProfiles = next;
+              return draft;
+            });
+            resolve();
+          });
+      });
+    });
+
+    type("Other");
+    act(() => {
+      field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      field.dispatchEvent(new FocusEvent("blur", { bubbles: false }));
+    });
+    type("Other draft");
+    finish?.();
+    // The store now holds the suffixed name the older save produced, and the
+    // render that follows it must leave the newer keystrokes alone.
+    render();
+
+    expect(lastStoredProfiles?.custom.map((profile) => profile.name)).toEqual([
+      "Other 2",
+      "Other",
+    ]);
+    expect(field.value).toBe("Other draft");
   });
 
   it("shows one section at a time and keeps the rest a click away", () => {
