@@ -49,8 +49,11 @@ dialog with no visible heading at all. A title rendered as plain text under
 `DialogContent` is the pattern that leaves a dialog unnamed, and it is what
 `SignInAccountStep` did.
 
-New icon usage is Lucide, imported per icon, with `strokeWidth={1.9}` unless the
-size makes that weight too heavy. `@mui/icons-material` stays in the dependency
+New icon usage is Lucide, imported per icon, at `strokeWidth={1.9}`. There is no
+size-based exception: at 16 the weight reads slightly heavier than at 22, which is
+the intended effect of one stroke across the set, not a reason to draw a second
+weight. A size that genuinely needs a different stroke is a baseline change and
+belongs in `docs/design-system-baseline.md` with its own reason. `@mui/icons-material` stays in the dependency
 tree because swapping every icon is a separate piece of work with its own visual
 diff, but no new site is added.
 

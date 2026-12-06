@@ -35,6 +35,21 @@ mirror-image defect: `MuiDialog.paper` was a hard-coded `18`, a value on no rung
 `apps/desktop/DESIGN.md`'s 7/14/28/999 ladder, so dialogs, popovers, cards and
 inputs all disagreed about how round a container is.
 
+## Severity of what the audit found
+
+The issue asked for findings ranked by severity, so the corner defects are ordered
+here rather than listed in the order they were discovered:
+
+| Finding | Severity | Why |
+| --- | --- | --- |
+| `sx` radius `1.5` on the menu paper (`chromeMenuPaperStyles`, `ContextMenuSurface`) | high | visible at a glance in every menu; 21px corner around 12px rows, so the container and its contents stopped sharing a shape language |
+| `MuiDialog.paper` at the literal `18` | medium | one dialog edge disagreed with inputs, cards and popovers; reads as sloppy rather than broken |
+| `MuiPopover.paper` at the literal `14` | low | correct at its face value, but a second copy of the token that would go stale silently when the token moved |
+
+The first row is the one a person would notice without being told; the last is a
+maintenance defect with no visible symptom yet. That ordering is what made the
+fix small: two real bugs, one duplicate to collapse.
+
 ## Decision
 
 Every overlay paper takes its radius from one of two sources:

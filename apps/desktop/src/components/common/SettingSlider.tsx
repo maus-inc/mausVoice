@@ -1,5 +1,6 @@
 import { Box, Stack, Typography } from "@mui/material";
 import { type ReactNode, useId, useState } from "react";
+import { useIntl } from "react-intl";
 import { ElasticSlider } from "./ElasticSlider";
 
 export type SettingSliderProps = {
@@ -17,7 +18,22 @@ export type SettingSliderProps = {
   caption?: ReactNode;
 };
 
-const percent = (value: number) => `${Math.round(value * 100)}%`;
+/**
+ * A percentage in the reader's locale.
+ *
+ * The value is written as a number through `Intl`, not as a template string:
+ * a fixed `${n}%` puts the sign in the wrong place for the locales that lead
+ * with it, and skips the grouping and digit shaping the rest of the app gets
+ * from `react-intl`.
+ */
+const usePercentFormatter = () => {
+  const intl = useIntl();
+  return (value: number) =>
+    intl.formatNumber(value, {
+      style: "percent",
+      maximumFractionDigits: 0,
+    });
+};
 
 /**
  * One slider setting: a name, its explanation, the control, and the value.
@@ -39,10 +55,12 @@ export const SettingSlider = ({
   min = 0,
   max = 1,
   step = 0.05,
-  formatValue = percent,
+  formatValue,
   disabled = false,
   caption,
 }: SettingSliderProps) => {
+  const localePercent = usePercentFormatter();
+  const format = formatValue ?? localePercent;
   const id = useId();
   const titleId = `${id}-title`;
   const descriptionId = `${id}-description`;
@@ -77,7 +95,7 @@ export const SettingSlider = ({
             flexShrink: 0,
           }}
         >
-          {formatValue(display)}
+          {format(display)}
         </Typography>
       </Stack>
       <Typography
@@ -95,7 +113,7 @@ export const SettingSlider = ({
           min={min}
           max={max}
           step={step}
-          valueLabelFormat={formatValue}
+          valueLabelFormat={format}
           // The readout beside the title already follows the drag, so the
           // floating bubble would be the same number twice, drawn on top of
           // the sentence explaining the slider. It stays off here and remains

@@ -95,7 +95,7 @@ export const elasticSliderThumbFill = (theme: {
  * same wash from a syntax every supported engine parses, and it keeps
  * following the scheme because the channel is a CSS variable.
  */
-export type ElasticSliderHalo = {
+type ElasticSliderHalo = {
   hover: string;
   active: string;
   focus: string;
