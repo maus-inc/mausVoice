@@ -76,7 +76,17 @@ function routesPhase(raw, owner, bannerOwner) {
   // per platform and the body is what this guard is about.
   const body = arms[1].split(/InMessage::/u)[0].replace(/,$/u, "");
   const call = `${owner}.indicator.apply_phase(phase,seq,reduced_motion,||clear_flash(${bannerOwner}))`;
-  return [call, `{${call}}`, `{${call};}`].includes(body);
+  if ([call, `{${call}}`, `{${call};}`].includes(body)) return true;
+  // The arm may also be wrapped in an `if`, because `apply_phase` answers whether
+  // the phase moved and the renderer turns that answer into its dirty bit -- a
+  // `Loading` to `Idle` swap settles every spring in place, so without that the
+  // stale frame stays on screen. The routing is unchanged; only the arm's shape is.
+  // Both spellings are accepted, and nothing else is: the call still has to be the
+  // only statement, and the wrapper still has to be a test of its answer.
+  const guarded = `if${owner}.indicator.apply_phase(phase,seq,reduced_motion,||clear_flash(${bannerOwner}))`;
+  return [`{${guarded}{${owner}.stale.set(true);}}`, `{${owner}.stale.set(true);}`].some(
+    (shape) => body === shape,
+  );
 }
 
 // Every Rust file under a directory. A guard that has to prove a shape holds on
@@ -2100,14 +2110,39 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // the ring still has one.
     const moved = scope("gtkPill", "fn arm_drag_if_moved(");
     assert.match(moved, /drag_available\(/);
-    assert.match(moved, /cancel_flash\.set\(/);
-    assert.match(moved, /drag_cancelled\.set\(true\)/);
-    // The tick clears the hold silently when the pill leaves the idle body, so
-    // the flash belongs to the hand, not to every phase change.
-    assert.doesNotMatch(
-      scope("gtkPill", "fn tick_long_press("),
-      /cancel_flash\.set\(/,
+    // Both refusal paths call one helper, so the ring and the release decision
+    // cannot be set by one and not the other.
+    assert.match(moved, /cancel_held_press\(state\)/);
+    const refusal = scope("gtkPill", "fn cancel_held_press(");
+    assert.match(refusal, /cancel_flash\.set\(/);
+    assert.match(refusal, /drag_cancelled\.set\(true\)/);
+    // The frame tick has the same refusal to make, and it used to drop the hold
+    // silently -- an unmoved release then clicked the body of a press the pill had
+    // just refused. It calls the helper rather than writing the flags again.
+    const tick = scope("gtkPill", "fn tick_long_press(");
+    assert.match(
+      tick,
+      /cancel_held_press\(state\)/,
+      "the hold tick does not refuse a press it can no longer arm",
     );
+    assert.doesNotMatch(
+      tick,
+      /cancel_flash\.set\(/,
+      "the tick must refuse through the helper, not repeat its body",
+    );
+    // The other two backends have no ring, so the release decision is the whole of
+    // the refusal there -- it must be set, or the release reads as a click.
+    for (const [name, key] of [
+      ["windowsPill", "fn tick_long_press("],
+      ["macApp", "fn tick_long_press("],
+    ]) {
+      const other = scope(name, key);
+      assert.match(
+        other,
+        /state\.drag_cancelled\.set\(true\)/,
+        `${name}: a refused press still reads as a click on release`,
+      );
+    }
   });
 
   it("answers a Windows press with the same guard the other two backends use", () => {
@@ -5090,10 +5125,27 @@ describe("native gesture adapter contracts", () => {
     const settle = source.sharedDrag
       .split("fn track_settle(")[1]
       .split("fn estimate_velocity(")[0];
-    assert.equal(settle.match(/rest_point\(/g)?.length, 1);
+    // Mapping the target is not the same as mapping each spring output. The target
+    // is resolved once per gesture, in the arm that has no target yet; every frame
+    // after that clamps to it and never re-maps. Two `rest_point` calls are expected
+    // and both are in that one arm: the first maps the glided release point, and the
+    // second re-maps after the glide cap, because a capped glide can cross into a
+    // different edge's transition and the map -- not the delta it applied -- is the
+    // answer. Neither runs per frame.
+    // The arm that resolves the target is the one that computes `clamped`; every
+    // other exit from `track_settle` returns the stored target.
+    // The arm that resolves a target is the one that stores it; the rest of
+    // `track_settle` only reads the stored target back.
+    const armEnd = settle.indexOf("self.settle_target = Some(");
+    assert.ok(armEnd > 0, "the target arm is gone");
+    assert.match(settle.slice(0, armEnd), /rest_point\(/);
     const integration = settle.split("let (x, mut vx)")[1];
     assert.doesNotMatch(integration, /rest_point\(/);
     assert.match(integration, /clamp_point\(x, y\)/);
+    // And the cap covers the glide alone. Applying it to the sum scaled the edge
+    // correction too, which left a drop resting inside the gap `rest_point` had just
+    // put it outside of -- and the settle saves whatever position it completes on.
+    assert.match(settle, /let correction = \(mapped\.0 - raw\.0, mapped\.1 - raw\.1\)/);
   });
 
   it("refreshes GTK hover after a missed release flushes the last drag move", () => {
