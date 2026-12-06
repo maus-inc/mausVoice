@@ -2705,8 +2705,13 @@ fn tick_long_press(state: &PillState, window: id, dt: f64) {
     // window out from under the buttons the user was about to answer with.
     let phase = state.phase.get();
     if phase != Phase::Idle || state.owns_panel() {
+        // The refusal has to reach the release as well as the hold. Dropping the hold
+        // alone leaves `drag_cancelled` clear, and that is the flag the release reads,
+        // so an unmoved press would click the body of a gesture the pill had just
+        // refused -- the case a review arriving under a still hand produces.
         state.long_press_active.set(false);
         state.long_press_elapsed.set(0.0);
+        state.drag_cancelled.set(true);
         return;
     }
 

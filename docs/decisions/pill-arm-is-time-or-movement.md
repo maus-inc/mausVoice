@@ -34,6 +34,13 @@ typing, reviewing a transcript or talking to the assistant. Movement there clear
 the hold, flashes the ring and keeps the release from reading as a click on the
 body.
 
+The refusal is not limited to the movement path. The frame tick can find the pill
+undraggable while the hand is still -- a review arriving under it is the case that
+produces this -- and that branch has to refuse the same way: drop the hold, mark
+the gesture cancelled so the release does not click, and (on GTK, which has one)
+flash the ring. Both paths call one helper so the ring and the release decision
+cannot be set by one and not the other.
+
 Rejected: keeping movement as a cancel, which is the rule that removed the
 gesture. Rejected: arming only on movement after the 0.12s hold delay, an
 arbitrary second threshold with no reading behind it. Rejected: latching the grab

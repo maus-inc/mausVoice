@@ -924,7 +924,20 @@ fn arm_drag_if_moved(state: &Rc<PillState>, mx: f64, my: f64) {
     // The press cannot become a drag right now: a transcript landed under it,
     // or the pill is typing. Say so with the cancel ring rather than ignoring a
     // hand that is already pushing the pill, and keep the release from reading
-    // as a click on the body. This is the only cancel left in the gesture.
+    // as a click on the body.
+    cancel_held_press(state);
+}
+
+/// Refuse the held press: cancel ring, and a release that is not a click.
+///
+/// Every path that decides a held press can no longer become a drag runs through
+/// here, so the ring and the release decision cannot be set by one and not the
+/// other. There are two such paths -- movement past the slop finding the pill
+/// undraggable, and the frame tick finding it became undraggable while the hand was
+/// still (`tick_long_press`). The second one dropping the hold silently was the bug:
+/// an unmoved release then passed `release_is_a_click` and clicked the body of a
+/// press the pill had just refused.
+fn cancel_held_press(state: &PillState) {
     state.long_press_active.set(false);
     state.long_press_elapsed.set(0.0);
     state.drag_cancelled.set(true);
@@ -2965,8 +2978,14 @@ fn tick_long_press(state: &PillState, dt: f64) {
     }
 
     if !drag_available(state) {
-        state.long_press_active.set(false);
-        state.long_press_elapsed.set(0.0);
+        // The same refusal the movement path makes, made on the frame the pill
+        // stopped being draggable -- a transcript took the surface, the pill began
+        // typing, the panel opened. Dropping the hold alone was a silent no: nothing
+        // set the cancel ring and nothing kept the release from reading as a click,
+        // so an unmoved release after this ran the body's click handler on a gesture
+        // the pill had just refused. `move_cancel_check` is where the rule lives, and
+        // this branch is the path that skipped it.
+        cancel_held_press(state);
         return;
     }
 

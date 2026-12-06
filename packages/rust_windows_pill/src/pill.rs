@@ -3821,8 +3821,15 @@ fn tick_long_press(state: &PillState, dt: f64) {
     }
 
     if !drag_available(state) {
+        // The pill stopped being draggable while the hand was still -- a review took
+        // the surface, the pill began typing. Dropping the hold alone is silent:
+        // nothing keeps the release from reading as a click, and `drag_cancelled` is
+        // what the release reads, so an unmoved press would click the body of a
+        // gesture the pill had just refused. GTK says the same thing with its cancel
+        // ring; this platform has no ring, so the flag is the whole of it.
         state.long_press_active.set(false);
         state.long_press_elapsed.set(0.0);
+        state.drag_cancelled.set(true);
         return;
     }
 
