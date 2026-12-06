@@ -1027,7 +1027,7 @@ const levelTriple = (frame) =>
 
 /* -------------------------------- capture ------------------------------- */
 
-const startCapture = (framesDir, width, height, fps) =>
+const startCapture = (framesDir, width, height, fps, cursor = false) =>
   track(
     spawn(
       tool("ffmpeg"),
@@ -1038,8 +1038,11 @@ const startCapture = (framesDir, width, height, fps) =>
         "-y",
         "-f",
         "x11grab",
+        // A gesture clip is about where the pointer went, so a scenario that
+        // drives one asks for the cursor. `import` cannot draw it at all: the
+        // cursor is not part of the root window, so only x11grab has it.
         "-draw_mouse",
-        "0",
+        cursor ? "1" : "0",
         "-framerate",
         String(fps),
         "-video_size",
@@ -1094,10 +1097,114 @@ const PAINT_MS = 250;
  */
 const holdFor = (step) => step.holdMs || (step.send?.length ? PAINT_MS : 0);
 
+/**
+ * The pointer half of a scenario.
+ *
+ * A step can send messages, but a drag is not a message: it is a press, a hold
+ * past the long press, a path across the screen and a release. `xdotool` drives
+ * all four on the display the capture is reading, so the frames show the pill
+ * answering a real pointer instead of a sequence of states.
+ *
+ * The defaults are the gesture the docs describe by hand: press the pill's body,
+ * hold past the 0.45s long press so the drag arms by the hold, travel at about
+ * the speed a hand does, dwell on the boundary so the edge spring can take the
+ * pill onto the line, then let go. A `pressHoldMs` below the long press is not a
+ * click on its own: the first travel step crosses `DRAG_SLOP`, which arms the
+ * drag too.
+ */
+const runDrag = async (drag) => {
+  const xdo = tool("xdotool");
+  if (!xdo) fail("a drag step needs xdotool; run doctor");
+  const point = (value, label) => {
+    if (
+      !Array.isArray(value) ||
+      value.length !== 2 ||
+      !value.every(Number.isFinite)
+    )
+      fail(`drag.${label} must be [x, y] in screen pixels`);
+    return value;
+  };
+  const from = point(drag.from, "from");
+  const to = point(drag.to, "to");
+  // A duration is either absent, and the default stands, or a finite number of
+  // milliseconds. Anything else fails with the field named: a coerced `NaN`
+  // reaches `setTimeout` as zero, so the gesture would run with a stage missing
+  // and the clip would be evidence for a drag that never happened.
+  const duration = (value, fallback, label) => {
+    if (value === undefined) return fallback;
+    const ms = Number(value);
+    if (!Number.isFinite(ms) || ms < 0)
+      fail(`drag.${label} must be a number of milliseconds`);
+    return ms;
+  };
+  const pressHoldMs = duration(drag.pressHoldMs, 700, "pressHoldMs");
+  const moveMs = duration(drag.moveMs, 300, "moveMs");
+  const dwellMs = duration(drag.dwellMs, 220, "dwellMs");
+  const settleMs = duration(drag.settleMs, 900, "settleMs");
+  // The step count is the one that cannot be repaired by a default: a `NaN` here
+  // skips the travel loop entirely, so the drag presses, holds and releases at
+  // the starting point and records a gesture with no movement in it.
+  const steps = drag.steps === undefined ? 12 : Number(drag.steps);
+  if (!Number.isFinite(steps) || steps < 1)
+    fail("drag.steps must be at least one step");
+  const segments = Math.max(1, Math.round(steps));
+  // A failed command while the button is down cannot exit here: the gesture has
+  // to be abandoned through the `finally`, or the pointer stays pressed after
+  // the process is gone and every later run inherits a drag that never ended.
+  // The failure is carried out instead, and raised once the release has run.
+  let buttonDown = false;
+  const run = (...args) => {
+    const result = spawnSync(xdo, args, {
+      env: xEnv({ DISPLAY }),
+      encoding: "utf8",
+    });
+    if (result.status !== 0) {
+      const message = `xdotool ${args[0]} failed: ${(result.stderr ?? "").slice(0, 200) || `exit ${result.status}`}`;
+      if (buttonDown) throw new Error(message);
+      fail(message);
+    }
+  };
+  run("mousemove", String(from[0]), String(from[1]));
+  // The pill picks the pointer up on a motion event: a press delivered on a
+  // pointer that never moved shows no hover state and no press dip.
+  await sleep(120);
+  run("mousedown", "1");
+  buttonDown = true;
+  let gestureError = null;
+  try {
+    // Either way in arms the drag: this hold, if it is long enough, and the
+    // first travel step below, which crosses `DRAG_SLOP` whatever the hold was.
+    await sleep(pressHoldMs);
+    for (let index = 1; index <= segments; index += 1) {
+      const t = index / segments;
+      run(
+        "mousemove",
+        String(Math.round(from[0] + (to[0] - from[0]) * t)),
+        String(Math.round(from[1] + (to[1] - from[1]) * t)),
+      );
+      await sleep(moveMs / segments);
+    }
+    // Still, on the boundary: the edge spring takes the pill onto the line only
+    // after the pointer has been quiet for the dwell, so the release has to land
+    // after it.
+    await sleep(dwellMs);
+  } catch (error) {
+    gestureError = error;
+  } finally {
+    // Released on the failure path too: a button left down turns every later run
+    // into a drag that never ends.
+    buttonDown = false;
+    run("mouseup", "1");
+  }
+  if (gestureError) fail(gestureError.message);
+  await sleep(settleMs);
+};
+
 const runStep = async (context, step) => {
   const startMs = Date.now() - context.started;
   for (const message of step.send ?? []) send(context.pill, message);
   if (step.levelsMs) await sendLevels(context.pill, step.levelsMs);
+  if (step.drag) await runDrag(step.drag);
   // A step that holds for nothing ends before the toolkit has drawn the state its
   // message asked for, and the next message can replace it unseen: the caption and
   // the still then show a phase this step never reached. One paint is the floor.
@@ -1145,8 +1252,19 @@ const escapeAss = (text) =>
  * captions are an ASS track rather than text drawn inline. The text is pure
  * white because the validator looks for luma above 225 and `#F2F2F2` lands at
  * 224, which made the caption check pass or fail by clip.
+ *
+ * `scale` is how much the frames are shrunk on the way to the delivered GIF.
+ * The captions are drawn before that resize, so a 20px style arrives at 10px
+ * when a 1280 capture is delivered at 640 wide: the glyph strokes average down
+ * to grey, and the validator's luma test then reads no caption at all. That
+ * reported `captions: only 5% of frames carry a caption` for a clip whose
+ * captions were on every frame. Authoring the band and the type at the capture
+ * size and letting the whole frame shrink keeps the delivered proportions and
+ * gives every stroke enough pixels to stay white.
  */
-const assScript = ({ segments, width, height, bandHeight }) => {
+const FONT_SIZE = 20;
+
+const assScript = ({ segments, width, height, bandHeight, scale = 1 }) => {
   const dialogue = segments
     .filter((segment) => segment.caption)
     .map(
@@ -1163,7 +1281,15 @@ const assScript = ({ segments, width, height, bandHeight }) => {
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    "Style: Caption,Satoshi,20,&H00FFFFFF,&H00FFFFFF,&H00161617,&H00161617,0,0,0,0,100,100,0,0,1,0,0,2,12,12,8,1",
+    "Style: Caption,Satoshi," +
+      [
+        Math.round(FONT_SIZE * scale),
+        "&H00FFFFFF,&H00FFFFFF,&H00161617,&H00161617,0,0,0,0,100,100,0,0,1,0,0,2",
+        Math.round(12 * scale),
+        Math.round(12 * scale),
+        Math.round(8 * scale),
+        "1",
+      ].join(","),
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -1191,9 +1317,14 @@ const renderCaptions = ({
   bandHeight,
   captureFps,
   focus,
+  captionScale = 1,
 }) => {
   const width = Math.round(focus.width * focus.scale);
   const height = Math.round(focus.height * focus.scale);
+  // The band is reserved in the capture's own pixels, then shrunk with
+  // everything else, so the delivered clip keeps the same proportions and the
+  // type keeps the pixels it needs to stay white. Returns the band it drew.
+  const band = Math.max(1, Math.round(bandHeight * captionScale));
   // Keyed by display: two concurrent runs must not overwrite each other's
   // subtitle file mid-encode.
   const assDir = join(
@@ -1202,7 +1333,16 @@ const renderCaptions = ({
   );
   mkdirSync(assDir, { recursive: true });
   const assFile = join(assDir, "captions.ass");
-  writeFileSync(assFile, assScript({ segments, width, height, bandHeight }));
+  writeFileSync(
+    assFile,
+    assScript({
+      segments,
+      width,
+      height,
+      bandHeight: band,
+      scale: captionScale,
+    }),
+  );
   const result = spawnSync(
     tool("ffmpeg"),
     [
@@ -1217,7 +1357,7 @@ const renderCaptions = ({
       "-i",
       join(framesRaw, "f%06d.png"),
       "-vf",
-      captionFilters(focus, bandHeight, assFile),
+      captionFilters(focus, band, assFile),
       "-start_number",
       "1",
       join(framesDir, "f%06d.png"),
@@ -1226,6 +1366,7 @@ const renderCaptions = ({
   );
   if (result.status !== 0)
     fail(`caption pass failed: ${(result.stderr ?? "").slice(-500)}`, 1);
+  return band;
 };
 
 /* ------------------------------- artifacts ------------------------------ */
@@ -1461,7 +1602,13 @@ const record = async () => {
   // already being written while ffmpeg settles, and a clock started afterwards
   // shifts every caption and every named still about 400ms early.
   const started = Date.now();
-  const capture = startCapture(framesRaw, screen.width, screen.height, fps);
+  const capture = startCapture(
+    framesRaw,
+    screen.width,
+    screen.height,
+    fps,
+    Boolean(scenario.cursor),
+  );
   let captureErr = "";
   // Assigned in the `finally` below, on the success path as well as the failure
   // path: an initial value here would never be read.
@@ -1520,7 +1667,20 @@ const record = async () => {
   const measuredFps =
     span > 0 ? Number(((frameCount - 1) / span).toFixed(1)) : fps;
 
-  renderCaptions({
+  const outWidth = Math.round(focus.width * focus.scale);
+  const outHeight = Math.round(focus.height * focus.scale);
+  // `encode.mjs` writes a `yuv420p` MP4 at this width, which cannot hold an odd
+  // number: an odd `--width` fails the encode after the GIF is already written.
+  // It is resolved before the captions are drawn, because the type has to be
+  // authored at the size the resize leaves it.
+  const gifWidth = String(
+    Math.max(
+      2,
+      Math.round(Number(opt("--width", String(Math.min(outWidth, 640)))) / 2) *
+        2,
+    ),
+  );
+  const band = renderCaptions({
     framesRaw,
     framesDir,
     segments: context.segments,
@@ -1530,14 +1690,13 @@ const record = async () => {
     // late.
     captureFps: measuredFps,
     focus,
+    captionScale: Math.max(1, outWidth / Number(gifWidth)),
   });
-  const outWidth = Math.round(focus.width * focus.scale);
-  const outHeight = Math.round(focus.height * focus.scale);
   const facts = {
     name,
     scenario: basename(scenarioPath),
     url: `x11grab:${DISPLAY}`,
-    viewport: { width: outWidth, height: outHeight + bandHeight },
+    viewport: { width: outWidth, height: outHeight + band },
     focus,
     capturedFrames: frameCount,
     captureFps: measuredFps,
@@ -1559,15 +1718,6 @@ const record = async () => {
   });
 
   say("encoding the GIF");
-  // `encode.mjs` writes a `yuv420p` MP4 at this width, which cannot hold an odd
-  // number: an odd `--width` fails the encode after the GIF is already written.
-  const gifWidth = String(
-    Math.max(
-      2,
-      Math.round(Number(opt("--width", String(Math.min(outWidth, 640)))) / 2) *
-        2,
-    ),
-  );
   runStage("encode", [
     join(SKILL, "scripts", "encode.mjs"),
     outDir,

@@ -186,10 +186,43 @@ pub(crate) struct PillState {
     pub(crate) long_press_elapsed: Cell<f64>,
     pub(crate) long_press_start_x: Cell<f64>,
     pub(crate) long_press_start_y: Cell<f64>,
+    /// The window origin `long_press_start_*` is relative to, recorded at press
+    /// time.
+    ///
+    /// The movement test compares the stored press point against a live cursor
+    /// reading, so both sides have to be relative to the same origin. Reading the
+    /// origin at comparison time instead let a window that moved between the press
+    /// and the tick shift only one side, which made a still pointer look like
+    /// travel and armed a drag the user never asked for.
+    pub(crate) long_press_origin_x: Cell<f64>,
+    pub(crate) long_press_origin_y: Cell<f64>,
     pub(crate) dragging: Cell<bool>,
     pub(crate) drag_cancelled: Cell<bool>,
     pub(crate) drag_cursor_x: Cell<f64>,
     pub(crate) drag_cursor_y: Cell<f64>,
+    /// The point inside the window the press grabbed, in window coordinates, taken
+    /// when the press arrives rather than when the drag arms.
+    ///
+    /// The movement route arms on the first tick past the drag slop, by which time
+    /// the pointer has already travelled. Measuring the offset at that moment adds
+    /// that travel to it, and the controller subtracts it on every held frame after
+    /// -- so the pill trails the hand by exactly the distance it took to arm. The
+    /// still-hand route happens to measure the same point twice, which is why the
+    /// bug only shows on a press-and-drag. `NAN` means no press recorded one, and
+    /// the arm falls back to measuring then.
+    pub(crate) drag_grab: Cell<(f64, f64)>,
+    /// Where the pointer asked the window to go this frame, before the drag's
+    /// clamp and the edge ease had their say, as a window origin. Non-finite when
+    /// no drag frame has run.
+    ///
+    /// Screen-edge pressure lives in the gap between this and where the window was
+    /// allowed to go. Reading it back from the applied origin measures the *eased*
+    /// position, which the ease has already pulled onto its resting line, so the
+    /// press reads as zero at exactly the moment it is strongest.
+    pub(crate) drag_requested: Cell<(f64, f64)>,
+    /// Pressure measured from that request, refreshed every drag frame, because the
+    /// applied rectangle sits on the resting line.
+    pub(crate) drag_edge_contact: Cell<rust_pill_shared::boundary::EdgeContact>,
     /// Shared drag-motion controller: owns pointer samples, release velocity,
     /// and the release settle spring. The frame loop advances it while a drag
     /// is held or settling; see rust_pill_shared::drag.
@@ -198,6 +231,11 @@ pub(crate) struct PillState {
     /// partial enumeration must not look like a monitor hot-unplug to the seam
     /// tracker and clear its hysteresis latch.
     pub(crate) last_monitor_topology: RefCell<Option<Vec<rust_pill_shared::edge::MonitorRect>>>,
+    /// Scratch buffer the per-frame drag path enumerates the arrangement into.
+    /// Owned here so a held drag allocates nothing while it runs.
+    pub(crate) monitor_scratch: RefCell<Vec<rust_pill_shared::edge::MonitorRect>>,
+    /// Neighbours of the pill's display, refilled in place each drag frame.
+    pub(crate) drag_neighbors: RefCell<rust_pill_shared::edge::NeighborBuffer>,
     /// Hover-intent state machine: dwells before arming hover and lingers
     /// through a grace before exiting, so fast pass-throughs never flicker
     /// the pill. See rust_pill_shared::hover.
@@ -209,6 +247,24 @@ pub(crate) struct PillState {
     /// Crossing-deformation state machine: squeezes the paint briefly when
     /// the pill changes monitors. See rust_pill_shared::deform.
     pub(crate) crossing: RefCell<rust_pill_shared::deform::CrossingDeform>,
+    /// How the application window under the pill shapes it this frame. Paint
+    /// only, and at rest (`scale_x == scale_y == 1.0`) whenever the platform
+    /// cannot name a window or the user asked for reduced motion.
+    pub(crate) boundary: RefCell<rust_pill_shared::boundary::BoundaryRig>,
+    /// The application-window half of the contact, refreshed on the poll.
+    ///
+    /// Kept beside the rig because the two halves of a contact have different
+    /// clocks: the window query is a round trip through the window manager and
+    /// stays throttled, while screen-edge pressure is local arithmetic and is
+    /// recomputed every frame. Caching only this half is what lets the edge part
+    /// be current without asking the window manager more often.
+    pub(crate) boundary_window: Cell<rust_pill_shared::boundary::WindowContact>,
+    /// Which sides of the work area the last drag frame treated as real edges.
+    ///
+    /// A side another display continues past is an open seam: the resolver lets the
+    /// pill cross, so pressure must not read it as a wall. Kept on the state because
+    /// the parked measure runs after the drag frame that resolved it.
+    pub(crate) parked_edge_mask: Cell<rust_pill_shared::edge::EdgeMask>,
     pub(crate) has_saved_position: Cell<bool>,
     /// Why this pill has no stored position and where a due placement goes.
     /// Defaults to a launch placement, because that is what a process with no
@@ -389,107 +445,9 @@ impl PillState {
     }
 
     pub(crate) fn needs_redraw(&self) -> bool {
-        if self.dirty.get() {
-            return true;
-        }
-
-        // Continuous animations driven by phase
-        if self.phase.get() != Phase::Idle {
-            return true;
-        }
-
-        // Spring animations still in motion
-        if self.expand_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.tooltip_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.selector_placement.borrow().blend_velocity() != 0.0 {
-            return true;
-        }
-        if self.crossing.borrow().animating() {
-            return true;
-        }
-        if self.panel_open_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.kb_button_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.draw_w_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.draw_h_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.flash_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.cancel_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.pause_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.inflate_velocity.get() != 0.0 {
-            return true;
-        }
-
-        // Active visual effects
-        if self.fireworks_active.get() {
-            return true;
-        }
-        if self.flame_active.get() {
-            return true;
-        }
-        if self.flash_visible.get() {
-            return true;
-        }
-        if self.flash_blue_active.get() {
-            return true;
-        }
-        if self.transcript_has_message.get() {
-            return true;
-        }
-        if self.transcript_opacity.get() > 0.001 {
-            return true;
-        }
-
-        // Long-press balloon pop + drag (the ring keeps drawing while the
-        // release fade is in flight).
-        if self.long_press_active.get() {
-            return true;
-        }
-        if self.ring.locate_active() {
-            return true;
-        }
-        if self.dragging.get() {
-            return true;
-        }
-        if self.ring.alpha() > 0.0 {
-            return true;
-        }
-        // The arm-confirmation halo outlives the ring's own alpha, so it needs
-        // its own liveness check or the pulse would be culled mid-flight.
-        if rust_pill_shared::pulse_is_running(self.ring.arm_pulse()) {
-            return true;
-        }
-        if self.ring.arm_t() > 0.0 {
-            return true;
-        }
-
-        // Assistant panel has shimmer and streaming content
-        if self.assistant_active.get() {
-            return true;
-        }
-
-        // A pending review keeps the panel on screen until it is answered.
-        if self.assistant_review.borrow().is_some() {
-            return true;
-        }
-
-        false
+        // The terms every backend answers the same way live in the shared predicate,
+        // so the rule is stated once. This crate supplies the springs it ticks.
+        rust_pill_shared::visible_motion_is_running(self)
     }
 }
 
@@ -518,3 +476,10 @@ impl std::ops::Deref for PillState {
 
 rust_pill_shared::impl_flash_host!(crate::state::PillState);
 rust_pill_shared::impl_celebration_host!(crate::state::PillState);
+
+rust_pill_shared::impl_visible_motion!(
+    PillState,
+    Phase::Idle,
+    [expand_velocity, tooltip_velocity],
+    [dirty]
+);

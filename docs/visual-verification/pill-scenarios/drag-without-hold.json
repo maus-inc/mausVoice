@@ -1,0 +1,48 @@
+{
+  "name": "pill-drag-without-hold",
+  "description": "Press and pull in the same motion, with no hold first: the drag arms on the move and the pill follows the pointer to the left edge.",
+  "screen": {
+    "width": 1280,
+    "height": 800
+  },
+  "cursor": true,
+  "fps": 60,
+  "tailMs": 900,
+  "steps": [
+    {
+      "caption": "Idle pill at the bottom centre",
+      "label": "01-idle",
+      "send": [
+        {
+          "type": "visibility",
+          "visibility": "persistent"
+        }
+      ],
+      "holdMs": 800
+    },
+    {
+      "caption": "Pressed and pulled straight away, so the drag arms on the move",
+      "label": "02-pulled",
+      "sampleAt": 0.25,
+      "drag": {
+        "from": [
+          640,
+          775
+        ],
+        "to": [
+          4,
+          775
+        ],
+        "pressHoldMs": 0,
+        "moveMs": 700,
+        "dwellMs": 260,
+        "settleMs": 1100
+      }
+    },
+    {
+      "caption": "Parked on the resting line",
+      "label": "03-resting",
+      "holdMs": 600
+    }
+  ]
+}

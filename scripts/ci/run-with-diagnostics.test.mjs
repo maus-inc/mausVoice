@@ -91,6 +91,7 @@ const steps = [
     "Run transcription unit tests",
   ],
   [".github/workflows/lint-desktop.yml", "Lint Rust"],
+  [".github/workflows/lint-desktop.yml", "Test native pill (Linux)"],
   [".github/workflows/test-desktop-unit.yml", "Run Rust unit tests"],
   [
     ".github/workflows/test-package-rust-transcription.yml",

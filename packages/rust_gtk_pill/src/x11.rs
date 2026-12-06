@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::ffi::{c_char, c_int, c_uchar, c_uint, c_ulong, c_void};
+use std::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -10,15 +10,21 @@ use gtk::prelude::*;
 use crate::constants::MARGIN_BOTTOM;
 use crate::ipc::{self, OutMessage};
 use crate::state::{OwedDrop, PillState, WindowMode};
+use rust_pill_shared::boundary::WindowCover;
 use rust_pill_shared::drag::{DragBounds, DragFrame, DragPhase};
 
 type XDisplay = c_void;
 type XWindow = c_ulong;
 type XAtom = c_ulong;
+/// A `GdkX11Display`, opaque here: this crate never dereferences one, it only
+/// hands the pointer back to GDK.
+type GdkDisplay = c_void;
 
 extern "C" {
-    fn gdk_x11_display_get_xdisplay(display: *mut c_void) -> *mut XDisplay;
+    fn gdk_x11_display_get_xdisplay(display: *mut GdkDisplay) -> *mut XDisplay;
     fn gdk_x11_window_get_xid(window: *mut c_void) -> XWindow;
+    fn gdk_x11_display_error_trap_push(display: *mut GdkDisplay);
+    fn gdk_x11_display_error_trap_pop(display: *mut GdkDisplay) -> c_int;
 }
 
 #[link(name = "X11")]
@@ -48,6 +54,744 @@ extern "C" {
     ) -> c_int;
     fn XMoveWindow(display: *mut XDisplay, w: XWindow, x: c_int, y: c_int) -> c_int;
     fn XFlush(display: *mut XDisplay) -> c_int;
+    fn XQueryTree(
+        display: *mut XDisplay,
+        w: XWindow,
+        root_return: *mut XWindow,
+        parent_return: *mut XWindow,
+        children_return: *mut *mut XWindow,
+        nchildren_return: *mut c_uint,
+    ) -> c_int;
+    fn XFree(data: *mut c_void) -> c_int;
+    fn XGetWindowAttributes(
+        display: *mut XDisplay,
+        w: XWindow,
+        attributes_return: *mut XWindowAttributes,
+    ) -> c_int;
+    #[allow(clippy::too_many_arguments)]
+    fn XGetWindowProperty(
+        display: *mut XDisplay,
+        w: XWindow,
+        property: XAtom,
+        long_offset: c_long,
+        long_length: c_long,
+        delete: c_int,
+        req_type: XAtom,
+        actual_type_return: *mut XAtom,
+        actual_format_return: *mut c_int,
+        nitems_return: *mut c_ulong,
+        bytes_after_return: *mut c_ulong,
+        prop_return: *mut *mut c_uchar,
+    ) -> c_int;
+    fn XTranslateCoordinates(
+        display: *mut XDisplay,
+        src: XWindow,
+        dest: XWindow,
+        src_x: c_int,
+        src_y: c_int,
+        dest_x_return: *mut c_int,
+        dest_y_return: *mut c_int,
+        child_return: *mut XWindow,
+    ) -> c_int;
+}
+
+/// The leading fields of `XWindowAttributes`, which is all a boundary query
+/// reads.
+///
+/// Xlib measures the real struct, so only the prefix up to the last field read
+/// has to match. The order here is the one `Xlib.h` declares: `x`, `y`,
+/// `width`, `height` first, then the backing-store and class fields. `map_state`
+/// is what says whether the window is viewable, and it sits after the bitfields
+/// Xlib packs into two `int`s, which is why those are spelled out rather than
+/// skipped.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct XWindowAttributes {
+    x: c_int,
+    y: c_int,
+    width: c_int,
+    height: c_int,
+    border_width: c_int,
+    depth: c_int,
+    visual: *mut c_void,
+    root: XWindow,
+    class: c_int,
+    bit_gravity: c_int,
+    win_gravity: c_int,
+    backing_store: c_int,
+    backing_planes: c_ulong,
+    backing_pixel: c_ulong,
+    save_under: c_int,
+    colormap: XWindow,
+    map_installed: c_int,
+    map_state: c_int,
+    // Xlib declares `Bool` as `int`, so these four are `c_int`.
+    all_event_masks: c_long,
+    your_event_mask: c_long,
+    do_not_propagate_mask: c_long,
+    override_redirect: c_int,
+    // `Screen *screen`. Xlib writes this trailing field on every successful
+    // `XGetWindowAttributes`, so a struct that stops at `override_redirect` leaves
+    // the call writing past the end of the buffer and into whatever the stack put
+    // next. It is never read here -- the walk uses the attributes' geometry, not the
+    // screen pointer -- but it has to exist for the call to be safe.
+    screen: *mut c_void,
+}
+
+impl Default for XWindowAttributes {
+    fn default() -> Self {
+        // SAFETY: every field is a plain integer, pointer or XID, so the all-zero
+        // value is a valid (if meaningless) attribute set.
+        unsafe { std::mem::zeroed() }
+    }
+}
+
+/// `IsViewable`, the `map_state` of a window the user can actually see.
+const IS_VIEWABLE: c_int = 2;
+
+/// `InputOnly`, the `class` of a window that draws nothing and only takes input.
+///
+/// Such a window can be mapped, have a real size and skip `override_redirect`,
+/// so every other test in [`is_boundary_window`] passes it -- but there are no
+/// pixels under it, so it cannot be the application the pill has met. Treating
+/// it as a boundary stopped the walk before reaching the visible window below.
+const INPUT_ONLY: c_int = 2;
+/// How many top-level windows the walk will look at.
+///
+/// A busy desktop has a few dozen; a session that has leaked thousands of
+/// override-redirect windows should not turn a per-frame query into a stall. The
+/// walk stops here and answers `None`, which reads as "no boundary" and leaves
+/// the pill round.
+const MAX_TOP_LEVEL_WINDOWS: c_uint = 64;
+
+/// The child indices the walk visits, frontmost first.
+///
+/// `XQueryTree` reports root children in bottom-to-top stacking order, so the
+/// *last* entries are the ones a user sees last drawn on top. The cap therefore has
+/// to keep the tail: taking `0..count.min(MAX)` kept the oldest windows in the
+/// session and, on a desktop with more than `MAX_TOP_LEVEL_WINDOWS` root children,
+/// searched a band the frontmost application window is never found in. Reversing
+/// after slicing gives front-to-back, which is the order the query needs to stop at
+/// the first hit.
+fn top_level_indices(count: c_uint) -> impl DoubleEndedIterator<Item = c_uint> {
+    (count.saturating_sub(MAX_TOP_LEVEL_WINDOWS)..count).rev()
+}
+
+/// Whether an `_NET_WM_WINDOW_TYPE` atom list names the desktop.
+///
+/// Split out as a pure predicate over the atom ids the caller resolved, so the
+/// rule is testable without an X server. `_NET_WM_WINDOW_TYPE_DESKTOP` is the
+/// EWMH statement that this window *is* the desktop; a window with no such
+/// property, or with any other type, is an application.
+fn is_desktop_type(types: &[XAtom], desktop_atom: XAtom) -> bool {
+    desktop_atom != 0 && types.contains(&desktop_atom)
+}
+
+/// How many atoms a type query will read. `_NET_WM_WINDOW_TYPE` is a short list.
+const MAX_WINDOW_TYPE_ATOMS: c_long = 16;
+
+/// How many clients a stacking-list read will take. Long enough for a busy desk,
+/// and the read is one round trip rather than a walk.
+const MAX_CLIENT_LIST_ENTRIES: c_long = 1024;
+
+/// The window a client asked its manager to decorate, or `None`.
+///
+/// A client that wants decorations advertises `WM_STATE` on itself and nowhere
+/// else, and every reparenting manager sets it, so a window that carries it is a
+/// client and one that does not is either a frame or a client that asked for no
+/// decorations. Split out as a pure predicate over the atom id the caller
+/// resolved, so the rule is testable without an X server.
+fn is_client_marker(has_wm_state: bool) -> bool {
+    has_wm_state
+}
+
+/// Where a candidate sits in the manager's own stacking order, or `None`.
+///
+/// The list runs front to back, so the first index is the frontmost client and
+/// the lowest wins when more than one candidate is under the point.
+fn client_rank(client: XWindow, stacking: &[XWindow]) -> Option<usize> {
+    stacking.iter().position(|entry| *entry == client)
+}
+
+/// Whether a candidate stops the walk.
+///
+/// Three answers, kept separate because "not yet a boundary" and "already the
+/// boundary" are different outcomes for the caller: `Some` ends the search with
+/// that cover, `None` means keep going. A candidate that is not at `point`, that
+/// is this process's own window, or whose attributes could not be read is not a
+/// boundary and the walk continues.
+fn cover_verdict(
+    attributes: Option<&XWindowAttributes>,
+    own: Option<XWindow>,
+    client: XWindow,
+    rect: (c_int, c_int, c_int, c_int),
+    probe: (f64, f64, f64, f64),
+    is_desktop: bool,
+) -> Option<WindowCover> {
+    let attributes = attributes?;
+    if !is_boundary_window(
+        own,
+        client,
+        attributes.map_state,
+        attributes.class,
+        attributes.width,
+        attributes.height,
+        attributes.override_redirect != 0,
+    ) {
+        return None;
+    }
+    if !rect_meets(rect, probe) {
+        return None;
+    }
+    let cover = rust_pill_shared::edge::MonitorRect::without_id(
+        rect.0 as f64,
+        rect.1 as f64,
+        rect.2 as f64,
+        rect.3 as f64,
+    );
+    if is_desktop {
+        return Some(WindowCover::shell(cover));
+    }
+    Some(WindowCover::of(cover))
+}
+
+/// The `_NET_WM_WINDOW_TYPE` atoms of a window, or an empty list.
+///
+/// A window that never set the property, or whose property is in an unexpected
+/// format, answers an empty list, which reads as "an application". That is the
+/// safe direction: deforming once against the desktop is a smaller error than
+/// refusing to deform against a real window.
+unsafe fn window_types(
+    display: *mut GdkDisplay,
+    xdisplay: *mut XDisplay,
+    window: XWindow,
+) -> Vec<XAtom> {
+    unsafe {
+        let r#type = XInternAtom(
+            xdisplay,
+            c"_NET_WM_WINDOW_TYPE".as_ptr() as *const c_char,
+            0,
+        );
+        if r#type == 0 {
+            return Vec::new();
+        }
+        let (mut actual_type, mut format) = (0 as XAtom, 0 as c_int);
+        let (mut nitems, mut bytes_after) = (0 as c_ulong, 0 as c_ulong);
+        let mut data: *mut c_uchar = std::ptr::null_mut();
+        // Another application's window can close between the atom lookup and this
+        // read, and an untrapped error ends the process, so the read is trapped and
+        // a window that vanished answers an empty list.
+        let mut guard = ErrorGuard::new(display);
+        let status = XGetWindowProperty(
+            xdisplay,
+            window,
+            r#type,
+            0,
+            MAX_WINDOW_TYPE_ATOMS,
+            0,
+            0, // AnyPropertyType
+            &mut actual_type,
+            &mut format,
+            &mut nitems,
+            &mut bytes_after,
+            &mut data,
+        );
+        let errors = guard.finish();
+        if errors != 0 || status != 0 || data.is_null() {
+            if !data.is_null() {
+                XFree(data as *mut c_void);
+            }
+            return Vec::new();
+        }
+        // The server answers 32-bit data as `long`, even where `long` is wider.
+        let atoms = if format == 32 {
+            let raw = std::slice::from_raw_parts(data as *const c_long, nitems as usize);
+            raw.iter().map(|atom| *atom as XAtom).collect()
+        } else {
+            Vec::new()
+        };
+        XFree(data as *mut c_void);
+        atoms
+    }
+}
+
+/// Whether a root child is a window the pill can meet a boundary at.
+///
+/// Split out of the walk so the rules are testable without an X server. Each rejects a
+/// specific way the answer would be wrong: the pill's own toplevel, an unmapped or
+/// iconified window, a zero-extent window, and an override-redirect window -- menus,
+/// tooltips and drag icons are override-redirect children of the root, so without that
+/// last rule a context menu passing under the pill would read as a window edge.
+///
+/// Screen-sized windows are still accepted. The desktop is identified by its
+/// `_NET_WM_WINDOW_TYPE_DESKTOP` rather than its extent, because a fullscreen application
+/// covers the monitor exactly as the desktop does and the two need opposite answers.
+#[allow(clippy::too_many_arguments)]
+fn is_boundary_window(
+    own: Option<XWindow>,
+    candidate: XWindow,
+    map_state: c_int,
+    class: c_int,
+    width: c_int,
+    height: c_int,
+    override_redirect: bool,
+) -> bool {
+    if Some(candidate) == own {
+        return false;
+    }
+    // `InputOnly` is rejected on its class, not on its geometry: a mapped one
+    // can carry a real size and still draw nothing at all.
+    class != INPUT_ONLY && !override_redirect && map_state == IS_VIEWABLE && width > 0 && height > 0
+}
+
+/// Whether a root-space rectangle contains `point`.
+///
+/// Half-open, matching how monitor containment is decided elsewhere: a point
+/// exactly on the right or bottom edge belongs to the next window, so the pill
+/// does not read as touching two windows at once. The top-left corner is inside.
+/// Whether a window rectangle shares any area with the probe rectangle.
+///
+/// The probe is the area the pill can be felt in, not a point. Containment would
+/// only ever return a window the pill already overlaps, which is exactly the case
+/// the approach response exists for and cannot see: a window four pixels beyond
+/// the pill's edge holds no part of the pill, so nothing would ever report it and
+/// the response could not start.
+///
+/// Touching counts. A probe and a window that share an edge have zero overlap
+/// area but are the boundary the pill is about to press, and answering "no" there
+/// is the same one-frame seam the shared crate's proximity arms were widened to
+/// close.
+fn rect_meets(rect: (c_int, c_int, c_int, c_int), probe: (f64, f64, f64, f64)) -> bool {
+    let (x, y, w, h) = rect;
+    let (px, py, pw, ph) = probe;
+    if pw < 0.0 || ph < 0.0 {
+        return false;
+    }
+    px <= (x.saturating_add(w)) as f64
+        && px + pw >= x as f64
+        && py <= (y.saturating_add(h)) as f64
+        && py + ph >= y as f64
+}
+
+/// Whether a point lies inside a window rectangle, half-open on both axes.
+///
+/// The window-selection path takes a probe rectangle now -- see [`rect_meets`] --
+/// so this is used only by the coordinate fixtures below. Kept rather than deleted
+/// because it is the reference the half-open comparison is checked against: a probe
+/// that touches an edge has zero overlap area and still has to count, which is easy
+/// to get wrong and is exactly what these tests pin down.
+#[cfg(test)]
+fn rect_contains(rect: (c_int, c_int, c_int, c_int), point: (f64, f64)) -> bool {
+    let (x, y, w, h) = rect;
+    point.0 >= x as f64
+        && point.0 < (x.saturating_add(w)) as f64
+        && point.1 >= y as f64
+        && point.1 < (y.saturating_add(h)) as f64
+}
+
+/// The application window under `point` in root pixels, as a root-space
+/// rectangle, or `None` when X11 cannot name one.
+///
+/// The root window's children, queried back to front, are the top-level windows.
+/// A window that is not viewable, that is this process's own toplevel, or whose
+/// attributes cannot be read is skipped rather than guessed at. The desktop is
+/// reported as a [`WindowCover::shell`] rather than skipped, so the shared model
+/// can tell "the desktop is under the pill" from "an application is", which is
+/// what a fullscreen window needs.
+///
+/// Under a reparenting window manager a root child is the frame the manager drew
+/// around a client, not the client itself. The frame carries neither the client's
+/// id nor its `_NET_WM_WINDOW_TYPE`, so every candidate is resolved down to the
+/// client first, through `_NET_CLIENT_LIST_STACKING` when the manager publishes it
+/// and otherwise by walking the frame's children to the first one that names a
+/// type. Without that resolution the pill's own toplevel would not be recognised
+/// in its own frame, and a client's desktop type would never be read.
+///
+/// Windows on X11 are placed by their window manager, so a client's own `x`/`y`
+/// are relative to its frame and usually zero. Both rectangles are converted into
+/// root space with `XTranslateCoordinates`, which keeps the answer correct on a
+/// monitor with a negative origin.
+pub(crate) fn application_window_at(
+    window: &gtk::Window,
+    probe: (f64, f64, f64, f64),
+) -> Option<WindowCover> {
+    // Every number has to be real: a NaN extent would make `rect_meets` answer
+    // false for every window, which is silence rather than a wrong boundary.
+    let (px, py, pw, ph) = probe;
+    if !px.is_finite() || !py.is_finite() || !pw.is_finite() || !ph.is_finite() {
+        return None;
+    }
+    let own = toplevel_xid(window);
+    let display = gdk_display_for_window(window);
+    let xdisplay = unsafe { gdk_x11_display_get_xdisplay(display) };
+    if xdisplay.is_null() {
+        return None;
+    }
+    unsafe {
+        let root = XDefaultRootWindow(xdisplay);
+        let (mut children, mut count) = (std::ptr::null_mut::<XWindow>(), 0 as c_uint);
+        if !query_root_children(display, xdisplay, root, &mut children, &mut count) {
+            return None;
+        }
+        let desktop_atom = XInternAtom(
+            xdisplay,
+            c"_NET_WM_WINDOW_TYPE_DESKTOP".as_ptr() as *const c_char,
+            0,
+        );
+        let search = CandidateQuery {
+            display,
+            xdisplay,
+            root,
+            probe,
+            own,
+            desktop_atom,
+            client_list: client_stacking_list(display, xdisplay, root),
+        };
+        let mut found = None;
+        // Back to front: the last child is drawn on top, so it is searched first.
+        // The cap has to keep the *top* of the stack, which is the tail of the
+        // array -- `XQueryTree` reports children bottom-first. Taking
+        // `0..count.min(MAX)` kept the oldest windows instead and, on a desktop with
+        // more than `MAX` root children, searched a band the frontmost window is
+        // never in.
+        for index in top_level_indices(count) {
+            let frame = *children.add(index as usize);
+            if let Some(cover) = search.cover_at(frame) {
+                found = Some(cover);
+                break;
+            }
+        }
+        XFree(children as *mut c_void);
+        found
+    }
+}
+
+/// GDK's error trap, held for the length of one candidate's queries.
+///
+/// A window can close between `XQueryTree` and the attributes, coordinate, or
+/// property request that follows it. Those requests are asynchronous: the library
+/// returns a status at once and the server answers later, so a vanished window
+/// raises an `XErrorEvent` on the connection after the fact. GDK's handler ends
+/// the process on an error it was not asked to expect, which would take the pill
+/// down because another application quit at the wrong moment.
+///
+/// The trap is a `GdkDisplay` call, not an Xlib one: it keeps its sequence range
+/// on the display object and installs GDK's own Xlib handler around the request.
+/// Handing it an Xlib `Display` makes GDK read that object as a `Gdk` instance and
+/// abort, so the two pointers are kept apart here and only this type holds the
+/// GDK one.
+///
+/// `Drop` repeats the pop, so an early return cannot leave a trap behind and
+/// swallow the next error.
+struct ErrorGuard {
+    display: *mut GdkDisplay,
+    errors: c_int,
+    popped: bool,
+}
+
+impl ErrorGuard {
+    /// Start trapping on `display`.
+    fn new(display: *mut GdkDisplay) -> Self {
+        unsafe {
+            gdk_x11_display_error_trap_push(display);
+        }
+        Self {
+            display,
+            errors: 0,
+            popped: false,
+        }
+    }
+
+    /// Stop trapping and report how many errors arrived meanwhile.
+    fn finish(&mut self) -> c_int {
+        if !self.popped {
+            self.errors = unsafe { gdk_x11_display_error_trap_pop(self.display) };
+            self.popped = true;
+        }
+        self.errors
+    }
+}
+
+impl Drop for ErrorGuard {
+    fn drop(&mut self) {
+        let _ = self.finish();
+    }
+}
+
+/// The root's children, bottom of the stack first, under an error trap.
+///
+/// Also the one place `XQueryTree` is called for the walk, so the child array is
+/// freed by the caller that allocates it rather than by two branches.
+fn query_root_children(
+    display: *mut GdkDisplay,
+    xdisplay: *mut XDisplay,
+    root: XWindow,
+    children: &mut *mut XWindow,
+    count: &mut c_uint,
+) -> bool {
+    let (mut root_return, mut parent_return) = (0 as XWindow, 0 as XWindow);
+    let mut guard = ErrorGuard::new(display);
+    let queried = unsafe {
+        XQueryTree(
+            xdisplay,
+            root,
+            &mut root_return,
+            &mut parent_return,
+            children,
+            count,
+        )
+    };
+    let errors = guard.finish();
+    let (queried, empty) = (queried != 0, (*children).is_null());
+    errors == 0 && queried && !empty
+}
+
+/// The window ids the manager publishes front to back, or an empty list.
+///
+/// EWMH's `_NET_CLIENT_LIST_STACKING` is the manager's own answer to what is on
+/// top, and it names clients rather than the frames drawn around them. It is
+/// absent without a manager, and a manager does not have to publish it, so an
+/// empty answer means the caller resolves each child through `WM_STATE` instead.
+/// The cap bounds the read; a desktop with more windows than that is searched by
+/// frame order for the remainder.
+fn client_stacking_list(
+    display: *mut GdkDisplay,
+    xdisplay: *mut XDisplay,
+    root: XWindow,
+) -> Vec<XWindow> {
+    unsafe {
+        let atom = XInternAtom(
+            xdisplay,
+            c"_NET_CLIENT_LIST_STACKING".as_ptr() as *const c_char,
+            0,
+        );
+        if atom == 0 {
+            return Vec::new();
+        }
+        let (mut actual_type, mut format) = (0 as XAtom, 0 as c_int);
+        let (mut nitems, mut bytes_after) = (0 as c_ulong, 0 as c_ulong);
+        let mut data: *mut c_uchar = std::ptr::null_mut();
+        let mut guard = ErrorGuard::new(display);
+        let status = XGetWindowProperty(
+            xdisplay,
+            root,
+            atom,
+            0,
+            MAX_CLIENT_LIST_ENTRIES,
+            0,
+            0, // AnyPropertyType
+            &mut actual_type,
+            &mut format,
+            &mut nitems,
+            &mut bytes_after,
+            &mut data,
+        );
+        let errors = guard.finish();
+        let mut list = Vec::new();
+        if errors == 0 && status == 0 && !data.is_null() && format == 32 {
+            // A 32-bit format arrives as one `long` per item, so on a 64-bit build
+            // the payload is twice the item count and has to be read as `c_long`
+            // rather than reinterpreted as `XWindow`.
+            for index in 0..nitems as usize {
+                list.push(if std::mem::size_of::<XWindow>() == 4 {
+                    *data.cast::<XWindow>().add(index)
+                } else {
+                    *data.cast::<c_long>().add(index) as XWindow
+                });
+            }
+        }
+        if !data.is_null() {
+            XFree(data as *mut c_void);
+        }
+        list
+    }
+}
+
+/// Whether `window` carries this client's `WM_STATE`, asked under an error trap.
+unsafe fn has_wm_state(display: *mut GdkDisplay, xdisplay: *mut XDisplay, window: XWindow) -> bool {
+    unsafe {
+        let marker = XInternAtom(xdisplay, c"WM_STATE".as_ptr() as *const c_char, 0);
+        if marker == 0 {
+            return false;
+        }
+        let (mut actual_type, mut format) = (0 as XAtom, 0 as c_int);
+        let (mut nitems, mut bytes_after) = (0 as c_ulong, 0 as c_ulong);
+        let mut data: *mut c_uchar = std::ptr::null_mut();
+        let mut guard = ErrorGuard::new(display);
+        let status = XGetWindowProperty(
+            xdisplay,
+            window,
+            marker,
+            0,
+            0,
+            0, // do not delete: this is another application's property
+            0,
+            &mut actual_type,
+            &mut format,
+            &mut nitems,
+            &mut bytes_after,
+            &mut data,
+        );
+        let errors = guard.finish();
+        if !data.is_null() {
+            XFree(data as *mut c_void);
+        }
+        errors == 0 && status == 0 && actual_type != 0
+    }
+}
+
+/// The client behind a root child, or the child when nothing names one.
+///
+/// Tried in order: the manager's stacking list, the child's own `WM_STATE`, then
+/// the child's immediate descendants for one carrying that marker. A manager that
+/// nests a group window deeper than that leaves the child answered as itself, and
+/// the fallback is what keeps the walk from reporting nothing.
+unsafe fn resolve_client(
+    display: *mut GdkDisplay,
+    xdisplay: *mut XDisplay,
+    frame: XWindow,
+    stacking: &[XWindow],
+) -> XWindow {
+    unsafe {
+        if client_rank(frame, stacking).is_some()
+            || is_client_marker(has_wm_state(display, xdisplay, frame))
+        {
+            return frame;
+        }
+        let (mut root_return, mut parent_return) = (0 as XWindow, 0 as XWindow);
+        let (mut children, mut count) = (std::ptr::null_mut::<XWindow>(), 0 as c_uint);
+        let mut guard = ErrorGuard::new(display);
+        let queried = XQueryTree(
+            xdisplay,
+            frame,
+            &mut root_return,
+            &mut parent_return,
+            &mut children,
+            &mut count,
+        );
+        let errors = guard.finish();
+        if errors != 0 || queried == 0 || children.is_null() {
+            if !children.is_null() {
+                XFree(children as *mut c_void);
+            }
+            return frame;
+        }
+        let mut client = None;
+        for index in 0..count as usize {
+            let child = *children.add(index);
+            if client_rank(child, stacking).is_some()
+                || is_client_marker(has_wm_state(display, xdisplay, child))
+            {
+                client = Some(child);
+                break;
+            }
+        }
+        XFree(children as *mut c_void);
+        client.unwrap_or(frame)
+    }
+}
+
+/// The top-left corner of `window` in root space, or `None` if it vanished.
+///
+/// A client's own `x`/`y` are relative to its frame and usually zero, so the
+/// corner is asked of the server rather than read from the attributes.
+fn window_rect(
+    display: *mut GdkDisplay,
+    xdisplay: *mut XDisplay,
+    window: XWindow,
+    root: XWindow,
+) -> Option<(c_int, c_int)> {
+    let (mut left, mut top) = (0 as c_int, 0 as c_int);
+    // `XTranslateCoordinates` reports the child under the translated point, which
+    // this query does not use; it needs somewhere to write it.
+    let (mut _child_under, mut child_of_root) = (0 as XWindow, 0 as XWindow);
+    let mut guard = ErrorGuard::new(display);
+    let ok = unsafe {
+        XTranslateCoordinates(
+            xdisplay,
+            window,
+            root,
+            0,
+            0,
+            &mut left,
+            &mut top,
+            &mut child_of_root,
+        )
+    };
+    let errors = guard.finish();
+    if errors != 0 || ok == 0 {
+        return None;
+    }
+    Some((left, top))
+}
+
+/// The state one candidate needs to answer whether it is the boundary.
+struct CandidateQuery {
+    /// The GDK display the trap needs. Kept alongside the Xlib connection
+    /// because the two are different objects and the trap wants this one.
+    display: *mut GdkDisplay,
+    xdisplay: *mut XDisplay,
+    root: XWindow,
+    /// The area the pill can be felt in, in physical root pixels -- the pill plus
+    /// the band in front of it. A point would only ever return a window the pill
+    /// already sat inside, which is the one case where the approach response has
+    /// nothing to say.
+    probe: (f64, f64, f64, f64),
+    own: Option<XWindow>,
+    desktop_atom: XAtom,
+    /// The manager's stacking order, front to back, or empty when it published none.
+    client_list: Vec<XWindow>,
+}
+
+impl CandidateQuery {
+    /// This root child's cover, or `None` when it is not the boundary at `point`.
+    fn cover_at(&self, frame: XWindow) -> Option<WindowCover> {
+        let xdisplay = self.xdisplay;
+        unsafe {
+            let client = resolve_client(self.display, xdisplay, frame, &self.client_list);
+            let mut attributes = XWindowAttributes::default();
+            let mut guard = ErrorGuard::new(self.display);
+            let ok = XGetWindowAttributes(xdisplay, client, &mut attributes);
+            let errors = guard.finish();
+            if errors != 0 || ok == 0 {
+                return None;
+            }
+            let (left, top) = window_rect(self.display, xdisplay, client, self.root)?;
+            let rect = (left, top, attributes.width, attributes.height);
+            // Answer the cheap rejections here, before the type read. That read is
+            // a round trip to the server plus a property fetch per candidate, and
+            // the walk runs on the GTK event loop while the pointer moves: paying it
+            // for a window that is not under the probe stalls input and paint for an
+            // answer already known to be no. The predicate is the same pair
+            // `cover_verdict` applies -- eligibility, then the rectangle -- so a
+            // candidate that reaches the read is one that will be judged, not one
+            // that is about to be discarded.
+            if !is_boundary_window(
+                self.own,
+                client,
+                attributes.map_state,
+                attributes.class,
+                attributes.width,
+                attributes.height,
+                attributes.override_redirect != 0,
+            ) || !rect_meets(rect, self.probe)
+            {
+                return None;
+            }
+            let is_desktop = is_desktop_type(
+                &window_types(self.display, xdisplay, client),
+                self.desktop_atom,
+            );
+            cover_verdict(
+                Some(&attributes),
+                self.own,
+                client,
+                rect,
+                self.probe,
+                is_desktop,
+            )
+        }
+    }
 }
 
 fn query_root_pointer(xdisplay: *mut XDisplay) -> (c_int, c_int) {
@@ -72,14 +816,21 @@ fn query_root_pointer(xdisplay: *mut XDisplay) -> (c_int, c_int) {
     }
 }
 
+/// The Xlib connection behind a window's display.
 fn xdisplay_for_window(window: &gtk::Window) -> *mut XDisplay {
+    unsafe { gdk_x11_display_get_xdisplay(gdk_display_for_window(window)) }
+}
+
+/// GDK's own `GdkDisplay` for a window, the object the `gdk_x11_display_*` calls
+/// want.
+///
+/// Separate from the Xlib connection on purpose: the two pointers are not
+/// interchangeable, and the error trap needs this one. It is always present once
+/// a window exists, so the answer is not fallible.
+fn gdk_display_for_window(window: &gtk::Window) -> *mut GdkDisplay {
     let display = window.display();
-    unsafe {
-        gdk_x11_display_get_xdisplay(
-            glib::translate::ToGlibPtr::<*mut gdk::ffi::GdkDisplay>::to_glib_none(&display).0
-                as *mut c_void,
-        )
-    }
+    glib::translate::ToGlibPtr::<*mut gdk::ffi::GdkDisplay>::to_glib_none(&display).0
+        as *mut GdkDisplay
 }
 
 fn toplevel_xid(window: &gtk::Window) -> Option<XWindow> {
@@ -427,6 +1178,20 @@ pub(crate) fn tick_drag_frame(window: &gtk::Window, state: &PillState, now: f64,
                 placement_on_monitor(x, y, dragging, scale, &display, window, state)
             });
     let Some(p) = placement else { return };
+    // The seam mask the clamp was built from, kept for the edge measurement: a side
+    // another display continues past is open, and pressure must agree with the clamp
+    // that let the pill through it.
+    //
+    // The work area is recorded here with it, from the same placement, because the
+    // two have to describe one display. The mask follows the pointer; the work area
+    // used to be looked up separately from the display under the applied pill
+    // centre, so a pointer that crossed a seam first put the two on different
+    // displays -- pressure could then dent the pill against an open seam, or ignore
+    // a real wall, until the centre caught up.
+    state.parked_edge_mask.set(p.edge_mask);
+    state
+        .parked_work
+        .set(Some((p.work_x, p.work_y, p.work_w, p.work_h)));
     let mut motion = state.drag_motion.borrow_mut();
     if dragging && motion.phase() != DragPhase::Held {
         // A re-grab while the previous release still settles re-arms here too;
@@ -451,6 +1216,13 @@ pub(crate) fn tick_drag_frame(window: &gtk::Window, state: &PillState, now: f64,
         reduced_motion: crate::pill::reduced_motion(),
     });
     drop(motion);
+    // The pointer's own request, kept before the drag map is the only thing that
+    // saw it. Edge pressure is the gap between this and where the window could
+    // go, so it must not be read back from the applied origin.
+    // A release reports no request -- the pointer is gone from the gesture -- and
+    // an edge measured from one it no longer has is a press that is not happening.
+    // The X11 edge measure reads this every frame, not only while held.
+    state.x11_drag_requested.set(output.requested);
     let x = output.x.round() as c_int;
     let y = output.y.round() as c_int;
     if state.x11_drag_applied.get() != (x, y) {
@@ -460,6 +1232,54 @@ pub(crate) fn tick_drag_frame(window: &gtk::Window, state: &PillState, now: f64,
     if was_settling && output.settled {
         persist_window_position(window, state, output.x.round(), output.y.round());
     }
+}
+
+/// The footprint a placement is measured against.
+///
+/// A held pill is measured as drawn, because that is what the hand pushes against
+/// the edge. Once the hand is off, the deflated footprint decides where it rests:
+/// the grab inflate grows the pill about its centre, so a drop measured against the
+/// inflated rect parks it half a growth further out and it then jumps inward as the
+/// inflate decays.
+///
+/// This is GTK's own rule. The toplevel here is a fixed-size transparent canvas, so
+/// the inflate grows the pill inside a canvas that does not grow with it. The Windows
+/// pill moves its window with `SWP_NOSIZE` and resizes only for `WM_DPICHANGED`;
+/// macOS parks a canvas several times the pill's size and resolves the drop from the
+/// painted rect. Neither can reach this state. Interpolating the footprint by the
+/// inflate on screen was measured and rejected: it removes the drop transient but
+/// parks the pill about eight pixels further in.
+fn placement_footprint(
+    held: (f64, f64, f64, f64),
+    rest: (f64, f64, f64, f64),
+    dragging: bool,
+) -> (f64, f64, f64, f64) {
+    if dragging {
+        held
+    } else {
+        rest
+    }
+}
+
+/// Drag bounds that put the pill's visible footprint inside `area`.
+///
+/// `offset` is where the drawn pill starts inside the toplevel and `footprint`
+/// is the pill itself, both in physical pixels. At the minimum the pill's left
+/// edge sits exactly on the work area's left edge; the edge map then decides how
+/// far past that a held drag may travel and where it comes to rest.
+fn footprint_bounds(
+    area: (f64, f64, f64, f64),
+    offset: (f64, f64),
+    footprint: (f64, f64, f64, f64),
+) -> (f64, f64, f64, f64) {
+    let fx = offset.0 + footprint.0;
+    let fy = offset.1 + footprint.1;
+    (
+        area.0 - fx,
+        area.1 - fy,
+        area.0 + area.2 - fx - footprint.2,
+        area.1 + area.3 - fy - footprint.3,
+    )
 }
 
 /// A stable token for a monitor, or `None` when GDK cannot describe it.
@@ -914,30 +1734,34 @@ fn placement_on_monitor(
     let wa = crate::pill::logical_rect_to_physical(&monitor.workarea(), scale);
     let monitor_geometry = monitor.geometry();
     let full = crate::pill::logical_rect_to_physical(&monitor_geometry, scale);
-    let neighbors: Vec<_> = if seams_open {
-        (0..display.n_monitors())
-            .filter_map(|index| display.monitor(index))
-            .filter(|candidate| {
-                let geometry = candidate.geometry();
-                geometry.x() != monitor_geometry.x()
-                    || geometry.y() != monitor_geometry.y()
-                    || geometry.width() != monitor_geometry.width()
-                    || geometry.height() != monitor_geometry.height()
-            })
-            .map(|candidate| {
-                let rect = crate::pill::logical_rect_to_physical(&candidate.geometry(), scale);
-                rust_pill_shared::edge::MonitorRect {
-                    x: rect.x,
-                    y: rect.y,
-                    width: rect.width,
-                    height: rect.height,
-                    id: None,
-                }
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    // GDK hands over one display at a time, so the list is refilled in place
+    // instead of collected: this runs on every frame of a held drag, where a
+    // fresh `Vec` per frame is a heap allocation per frame.
+    let mut neighbors = state.drag_neighbors.borrow_mut();
+    neighbors.clear();
+    if seams_open {
+        for index in 0..display.n_monitors() {
+            let Some(candidate) = display.monitor(index) else {
+                continue;
+            };
+            let geometry = candidate.geometry();
+            if geometry.x() == monitor_geometry.x()
+                && geometry.y() == monitor_geometry.y()
+                && geometry.width() == monitor_geometry.width()
+                && geometry.height() == monitor_geometry.height()
+            {
+                continue;
+            }
+            let rect = crate::pill::logical_rect_to_physical(&geometry, scale);
+            neighbors.push(rust_pill_shared::edge::MonitorRect {
+                x: rect.x,
+                y: rect.y,
+                width: rect.width,
+                height: rect.height,
+                id: None,
+            });
+        }
+    }
     let monitor_rect = rust_pill_shared::edge::MonitorRect {
         x: full.x,
         y: full.y,
@@ -956,11 +1780,16 @@ fn placement_on_monitor(
         state.drag_motion.borrow_mut().resolve_drag_region(
             monitor_rect,
             work_area,
-            &neighbors,
+            neighbors.as_slice(),
             seam_point,
         )
     } else {
-        rust_pill_shared::edge::drag_region(monitor_rect, work_area, &neighbors, seam_point)
+        rust_pill_shared::edge::drag_region(
+            monitor_rect,
+            work_area,
+            neighbors.as_slice(),
+            seam_point,
+        )
     };
     let area = region.bounds;
     let (alloc_w, alloc_h) = window.size();
@@ -985,18 +1814,22 @@ fn placement_on_monitor(
     let (min_x, min_y, max_x, max_y) = if state.effective_window_mode() == WindowMode::Dictation
         && !state.assistant_active.get()
     {
-        let (px, py, pw, ph) =
-            crate::draw::pill_position(state, state.draw_width.get(), state.draw_height.get());
+        let (dw, dh) = (state.draw_width.get(), state.draw_height.get());
+        let footprint = placement_footprint(
+            crate::draw::pill_position(state, dw, dh),
+            crate::draw::pill_position_at_rest(state, dw, dh),
+            seams_open,
+        );
         let (cox, coy) = state.content_offset();
-        let fx = (cox + px) * scale;
-        let fy = (coy + py) * scale;
-        let fw = pw * scale;
-        let fh = ph * scale;
-        (
-            area.x - fx,
-            area.y - fy,
-            area.right() - fx - fw,
-            area.bottom() - fy - fh,
+        footprint_bounds(
+            (area.x, area.y, area.width, area.height),
+            (cox * scale, coy * scale),
+            (
+                footprint.0 * scale,
+                footprint.1 * scale,
+                footprint.2 * scale,
+                footprint.3 * scale,
+            ),
         )
     } else {
         (
@@ -1143,5 +1976,503 @@ mod press_scale_tests {
         });
         assert!((output.x - 420.0).abs() < 1e-6);
         assert!((output.y - 370.0).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    /// The geometry the recording measured, in draw-area pixels: a grabbed pill
+    /// is 141.6 wide and starts 29.2 in, and the same pill at rest is 120 wide
+    /// and starts 40 in. Both come from the frame trace of the drag in the pull
+    /// request, and the difference between the two left insets is the whole bug.
+    const HELD: (f64, f64, f64, f64) = (29.2, 45.1, 141.6, 37.8);
+    const REST: (f64, f64, f64, f64) = (40.0, 48.0, 120.0, 32.0);
+    const AREA: (f64, f64, f64, f64) = (0.0, 0.0, 1280.0, 800.0);
+    const OFFSET: (f64, f64) = (200.0, 268.0);
+
+    /// Where the pill's left edge ends up, on screen, for a given placement.
+    fn edge(bounds: (f64, f64, f64, f64), footprint: (f64, f64, f64, f64)) -> f64 {
+        bounds.0 + OFFSET.0 + footprint.0
+    }
+
+    #[test]
+    fn a_held_placement_measures_the_pill_the_hand_is_pushing() {
+        assert_eq!(placement_footprint(HELD, REST, true), HELD);
+    }
+
+    #[test]
+    fn a_drop_measures_the_pill_that_is_left_behind() {
+        assert_eq!(placement_footprint(HELD, REST, false), REST);
+    }
+
+    #[test]
+    fn the_boundary_placement_puts_the_measured_pill_exactly_on_the_area_edge() {
+        for footprint in [HELD, REST] {
+            let bounds = footprint_bounds(AREA, OFFSET, footprint);
+            let landed = edge(bounds, footprint);
+            assert!(
+                (landed - AREA.0).abs() < 1e-9,
+                "the boundary placement left the pill at {landed}, not on the area edge"
+            );
+        }
+    }
+
+    /// The defect this fixes, as geometry: a drop measured against the grabbed
+    /// pill leaves the deflated pill `rest - held` pixels inside the boundary,
+    /// which is the 9px the clip shows between the 12px line and the 21px drop.
+    #[test]
+    fn a_drop_measured_against_the_grabbed_pill_lands_off_the_line() {
+        let measured_with_the_grab = footprint_bounds(AREA, OFFSET, HELD);
+        let wrong = edge(measured_with_the_grab, REST);
+        let right = edge(footprint_bounds(AREA, OFFSET, REST), REST);
+        assert!(
+            wrong > right + 9.0 && wrong < right + 12.0,
+            "the grabbed footprint should leave the deflated pill about ten pixels out, got {wrong} against {right}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod boundary_window_tests {
+    use super::*;
+
+    const VIEWABLE: c_int = IS_VIEWABLE;
+    /// `InputOutput`: the ordinary case, a window that draws.
+    const DRAWS: c_int = 1;
+    /// `InputOnly`: a window that only takes input.
+    const NO_PIXELS: c_int = INPUT_ONLY;
+
+    #[test]
+    fn the_pills_own_toplevel_is_never_the_boundary() {
+        // Own window first in the walk (topmost): without this rejection the pill
+        // would meet its own edge every frame and never stop deforming.
+        assert!(!is_boundary_window(
+            Some(7),
+            7,
+            VIEWABLE,
+            DRAWS,
+            800,
+            600,
+            false,
+        ));
+        assert!(is_boundary_window(
+            Some(7),
+            8,
+            VIEWABLE,
+            DRAWS,
+            800,
+            600,
+            false,
+        ));
+    }
+
+    #[test]
+    fn an_unmapped_window_has_no_edge_to_meet() {
+        // Iconified is `IsUnmapped` (0), `IsUnviewable` (1) is an unmapped child of
+        // a mapped parent: neither occupies visible screen.
+        assert!(!is_boundary_window(None, 3, 0, DRAWS, 800, 600, false));
+        assert!(!is_boundary_window(None, 3, 1, DRAWS, 800, 600, false));
+        assert!(is_boundary_window(
+            None, 3, VIEWABLE, DRAWS, 800, 600, false
+        ));
+    }
+
+    #[test]
+    fn a_zero_extent_window_has_no_edge_to_meet() {
+        assert!(!is_boundary_window(None, 3, VIEWABLE, DRAWS, 0, 600, false));
+        assert!(!is_boundary_window(None, 3, VIEWABLE, DRAWS, 800, 0, false));
+        assert!(!is_boundary_window(
+            None, 3, VIEWABLE, DRAWS, -1, 600, false
+        ));
+    }
+
+    #[test]
+    fn an_override_redirect_popup_is_not_a_window_edge() {
+        // Menus, tooltips and dropdowns are override-redirect root children. A
+        // context menu opening under the pill must not make it deform.
+        assert!(!is_boundary_window(
+            None, 3, VIEWABLE, DRAWS, 200, 300, true
+        ));
+        assert!(is_boundary_window(
+            None, 3, VIEWABLE, DRAWS, 200, 300, false
+        ));
+        // Every other rule still applies on top of it.
+        assert!(!is_boundary_window(None, 3, 0, DRAWS, 200, 300, true));
+        assert!(!is_boundary_window(
+            Some(3),
+            3,
+            VIEWABLE,
+            DRAWS,
+            200,
+            300,
+            false,
+        ));
+    }
+
+    #[test]
+    fn an_input_only_window_is_not_a_window_edge() {
+        // A mapped `InputOnly` child can carry a real size and skip
+        // override-redirect, so every geometric test passes it -- but it draws
+        // nothing, and stopping the walk on it hid the visible window below.
+        assert!(!is_boundary_window(
+            None, 3, VIEWABLE, NO_PIXELS, 800, 600, false
+        ));
+        // The identical window that draws is the application it sits in front of.
+        assert!(is_boundary_window(
+            None, 3, VIEWABLE, DRAWS, 800, 600, false
+        ));
+    }
+
+    #[test]
+    fn a_fullscreen_application_is_still_a_boundary() {
+        // The whole point of identifying the desktop by type rather than extent:
+        // a fullscreen window covers the monitor exactly and must still deform.
+        let screen_sized = (0, 0, 1920, 1080);
+        assert!(screen_sized.2 > 0 && screen_sized.3 > 0);
+        assert!(is_boundary_window(
+            None, 3, VIEWABLE, DRAWS, 1920, 1080, false
+        ));
+    }
+
+    #[test]
+    fn containment_is_half_open_so_an_edge_belongs_to_one_window() {
+        let rect = (100, 100, 800, 600);
+        assert!(rect_contains(rect, (100.0, 100.0)), "top-left is inside");
+        assert!(rect_contains(rect, (500.0, 400.0)));
+        // Right and bottom edges belong to the neighbour, not to both.
+        assert!(!rect_contains(rect, (900.0, 400.0)));
+        assert!(!rect_contains(rect, (500.0, 700.0)));
+        assert!(!rect_contains(rect, (99.9, 400.0)));
+        assert!(rect_contains(rect, (899.9, 699.9)));
+    }
+
+    #[test]
+    fn containment_survives_a_negative_origin_and_an_overflowing_extent() {
+        // A monitor to the left of the primary puts windows at a negative origin.
+        let left_of_primary = (-1920, 100, 1920, 1080);
+        assert!(rect_contains(left_of_primary, (-1000.0, 500.0)));
+        assert!(!rect_contains(left_of_primary, (10.0, 500.0)));
+        // A corrupt extent must not wrap around into a false hit.
+        let absurd = (0, 0, c_int::MAX, c_int::MAX);
+        assert!(!rect_contains(absurd, (1e12, 1.0)));
+    }
+
+    /// A probe that only touches a window still selects it.
+    ///
+    /// The probe is the area the pill can be felt in, so a window whose edge is
+    /// exactly at the probe's edge is the boundary the pill is about to press.
+    /// Zero overlap area is not zero contact, and answering `false` there would
+    /// leave the approach response dark for the one frame it matters most. A
+    /// probe that is entirely clear of the window still has to be rejected, or
+    /// every window on the screen would answer.
+    #[test]
+    fn a_touching_probe_meets_a_window_and_a_clear_one_does_not() {
+        let window = (100, 100, 200, 200);
+        // Overlapping.
+        assert!(rect_meets(window, (150.0, 150.0, 20.0, 20.0)));
+        // Touching on the right edge of the probe against the window's left edge.
+        assert!(rect_meets(window, (80.0, 150.0, 20.0, 20.0)));
+        // Touching the far corner.
+        assert!(rect_meets(window, (300.0, 300.0, 10.0, 10.0)));
+        // Clear on each side.
+        assert!(!rect_meets(window, (79.0, 150.0, 20.0, 20.0)));
+        assert!(!rect_meets(window, (301.0, 150.0, 20.0, 20.0)));
+        assert!(!rect_meets(window, (150.0, 79.0, 20.0, 20.0)));
+        assert!(!rect_meets(window, (150.0, 301.0, 20.0, 20.0)));
+        // An inverted probe describes nothing and matches nothing.
+        assert!(!rect_meets(window, (150.0, 150.0, -5.0, 20.0)));
+    }
+}
+
+#[cfg(test)]
+mod client_identity_tests {
+    use super::*;
+
+    #[test]
+    fn a_window_marking_itself_is_the_client() {
+        assert!(is_client_marker(true));
+    }
+
+    #[test]
+    fn a_window_without_the_marker_is_a_frame() {
+        // The manager decorates a client that asked for it; nothing else sets
+        // WM_STATE, so a window without it is either a frame or undecorated.
+        assert!(!is_client_marker(false));
+    }
+
+    #[test]
+    fn the_stacking_list_ranks_the_frontmost_client_lowest() {
+        let stacking = [70_u64, 60, 50];
+        assert_eq!(client_rank(70, &stacking), Some(0));
+        assert_eq!(client_rank(50, &stacking), Some(2));
+    }
+
+    #[test]
+    fn a_client_the_manager_never_listed_has_no_rank() {
+        // A manager that publishes nothing, and a window it does not own, both
+        // answer None so the caller falls back to the marker.
+        assert_eq!(client_rank(42, &[]), None);
+        assert_eq!(client_rank(42, &[70, 60]), None);
+    }
+
+    #[test]
+    fn a_candidate_outside_the_stacking_list_still_resolves_by_marker() {
+        // The list is an optimisation, not the only answer: with no manager, or
+        // one that omits the property, the marker decides.
+        assert_eq!(client_rank(9, &[]), None);
+        assert!(is_client_marker(true));
+    }
+}
+
+#[cfg(test)]
+mod cover_verdict_tests {
+    use super::*;
+
+    const OWN: XWindow = 100;
+    const CLIENT: XWindow = 200;
+    const VIEWABLE: c_int = 2;
+
+    // One argument per field the verdict reads, in the order the struct declares
+    // them, so a caller cannot pass a width where the height belongs.
+    fn attributes(map_state: c_int, width: c_int, height: c_int) -> XWindowAttributes {
+        XWindowAttributes {
+            map_state,
+            width,
+            height,
+            ..XWindowAttributes::default()
+        }
+    }
+
+    fn popup(width: c_int, height: c_int) -> XWindowAttributes {
+        XWindowAttributes {
+            map_state: VIEWABLE,
+            width,
+            height,
+            override_redirect: 1,
+            ..XWindowAttributes::default()
+        }
+    }
+
+    #[test]
+    fn a_viewable_application_under_the_point_is_the_boundary() {
+        let attrs = attributes(VIEWABLE, 800, 600);
+        let cover = cover_verdict(
+            Some(&attrs),
+            Some(OWN),
+            CLIENT,
+            (0, 0, 800, 600),
+            (10.0, 10.0, 1.0, 1.0),
+            false,
+        );
+        assert!(cover.is_some());
+        assert!(!cover.unwrap().is_shell);
+    }
+
+    #[test]
+    fn the_desktop_type_is_reported_as_the_shell() {
+        let attrs = attributes(VIEWABLE, 800, 600);
+        let cover = cover_verdict(
+            Some(&attrs),
+            Some(OWN),
+            CLIENT,
+            (0, 0, 800, 600),
+            (10.0, 10.0, 1.0, 1.0),
+            true,
+        );
+        assert!(cover.unwrap().is_shell);
+    }
+
+    #[test]
+    fn our_own_frame_is_not_the_boundary() {
+        // The frame is resolved to the client first, so the comparison is against
+        // the client id rather than the id the root child carries.
+        let attrs = attributes(VIEWABLE, 800, 600);
+        let none = cover_verdict(
+            Some(&attrs),
+            Some(CLIENT),
+            CLIENT,
+            (0, 0, 800, 600),
+            (10.0, 10.0, 1.0, 1.0),
+            false,
+        );
+        assert!(none.is_none());
+    }
+
+    #[test]
+    fn a_window_the_point_misses_is_not_the_boundary() {
+        let attrs = attributes(VIEWABLE, 800, 600);
+        let none = cover_verdict(
+            Some(&attrs),
+            Some(OWN),
+            CLIENT,
+            (0, 0, 800, 600),
+            (900.0, 10.0, 1.0, 1.0),
+            false,
+        );
+        assert!(none.is_none());
+    }
+
+    #[test]
+    fn a_popup_is_not_the_boundary() {
+        // Override-redirect windows sit above the manager's clients and are not
+        // edges a user meets: a context menu under the pill must not deform it.
+        let attrs = popup(200, 100);
+        let none = cover_verdict(
+            Some(&attrs),
+            Some(OWN),
+            CLIENT,
+            (0, 0, 200, 100),
+            (10.0, 10.0, 1.0, 1.0),
+            false,
+        );
+        assert!(none.is_none());
+    }
+
+    #[test]
+    fn an_unreadable_candidate_does_not_stop_the_walk() {
+        assert!(cover_verdict(
+            None,
+            Some(OWN),
+            CLIENT,
+            (0, 0, 1, 1),
+            (0.0, 0.0, 1.0, 1.0),
+            false
+        )
+        .is_none());
+    }
+}
+
+#[cfg(test)]
+mod window_type_tests {
+    use super::*;
+
+    const DESKTOP: XAtom = 275;
+
+    #[test]
+    fn the_desktop_type_names_the_shell() {
+        assert!(is_desktop_type(&[DESKTOP], DESKTOP));
+    }
+
+    #[test]
+    fn an_application_type_is_not_the_shell() {
+        // _NET_WM_WINDOW_TYPE_NORMAL, in practice.
+        assert!(!is_desktop_type(&[306, DESKTOP + 1], DESKTOP));
+    }
+
+    #[test]
+    fn a_window_with_no_type_is_an_application() {
+        // No property, or a format X cannot read: deform against it rather than
+        // silently ignore a real window.
+        assert!(!is_desktop_type(&[], DESKTOP));
+    }
+
+    #[test]
+    fn an_unresolvable_desktop_atom_never_matches() {
+        // XInternAtom answering 0 means the server does not know the type. A list
+        // of zeros must not then read as "every window is the desktop".
+        assert!(!is_desktop_type(&[0, 0], 0));
+        assert!(!is_desktop_type(&[0], 0));
+    }
+}
+
+/// The hand-written `XWindowAttributes` must match Xlib's, field for field.
+///
+/// A wrong offset here is not a compile error: the server fills the struct by
+/// offset, so a missing or misordered field silently reads another field's value
+/// and the pill deforms against the wrong rectangle. These assertions pin the
+/// layout against `X11/Xlib.h`, where `Bool` is `int` and the four mask fields
+/// before `override_redirect` are `long`.
+#[cfg(test)]
+mod xlib_layout_tests {
+    use super::*;
+    use std::mem::offset_of;
+
+    #[test]
+    fn xwindowattributes_matches_xlib() {
+        // x, y, width, height, border_width, depth
+        assert_eq!(offset_of!(XWindowAttributes, x), 0);
+        assert_eq!(offset_of!(XWindowAttributes, y), 4);
+        assert_eq!(offset_of!(XWindowAttributes, width), 8);
+        assert_eq!(offset_of!(XWindowAttributes, height), 12);
+        assert_eq!(offset_of!(XWindowAttributes, border_width), 16);
+        assert_eq!(offset_of!(XWindowAttributes, depth), 20);
+        // visual, root
+        assert_eq!(offset_of!(XWindowAttributes, visual), 24);
+        assert_eq!(offset_of!(XWindowAttributes, root), 32);
+        // class, bit_gravity, win_gravity, backing_store
+        assert_eq!(offset_of!(XWindowAttributes, class), 40);
+        assert_eq!(offset_of!(XWindowAttributes, bit_gravity), 44);
+        assert_eq!(offset_of!(XWindowAttributes, win_gravity), 48);
+        assert_eq!(offset_of!(XWindowAttributes, backing_store), 52);
+        // backing_planes, backing_pixel are unsigned long
+        assert_eq!(offset_of!(XWindowAttributes, backing_planes), 56);
+        assert_eq!(offset_of!(XWindowAttributes, backing_pixel), 64);
+        // save_under, colormap, map_installed, map_state
+        assert_eq!(offset_of!(XWindowAttributes, save_under), 72);
+        assert_eq!(offset_of!(XWindowAttributes, colormap), 80);
+        assert_eq!(offset_of!(XWindowAttributes, map_installed), 88);
+        assert_eq!(offset_of!(XWindowAttributes, map_state), 92);
+        // The three event masks are long; override_redirect is a Bool (int).
+        assert_eq!(offset_of!(XWindowAttributes, all_event_masks), 96);
+        assert_eq!(offset_of!(XWindowAttributes, your_event_mask), 104);
+        assert_eq!(offset_of!(XWindowAttributes, do_not_propagate_mask), 112);
+        assert_eq!(offset_of!(XWindowAttributes, override_redirect), 120);
+    }
+
+    #[test]
+    fn the_struct_is_as_long_as_xlib_writes() {
+        // Xlib's `XWindowAttributes` ends with `Screen *screen`, and
+        // `XGetWindowAttributes` writes every member. A struct that stops at
+        // `override_redirect` is 128 bytes long while Xlib writes 136, so the call
+        // wrote eight bytes past the end of the buffer on every successful query.
+        // This test used to assert 128 and call it correct, which pinned the
+        // overflow in place instead of catching it.
+        assert_eq!(offset_of!(XWindowAttributes, override_redirect), 120);
+        assert_eq!(offset_of!(XWindowAttributes, screen), 128);
+        assert_eq!(std::mem::size_of::<XWindowAttributes>(), 136);
+    }
+
+    #[test]
+    fn override_redirect_past_every_mask_field_is_the_one_read() {
+        // Decisive check: if any mask field were mis-sized, override_redirect
+        // would land on a mask rather than on the flag the walker tests.
+        assert!(
+            offset_of!(XWindowAttributes, override_redirect)
+                > offset_of!(XWindowAttributes, do_not_propagate_mask)
+        );
+        assert_eq!(
+            offset_of!(XWindowAttributes, override_redirect)
+                - offset_of!(XWindowAttributes, do_not_propagate_mask),
+            8
+        );
+    }
+}
+
+#[cfg(test)]
+mod top_level_indices_tests {
+    use super::{top_level_indices, MAX_TOP_LEVEL_WINDOWS};
+
+    /// The cap must drop the *bottom* of the stack, not the top. Written as an
+    /// explicit expectation because the wrong order still yields the right count,
+    /// so a length check would not have caught it.
+    #[test]
+    fn the_cap_keeps_the_top_of_the_stack() {
+        let count = MAX_TOP_LEVEL_WINDOWS + 10;
+        let visited: Vec<_> = top_level_indices(count).collect();
+        assert_eq!(visited.len(), MAX_TOP_LEVEL_WINDOWS as usize);
+        assert_eq!(*visited.first().unwrap(), count - 1, "frontmost is first");
+        assert_eq!(*visited.last().unwrap(), count - MAX_TOP_LEVEL_WINDOWS);
+        assert!(
+            !visited.contains(&0),
+            "the bottom of the stack is what gets dropped"
+        );
+    }
+
+    #[test]
+    fn a_small_desktop_is_walked_whole_and_front_to_back() {
+        assert_eq!(top_level_indices(3).collect::<Vec<_>>(), vec![2, 1, 0]);
+        assert_eq!(top_level_indices(0).count(), 0);
     }
 }
