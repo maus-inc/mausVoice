@@ -304,6 +304,8 @@ type VoiceActivationController = Pick<
 type VoiceTakeRefs = {
   origin: { current: boolean };
   keepFromSample: { current: number | null };
+  /** Set when an accepted voice stop closed this take, so its phrase is trimmed. */
+  stopCommand: { current: boolean };
 };
 
 type VoiceActivationPayload = {
@@ -349,8 +351,12 @@ const endVoiceTake = (
   payload: VoiceActivationPayload,
   cueRef: { current: ActivationCue | null },
   controllerRef: { current: VoiceActivationController | null },
+  voiceRefs: VoiceTakeRefs,
 ): void => {
   cueRef.current = payload.cue === "stop" ? "stop" : null;
+  // An accepted voice stop closed this take, so finalization trims the stop
+  // phrase. A manual stop leaves the phrase as spoken words.
+  voiceRefs.stopCommand.current = true;
   if (controllerRef.current?.isActive) controllerRef.current?.toggle();
 };
 
@@ -363,7 +369,7 @@ const handleVoiceActivationEvent = (
   if (payload.kind === "start") {
     beginVoiceTake(payload, cueRef, controllerRef, voiceRefs);
   } else if (payload.kind === "stop") {
-    endVoiceTake(payload, cueRef, controllerRef);
+    endVoiceTake(payload, cueRef, controllerRef, voiceRefs);
   }
 };
 
@@ -534,17 +540,20 @@ const logFinalizedTranscript = (
 const trimVoiceActivatedResult = (
   result: TranscriptionSessionResult | undefined,
   phrases: VoiceActivationPhrases | null,
+  stopCommandAccepted: boolean,
 ): TranscriptionSessionResult | undefined => {
   const transcript = result?.rawTranscript;
   if (!transcript || !phrases) return result;
   // The local sidecar seeds the recording after the start phrase, so the
   // transcript no longer contains it and only the stop phrase is trimmed. An
-  // api take keeps the start phrase, so both edges are trimmed.
+  // api take keeps the start phrase, so both edges are trimmed. The stop phrase
+  // is trimmed only when an accepted voice stop closed the take; a manual stop
+  // leaves it as spoken words.
   const nativeSeeded = result?.metadata?.transcriptionMode === "local";
   const trimmed = trimVoiceActivationPhrases(
     transcript,
     nativeSeeded ? "" : phrases.startPhrase,
-    phrases.stopPhrase,
+    stopCommandAccepted ? phrases.stopPhrase : "",
   ).text;
   return trimmed === transcript
     ? result
@@ -1686,6 +1695,15 @@ type DictationTake = CancellableDictationTake & {
   /** True when the pill was released before this take was finalized. */
   detached: boolean;
   /**
+   * Whether this take was started by a voice wake, and the phrases to trim. A
+   * snapshot taken at stop, so a later take cannot overwrite the shared refs
+   * before this take finalizes.
+   */
+  voiceActivated: boolean;
+  activationPhrases: VoiceActivationPhrases | null;
+  /** True when an accepted voice stop closed this take, so its phrase is trimmed. */
+  stopCommandAccepted: boolean;
+  /**
    * Set when the user cancels while this take is still finalizing. The take
    * keeps its session and its slot, but it must not deliver or persist.
    */
@@ -1959,8 +1977,13 @@ export const DictationSideEffects = () => {
   const takeVoiceActivatedRef = useRef(false);
   const takeActivationPhrasesRef = useRef<VoiceActivationPhrases | null>(null);
   const voiceKeepFromSampleRef = useRef<number | null>(null);
+  const voiceStopCommandRef = useRef(false);
   const voiceTakeRefs = useMemo(
-    () => ({ origin: voiceOriginRef, keepFromSample: voiceKeepFromSampleRef }),
+    () => ({
+      origin: voiceOriginRef,
+      keepFromSample: voiceKeepFromSampleRef,
+      stopCommand: voiceStopCommandRef,
+    }),
     [],
   );
   const { cueRef: voiceActivationCueRef } = useVoiceActivationSubscription(
@@ -2824,10 +2847,11 @@ export const DictationSideEffects = () => {
       if (!take.pipelineTrace?.marks.transcribed) {
         markPipeline(take.pipelineTrace, "transcribed");
       }
-      const trimmedResult = takeVoiceActivatedRef.current
+      const trimmedResult = take.voiceActivated
         ? trimVoiceActivatedResult(
             transcribeResult,
-            takeActivationPhrasesRef.current,
+            take.activationPhrases,
+            take.stopCommandAccepted,
           )
         : transcribeResult;
       const rawTranscript = trimmedResult?.rawTranscript;
@@ -3229,6 +3253,11 @@ export const DictationSideEffects = () => {
       // next one. A cancel prompt names an utterance, and this is what lets the
       // confirmation reach this take and only this take.
       const utterance = utteranceRef.current;
+      // Capture the voice-take metadata at stop entry, before any await lets the
+      // next take overwrite the shared refs.
+      const voiceActivated = takeVoiceActivatedRef.current;
+      const activationPhrases = takeActivationPhrasesRef.current;
+      const stopCommandAccepted = voiceStopCommandRef.current;
       const pendingProviderStartup = providerStartupRef.current;
       const audioIntakeSubscriptionFailed =
         audioIntakeSubscriptionFailedRef.current;
@@ -3309,6 +3338,9 @@ export const DictationSideEffects = () => {
         reviewBeforeInsert,
         clearGeneration,
         detached,
+        voiceActivated,
+        activationPhrases,
+        stopCommandAccepted,
         utterance,
         cancelled: false,
         deliveryClosed: false,
@@ -3700,6 +3732,8 @@ export const DictationSideEffects = () => {
       // phrase trim would be skipped and the stop command kept in the transcript.
       takeVoiceActivatedRef.current = voiceActivated;
       takeActivationPhrasesRef.current = activationPhrases;
+      // A new take starts with no voice stop yet.
+      voiceStopCommandRef.current = false;
       const clearGeneration = getLocalDataClearGeneration();
       const operationId = ++recordingOperationRef.current;
       // The recording that is starting, for the cancel prompt's identity. Taken
@@ -4067,11 +4101,28 @@ export const DictationSideEffects = () => {
       const state = getAppState();
       if (!getIsDictationUnlocked(state)) {
         getLogger().verbose("Dictation not unlocked, ignoring start");
+        // A voice take the start path refuses must decline the wake and throw so
+        // the controller resets to idle. Otherwise the worker stays in
+        // WakeDetected and times out to unavailable, blocking later wakes.
+        if (voiceTake.activated) {
+          logOnRejection(
+            declineVoiceActivationWake(),
+            "voice activation decline",
+          );
+          throw new Error("dictation is locked");
+        }
         return;
       }
       if (state.pendingPillReview !== null) {
         getLogger().info("Dictation blocked: review is pending");
         playAlertSound();
+        if (voiceTake.activated) {
+          logOnRejection(
+            declineVoiceActivationWake(),
+            "voice activation decline",
+          );
+          throw new Error("paste review pending");
+        }
         return;
       }
 
