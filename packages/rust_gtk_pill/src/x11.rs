@@ -283,17 +283,21 @@ fn cover_verdict(
     Some(WindowCover::of(cover))
 }
 
-/// The `_NET_WM_WINDOW_TYPE` atoms of a window, or an empty list.
+/// The `_NET_WM_WINDOW_TYPE` atoms of a window, and whether the read succeeded.
 ///
-/// A window that never set the property, or whose property is in an unexpected
-/// format, answers an empty list, which reads as "an application". That is the
-/// safe direction: deforming once against the desktop is a smaller error than
-/// refusing to deform against a real window.
+/// A window that never set the property answers an empty list and `true`: it is an
+/// application, and deforming once against it is a smaller error than refusing to.
+///
+/// A read that failed answers `false`, and the two are not the same answer. A
+/// trapped X error or a non-zero `XGetWindowProperty` status means the property was
+/// never seen, and reporting that as "no type" made the candidate an application on
+/// the strength of a failed read -- so a desktop window whose property query errored
+/// was deformed against once per frame, forever, with nothing to say why.
 unsafe fn window_types(
     display: *mut GdkDisplay,
     xdisplay: *mut XDisplay,
     window: XWindow,
-) -> Vec<XAtom> {
+) -> (Vec<XAtom>, bool) {
     unsafe {
         let r#type = XInternAtom(
             xdisplay,
@@ -301,7 +305,7 @@ unsafe fn window_types(
             0,
         );
         if r#type == 0 {
-            return Vec::new();
+            return (Vec::new(), false);
         }
         let (mut actual_type, mut format) = (0 as XAtom, 0 as c_int);
         let (mut nitems, mut bytes_after) = (0 as c_ulong, 0 as c_ulong);
@@ -329,7 +333,7 @@ unsafe fn window_types(
             if !data.is_null() {
                 XFree(data as *mut c_void);
             }
-            return Vec::new();
+            return (Vec::new(), false);
         }
         // The server answers 32-bit data as `long`, even where `long` is wider.
         let atoms = if format == 32 {
@@ -339,7 +343,7 @@ unsafe fn window_types(
             Vec::new()
         };
         XFree(data as *mut c_void);
-        atoms
+        (atoms, true)
     }
 }
 
@@ -706,6 +710,36 @@ unsafe fn resolve_client(
         {
             return frame;
         }
+        // A client deeper than one reparenting level -- a toolkit that nests its
+        // toplevel a wrapper down, or a frame that decorates a group -- is still named
+        // by the manager's stacking list, and that list is not depth-limited. Handing
+        // the frame to itself in `XTranslateCoordinates` answers the descendant sitting
+        // at the frame's own origin, which is the child the manager was asked to
+        // decorate however deep it really is, so the identity survives a nesting the
+        // immediate-children scan below walks past. Asked before the tree query: when
+        // it answers there is nothing left to search, and a frame with hundreds of
+        // children does not pay to have them listed and freed.
+        {
+            // `XTranslateCoordinates` writes the child it found under the point into
+            // its last argument and reports only whether the request was accepted, so
+            // the two destination coordinates are discarded through a throwaway pair.
+            let (mut ignored_x, mut ignored_y) = (0 as c_int, 0 as c_int);
+            let mut child_under = 0 as XWindow;
+            let mut guard = ErrorGuard::new(display);
+            let mapped = XTranslateCoordinates(
+                xdisplay,
+                frame,
+                frame,
+                0,
+                0,
+                &mut ignored_x,
+                &mut ignored_y,
+                &mut child_under,
+            );
+            if guard.finish() == 0 && mapped != 0 && client_rank(child_under, stacking).is_some() {
+                return child_under;
+            }
+        }
         let (mut root_return, mut parent_return) = (0 as XWindow, 0 as XWindow);
         let (mut children, mut count) = (std::ptr::null_mut::<XWindow>(), 0 as c_uint);
         let mut guard = ErrorGuard::new(display);
@@ -899,10 +933,15 @@ impl CandidateQuery {
                     return None;
                 }
             }
-            let is_desktop = is_desktop_type(
-                &window_types(self.display, xdisplay, client),
-                self.desktop_atom,
-            );
+            let (types, types_read) = window_types(self.display, xdisplay, client);
+            if !types_read {
+                // The type is unknown, not absent. Treating a failed read as "an
+                // application" is a guess made every frame; skipping the candidate
+                // for this pass costs one frame of a deformation and says nothing it
+                // did not know.
+                return None;
+            }
+            let is_desktop = is_desktop_type(&types, self.desktop_atom);
             cover_verdict(
                 Some(&attributes),
                 self.own,
@@ -2480,6 +2519,41 @@ mod cover_verdict_tests {
         assert!(
             none.is_none(),
             "a corner-only hit must be skipped so the walk can keep looking"
+        );
+    }
+
+    /// The stacking-list lookup runs before the tree walk, and a failed type read is
+    /// not an absent type.
+    ///
+    /// Neither can be exercised without an X server: `resolve_client` needs a frame
+    /// with a nested client, and `window_types` needs a property read that errors.
+    /// The regression each guards against is *ordering* and *reporting*, so the
+    /// assertion is on the source, in the same shape `pill.rs` uses for its call
+    /// sites. Both mutations are caught: moving the lookup back after `XQueryTree`
+    /// puts the wrong call first, and folding the failure flag away makes
+    /// `window_types` stop returning a pair.
+    #[test]
+    fn the_client_lookup_prefers_the_stacking_list_before_the_tree_walk() {
+        let source = include_str!("x11.rs");
+        let lookup = source
+            .find("Handing\n        // the frame to itself in `XTranslateCoordinates`")
+            .or_else(|| source.find("the frame to itself in `XTranslateCoordinates`"))
+            .expect("the nested lookup must still be in this file");
+        let tree = source
+            .find("let queried = XQueryTree(")
+            .expect("the tree walk must still be in this file");
+        assert!(
+            lookup < tree,
+            "the stacking-list lookup must be asked before the tree is listed"
+        );
+
+        assert!(
+            source.contains(") -> (Vec<XAtom>, bool) {"),
+            "a failed type read has to be distinguishable from an absent type"
+        );
+        assert!(
+            source.contains("if !types_read {"),
+            "the caller must refuse to guess a type it could not read"
         );
     }
 
