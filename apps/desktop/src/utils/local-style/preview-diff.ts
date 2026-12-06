@@ -44,10 +44,18 @@ type DiffOp = { kind: PreviewDiffKind; token: string };
  * count. Anything else does, because a comma the engine inserted is the spoken
  * punctuation the reader turned on and came here to see.
  */
-const SENTENCE_MARK_RE = /[.!?]+$/u;
+const isSentenceMark = (char: string): boolean =>
+  char === "." || char === "!" || char === "?";
+
+/** The token without the sentence marks the engine lands at its end. */
+const stripSentenceMarks = (token: string): string => {
+  let end = token.length;
+  while (end > 0 && isSentenceMark(token[end - 1])) end -= 1;
+  return token.slice(0, end);
+};
 
 const comparableToken = (token: string): string =>
-  token.trim() === "" ? "" : token.toLowerCase().replace(SENTENCE_MARK_RE, "");
+  token.trim() === "" ? "" : stripSentenceMarks(token.toLowerCase());
 
 type ComparedTokens = {
   tokens: string[];
@@ -119,8 +127,10 @@ const diffTokens = (left: ComparedTokens, right: ComparedTokens): DiffOp[] => {
       j += 1;
     }
   }
-  ops.push(...remainingOps("removed", left.tokens, i));
-  ops.push(...remainingOps("added", right.tokens, j));
+  ops.push(
+    ...remainingOps("removed", left.tokens, i),
+    ...remainingOps("added", right.tokens, j),
+  );
   return ops;
 };
 

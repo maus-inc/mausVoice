@@ -76,6 +76,13 @@ describe("diffPreviewText", () => {
     expect(text(diff!.segments)).toBe("The review is on Friday.");
   });
 
+  it("treats a run of sentence marks as one the style moved", () => {
+    const diff = diffPreviewText("that is great", "That is great!!!?");
+
+    expect(diff?.changes).toBe(0);
+    expect(text(diff!.segments)).toBe("That is great!!!?");
+  });
+
   it("still marks punctuation that differs on its own", () => {
     const diff = diffPreviewText("ready, set", "ready. set");
 

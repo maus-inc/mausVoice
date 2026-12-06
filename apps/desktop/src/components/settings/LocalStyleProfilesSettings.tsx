@@ -60,6 +60,7 @@ import { applyLocalStyle } from "../../utils/local-style/engine.utils";
 import {
   diffPreviewText,
   type PreviewDiff,
+  type PreviewDiffSegment,
 } from "../../utils/local-style/preview-diff";
 import { isEnglishSanitizeLanguage } from "../../utils/sanitize-language.utils";
 import { getLogger } from "../../utils/log.utils";
@@ -1287,6 +1288,23 @@ const addedWordSx = {
   textDecorationColor: "currentColor",
 } as const;
 
+type KeyedSegment = { key: string; segment: PreviewDiffSegment };
+
+/**
+ * Each segment keyed by where it sits in the result, so a re-render of the same
+ * comparison keeps the nodes and a changed one replaces them.
+ */
+const keyedSegments = (
+  segments: readonly PreviewDiffSegment[],
+): KeyedSegment[] => {
+  let offset = 0;
+  return segments.map((segment) => {
+    const key = `${segment.kind}:${offset}`;
+    offset += segment.text.length;
+    return { key, segment };
+  });
+};
+
 /**
  * The result with the words that changed marked, because two similar paragraphs
  * make the reader hunt for the difference the panel exists to show.
@@ -1294,13 +1312,13 @@ const addedWordSx = {
 const PreviewResult = ({ diff }: { diff: PreviewDiff }) => {
   return (
     <>
-      {diff.segments.map((segment, index) => {
+      {keyedSegments(diff.segments).map(({ key, segment }) => {
         if (segment.kind === "same") {
-          return <Fragment key={index}>{segment.text}</Fragment>;
+          return <Fragment key={key}>{segment.text}</Fragment>;
         }
         return (
           <Box
-            key={index}
+            key={key}
             component={segment.kind === "removed" ? "del" : "ins"}
             sx={segment.kind === "removed" ? removedWordSx : addedWordSx}
           >
