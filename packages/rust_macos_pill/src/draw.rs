@@ -192,6 +192,14 @@ fn draw_pill(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     ctx.set_source_rgba(fill[0], fill[1], fill[2], fill[3]);
     ctx.fill();
 
+    // ...and clipped to the contour, not only laid out inside the body rect. The box
+    // and the silhouette agree at rest and diverge on a lean, where the sheared outline
+    // bows away from the rectangle and leaves a sliver of interior ink outside the
+    // body. GTK clips to `plan.outline` for this reason; the interior painters below
+    // are the same three the GTK renderer clips.
+    ctx.save();
+    trace_contour(ctx, &plan.outline);
+    ctx.clip();
     match state.phase.get() {
         Phase::Recording | Phase::Paused if expand_t > 0.1 => {
             // Crossfade the live waveform into the paused bar. `pause_t` is
@@ -216,6 +224,7 @@ fn draw_pill(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         }
         _ => {}
     }
+    ctx.restore();
 
     // The outline follows the same silhouette inset by half a pixel, so the border is
     // an even thickness on a dented pill instead of a rounded rectangle drawn over a

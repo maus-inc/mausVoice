@@ -98,15 +98,23 @@ impl<P: RecordingPhase> Default for DictationIndicator<P> {
 impl<P: RecordingPhase> DictationIndicator<P> {
     /// Apply a phase to this pill, not a previous window on the same UI thread.
     /// Equal sequence numbers are valid: older senders use zero throughout.
+    ///
+    /// Answers whether the phase actually moved, which is the only signal a renderer
+    /// has that the frame it is showing is out of date. It is not enough to ask the
+    /// springs: a `Loading` to `Idle` swap settles every offset back to zero on the
+    /// spot, so a pill whose springs are already at rest -- hovered, settled, no
+    /// motion -- reports no work to do and keeps the old loading frame on screen until
+    /// something unrelated asks for a repaint. The answered flag is what the caller
+    /// turns into a dirty bit.
     pub fn apply_phase(
         &self,
         phase: P,
         seq: u64,
         reduced_motion: impl FnOnce() -> bool,
         clear_banner: impl FnOnce(),
-    ) {
+    ) -> bool {
         if seq < self.last_sequence.get() {
-            return;
+            return false;
         }
         self.last_sequence.set(seq);
         let prev = self.phase.replace(phase);
@@ -138,6 +146,8 @@ impl<P: RecordingPhase> DictationIndicator<P> {
             self.loading_offset.set(0.0);
             self.loading_turn.set(0.0);
         }
+        // Answer the *last* phase, which is the one the frame has to show.
+        phase != prev
     }
 
     /// Applies the user's loading indicator choice from the desktop side.
@@ -223,6 +233,40 @@ mod tests {
         assert_eq!(pill.phase.get(), Wire::Recording);
         assert!(pill.style_tooltip_gate.is_suppressed(true));
         assert_eq!(clears.get(), 1, "resuming a take must preserve its banner");
+    }
+
+    /// The answer to `apply_phase` is the renderer's only signal that the frame it
+    /// holds is out of date. A `Loading` to `Idle` swap zeroes every offset in place,
+    /// so the motion predicate reports nothing to draw and a settled pill would keep
+    /// the old loading frame on screen. Answering "unchanged" for that transition --
+    /// or for any real change -- reintroduces the stale frame.
+    #[test]
+    fn a_phase_that_moves_asks_for_a_frame_and_one_that_does_not_does_not() {
+        let pill = DictationIndicator::<Wire>::default();
+        assert!(
+            pill.apply_phase(Wire::Loading, 1, || false, || ()),
+            "Idle to Loading is a change"
+        );
+        assert!(
+            !pill.apply_phase(Wire::Loading, 2, || false, || ()),
+            "Loading to Loading is not"
+        );
+        // The transition the finding names: all springs settle on the spot, so only
+        // this flag can ask for the frame that removes the loading draw.
+        assert!(
+            pill.apply_phase(Wire::Idle, 3, || false, || ()),
+            "Loading to Idle owes a frame even with every spring settled"
+        );
+        assert!(
+            !pill.apply_phase(Wire::Idle, 4, || false, || ()),
+            "Idle to Idle is not a change"
+        );
+        // A stale sequence is dropped, so it must not claim a change either.
+        assert!(
+            !pill.apply_phase(Wire::Recording, 2, || false, || ()),
+            "a superseded sequence changes nothing"
+        );
+        assert_eq!(pill.phase.get(), Wire::Idle);
     }
 
     #[test]

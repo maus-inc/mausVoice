@@ -61,9 +61,15 @@ fn drain_messages(
     while let Ok(msg) = rx.try_recv() {
         match msg {
             InMessage::Phase { phase, seq } => {
-                state_tick
+                // A phase change is a frame that is owed even when nothing is moving:
+                // `Loading` to `Idle` zeroes every offset in place, so a settled pill
+                // reports no motion and would keep the old loading frame on screen.
+                if state_tick
                     .indicator
-                    .apply_phase(phase, seq, reduced_motion, || clear_flash(state_tick));
+                    .apply_phase(phase, seq, reduced_motion, || clear_flash(state_tick))
+                {
+                    state_tick.stale.set(true);
+                }
             }
             InMessage::Levels { levels } => on_levels(levels, state_tick),
             InMessage::StyleInfo { count, name } => on_style_info(count, name, state_tick),
@@ -2628,7 +2634,7 @@ fn application_window_contact(
     let probe = rust_pill_shared::boundary::window_probe(pill);
     Some(rust_pill_shared::boundary::window_contact(
         pill,
-        x11::application_window_at(window, probe),
+        x11::application_window_at(window, probe, pill),
         work,
     ))
 }

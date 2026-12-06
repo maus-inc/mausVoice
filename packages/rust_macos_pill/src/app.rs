@@ -695,7 +695,22 @@ extern "C" fn draw_rect(this: &Object, _sel: Sel, _dirty: NSRect) {
     });
 }
 
-extern "C" fn mouse_entered(_this: &Object, _sel: Sel, _event: id) {}
+/// Names the cursor as the pointer enters the tracking area.
+///
+/// This cannot be left empty. `cursorUpdate:` only reaches the window while the app
+/// is active, and the panel is `NSWindowStyleMaskNonactivatingPanel`, so it is
+/// normally inactive for the whole gesture. The always-active area still delivers
+/// `mouseEntered:` -- and an entry is only reported once, so a pointer that does not
+/// move leaves the arrow sitting on the drag handle until the first motion event,
+/// which is the bug this handler closes. The event carries the position, so the entry
+/// asks exactly the question `mouse_moved` does.
+extern "C" fn mouse_entered(this: &Object, _sel: Sel, event: id) {
+    with_ctx(|ctx| unsafe {
+        let loc: NSPoint = msg_send![event, locationInWindow];
+        let view_loc = convert_point_to_view((this as *const Object).cast_mut(), loc);
+        set_drag_cursor(&ctx.state, view_loc.x, view_loc.y);
+    });
+}
 
 /// Names the cursor for a pointer position in view coordinates. The pill body
 /// is a drag handle, so the hand is open over it, closed for the whole of a
@@ -1056,16 +1071,31 @@ fn perform_tick() {
 fn apply_message(ctx: &AppContext, msg: InMessage, dt: f64, now: f64) {
     match msg {
         InMessage::Phase { phase, seq } => {
-            ctx.state
+            // A phase change owes a frame even when every spring is settled: `Loading`
+            // to `Idle` zeroes the offsets in place, so the motion predicate answers
+            // "nothing to draw" and the loading frame would stay up.
+            if ctx
+                .state
                 .indicator
-                .apply_phase(phase, seq, reduced_motion, || clear_flash(&ctx.state));
+                .apply_phase(phase, seq, reduced_motion, || clear_flash(&ctx.state))
+            {
+                ctx.state.stale.set(true);
+            }
         }
         InMessage::Levels { levels } => {
             *ctx.state.pending_levels.borrow_mut() = levels;
         }
         InMessage::StyleInfo { count, name } => {
             ctx.state.style_count.set(count);
+            // GTK sets its stale bit here for the same reason: a settled pill with a
+            // visible style selector has no motion term running, so replacing the name
+            // without asking for a frame leaves the old one on screen until something
+            // else repaints. Only a real change is worth a frame.
+            let changed = *ctx.state.style_name.borrow() != name;
             *ctx.state.style_name.borrow_mut() = name;
+            if changed {
+                ctx.state.stale.set(true);
+            }
         }
         InMessage::Toast {
             message,
@@ -2016,6 +2046,7 @@ fn probe_meets_bounds(probe: (f64, f64, f64, f64), bounds: CGRect) -> bool {
 /// extent -- a fullscreen video and a wallpaper are the same rectangle.
 unsafe fn foreground_window_at(
     probe: (f64, f64, f64, f64),
+    pill: rust_pill_shared::edge::MonitorRect,
 ) -> Option<rust_pill_shared::boundary::WindowCover> {
     let (probe_x, probe_y, probe_w, probe_h) = probe;
     if !probe_x.is_finite() || !probe_y.is_finite() || !probe_w.is_finite() || !probe_h.is_finite()
@@ -2066,6 +2097,14 @@ unsafe fn foreground_window_at(
             bounds.size.width,
             bounds.size.height,
         );
+        // Reaching the probe is not the same as being able to shape the pill: the probe
+        // is the pill plus the approach band on both axes, so its corner squares are
+        // outside the pill on both axes and a window sitting in one of them answers zero
+        // contact on both. Stopping there would hide a window behind it that really does
+        // cross the pill's edge -- see `reaches_pill`.
+        if !rust_pill_shared::boundary::reaches_pill(pill, rect) {
+            continue;
+        }
         // Whether this is the desktop is asked of the owner process, not of the
         // extent: a fullscreen application covers the monitor exactly as the
         // wallpaper does and the two need opposite answers.
@@ -2265,7 +2304,7 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
             // `calm()` is what decides how much of it becomes geometry.
             rust_pill_shared::boundary::window_contact(
                 pill_rect,
-                foreground_window_at(probe),
+                foreground_window_at(probe, pill_rect),
                 monitor,
             )
         };

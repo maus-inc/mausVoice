@@ -211,6 +211,15 @@ pub(crate) struct PillState {
     /// bug only shows on a press-and-drag. `NAN` means no press recorded one, and
     /// the arm falls back to measuring then.
     pub(crate) drag_grab: Cell<(f64, f64)>,
+    /// The surface scale in effect when `drag_grab` was recorded.
+    ///
+    /// The grab names a point on the *canvas*, whose pixel size follows the display
+    /// scale. A `WM_DPICHANGED` between the press and the arm leaves the stored offset
+    /// describing a different number of canvas pixels, so arming has to know what scale
+    /// it was measured at. `rebase_grab_for_scale` only touches a controller that is
+    /// already dragging, which is not the case during the hold before the arm.
+    /// `NAN` means no press recorded one.
+    pub(crate) drag_grab_scale: Cell<f64>,
     /// Where the pointer asked the window to go this frame, before the drag's
     /// clamp and the edge ease had their say, as a window origin. Non-finite when
     /// no drag frame has run.

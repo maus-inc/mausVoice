@@ -226,6 +226,7 @@ fn cover_verdict(
     client: XWindow,
     rect: (c_int, c_int, c_int, c_int),
     probe: (f64, f64, f64, f64),
+    pill: (f64, f64, f64, f64),
     is_desktop: bool,
 ) -> Option<WindowCover> {
     let attributes = attributes?;
@@ -249,6 +250,15 @@ fn cover_verdict(
         rect.2 as f64,
         rect.3 as f64,
     );
+    // Reaching the probe is not the same as being able to shape the pill. The probe
+    // is the pill plus the approach band on both axes, so its corner squares are
+    // outside the pill on both axes, and a window sitting in one of them answers zero
+    // on both -- see `reaches_pill`. Skipped here so the walk keeps looking at the
+    // windows behind it.
+    let pill_rect = rust_pill_shared::edge::MonitorRect::without_id(pill.0, pill.1, pill.2, pill.3);
+    if !rust_pill_shared::boundary::reaches_pill(pill_rect, cover) {
+        return None;
+    }
     if is_desktop {
         return Some(WindowCover::shell(cover));
     }
@@ -414,6 +424,7 @@ fn rect_contains(rect: (c_int, c_int, c_int, c_int), point: (f64, f64)) -> bool 
 pub(crate) fn application_window_at(
     window: &gtk::Window,
     probe: (f64, f64, f64, f64),
+    pill: rust_pill_shared::edge::MonitorRect,
 ) -> Option<WindowCover> {
     // Every number has to be real: a NaN extent would make `rect_meets` answer
     // false for every window, which is silence rather than a wrong boundary.
@@ -443,6 +454,7 @@ pub(crate) fn application_window_at(
             xdisplay,
             root,
             probe,
+            pill: (pill.x, pill.y, pill.width, pill.height),
             own,
             desktop_atom,
             client_list: client_stacking_list(display, xdisplay, root),
@@ -737,6 +749,10 @@ struct CandidateQuery {
     /// already sat inside, which is the one case where the approach response has
     /// nothing to say.
     probe: (f64, f64, f64, f64),
+    /// The pill's own rectangle, in the same root space as `probe`. A candidate the
+    /// probe caught in a corner -- overlapping on neither axis -- cannot shape the
+    /// pill, so the walk needs the pill to tell it from a real approach.
+    pill: (f64, f64, f64, f64),
     own: Option<XWindow>,
     desktop_atom: XAtom,
     /// The manager's stacking order, front to back, or empty when it published none.
@@ -778,6 +794,27 @@ impl CandidateQuery {
             {
                 return None;
             }
+            // Cheap, and it answers the corner case before the type read: a candidate
+            // the probe caught in a corner overlaps the pill on neither axis, so it is
+            // rejected here rather than after a round trip. `cover_verdict` applies the
+            // same test again, so a caller that reaches it directly still gets it.
+            {
+                let window = rust_pill_shared::edge::MonitorRect::without_id(
+                    rect.0 as f64,
+                    rect.1 as f64,
+                    rect.2 as f64,
+                    rect.3 as f64,
+                );
+                let pill = rust_pill_shared::edge::MonitorRect::without_id(
+                    self.pill.0,
+                    self.pill.1,
+                    self.pill.2,
+                    self.pill.3,
+                );
+                if !rust_pill_shared::boundary::reaches_pill(pill, window) {
+                    return None;
+                }
+            }
             let is_desktop = is_desktop_type(
                 &window_types(self.display, xdisplay, client),
                 self.desktop_atom,
@@ -788,6 +825,7 @@ impl CandidateQuery {
                 client,
                 rect,
                 self.probe,
+                self.pill,
                 is_desktop,
             )
         }
@@ -2264,6 +2302,7 @@ mod cover_verdict_tests {
             CLIENT,
             (0, 0, 800, 600),
             (10.0, 10.0, 1.0, 1.0),
+            (0.0, 0.0, 800.0, 600.0),
             false,
         );
         assert!(cover.is_some());
@@ -2279,6 +2318,7 @@ mod cover_verdict_tests {
             CLIENT,
             (0, 0, 800, 600),
             (10.0, 10.0, 1.0, 1.0),
+            (0.0, 0.0, 800.0, 600.0),
             true,
         );
         assert!(cover.unwrap().is_shell);
@@ -2295,6 +2335,7 @@ mod cover_verdict_tests {
             CLIENT,
             (0, 0, 800, 600),
             (10.0, 10.0, 1.0, 1.0),
+            (0.0, 0.0, 800.0, 600.0),
             false,
         );
         assert!(none.is_none());
@@ -2309,6 +2350,7 @@ mod cover_verdict_tests {
             CLIENT,
             (0, 0, 800, 600),
             (900.0, 10.0, 1.0, 1.0),
+            (0.0, 0.0, 800.0, 600.0),
             false,
         );
         assert!(none.is_none());
@@ -2325,9 +2367,53 @@ mod cover_verdict_tests {
             CLIENT,
             (0, 0, 200, 100),
             (10.0, 10.0, 1.0, 1.0),
+            (0.0, 0.0, 800.0, 600.0),
             false,
         );
         assert!(none.is_none());
+    }
+
+    /// The probe is the pill plus the approach band on both axes, so its corner
+    /// squares touch a window that shares no extent with the pill at all. Such a
+    /// window answers zero contact on both axes, and a walk that stopped on it would
+    /// hide a window behind it that really does cross the pill's edge.
+    #[test]
+    fn a_window_in_the_probe_corner_is_not_the_boundary() {
+        let attrs = attributes(VIEWABLE, 100, 100);
+        // Window past the pill's right edge *and* below its bottom edge: it reaches
+        // the probe's corner and overlaps the pill on neither axis.
+        let none = cover_verdict(
+            Some(&attrs),
+            Some(OWN),
+            CLIENT,
+            // Pill occupies 720..780 x 520..580; this window starts past the pill's
+            // right edge (790 > 780) and below its bottom edge (590 > 580).
+            (790, 590, 40, 40),
+            (700.0, 500.0, 160.0, 160.0),
+            (720.0, 520.0, 60.0, 60.0),
+            false,
+        );
+        assert!(
+            none.is_none(),
+            "a corner-only hit must be skipped so the walk can keep looking"
+        );
+    }
+
+    /// The counterpart: a window in the *band* on one axis is a real approach, and
+    /// stopping on it is right because it is in front and will be the one pressed.
+    #[test]
+    fn a_window_sharing_one_axis_is_still_the_boundary() {
+        let attrs = attributes(VIEWABLE, 100, 100);
+        let cover = cover_verdict(
+            Some(&attrs),
+            Some(OWN),
+            CLIENT,
+            (760, 520, 100, 100),
+            (700.0, 500.0, 160.0, 160.0),
+            (720.0, 520.0, 60.0, 60.0),
+            false,
+        );
+        assert!(cover.is_some());
     }
 
     #[test]
@@ -2338,6 +2424,7 @@ mod cover_verdict_tests {
             CLIENT,
             (0, 0, 1, 1),
             (0.0, 0.0, 1.0, 1.0),
+            (0.0, 0.0, 800.0, 600.0),
             false
         )
         .is_none());

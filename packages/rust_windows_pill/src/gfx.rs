@@ -376,6 +376,75 @@ impl Gfx {
         }
     }
 
+    /// Clip everything drawn until the matching [`Self::restore`] to a contour.
+    ///
+    /// The interior of the pill is laid out against an axis-aligned box, but the
+    /// silhouette is a sheared contour: on a diagonal lean the two disagree by about
+    /// two pixels at the corners, and a gradient painted to the box would put ink
+    /// outside the body. The GTK renderer clips its interior to the contour for this
+    /// reason; this is the same clip, expressed as a Direct2D geometric layer because
+    /// the geometry is a path rather than a rounded rectangle.
+    ///
+    /// A geometry that cannot be built is *skipped* rather than fatal, exactly as
+    /// `clip_rounded_rect` does: the draw pass runs every frame, and a failed clip
+    /// must leave the pop balanced instead of taking the frame down. The caller keeps
+    /// painting in that case, so the worst outcome is one frame with square corners.
+    pub(crate) fn clip_contour(&mut self, outline: &rust_pill_shared::contour::Contour) {
+        let points = outline.points();
+        if points.len() < 3 {
+            self.clip_kinds.push(ClipKind::Skipped);
+            return;
+        }
+        unsafe {
+            let Ok(geom) = self.factory.CreatePathGeometry() else {
+                self.clip_kinds.push(ClipKind::Skipped);
+                return;
+            };
+            let Ok(sink) = geom.Open() else {
+                self.clip_kinds.push(ClipKind::Skipped);
+                return;
+            };
+            sink.BeginFigure(vec2(points[0].0, points[0].1), D2D1_FIGURE_BEGIN_FILLED);
+            for (x, y) in &points[1..] {
+                sink.AddLine(vec2(*x, *y));
+            }
+            // Closed, not open: the layer mask is built from the filled area, and an
+            // open figure would leave the last edge unclipped.
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            if sink.Close().is_err() {
+                self.clip_kinds.push(ClipKind::Skipped);
+                return;
+            }
+            let Ok(geom_id2d1) = geom.cast::<ID2D1Geometry>() else {
+                self.clip_kinds.push(ClipKind::Skipped);
+                return;
+            };
+            // Same ownership rule as `clip_rounded_rect`: `PushLayer` borrows the
+            // geometry until `PopLayer`, so a Rust-side owner keeps it alive and
+            // `pop_layer` releases it.
+            self.layer_masks.push(geom_id2d1.clone());
+            let params = D2D1_LAYER_PARAMETERS {
+                contentBounds: D2D_RECT_F {
+                    left: f32::MIN,
+                    top: f32::MIN,
+                    right: f32::MAX,
+                    bottom: f32::MAX,
+                },
+                geometricMask: ManuallyDrop::new(Some(geom_id2d1)),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: 1.0,
+                opacityBrush: ManuallyDrop::new(None),
+                layerOptions: D2D1_LAYER_OPTIONS_NONE,
+            };
+            self.rt.PushLayer(&params, None);
+        }
+        self.clip_kinds.push(ClipKind::Layer);
+        if let Some(s) = self.save_stack.last_mut() {
+            s.clip_count += 1;
+        }
+    }
+
     pub(crate) fn clip_rounded_rect(&mut self, x: f64, y: f64, w: f64, h: f64, r: f64) {
         unsafe {
             let Ok(geom) = self

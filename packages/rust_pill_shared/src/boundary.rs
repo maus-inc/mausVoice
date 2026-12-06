@@ -449,6 +449,28 @@ fn usable(rect: MonitorRect) -> bool {
         && rect.bottom().is_finite()
 }
 
+/// Whether a window that reached the probe can actually shape the pill.
+///
+/// The platform walk selects candidates with an *overlap* test between the pill's
+/// probe rectangle and each window, because a window only has to touch the probe to
+/// be the boundary the pill is approaching. That test is deliberately loose: the
+/// probe is the pill plus the approach band on both axes, so its four corner squares
+/// are inside the probe and outside the pill on *both* axes. A window sitting only in
+/// one of those corners -- a panel in the screen corner just past the pill, with both
+/// the pill and the window resting against the same screen edges -- qualifies, and a
+/// walk that stops on it makes a real answer unreachable: the contact maths below
+/// gates each axis on sharing extent on the *other* axis, so this window reports
+/// zero on both and a lower window that genuinely crosses the pill's edge is never
+/// looked at.
+///
+/// The walk therefore skips a candidate that overlaps on neither axis and keeps
+/// going. A candidate that shares one axis is kept, which is what a real approach
+/// looks like: it is inside the band on the other, and stopping there is right
+/// because it is in front and will be the one pressed.
+pub fn reaches_pill(pill: MonitorRect, window: MonitorRect) -> bool {
+    overlaps_horizontally(pill, window) || overlaps_vertically(pill, window)
+}
+
 /// Whether two rectangles share any extent on the vertical axis.
 fn overlaps_vertically(pill: MonitorRect, window: MonitorRect) -> bool {
     pill.y < window.bottom() && pill.bottom() > window.y
@@ -3661,6 +3683,28 @@ mod tests {
     /// formula -- it measures the trailing overlap -- and this test pins both directions
     /// so the next reader does not have to re-derive it.
     #[test]
+    /// A window the probe caught in a corner cannot shape the pill, and saying so is
+    /// what lets the platform walk keep looking behind it.
+    #[test]
+    fn a_window_in_the_probe_corner_does_not_reach_the_pill() {
+        let pill = MonitorRect::without_id(720.0, 520.0, 60.0, 60.0);
+        // Past the pill's right edge and below its bottom edge: inside the probe's
+        // corner square, sharing no extent with the pill on either axis.
+        let corner = MonitorRect::without_id(790.0, 590.0, 40.0, 40.0);
+        assert!(!reaches_pill(pill, corner));
+
+        // Sharing an axis is a real approach -- the pair is inside the band on the
+        // other one -- so the walk must stop there.
+        let beside = MonitorRect::without_id(790.0, 540.0, 40.0, 40.0);
+        assert!(reaches_pill(pill, beside));
+        let above = MonitorRect::without_id(740.0, 590.0, 40.0, 40.0);
+        assert!(reaches_pill(pill, above));
+
+        // A window the pill sits inside reaches it on both axes.
+        let enclosing = MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
+        assert!(reaches_pill(pill, enclosing));
+    }
+
     fn both_horizontal_edges_measure_the_same_way() {
         let window = rect(0.0, 0.0, 400.0, 600.0);
         let band = 50.0;

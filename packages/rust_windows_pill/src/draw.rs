@@ -226,6 +226,13 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     // with bare wallpaper behind it. GTK has always used the body here; the two
     // platforms disagreeing about which rectangle the content lives in is the whole
     // defect.
+    // ...and clipped to the contour, not only laid out inside the body rect. The
+    // rectangle and the silhouette agree at rest and diverge on a lean, where the
+    // sheared outline bows away from the box and leaves a sliver of interior ink
+    // outside the body. GTK clips to `plan.outline` for exactly this reason, and the
+    // save/restore pair stays balanced because the clip skips rather than fails.
+    gfx.save();
+    gfx.clip_contour(&plan.outline);
     match state.phase.get() {
         Phase::Recording | Phase::Paused if expand_t > 0.1 => {
             // Crossfade the live waveform into the paused bar. `pause_t` is
@@ -247,6 +254,7 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         }
         _ => {}
     }
+    gfx.restore();
 
     // The click region is the body: what was painted, and nothing else. The
     // laid-out rect kept a strip that is no longer drawn looking clickable while

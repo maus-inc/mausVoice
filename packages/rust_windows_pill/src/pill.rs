@@ -592,6 +592,10 @@ unsafe fn on_wm_lbuttondown(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                 // has already travelled by then, and measuring the offset there
                 // bakes that travel in for the rest of the gesture.
                 state.drag_grab.set((x, y));
+                // The scale this grab was measured at. The canvas follows the display
+                // scale, so a DPI change before the arm would otherwise hand the
+                // controller an offset describing a different number of canvas pixels.
+                state.drag_grab_scale.set(state.content_scale.get());
                 // The origin the press point is relative to, read once and kept.
                 // `tick_long_press` compares a live `GetCursorPos` reading against
                 // this press point, and re-reading the origin there meant a window
@@ -933,7 +937,16 @@ fn draw_and_present(hwnd: HWND, gfx: &mut Gfx, state: &PillState) -> Option<(i32
     // unchanged bitmap.
     let presented = match draw::draw_all(gfx, state) {
         crate::gfx::FrameResult::Presented => Some(update_layered(hwnd, gfx)),
-        crate::gfx::FrameResult::Lost => return Some((gfx.width, gfx.height)),
+        // The target is gone, so this frame painted nothing and the previous bitmap
+        // is still on the screen. Returning the size asks the caller to rebuild, and
+        // the frame is still owed: `needs_redraw` drives off `dirty` (and the tick
+        // that follows is not guaranteed to set it again on an idle pill), so leaving
+        // it cleared means the pill rebuilt a target and never drew into it -- blank
+        // until some input happens to request a frame.
+        crate::gfx::FrameResult::Lost => {
+            state.dirty.set(true);
+            return Some((gfx.width, gfx.height));
+        }
         crate::gfx::FrameResult::Failed => Some(false),
     };
     // The boundary rig's gate is "differs from what was drawn", so this is the
@@ -2756,6 +2769,7 @@ fn initial_state(
         drag_cursor_x: Cell::new(0.0),
         drag_cursor_y: Cell::new(0.0),
         drag_grab: Cell::new((f64::NAN, f64::NAN)),
+        drag_grab_scale: Cell::new(f64::NAN),
         drag_motion: RefCell::new(DragController::new()),
         last_monitor_topology: RefCell::new(None),
         monitor_scratch: RefCell::new(Vec::new()),
@@ -3897,7 +3911,27 @@ fn arm_drag(hwnd: HWND, state: &PillState) {
         // so the offset is in the same frame as `rect` -- unless a layout change
         // moved it under a still hand, which is exactly the case the press-time
         // origin exists to keep out of the comparison.
-        let (grab_x, grab_y) = state.drag_grab.get();
+        // Convert the press-time grab onto the scale in force now. It is a canvas
+        // point, and the canvas is rendered at the surface scale, so a `WM_DPICHANGED`
+        // during the hold -- which is possible, since the arm waits for the slop or
+        // the long press -- would otherwise arm the controller with an offset that
+        // names a point 1.5x further from the window origin than the one the user
+        // grabbed. `rebase_grab_for_scale` cannot cover this: it skips an idle
+        // controller, and this one has not started yet.
+        let (mut grab_x, mut grab_y) = state.drag_grab.get();
+        let press_scale = state.drag_grab_scale.get();
+        let now_scale = state.content_scale.get();
+        if grab_x.is_finite()
+            && grab_y.is_finite()
+            && press_scale.is_finite()
+            && press_scale > 0.0
+            && now_scale > 0.0
+            && (now_scale - press_scale).abs() > f64::EPSILON
+        {
+            let ratio = now_scale / press_scale;
+            grab_x *= ratio;
+            grab_y *= ratio;
+        }
         let (grab_x, grab_y) = if grab_x.is_finite() && grab_y.is_finite() {
             (grab_x, grab_y)
         } else {
