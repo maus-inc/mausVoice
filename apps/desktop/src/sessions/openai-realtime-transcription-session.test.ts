@@ -37,13 +37,6 @@ vi.mock("../utils/secure-fetch.utils", () => ({ secureFetch }));
 vi.mock("../utils/log.utils", () => ({
   getLogger: () => ({ error: vi.fn(), verbose: vi.fn(), warning: vi.fn() }),
 }));
-vi.mock("../utils/prompt.utils", () => ({
-  buildProviderVocabulary: () => ({
-    terms: ["Mauss", "Realtime"],
-    warning: null,
-  }),
-  collectDictionaryEntries: () => [],
-}));
 vi.mock("../utils/user.utils", () => ({
   loadMyEffectiveDictationLanguage: vi.fn().mockResolvedValue("en-US"),
 }));
@@ -162,6 +155,9 @@ describe("OpenAI Realtime transcription session", () => {
         },
       },
     });
+    expect(update.session.audio.input.transcription).not.toHaveProperty(
+      "prompt",
+    );
     sendEvent(socket, { type: "session.updated" });
     await startup;
   });

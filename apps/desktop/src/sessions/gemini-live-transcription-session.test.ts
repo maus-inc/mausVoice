@@ -35,10 +35,6 @@ vi.mock("../utils/secure-fetch.utils", () => ({ secureFetch }));
 vi.mock("../utils/log.utils", () => ({
   getLogger: () => ({ error: vi.fn(), verbose: vi.fn(), warning: vi.fn() }),
 }));
-vi.mock("../utils/prompt.utils", () => ({
-  buildProviderVocabulary: () => ({ terms: ["Kubernetes"], warning: null }),
-  collectDictionaryEntries: () => [],
-}));
 vi.mock("../utils/user.utils", () => ({
   loadMyEffectiveDictationLanguage: vi.fn().mockResolvedValue("en-US"),
 }));
@@ -122,10 +118,12 @@ describe("Gemini Live transcription session", () => {
         generationConfig: { responseModalities: ["TEXT"] },
         inputAudioTranscription: {
           languageCodes: ["en-US"],
-          customVocabulary: ["Kubernetes"],
         },
       },
     });
+    expect(
+      tokenConfig.bidiGenerateContentSetup.inputAudioTranscription,
+    ).not.toHaveProperty("customVocabulary");
     expect(socket.url).toContain("BidiGenerateContentConstrained");
     expect(socket.url).toContain("access_token=temporary-gemini-token");
     expect(socket.url).not.toContain("long-lived-api-key");

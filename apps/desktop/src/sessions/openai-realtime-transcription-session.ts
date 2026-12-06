@@ -1,10 +1,6 @@
 import { convertFloat32ToBase64PCM16 } from "@maus-inc/voice-ai";
 import { getAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
-import {
-  buildProviderVocabulary,
-  collectDictionaryEntries,
-} from "../utils/prompt.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { createAudioChunkPump } from "../utils/audio-chunking.utils";
@@ -128,19 +124,11 @@ const createOpenAIRealtimeSession = async (args: {
   model: string;
   sampleRate: number;
   language: string;
-  prompt: string;
   onFinalTranscript: (text: string) => void;
   signal?: AbortSignal;
 }): Promise<OpenAIRealtimeSession> => {
-  const {
-    apiKey,
-    model,
-    sampleRate,
-    language,
-    prompt,
-    onFinalTranscript,
-    signal,
-  } = args;
+  const { apiKey, model, sampleRate, language, onFinalTranscript, signal } =
+    args;
   const sessionStartedAt = performance.now();
   let setupCompletedAt: number | null = null;
   let firstAudioAt: number | null = null;
@@ -381,7 +369,6 @@ const createOpenAIRealtimeSession = async (args: {
                   transcription: {
                     model,
                     ...(language && language !== "auto" ? { language } : {}),
-                    ...(prompt ? { prompt } : {}),
                   },
                   turn_detection: null,
                 },
@@ -555,21 +542,11 @@ export class OpenAIRealtimeTranscriptionSession extends BaseApiTranscriptionSess
       const state = getAppState();
       const language = await loadMyEffectiveDictationLanguage(state);
       if (signal?.aborted) throw getStartupAbortReason(signal);
-      const { terms: keywords, warning } = buildProviderVocabulary(
-        collectDictionaryEntries(state),
-        { maxEntries: 100, maxCharacters: 2_000, maxTermLength: 50 },
-        "OpenAI Realtime",
-      );
-      if (warning) getLogger().warning(warning);
       this.streamSession = await createOpenAIRealtimeSession({
         apiKey: this.apiKey,
         model: this.model,
         sampleRate,
         language,
-        prompt:
-          keywords.length > 0
-            ? `Use these names and terms when they are spoken: ${keywords.join(", ")}`
-            : "",
         onFinalTranscript: (text) => this.interimCallback?.(text),
         signal,
       });

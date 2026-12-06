@@ -4,10 +4,6 @@ import {
 } from "@maus-inc/voice-ai";
 import { getAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
-import {
-  buildProviderVocabulary,
-  collectDictionaryEntries,
-} from "../utils/prompt.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { createAudioChunkPump } from "../utils/audio-chunking.utils";
@@ -29,8 +25,6 @@ const SOCKET_URL =
   "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained";
 const SAMPLE_RATE = 16_000;
 const MAX_AUDIO_BUFFER_SAMPLES = SAMPLE_RATE * 5;
-const MAX_VOCABULARY_TERMS = 100;
-const MAX_VOCABULARY_CHARACTERS = 2_000;
 const MAX_TOKEN_LENGTH = 4_096;
 const MAX_TRANSCRIPT_CHARACTERS = 200_000;
 const MAX_SOCKET_BUFFERED_BYTES = 512 * 1_024;
@@ -424,21 +418,11 @@ export class GeminiLiveTranscriptionSession extends BaseApiTranscriptionSession 
       const state = getAppState();
       const language = await loadMyEffectiveDictationLanguage(state);
       if (signal?.aborted) throw getStartupAbortReason(signal);
-      const { terms: vocabulary, warning } = buildProviderVocabulary(
-        collectDictionaryEntries(state),
-        {
-          maxEntries: MAX_VOCABULARY_TERMS,
-          maxCharacters: MAX_VOCABULARY_CHARACTERS,
-          maxTermLength: 50,
-        },
-        "Gemini Live",
-      );
-      if (warning) getLogger().warning(warning);
       this.streamSession = await createGeminiLiveSession({
         apiKey: this.apiKey,
         sampleRate,
         language,
-        vocabulary,
+        vocabulary: [],
         signal,
         onFinalTranscript: (text) => this.interimCallback?.(text),
       });
