@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Hotkey } from "@maus-inc/types";
 import { INITIAL_APP_STATE } from "../state/app.state";
-import { getAppState, setAppState } from "../store";
+import { getAppState, produceAppState, setAppState } from "../store";
 import {
   beginLocalDataClear,
   LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY,
@@ -40,6 +40,9 @@ describe("loadHotkeys", () => {
     vi.clearAllMocks();
     mocks.syncHotkeyCombosToNative.mockResolvedValue(undefined);
     setAppState(structuredClone(INITIAL_APP_STATE), true);
+    produceAppState((draft) => {
+      draft.hotkeyStrategy = "listener";
+    });
   });
 
   it("loads hotkeys and syncs native combos when no clear intervenes", async () => {
@@ -64,6 +67,7 @@ describe("loadHotkeys", () => {
 
     const loading = loadHotkeys();
     expect(getAppState().settings.hotkeysStatus).toBe("loading");
+    await vi.waitFor(() => expect(mocks.listHotkeys).toHaveBeenCalledOnce());
 
     const releaseClear = await beginLocalDataClear();
     localStorage.removeItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY);
@@ -90,6 +94,7 @@ describe("loadHotkeys", () => {
 
     const staleLoad = loadHotkeys();
     expect(getAppState().settings.hotkeysRequestId).not.toBeNull();
+    await vi.waitFor(() => expect(mocks.listHotkeys).toHaveBeenCalledOnce());
 
     setAppState(structuredClone(INITIAL_APP_STATE), true);
     expect(getAppState().settings.hotkeysRequestId).toBeNull();

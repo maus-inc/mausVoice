@@ -34,6 +34,7 @@ it("blocks duplicate saves, edits and dismissal while pending and permits retry"
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   produceAppState((draft) => {
     draft.settings.dictationLanguageDialogOpen = true;
+    draft.settings.hotkeysStatus = "success";
   });
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -90,6 +91,7 @@ it("keeps distinct shortcuts for duplicate language rows in its save draft", asy
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   produceAppState((draft) => {
     draft.settings.dictationLanguageDialogOpen = true;
+    draft.settings.hotkeysStatus = "success";
     draft.hotkeyById.a = {
       id: "a",
       actionName: "additional-language:fr",

@@ -21,6 +21,8 @@ import { getHotkeyRepo } from "../../repos";
 import { produceAppState, useAppStore } from "../../store";
 import { applyReplacedStyleHotkeys } from "../../utils/style-hotkey";
 import { createId } from "../../utils/id.utils";
+import { enqueueHotkeyWrite } from "../../utils/hotkey-write-queue";
+import { withLocalDataWrite } from "../../utils/local-data-write-gate";
 import {
   getHotkeyCombosForAction,
   getSwitchToStyleActionName,
@@ -101,7 +103,11 @@ const StyleHotkeysDialogSkeleton = () => {
   );
 };
 
-const useStyleHotkeysLoadState = (open: boolean, rowCount: number) => {
+const useStyleHotkeysLoadState = (
+  open: boolean,
+  rowCount: number,
+  hasHotkeySnapshot: boolean,
+) => {
   const tonesStatus = useAppStore((state) => state.tones.status);
   const hotkeysStatus = useAppStore((state) => state.settings.hotkeysStatus);
   const hotkeysLoaded = hotkeysStatus === "success";
@@ -112,14 +118,20 @@ const useStyleHotkeysLoadState = (open: boolean, rowCount: number) => {
     }
   }, [open, rowCount, tonesStatus]);
 
+  useEffect(() => {
+    if (open && hotkeysStatus === "idle") void loadHotkeys();
+  }, [open, hotkeysStatus]);
+
   const hasLoadError =
     (tonesStatus === "error" && rowCount === 0) || hotkeysStatus === "error";
+  // Existing drafts remain editable during a later refresh. A dialog opened
+  // during that refresh must first obtain a complete shortcut snapshot, even
+  // when tones were already cached.
   const isInitialLoading =
     !hasLoadError &&
-    rowCount === 0 &&
-    (tonesStatus === "idle" ||
-      tonesStatus === "loading" ||
-      hotkeysStatus === "loading");
+    (!hasHotkeySnapshot ||
+      (rowCount === 0 &&
+        (tonesStatus === "idle" || tonesStatus === "loading")));
 
   const retryLoad = () => {
     if (tonesStatus === "error" || rowCount === 0) {
@@ -177,20 +189,26 @@ const useStyleHotkeyDraft = (open: boolean) => {
   // saved meanwhile is reported instead of being deleted here.
   const [snapshot, setSnapshot] = useState<Hotkey[]>([]);
   const [isSaving, setIsSaving] = useState(false);
+  const [hasHotkeySnapshot, setHasHotkeySnapshot] = useState(false);
   const saveInFlight = useRef(false);
   const editedToneIds = useRef(new Set<string>());
   const { hasLoadError, isInitialLoading, hotkeysLoaded, retryLoad } =
-    useStyleHotkeysLoadState(open, tones.length);
+    useStyleHotkeysLoadState(open, tones.length, hasHotkeySnapshot);
 
   useEffect(() => {
     if (!open) {
       editedToneIds.current.clear();
+      setHasHotkeySnapshot(false);
       return;
     }
+    // A map retained during a refresh is not a complete current snapshot for a
+    // newly opened dialog. Do not build a draft from it until loading succeeds.
+    if (!hotkeysLoaded) return;
     if (editedToneIds.current.size === 0) {
       setSnapshot(snapshotStyleHotkeys());
     }
     setRows((current) => buildDraftRows(tones, current, editedToneIds.current));
+    setHasHotkeySnapshot(true);
     // Snapshot persisted shortcuts when the dialog opens, the tone list
     // changes, or hotkeys finish loading. `editedToneIds` preserves both
     // edited rows and the starting snapshot for conflict detection.
@@ -319,7 +337,14 @@ export const StyleHotkeysDialog = () => {
   };
 
   const save = async () => {
-    if (isSaving || saveInFlight.current) return;
+    if (
+      isSaving ||
+      saveInFlight.current ||
+      isInitialLoading ||
+      hasLoadError ||
+      useAppStore.getState().settings.hotkeysStatus === "error"
+    )
+      return;
     saveInFlight.current = true;
     setIsSaving(true);
     try {
@@ -338,17 +363,22 @@ export const StyleHotkeysDialog = () => {
           keys: row.keys,
         }));
 
-      const repo = getHotkeyRepo();
-      const saved = await repo.replaceStyleHotkeys(
-        prefix,
-        next,
-        undefined,
-        snapshot,
+      // Hold the clear lease while queued, and publish the transaction on the
+      // same queue as other shortcut writes. A concurrent list read can then
+      // detect and wait for the replacement rather than restoring old rows.
+      await withLocalDataWrite((lease) =>
+        enqueueHotkeyWrite(async () => {
+          const saved = await getHotkeyRepo().replaceStyleHotkeys(
+            prefix,
+            next,
+            lease,
+            snapshot,
+          );
+          produceAppState((draft) => {
+            applyReplacedStyleHotkeys(draft, prefix, saved);
+          }, lease);
+        }),
       );
-
-      produceAppState((draft) => {
-        applyReplacedStyleHotkeys(draft, prefix, saved);
-      });
 
       try {
         await syncHotkeyCombosToNative();
@@ -366,6 +396,9 @@ export const StyleHotkeysDialog = () => {
         // re-snapshot, so the user edits the shortcuts that actually exist
         // instead of silently overwriting them on the next save.
         await loadHotkeys();
+        // A failed or superseded reload did not establish a new snapshot.
+        // Keep the user's draft and its original conflict baseline for retry.
+        if (useAppStore.getState().settings.hotkeysStatus !== "success") return;
         editedToneIds.current.clear();
         setSnapshot(snapshotStyleHotkeys());
         setRows((current) =>

@@ -52,6 +52,7 @@ it("locks style shortcut edits and dismissals while replacing, then allows a fai
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   produceAppState((draft) => {
     draft.settings.styleHotkeysDialogOpen = true;
+    draft.settings.hotkeysStatus = "success";
     draft.toneById.test = {
       id: "test",
       name: "Concise",
@@ -93,10 +94,11 @@ it("locks style shortcut edits and dismissals while replacing, then allows a fai
     ).toBeTruthy();
     act(() => hotkey.focus());
     expect(getAppState().isRecordingHotkey).toBe(true);
-    act(() => {
+    await act(async () => {
       button("Save").click();
       button("Save").click();
       button("Cancel").click();
+      await Promise.resolve();
     });
     expect(mocks.replace).toHaveBeenCalledTimes(1);
     expect(getAppState().settings.styleHotkeysDialogOpen).toBe(true);
@@ -143,6 +145,7 @@ it("sends the style group it opened with, and resyncs when another window change
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   produceAppState((draft) => {
     draft.settings.styleHotkeysDialogOpen = true;
+    draft.settings.hotkeysStatus = "success";
     draft.toneById.test = {
       id: "test",
       name: "Concise",
@@ -183,7 +186,7 @@ it("sends the style group it opened with, and resyncs when another window change
     expect(mocks.replace).toHaveBeenCalledWith(
       "switch-to-style:",
       expect.any(Array),
-      undefined,
+      expect.any(Object),
       [
         {
           id: "existing",
@@ -201,7 +204,7 @@ it("sends the style group it opened with, and resyncs when another window change
     expect(mocks.replace).toHaveBeenLastCalledWith(
       "switch-to-style:",
       expect.any(Array),
-      undefined,
+      expect.any(Object),
       [
         {
           id: "existing",

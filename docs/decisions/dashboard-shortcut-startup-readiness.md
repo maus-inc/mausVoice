@@ -1,0 +1,99 @@
+# Dashboard shortcut readiness at startup
+
+- Date: 2026-12-06
+- Status: accepted
+- Issue: #455
+
+## Root cause
+
+The desktop persisted Zustand slice contains `local`, not `hotkeyById` or the
+shortcut load status. On a cold start the hotkey map is empty and
+`settings.hotkeysStatus` is `idle`. Previously, `AppWithLoading` revealed the
+router as soon as initialization and the Windows elevation preflight were ready;
+`RootSideEffects`, inside that router, then started the database read.
+
+`HomePage` renders `DictationInstruction`, which calls
+`getHotkeyCombosForAction` before passing the first combination to `HotkeyBadge`.
+An empty map is indistinguishable to that selector from an unconfigured action,
+so it supplies the platform default (Fn on macOS; left Windows plus left Ctrl on
+Windows; left Ctrl plus left Alt plus Space on Linux). That value is a render-time
+fallback, not a default stored in the map. A saved custom row replaces it when
+`hotkey_list` finishes. Thus the flash was a readiness race, not a stale Zustand
+snapshot, an outdated preference, or a keycap raster choosing the wrong label.
+
+## Sequence and contract
+
+1. `store/index.ts` synchronously hydrates the persisted `local` slice after the
+   guarded legacy-storage migration. The in-memory shortcut map remains empty.
+2. `AppWithLoading` mounts `AppSideEffects` and the loading screen. The hotkey
+   strategy/capability probe runs independently. Elevation preflight must settle
+   before post-elevation auth, user initialization, or the shortcut read start.
+   Windows decline and interrupted-local-data-clear dialogs remain available
+   outside the router; only the main window can complete the clear.
+3. After elevation, auth resolves (with its existing safety fallback). The
+   member/user reads and `refreshCurrentUser` run; the latter coordinates user
+   and preference reads with their write queues. `AppSideEffects` sets
+   `initialized` after its stream and refresh readiness conditions are met.
+   Those operations and shortcut loading can finish in either order.
+4. Also after elevation, `AppWithLoading` starts `loadHotkeys` without waiting
+   for the router. It sets the status to `loading`, waits for queued shortcut
+   writes, and reads `hotkey_list` from the local repository. A request ID,
+   clear-generation token, write revision, and store-snapshot checks prevent a
+   superseded or racing read from publishing. Validation and replacement of the
+   full map, ID list, and `success` status are one synchronous store update.
+   A genuinely empty successful list is usable and correctly resolves defaults;
+   an unresolved or failed read is not.
+5. The main router is first revealed only when elevation, `initialized`, and a
+   successful complete shortcut snapshot are all ready. Its first dashboard
+   `DictationInstruction` therefore sees the configured row (or the correct
+   default after a successful empty result). Once started, the router remains
+   mounted during later shortcut refreshes; the instruction shows loading or
+   retry instead of claiming the previous snapshot is current. Ordinary edits
+   continue to publish optimistically, with queued persistence and rollback.
+6. The floating composer does not render the dashboard and must deliver its
+   `composer-ready` handshake within 15 seconds. Its separate webview keeps the
+   existing initialization gate but does not wait for the shortcut read; that
+   read runs in the background and cannot own process-global native grabs.
+7. Native shortcut synchronization is independent of visual readiness. The
+   main-window subscriber waits for both a successful snapshot and a known
+   strategy, then resynchronizes when grab-relevant inputs change. The loader's
+   own best-effort synchronization is detached and also main-window-only.
+   Both automatic requests recheck readiness and the clear generation when the
+   native queue runs and between its two commands. An already dispatched native
+   command cannot be cancelled; a later successful snapshot queues a fresh sync.
+   A native activation failure is reported without discarding loaded bindings.
+8. `RootSideEffects` starts dictionary, tones, application targets, tools and
+   other background work after the router mounts. These are not added to the
+   shortcut gate. Dashboard keycap prewarming schedules worker-only raster work
+   independently; `Keycap3d` can show its readable flat fallback while a raster
+   is pending. Neither the raster nor native synchronization delays the router.
+
+A failed or 30-second-unresponsive shortcut load shows a retry action, never a
+fabricated default. The existing user initialization can also remain pending
+indefinitely, so after 30 seconds it offers a renderer reload rather than treating
+unknown data as ready. Both watchdogs are recovery boundaries, not delays on the
+successful path. Late shortcut completions after timeout, clear, reset, or a newer
+request cannot publish. Reloading reinitializes queues and is also the fallback
+if a stuck write prevents a shortcut retry from completing.
+
+## Shortcut editors
+
+The style replacement publishes its committed `switch-to-style:` group inside
+its write-queue entry. The other reachable row editors write different actions:
+`ShortcutsDialog` edits `switch-writing-style-forward` and
+`switch-writing-style-backward`, not that prefix; the assistant dialogs edit
+`agent-dictate`; and onboarding edits `dictate`. The language transaction owns
+only dictation and additional-language rows. A second style dialog cannot edit
+while its save is in flight, and secondary webviews cannot acquire write leases.
+The native expected-group comparison still rejects a conflicting style group
+written by another process. A future row editor for `switch-to-style:` would
+need the optimistic-publication and rollback rebasing used by the dictation
+transaction before it could safely overlap this replacement.
+
+## Verification
+
+Deferred-promise tests exercise both initialization orders, delayed and empty
+reads, failure/retry, stale requests, timeout and late completion, restart,
+navigation after startup, edits racing reads, style-group replacement, elevation,
+clear recovery, composer independence, native-sync ownership and strategy order.
+The keycap raster itself and its existing fallback remain unchanged.

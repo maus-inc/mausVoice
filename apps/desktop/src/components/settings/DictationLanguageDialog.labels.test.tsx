@@ -22,6 +22,7 @@ it("names each language selector, shortcut recorder, and remove action", () => {
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   produceAppState((draft) => {
     draft.settings.dictationLanguageDialogOpen = true;
+    draft.settings.hotkeysStatus = "success";
   });
   const container = document.createElement("div");
   document.body.appendChild(container);

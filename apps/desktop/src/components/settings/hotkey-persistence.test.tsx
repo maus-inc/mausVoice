@@ -39,6 +39,7 @@ vi.mock("react-intl", async (importOriginal) => {
 
 import { IntlProvider } from "react-intl";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
+import { loadHotkeys } from "../../actions/hotkey.actions";
 import en from "../../i18n/locales/en.json";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { getAppState, setAppState } from "../../store";
@@ -414,6 +415,83 @@ it("does not resurrect a row the queued language save durably removed", async ()
     expect(getAppState().hotkeyById["a1"]).toBeUndefined();
     expect(getAppState().settings.hotkeyIds).toEqual(["h1"]);
   } finally {
+    cleanup();
+  }
+});
+
+it("reloads a custom shortcut from the repository after a store restart", async () => {
+  const original = { id: "h1", actionName: "dictate", keys: ["KeyA"] };
+  let disk = [original];
+  mocks.save.mockImplementation(async (hotkey: typeof original) => {
+    disk = [structuredClone(hotkey)];
+    return hotkey;
+  });
+  mocks.list.mockImplementation(async () => structuredClone(disk));
+  seed([original]);
+  const { api, cleanup } = mountApi("dictate");
+  try {
+    await act(async () => {
+      expect(await api.current?.saveKey("h1", ["KeyZ"])).toBe(true);
+    });
+    expect(disk[0]?.keys).toEqual(["KeyZ"]);
+
+    // Zustand persists only `local`; a new process has an empty hotkey map.
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    expect(getAppState().hotkeyById).toEqual({});
+    await act(async () => {
+      await loadHotkeys();
+    });
+    expect(getAppState().settings.hotkeysStatus).toBe("success");
+    expect(getAppState().hotkeyById.h1?.keys).toEqual(["KeyZ"]);
+  } finally {
+    cleanup();
+  }
+});
+
+it("does not replace an in-flight optimistic edit with an older read", async () => {
+  const original = { id: "h1", actionName: "dictate", keys: ["KeyA"] };
+  const edited = { ...original, keys: ["KeyZ"] };
+  let finishRead: (value: (typeof original)[]) => void = () => undefined;
+  let finishSave: () => void = () => undefined;
+  const oldRead = new Promise<(typeof original)[]>((resolve) => {
+    finishRead = resolve;
+  });
+  const save = new Promise<void>((resolve) => {
+    finishSave = resolve;
+  });
+  mocks.list.mockReturnValueOnce(oldRead).mockResolvedValue([edited]);
+  mocks.save.mockImplementation(async () => {
+    await save;
+    return edited;
+  });
+  seed([original]);
+  const { api, cleanup } = mountApi("dictate");
+  try {
+    let loading: Promise<void> | undefined;
+    let writing: Promise<boolean> | undefined;
+    await act(async () => {
+      loading = loadHotkeys();
+      await Promise.resolve();
+    });
+    expect(mocks.list).toHaveBeenCalledOnce();
+    await act(async () => {
+      writing = api.current?.saveKey("h1", ["KeyZ"]);
+      finishRead([original]);
+      await Promise.resolve();
+    });
+    expect(getAppState().settings.hotkeysStatus).toBe("loading");
+    expect(getAppState().hotkeyById.h1?.keys).toEqual(["KeyZ"]);
+    await act(async () => {
+      finishSave();
+      await writing;
+      await loading;
+    });
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    expect(getAppState().settings.hotkeysStatus).toBe("success");
+    expect(getAppState().hotkeyById.h1?.keys).toEqual(["KeyZ"]);
+  } finally {
+    finishSave();
+    finishRead([original]);
     cleanup();
   }
 });

@@ -1,6 +1,7 @@
-import { Typography } from "@mui/material";
+import { Button, Typography } from "@mui/material";
 import { Stack } from "@mui/system";
 import { FormattedMessage } from "react-intl";
+import { loadHotkeys } from "../../actions/hotkey.actions";
 import { produceAppState, useAppStore } from "../../store";
 import {
   DICTATE_HOTKEY,
@@ -18,10 +19,31 @@ export const DictationInstruction = ({
 }: {
   use3dKeycaps?: boolean;
 }) => {
+  const hotkeysStatus = useAppStore((state) => state.settings.hotkeysStatus);
   const firstCombo = useAppStore((state) => {
+    if (state.settings.hotkeysStatus !== "success") return null;
     const combos = getHotkeyCombosForAction(state, DICTATE_HOTKEY);
     return combos.length > 0 ? combos[0] : null;
   });
+
+  if (hotkeysStatus !== "success") {
+    return (
+      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+        <Typography variant="body2" color="text.secondary" role="status">
+          {hotkeysStatus === "error" ? (
+            <FormattedMessage defaultMessage="Could not load shortcuts" />
+          ) : (
+            <FormattedMessage defaultMessage="Loading shortcuts" />
+          )}
+        </Typography>
+        {hotkeysStatus === "error" && (
+          <Button size="small" onClick={() => void loadHotkeys()}>
+            <FormattedMessage defaultMessage="Try again" />
+          </Button>
+        )}
+      </Stack>
+    );
+  }
 
   if (!firstCombo) {
     return null;

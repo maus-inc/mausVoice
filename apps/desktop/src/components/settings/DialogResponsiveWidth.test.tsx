@@ -36,6 +36,7 @@ describe("dialog widths", () => {
       setAppState(structuredClone(INITIAL_APP_STATE), true);
       produceAppState((draft) => {
         draft.settings[key] = true;
+        draft.settings.hotkeysStatus = "success";
       });
       const container = document.createElement("div");
       document.body.appendChild(container);

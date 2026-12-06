@@ -85,6 +85,7 @@ describe("StyleHotkeysDialog post-processing gate", () => {
     resetState();
     produceAppState((draft) => {
       draft.settings.styleHotkeysDialogOpen = true;
+      draft.settings.hotkeysStatus = "success";
       draft.toneById[tone.id] = tone;
     });
     container = document.createElement("div");
@@ -163,7 +164,6 @@ describe("StyleHotkeysDialog post-processing gate", () => {
   it("preserves user-edited rows when hotkeysStatus or tones update while the dialog is open", async () => {
     setPostProcessingEnabled(true);
     produceAppState((draft) => {
-      draft.settings.hotkeysStatus = "loading";
       draft.hotkeyById["hk-1"] = {
         id: "hk-1",
         actionName: getSwitchToStyleActionName(tone.id),
@@ -172,6 +172,11 @@ describe("StyleHotkeysDialog post-processing gate", () => {
     });
     await renderDialog();
 
+    act(() => {
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "loading";
+      });
+    });
     const clearButton = document.body.querySelector<HTMLButtonElement>(
       'button[aria-label="Clear style hotkey"]',
     );

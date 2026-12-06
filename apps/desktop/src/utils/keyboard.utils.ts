@@ -522,7 +522,10 @@ const collectCombosForAction = (
   return { grabbable, primaryNonModifier };
 };
 
-const syncHotkeyCombosToNativeNow = async (): Promise<void> => {
+const syncHotkeyCombosToNativeNow = async (
+  shouldSync?: () => boolean,
+): Promise<void> => {
+  if (shouldSync && !shouldSync()) return;
   const state = useAppStore.getState();
   const actionNames = collectActionNames(state);
 
@@ -546,7 +549,7 @@ const syncHotkeyCombosToNativeNow = async (): Promise<void> => {
 
   await invoke("sync_hotkey_combos", { combos });
 
-  if (state.hotkeyStrategy === "bridge") {
+  if (state.hotkeyStrategy === "bridge" && (!shouldSync || shouldSync())) {
     await invoke("sync_compositor_hotkeys", { bindings: compositorBindings });
   }
 };
@@ -565,8 +568,12 @@ const syncHotkeyCombosToNativeNow = async (): Promise<void> => {
 // value would silently swallow them.
 let syncQueue: Promise<void> = Promise.resolve();
 
-export const syncHotkeyCombosToNative = (): Promise<void> => {
-  const run = syncQueue.then(() => syncHotkeyCombosToNativeNow());
+// Automatic callers pass a guard that is checked at each native boundary,
+// after queued work drains and again between the two native commands.
+export const syncHotkeyCombosToNative = (
+  shouldSync?: () => boolean,
+): Promise<void> => {
+  const run = syncQueue.then(() => syncHotkeyCombosToNativeNow(shouldSync));
   syncQueue = run.catch(() => undefined);
   return run;
 };
