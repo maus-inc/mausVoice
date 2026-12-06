@@ -123,10 +123,12 @@ pub fn phrase_detected(text: &str, phrase: &str) -> bool {
         return false;
     }
     let text_words: Vec<&str> = text.split_whitespace().collect();
-    if text_words
-        .windows(phrase_words.len())
-        .any(|window| window == phrase_words.as_slice())
-    {
+    if text_words.windows(phrase_words.len()).any(|window| {
+        window
+            .iter()
+            .zip(phrase_words.iter())
+            .all(|(text_word, phrase_word)| word_matches(phrase_word, text_word))
+    }) {
         return true;
     }
     // CJK text has no spaces, so a CJK phrase is a single "word" and the run
@@ -134,6 +136,19 @@ pub fn phrase_detected(text: &str, phrase: &str) -> bool {
     // uses so detection and boundary placement agree, and ignore whitespace so a
     // separated phrase still matches an unspaced transcript.
     phrase.chars().any(is_cjk) && cjk_compact_span(text, phrase).is_some()
+}
+
+/// Whether `text_word` matches `phrase_word`: equal, or the phrase word
+/// followed immediately by CJK. The transcript glues CJK onto the preceding
+/// Latin word because CJK has no spaces, so "hey maus你好" must still contain
+/// the phrase "hey maus".
+fn word_matches(phrase_word: &str, text_word: &str) -> bool {
+    text_word == phrase_word
+        || (text_word.starts_with(phrase_word)
+            && text_word[phrase_word.len()..]
+                .chars()
+                .next()
+                .is_some_and(is_cjk))
 }
 
 /// Character span of the first whole-word run matching `phrase`, as fractions
@@ -176,13 +191,17 @@ pub fn phrase_span_fraction(text: &str, phrase: &str) -> Option<(f64, f64)> {
     if phrase_words.len() <= words.len() {
         for start in 0..=words.len() - phrase_words.len() {
             let window = &words[start..start + phrase_words.len()];
-            if window
+            let matches = window
                 .iter()
-                .map(|word| word.0)
-                .eq(phrase_words.iter().copied())
-            {
+                .zip(phrase_words.iter())
+                .all(|(word, phrase_word)| word_matches(phrase_word, word.0));
+            if matches {
                 let begin = window[0].1;
-                let end = window[window.len() - 1].2;
+                // The span ends at the phrase word, not at any CJK the
+                // transcript glued onto it.
+                let last = window[window.len() - 1];
+                let last_len = phrase_words[phrase_words.len() - 1].chars().count();
+                let end = last.1 + last_len;
                 return Some((begin as f64 / total as f64, end as f64 / total as f64));
             }
         }
@@ -278,7 +297,9 @@ fn find_timed_span(text: &str, phrase: &str) -> Option<(usize, usize)> {
         let end = start + phrase.len();
         let before = text[..start].chars().next_back();
         let after = text[end..].chars().next();
-        if (start == 0 || before == Some(' ')) && after.is_none_or(|character| character == ' ') {
+        let before_ok = start == 0 || before == Some(' ') || before.is_some_and(is_cjk);
+        let after_ok = after.is_none_or(|character| character == ' ' || is_cjk(character));
+        if before_ok && after_ok {
             return Some((text[..start].chars().count(), text[..end].chars().count()));
         }
         search_from = end;
@@ -382,6 +403,38 @@ mod tests {
         assert!(phrase_detected("请说停止吧", "停止"));
         assert!(phrase_detected("你好世界", "你好 世界"));
         assert!(!phrase_detected("hello world", "你好"));
+    }
+
+    #[test]
+    fn phrase_detection_matches_a_latin_phrase_glued_to_cjk() {
+        assert!(phrase_detected("hey maus你好", "hey maus"));
+        assert!(phrase_detected("hey maus 你好", "hey maus"));
+        assert!(!phrase_detected("hey mouse你好", "hey maus"));
+    }
+
+    #[test]
+    fn phrase_span_fraction_ends_at_the_latin_phrase_before_cjk() {
+        let (start, end) = phrase_span_fraction("hey maus你好", "hey maus").unwrap();
+        assert_eq!(start, 0.0);
+        // "hey maus" ends at char 8 of 10; the trailing CJK is kept.
+        assert!((end - 0.8).abs() < 1e-9);
+    }
+
+    #[test]
+    fn phrase_span_tokens_accepts_cjk_glued_to_the_phrase() {
+        let tokens = vec![
+            VoiceActivationToken {
+                text: "\u{2581}hey".to_string(),
+                start: 0.0,
+                end: 0.2,
+            },
+            VoiceActivationToken {
+                text: "\u{2581}maus你好".to_string(),
+                start: 0.2,
+                end: 0.6,
+            },
+        ];
+        assert_eq!(phrase_span_tokens(&tokens, "hey maus"), Some((0.0, 0.6)));
     }
 
     #[test]

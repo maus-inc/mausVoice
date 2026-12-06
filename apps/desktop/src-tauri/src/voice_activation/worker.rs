@@ -117,12 +117,15 @@ impl WorkerHandle {
     /// client timeout. The join waits for the thread to exit, so a disable
     /// completes only after the worker has published its final transition and
     /// can no longer write a wake seed or emit a start.
-    pub fn stop(mut self) {
+    /// Stops the worker and returns its final state, read after the join so a
+    /// wake published during shutdown is reflected.
+    pub fn stop(mut self) -> VaState {
         self.stop.store(true, Ordering::SeqCst);
         let _ = self.stop_tx.send(true);
         if let Some(join) = self.join.take() {
             let _ = join.join();
         }
+        *self.state.lock().unwrap()
     }
 }
 
@@ -399,7 +402,7 @@ impl Worker {
     /// clears the id, so the next append always targets a live session instead
     /// of reusing a deleted or idle-evicted one.
     fn ensure_stream(&mut self) {
-        if !self.session_id.is_empty() {
+        if !self.session_id.is_empty() || self.stop.load(Ordering::SeqCst) {
             return;
         }
         match self.client.create_stream(self.sensitivity) {
@@ -673,17 +676,28 @@ fn handle_wake(
     };
     let segment_end_device = map_device(segment.end_sample, maps).unwrap_or(phrase_end_device);
     let seed = ring.slice(phrase_end_device, segment_end_device);
-    if !seed.is_empty() {
-        recorder.set_wake_seed(phrase_end_device, sample_rate, seed);
-    }
-    publish(
-        app,
+    let effects = reduce_event(
         state,
         machine,
         VaEvent::WakeDetected {
             phrase_end_sample: phrase_end_device,
         },
     );
+    // Only an accepted wake installs the seed. A wake the reducer rejects (a
+    // cooldown, or a state that is no longer armed) must not leave a boundary
+    // the next take inherits, and an accepted wake with no post-phrase audio
+    // clears any seed left from an earlier take.
+    if effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::StartDictation { .. }))
+    {
+        if seed.is_empty() {
+            recorder.clear_wake_seed();
+        } else {
+            recorder.set_wake_seed(phrase_end_device, sample_rate, seed);
+        }
+    }
+    emit_effects(app, machine, &effects);
     // The machine enters Dictating only once the recorder reports a real
     // recording (see reconcile_recording), not on this emit.
 }
@@ -710,15 +724,23 @@ fn handle_stop(
     // Drop the silence margin and the stop phrase, and keep everything before
     // it, so the phrase never reaches transcription.
     let stop_boundary = keep_before(phrase_start_device, guard_samples, 0, u64::MAX);
-    crate::platform::audio::set_pending_stop_boundary(stop_boundary);
-    publish(
-        app,
+    let effects = reduce_event(
         state,
         machine,
         VaEvent::StopDetected {
             phrase_start_sample: stop_boundary,
         },
     );
+    // Install the native trim only when the reducer accepts this stop. A stop
+    // rejected by the cooldown must not leave a boundary that a later manual
+    // stop would consume and cut speech with.
+    if effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::StopDictation { .. }))
+    {
+        crate::platform::audio::set_pending_stop_boundary(stop_boundary);
+    }
+    emit_effects(app, machine, &effects);
     // Finalised is published by reconcile_recording once the recorder has
     // actually stopped, so the lifecycle and status do not advance on the emit.
 }
@@ -814,15 +836,22 @@ pub fn emit_stop(app: &AppHandle) {
     }
 }
 
-fn publish(
-    app: &AppHandle,
+/// Applies one event and stores the resulting state, returning the effects so a
+/// caller can act on them (install the wake seed or the stop boundary) before
+/// they are emitted. A rejected event yields no effects and changes nothing.
+fn reduce_event(
     state: &Arc<Mutex<VaState>>,
     machine: &mut VoiceActivationMachine,
     event: VaEvent,
-) {
+) -> Vec<Effect> {
     let effects = machine.reduce(event, Instant::now());
     *state.lock().unwrap() = machine.state();
-    for effect in effects {
+    effects
+}
+
+/// Emits the renderer events for a set of effects.
+fn emit_effects(app: &AppHandle, machine: &VoiceActivationMachine, effects: &[Effect]) {
+    for &effect in effects {
         let payload = match effect {
             Effect::StartDictation { keep_from_sample } => ActivationEvent {
                 kind: "start".to_owned(),
@@ -857,6 +886,16 @@ fn publish(
             log::error!("failed to emit voice activation event: {error}");
         }
     }
+}
+
+fn publish(
+    app: &AppHandle,
+    state: &Arc<Mutex<VaState>>,
+    machine: &mut VoiceActivationMachine,
+    event: VaEvent,
+) {
+    let effects = reduce_event(state, machine, event);
+    emit_effects(app, machine, &effects);
 }
 
 #[cfg(test)]

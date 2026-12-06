@@ -127,6 +127,15 @@ describe("trimVoiceActivationPhrases", () => {
     );
   });
 
+  it("does not strip a multi-word phrase from a hyphenated or apostrophized word", () => {
+    expect(
+      trimVoiceActivationPhrases("foo-bar please", "foo bar", "never"),
+    ).toEqual({ text: "foo-bar please", stopped: false });
+    expect(
+      trimVoiceActivationPhrases("foo'bar please", "foo bar", "never"),
+    ).toEqual({ text: "foo'bar please", stopped: false });
+  });
+
   it("trims an English phrase glued to CJK without eating the CJK speech", () => {
     expect(
       trimVoiceActivationPhrases("Hey Maus你好 再说一遍", "Hey Maus", "never"),

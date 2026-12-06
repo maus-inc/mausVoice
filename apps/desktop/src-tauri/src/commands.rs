@@ -13147,6 +13147,9 @@ pub fn voice_activation_start(
     let _lease = CAPTURE_LEASE
         .lock()
         .map_err(|_| "the microphone is busy".to_owned())?;
+    // Whether this attempt opened the stream, so a later failure does not close
+    // a hold that "Keep microphone ready" already owned.
+    let was_ready = warm.is_ready();
     // Open the warm stream before reading the capture rate. The rate is only
     // known once the stream is open, and a readiness open may still be in
     // flight, so reading it first can fail enabling from idle.
@@ -13160,7 +13163,9 @@ pub fn voice_activation_start(
         .warm_sample_rate()
         .or_else(|| recorder.current_sample_rate())
     else {
-        warm.warm_close();
+        if !was_ready {
+            warm.warm_close();
+        }
         return Err("the microphone capture rate is unknown".to_owned());
     };
     let (handle, tap) = match crate::voice_activation::worker::spawn(
@@ -13176,7 +13181,9 @@ pub fn voice_activation_start(
     ) {
         Ok(pair) => pair,
         Err(error) => {
-            warm.warm_close();
+            if !was_ready {
+                warm.warm_close();
+            }
             return Err(error);
         }
     };
@@ -13199,15 +13206,17 @@ pub fn voice_activation_stop(
     // Bump first so an in-flight start fails its replace_if_current check.
     service.bump_generation();
     warm.set_audio_tap(None);
-    // A take the worker started has no stop phrase detector once the worker is
-    // gone, so close it before detaching the tap.
-    let active = crate::voice_activation::state::status_owns_take(&service.status());
     // Stop before clearing the seed. The worker checks its stop flag before it
     // processes a segment, so a request that was already in flight cannot write
-    // a fresh seed after this clear.
-    service.stop();
+    // a fresh seed after this clear. The final state is read after the join, so
+    // a wake that landed during shutdown still closes the take it started: a
+    // take the worker started has no stop phrase detector once the worker is
+    // gone.
+    let final_state = service.stop();
     warm.clear_wake_seed();
-    if active {
+    if final_state.is_some_and(|state| {
+        crate::voice_activation::state::status_owns_take(&format!("{state:?}"))
+    }) {
         crate::voice_activation::worker::emit_stop(&app);
     }
     Ok(())

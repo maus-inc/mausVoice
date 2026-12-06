@@ -367,6 +367,9 @@ const handleVoiceActivationEvent = (
   }
 };
 
+const MAX_VOICE_ACTIVATION_LISTENER_ATTEMPTS = 5;
+const VOICE_ACTIVATION_LISTENER_RETRY_MS = 1_000;
+
 const subscribeVoiceActivation = (
   cueRef: { current: ActivationCue | null },
   controllerRef: { current: VoiceActivationController | null },
@@ -374,20 +377,49 @@ const subscribeVoiceActivation = (
 ): (() => void) => {
   let unlisten: (() => void) | undefined;
   let cancelled = false;
-  void listen<{
-    kind: string;
-    state: string;
-    phraseStartSample: number;
-    phraseEndSample: number;
-    cue: string | null;
-  }>("voice-activation://event", (event) => {
-    handleVoiceActivationEvent(event.payload, cueRef, controllerRef, voiceRefs);
-  }).then((cleanup) => {
-    if (cancelled) cleanup();
-    else unlisten = cleanup;
-  });
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  const attach = (attempt: number): void => {
+    void listen<{
+      kind: string;
+      state: string;
+      phraseStartSample: number;
+      phraseEndSample: number;
+      cue: string | null;
+    }>("voice-activation://event", (event) => {
+      handleVoiceActivationEvent(
+        event.payload,
+        cueRef,
+        controllerRef,
+        voiceRefs,
+      );
+    })
+      .then((cleanup) => {
+        if (cancelled) cleanup();
+        else unlisten = cleanup;
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        getLogger().warning(
+          `Voice activation listener registration failed (attempt ${attempt}): ${error}`,
+        );
+        // Re-establish before the worker can accept wakes, so a transient
+        // failure does not silently drop every wake for the rest of the session.
+        if (attempt < MAX_VOICE_ACTIVATION_LISTENER_ATTEMPTS) {
+          retryTimer = setTimeout(
+            () => attach(attempt + 1),
+            VOICE_ACTIVATION_LISTENER_RETRY_MS,
+          );
+        } else {
+          getLogger().error(
+            "Voice activation listener could not be registered; reload the window to recover.",
+          );
+        }
+      });
+  };
+  attach(1);
   return () => {
     cancelled = true;
+    if (retryTimer) clearTimeout(retryTimer);
     unlisten?.();
   };
 };

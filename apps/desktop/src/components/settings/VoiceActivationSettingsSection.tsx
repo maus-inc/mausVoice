@@ -2114,33 +2114,46 @@ const useVoiceActivationDrafts = (startPhrase: string, stopPhrase: string) => {
       }),
     );
 
-  const saveStart = () =>
+  // A draft that is not a usable pair is kept in the field but never persisted,
+  // so a half-typed phrase cannot be saved and then fail to restore on startup.
+  const pairValid =
+    validateVoiceActivationPhrases(startDraft, stopDraft) === null;
+
+  const saveStart = () => {
+    if (!pairValid) return;
     persistDraft(
       startDraft,
       startPhrase,
       setVoiceActivationStartPhrase,
       savePhrase,
     );
+  };
 
-  const saveStop = () =>
+  const saveStop = () => {
+    if (!pairValid) return;
     persistDraft(
       stopDraft,
       stopPhrase,
       setVoiceActivationStopPhrase,
       savePhrase,
     );
+  };
 
   const resetPhrases = () =>
     resetPhrasesToDefault(savePhrase, setStartDraft, setStopDraft);
 
   const editStart = (phrase: string) => {
     setStartDraft(phrase);
-    savePhrase(() => setVoiceActivationStartPhrase(phrase));
+    if (validateVoiceActivationPhrases(phrase, stopDraft) === null) {
+      savePhrase(() => setVoiceActivationStartPhrase(phrase));
+    }
   };
 
   const editStop = (phrase: string) => {
     setStopDraft(phrase);
-    savePhrase(() => setVoiceActivationStopPhrase(phrase));
+    if (validateVoiceActivationPhrases(startDraft, phrase) === null) {
+      savePhrase(() => setVoiceActivationStopPhrase(phrase));
+    }
   };
 
   return {

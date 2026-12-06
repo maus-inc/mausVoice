@@ -60,8 +60,12 @@ const WORD_CLASS = String.raw`\p{L}\p{M}\p{N}`;
  * is a whole word.
  */
 const NON_WORD = `[^${WORD_CLASS}'-]`;
-/** A run of separators between two phrase words; apostrophe and hyphen count. */
-const WORD_GAP = `[^${WORD_CLASS}]+`;
+/**
+ * A run of separators between two phrase words. Apostrophe and hyphen are
+ * excluded because normalization keeps them inside a word, so a configured
+ * "foo bar" must not strip the different phrase "foo-bar" or "foo'bar".
+ */
+const WORD_GAP = `[^${WORD_CLASS}'-]+`;
 /** CJK script characters, which separate words without using spaces. */
 const CJK_CLASS = String.raw`\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}`;
 /**

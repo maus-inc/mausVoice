@@ -97,7 +97,19 @@ const resolveActivationConfig = (): ActivationConfig | null => {
 export const restartVoiceActivationIfEnabled = async (): Promise<void> => {
   if (!resolveActivationConfig()) return;
   await stopVoiceActivation();
-  await startVoiceActivation();
+  const started = await startVoiceActivation();
+  if (!started) {
+    // Roll back so the toggle never reports "on" while the worker is stopped,
+    // matching setVoiceActivationEnabled. A failed restart would otherwise
+    // leave the preference enabled with no recognition running.
+    await updateUserPreferences((preferences) => {
+      preferences.voiceActivationEnabled = false;
+    }, saveError());
+    await stopVoiceActivation().catch(() => undefined);
+    getLogger().warning(
+      "Voice activation could not restart after a settings change.",
+    );
+  }
 };
 
 export const setVoiceActivationEnabled = async (
