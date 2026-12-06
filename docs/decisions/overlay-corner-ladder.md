@@ -63,10 +63,26 @@ Every overlay paper takes its radius from one of two sources:
    `` `${theme.shape.borderRadius * 2}px` `` so its 28px stays tied to the ladder
    rather than drifting as a literal.
 
-A bare number is never written into a themed `borderRadius` slot, and a pixel
-literal is not written into a component either. `apps/desktop/scripts/ui-lint.mjs`
-rejects `borderRadius: "NNpx"`, so the second form has to be a computed template
-or a reference to a token declared in `styles/tokens.css`.
+An **overlay paper** never takes a bare number, and a pixel literal is not written
+into a component. `apps/desktop/scripts/ui-lint.mjs` rejects
+`borderRadius: "NNpx"`, so the second form has to be a computed template or a
+reference to a token declared in `styles/tokens.css`.
+
+The narrower wording is deliberate. A bare number is not always a bug: `1` is a
+legitimate way to ask for exactly one shape unit (14px), `2` for the 28px rung,
+and `999` for a pill. That idiom is used across the chats and settings surfaces and
+is correct there. What went wrong in the menus is that `1.5` was written as if it
+were a length. The two are only distinguishable by intent, which is why this is a
+rule for the overlay papers — whose rungs are named above — rather than a tree-wide
+lint. A lint for "bare number" flags 68 correct call sites and would teach people
+to disable it.
+
+One rung on this ladder is still a bare number and is deliberately left: the
+tooltip's `10` in `theme.ts`. Ten is not a multiple of the shape scale, so writing
+it as a number does not express a rung — but converting it to `"10px"` would only
+move the magic number, since there is no token for 10 to point at. It belongs with
+the tooltip's other hand-tuned values (13px text, 8/12 padding, 550 weight), and
+tokenising that set is a typography change, not a corner one.
 
 ## Consequences
 
