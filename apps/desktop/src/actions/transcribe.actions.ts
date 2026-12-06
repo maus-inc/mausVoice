@@ -819,10 +819,8 @@ const reportMissingStyle = (
   // A custom profile that no longer resolves was deleted, or lost the style it
   // was built on, between the take and this run. That is not the same as a
   // provider style having no local implementation.
-  markLocalModeUnsupported(
-    metadata,
-    failed ? "error" : customProfileId ? "profile" : "style",
-  );
+  const missingStyle = customProfileId ? "profile" : "style";
+  markLocalModeUnsupported(metadata, failed ? "error" : missingStyle);
   getLogger().warning(
     failed
       ? `Local mode failed to style tone=${toneId}`

@@ -301,7 +301,8 @@ export const clearDeletedToneAssignments = async (
       let cleared = true;
       for (const target of stale) {
         try {
-          await persistAppTarget(toUpsertRow(target, { toneId: null }), lease);
+          // Every clear shares one lease, so they stay sequential.
+          await persistAppTarget(toUpsertRow(target, { toneId: null }), lease); // NOSONAR(S9382): one lease, sequential
         } catch (error) {
           // One failed write must not stop the others, and the caller must not
           // hear success while a target still points at the style that is gone.
