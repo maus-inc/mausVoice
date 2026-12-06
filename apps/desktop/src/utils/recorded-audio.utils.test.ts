@@ -4,6 +4,7 @@ import { invokeStopRecording } from "./native-recording-session";
 import {
   decodeStopRecordingPayload,
   encodeRecordedAudio,
+  toSampleBuffer,
 } from "./recorded-audio.utils";
 
 const encode = (sampleRate: number, samples: number[]): ArrayBuffer => {
@@ -209,6 +210,38 @@ describe("encodeRecordedAudio", () => {
     const samples = new Float32Array([0.5]);
     encodeRecordedAudio(samples, 16_000);
     expect(samples[0]).toBe(0.5);
+  });
+});
+
+describe("toSampleBuffer", () => {
+  it("hands back the buffer the History queue already copied", () => {
+    // The stop path snapshots the samples once when it enqueues the write. A
+    // second copy here was the expensive half of the old path: `Array.from`
+    // boxed every sample into a number array, and the encoder then coerced them
+    // back one at a time. Identity is the observable form of "no second copy".
+    const samples = new Float32Array([0.25, -0.5]);
+    expect(toSampleBuffer(samples)).toBe(samples);
+  });
+
+  it("converts a plain number array once, before the encoder sees it", () => {
+    const converted = toSampleBuffer([0.5, -0.125]);
+    expect(converted).toBeInstanceOf(Float32Array);
+    expect(Array.from(converted)).toEqual(
+      Array.from(new Float32Array([0.5, -0.125])),
+    );
+  });
+
+  it("encodes a missing buffer as an empty recording", () => {
+    expect(toSampleBuffer(null)).toHaveLength(0);
+    expect(toSampleBuffer(undefined)).toHaveLength(0);
+  });
+
+  it("keeps every sample through the encoder", () => {
+    const samples = new Float32Array([0.5, -0.25, 0.125]);
+    const decoded = decodeStopRecordingPayload(
+      encodeRecordedAudio(toSampleBuffer(samples), 16_000),
+    );
+    expect(Array.from(decoded.samples)).toEqual([0.5, -0.25, 0.125]);
   });
 });
 

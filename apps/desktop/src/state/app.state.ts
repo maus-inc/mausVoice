@@ -195,6 +195,11 @@ export type AppState = {
    *  Any code reading the backlog must verify the nonce hasn't advanced
    *  (i.e. a new session started) before acting on stale backlog data. */
   dictationBacklogNonce: number;
+  /** Which utterance the backlog is leased to, or null when nobody holds it.
+   *  Two takes can overlap, so the buffer is only readable or writable by the
+   *  take that claimed it. Lives with the buffer and the nonce so a claim or a
+   *  release can change all three in one write. */
+  dictationBacklogOwner: Nullable<string>;
 
   overlayCursor: Nullable<Vector2>;
   hotkeyTriggers: Record<string, number>;
@@ -245,6 +250,7 @@ export const INITIAL_APP_STATE: AppState = {
   snackbarTransitionDuration: undefined,
   dictationBacklog: [],
   dictationBacklogNonce: 0,
+  dictationBacklogOwner: null,
   overlayCursor: null,
   hotkeyTriggers: {},
   hotkeyStrategy: null,

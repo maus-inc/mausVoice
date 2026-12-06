@@ -160,22 +160,42 @@ export const getMyDictationLanguage = (state: AppState): string => {
   return getMyPrimaryDictationLanguage(state);
 };
 
-export const loadMyEffectiveDictationLanguage = async (
-  state: AppState,
+/**
+ * The code a provider can actually accept.
+ *
+ * `getMyDictationLanguage` answers with what the user *selected*, and two of
+ * those answers are sentinels: auto-detect, which providers accept, and
+ * `keyboard-layout`, which they do not -- `coerceToDictationLanguage` throws on
+ * it. Anything that carries a language past the live store (a take that outlives
+ * the pill, a request sent after it was freed) has to carry this form, because
+ * there is no store left to resolve the sentinel against.
+ *
+ * It reads the keyboard layout now, on purpose: the layout at the moment the
+ * recording started is the one the user was typing in.
+ */
+export const resolveConcreteDictationLanguage = async (
+  language: string,
 ): Promise<DictationLanguageCode> => {
-  let lang = getMyDictationLanguage(state);
-  if (lang === AUTO_LANGUAGE) {
+  if (language === AUTO_LANGUAGE) {
     return AUTO_LANGUAGE;
   }
-  if (lang === KEYBOARD_LAYOUT_LANGUAGE) {
-    lang = await invoke<string>("get_keyboard_language").catch((e) => {
-      console.error("Failed to get keyboard language:", e);
-      return "en";
-    });
+  if (language === KEYBOARD_LAYOUT_LANGUAGE) {
+    const detected = await invoke<string>("get_keyboard_language").catch(
+      (e) => {
+        console.error("Failed to get keyboard language:", e);
+        return "en";
+      },
+    );
+    return coerceToDictationLanguage(detected);
   }
 
-  return coerceToDictationLanguage(lang);
+  return coerceToDictationLanguage(language);
 };
+
+export const loadMyEffectiveDictationLanguage = async (
+  state: AppState,
+): Promise<DictationLanguageCode> =>
+  resolveConcreteDictationLanguage(getMyDictationLanguage(state));
 
 export const formatDictationLanguageCode = (language: string): string => {
   if (language === AUTO_LANGUAGE) {

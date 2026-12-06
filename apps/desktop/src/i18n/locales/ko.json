@@ -756,6 +756,7 @@
   "next_writing_style": "다음 작성 스타일",
   "no_api_keys_yet": "아직 API 키가 없습니다",
   "no_apps_registered_yet_start_dictating_in_an_app_and_it_will": "아직 등록된 앱이 없습니다. 앱에서 받아쓰기를 시작하면 여기 표시됩니다.",
+  "no_audio_data_received": "오디오 데이터를 받지 못했습니다",
   "no_conversations": "대화 없음",
   "no_custom_prompt_applied": "사용자 정의 프롬프트가 적용되지 않았습니다.",
   "no_devices_available": "사용 가능한 장치가 없습니다",

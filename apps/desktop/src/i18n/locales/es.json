@@ -756,6 +756,7 @@
   "next_writing_style": "Siguiente estilo de escritura",
   "no_api_keys_yet": "Aún no hay claves API",
   "no_apps_registered_yet_start_dictating_in_an_app_and_it_will": "Aún no hay aplicaciones registradas. Comienza a dictar en una aplicación y aparecerá aquí.",
+  "no_audio_data_received": "No se recibieron datos de audio",
   "no_conversations": "No hay conversaciones",
   "no_custom_prompt_applied": "No se aplicó ningún mensaje personalizado.",
   "no_devices_available": "No hay dispositivos disponibles",

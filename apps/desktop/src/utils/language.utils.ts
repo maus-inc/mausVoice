@@ -274,6 +274,24 @@ export const coerceToDictationLanguage = (
 export const KEYBOARD_LAYOUT_LANGUAGE = "keyboard-layout";
 
 /**
+ * A language a provider can accept, or nothing.
+ *
+ * `keyboard-layout` names the layout in use, not a language, and
+ * `coerceToDictationLanguage` throws on it. A caller that carries one here is
+ * asking for the live resolution instead, which is what `undefined` means to the
+ * transcription action.
+ */
+export const concreteLanguageOrUndefined = (
+  language: string | null | undefined,
+): string | undefined =>
+  language !== null &&
+  language !== undefined &&
+  language !== "" &&
+  language !== KEYBOARD_LAYOUT_LANGUAGE
+    ? language
+    : undefined;
+
+/**
  * The code a language Select can actually hold. A stored preference and the
  * detected system locale are both locale-shaped (`en-US`), and neither
  * `AUTO_LANGUAGE` nor any language key is: a Select given one renders blank and

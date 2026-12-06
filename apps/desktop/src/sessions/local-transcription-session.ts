@@ -2,7 +2,9 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { transcribeAudio } from "../actions/transcribe.actions";
 import type { SettingsTranscriptionState } from "../state/settings.state";
 import { getAppState } from "../store";
+import { concreteLanguageOrUndefined } from "../utils/language.utils";
 import {
+  RecordingSessionOptions,
   StopRecordingResponse,
   TranscriptionSession,
   TranscriptionSessionResult,
@@ -49,6 +51,8 @@ type LocalSessionContext = {
   hallucinationFilterEnabled: boolean;
   activationOrigin: boolean;
   activationPhrases: VoiceActivationPhrases | null;
+  /** The language this recording was started in, not the one live at stop. */
+  dictationLanguage: string | null;
 };
 
 /**
@@ -120,7 +124,11 @@ export class LocalTranscriptionSession implements TranscriptionSession {
     }
   }
 
-  async onRecordingStart(sampleRate: number): Promise<void> {
+  async onRecordingStart(
+    sampleRate: number,
+    _signal?: AbortSignal,
+    options?: RecordingSessionOptions,
+  ): Promise<void> {
     // Re-arm the abort scope for this recording without releasing the early
     // audio listener: `resetForRecording` calls `cleanup`, which would drop the
     // subscription and the startup buffer holding the words captured so far.
@@ -147,6 +155,9 @@ export class LocalTranscriptionSession implements TranscriptionSession {
           state.userPrefs?.hallucinationFilterEnabled !== false,
         activationOrigin,
         activationPhrases,
+        // The caller's value is what the take recorded in; the effective
+        // language read above is the fallback for a caller that has none.
+        dictationLanguage: options?.dictationLanguage ?? dictationLanguage,
       };
       const { hallucinationFilterEnabled } = this.context;
 
@@ -163,6 +174,11 @@ export class LocalTranscriptionSession implements TranscriptionSession {
         hallucinationFilterEnabled,
         activationOrigin,
         activationPhrases,
+        // Spans of a take that outlived the pill are still being requested after
+        // it was freed, so they carry the recording's language as well.
+        dictationLanguage: concreteLanguageOrUndefined(
+          this.context.dictationLanguage,
+        ),
         selectText: (result) => result.sanitizedTranscript,
       });
       this.pretranscriber = pretranscriber;
@@ -385,6 +401,11 @@ export class LocalTranscriptionSession implements TranscriptionSession {
         hallucinationFilterEnabled: this.context?.hallucinationFilterEnabled,
         activationOrigin: this.context?.activationOrigin ?? false,
         activationPhrases: this.context?.activationPhrases ?? null,
+        // The fallback runs after the pill was freed, so it cannot ask the
+        // store: the take carries the language it was recorded in.
+        dictationLanguage: concreteLanguageOrUndefined(
+          this.context?.dictationLanguage,
+        ),
         signal: this.abortScope.signal,
       });
       getLogger().info(
