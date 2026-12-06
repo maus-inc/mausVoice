@@ -27,6 +27,17 @@ pub(crate) enum FrameResult {
 /// `D2DERR_RECREATE_TARGET`, the `EndDraw` result that asks for a new target.
 const RECREATE_TARGET: i32 = 0x8899_000C_u32 as i32;
 
+/// How much a `save` scope still owes the frame's tally when it closes.
+///
+/// A `restore` must not subtract from `frame_incomplete`: the tally says the frame
+/// left something out, and closing the clip does not draw what was missing. It used
+/// to pass `SaveState::clip_count` here, which counted only the clips that *were*
+/// applied -- so a scope holding one applied clip and one skipped clip subtracted the
+/// applied one and lost the skip with it, and the frame reported `Presented`.
+fn released_tally(_clips_applied: usize) -> usize {
+    0
+}
+
 /// What a frame is worth to its caller, given how it ended and what it left out.
 ///
 /// `Failed` is the answer for a frame that reached `EndDraw` but is known to be
@@ -105,18 +116,25 @@ pub(crate) struct Gfx {
     /// the `ClipKind::Layer` at the same depth.
     layer_masks: Vec<ID2D1Geometry>,
     current_transform: Matrix3x2,
-    /// How many `restore`s are still inside a clip that could not be applied.
+    /// How much this frame left out: a clip that could not be applied, or a body
+    /// contour that could not be built.
     ///
     /// A skipped clip is not a no-op for the *content*: the caller goes on painting
     /// into it, and `draw_edge_gradient` paints full-height rectangles, so their corner
     /// pixels land outside the rounded body. Continuing without the requested clip is
     /// how ink escapes the silhouette.
+    /// A refused contour is worse, because the body itself is missing while the rest
+    /// of the frame draws over it.
     ///
-    /// Painting is therefore suppressed until the matching restore, and the frame is
+    /// Painting is therefore suppressed while this is non-zero, and the frame is
     /// reported as failed at `end_frame` -- a frame that never drew is owed another,
-    /// which is the same rule a `EndDraw` failure follows. Suppressing rather than
+    /// which is the same rule an `EndDraw` failure follows. Suppressing rather than
     /// rejecting outright keeps the save/pop bookkeeping balanced, which is what the
     /// `ClipKind::Skipped` pop exists for.
+    ///
+    /// It is a per-frame tally, not a depth: `end_frame` clears it and no `restore`
+    /// or `pop` subtracts from it, so a frame cannot talk itself back into looking
+    /// complete by closing the clip that failed.
     frame_incomplete: usize,
 }
 
@@ -367,11 +385,13 @@ impl Gfx {
             unsafe {
                 self.rt.SetTransform(&self.current_transform);
             }
-            // Out of the clip this save was inside. The count is per save, so a
-            // restore that closes several clips at once releases them all.
-            self.frame_incomplete = self
-                .frame_incomplete
-                .saturating_sub(state.clip_count.min(self.frame_incomplete));
+            // Closing a clip releases what this frame left out: nothing. Routed
+            // through a function so the rule has one statement rather than an absence
+            // here, because the absence is what regressed -- subtracting
+            // `state.clip_count` looked like bookkeeping and quietly counted only the
+            // clips that *were* applied, so a scope with one applied and one skipped
+            // clip lost the skip on exit and the frame reported `Presented`.
+            self.frame_incomplete -= released_tally(state.clip_count);
         }
     }
 
@@ -1222,6 +1242,16 @@ mod tests {
         // smaller keeps the whole canvas inside the bitmap, so nothing is clipped.
         let scale = surface_scale(CANVAS_W / 2, CANVAS_H);
         assert!((scale - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn closing_a_clip_does_not_clear_the_omission() {
+        // The mutation this test exists for: `released_tally` answering the applied
+        // clip count. A save that opened two clips, one applied and one skipped,
+        // would then subtract one from the skip on exit and report the frame whole.
+        assert_eq!(released_tally(0), 0);
+        assert_eq!(released_tally(1), 0);
+        assert_eq!(released_tally(5), 0);
     }
 
     #[test]
