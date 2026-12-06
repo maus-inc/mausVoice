@@ -1,6 +1,7 @@
 import { Box, Button, Stack, Typography } from "@mui/material";
 import { FormattedMessage } from "react-intl";
 import { loadHotkeys } from "../../actions/hotkey.actions";
+import { shortcutRetryButtonSx } from "../common/shortcut-retry.styles";
 
 export const StartupError = ({
   reason,
@@ -29,11 +30,19 @@ export const StartupError = ({
         <FormattedMessage defaultMessage="Try again, or restart mausVoice if the problem continues." />
       </Typography>
       {reason === "shortcuts" ? (
-        <Button variant="contained" onClick={() => void loadHotkeys()}>
+        <Button
+          variant="contained"
+          onClick={() => void loadHotkeys()}
+          sx={shortcutRetryButtonSx}
+        >
           <FormattedMessage defaultMessage="Try again" />
         </Button>
       ) : (
-        <Button variant="contained" onClick={() => window.location.reload()}>
+        <Button
+          variant="contained"
+          onClick={() => window.location.reload()}
+          sx={shortcutRetryButtonSx}
+        >
           <FormattedMessage defaultMessage="Reload app" />
         </Button>
       )}

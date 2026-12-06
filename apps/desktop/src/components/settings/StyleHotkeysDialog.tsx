@@ -31,6 +31,7 @@ import {
 } from "../../utils/keyboard.utils";
 import { HotKey } from "../common/HotKey";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
+import { shortcutRetryButtonSx } from "../common/shortcut-retry.styles";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { useShortcutRowConflictLabels } from "./shortcut-row-conflicts";
 import {
@@ -482,8 +483,18 @@ export const StyleHotkeysDialog = () => {
               severity="error"
               variant="outlined"
               data-testid="style-hotkeys-dialog-error"
+              sx={{
+                flexWrap: "wrap",
+                "& .MuiAlert-message": { flex: "1 1 120px" },
+                "& .MuiAlert-action": { ml: "auto" },
+              }}
               action={
-                <Button color="inherit" size="small" onClick={retryLoad}>
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={retryLoad}
+                  sx={shortcutRetryButtonSx}
+                >
                   <FormattedMessage defaultMessage="Try again" />
                 </Button>
               }

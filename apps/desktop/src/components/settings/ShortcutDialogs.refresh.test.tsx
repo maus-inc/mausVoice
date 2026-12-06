@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { IntlProvider } from "react-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
+import { expectShortcutRetryTouchTarget } from "../../../test/helpers/shortcut-retry";
 import en from "../../i18n/locales/en.json";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { produceAppState, setAppState } from "../../store";
@@ -156,6 +157,14 @@ it("keeps an edited style draft when reloading after a conflict fails", async ()
   act(() => clear.click());
   await act(async () => button("Save").click());
   expect(document.body.textContent).toContain("Failed to load style hotkeys.");
+  const alert = document.querySelector<HTMLElement>(
+    '[data-testid="style-hotkeys-dialog-error"]',
+  );
+  const message = alert?.querySelector<HTMLElement>(".MuiAlert-message");
+  if (!alert || !message) throw new Error("Style hotkey error not found");
+  expect(getComputedStyle(alert).flexWrap).toBe("wrap");
+  expect(getComputedStyle(message).flex).toBe("1 1 120px");
+  expectShortcutRetryTouchTarget(button("Try again"));
 
   await act(async () => button("Try again").click());
   expect(
@@ -191,6 +200,7 @@ it("waits for a successful shortcut retry before drafting languages", async () =
     });
   });
   expect(document.body.textContent).toContain("Could not load shortcuts");
+  expectShortcutRetryTouchTarget(button("Try again"));
   act(() => button("Try again").click());
   expect(mocks.load).toHaveBeenCalledOnce();
   act(() => {

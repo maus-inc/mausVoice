@@ -51,6 +51,7 @@ import {
 import { getDetectedSystemLocale, getMyUser } from "../../utils/user.utils";
 import { HotKey } from "../common/HotKey";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
+import { shortcutRetryButtonSx } from "../common/shortcut-retry.styles";
 import { saveDictationLanguageSettings } from "./save-dictation-language-settings";
 
 type DictationLanguageRowProps = {
@@ -422,24 +423,35 @@ export const DictationLanguageDialog = () => {
           >
             <FormattedMessage defaultMessage="Configure multiple dictation languages with hotkeys." />
           </Typography>
-          {hotkeysStatus === "error" ? (
+          {hotkeysStatus === "error" && (
             <Stack
               direction="row"
               spacing={2}
-              sx={{ alignItems: "center", justifyContent: "space-between" }}
+              useFlexGap
+              sx={{
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+              }}
             >
               <Typography variant="body2" color="text.secondary" role="status">
                 <FormattedMessage defaultMessage="Could not load shortcuts" />
               </Typography>
-              <Button size="small" onClick={() => void loadHotkeys()}>
+              <Button
+                size="small"
+                onClick={() => void loadHotkeys()}
+                sx={{ ...shortcutRetryButtonSx, ml: "auto" }}
+              >
                 <FormattedMessage defaultMessage="Try again" />
               </Button>
             </Stack>
-          ) : !hasDraft ? (
+          )}
+          {hotkeysStatus !== "error" && !hasDraft && (
             <Typography variant="body2" color="text.secondary" role="status">
               <FormattedMessage defaultMessage="Loading shortcuts" />
             </Typography>
-          ) : (
+          )}
+          {hotkeysStatus !== "error" && hasDraft && (
             <>
               {rows.map((row, index) => (
                 <Fragment key={row.rowId}>

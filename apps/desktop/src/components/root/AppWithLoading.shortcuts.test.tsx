@@ -9,6 +9,7 @@ import {
   ensureUiHarness,
   setMatchMedia,
 } from "../../../test/helpers/jsdom-ui-harness";
+import { expectShortcutRetryTouchTarget } from "../../../test/helpers/shortcut-retry";
 import en from "../../i18n/locales/en.json";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { getAppState, produceAppState, setAppState } from "../../store";
@@ -161,13 +162,15 @@ describe("startup shortcut readiness", () => {
     });
   };
 
-  const click = (label: string) => {
+  const control = (label: string) => {
     const element = [
       ...document.querySelectorAll<HTMLElement>("a, button"),
     ].find((candidate) => candidate.textContent?.trim() === label);
     if (!element) throw new Error(`Missing control: ${label}`);
-    act(() => element.click());
+    return element;
   };
+
+  const click = (label: string) => act(() => control(label).click());
 
   it("starts after elevation, waits for both initialization and the saved binding, and never mounts the default", async () => {
     const read = deferred<Hotkey[]>();
@@ -231,6 +234,7 @@ describe("startup shortcut readiness", () => {
       "mausVoice is taking longer than expected to start.",
     );
     expect(mocks.routerMounted).not.toHaveBeenCalled();
+    expectShortcutRetryTouchTarget(control("Reload app"));
 
     const location = Object.getOwnPropertyDescriptor(window, "location");
     const reload = vi.fn();
@@ -259,6 +263,7 @@ describe("startup shortcut readiness", () => {
     expect(host.textContent).toContain("Could not load shortcuts");
     expect(mocks.routerMounted).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expectShortcutRetryTouchTarget(control("Try again"));
 
     click("Try again");
     await act(flush);
@@ -269,6 +274,31 @@ describe("startup shortcut readiness", () => {
       await flush();
     });
     expect(host.querySelector('[aria-label="Z"]')).not.toBeNull();
+  });
+
+  it("shows the shortcut error before an initialization timeout and offers reload after a successful retry", async () => {
+    vi.useFakeTimers();
+    mocks.list.mockRejectedValueOnce(new Error("database unavailable"));
+    mocks.list.mockResolvedValueOnce([saved]);
+    setReady(false, false);
+    await render();
+    expect(host.textContent).toContain("Could not load shortcuts");
+
+    act(() => vi.advanceTimersByTime(30_000));
+    expect(host.textContent).toContain("Could not load shortcuts");
+    expect(host.textContent).not.toContain(
+      "mausVoice is taking longer than expected to start.",
+    );
+    click("Try again");
+    await act(flush);
+    expect(host.textContent).toContain(
+      "mausVoice is taking longer than expected to start.",
+    );
+    expect(mocks.routerMounted).not.toHaveBeenCalled();
+
+    setReady(true, false);
+    expect(host.querySelector('[aria-label="Z"]')).not.toBeNull();
+    expect(mocks.routerMounted).toHaveBeenCalledOnce();
   });
 
   it("keeps the router and navigation alive during a later refresh, without showing stale keys", async () => {
@@ -299,6 +329,28 @@ describe("startup shortcut readiness", () => {
     expect(mocks.routerMounted).toHaveBeenCalledOnce();
   });
 
+  it("keeps the dashboard mounted when a later shortcut refresh fails and retries in place", async () => {
+    mocks.list
+      .mockResolvedValueOnce([saved])
+      .mockRejectedValueOnce(new Error("database unavailable"))
+      .mockResolvedValueOnce([{ ...saved, keys: ["KeyY"] }]);
+    setReady(true, false);
+    await render();
+
+    await act(async () => {
+      await loadHotkeys();
+      await flush();
+    });
+    expect(host.textContent).toContain("Could not load shortcuts");
+    expect(host.querySelector('[aria-label="Z"]')).toBeNull();
+    expect(mocks.routerUnmounted).not.toHaveBeenCalled();
+    expectShortcutRetryTouchTarget(control("Try again"));
+    click("Try again");
+    await act(flush);
+    expect(host.querySelector('[aria-label="Y"]')).not.toBeNull();
+    expect(mocks.routerMounted).toHaveBeenCalledOnce();
+  });
+
   it("does not hold the separate composer window behind a delayed shortcut read", async () => {
     const read = deferred<Hotkey[]>();
     mocks.list.mockReturnValue(read.promise);
@@ -316,6 +368,21 @@ describe("startup shortcut readiness", () => {
       read.resolve([saved]);
       await flush();
     });
+    expect(mocks.sync).not.toHaveBeenCalled();
+  });
+
+  it("keeps the separate composer open if its background shortcut read fails", async () => {
+    mocks.list.mockRejectedValueOnce(new Error("database unavailable"));
+    mocks.isMainWindow.mockReturnValue(false);
+    window.history.replaceState(null, "", "/composer");
+    setReady(true, false);
+    await render();
+
+    expect(getAppState().settings.hotkeysStatus).toBe("error");
+    expect(host.textContent).toContain("Composer route");
+    expect(host.textContent).not.toContain("Could not load shortcuts");
+    expect(mocks.routerMounted).toHaveBeenCalledOnce();
+    expect(mocks.routerUnmounted).not.toHaveBeenCalled();
     expect(mocks.sync).not.toHaveBeenCalled();
   });
 

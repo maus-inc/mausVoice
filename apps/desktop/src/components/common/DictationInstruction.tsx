@@ -8,6 +8,7 @@ import {
   getHotkeyCombosForAction,
 } from "../../utils/keyboard.utils";
 import { HotkeyBadge } from "./HotkeyBadge";
+import { shortcutRetryButtonSx } from "./shortcut-retry.styles";
 
 const openShortcuts = () =>
   produceAppState((draft) => {
@@ -28,7 +29,12 @@ export const DictationInstruction = ({
 
   if (hotkeysStatus !== "success") {
     return (
-      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+      <Stack
+        direction="row"
+        spacing={1}
+        useFlexGap
+        sx={{ alignItems: "center", flexWrap: "wrap" }}
+      >
         <Typography variant="body2" color="text.secondary" role="status">
           {hotkeysStatus === "error" ? (
             <FormattedMessage defaultMessage="Could not load shortcuts" />
@@ -37,7 +43,11 @@ export const DictationInstruction = ({
           )}
         </Typography>
         {hotkeysStatus === "error" && (
-          <Button size="small" onClick={() => void loadHotkeys()}>
+          <Button
+            size="small"
+            onClick={() => void loadHotkeys()}
+            sx={shortcutRetryButtonSx}
+          >
             <FormattedMessage defaultMessage="Try again" />
           </Button>
         )}
