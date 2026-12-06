@@ -16,11 +16,32 @@ export type TranscriptionSessionResult = {
 
 export type InterimResultCallback = (segment: string) => void;
 
+/**
+ * What a recording was started with, carried to the session so its requests do
+ * not read the live settings later.
+ *
+ * A take can outlive the pill: its stop detaches, the user starts the next
+ * recording, and only then does this one reach the provider. The language is
+ * part of the recording, not of the moment its audio happens to be uploaded --
+ * a take recorded with the French shortcut must not be transcribed as English
+ * because the user's next recording is English.
+ */
+export type RecordingSessionOptions = {
+  dictationLanguage?: string | null;
+};
+
 export interface TranscriptionSession {
   /** Runs before the microphone opens, so audio from the first instant is observable. */
   onBeforeRecordingStart?(): Promise<void>;
-  onRecordingStart(sampleRate: number, signal?: AbortSignal): Promise<void>;
-  finalize(audio: StopRecordingResponse): Promise<TranscriptionSessionResult>;
+  onRecordingStart(
+    sampleRate: number,
+    signal?: AbortSignal,
+    options?: RecordingSessionOptions,
+  ): Promise<void>;
+  finalize(
+    audio: StopRecordingResponse,
+    options?: RecordingSessionOptions,
+  ): Promise<TranscriptionSessionResult>;
   /**
    * Stops an in-flight finalize. The application's outer bound calls this when
    * it stops waiting, so the provider request is aborted and a local sidecar can

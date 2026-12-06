@@ -727,6 +727,7 @@
   "next_writing_style": "下一種寫作風格",
   "no_api_keys_yet": "尚無 API 金鑰",
   "no_apps_registered_yet_start_dictating_in_an_app_and_it_will": "尚未註冊任何應用程式。開始在應用程式中進行口述，它將顯示於此。",
+  "no_audio_data_received": "未收到音訊資料",
   "no_conversations": "沒有對話",
   "no_custom_prompt_applied": "未套用自訂提示。",
   "no_devices_available": "沒有可用的裝置",

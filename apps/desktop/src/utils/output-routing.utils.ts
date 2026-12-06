@@ -109,13 +109,26 @@ export const insertLocalTranscriptOutputViaPaste = async (
   keybind: string | null,
   isInterim?: boolean,
   outputGeneration?: number,
-): Promise<PasteOutcome> => {
+  /**
+   * Asked again inside the clipboard queue, immediately before the paste.
+   *
+   * The checks before this point run before the write joins the shared queue,
+   * which can sit behind an earlier paste or fallback copy. A cancel that lands
+   * during that wait is not seen by them, and the paste would still reach the
+   * focused app.
+   */
+  isCancelled?: () => boolean,
+): Promise<PasteOutcome | "cancelled_before_start"> => {
   const fallbackGeneration = isInterim
     ? null
     : (outputGeneration ?? beginClipboardFallbackOutput());
   const sanitized = sanitizeIndentation(text);
 
   return runClipboardWriteInOrder(async () => {
+    if (isCancelled?.()) {
+      getLogger().info("Skipped a cancelled paste that was queued");
+      return "cancelled_before_start" as const;
+    }
     const outcome = await invoke<PasteOutcome>("paste", {
       text: sanitized,
       keybind,
@@ -226,6 +239,7 @@ const insertLocalOutput = async (
   text: string,
   isInterim?: boolean,
   outputGeneration?: number,
+  isCancelled?: () => boolean,
 ): Promise<PasteOutcome | SimulatedTypingOutcome> => {
   if (getInsertionMethod(context) === "type") {
     return insertLocalTranscriptOutputViaTyping(
@@ -239,6 +253,7 @@ const insertLocalOutput = async (
     getPasteKeybind(context),
     isInterim,
     outputGeneration,
+    isCancelled,
   );
 };
 
@@ -261,8 +276,12 @@ const deliverWithInsertionStage = async (
   isInterim: boolean | undefined,
   trace: PipelineTrace | null,
   deliver: () => Promise<RouteTranscriptOutputResult>,
+  suppressProgressLabel?: boolean,
 ): Promise<RouteTranscriptOutputResult> => {
-  if (!isInterim) {
+  // The caller decides whether this utterance may draw on the pill. The
+  // strategy's own label writer already refuses for a take that no longer owns
+  // it; this label is written here, so it needs the same answer.
+  if (!isInterim && !suppressProgressLabel) {
     sendPillStageText(getIntl().formatMessage({ defaultMessage: "Inserting" }));
   }
   const result = await deliver();
@@ -319,11 +338,25 @@ export const routeTranscriptOutput = async (
       deliveredText: null,
     };
   }
+  // The review is the longest wait before insertion and it happens after the
+  // caller's check: a cancel during it must not be followed by a paste.
+  if (args.isCancelled?.()) {
+    getLogger().info("Output routing dropped a cancelled delivery");
+    return {
+      delivered: false,
+      remote: remotePrefs !== null,
+      deliveredText: null,
+    };
+  }
   if (remotePrefs) {
-    const result = await deliverWithInsertionStage(args.isInterim, trace, () =>
-      withLocalDataWrite(() =>
-        deliverRemoteOutput({ ...args, text: outputText }, remotePrefs),
-      ),
+    const result = await deliverWithInsertionStage(
+      args.isInterim,
+      trace,
+      () =>
+        withLocalDataWrite(() =>
+          deliverRemoteOutput({ ...args, text: outputText }, remotePrefs),
+        ),
+      args.suppressProgressLabel,
     );
     if (result.delivered && outputGeneration !== null) {
       completeClipboardFallbackOutput(outputGeneration);
@@ -331,26 +364,40 @@ export const routeTranscriptOutput = async (
     return result;
   }
 
-  const result = await deliverWithInsertionStage(args.isInterim, trace, () =>
-    runWithSimulatedTypingHooks(context, hooks, async () => {
-      const canProceed = await waitForHandsFreeDelay(
-        prefs,
-        sessionId,
-        args.isInterim,
-      );
-      if (!canProceed) {
-        return { delivered: false, remote: false, deliveredText: null };
-      }
+  const result = await deliverWithInsertionStage(
+    args.isInterim,
+    trace,
+    () =>
+      runWithSimulatedTypingHooks(context, hooks, async () => {
+        const canProceed = await waitForHandsFreeDelay(
+          prefs,
+          sessionId,
+          args.isInterim,
+        );
+        if (!canProceed) {
+          return { delivered: false, remote: false, deliveredText: null };
+        }
 
-      const outcome = await insertLocalOutput(
-        context,
-        outputText,
-        args.isInterim,
-        outputGeneration ?? undefined,
-      );
+        // The delay is the widest window this side of the caller's check: a
+        // cancel that lands inside it has already asked the native side to stop
+        // typing, and typing now would ignore that. Asked again immediately
+        // before the insert for the same reason.
+        if (args.isCancelled?.()) {
+          getLogger().info("Output routing dropped a cancelled delivery");
+          return { delivered: false, remote: false, deliveredText: null };
+        }
 
-      return resolveLocalInsertResult(args, outputText, outcome);
-    }),
+        const outcome = await insertLocalOutput(
+          context,
+          outputText,
+          args.isInterim,
+          outputGeneration ?? undefined,
+          args.isCancelled,
+        );
+
+        return resolveLocalInsertResult(args, outputText, outcome);
+      }),
+    args.suppressProgressLabel,
   );
   if (result.delivered && outputGeneration !== null) {
     completeClipboardFallbackOutput(outputGeneration);
@@ -362,32 +409,81 @@ export const routeTranscriptOutput = async (
 // Dictation backlog state management
 // ──────────────────────────────────────────────────────────────────────────────
 
+/**
+ * The shared backlog is leased to one utterance.
+ *
+ * The backlog lives in app state because it survives the async delivery of a
+ * segment, but two utterances can now overlap: a stop releases the pill while
+ * its transcript is still being produced, so the next take can start recording
+ * before the previous one has delivered the text it could not paste yet. The
+ * backlog is therefore leased to one take at a time. A take claims the lease
+ * before it appends or drains, and claiming it from a different take discards
+ * whatever was left behind -- the earlier take is finished by then, because its
+ * delivery holds the queue slot the later take waits on.
+ *
+ * The owner is one of the three fields that describe the buffer, so it lives in
+ * the store beside the buffer and the nonce: a claim or a release has to change
+ * all three atomically or a reader can see a lease that does not match the text
+ * it protects.
+ */
+
 /** True when the backlog is non-empty. */
 export const hasDictationBacklog = (): boolean => {
   return getAppState().dictationBacklog.length > 0;
+};
+
+/**
+ * Claim the backlog for one take.
+ *
+ * Leftovers from another take are discarded, never delivered: they belong to an
+ * utterance whose position in the text field is already behind the caller's.
+ * That ordering is the delivery queue's, not a guess here: a take waits on the
+ * barrier of the take before it (`apps/desktop/src/components/root/dictation-delivery-queue.ts`)
+ * before it appends, so the older utterance has had its turn by the time this
+ * runs.
+ */
+export const claimDictationBacklog = (owner: string): void => {
+  produceAppState((draft) => {
+    if (draft.dictationBacklogOwner === owner) return;
+    draft.dictationBacklogOwner = owner;
+    draft.dictationBacklog = [];
+    draft.dictationBacklogNonce += 1;
+  });
+};
+
+/** Give the backlog back once the take that held it is finished. */
+export const releaseDictationBacklog = (owner: string): void => {
+  produceAppState((draft) => {
+    if (draft.dictationBacklogOwner !== owner) return;
+    draft.dictationBacklogOwner = null;
+    draft.dictationBacklog = [];
+    draft.dictationBacklogNonce += 1;
+  });
+};
+
+/** Whether the backlog may be read or written by this take. */
+export const ownsDictationBacklog = (owner: string): boolean => {
+  const { dictationBacklogOwner } = getAppState();
+  return dictationBacklogOwner === null || dictationBacklogOwner === owner;
+};
+
+/**
+ * Empty the buffer after a delivery.
+ *
+ * The lease is left alone: the take that drained it still owns it until it
+ * releases in its own cleanup, and releasing here would let the next take claim
+ * a buffer this one is about to write to.
+ */
+const clearDictationBacklog = (): void => {
+  produceAppState((draft) => {
+    draft.dictationBacklog = [];
+  });
 };
 
 /** Append a segment to the backlog. No side effects. */
 export const appendToDictationBacklog = (text: string): void => {
   produceAppState((draft) => {
     draft.dictationBacklog.push(text);
-  });
-};
-
-/** Clear the backlog (call at session start). */
-export const clearDictationBacklog = (): void => {
-  produceAppState((draft) => {
-    draft.dictationBacklog = [];
-  });
-};
-
-/**
- * Increment the session nonce so stale backlog data from a previous
- * session is identifiable.
- */
-export const incrementDictationBacklogNonce = (): void => {
-  produceAppState((draft) => {
-    draft.dictationBacklogNonce += 1;
   });
 };
 
@@ -420,12 +516,23 @@ const takeBacklogSnapshot = (): BacklogSnapshot => {
  * @param newSegment  Optional additional segment to deliver with the backlog.
  * @param currentAppId  Optional app target id for resolving app-specific
  *                      insertion method and paste keybind preferences.
+ * @param owner  The take draining the backlog. Another take's text is never
+ *               delivered into this one's position in the field.
+ * @param isCancelled  Asked again inside the clipboard queue, immediately before
+ *                     the paste. The drain runs inside the take's queued work,
+ *                     but the write itself can still sit behind an earlier one,
+ *                     and a cancel that lands during that wait must win.
  */
 export const drainDictationBacklog = async (
   newSegment?: string,
   currentAppId?: string | null,
   hooks: RouteTranscriptOutputHooks = {},
+  owner?: string,
+  isCancelled?: () => boolean,
 ): Promise<{ delivered: boolean; copiedToClipboard: boolean }> => {
+  if (owner !== undefined && !ownsDictationBacklog(owner)) {
+    return { delivered: false, copiedToClipboard: false };
+  }
   const snap = takeBacklogSnapshot();
   if (snap.segments.length === 0 && !newSegment?.trim()) {
     return { delivered: false, copiedToClipboard: false };
@@ -461,7 +568,13 @@ export const drainDictationBacklog = async (
       : null,
   };
   const pasteOutcome = await runWithSimulatedTypingHooks(context, hooks, () =>
-    insertLocalOutput(context, combinedText, false, outputGeneration),
+    insertLocalOutput(
+      context,
+      combinedText,
+      false,
+      outputGeneration,
+      isCancelled,
+    ),
   );
 
   if (pasteOutcome === "cancelled_before_start") {
