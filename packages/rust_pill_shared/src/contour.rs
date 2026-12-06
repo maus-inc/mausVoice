@@ -53,7 +53,19 @@ use std::f64::consts::PI;
 /// *is* over a pixel. Tightening it to 1.0 would fail the current geometry; loosening
 /// it would let the count drop unnoticed. At 32 samples the worst chord is 2.15px, so
 /// the distance between the measurement and the failure is what the assertion buys.
-pub const CONTOUR_SAMPLES: usize = 48;
+///
+/// The count is 256 rather than the 48 this started at: at 48 the worst chord at rest
+/// cuts 1.03px inside the true capsule -- over a pixel of flat facet on a 32px-tall
+/// pill, visible on the cap as a polygon edge, and the old test bounded it at 1.05px
+/// rather than fixing it. 256 brings the same measurement to 0.057px at 120x32 and
+/// 0.114px at 240x64 -- under half a pixel at both 1x and 2x, which is the finest any
+/// antialiasing can express. 128 was measured too and is not enough at 2x: 0.38px.
+///
+/// The cost is a fixed stack array on a path built once per frame, not once per pixel:
+/// 256 points is 4KiB against the 768 bytes 48 used, and the frame-path allocation test
+/// measures the walk that consumes it rather than its size. The count cannot be derived
+/// from the radius at the call site, because it sizes an array in the struct.
+pub const CONTOUR_SAMPLES: usize = 256;
 
 /// The most a pressed side dents, as a fraction of the body's half-extent on that
 /// axis, at full engagement.
@@ -496,11 +508,12 @@ mod tests {
     /// the true capsule by `radius * (1 - cos(pi / n))` for `n` segments per half, so
     /// 48 samples put the rest pill 1.03px inside its own outline at 120x32.
     ///
-    /// The bound is 1.05px and not 1.0px because 1.03px is what the current density
-    /// costs: naming the test after a pixel while asserting more than one would be the
-    /// easy lie, so the number is in the doc comment and the assertion is the gate.
+    /// The bound is a tenth of a pixel, which is what 256 samples cost: 0.057px at
+    /// 120x32, 0.114px at 240x64 for a 2x display, 0.046px at 600x400. It used to be
+    /// 1.05px, because 48 samples cut 1.03px inside the cap and the test documented the
+    /// cost instead of fixing it -- over a pixel of flat facet on a 32px-tall pill.
     #[test]
-    fn a_rest_silhouette_stays_within_a_pixel_of_the_true_capsule() {
+    fn a_rest_silhouette_stays_within_a_tenth_of_a_pixel_of_the_capsule() {
         for (w, h) in [(120.0, 32.0), (200.0, 100.0), (600.0, 400.0)] {
             let radius = if h < w { h / 2.0 } else { w / 2.0 };
             let outline = contour(ContourShape::REST, 0.0, 0.0, w, h, radius);
@@ -531,14 +544,17 @@ mod tests {
                 }
             }
             assert!(
-                worst <= 1.05,
+                worst <= 0.12,
                 "{w}x{h}: a chord falls {worst:.3} px inside the true capsule"
             );
-            // And it is really that close to the limit, so a coarser sample count
-            // cannot slip under the threshold and pass.
+            // And the measurement is really finding chords, so a coarser sample count
+            // cannot slip under the threshold and pass. The floor has to sit under the
+            // *smallest* case rather than under the largest: 200x100 is a quarter-circle
+            // cap, where the same 256 samples land on a shorter arc and cut only
+            // 0.015px. 48 samples measured 1.03px at 120x32 and 0.21px at 200x100.
             assert!(
-                worst > 0.4,
-                "{w}x{h}: {worst:.3} px suggests the measurement is not finding the chords"
+                worst > 0.01,
+                "{w}x{h}: {worst:.4} px suggests the measurement is not finding the chords"
             );
         }
     }
@@ -701,12 +717,35 @@ mod tests {
             ..ContourShape::REST
         });
         assert_ne!(rest.points(), leaning.points(), "a lean alone did nothing");
-        // The footprint is the layout's: a shear pivots about the axis midpoints.
+        // The footprint is the layout's to within a fraction of a pixel: a shear
+        // pivots about the axis midpoints, so on a rectangle the extreme edges would
+        // not move at all.
+        //
+        // On a capsule they move a little, and this is the honest size of it rather
+        // than zero. A point at `u = py / half_h` is displaced by `reach * u`, while the
+        // cap has already brought it in by `r * (1 - sqrt(1 - u^2))`, and the worst of
+        // `reach*u - r*(1 - sqrt(1-u^2))` is about 0.26px at 120x32, where `reach` is
+        // 2.88. The old exact assertion passed only because 48 samples happened to miss
+        // the `u` where that is largest: at 256 the same shape reports -0.257 on the
+        // left, so the old test was measuring the sample count rather than the shape.
         let (min_x, min_y, max_x, max_y) = leaning.bounds();
-        assert!((min_x - 0.0).abs() < 1e-9, "the lean moved the left edge");
-        assert!((max_x - W).abs() < 1e-9, "the lean moved the right edge");
-        assert!((min_y - 0.0).abs() < 1e-9, "the lean moved the top edge");
-        assert!((max_y - H).abs() < 1e-9, "the lean moved the bottom edge");
+        let tolerance = 0.3;
+        assert!(
+            (min_x - 0.0).abs() < tolerance,
+            "the lean moved the left edge"
+        );
+        assert!(
+            (max_x - W).abs() < tolerance,
+            "the lean moved the right edge"
+        );
+        assert!(
+            (min_y - 0.0).abs() < tolerance,
+            "the lean moved the top edge"
+        );
+        assert!(
+            (max_y - H).abs() < tolerance,
+            "the lean moved the bottom edge"
+        );
         // The edges slide past each other by the documented reach at full lean, so a
         // lean is visible and bounded rather than merely different.
         // The middle of the top edge against the middle of the bottom edge, averaged so

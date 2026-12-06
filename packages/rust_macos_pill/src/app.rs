@@ -3220,15 +3220,15 @@ fn reposition_window(window: id, state: &PillState, dt: f64, now: f64) {
                     // into the ceiling, with the far end denting.
                     work: clamp_frame,
                     footprint: (pw, ph),
-                    // Flipped into the controller's space, not the view's. `work`
-                    // above is shifted up by the window height and `clamp_bounds`
-                    // bounds the pill by `-(win_h - fy - ph)`, so the offset that
-                    // turns a window origin into the pill's bottom edge is
-                    // `win_h - fy - ph`. This is the same quantity
-                    // `apply_shared_seam_bounds` is handed directly below as
-                    // `win_h - fy - ph / 2` before the half-extent is added.
-                    // Passing the view's y-down `fy` instead measured the pill a
-                    // window-height away on that axis.
+                    // Flipped out of the view's y-down axis, not the work area's:
+                    // `fy` is `content_offset.1 + pill_position.1`, measured downward
+                    // from the top of the window, and the controller adds this to a
+                    // Cocoa origin whose y grows upward. `win_h - fy - ph` is the
+                    // distance from the window's bottom edge to the pill's bottom.
+                    // This is the same quantity `apply_shared_seam_bounds` is handed
+                    // directly above as `win_h - fy - ph / 2` before the half-extent
+                    // is added. Passing the view's raw `fy` instead measured the pill
+                    // a window-height away on that axis.
                     offset_in_drag_space: (fx, win_h - fy - ph),
                     dragging,
                     settling,
