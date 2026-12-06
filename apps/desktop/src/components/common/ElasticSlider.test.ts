@@ -10,6 +10,14 @@ import {
   elasticSliderThumbFill,
 } from "./ElasticSlider";
 
+// The style builders take resolved values; the component supplies them from the
+// palette. A test passes its own so an expectation never depends on the theme.
+const TEST_HALO = {
+  hover: "rgba(0, 0, 0, 0.16)",
+  active: "rgba(0, 0, 0, 0.22)",
+  focus: "rgba(0, 0, 0, 0.45)",
+};
+
 // MUI centers the horizontal thumb with `translate(-50%, -50%)`. The hover and
 // active states scale the thumb about its center; if that centering translate
 // is dropped, the thumb's top-left re-anchors on the track and it sinks
@@ -23,7 +31,12 @@ type ThumbSx = {
 };
 
 describe("ElasticSlider thumb centering", () => {
-  const sx = buildElasticSliderSx("#166bbf", "#e8e7e4") as ThumbSx;
+  const sx = buildElasticSliderSx(
+    "#166bbf",
+    "#e8e7e4",
+    "#fdfbf8",
+    TEST_HALO,
+  ) as ThumbSx;
   const thumb = sx["& .MuiSlider-thumb"];
 
   it("re-composes the centering translate into the hover transform", () => {
@@ -121,7 +134,12 @@ describe("ElasticSlider thumb fill", () => {
 });
 
 describe("ElasticSlider state sizing", () => {
-  const sx = buildElasticSliderSx("#166bbf", "#e8e7e4") as {
+  const sx = buildElasticSliderSx(
+    "#166bbf",
+    "#e8e7e4",
+    "#fdfbf8",
+    TEST_HALO,
+  ) as {
     "& .MuiSlider-root"?: Record<string, unknown>;
     "& .MuiSlider-thumb": Record<string, unknown>;
     "& .Mui-disabled"?: Record<string, unknown>;

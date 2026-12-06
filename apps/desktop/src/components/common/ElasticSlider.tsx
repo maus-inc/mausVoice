@@ -115,12 +115,23 @@ export const elasticSliderHalo = (chromeRgb: string): ElasticSliderHalo => ({
 /** Hairline under the thumb, the only shadow the control needs. */
 const ELASTIC_THUMB_SHADOW = "0 1px 3px rgba(0, 0, 0, 0.25)";
 
+/**
+ * How far an inert slider's rail and fill recede.
+ *
+ * Alphas rather than palette entries: the point is that the same colour reads as
+ * unavailable in both schemes, which one fixed alpha does and a scheme-specific
+ * colour would not. The fill recedes further than the rail because it is the
+ * part that would otherwise still promise a value.
+ */
+const DISABLED_RAIL_OPACITY = 0.7;
+const DISABLED_TRACK_OPACITY = 0.45;
+
 /** Builds the MUI Slider `sx` for the ElasticSlider look. */
 export const buildElasticSliderSx = (
   fill: string,
   rail: string,
-  thumbFill: string = "#FDFBF8",
-  halo: ElasticSliderHalo = elasticSliderHalo("107, 103, 96"),
+  thumbFill: string,
+  halo: ElasticSliderHalo,
 ): SxProps<Theme> => ({
   "& .MuiSlider-rail": {
     height: ELASTIC_TRACK_HEIGHT,
@@ -165,16 +176,17 @@ export const buildElasticSliderSx = (
       boxShadow: "none",
       backgroundColor: thumbFill,
       borderColor: rail,
+      opacity: DISABLED_RAIL_OPACITY,
     },
   },
   "& .MuiSlider-root.Mui-disabled, &.Mui-disabled": {
     cursor: "not-allowed",
   },
   "&.Mui-disabled .MuiSlider-rail": {
-    opacity: 0.7,
+    opacity: DISABLED_RAIL_OPACITY,
   },
   "&.Mui-disabled .MuiSlider-track": {
-    opacity: 0.45,
+    opacity: DISABLED_TRACK_OPACITY,
   },
   "&:hover .MuiSlider-rail, &:hover .MuiSlider-track": {
     height: ELASTIC_TRACK_HOVER_HEIGHT,
