@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { describe, it, test } from "node:test";
 
-import { coverage } from "./review-coverage.mjs";
+import { coverage, verdictOf } from "./review-coverage.mjs";
 
 const me = "a-human";
 
@@ -178,4 +178,47 @@ test("another bot replying does not close a finding either", () => {
     me,
   });
   assert.equal(report.unanswered.length, 1);
+});
+
+// The distinction this file exists for, in the form it actually arrived: reviewers who
+// were satisfied wrote "I am leaving thread resolution to a maintainer", which reads as
+// the last word and is not a disagreement. The first version counted all eight.
+describe("verdictOf separates deference from disagreement", () => {
+  it("does not read a resolution hand-off as pushback", () => {
+    assert.equal(
+      verdictOf(
+        "Thanks. The current macOS code preserves click-only presses. Per repository guidance, I'm leaving thread resolution to the person who fixed it.",
+      ),
+      "comment",
+    );
+    assert.equal(
+      verdictOf(
+        "The code now skips corner-only candidates. I did not make the fix, so I will leave resolution to a maintainer.",
+      ),
+      "comment",
+    );
+  });
+
+  it("still reads a correction as disagreement, even after thanks", () => {
+    assert.equal(
+      verdictOf(
+        "Thanks. The reported change is present, but the finding remains.",
+      ),
+      "disagrees",
+    );
+    assert.equal(
+      verdictOf(
+        "You are right that the test covers the case. The finding therefore remains valid.",
+      ),
+      "disagrees",
+    );
+  });
+
+  it("does not treat an absolute report as agreement", () => {
+    // "verified" alone used to match, which read a reviewer's own check as a sign-off.
+    assert.equal(
+      verdictOf("I verified that the finding remains."),
+      "disagrees",
+    );
+  });
 });

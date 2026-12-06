@@ -220,11 +220,25 @@ export function verdictOf(body) {
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<details>[\s\S]*?<\/details>/g, "")
     .toLowerCase();
-  const disagree =
-    /not marking (this|the finding|it) as addressed|not addressed|i did not make the fix|needs (one )?correction|one correction|still appears to|still return|does not verify|please make|i\u2019m not marking|i am not marking|leaving (the )?(thread )?resolution|not resolved|reopen/;
+  // "I am leaving thread resolution to you or a maintainer" is not disagreement. It is
+  // the reviewer's own policy for who presses the button, and the repository asks for
+  // it: the finder resolves, the author does not. Counting it as pushback inflated the
+  // number with eight reports that were, in their own words, satisfied.
+  const deference =
+    /leaving (the )?(thread )?resolution|leave (the )?(thread )?resolution|leaving that to (you|a maintainer)|resolve (it|this) (at )?your (discretion|convenience)/;
   const agree =
-    /thanks for (the )?(fix|fixing)|thank you for (the )?fix|thanks for restoring|confirmed as addressed|verified .*addressed|marked this thread resolved|resolved\./;
-  if (disagree.test(text)) return "disagrees";
+    /thanks for (the )?(fix|fixing)|thank you for (the )?fix|thanks for restoring|confirmed as addressed|verified .*addressed|marked this thread resolved|the find has been addressed|\bresolved\./;
+  // "I did not make the fix" is ambiguous on its own: it opens "so I will leave
+  // resolution to a maintainer", which is deference, and "so the finding remains",
+  // which is not. Only the second is a disagreement, so the deference test is applied
+  // first and the ambiguous phrase only counts once that has failed.
+  const handedOff = deference.test(text);
+  const disagree =
+    /not marking (this|the finding|it) as addressed|still not (fixed|addressed)|needs (one )?correction|one correction|still appears to|still return|does not verify|please make|i\u2019m not marking|i am not marking|finding remains|finding therefore remains|still needs|not resolved|reopen|i did not make the fix/;
+  // Order matters: a reply can thank the author for one thing and report a correction
+  // in the same breath ("Thanks. The report is present, but the finding remains"). The
+  // disagreement wins, because an unresolved finding is the actionable half.
+  if (!handedOff && disagree.test(text)) return "disagrees";
   if (agree.test(text)) return "agrees";
   return "comment";
 }
