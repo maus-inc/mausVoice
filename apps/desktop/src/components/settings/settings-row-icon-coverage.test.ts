@@ -473,34 +473,40 @@ describe("settings row icon coverage", () => {
       };
     });
 
-  /** The literal text of each `strokeWidth`, whether braced, quoted or spaced. */
-  const strokeWidthValues = (props: string): string[] => {
-    const values: string[] = [];
-    for (const match of props.matchAll(STROKE_WIDTH_RE)) {
-      let index = (match.index ?? 0) + match[0].length;
-      const char = props[index];
-      if (char === '"' || char === "'") {
-        const close = props.indexOf(char, index + 1);
-        values.push(props.slice(index + 1, close === -1 ? undefined : close));
+  /** The index of the `}` that closes the brace at `open`. */
+  const bracedEnd = (source: string, open: number): number => {
+    let braces = 0;
+    let quote: string | null = null;
+    for (let index = open; index < source.length; index += 1) {
+      const char = source[index];
+      if (quote !== null) {
+        if (closesQuote(char, quote, source[index - 1])) quote = null;
         continue;
       }
-      if (char !== "{") continue;
-      const start = index;
-      let depth = 0;
-      let quote: string | null = null;
-      for (; index < props.length; index++) {
-        const inner = props[index];
-        if (quote) {
-          if (inner === quote) quote = null;
-        } else if (inner === '"' || inner === "'" || inner === "`") {
-          quote = inner;
-        } else if (inner === "{") depth++;
-        else if (inner === "}" && --depth === 0) break;
+      if (QUOTE_CHARS.has(char)) {
+        quote = char;
+        continue;
       }
-      values.push(props.slice(start + 1, index).trim());
+      const delta = BRACE_DELTAS.get(char);
+      if (delta === undefined) continue;
+      braces += delta;
+      if (braces === 0) return index;
     }
-    return values;
+    return source.length;
   };
+
+  /** The literal text of each `strokeWidth`, whether braced, quoted or spaced. */
+  const strokeWidthValues = (props: string): string[] =>
+    Array.from(props.matchAll(STROKE_WIDTH_RE), (match) => {
+      const start = (match.index ?? 0) + match[0].length;
+      const char = props[start];
+      if (char === '"' || char === "'") {
+        const close = props.indexOf(char, start + 1);
+        return props.slice(start + 1, close === -1 ? undefined : close);
+      }
+      if (char !== "{") return "";
+      return props.slice(start + 1, bracedEnd(props, start)).trim();
+    }).filter((value) => value !== "");
 
   const lucideImportsOf = (source: string): Set<string> => {
     const imported = new Set<string>();
