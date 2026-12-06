@@ -231,7 +231,8 @@ impl WindowContact {
             // `at_rest` is the no-influence identity, and the lean is not influence.
             return BoundaryInfluence::at_rest();
         }
-        let (sx, sy) = directional_scales(x, y, true);
+        let (px, py) = (press_engagement(x), press_engagement(y));
+        let (sx, sy) = directional_scales(px, py, true);
         BoundaryInfluence {
             scale_x: sx,
             scale_y: sy,
@@ -241,6 +242,8 @@ impl WindowContact {
             toward_y: self.toward_y.clamp(-1, 1),
             depth_x: x,
             depth_y: y,
+            press_x: px,
+            press_y: py,
         }
     }
 
@@ -257,7 +260,8 @@ impl WindowContact {
         if x == 0.0 && y == 0.0 {
             return BoundaryInfluence::at_rest();
         }
-        let (sx, sy) = directional_scales(x, y, false);
+        let (px, py) = (press_engagement(x), press_engagement(y));
+        let (sx, sy) = directional_scales(px, py, false);
         BoundaryInfluence {
             scale_x: sx,
             scale_y: sy,
@@ -267,8 +271,34 @@ impl WindowContact {
             toward_y: self.toward_y.clamp(-1, 1),
             depth_x: x,
             depth_y: y,
+            press_x: px,
+            press_y: py,
         }
     }
+}
+
+/// How much of a contact is a press rather than an approach.
+///
+/// The two halves of a window boundary answer different questions. Inside the band but
+/// outside the window the response is an *approach*: the border lifts and the contact
+/// ring draws, and nothing moves. Past the line it is a *press*: the silhouette
+/// squeezes, bulges and dents, and the pill is being pushed into something. A
+/// twentieth of a press at first touch is documented as below the threshold where the
+/// shape changes -- but the same number was handed to the scales, so the body started
+/// denting 6 px before the pill touched anything, which is the hard-mirror-edge
+/// behaviour the issue draws a line against.
+///
+/// The engagement below the touch line is [`approach_at_touch`], and everything above
+/// it is a press, so the shape starts to give way exactly where the contact becomes an
+/// overlap and joins continuously from where the approach left off.
+fn press_engagement(depth: f64) -> f64 {
+    let floor = approach_at_touch();
+    if depth <= floor {
+        return 0.0;
+    }
+    // Rescaled so the press runs 0..1 as the depth runs the floor..1: the touch line
+    // is neutral and a full press is still full.
+    ((depth - floor) / (1.0 - floor)).clamp(0.0, 1.0)
 }
 
 /// The painted scales for a given engagement.
@@ -276,6 +306,10 @@ impl WindowContact {
 /// The squeeze lives in these two numbers rather than in the body rectangle, so a
 /// renderer that scales the whole surface, and a renderer that draws a rect, agree on
 /// the same shape. The composition with the monitor crossing is in [`pill_transform`].
+///
+/// The argument is an *engagement*, not the raw contact depth: [`press_engagement`]
+/// is applied by every caller, so an approach leaves the shape alone while a press
+/// still reaches the full squeeze.
 fn directional_scales(x: f64, y: f64, elastic: bool) -> (f64, f64) {
     if !elastic {
         return (1.0, 1.0);
@@ -327,11 +361,24 @@ pub struct BoundaryInfluence {
     /// The same for the vertical axis: `+1` pushes down ([`PRESS_BOTTOM`], the
     /// window's top edge), `-1` pushes up ([`PRESS_TOP`], its bottom edge).
     pub toward_y: i8,
-    /// The engagement on each axis, 0..1. Carried alongside `scale_*` because the
-    /// body rectangle is built from the per-axis depths, and `contact` is their sum:
-    /// it saturates at 1.0 for a single axis and would over-report the other.
+    /// The engagement on each axis, 0..1. Carried alongside `scale_*` because
+    /// `contact` is their sum: it saturates at 1.0 for a single axis and would
+    /// over-report the other.
+    ///
+    /// This is the *cue* depth, which is what the border lift and the ring read. It is
+    /// non-zero during an approach, when the pill is inside the band but has not
+    /// touched anything.
     pub depth_x: f64,
     pub depth_y: f64,
+    /// How much of each axis is a **press**, 0..1.
+    ///
+    /// Zero for an approach and zero at the touch line, then continuous to a full
+    /// press. The body rectangle and the contour are built from this rather than from
+    /// `depth_*`, which is the difference between a boundary that brightens as the pill
+    /// comes near it and one that dents the pill before it has touched anything. See
+    /// [`press_engagement`].
+    pub press_x: f64,
+    pub press_y: f64,
 }
 
 impl BoundaryInfluence {
@@ -346,6 +393,8 @@ impl BoundaryInfluence {
             toward_y: 0,
             depth_x: 0.0,
             depth_y: 0.0,
+            press_x: 0.0,
+            press_y: 0.0,
         }
     }
 
@@ -1789,6 +1838,12 @@ impl BoundaryRig {
             self.reduced.set(true);
             let target = self.target.get();
             self.last_seen.set(target);
+            // The side goes with the depth. Both are painted without a spring here, so
+            // whatever this branch pins is what the user sees -- and a latch left on the
+            // previous side means the next full-motion frame paints *that* side at
+            // near-full depth before travelling to the one on screen. The user would
+            // see the new side, then a reversal, then the new side again.
+            self.painted_toward.set((target.toward_x, target.toward_y));
             self.depth_x.set(target.depth_x);
             self.depth_x_vel.set(0.0);
             self.depth_y.set(target.depth_y);
@@ -2208,10 +2263,21 @@ pub struct PillTransform {
     /// Which side is being pressed, `-1`/`+1`, or `0` for uniform.
     pub toward_x: i8,
     pub toward_y: i8,
-    /// Per-axis engagement, 0..1. [`Self::body_rect`] is built from these; `contact`
-    /// is their sum and saturates at 1.0 for a single axis, so it cannot stand in.
+    /// Per-axis cue depth, 0..1. `contact` is their sum and saturates at 1.0 for a
+    /// single axis, so it cannot stand in for them. This is what the border lift and
+    /// the ring read, and it is non-zero while the pill is merely *approaching*.
     pub depth_x: f64,
     pub depth_y: f64,
+    /// Per-axis **press**, 0..1: zero until the pill touches the boundary.
+    ///
+    /// [`Self::body_rect`] is built from these rather than from `depth_*`. The
+    /// difference is the whole approach response: inside the band but outside the
+    /// window the pill brightens and its silhouette stays the rest capsule, and only a
+    /// real overlap dents it. Feeding the cue depth to the rectangle started the dent
+    /// 6 px before contact, which is what a hard monitor edge does and what the issue
+    /// asks a window boundary not to do.
+    pub press_x: f64,
+    pub press_y: f64,
     /// The silhouette's tilt, `-1..1` per axis, from the rig's lean springs.
     ///
     /// Carried here rather than read inside [`Self::body_plan`] so the plan stays a
@@ -2232,6 +2298,8 @@ impl PillTransform {
         toward_y: 0,
         depth_x: 0.0,
         depth_y: 0.0,
+        press_x: 0.0,
+        press_y: 0.0,
         lean_x: 0.0,
         lean_y: 0.0,
         crossing_x: 1.0,
@@ -2326,12 +2394,12 @@ impl PillTransform {
     /// reduced-motion frame painted a capsule dented by up to `CONTOUR_DENT` while the
     /// rectangle that the click region reads had not moved at all.
     fn engaged_depths(&self) -> (f64, f64) {
-        let engaged = self.depth_x > 0.0 || self.depth_y > 0.0;
+        let engaged = self.press_x > 0.0 || self.press_y > 0.0;
         let deforming = engaged && (self.scale_x != 1.0 || self.scale_y != 1.0);
         if !deforming {
             return (0.0, 0.0);
         }
-        (self.depth_x.clamp(0.0, 1.0), self.depth_y.clamp(0.0, 1.0))
+        (self.press_x.clamp(0.0, 1.0), self.press_y.clamp(0.0, 1.0))
     }
 
     /// The body rectangle and the radius its corners should use.
@@ -2524,6 +2592,8 @@ pub fn pill_transform(crossing: (f64, f64), window: BoundaryInfluence) -> PillTr
         lean_y: 0.0,
         depth_x: window.depth_x.clamp(0.0, 1.0),
         depth_y: window.depth_y.clamp(0.0, 1.0),
+        press_x: window.press_x.clamp(0.0, 1.0),
+        press_y: window.press_y.clamp(0.0, 1.0),
         crossing_x: cx,
         crossing_y: cy,
     }
@@ -3618,6 +3688,91 @@ mod tests {
         assert_eq!(rig.influence(), output);
     }
 
+    /// Before the pill has touched anything, the border and the ring brighten and the
+    /// shape does not move.
+    ///
+    /// The approach arm reports a small depth while the pill is inside the band but
+    /// still outside the window -- 0.0444 at a 4 px gap in a 12 px band. That depth is
+    /// what lifts the border and draws the contact ring, and it must not reach the
+    /// silhouette: `WINDOW_PROXIMITY_CEIL` is documented as "deliberately below the
+    /// threshold where the silhouette changes shape", and the issue it comes from draws
+    /// the line between a window boundary and a hard monitor edge.
+    ///
+    /// Handing the approach depth straight to the scales dents and bulges the body
+    /// before any touch: `scale_x` came out 0.9973 at that 4 px gap. The engagement
+    /// below is what keeps the cue and the deformation separate -- a press is
+    /// continuous from the touch line, so nothing steps when the pill arrives.
+    #[test]
+    fn approaching_a_window_brightens_without_deforming() {
+        let pill = MonitorRect::without_id(700.0, 500.0, 160.0, 160.0);
+        // Shares the vertical axis with the pill and sits 4 px past its right edge.
+        let near = MonitorRect::without_id(864.0, 520.0, 200.0, 60.0);
+        let contact = window_contact(pill, Some(WindowCover::of(near)), MONITOR);
+        assert!(
+            contact.depth_x > 0.0,
+            "the fixture has to be an approach: {contact:?}"
+        );
+        let influence = contact.influence();
+        assert!(influence.lift > 0.0, "the border still lifts");
+        assert!(influence.contact > 0.0, "the ring still appears");
+        assert_eq!(
+            (influence.scale_x, influence.scale_y),
+            (1.0, 1.0),
+            "an approach must not reshape the body"
+        );
+        // The rectangle and the contour read the scales, so both stay at the rest
+        // capsule for the same reason the scales do.
+        assert_eq!(influence.depth_x, contact.depth_x);
+        // Crossing the line does deform it, and by the full depth: the gate must not
+        // swallow the press it is there to defer.
+        let overlapping = MonitorRect::without_id(830.0, 520.0, 200.0, 60.0);
+        let crossed = window_contact(pill, Some(WindowCover::of(overlapping)), MONITOR);
+        let crossed = crossed.influence();
+        assert!(
+            crossed.scale_x != 1.0 || crossed.scale_y != 1.0,
+            "a crossing has to reshape the body: {crossed:?}"
+        );
+    }
+
+    #[test]
+    fn reduced_motion_moves_the_painted_side_with_the_contact() {
+        // Reduced motion pins the depth and paints it directly, so whatever side the
+        // rig has latched is the side the user sees. Left on the previous side, the
+        // first full-motion frame after the preference is turned off reports *that*
+        // side at near-full depth before travelling to the one on screen: the user
+        // sees the new side, then a reversal, then the new side again.
+        let (pill, window) = crossing_left_edge(24.0);
+        let right = window_contact(pill, Some(WindowCover::of(window)), MONITOR);
+        assert_ne!(right.toward_x, 0, "the fixture needs a real contact");
+        let mut rig = BoundaryRig::default();
+        rig.set_target(right);
+        for _ in 0..30 {
+            rig.advance(200.0, 1.0 / 60.0, false);
+        }
+        let painted = rig.influence().toward_x;
+        assert_eq!(painted, right.toward_x);
+
+        // The contact moves to the other end of the axis while the preference is on.
+        // Reduced motion paints it at once, so the latched side has to move with it.
+        let mut mirrored = right;
+        mirrored.toward_x = -right.toward_x;
+        rig.set_target(mirrored);
+        let reduced = rig.advance(200.0, 1.0 / 60.0, true);
+        assert!(rig.reduced());
+        assert_eq!(
+            reduced.toward_x, mirrored.toward_x,
+            "the first reduced frame already shows the new side"
+        );
+
+        // Motion comes back with that target unchanged. The first frame must stay on
+        // the side that was on screen -- no frame may paint the old side again.
+        let output = rig.advance(200.0, 1.0 / 60.0, false);
+        assert_ne!(
+            output.toward_x, painted,
+            "the old side ({painted}) must not be painted again before the new one"
+        );
+    }
+
     #[test]
     fn reduced_motion_still_reports_a_pressed_screen_edge() {
         // The renderers answer the screen-edge pressure without consulting the
@@ -3907,6 +4062,8 @@ mod tests {
             toward_y: 0,
             depth_x: f64::NAN,
             depth_y: 0.0,
+            press_x: f64::NAN,
+            press_y: 0.0,
         };
         let t = pill_transform((1.0, 1.0), broken);
         assert!(t.lift.is_finite(), "lift must not be NaN");
@@ -4516,6 +4673,8 @@ mod tests {
             toward_y: 0,
             depth_x: 0.0,
             depth_y: 0.0,
+            press_x: 0.0,
+            press_y: 0.0,
             lean_x: 0.0,
             lean_y: 0.0,
             crossing_x: 1.0,
@@ -4532,6 +4691,8 @@ mod tests {
             toward_y: 0,
             depth_x: 0.0,
             depth_y: 0.0,
+            press_x: 0.0,
+            press_y: 0.0,
             lean_x: 0.0,
             lean_y: 0.0,
             crossing_x: 1.0,

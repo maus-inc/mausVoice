@@ -2485,6 +2485,12 @@ mod cover_verdict_tests {
 
     /// The counterpart: a window in the *band* on one axis is a real approach, and
     /// stopping on it is right because it is in front and will be the one pressed.
+    ///
+    /// The candidate starts past the pill's right edge and above its bottom, so it
+    /// shares the **vertical** axis only. The fixture used to start at 760, which
+    /// overlaps the pill on both axes and therefore passes even if the walk stopped
+    /// requiring the shared axis at all -- it would not have caught a regression that
+    /// accepted any probe hit.
     #[test]
     fn a_window_sharing_one_axis_is_still_the_boundary() {
         let attrs = attributes(VIEWABLE, 100, 100);
@@ -2492,7 +2498,7 @@ mod cover_verdict_tests {
             Some(&attrs),
             Some(OWN),
             CLIENT,
-            (760, 520, 100, 100),
+            (790, 520, 100, 100),
             (700.0, 500.0, 160.0, 160.0),
             (720.0, 520.0, 60.0, 60.0),
             false,
