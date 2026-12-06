@@ -345,6 +345,82 @@ describe("HomeSettingsPage", () => {
     );
   });
 
+  it("flags a downloaded local model that failed validation as needing attention", () => {
+    render();
+    act(() => {
+      setAppState((state) => ({
+        ...state,
+        settings: {
+          ...state.settings,
+          aiTranscription: {
+            ...state.settings.aiTranscription,
+            modelSize: "base",
+            localModelManagement: {
+              ...state.settings.aiTranscription.localModelManagement,
+              modelStatusesLoaded: true,
+              modelStatuses: {
+                ...state.settings.aiTranscription.localModelManagement
+                  .modelStatuses,
+                base: {
+                  model: "base",
+                  downloaded: true,
+                  checked: true,
+                  valid: false,
+                  fileBytes: 142_000_000,
+                  validationError: "Checksum mismatch",
+                },
+              },
+            },
+          },
+        },
+      }));
+    });
+
+    const primary = row("AI transcription");
+    expect(primary?.getAttribute("data-model-tone")).toBe("attention");
+    expect(primary?.textContent).toContain("Whisper Base");
+    expect(primary?.textContent).toContain("Needs attention");
+    expect(primary?.textContent).not.toContain("On this computer");
+    expect(primary?.textContent).not.toContain("Not downloaded yet");
+    expect(primary?.textContent).not.toContain("Not checked yet.");
+
+    act(() => {
+      setAppState((state) => ({
+        ...state,
+        settings: {
+          ...state.settings,
+          aiTranscription: {
+            ...state.settings.aiTranscription,
+            localModelManagement: {
+              ...state.settings.aiTranscription.localModelManagement,
+              modelStatuses: {
+                ...state.settings.aiTranscription.localModelManagement
+                  .modelStatuses,
+                base: {
+                  model: "base",
+                  downloaded: true,
+                  checked: true,
+                  valid: true,
+                  fileBytes: 142_000_000,
+                  validationError: null,
+                },
+              },
+            },
+          },
+        },
+      }));
+    });
+
+    expect(row("AI transcription")?.getAttribute("data-model-tone")).toBe(
+      "active",
+    );
+    expect(row("AI transcription")?.textContent).toContain("Whisper Base");
+    expect(row("AI transcription")?.textContent).toContain("On this computer");
+    expect(row("AI transcription")?.textContent).not.toContain(
+      "Needs attention",
+    );
+  });
+
   it("names the provider once one is selected, and says off when none is", () => {
     // Post-processing and the assistant default to off; off is a state the
     // card states, because an empty row would be indistinguishable from a
@@ -475,9 +551,256 @@ describe("HomeSettingsPage", () => {
     render();
 
     click(requireElement(row("AI transcription"), "the transcription row"));
-
     expect(location()).toBe(
       "/dashboard/settings/ai-models#setting-ai_transcription",
+    );
+
+    click(requireElement(row("AI post processing"), "the post-processing row"));
+    expect(location()).toBe(
+      "/dashboard/settings/ai-models#setting-ai_post_processing",
+    );
+
+    click(requireElement(row("Assistant mode"), "the assistant mode row"));
+    expect(location()).toBe(
+      "/dashboard/settings/ai-models#setting-assistant_mode",
+    );
+  });
+
+  it("anchors AI transcription as primary above the grouped supporting capabilities", () => {
+    render();
+
+    const primary = requireElement(
+      row("AI transcription"),
+      "the transcription button",
+    );
+    const postProcessing = requireElement(
+      row("AI post processing"),
+      "the post-processing button",
+    );
+    const assistant = requireElement(
+      row("Assistant mode"),
+      "the assistant button",
+    );
+    const supportingGroup = requireElement(
+      container.querySelector('[data-model-role="supporting-group"]'),
+      "the supporting capabilities group",
+    );
+
+    expect(primary.getAttribute("type")).toBe("button");
+    expect(primary.getAttribute("data-model-role")).toBe("primary");
+    expect(primary.getAttribute("data-model-tone")).toBe("active");
+    expect(supportingGroup.contains(primary)).toBe(false);
+    expect(
+      Boolean(
+        primary.compareDocumentPosition(supportingGroup) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(supportingGroup.contains(postProcessing)).toBe(true);
+    expect(supportingGroup.contains(assistant)).toBe(true);
+    expect(postProcessing.getAttribute("data-model-role")).toBe("supporting");
+    expect(postProcessing.getAttribute("data-model-tone")).toBe("inactive");
+    expect(assistant.getAttribute("data-model-role")).toBe("supporting");
+    expect(assistant.getAttribute("data-model-tone")).toBe("inactive");
+
+    const primarySvg = requireElement(
+      primary.querySelector("svg"),
+      "primary capability glyph",
+    );
+    const supportingSvg = requireElement(
+      postProcessing.querySelector("svg"),
+      "supporting capability glyph",
+    );
+    expect(Number(primarySvg.getAttribute("width"))).toBeGreaterThan(
+      Number(supportingSvg.getAttribute("width")),
+    );
+    expect(primarySvg.getAttribute("stroke-width")).toBe("1.9");
+    expect(supportingSvg.getAttribute("stroke-width")).toBe("1.9");
+
+    // Keep buttons accessible and valid HTML phrasing content with decorative marks hidden.
+    for (const button of [primary, postProcessing, assistant]) {
+      expect(button.querySelector("div, p")).toBeNull();
+      const iconLane = button.firstElementChild;
+      expect(iconLane?.getAttribute("aria-hidden")).toBe("true");
+      const chevronWrapper = requireElement(
+        button.querySelector(".models-card-chevron"),
+        "decorative chevron wrapper",
+      );
+      expect(chevronWrapper.getAttribute("aria-hidden")).toBe("true");
+    }
+  });
+
+  it("reports attention and unconfigured states on primary transcription without guessing Cloud", () => {
+    act(() => {
+      setAppState((state) => ({
+        ...state,
+        apiKeyById: {
+          "key-legacy-stt": {
+            id: "key-legacy-stt",
+            name: "Deepgram",
+            provider: "deepgram",
+            keyFull: null,
+            credentialStatus: "needs_reentry",
+            credentialIssue: "legacy_encryption",
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+          "key-empty-stt": {
+            id: "key-empty-stt",
+            name: "Groq",
+            provider: "groq",
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+        },
+        settings: {
+          ...state.settings,
+          aiTranscription: {
+            ...state.settings.aiTranscription,
+            mode: "api",
+            selectedApiKeyId: "key-legacy-stt",
+          },
+        },
+      }));
+    });
+
+    render();
+
+    const reentryButton = requireElement(
+      row("AI transcription"),
+      "the transcription button",
+    );
+    expect(reentryButton.textContent).toContain("Re-enter key");
+    expect(reentryButton.textContent).not.toContain("Cloud");
+    expect(reentryButton.getAttribute("data-model-tone")).toBe("attention");
+    expect(reentryButton.querySelector("svg.lucide-audio-lines")).toBeNull();
+    const reentryLogoBox = requireElement(
+      reentryButton.firstElementChild?.firstElementChild,
+      "primary re-entry provider logo wrapper",
+    );
+    expect(reentryLogoBox.querySelector("svg")).not.toBeNull();
+    expect(Number.parseFloat(getComputedStyle(reentryLogoBox).width)).toBe(32);
+
+    act(() => {
+      setAppState((state) => ({
+        ...state,
+        settings: {
+          ...state.settings,
+          aiTranscription: {
+            ...state.settings.aiTranscription,
+            mode: "api",
+            selectedApiKeyId: "key-empty-stt",
+          },
+        },
+      }));
+    });
+
+    const unconfiguredButton = requireElement(
+      row("AI transcription"),
+      "the transcription button",
+    );
+    expect(unconfiguredButton.textContent).toContain("Not configured");
+    expect(unconfiguredButton.textContent).not.toContain("Cloud");
+    expect(unconfiguredButton.getAttribute("data-model-tone")).toBe("inactive");
+    expect(
+      unconfiguredButton.querySelector("svg.lucide-audio-lines"),
+    ).not.toBeNull();
+  });
+
+  it("reports loopback API endpoints as running on this computer", () => {
+    act(() => {
+      setAppState((state) => ({
+        ...state,
+        apiKeyById: {
+          "key-ollama": {
+            id: "key-ollama",
+            name: "Ollama",
+            provider: "ollama",
+            baseUrl: "http://127.0.0.1:11434",
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+        },
+        settings: {
+          ...state.settings,
+          agentMode: {
+            ...state.settings.agentMode,
+            mode: "api",
+            selectedApiKeyId: "key-ollama",
+          },
+        },
+      }));
+    });
+
+    render();
+
+    const assistant = requireElement(
+      row("Assistant mode"),
+      "the assistant button",
+    );
+    expect(assistant.textContent).toContain("Ollama");
+    expect(assistant.textContent).toContain("On this computer");
+    expect(assistant.textContent).not.toContain("Cloud");
+    expect(assistant.getAttribute("data-model-tone")).toBe("active");
+  });
+
+  it("renders provider logos at distinct primary and supporting sizes when configured", () => {
+    act(() => {
+      setAppState((state) => ({
+        ...state,
+        apiKeyById: {
+          "key-groq": {
+            id: "key-groq",
+            name: "Groq",
+            provider: "groq",
+            keyFull: "gsk_test",
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+          "key-or": {
+            id: "key-or",
+            name: "OpenRouter",
+            provider: "openrouter",
+            keyFull: "sk_or_test",
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+        },
+        settings: {
+          ...state.settings,
+          aiTranscription: {
+            ...state.settings.aiTranscription,
+            mode: "api",
+            selectedApiKeyId: "key-groq",
+          },
+          aiPostProcessing: {
+            mode: "api",
+            selectedApiKeyId: "key-or",
+          },
+        },
+      }));
+    });
+
+    render();
+
+    const primary = requireElement(
+      row("AI transcription"),
+      "the transcription button",
+    );
+    const postProcessing = requireElement(
+      row("AI post processing"),
+      "the post-processing button",
+    );
+    expect(primary.querySelector("svg.lucide-audio-lines")).toBeNull();
+    expect(postProcessing.querySelector("svg.lucide-wand-sparkles")).toBeNull();
+
+    const primaryLogoBox = requireElement(
+      primary.firstElementChild?.firstElementChild,
+      "primary provider logo wrapper",
+    );
+    const supportingLogoBox = requireElement(
+      postProcessing.firstElementChild?.firstElementChild,
+      "supporting provider logo wrapper",
+    );
+    expect(
+      Number.parseFloat(getComputedStyle(primaryLogoBox).width),
+    ).toBeGreaterThan(
+      Number.parseFloat(getComputedStyle(supportingLogoBox).width),
     );
   });
 

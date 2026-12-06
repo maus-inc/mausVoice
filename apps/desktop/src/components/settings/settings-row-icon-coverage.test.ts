@@ -322,7 +322,6 @@ describe("settings row icon coverage", () => {
       "apps/desktop/src/components/settings/UpdateChannelSetting.tsx",
       "apps/desktop/src/components/settings/UpdateSettingSection.tsx",
       "apps/desktop/src/components/settings/VoquillMigrationSettingsSection.tsx",
-      "apps/desktop/src/components/settings/home/YourModelsCard.tsx",
       "apps/desktop/src/components/settings/pages/AccountSettingsPage.tsx",
       "apps/desktop/src/components/settings/pages/AiModelsSettingsPage.tsx",
       "apps/desktop/src/components/settings/pages/AppearanceSettingsPage.tsx",
@@ -333,17 +332,31 @@ describe("settings row icon coverage", () => {
     ]);
   });
 
-  it("holds the models card's own mark helper to the same size", () => {
-    // The three summary rows hand their mark to a helper that chooses between a
-    // provider's artwork and a glyph, so the row blocks themselves carry no
-    // element to inspect. The decision still has to draw at the shared size,
-    // and that is the line this assertion reads.
+  it("holds the unified models card to the shared stroke and primary-over-supporting scale", () => {
+    // The Overview models card intentionally pairs a prominent transcription
+    // anchor with smaller supporting capabilities rather than three equal rows.
+    // It still draws from `MODEL_JOB_GLYPHS` and `ProviderLogo` with the shared
+    // 1.9 stroke weight so the unified card stays in the settings icon family.
     const card = readFileSync(
       `${REPO_ROOT_PATH}apps/desktop/src/components/settings/home/YourModelsCard.tsx`,
       "utf8",
     );
-    expect(card).toContain("<Glyph {...settingGlyphProps} />");
-    expect(card).toContain("<ProviderLogo provider={summary.provider}");
+    expect(card).toContain("MODEL_JOB_GLYPHS");
+    expect(card).toContain("<Glyph size={size} strokeWidth={1.9} />");
+    expect(card).toContain("provider={summary.provider}");
+
+    const primaryGlyphSize = Number(
+      /PRIMARY_GLYPH_SIZE\s*=\s*(\d+)/.exec(card)?.[1],
+    );
+    const primaryLogoSize = Number(
+      /PRIMARY_PROVIDER_LOGO_SIZE\s*=\s*(\d+)/.exec(card)?.[1],
+    );
+    const supportingMarkSize = Number(
+      /SUPPORTING_MARK_SIZE\s*=\s*(\d+)/.exec(card)?.[1],
+    );
+    expect(primaryGlyphSize).toBeGreaterThan(supportingMarkSize);
+    expect(primaryLogoSize).toBeGreaterThan(supportingMarkSize);
+    expect(supportingMarkSize).toBeGreaterThan(0);
 
     // And a summary row with no mark at all fails the same way a page row does.
     expect(

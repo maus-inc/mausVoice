@@ -110,9 +110,9 @@ const RowTitle = ({
  * already destructured its props; the union on `SettingSummaryTarget` is what
  * stops a row being given both at the call site.
  */
-const summaryTarget = (
+export const resolveSummaryTarget = (
   linksTo: string | undefined,
-  path: string | undefined,
+  path?: string,
 ): string | null => {
   const entry = linksTo ? settingEntryOf(linksTo) : undefined;
   if (entry) {
@@ -141,7 +141,7 @@ export const SettingSummaryRow = ({
 }: SettingSummaryRowProps) => {
   const navigate = useNavigate();
   const infoRef = useRef<HTMLSpanElement>(null);
-  const to = summaryTarget(linksTo, path);
+  const to = resolveSummaryTarget(linksTo, path);
 
   // A summary whose setting no longer exists would link nowhere, so it renders
   // nothing rather than a row that looks actionable and is not.
