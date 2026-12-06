@@ -473,6 +473,25 @@ unsafe fn on_wm_dpichanged(hwnd: HWND, lparam: LPARAM) -> LRESULT {
 /// the drag handle, a selector takes the hand, and everything else the arrow —
 /// except during a gesture, when the body is still what is being moved and the
 /// pointer routinely leaves it while the window follows.
+/// The cursor for a pointer that has been released, whatever `pointer_down` still says.
+///
+/// `cursor_at` answers the held gesture first, and that is right while a button is down.
+/// It is wrong on the release path: `end_drag` runs before `pointer_down` is cleared, so
+/// the ordinary `WM_LBUTTONUP` order is "still held" and every release came out as the
+/// move cursor no matter where the pointer landed. A release over an open style selector
+/// left the arrow there until the next mouse move corrected it.
+///
+/// So this clears the flag, asks the same selector, and puts it back. Restoring matters:
+/// the capture-changed and frame-tick backstops call `end_drag` while the button is
+/// genuinely still down, and clearing it for good would open the hand mid-gesture.
+unsafe fn cursor_at_released(state: &PillState, client_x: f64, client_y: f64) -> PCWSTR {
+    let held = state.pointer_down.get();
+    state.pointer_down.set(false);
+    let cursor = cursor_at(state, client_x, client_y);
+    state.pointer_down.set(held);
+    cursor
+}
+
 unsafe fn cursor_at(state: &PillState, client_x: f64, client_y: f64) -> PCWSTR {
     let (raw_x, raw_y) = state.pointer_to_canvas(client_x, client_y);
     let (ox, oy) = state.content_offset();
@@ -4243,9 +4262,15 @@ fn end_drag(hwnd: HWND, state: &PillState, persist_position: bool) -> bool {
         // `WM_SETCURSOR` path already passes `point` straight through.
         // The general selector, not just "arrow unless on the body": a drag that ends
         // over an open style selector used to leave the arrow over a control whose own
-        // cursor is the hand. `pointer_down` is already false here, so the held arm
-        // above cannot claim it.
-        SetCursor(LoadCursorW(None, cursor_at(state, point.x as f64, point.y as f64)).ok());
+        // cursor is the hand.
+        //
+        // The held arm cannot claim this. `pointer_down` is still true at this point --
+        // `on_wm_lbuttonup` clears it after `end_drag` returns, and the capture-changed
+        // and frame-tick paths call `end_drag` while the button is genuinely still down.
+        // So `cursor_at`'s held arm is asked explicitly here instead of being assumed
+        // away: this call is the release, and the hand opens either way.
+        let cursor = cursor_at_released(state, point.x as f64, point.y as f64);
+        SetCursor(LoadCursorW(None, cursor).ok());
     }
 
     was_dragging
@@ -5462,6 +5487,43 @@ mod boundary_window_tests {
 #[cfg(test)]
 mod interaction_tests {
     use super::*;
+
+    /// A release asks the cursor selector with the button up, whatever the flag says.
+    ///
+    /// `on_wm_lbuttonup` calls `end_drag` first and clears `pointer_down` after it, so at
+    /// the moment `end_drag` picks the cursor the flag is still set. `cursor_at` answers
+    /// the held gesture before any control, which meant every ordinary release came out
+    /// as the move cursor regardless of where the pointer landed.
+    ///
+    /// The mutation this catches: calling `cursor_at` directly on the release path.
+    #[test]
+    fn a_release_picks_the_cursor_with_the_button_up() {
+        let state = initial_state(None, None, None, None);
+        // The state a plain click leaves behind when `end_drag` runs: still held, and on
+        // the body, so the held arm would answer `IDC_SIZEALL`.
+        state.pointer_down.set(true);
+        assert!(
+            drag_available(&state),
+            "the fixture must look draggable, or the held arm is not the one being excluded"
+        );
+        let (x, y) = (10.0, 10.0);
+        assert_eq!(
+            unsafe { cursor_at(&state, x, y) },
+            IDC_SIZEALL,
+            "the held selector has to answer the move cursor, or this test proves nothing"
+        );
+        assert_ne!(
+            unsafe { cursor_at_released(&state, x, y) },
+            IDC_SIZEALL,
+            "a release must not be answered as a held drag"
+        );
+        // And the flag is put back, because the capture-changed and frame-tick backstops
+        // call `end_drag` while the button really is down.
+        assert!(
+            state.pointer_down.get(),
+            "restoring the flag is what keeps a live gesture live"
+        );
+    }
 
     /// A press may only become a drag from the idle, unowned body.
     ///

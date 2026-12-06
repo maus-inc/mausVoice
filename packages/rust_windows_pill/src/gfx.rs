@@ -1033,6 +1033,10 @@ impl Gfx {
                 None,
                 &stop_col,
             ) else {
+                // Same rule as the stop collection above: a gradient is paint, so the
+                // frame is not worth taking down for it, but it is worth counting, or the
+                // frame presents without the gradient and nothing asks again.
+                self.frame_incomplete.skip();
                 return;
             };
             self.rt.FillRectangle(
@@ -1131,6 +1135,10 @@ impl Gfx {
                 None,
                 &stop_col,
             ) else {
+                // Same rule as the stop collection above: a gradient is paint, so the
+                // frame is not worth taking down for it, but it is worth counting, or the
+                // frame presents without the gradient and nothing asks again.
+                self.frame_incomplete.skip();
                 return;
             };
 
@@ -1180,6 +1188,10 @@ impl Gfx {
                 None,
                 &stop_col,
             ) else {
+                // Same rule as the stop collection above: a gradient is paint, so the
+                // frame is not worth taking down for it, but it is worth counting, or the
+                // frame presents without the gradient and nothing asks again.
+                self.frame_incomplete.skip();
                 return;
             };
             self.rt.FillEllipse(

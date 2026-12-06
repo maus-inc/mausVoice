@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { coverage } from "./review-coverage.mjs";
+
+const me = "a-human";
+
+/** One root comment by a bot, optionally with replies. */
+function root(id, author, createdAt, extra = {}) {
+  return {
+    id,
+    in_reply_to_id: null,
+    user: { login: author },
+    created_at: createdAt,
+    body: extra.body ?? `finding ${id}`,
+    path: extra.path ?? "src/thing.rs",
+    line: extra.line ?? 10,
+  };
+}
+
+function reply(id, answers, author, createdAt, body = "reply") {
+  return {
+    id,
+    in_reply_to_id: answers,
+    user: { login: author },
+    created_at: createdAt,
+    body,
+    path: "src/thing.rs",
+    line: 10,
+  };
+}
+
+test("a root comment with no reply is open", () => {
+  const report = coverage({
+    comments: [root(1, "bot[bot]", "2026-01-01T00:00:00Z")],
+    reviews: [],
+    me,
+  });
+  assert.equal(report.unanswered.length, 1);
+  assert.equal(report.unanswered[0].id, 1);
+});
+
+test("a root comment the other side answered is closed", () => {
+  const report = coverage({
+    comments: [
+      root(1, "bot[bot]", "2026-01-01T00:00:00Z"),
+      reply(2, 1, me, "2026-01-02T00:00:00Z"),
+    ],
+    reviews: [],
+    me,
+  });
+  assert.equal(report.unanswered.length, 0);
+  assert.equal(report.pushback.length, 0);
+});
+
+test("the author's own root comment is not a finding", () => {
+  const report = coverage({
+    comments: [root(1, me, "2026-01-01T00:00:00Z")],
+    reviews: [],
+    me,
+  });
+  assert.equal(report.unanswered.length, 0);
+});
+
+test("a resolved thread whose last word is pushback is reported", () => {
+  // The case a resolved-thread count misses entirely: the bot replied to the fix and the
+  // thread was never reopened, so `isResolved` would still say true.
+  const report = coverage({
+    comments: [
+      root(1, "bot[bot]", "2026-01-01T00:00:00Z"),
+      reply(2, 1, me, "2026-01-02T00:00:00Z", "fixed in abc123"),
+      reply(
+        3,
+        1,
+        "bot[bot]",
+        "2026-01-03T00:00:00Z",
+        "not marking as addressed",
+      ),
+    ],
+    reviews: [],
+    me,
+  });
+  assert.equal(report.unanswered.length, 0, "the finding was answered");
+  assert.equal(
+    report.pushback.length,
+    1,
+    "but the last word is a disagreement",
+  );
+  assert.equal(report.pushback[0].id, 3);
+  assert.equal(report.pushback[0].answers, 1);
+});
+
+test("pushback before the answer is not pushback", () => {
+  // Order matters. A bot that replied first and was answered second is closed.
+  const report = coverage({
+    comments: [
+      root(1, "bot[bot]", "2026-01-01T00:00:00Z"),
+      reply(2, 1, "bot[bot]", "2026-01-02T00:00:00Z", "more detail"),
+      reply(3, 1, me, "2026-01-03T00:00:00Z", "fixed"),
+    ],
+    reviews: [],
+    me,
+  });
+  assert.equal(report.pushback.length, 0);
+});
+
+test("a review body is a separate surface from the threads", () => {
+  // A finding with no inline thread lives only here, which is how two nitpicks survived a
+  // pass that reported everything closed.
+  const report = coverage({
+    comments: [],
+    reviews: [
+      {
+        id: 9,
+        user: { login: "bot[bot]" },
+        submitted_at: "2026-01-04T00:00:00Z",
+        body: "Bound the settle loop so a regression fails the test.\n\n<details><summary>Analysis chain</summary>reasoning</details>",
+      },
+      {
+        id: 10,
+        user: { login: me },
+        submitted_at: "2026-01-04T00:00:00Z",
+        body: "my reply",
+      },
+      {
+        id: 11,
+        user: { login: "bot[bot]" },
+        submitted_at: "2026-01-04T00:00:00Z",
+        body: "   ",
+      },
+    ],
+    me,
+  });
+  assert.equal(
+    report.reviewBodies.length,
+    1,
+    "only the non-empty review by somebody else",
+  );
+  assert.equal(report.reviewBodies[0].id, 9);
+  assert.match(report.reviewBodies[0].excerpt, /Bound the settle loop/);
+  // The fold holds the reasoning, so it must not be what the excerpt quotes.
+  assert.doesNotMatch(
+    report.reviewBodies[0].excerpt,
+    /reasoning|Analysis chain/,
+  );
+});
+
+test("a reply by the finding's own author does not count as an answer", () => {
+  // A bot adding a note to its own finding is not a resolution. Only the login running the
+  // loop owes an answer, so this finding stays open even though it has a reply.
+  const report = coverage({
+    comments: [
+      root(1, "bot[bot]", "2026-01-01T00:00:00Z"),
+      reply(2, 1, "bot[bot]", "2026-01-02T00:00:00Z"),
+    ],
+    reviews: [],
+    me,
+  });
+  assert.equal(
+    report.unanswered.length,
+    1,
+    "a bot talking to itself does not close its own finding",
+  );
+  assert.equal(
+    report.pushback.length,
+    0,
+    "nobody answered it, so there is nothing to push back on",
+  );
+});
+
+test("another bot replying does not close a finding either", () => {
+  const report = coverage({
+    comments: [
+      root(1, "one-bot[bot]", "2026-01-01T00:00:00Z"),
+      reply(2, 1, "another-bot[bot]", "2026-01-02T00:00:00Z"),
+    ],
+    reviews: [],
+    me,
+  });
+  assert.equal(report.unanswered.length, 1);
+});
