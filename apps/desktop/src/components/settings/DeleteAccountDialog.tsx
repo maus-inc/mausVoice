@@ -5,7 +5,6 @@ import {
   DialogContent,
   DialogTitle,
   Stack,
-  Typography,
 } from "@mui/material";
 import { useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
@@ -178,17 +177,9 @@ export const DeleteAccountDialog = () => {
       fullWidth
       maxWidth="sm"
     >
-      <DialogTitle>
-        <Typography
-          variant="h6"
-          component="div"
-          color="error"
-          sx={{
-            fontWeight: 600,
-          }}
-        >
-          <FormattedMessage defaultMessage="Delete account" />
-        </Typography>
+      {/* The destructive colour is the signal here, not a smaller type step. */}
+      <DialogTitle sx={{ color: "error.main" }}>
+        <FormattedMessage defaultMessage="Delete account" />
       </DialogTitle>
       <DialogContent>
         <Stack spacing={2.5}>

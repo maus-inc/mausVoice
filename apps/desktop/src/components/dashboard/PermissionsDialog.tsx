@@ -154,7 +154,13 @@ const PermissionRow = ({ kind }: { kind: PermissionKind }) => {
             alignItems: "center",
           }}
         >
-          <Typography variant="h6">{title}</Typography>
+          <Typography
+            variant="subtitle1"
+            component="h3"
+            sx={{ fontWeight: 600 }}
+          >
+            {title}
+          </Typography>
           <Chip size="small" color={chipColor} label={chipLabel} />
         </Stack>
         <Typography variant="body2" sx={{ fontWeight: 500 }}>

@@ -1,4 +1,4 @@
-import { ArrowForward, Email } from "@mui/icons-material";
+import { ArrowRight, Mail } from "lucide-react";
 import {
   Button,
   Dialog,
@@ -19,6 +19,10 @@ import { isPersonalUseEnabled } from "../../utils/personal-use.utils";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { LoginForm } from "../login/LoginForm";
 import { TermsNotice } from "../login/TermsNotice";
+import {
+  DialogTitleWithClose,
+  useDialogTitleId,
+} from "../common/DialogTitleWithClose";
 import { BackButton, OnboardingFormLayout } from "./OnboardingCommon";
 
 type SignInAccountStepProps = {
@@ -59,6 +63,8 @@ export const SignInAccountStep = ({
     onEmailDialogOpenChange(true);
   };
 
+  const emailDialogTitleId = useDialogTitleId();
+
   const handleCloseEmailDialog = () => {
     onEmailDialogOpenChange(false);
   };
@@ -70,7 +76,7 @@ export const SignInAccountStep = ({
         <Button
           onClick={handleClickLocalSetup}
           variant="text"
-          endIcon={<ArrowForward />}
+          endIcon={<ArrowRight size={18} strokeWidth={1.9} aria-hidden />}
           sx={{ color: "text.disabled", fontWeight: 400 }}
         >
           <FormattedMessage defaultMessage="Local set up" />
@@ -92,7 +98,7 @@ export const SignInAccountStep = ({
           <Button
             fullWidth
             variant="outlined"
-            startIcon={<Email />}
+            startIcon={<Mail size={18} strokeWidth={1.9} aria-hidden />}
             onClick={handleOpenEmailDialog}
             disabled={loginStatus === "loading"}
           >
@@ -108,7 +114,16 @@ export const SignInAccountStep = ({
         onClose={handleCloseEmailDialog}
         maxWidth="xs"
         fullWidth
+        // This dialog renders a form directly, so nothing inside it supplies a
+        // name and assistive technology announced an unnamed dialog.
+        aria-labelledby={emailDialogTitleId}
       >
+        <DialogTitleWithClose
+          onClose={handleCloseEmailDialog}
+          titleId={emailDialogTitleId}
+        >
+          <FormattedMessage defaultMessage="Create your account" />
+        </DialogTitleWithClose>
         <DialogContent>
           <LoginForm hideModeSwitch defaultMode="signUp" />
         </DialogContent>

@@ -1,5 +1,5 @@
 import { Box, Stack, Typography } from "@mui/material";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { ElasticSlider } from "./ElasticSlider";
 
 export type SettingSliderProps = {
@@ -12,8 +12,6 @@ export type SettingSliderProps = {
   step?: number;
   /** Formats the readout and the thumb's value bubble from the raw value. */
   formatValue?: (value: number) => string;
-  /** Accessible name of the slider. Defaults to the rendered title text. */
-  ariaLabel: string;
   disabled?: boolean;
   /** An extra line under the track, for a consequence worth stating. */
   caption?: ReactNode;
@@ -42,21 +40,19 @@ export const SettingSlider = ({
   max = 1,
   step = 0.05,
   formatValue = percent,
-  ariaLabel,
   disabled = false,
   caption,
 }: SettingSliderProps) => {
   const id = useId();
   const titleId = `${id}-title`;
   const descriptionId = `${id}-description`;
-  // The readout follows the drag, so it agrees with the bubble and with the
-  // persisted value once the commit lands. `onCommit` owns the save; this only
-  // mirrors what the person is doing to the control right now.
+  // The readout is shown from the slider's own display callback rather than
+  // mirrored from `value` in an effect. `ElasticSlider` knows whether a drag is
+  // in flight and whether a save is still queued, so it only reports a value
+  // that is safe to show: the live drag, or the settled saved value. An effect
+  // here would copy a late-arriving older commit over a newer drag, which is
+  // the one way the number and the thumb could disagree.
   const [display, setDisplay] = useState(value);
-
-  useEffect(() => {
-    setDisplay(value);
-  }, [value]);
 
   return (
     <Stack spacing={1}>
@@ -106,7 +102,10 @@ export const SettingSlider = ({
           // available to any caller that has no readout of its own.
           valueLabelDisplay="off"
           disabled={disabled}
-          ariaLabel={ariaLabel}
+          // The name comes from the visible heading, not from a separate string.
+          // A second name is how "Dim audio while dictating" and "Dictation
+          // audio dim level" end up as the same control described two ways.
+          ariaLabelledBy={titleId}
           ariaDescribedBy={descriptionId}
         />
       </Box>

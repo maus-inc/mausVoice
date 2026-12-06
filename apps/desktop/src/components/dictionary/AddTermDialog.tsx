@@ -95,6 +95,127 @@ const ReplacementFields = ({
  * pasted) and mixing them into the markup made a single function the most
  * complex one in the file. The dialog keeps only layout.
  */
+/**
+ * The mode switch and its explanation.
+ *
+ * It was inline in the dialog's return, where it was most of the component's
+ * branching. The two ids are what make the switch legible to a screen reader:
+ * the input is named by the visible label and described by the hint beside it,
+ * so the announcement is "Replacement, swap what you said for the spelling you
+ * want" rather than the bare word the control happens to sit next to.
+ */
+const ReplacementModeToggle = ({
+  checked,
+  onChange,
+  labelId,
+  hintId,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  labelId: string;
+  hintId: string;
+}) => (
+  <FormControlLabel
+    sx={{ mt: 2, ml: 0, width: "100%" }}
+    control={
+      <Switch
+        checked={checked}
+        onChange={(_, next) => onChange(next)}
+        slotProps={{
+          input: {
+            "aria-labelledby": labelId,
+            "aria-describedby": hintId,
+          },
+        }}
+      />
+    }
+    label={
+      <Box>
+        <Typography id={labelId} variant="body2" sx={{ fontWeight: 600 }}>
+          <FormattedMessage defaultMessage="Replacement" />
+        </Typography>
+        <Typography id={hintId} variant="body2" color="text.secondary">
+          <FormattedMessage defaultMessage="Swap what you said for the spelling you want." />
+        </Typography>
+      </Box>
+    }
+  />
+);
+
+/**
+ * The fields for whichever mode is active.
+ *
+ * The two modes ask for different things, so this is the one place the dialog
+ * has to branch. Keeping it out of the dialog body leaves that body reading as
+ * a sequence: explanation, switch, fields, actions.
+ */
+const ModeFields = ({
+  isReplacement,
+  sourceValue,
+  destinationValue,
+  glossaryText,
+  onSourceChange,
+  onDestinationChange,
+  onGlossaryChange,
+}: {
+  isReplacement: boolean;
+  sourceValue: string;
+  destinationValue: string;
+  glossaryText: string;
+  onSourceChange: (value: string) => void;
+  onDestinationChange: (value: string) => void;
+  onGlossaryChange: (value: string) => void;
+}) => {
+  const intl = useIntl();
+  return (
+    <Box sx={{ mt: 2.5 }}>
+      {isReplacement ? (
+        <ReplacementFields
+          sourceValue={sourceValue}
+          destinationValue={destinationValue}
+          onSourceChange={onSourceChange}
+          onDestinationChange={onDestinationChange}
+        />
+      ) : (
+        <TextField
+          autoFocus
+          fullWidth
+          multiline
+          minRows={3}
+          maxRows={8}
+          label={<FormattedMessage defaultMessage="Term or terms" />}
+          placeholder={intl.formatMessage({ defaultMessage: "Enter a term" })}
+          value={glossaryText}
+          onChange={(e) => onGlossaryChange(e.target.value)}
+        />
+      )}
+    </Box>
+  );
+};
+
+/**
+ * "Add", or "Add 3 terms" when a multi-line paste is about to create several.
+ *
+ * The count is the only thing that tells a person what the button will do with
+ * the block of text above it, so it is derived here rather than left to the
+ * button's call site.
+ */
+const AddButtonLabel = ({
+  isReplacement,
+  termCount,
+}: {
+  isReplacement: boolean;
+  termCount: number;
+}) =>
+  !isReplacement && termCount > 1 ? (
+    <FormattedMessage
+      defaultMessage="Add {count} terms"
+      values={{ count: termCount }}
+    />
+  ) : (
+    <FormattedMessage defaultMessage="Add" />
+  );
+
 const useAddTermForm = ({
   open,
   onClose,
@@ -195,9 +316,9 @@ export const AddTermDialog = ({
   onAddGlossaryTerms,
   onAddReplacement,
 }: AddTermDialogProps) => {
-  const intl = useIntl();
   const titleId = useDialogTitleId();
   const replacementId = useId();
+  const replacementHintId = useId();
   const form = useAddTermForm({
     open,
     onClose,
@@ -229,55 +350,22 @@ export const AddTermDialog = ({
           )}
         </Typography>
 
-        <FormControlLabel
-          sx={{ mt: 2, ml: 0, width: "100%" }}
-          control={
-            <Switch
-              checked={form.isReplacement}
-              onChange={(_, checked) => form.setIsReplacement(checked)}
-              slotProps={{ input: { "aria-labelledby": replacementId } }}
-            />
-          }
-          label={
-            <Box>
-              <Typography
-                id={replacementId}
-                variant="body2"
-                sx={{ fontWeight: 600 }}
-              >
-                <FormattedMessage defaultMessage="Replacement" />
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                <FormattedMessage defaultMessage="Swap what you said for the spelling you want." />
-              </Typography>
-            </Box>
-          }
+        <ReplacementModeToggle
+          checked={form.isReplacement}
+          onChange={form.setIsReplacement}
+          labelId={replacementId}
+          hintId={replacementHintId}
         />
 
-        <Box sx={{ mt: 2.5 }}>
-          {form.isReplacement ? (
-            <ReplacementFields
-              sourceValue={form.sourceValue}
-              destinationValue={form.destinationValue}
-              onSourceChange={form.setSourceValue}
-              onDestinationChange={form.setDestinationValue}
-            />
-          ) : (
-            <TextField
-              autoFocus
-              fullWidth
-              multiline
-              minRows={3}
-              maxRows={8}
-              label={<FormattedMessage defaultMessage="Term or terms" />}
-              placeholder={intl.formatMessage({
-                defaultMessage: "Enter a term",
-              })}
-              value={form.glossaryText}
-              onChange={(e) => form.setGlossaryText(e.target.value)}
-            />
-          )}
-        </Box>
+        <ModeFields
+          isReplacement={form.isReplacement}
+          sourceValue={form.sourceValue}
+          destinationValue={form.destinationValue}
+          glossaryText={form.glossaryText}
+          onSourceChange={form.setSourceValue}
+          onDestinationChange={form.setDestinationValue}
+          onGlossaryChange={form.setGlossaryText}
+        />
       </DialogContent>
 
       <DialogActions sx={{ px: 3, pb: 2 }}>
@@ -290,14 +378,10 @@ export const AddTermDialog = ({
           onClick={form.save}
           disabled={!form.canSave}
         >
-          {!form.isReplacement && form.glossaryTerms.length > 1 ? (
-            <FormattedMessage
-              defaultMessage="Add {count} terms"
-              values={{ count: form.glossaryTerms.length }}
-            />
-          ) : (
-            <FormattedMessage defaultMessage="Add" />
-          )}
+          <AddButtonLabel
+            isReplacement={form.isReplacement}
+            termCount={form.glossaryTerms.length}
+          />
         </Button>
       </DialogActions>
     </Dialog>

@@ -12,6 +12,8 @@ import {
 
 // The style builders take resolved values; the component supplies them from the
 // palette. A test passes its own so an expectation never depends on the theme.
+const TEST_SHADOW = "0 1px 3px rgba(26, 23, 18, 0.25)";
+
 const TEST_HALO = {
   hover: "rgba(0, 0, 0, 0.16)",
   active: "rgba(0, 0, 0, 0.22)",
@@ -36,6 +38,7 @@ describe("ElasticSlider thumb centering", () => {
     "#e8e7e4",
     "#fdfbf8",
     TEST_HALO,
+    TEST_SHADOW,
   ) as ThumbSx;
   const thumb = sx["& .MuiSlider-thumb"];
 
@@ -116,19 +119,21 @@ describe("ElasticSlider halo", () => {
 });
 
 describe("ElasticSlider thumb fill", () => {
-  it("is never pure white in either scheme", () => {
+  it("takes the surface token in each real scheme", () => {
     // The old rule hard-coded `#FFFFFF`: in dark it swallowed the rail, and in
-    // light it was a white dot on cream paper.
-    for (const scheme of ["light", "dark"] as const) {
-      const fill = elasticSliderThumbFill({
-        palette: {
-          mode: scheme,
-          level1: "#f0ede8",
-          background: { paper: "#fdfbf8" },
-        },
-      } as never);
-      expect(fill.toLowerCase()).not.toBe("#ffffff");
-      expect(fill.length).toBeGreaterThan(0);
+    // light it was a white dot on cream paper. Both real palettes are checked,
+    // and each is compared to its own `level1`, which is the token the rule is
+    // supposed to read. A previous version fed the same fixture to both
+    // iterations, so a dark-only regression passed.
+    const light = theme.colorSchemes.light?.palette;
+    const dark = theme.colorSchemes.dark?.palette;
+    expect(light?.level1).toBeTruthy();
+    expect(dark?.level1).toBeTruthy();
+    expect(light?.level1).not.toBe(dark?.level1);
+
+    for (const palette of [light!, dark!]) {
+      expect(elasticSliderThumbFill({ palette } as never)).toBe(palette.level1);
+      expect(palette.level1.toLowerCase()).not.toBe("#ffffff");
     }
   });
 });
@@ -139,24 +144,53 @@ describe("ElasticSlider state sizing", () => {
     "#e8e7e4",
     "#fdfbf8",
     TEST_HALO,
-  ) as {
-    "& .MuiSlider-root"?: Record<string, unknown>;
-    "& .MuiSlider-thumb": Record<string, unknown>;
-    "& .Mui-disabled"?: Record<string, unknown>;
-    "& .Mui-focusVisible"?: Record<string, unknown>;
-  };
+    TEST_SHADOW,
+  ) as Record<string, any>;
 
-  it("keeps the thumb's resting diameter on the token, not a literal", () => {
+  it("gives the built thumb the token's diameter, not a literal", () => {
+    // Asserting the constant alone would pass if the builder stopped using it.
     expect(ELASTIC_THUMB_SIZE).toBe(16);
+    const thumb = sx["& .MuiSlider-thumb"] as {
+      width?: unknown;
+      height?: unknown;
+    };
+    expect(thumb.width).toBe(ELASTIC_THUMB_SIZE);
+    expect(thumb.height).toBe(ELASTIC_THUMB_SIZE);
   });
 
-  it("renders a real focus ring rather than relying on hover", () => {
-    const ring = JSON.stringify(sx);
-    expect(ring).toContain("Mui-focusVisible");
+  it("draws a real focus ring, with a visible box-shadow", () => {
+    // The selector name alone proves nothing: an empty rule keeps it and loses
+    // the treatment. The declaration is what a keyboard user sees.
+    const thumb = sx["& .MuiSlider-thumb"] as Record<string, any>;
+    const focusShadow = String(thumb["&.Mui-focusVisible"]?.boxShadow ?? "");
+    expect(focusShadow).toContain("0 0 0 3px");
+    expect(focusShadow).toContain(TEST_HALO.focus);
   });
 
-  it("states the disabled treatment explicitly", () => {
-    expect(JSON.stringify(sx)).toContain("Mui-disabled");
+  it("recedes the disabled control instead of leaving it at full strength", () => {
+    const thumb = sx["& .MuiSlider-thumb"] as Record<string, any>;
+    // No halo when inert, and the thumb itself dimmed rather than just the rail.
+    expect(thumb["&.Mui-disabled"]?.boxShadow).toBe("none");
+    expect(Number(thumb["&.Mui-disabled"]?.opacity)).toBeLessThan(1);
+
+    const rail = sx["&.Mui-disabled .MuiSlider-rail"] as Record<
+      string,
+      unknown
+    >;
+    const track = sx["&.Mui-disabled .MuiSlider-track"] as Record<
+      string,
+      unknown
+    >;
+    expect(Number(rail.opacity)).toBeLessThan(1);
+    expect(Number(track.opacity)).toBeLessThan(Number(rail.opacity));
+    // Hover must not re-inflate a control that cannot move.
+    const disabledHover = sx as Record<string, any>;
+    const disabledHoverRule =
+      disabledHover[
+        "&.Mui-disabled:hover .MuiSlider-rail, &.Mui-disabled:hover .MuiSlider-track"
+      ];
+    const resting = sx["& .MuiSlider-rail"] as Record<string, unknown>;
+    expect(disabledHoverRule.height).toBe(resting.height);
   });
 });
 

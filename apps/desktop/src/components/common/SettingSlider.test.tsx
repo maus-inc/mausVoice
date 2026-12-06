@@ -30,7 +30,6 @@ it("names the slider, describes it, and keeps the bubble off the helper text", (
             description="Lower the volume of the click the pill makes."
             value={0.35}
             onCommit={onCommit}
-            ariaLabel="Pill click volume"
           />
         </IntlProvider>,
       ),
@@ -42,7 +41,12 @@ it("names the slider, describes it, and keeps the bubble off the helper text", (
       '.MuiSlider-root input[type="range"]',
     )!;
     expect(slider).not.toBeNull();
-    expect(slider.getAttribute("aria-label")).toBe("Pill click volume");
+    // The name comes from the visible heading, so the two cannot disagree.
+    expect(
+      document.getElementById(slider.getAttribute("aria-labelledby") ?? "")
+        ?.textContent,
+    ).toBe("Pill click volume");
+    expect(slider.getAttribute("aria-label")).toBeNull();
     expect(slider.getAttribute("aria-valuetext")).toBe("35%");
 
     // The explanation owns `aria-describedby`, so the control is announced with

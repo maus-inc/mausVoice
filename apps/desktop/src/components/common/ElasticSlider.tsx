@@ -9,6 +9,7 @@ import {
 import { motion, useReducedMotion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
+import { sliderThumb } from "../../styles/shadows";
 import {
   type SliderCommitQueue,
   createSliderCommitQueue,
@@ -30,6 +31,8 @@ export type ElasticSliderProps = {
   valueLabelDisplay?: SliderProps["valueLabelDisplay"];
   valueLabelFormat?: (value: number) => string;
   ariaLabel?: string;
+  /** Id of the visible text that names the control, wired to `aria-labelledby`. */
+  ariaLabelledBy?: string;
   /** Id of the text that explains the control, wired to `aria-describedby`. */
   ariaDescribedBy?: string;
   disabled?: boolean;
@@ -113,7 +116,6 @@ export const elasticSliderHalo = (chromeRgb: string): ElasticSliderHalo => ({
 });
 
 /** Hairline under the thumb, the only shadow the control needs. */
-const ELASTIC_THUMB_SHADOW = "0 1px 3px rgba(0, 0, 0, 0.25)";
 
 /**
  * How far an inert slider's rail and fill recede.
@@ -132,6 +134,7 @@ export const buildElasticSliderSx = (
   rail: string,
   thumbFill: string,
   halo: ElasticSliderHalo,
+  thumbShadow: string,
 ): SxProps<Theme> => ({
   "& .MuiSlider-rail": {
     height: ELASTIC_TRACK_HEIGHT,
@@ -152,21 +155,21 @@ export const buildElasticSliderSx = (
     height: ELASTIC_THUMB_SIZE,
     backgroundColor: thumbFill,
     border: `${ELASTIC_THUMB_RING}px solid ${fill}`,
-    boxShadow: ELASTIC_THUMB_SHADOW,
+    boxShadow: thumbShadow,
     transition: [
       cssTransition("transform", duration.fast, easeOutQuint),
       cssTransition("box-shadow", duration.fast, easeOutQuint),
     ].join(", "),
     "&:hover": {
       transform: `${THUMB_CENTER_TRANSFORM} scale(1.15)`,
-      boxShadow: `${ELASTIC_THUMB_SHADOW}, 0 0 0 6px ${halo.hover}`,
+      boxShadow: `${thumbShadow}, 0 0 0 6px ${halo.hover}`,
     },
     "&.Mui-active": {
       transform: `${THUMB_CENTER_TRANSFORM} scale(1.25)`,
-      boxShadow: `${ELASTIC_THUMB_SHADOW}, 0 0 0 8px ${halo.active}`,
+      boxShadow: `${thumbShadow}, 0 0 0 8px ${halo.active}`,
     },
     "&.Mui-focusVisible": {
-      boxShadow: `${ELASTIC_THUMB_SHADOW}, 0 0 0 3px ${halo.focus}`,
+      boxShadow: `${thumbShadow}, 0 0 0 3px ${halo.focus}`,
     },
     // MUI dims the whole control through one `opacity`, which left the thumb
     // and the fill just as saturated while the track refused to move. The
@@ -250,11 +253,81 @@ const elasticSliderPaint = (theme: Theme) => ({
   bubble: theme.vars?.palette.text.primary ?? theme.palette.text.primary,
   bubbleText:
     theme.vars?.palette.background.paper ?? theme.palette.background.paper,
+  // Shadow colours live in `styles/shadows.ts`; light tints with warm ink and
+  // dark with neutral black, so the thumb's edge does not read cool on cream.
+  thumbShadow:
+    theme.palette.mode === "dark" ? sliderThumb.dark : sliderThumb.light,
 });
 
-/** Everything the commit queue needs from the component, named once. */
-type CommitQueueWiring = {
-  value: number;
+/**
+ * The save side of the slider: one queue per mounted slider, created on first
+ * use, plus the interaction counter that decides whether a rollback is still
+ * wanted.
+ *
+ * The counter lives here and is handed back to the component. It has to be one
+ * ref, not two: the component increments it on every drag and the queue compares
+ * against it when a commit settles. When those were separate refs the queue
+ * always compared against zero, so a cancelled save could not roll back.
+ *
+ * The callbacks are read through refs that a commit-phase effect refreshes, so a
+ * parent that swaps `onCommit` while the slider stays mounted is honoured; the
+ * queue itself is created once and would otherwise capture the first handlers
+ * forever.
+ */
+/**
+ * The attributes the inner range input carries.
+ *
+ * Two rules, both about not saying the same thing twice. A visible label wins
+ * over a string: it is the text the person can point at, so the spoken name and
+ * the drawn name cannot diverge later. And the value text is only emitted when
+ * there is a formatter, because MUI already announces the raw value otherwise.
+ */
+const inputAccessibilityProps = ({
+  ariaLabel,
+  ariaLabelledBy,
+  ariaDescribedBy,
+  valueLabelFormat,
+  dragValue,
+}: {
+  ariaLabel: string | undefined;
+  ariaLabelledBy: string | undefined;
+  ariaDescribedBy: string | undefined;
+  valueLabelFormat: ((value: number) => string) | undefined;
+  dragValue: number;
+}) => ({
+  "aria-label": ariaLabelledBy ? undefined : ariaLabel,
+  "aria-labelledby": ariaLabelledBy,
+  "aria-describedby": ariaDescribedBy,
+  "aria-valuetext": valueLabelFormat ? valueLabelFormat(dragValue) : undefined,
+});
+
+/**
+ * MUI hands back a number or a one-element range, depending on whether the
+ * slider is a range. Both handlers had the same ternary; one helper means the
+ * fallback to the current value is decided in one place.
+ */
+const sliderValueOf = (next: number | number[], fallback: number): number =>
+  typeof next === "number" ? next : (next[0] ?? fallback);
+
+/**
+ * The queue's handlers, built outside the hook.
+ *
+ * They were inline in `getCommitQueue`, three closures deep inside the hook that
+ * owns them, which is where the slider's complexity budget went. Nothing in them
+ * needs the closure: each one reaches its state through a ref that the hook
+ * already threads in, so naming them at module scope costs nothing and leaves the
+ * hook readable.
+ */
+const queueHandlers = ({
+  mountedRef,
+  draggingRef,
+  savedValueRef,
+  onCommitRef,
+  onChangeDisplayRef,
+  setDragValue,
+  setSettled,
+  interactionRef,
+}: {
   mountedRef: React.RefObject<boolean>;
   draggingRef: React.RefObject<boolean>;
   savedValueRef: React.RefObject<number>;
@@ -262,17 +335,32 @@ type CommitQueueWiring = {
   onChangeDisplayRef: React.RefObject<((value: number) => void) | undefined>;
   setDragValue: (value: number) => void;
   setSettled: React.Dispatch<React.SetStateAction<number>>;
-};
+  interactionRef: React.RefObject<number>;
+}) => ({
+  runCommit: (nextValue: number) => onCommitRef.current(nextValue),
+  onRollback: (interaction: number) => {
+    // A rollback only applies if nothing has moved since: the slider is still
+    // mounted, this is the newest interaction, and the hand is off the thumb.
+    // Any of those going stale means the person has taken over, so the saved
+    // value would be the wrong thing to snap back to.
+    if (
+      !mountedRef.current ||
+      interaction !== interactionRef.current ||
+      draggingRef.current
+    ) {
+      return;
+    }
+    const saved = savedValueRef.current;
+    setDragValue(saved);
+    onChangeDisplayRef.current?.(saved);
+  },
+  onSettled: () => {
+    if (mountedRef.current) {
+      setSettled((count) => count + 1);
+    }
+  },
+});
 
-/**
- * The save side of the slider, created on first use.
- *
- * This was inline in the component and made it the most complex function in the
- * file. Pulling it out is not cosmetic: the rollback rule (ignore a settle that
- * belongs to a superseded interaction, or one that lands while the person is
- * still dragging) is the part most likely to be broken by a later edit, so it
- * now sits in one named place with its own refs.
- */
 const useSliderCommitQueue = ({
   value,
   mountedRef,
@@ -282,7 +370,16 @@ const useSliderCommitQueue = ({
   onChangeDisplayRef,
   setDragValue,
   setSettled,
-}: CommitQueueWiring) => {
+}: {
+  value: number;
+  mountedRef: React.RefObject<boolean>;
+  draggingRef: React.RefObject<boolean>;
+  savedValueRef: React.RefObject<number>;
+  onCommitRef: React.RefObject<(value: number) => void | Promise<void>>;
+  onChangeDisplayRef: React.RefObject<((value: number) => void) | undefined>;
+  setDragValue: (value: number) => void;
+  setSettled: React.Dispatch<React.SetStateAction<number>>;
+}) => {
   const interactionRef = useRef(0);
   const commitQueueRef = useRef<SliderCommitQueue | null>(null);
 
@@ -297,29 +394,23 @@ const useSliderCommitQueue = ({
     };
   }, [mountedRef]);
 
-  return () => {
-    commitQueueRef.current ??= createSliderCommitQueue({
-      runCommit: (nextValue) => onCommitRef.current(nextValue),
-      onRollback: (interaction) => {
-        if (
-          !mountedRef.current ||
-          interaction !== interactionRef.current ||
-          draggingRef.current
-        ) {
-          return;
-        }
-        const saved = savedValueRef.current;
-        setDragValue(saved);
-        onChangeDisplayRef.current?.(saved);
-      },
-      onSettled: () => {
-        if (mountedRef.current) {
-          setSettled((count) => count + 1);
-        }
-      },
-    });
+  const getCommitQueue = () => {
+    commitQueueRef.current ??= createSliderCommitQueue(
+      queueHandlers({
+        mountedRef,
+        draggingRef,
+        savedValueRef,
+        onCommitRef,
+        onChangeDisplayRef,
+        setDragValue,
+        setSettled,
+        interactionRef,
+      }),
+    );
     return commitQueueRef.current;
   };
+
+  return { interactionRef, getCommitQueue };
 };
 
 export const ElasticSlider = ({
@@ -331,6 +422,7 @@ export const ElasticSlider = ({
   valueLabelDisplay = "auto",
   valueLabelFormat,
   ariaLabel,
+  ariaLabelledBy,
   ariaDescribedBy,
   disabled = false,
   onChangeDisplay,
@@ -348,8 +440,7 @@ export const ElasticSlider = ({
   const savedValueRef = useRef(value);
   const onCommitRef = useRef(onCommit);
   const onChangeDisplayRef = useRef(onChangeDisplay);
-  const interactionRef = useRef(0);
-  const getCommitQueue = useSliderCommitQueue({
+  const { interactionRef, getCommitQueue } = useSliderCommitQueue({
     value,
     mountedRef,
     draggingRef,
@@ -358,6 +449,14 @@ export const ElasticSlider = ({
     onChangeDisplayRef,
     setDragValue,
     setSettled,
+  });
+
+  // A parent may replace these while the slider stays mounted; the queue reads
+  // them through refs, so they have to be refreshed in the commit phase rather
+  // than captured on first render.
+  useEffect(() => {
+    onCommitRef.current = onCommit;
+    onChangeDisplayRef.current = onChangeDisplay;
   });
 
   const paint = elasticSliderPaint(theme);
@@ -370,7 +469,7 @@ export const ElasticSlider = ({
   }, [value, settled, onChangeDisplay]);
 
   const handleChange: SliderProps["onChange"] = (_event, next) => {
-    const nextValue = typeof next === "number" ? next : (next[0] ?? value);
+    const nextValue = sliderValueOf(next, value);
     draggingRef.current = true;
     interactionRef.current += 1;
     setDragValue(nextValue);
@@ -378,7 +477,7 @@ export const ElasticSlider = ({
   };
 
   const handleCommit: SliderProps["onChangeCommitted"] = (_event, next) => {
-    const nextValue = typeof next === "number" ? next : (next[0] ?? value);
+    const nextValue = sliderValueOf(next, value);
     draggingRef.current = false;
     setDragValue(nextValue);
     const commitQueue = getCommitQueue();
@@ -415,13 +514,13 @@ export const ElasticSlider = ({
         // through `slotProps.input` keeps the name on one node instead of
         // leaving a duplicate label on the decorative wrapper.
         slotProps={{
-          input: {
-            "aria-label": ariaLabel,
-            "aria-describedby": ariaDescribedBy,
-            "aria-valuetext": valueLabelFormat
-              ? valueLabelFormat(dragValue)
-              : undefined,
-          },
+          input: inputAccessibilityProps({
+            ariaLabel,
+            ariaLabelledBy,
+            ariaDescribedBy,
+            valueLabelFormat,
+            dragValue,
+          }),
         }}
         sx={
           [
@@ -430,8 +529,13 @@ export const ElasticSlider = ({
               paint.rail,
               paint.thumbFill,
               paint.halo,
+              paint.thumbShadow,
             ),
             buildElasticSliderValueLabelSx(paint.bubble, paint.bubbleText),
+            // Caller overrides go last so they win, and on the slider rather
+            // than only on the wrapper, which is where the track and thumb
+            // classes hang.
+            ...(Array.isArray(sx) ? sx : [sx]),
           ] as SxProps<Theme>
         }
       />

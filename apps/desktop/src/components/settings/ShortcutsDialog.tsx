@@ -193,7 +193,12 @@ export const ShortcutsDialog = () => {
               the outline, so the group heading below it is subordinate to the
               title rather than to a nested h6, the way DeleteAccountDialog
               marks its own title. */}
-          <Typography id={titleId} variant="h6" component="div">
+          <Typography
+            id={titleId}
+            variant="h6"
+            component="div"
+            sx={{ fontWeight: 600 }}
+          >
             <FormattedMessage defaultMessage="Keyboard shortcuts" />
           </Typography>
           <Typography id={descriptionId} variant="body2" color="textSecondary">

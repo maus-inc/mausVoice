@@ -10,7 +10,7 @@ Accent-filled slider with a blooming thumb and 1:1 drag tracking (local drag val
 
 ## Visual tokens
 
-Rail/track 4px radius 99 (rail level3, track blue, no border) → 6px on container hover (160ms easeOut). Thumb 16px white circle, 2px blue ring, `0 1px 3px rgba(0,0,0,.25)`; hover scale 1.15 + 6px blue 14% halo; drag scale 1.25 + 8px blue 18% halo; focus-visible 3px blue 40% ring. Thumb transforms must re-compose `translate(-50%,-50%)` (THUMB_CENTER_TRANSFORM).
+Rail/track 4px radius 99 (rail level3, track chrome accent, no border) → 6px on container hover (160ms easeOut), suppressed while disabled. Thumb 16px, filled with `level1` (never a literal white), 2px chrome ring, shadow from `sliderThumb` in `styles/shadows.ts`; hover scale 1.15 + 6px halo; drag scale 1.25 + 8px halo; focus-visible 3px halo. Halos are `rgba()` over the `chromeRgb` channel token because WebKitGTK drops `color-mix()` inside `box-shadow`. Thumb transforms must re-compose `translate(-50%,-50%)` (THUMB_CENTER_TRANSFORM). Disabled: rail 0.7, track 0.45, thumb inert with no halo, cursor not-allowed.
 
 ## Motion
 
@@ -22,7 +22,7 @@ default / hover / drag / keyboard / focus-visible / disabled (MUI) / value-label
 
 ## Accessibility
 
-MUI Slider semantics: `aria-label` prop, arrow-key support, value text via valueLabelFormat. onCommit (not onChange) persists — screen-reader announcements follow MUI value text.
+MUI Slider semantics on the inner range input: named by `aria-labelledby` (the visible heading) or `aria-label`, described by `aria-describedby`, arrow-key support, value text via valueLabelFormat. `onCommit` (not `onChange`) persists. When a readout is printed beside the name, the floating value bubble is off so it cannot cover the helper text.
 
 ## Live-spec mapping
 

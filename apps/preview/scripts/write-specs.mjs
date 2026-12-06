@@ -299,7 +299,7 @@ Track + thumb radii live (derived theme → every Switch).
 Accent-filled slider with a blooming thumb and 1:1 drag tracking (local drag value; \`onCommit\` on release/keyboard).
 
 ## Visual tokens
-Rail/track 4px radius 99 (rail level3, track blue, no border) → 6px on container hover (160ms easeOut). Thumb 16px white circle, 2px blue ring, \`0 1px 3px rgba(0,0,0,.25)\`; hover scale 1.15 + 6px blue 14% halo; drag scale 1.25 + 8px blue 18% halo; focus-visible 3px blue 40% ring. Thumb transforms must re-compose \`translate(-50%,-50%)\` (THUMB_CENTER_TRANSFORM).
+Rail/track 4px radius 99 (rail level3, track chrome accent, no border) → 6px on container hover (160ms easeOut), suppressed while disabled. Thumb 16px, filled with \`level1\` (never a literal white), 2px chrome ring, shadow from \`sliderThumb\` in \`styles/shadows.ts\`; hover scale 1.15 + 6px halo; drag scale 1.25 + 8px halo; focus-visible 3px halo. Halos are \`rgba()\` over the \`chromeRgb\` channel token because WebKitGTK drops \`color-mix()\` inside \`box-shadow\`. Thumb transforms must re-compose \`translate(-50%,-50%)\` (THUMB_CENTER_TRANSFORM). Disabled: rail 0.7, track 0.45, thumb inert with no halo, cursor not-allowed.
 
 ## Motion
 Thumb transform/shadow 160ms easeOut; container \`whileTap: scale 1.015\` spring {500, 30} — static plain div under reduced motion.
@@ -308,7 +308,7 @@ Thumb transform/shadow 160ms easeOut; container \`whileTap: scale 1.015\` spring
 default / hover / drag / keyboard / focus-visible / disabled (MUI) / value-label auto.
 
 ## Accessibility
-MUI Slider semantics: \`aria-label\` prop, arrow-key support, value text via valueLabelFormat. onCommit (not onChange) persists — screen-reader announcements follow MUI value text.
+MUI Slider semantics on the inner range input: named by \`aria-labelledby\` (the visible heading) or \`aria-label\`, described by \`aria-describedby\`, arrow-key support, value text via valueLabelFormat. \`onCommit\` (not \`onChange\`) persists. When a readout is printed beside the name, the floating value bubble is off so it cannot cover the helper text.
 
 ## Live-spec mapping
 Patch-only (sx builder in the component). Persist: edit \`ElasticSlider.tsx\` → the two settings dialogs.
@@ -434,7 +434,7 @@ Width live (recreated). Pulse + commit logic patch-only: edit \`HotKey.tsx\` →
 Modal surface with optional close affordance in the title row.
 
 ## Visual tokens
-Paper: level1, no image, radius 18, hairline, premiumSurface.hover. Actions: padding 24/16/16. TitleWithClose: flex row, gap 1, small IconButton ml auto, aria “Close”, CloseIcon small.
+Paper: level1, no image, radius \`theme.shape.borderRadius\` (14; the ladder is 7/14/28/999), hairline, premiumSurface.hover. A large chrome dialog uses \`chromeDialogPaperSx\` at 2x the token (28). Actions: padding 24/16/16. TitleWithClose: flex row, gap 1, small IconButton ml auto, aria “Close”, CloseIcon small.
 
 ## Motion
 MUI dialog enter/exit (theme durations entering 250 / leaving 180).
@@ -446,7 +446,7 @@ open / closed / backdrop-click + Esc (MUI) / focus trap / dividers content.
 MUI modal semantics: focus trap, Esc, aria-labelledby via DialogTitle, labelled close button.
 
 ## Live-spec mapping
-Dialog radius live (MuiDialog paper slot → every dialog).
+Dialog radius live (MuiDialog paper slot → every dialog; theme.shape.borderRadius is the single source).
 `,
   ],
   [

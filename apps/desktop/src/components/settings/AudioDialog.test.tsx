@@ -41,15 +41,27 @@ describe("AudioDialog", () => {
       const input = document.querySelector<HTMLInputElement>(
         '[role="dialog"] input[type="checkbox"]',
       );
+      // Each slider is named by its own visible heading, so the spoken name and
+      // the drawn name cannot drift apart.
+      const namedSlider = (heading: string) => {
+        const input = [
+          ...document.querySelectorAll<HTMLInputElement>(
+            '[role="dialog"] .MuiSlider-root input[type="range"]',
+          ),
+        ].find(
+          (el) =>
+            document.getElementById(el.getAttribute("aria-labelledby") ?? "")
+              ?.textContent === heading,
+        );
+        return input;
+      };
       expect(
-        document
-          .querySelector('[aria-label="Pill click volume"]')
-          ?.getAttribute("aria-valuetext"),
+        namedSlider("Pill click volume")?.getAttribute("aria-valuetext"),
       ).toBe("35%");
       expect(
-        document
-          .querySelector('[aria-label="Dictation audio dim level"]')
-          ?.getAttribute("aria-valuetext"),
+        namedSlider("Dim audio while dictating")?.getAttribute(
+          "aria-valuetext",
+        ),
       ).toBe("100%");
       expect(input).not.toBeNull();
       const content = document.querySelector<HTMLElement>(

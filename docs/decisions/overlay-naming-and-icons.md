@@ -8,13 +8,30 @@ person inherits the finding rather than the symptom.
 
 **Dialog naming.** A dialog that renders `DialogTitleWithClose` is labelled, and
 `useDialogTitleId` keeps one id flowing from the close button to the title to the
-dialog's `aria-labelledby`. The audit found dialogs outside that component that
-render their heading as plain text inside `DialogContent`, so the dialog had no
-accessible name at all, and a few that generate their own id locally and get it
-right. The gap is not "no `aria-labelledby` in the source"; MUI wires
-`aria-labelledby` automatically from a `DialogTitle` child, and the audit's first
-pass mistook the absence for the defect. The real gap is a heading that is not a
-`DialogTitle` and not named by the shared id.
+dialog's `aria-labelledby`.
+
+The gap is *not* "no `aria-labelledby` in the source", and the audit's first pass
+got this wrong in a way worth recording. MUI's `Dialog` generates an id, puts it
+in context as `titleId`, and `DialogTitle` defaults its own `id` to that value
+(`Dialog.js` builds the context, `DialogTitle.js` reads it). A bare
+`<Dialog><DialogTitle>` therefore already names itself. Rendering one against
+this version and reading the role element confirms it: `aria-labelledby` is set
+and resolves to the title's text. Measuring it stopped a change that would have
+added a redundant id to twenty dialogs, threaded a `useDialogTitleId` hook into
+each, and claimed an accessibility fix that fixed nothing.
+
+The real gap is a dialog where none of the three routes applies: a heading that
+is not a `DialogTitle` child (nothing to auto-wire), no `aria-labelledby` passed
+explicitly, and no `aria-label`. `SignInAccountStep`'s email dialog was that
+case: it renders `LoginForm` directly under `DialogContent` and had no title at
+all. It now renders `DialogTitleWithClose` with the shared id, so the visible
+heading and the spoken name are the same string.
+
+The invariant is enforced rather than remembered: `dialog-accessible-name.test.ts`
+walks every component that renders a `Dialog` and requires one of the three
+routes, plus a second check that an explicit `aria-labelledby` points at an id
+the same file renders, because a dangling reference resolves to an empty name
+while reading as if it were handled.
 
 **Icons.** The design baseline is Lucide at 1.9 stroke, sized 22/20/18/16. The
 audit found roughly fourteen sites importing `@mui/icons-material`, which draws at
@@ -23,15 +40,26 @@ English in the source rather than through `react-intl`.
 
 ## Decision
 
-`DialogTitleWithClose` and `useDialogTitleId` are the only way a dialog names
-itself. A dialog that cannot use the component still has to pass the shared id to
-`aria-labelledby`; a locally generated id is not a second pattern, it is the same
-pattern and should be folded into the helper when the file is next touched.
+A dialog names itself by exactly one of three routes, in this order of
+preference: a `DialogTitle` child (MUI wires it, no id in the call site); a
+`DialogTitleWithClose` child plus `useDialogTitleId` when the dialog also needs a
+close affordance; `aria-labelledby` on the `Dialog` with the id rendered by hand
+when the title cannot be a `DialogTitle`. `aria-label` is the last resort for a
+dialog with no visible heading at all. A title rendered as plain text under
+`DialogContent` is the pattern that leaves a dialog unnamed, and it is what
+`SignInAccountStep` did.
 
 New icon usage is Lucide, imported per icon, with `strokeWidth={1.9}` unless the
 size makes that weight too heavy. `@mui/icons-material` stays in the dependency
 tree because swapping every icon is a separate piece of work with its own visual
 diff, but no new site is added.
+
+That "no new site" rule is not an aspiration, and the five files above are the
+exact scope of the exception rather than a count that happens to be five. The
+exception is the *files*, not the import: touching one of those five surfaces for
+another reason is the moment to convert it, and a sixth file acquiring the import
+is the failure. Nothing enforces this yet, which is why it is written down here as
+a named list instead of described as a trend.
 
 `aria-label` never carries an English literal. It goes through `intl.formatMessage`,
 or the control is named by visible text.
@@ -44,9 +72,42 @@ shape the remaining files have to take, so the next pass is mechanical instead o
 an audit: for each dialog, does its heading reach `aria-labelledby`; for each
 icon, is it Lucide and is its label translated.
 
+## What the audit actually found, per surface
+
+The complaint this replaces was fair: a decision record that says "the remaining
+files have to take the shape below" is a plan, not a result. This is the result,
+measured from the tree by walking every component that renders a `Dialog` rather
+than by sampling. Thirty-three files.
+
+Twenty-eight are clean on both counts. Five still import `@mui/icons-material`
+and no Lucide equivalent:
+
+| Surface | Finding | Severity |
+| --- | --- | --- |
+| `dashboard/UpdateDialog.tsx` | MUI icons | low |
+| `dashboard/PermissionsDialog.tsx` | MUI icons | low |
+| `dashboard/FeatureReleaseDialog.tsx` | MUI icons | low |
+| `styling/StylingDialog.tsx` | MUI icons | low |
+| `transcriptions/TranscriptionDetailsDialog.tsx` | MUI icons | low |
+
+Low, not high, and deliberately left: swapping a glyph family changes every one
+of those surfaces visually, which belongs in its own diff where the before and
+after can be reviewed as pictures. Adding it here would have put an unrelated
+visual change inside a layout audit. The rule that stops the number growing is
+in the next section.
+
+Typography was the other measured defect. Five dialogs rendered their heading as
+a nested `variant="h6"` inside `DialogTitle`, which draws the same words a step
+smaller than every other dialog title. Three were changed: `ChangePasswordDialog`
+and `DeleteAccountDialog` now let `DialogTitle` set the type (the second keeps the
+destructive colour, which is its actual signal), and `PermissionsDialog` and
+`TranscriptionsPage` use `subtitle1`, which is the step their context wants.
+`ShortcutsDialog` keeps `h6` because it is a group heading under the title rather
+than the title, and now carries the weight that marks it as one.
+
 The audit's own acceptance criteria covered the overlays named in issue #437:
 `AddTermDialog` now uses Lucide throughout and its two fields are named by visible
 labels, and `AudioDialog` is fully named, including the sliders and the switch's
-title and description. The remaining dialog files are listed in the pull request
-with the count the audit measured, so the gap is a number the reviewer can check
-rather than an impression.
+title and description. The count is no longer carried in the pull request alone:
+the per-surface table above is in this file, so the gap is checkable after the
+pull request is closed rather than only while it is open.

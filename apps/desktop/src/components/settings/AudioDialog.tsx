@@ -7,7 +7,7 @@ import {
   Switch,
 } from "@mui/material";
 import { ChangeEvent, useId } from "react";
-import { FormattedMessage, useIntl } from "react-intl";
+import { FormattedMessage } from "react-intl";
 import {
   setDictationAudioDim,
   setInteractionChimeEnabled,
@@ -39,7 +39,6 @@ const THOCK_STEP = 0.05;
  * than floating at the end of the track.
  */
 export const AudioDialog = () => {
-  const intl = useIntl();
   const titleId = useDialogTitleId();
   const feedbackId = useId();
   const [
@@ -128,7 +127,7 @@ export const AudioDialog = () => {
               // Scoped to the pill's own click. The start and stop recording
               // clips go through `play_audio`, which plays at full volume; only
               // the pill thock path reads `interactionFeedbackVolume`.
-              <FormattedMessage defaultMessage="Lower the volume of the click the pill makes when you press it, or turn the click off entirely." />
+              <FormattedMessage defaultMessage="Lower the volume of the click the pill makes when you press it. Switch interaction feedback off above to stop it entirely." />
             }
             value={interactionFeedbackVolume}
             onCommit={setInteractionFeedbackVolume}
@@ -136,9 +135,6 @@ export const AudioDialog = () => {
             max={THOCK_MAX_VOLUME}
             step={THOCK_STEP}
             disabled={!playInteractionChime}
-            ariaLabel={intl.formatMessage({
-              defaultMessage: "Pill click volume",
-            })}
           />
         </Box>
         <Box sx={{ mt: 4 }}>
@@ -154,9 +150,6 @@ export const AudioDialog = () => {
             min={0}
             max={1}
             step={0.05}
-            ariaLabel={intl.formatMessage({
-              defaultMessage: "Dictation audio dim level",
-            })}
           />
         </Box>
       </DialogContent>

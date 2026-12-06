@@ -6,14 +6,13 @@ import { theme } from "./theme";
  * that holds a row of content (dialogs, popovers, inputs, cards), 28 for the
  * large chrome dialogs, 999 for pills.
  *
- * The trap these guard against is MUI's shape scale. A bare number written into
- * a themed `styleOverrides` slot is multiplied by `theme.shape.borderRadius`
- * when it is not 0-1, so `borderRadius: 1.5` on a paper rendered 21px and a
- * literal `14` would render 196px. A slot radius therefore has to be either
- * the shape token itself or an explicit pixel string. Both overlays below had
- * the bug at once: the theme slot and the menu's own override both asked for
- * 1.5, and the two layers agreed on the wrong value, which is why the menu
- * paper's corners were tighter than the 14px rows inside it.
+ * Two different paths can go wrong here. MUI multiplies a numeric `borderRadius`
+ * in the `sx` prop by `theme.shape.borderRadius` (14 here), so
+ * `sx={{ borderRadius: 1.5 }}` renders 21px; that is what the menu paper and the
+ * context menu did. A `styleOverrides` slot is NOT multiplied, so a bare number
+ * there is taken at face value: `18` was simply a rung the ladder does not have,
+ * and `14` was a duplicate of the shape token that could drift from it. Both
+ * slots therefore have to resolve to the token, which is what these assert.
  */
 type Slot = (props: { theme: typeof theme }) => { borderRadius?: unknown };
 
@@ -64,15 +63,21 @@ describe("tooltip surface", () => {
   };
   const tooltip = override?.styleOverrides?.tooltip?.({ theme });
 
-  it("does not fall back to MUI's stock grey", () => {
-    // `rgba(97, 97, 97, 0.92)` was the value in both schemes.
+  it("takes its background from the palette's ink, not MUI's stock grey", () => {
+    // Both the rejection and the identity are asserted: `transparent` would
+    // satisfy a not-equal check while leaving no chip at all.
     expect(String(tooltip?.backgroundColor)).not.toContain("97, 97, 97");
-    expect(tooltip?.backgroundColor).toBeTruthy();
+    expect(tooltip?.backgroundColor).toBe(
+      theme.vars?.palette.text.primary ?? theme.palette.text.primary,
+    );
   });
 
-  it("draws its text from the palette rather than stock white", () => {
-    expect(tooltip?.color).toBeTruthy();
-    expect(String(tooltip?.color)).not.toBe("#fff");
+  it("draws its text from the scheme's paper, not stock white", () => {
+    expect(tooltip?.color).toBe(
+      theme.vars?.palette.background.paper ?? theme.palette.background.paper,
+    );
+    // The two must be different surfaces, or the text would be invisible.
+    expect(tooltip?.color).not.toBe(tooltip?.backgroundColor);
   });
 
   it("keeps the arrow on the same ink as the bubble", () => {
