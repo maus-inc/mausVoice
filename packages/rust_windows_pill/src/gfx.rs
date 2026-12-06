@@ -382,9 +382,7 @@ impl Gfx {
                 }
             }
             self.current_transform = state.transform;
-            unsafe {
-                self.rt.SetTransform(&self.current_transform);
-            }
+            self.flush_transform();
             // Closing a clip releases what this frame left out: nothing. Routed
             // through a function so the rule has one statement rather than an absence
             // here, because the absence is what regressed -- subtracting
@@ -395,26 +393,31 @@ impl Gfx {
         }
     }
 
-    pub(crate) fn translate(&mut self, dx: f64, dy: f64) {
-        self.current_transform =
-            Matrix3x2::translation(dx as f32, dy as f32) * self.current_transform;
+    /// Push `current_transform` to the target.
+    ///
+    /// Every transform change in this file ends here, because the target keeps its
+    /// own copy: updating the Rust field alone would leave Direct2D drawing with the
+    /// previous matrix. One statement rather than four keeps that true.
+    fn flush_transform(&self) {
         unsafe {
             self.rt.SetTransform(&self.current_transform);
         }
+    }
+
+    pub(crate) fn translate(&mut self, dx: f64, dy: f64) {
+        self.current_transform =
+            Matrix3x2::translation(dx as f32, dy as f32) * self.current_transform;
+        self.flush_transform();
     }
 
     pub(crate) fn scale(&mut self, sx: f64, sy: f64) {
         self.current_transform = Matrix3x2::scale(sx as f32, sy as f32) * self.current_transform;
-        unsafe {
-            self.rt.SetTransform(&self.current_transform);
-        }
+        self.flush_transform();
     }
 
     pub(crate) fn scale_around(&mut self, cx: f64, cy: f64, sx: f64, sy: f64) {
         self.current_transform = centered_scale(self.current_transform, cx, cy, sx, sy);
-        unsafe {
-            self.rt.SetTransform(&self.current_transform);
-        }
+        self.flush_transform();
     }
 
     pub(crate) fn clip_rect(&mut self, x: f64, y: f64, w: f64, h: f64) {
@@ -451,19 +454,16 @@ impl Gfx {
     pub(crate) fn clip_contour(&mut self, outline: &rust_pill_shared::contour::Contour) {
         let points = outline.points();
         if points.len() < 3 {
-            self.clip_kinds.push(ClipKind::Skipped);
-            self.frame_incomplete += 1;
+            self.skip_clip();
             return;
         }
         unsafe {
             let Ok(geom) = self.factory.CreatePathGeometry() else {
-                self.clip_kinds.push(ClipKind::Skipped);
-                self.frame_incomplete += 1;
+                self.skip_clip();
                 return;
             };
             let Ok(sink) = geom.Open() else {
-                self.clip_kinds.push(ClipKind::Skipped);
-                self.frame_incomplete += 1;
+                self.skip_clip();
                 return;
             };
             sink.BeginFigure(vec2(points[0].0, points[0].1), D2D1_FIGURE_BEGIN_FILLED);
@@ -474,13 +474,11 @@ impl Gfx {
             // open figure would leave the last edge unclipped.
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             if sink.Close().is_err() {
-                self.clip_kinds.push(ClipKind::Skipped);
-                self.frame_incomplete += 1;
+                self.skip_clip();
                 return;
             }
             let Ok(geom_id2d1) = geom.cast::<ID2D1Geometry>() else {
-                self.clip_kinds.push(ClipKind::Skipped);
-                self.frame_incomplete += 1;
+                self.skip_clip();
                 return;
             };
             // Same ownership rule as `clip_rounded_rect`: `PushLayer` borrows the
@@ -525,14 +523,12 @@ impl Gfx {
                 })
             else {
                 // Nothing was pushed, so the pop for this clip must be a no-op.
-                self.clip_kinds.push(ClipKind::Skipped);
-                self.frame_incomplete += 1;
+                self.skip_clip();
                 return;
             };
 
             let Ok(geom_id2d1) = geom.cast::<ID2D1Geometry>() else {
-                self.clip_kinds.push(ClipKind::Skipped);
-                self.frame_incomplete += 1;
+                self.skip_clip();
                 return;
             };
             // `PushLayer` borrows this geometry until the matching `PopLayer`, and
@@ -561,6 +557,17 @@ impl Gfx {
         if let Some(s) = self.save_stack.last_mut() {
             s.clip_count += 1;
         }
+    }
+
+    /// Record that a clip the frame asked for could not be applied.
+    ///
+    /// The pop still has to be balanced: `ClipKind::Skipped` is pushed so the
+    /// matching `restore` pops something and pushes no layer, and the frame's tally
+    /// goes up so the frame is not passed off as whole. Seven call sites had this
+    /// three-line sequence written out; one function keeps them from drifting.
+    fn skip_clip(&mut self) {
+        self.clip_kinds.push(ClipKind::Skipped);
+        self.frame_incomplete += 1;
     }
 
     /// A solid brush, or `None` when it cannot be created.
