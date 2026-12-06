@@ -213,13 +213,19 @@ pub(crate) const MAX_CHUNK_EVENT_SAMPLES: usize = 256 * 1024;
 pub type ChunkCallback = Arc<dyn Fn(Vec<f32>, u64) + Send + Sync>;
 
 /// A native consumer of captured audio, called on the capture thread with the
-/// block and the absolute index of its first sample.
+/// block, the absolute index of its first sample, and the sample rate the block
+/// was captured at.
 ///
 /// Voice activation uses this to feed a recognition worker without routing idle
 /// microphone audio through React or Tauri events. It runs on the audio thread,
 /// so an implementation must only hand the block to a bounded queue and must not
 /// block, allocate heavily, or run inference.
-pub type AudioTap = Arc<dyn Fn(&[f32], u64) + Send + Sync>;
+///
+/// The rate travels with every block because the capture device can be reopened
+/// under a long-lived tap (a device change refreshes the warm stream). A
+/// consumer that assumed the rate it saw at start would resample later blocks at
+/// the wrong rate and corrupt detection.
+pub type AudioTap = Arc<dyn Fn(&[f32], u64, u32) + Send + Sync>;
 
 /// The pre-warm surface: holding a capture device open between dictations.
 ///

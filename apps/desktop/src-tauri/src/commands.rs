@@ -13298,11 +13298,13 @@ fn capture_clip(
     };
     let collected = Arc::new(std::sync::Mutex::new(Vec::<f32>::new()));
     let sink = Arc::clone(&collected);
-    warm.set_audio_tap(Some(Arc::new(move |samples: &[f32], _offset: u64| {
-        if let Ok(mut buffer) = sink.lock() {
-            buffer.extend_from_slice(samples);
-        }
-    })));
+    warm.set_audio_tap(Some(Arc::new(
+        move |samples: &[f32], _offset: u64, _rate: u32| {
+            if let Ok(mut buffer) = sink.lock() {
+                buffer.extend_from_slice(samples);
+            }
+        },
+    )));
     std::thread::sleep(duration);
     warm.set_audio_tap(None);
     if !was_ready {

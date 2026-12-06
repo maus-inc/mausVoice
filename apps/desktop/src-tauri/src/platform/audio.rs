@@ -268,7 +268,7 @@ mod cpal_impl {
     use cpal::{Device, HostId, SampleFormat, Stream, StreamConfig};
     use std::cmp;
     use std::collections::{HashMap, VecDeque};
-    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
     use std::time::{Duration, Instant};
 
@@ -583,6 +583,9 @@ mod cpal_impl {
         /// Optional native consumer of every delivered block. Called on the
         /// audio thread, so it must only enqueue.
         tap: Mutex<Option<crate::platform::AudioTap>>,
+        /// The rate this stream's device delivers at. Passed to the tap with
+        /// every block so a consumer survives the device reopening at a new rate.
+        sample_rate: AtomicU32,
         /// Absolute index the next delivered sample will receive on this
         /// stream's timeline.
         delivered_samples: AtomicU64,
@@ -614,6 +617,7 @@ mod cpal_impl {
                 paused_total_us: AtomicU64::new(0),
                 paused_at_us: AtomicU64::new(0),
                 tap: Mutex::new(None),
+                sample_rate: AtomicU32::new(0),
                 delivered_samples: AtomicU64::new(0),
                 recording_origin: AtomicU64::new(0),
             })
@@ -639,6 +643,10 @@ mod cpal_impl {
             if let Ok(mut guard) = self.tap.lock() {
                 *guard = tap;
             }
+        }
+
+        fn set_sample_rate(&self, rate: u32) {
+            self.sample_rate.store(rate, Ordering::Release);
         }
 
         /// Takes one block from the capture callback.
@@ -727,7 +735,7 @@ mod cpal_impl {
             }
             drop(state);
             if let Some(tap) = tap {
-                tap(samples, offset);
+                tap(samples, offset, self.sample_rate.load(Ordering::Acquire));
             }
         }
 
@@ -4374,6 +4382,7 @@ mod cpal_impl {
             preroll: Arc::clone(&ring),
         });
         sink.set_audio_tap(manager.audio_tap());
+        sink.set_sample_rate(sample_rate);
         let stream =
             build_and_play_sink(device, &stream_config, sample_format, &sink, trace, manager)?;
 
@@ -4458,6 +4467,7 @@ mod cpal_impl {
 
         let sink = StreamSink::new(SinkMode::Discard);
         sink.set_audio_tap(hold.manager.audio_tap());
+        sink.set_sample_rate(sample_rate);
         let stream = build_and_play_sink(
             device,
             &stream_config,
@@ -4997,6 +5007,25 @@ mod cpal_impl {
         #[test]
         fn a_zero_rate_yields_no_capacity_instead_of_dividing_by_it() {
             assert_eq!(preroll_capacity(Duration::from_secs(1), 0), 0);
+        }
+
+        #[test]
+        fn the_tap_receives_the_stream_sample_rate_with_every_block() {
+            let sink = StreamSink::new(SinkMode::Discard);
+            let seen = Arc::new(Mutex::new(Vec::<(usize, u32)>::new()));
+            let recorded = Arc::clone(&seen);
+            sink.set_audio_tap(Some(Arc::new(
+                move |samples: &[f32], _offset: u64, rate: u32| {
+                    recorded.lock().unwrap().push((samples.len(), rate));
+                },
+            )));
+            sink.set_sample_rate(48_000);
+            sink.deliver(&[0.0; 4]);
+            // A device reopen re-points the sink at a new rate. The tap must see
+            // the new rate on the next block, not the one it saw first.
+            sink.set_sample_rate(44_100);
+            sink.deliver(&[0.0; 4]);
+            assert_eq!(seen.lock().unwrap().as_slice(), &[(4, 48_000), (4, 44_100)]);
         }
 
         // ── Cold start isolation ───────────────────────────────────────
