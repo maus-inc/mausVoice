@@ -87,6 +87,44 @@ beforeEach(() => {
   );
 });
 
+describe("BatchTranscriptionSession language", () => {
+  it("transcribes the whole recording in the language it was started in", async () => {
+    // A detached take can reach the provider long after the user moved on to
+    // the next recording. The language belongs to this recording, so it is
+    // carried into the session rather than read from the live store.
+    const session = new BatchTranscriptionSession();
+    await session.onRecordingStart(RATE, undefined, {
+      dictationLanguage: "fr",
+    });
+    streamRecording(session, recording);
+    mocks.transcribeAudio.mockResolvedValue(transcriptionResult("bonjour"));
+
+    await session.finalize(
+      { samples: recording, sampleRate: RATE },
+      { dictationLanguage: "fr" },
+    );
+
+    for (const [input] of mocks.transcribeAudio.mock.calls) {
+      expect((input as { dictationLanguage?: string }).dictationLanguage).toBe(
+        "fr",
+      );
+    }
+  });
+
+  it("leaves the language to the action when the take has none", async () => {
+    const session = new BatchTranscriptionSession();
+    await session.onRecordingStart(RATE);
+    mocks.transcribeAudio.mockResolvedValue(transcriptionResult("hello"));
+
+    await session.finalize({ samples: recording, sampleRate: RATE });
+
+    expect(
+      (mocks.transcribeAudio.mock.calls[0][0] as { dictationLanguage?: string })
+        .dictationLanguage,
+    ).toBeUndefined();
+  });
+});
+
 describe("BatchTranscriptionSession pretranscription wiring", () => {
   it("prefers pretranscription over the whole recording and never requests the whole recording", async () => {
     const session = new BatchTranscriptionSession();
