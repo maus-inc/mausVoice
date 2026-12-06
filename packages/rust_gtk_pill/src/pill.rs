@@ -2652,15 +2652,11 @@ fn screen_edge_contact(
     // at rest, so most of what the origin names is not pill at all: measured from
     // the origin, a pill parked exactly on its resting line reads as pressed.
     let (ox, oy) = state.content_offset();
-    let pill = (pw * scale, ph * scale);
-    let offset = ((ox + px) * scale, (oy + py) * scale);
-    // The request is a window origin, so the centre is that origin plus the pill's
-    // own offset inside the window plus half the pill -- the same relationship the
-    // drag clamp holds.
-    let centre = (
-        request_x + offset.0 + pill.0 / 2.0,
-        request_y + offset.1 + pill.1 / 2.0,
-    );
+    let Some((centre, pill)) =
+        x11_centre((request_x, request_y), (ox + px, oy + py), (pw, ph), scale)
+    else {
+        return rust_pill_shared::boundary::EdgeContact::NONE;
+    };
     edge_pressure(centre, pill, work, scale, state.parked_edge_mask.get())
 }
 
@@ -2696,6 +2692,42 @@ fn edge_pressure(
         if edges.top { full.depth_min_y } else { 0.0 },
         if edges.bottom { full.depth_max_y } else { 0.0 },
     )
+}
+
+/// The centre and size of the painted pill, in root pixels, from the request.
+///
+/// The request is a window origin in root pixels, and the pill is a small shape in a
+/// large transparent canvas: at rest a 120 px pill sits in a 600 px window, so most
+/// of what the origin names is not pill at all. The centre is therefore the origin
+/// plus the pill's offset inside the window plus half the pill, every term scaled by
+/// the same factor the renderer draws with.
+///
+/// Split out because the caller needs an X connection for the scale and a window for
+/// everything else, which the tests do not have -- and because both mistakes it
+/// guards are invisible at scale 1 with a zero offset, which is every fixture that
+/// would otherwise be written. Returns `None` for a scale that cannot describe a
+/// pixel, which is the same answer the caller gave before the computation.
+fn x11_centre(
+    request: (f64, f64),
+    offset: (f64, f64),
+    footprint: (f64, f64),
+    scale: f64,
+) -> Option<((f64, f64), (f64, f64))> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let pill = (footprint.0 * scale, footprint.1 * scale);
+    let offset = (offset.0 * scale, offset.1 * scale);
+    if !pill.0.is_finite() || !pill.1.is_finite() {
+        return None;
+    }
+    Some((
+        (
+            request.0 + offset.0 + pill.0 / 2.0,
+            request.1 + offset.1 + pill.1 / 2.0,
+        ),
+        pill,
+    ))
 }
 
 /// How much the application window under the pill is shaping it, per backend.
@@ -4177,6 +4209,88 @@ mod painted_deformation_tests {
             ),
             rust_pill_shared::boundary::EdgeContact::NONE
         );
+    }
+
+    /// The X11 centre is measured in root pixels with the offset and the scale.
+    ///
+    /// The report's case: a nonzero content offset and a scale above one, where both
+    /// terms matter and a fixture at scale 1 with a zero offset would pass either way.
+    /// The oracle is the resting line -- a pill whose foot is on the floor's line is
+    /// not pressing, and the same pill measured from the window origin is.
+    #[test]
+    fn the_x11_centre_scales_the_offset_and_the_pill_before_measuring() {
+        let scale = 1.5;
+        let work = (0.0, 0.0, 1920.0, 1040.0);
+        let footprint = (120.0, 32.0);
+        let offset = (240.0, 484.0);
+        let gap = rust_pill_shared::edge::EDGE_REST_GAP * scale;
+        let pill = (footprint.0 * scale, footprint.1 * scale);
+
+        // The request that puts the painted pill's foot on the floor's resting line.
+        let foot_line = work.1 + work.3 - gap;
+        let centre_y = foot_line - pill.1 / 2.0;
+        // The helper adds the scaled offset and half the scaled pill, so the request
+        // is the centre less both terms.
+        let request = (
+            work.0 + work.2 / 2.0 - offset.0 * scale - pill.0 / 2.0,
+            centre_y - offset.1 * scale - pill.1 / 2.0,
+        );
+
+        let (centre, size) = x11_centre(request, offset, footprint, scale).expect("a real scale");
+        assert_eq!(size, pill, "the footprint is scaled, not copied");
+        assert!(
+            (centre.1 - centre_y).abs() < 1e-9,
+            "the centre must land on the resting line: {} vs {centre_y}",
+            centre.1
+        );
+        let at_rest = edge_pressure(
+            centre,
+            size,
+            work,
+            scale,
+            rust_pill_shared::edge::EdgeMask::ALL,
+        );
+        assert_eq!(
+            at_rest,
+            rust_pill_shared::boundary::EdgeContact::NONE,
+            "a pill on its resting line is not pressing: {at_rest:?}"
+        );
+
+        // One gap deeper is the press the clamp refuses. Dropping the offsets, which
+        // is the defect, measures the canvas corner instead -- a scaled offset up the
+        // screen from the pill -- so the same request reports no press at all. The
+        // press disappearing is the failure, not a phantom one.
+        let deeper = (request.0, request.1 + gap);
+        let pressed = edge_pressure(
+            x11_centre(deeper, offset, footprint, scale)
+                .expect("a real scale")
+                .0,
+            pill,
+            work,
+            scale,
+            rust_pill_shared::edge::EdgeMask::ALL,
+        );
+        assert_eq!(
+            pressed.depth_max_y, 1.0,
+            "a press one gap into the floor must read full: {pressed:?}"
+        );
+        let from_origin = (deeper.0 + pill.0 / 2.0, deeper.1 + pill.1 / 2.0);
+        let wrong = edge_pressure(
+            from_origin,
+            pill,
+            work,
+            scale,
+            rust_pill_shared::edge::EdgeMask::ALL,
+        );
+        assert_eq!(
+            wrong,
+            rust_pill_shared::boundary::EdgeContact::NONE,
+            "without the offsets the press is lost: {wrong:?}"
+        );
+
+        // And a scale that cannot describe a pixel is not a measurement.
+        assert!(x11_centre(request, offset, footprint, 0.0).is_none());
+        assert!(x11_centre(request, offset, footprint, f64::NAN).is_none());
     }
 
     fn settle(state: &PillState, contact: rust_pill_shared::boundary::WindowContact) {
