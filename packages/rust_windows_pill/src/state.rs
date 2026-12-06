@@ -136,6 +136,14 @@ pub(crate) struct PillState {
     pub(crate) should_stick: Cell<bool>,
 
     pub(crate) click_regions: RefCell<Vec<ClickRegion>>,
+    /// Where the frame being drawn records its hit regions.
+    ///
+    /// `draw_all` fills this and `draw_and_present` publishes it into
+    /// `click_regions` only when the frame actually presented. A rejected or lost frame
+    /// leaves the previous picture on the screen, so publishing during the draw would
+    /// put hit regions over buttons the user cannot see -- and a click there would
+    /// answer a control that was never drawn.
+    pub(crate) click_regions_staging: RefCell<Vec<ClickRegion>>,
     pub(crate) mouse_x: Cell<f64>,
     pub(crate) mouse_y: Cell<f64>,
 

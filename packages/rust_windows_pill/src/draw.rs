@@ -12,7 +12,7 @@ pub(crate) fn draw_all(gfx: &mut Gfx, state: &PillState) -> crate::gfx::FrameRes
     gfx.begin_frame();
     gfx.clear();
 
-    state.click_regions.borrow_mut().clear();
+    state.click_regions_staging.borrow_mut().clear();
     let ww = state.draw_width.get();
     let wh = state.draw_height.get();
     let (ox, oy) = state.content_offset();
@@ -75,7 +75,21 @@ pub(crate) fn draw_all(gfx: &mut Gfx, state: &PillState) -> crate::gfx::FrameRes
     }
 
     gfx.restore();
-    gfx.end_frame()
+    let result = gfx.end_frame();
+    // Hit regions describe what is on the screen, so they are published only for a
+    // frame that reached it.
+    //
+    // Publishing during the draw made a frame that `EndDraw` rejected or lost leave its
+    // regions behind: the previous picture is still showing, and clicks would land on
+    // buttons the user cannot see. The staged list is what the painters fill; the live
+    // one is replaced here and nowhere else.
+    if result == crate::gfx::FrameResult::Presented {
+        let staged = state.click_regions_staging.borrow();
+        let mut live = state.click_regions.borrow_mut();
+        live.clear();
+        live.extend(staged.iter().cloned());
+    }
+    result
 }
 
 pub(crate) fn pill_position(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f64, f64) {
@@ -263,7 +277,7 @@ fn draw_pill(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     // shrinks, so using them made a press narrow the clickable pill on the side the
     // pointer is on.
     let (body_x, body_y, body_w, body_h) = paint.body();
-    state.click_regions.borrow_mut().push(ClickRegion {
+    state.click_regions_staging.borrow_mut().push(ClickRegion {
         x: body_x,
         y: body_y,
         w: body_w,
@@ -631,8 +645,27 @@ fn tooltip_rendered_origin(pill: (f64, f64, f64, f64), blend: f64, tooltip_t: f6
 
 /// Refresh selectors before input dispatch as well as paint. The surface can
 /// still contain the previous frame's regions while placement is advancing.
+///
+/// This is the dispatch-side entry: it edits the regions for the frame that is
+/// actually on the screen, so a click answering before the next paint still lands on
+/// the selector the user can see.
 pub(crate) fn refresh_selector_click_regions(state: &PillState) {
     let mut regions = state.click_regions.borrow_mut();
+    refresh_selector_regions(state, &mut regions);
+}
+
+/// The same refresh against the list being built for the frame in progress.
+fn stage_selector_click_regions(state: &PillState) {
+    let mut regions = state.click_regions_staging.borrow_mut();
+    refresh_selector_regions(state, &mut regions);
+}
+
+/// The refresh itself, over whichever list the caller is maintaining.
+///
+/// Two lists because they answer two different questions: the frame being drawn wants
+/// the selector it just staged, and the frame on screen wants the selector the user can
+/// currently click. Both are spliced the same way, so the rule is written once.
+fn refresh_selector_regions(state: &PillState, regions: &mut Vec<ClickRegion>) {
     regions.retain(|r| {
         !matches!(
             r.action,
@@ -762,7 +795,7 @@ fn draw_tooltip(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
         [1.0, 1.0, 1.0, 0.95 * alpha],
     );
 
-    refresh_selector_click_regions(state);
+    stage_selector_click_regions(state);
 }
 
 // ── Flash message ────────────────────────────────────────────────
@@ -898,7 +931,7 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         let (sx, sy, sw, sh) = rust_pill_shared::scaled_click_rect(
             rect.x, rect.y, rect.w, rect.h, center_x, center_y, scale,
         );
-        state.click_regions.borrow_mut().push(ClickRegion {
+        state.click_regions_staging.borrow_mut().push(ClickRegion {
             x: sx,
             y: sy,
             w: sw,
@@ -1307,7 +1340,7 @@ fn draw_assistant_panel(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
             ButtonIcon::OpenInNew,
             open_hovered,
         );
-        state.click_regions.borrow_mut().push(ClickRegion {
+        state.click_regions_staging.borrow_mut().push(ClickRegion {
             x: open_x,
             y: open_y,
             w: HEADER_BUTTON_SIZE,
@@ -1371,7 +1404,7 @@ fn draw_assistant_panel(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
             let input_w = panel_w - PANEL_CONTENT_SIDE_INSET * 2.0 - send_btn_size - 8.0;
 
             // Click region for cursor (IDC_IBEAM) and focus
-            state.click_regions.borrow_mut().push(ClickRegion {
+            state.click_regions_staging.borrow_mut().push(ClickRegion {
                 x: input_x,
                 y: input_y + 1.0,
                 w: input_w,
@@ -1380,7 +1413,7 @@ fn draw_assistant_panel(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
             });
 
             if has_text {
-                state.click_regions.borrow_mut().push(ClickRegion {
+                state.click_regions_staging.borrow_mut().push(ClickRegion {
                     x: send_x,
                     y: send_y,
                     w: send_btn_size,
@@ -1410,7 +1443,7 @@ fn draw_assistant_panel(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         ButtonIcon::Close,
         close_hovered,
     );
-    state.click_regions.borrow_mut().push(ClickRegion {
+    state.click_regions_staging.borrow_mut().push(ClickRegion {
         x: close_x,
         y: close_y,
         w: HEADER_BUTTON_SIZE,
@@ -1578,7 +1611,7 @@ fn draw_transcript(
     // Everything drawn from here on scrolls, so its click regions have to be
     // checked against the visible band before they are handed to the input
     // layer. See the filter at the end of this function.
-    let region_start = state.click_regions.borrow().len();
+    let region_start = state.click_regions_staging.borrow().len();
 
     let scroll = state.scroll_offset.get();
     let mut y = area_y + top_pad - scroll;
@@ -1620,7 +1653,7 @@ fn draw_transcript(
     // button the user cannot see must not take their click, and a button that
     // is half out must only answer on the half that shows.
     {
-        let mut regions = state.click_regions.borrow_mut();
+        let mut regions = state.click_regions_staging.borrow_mut();
         let scrolled = regions.split_off(region_start);
         regions.extend(scrolled.into_iter().filter_map(|mut region| {
             let (y, h) = rust_pill_shared::clip_span_to_band(region.y, region.h, area_y, area_h)?;
@@ -1794,7 +1827,7 @@ fn draw_permission_card(
             1 => ClickAction::PermissionAllow(perm.id.clone()),
             _ => ClickAction::PermissionAlwaysAllow(perm.id.clone()),
         };
-        state.click_regions.borrow_mut().push(ClickRegion {
+        state.click_regions_staging.borrow_mut().push(ClickRegion {
             x: btn_x,
             y: btn_y,
             w: btn_w,
@@ -1986,7 +2019,7 @@ fn draw_review_actions(
             [1.0, 1.0, 1.0, text_a * alpha],
         );
 
-        state.click_regions.borrow_mut().push(ClickRegion {
+        state.click_regions_staging.borrow_mut().push(ClickRegion {
             x: btn_x,
             y: btn_y,
             w: btn_w,
@@ -2146,7 +2179,7 @@ fn draw_keyboard_button(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     gfx.restore();
 
     if kb_t > 0.5 {
-        state.click_regions.borrow_mut().push(ClickRegion {
+        state.click_regions_staging.borrow_mut().push(ClickRegion {
             x: btn_x,
             y: btn_y,
             w: KB_BUTTON_SIZE,
@@ -2320,14 +2353,14 @@ fn draw_cancel_button(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
         } else {
             ClickAction::PauseDictation
         };
-        state.click_regions.borrow_mut().push(ClickRegion {
+        state.click_regions_staging.borrow_mut().push(ClickRegion {
             x: pause_x,
             y: pause_y,
             w: CANCEL_BUTTON_SIZE,
             h: CANCEL_BUTTON_SIZE,
             action: pause_action,
         });
-        state.click_regions.borrow_mut().push(ClickRegion {
+        state.click_regions_staging.borrow_mut().push(ClickRegion {
             x: btn_x,
             y: btn_y,
             w: CANCEL_BUTTON_SIZE,

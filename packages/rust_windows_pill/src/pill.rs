@@ -2765,6 +2765,7 @@ fn initial_state(
         viewport_height: Cell::new(0.0),
         should_stick: Cell::new(true),
         click_regions: RefCell::new(Vec::new()),
+        click_regions_staging: RefCell::new(Vec::new()),
         mouse_x: Cell::new(-1000.0),
         mouse_y: Cell::new(-1000.0),
         entry_text: RefCell::new(String::new()),
