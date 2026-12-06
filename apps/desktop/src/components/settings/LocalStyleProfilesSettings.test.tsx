@@ -33,10 +33,12 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => {
   return { ...actual, invoke: invokeMock };
 });
 
+// Real ICU formatting, so a plural count reads as the reader sees it instead
+// of as its raw pattern.
 vi.mock("react-intl", async (importOriginal) => {
-  const { reactIntlMockModule } =
+  const { reactIntlWithIdsModule } =
     await import("../../../test/helpers/react-intl-mock");
-  return reactIntlMockModule(importOriginal);
+  return reactIntlWithIdsModule(importOriginal);
 });
 
 vi.mock("../../actions/user.actions", async (importOriginal) => {
@@ -90,6 +92,38 @@ const render = () =>
 const must = <T extends Element>(element: T | null, what: string): T => {
   if (!element) throw new Error(`missing ${what}`);
   return element;
+};
+
+/** The preview as it reads, without the struck words the style removed. */
+const visibleResult = (result: Element): string =>
+  Array.from(result.childNodes)
+    .filter((node) => node.nodeName !== "DEL")
+    .map((node) => node.textContent ?? "")
+    .join("");
+
+/** The result paragraph, found by a word the styled sample is expected to hold. */
+const previewResult = (word: string): Element =>
+  must(
+    Array.from(container.querySelectorAll("p")).find((paragraph) =>
+      paragraph.textContent?.toLowerCase().includes(word),
+    ) ?? null,
+    `preview result holding ${word}`,
+  );
+
+/** Types into the sample field the way a reader would. */
+const typeSample = (text: string) => {
+  const textarea = must(
+    container.querySelector<HTMLTextAreaElement>("textarea"),
+    "sample dictation",
+  );
+  act(() => {
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )?.set;
+    setter?.call(textarea, text);
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 };
 
 const selectProfile = (name: string) => {
@@ -219,7 +253,7 @@ describe("LocalStyleProfilesSettings", () => {
     render();
 
     expect(container.textContent).toContain(
-      "You can keep up to {limit} local styles. Delete one to create another.",
+      `You can keep up to ${LOCAL_PROFILE_LIMIT} local styles. Delete one to create another.`,
     );
     const button = must(
       Array.from(container.querySelectorAll("button")).find((candidate) =>
@@ -839,10 +873,7 @@ describe("LocalStyleProfilesSettings", () => {
       container.querySelector<HTMLTextAreaElement>("textarea"),
       "sample dictation",
     ).value;
-    const previewText = () =>
-      Array.from(container.querySelectorAll("p"))
-        .map((paragraph) => paragraph.textContent ?? "")
-        .find((text) => text.toLowerCase().includes("friday")) ?? "";
+    const previewText = () => previewResult("friday").textContent ?? "";
 
     expect(invokeMock).toHaveBeenCalledTimes(1);
     expect(previewText()).not.toBe(sample);
@@ -875,10 +906,7 @@ describe("LocalStyleProfilesSettings", () => {
       container.querySelector<HTMLTextAreaElement>("textarea"),
       "sample dictation",
     ).value;
-    const previewText = () =>
-      Array.from(container.querySelectorAll("p"))
-        .map((paragraph) => paragraph.textContent ?? "")
-        .find((text) => text.toLowerCase().includes("friday")) ?? "";
+    const previewText = () => previewResult("friday").textContent ?? "";
 
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
@@ -898,5 +926,204 @@ describe("LocalStyleProfilesSettings", () => {
     });
 
     expect(previewText()).toBe(sample);
+  });
+
+  it("marks the words a style changed and counts the edits", () => {
+    seed();
+    render();
+
+    const result = previewResult("friday");
+
+    const removed = Array.from(result.querySelectorAll("del"))
+      .map((element) => element.textContent ?? "")
+      .join("");
+    // The filler and the hesitation are struck, and the rest of the sentence
+    // reads as the style wrote it, including the capital the engine added.
+    expect(removed).toContain("um");
+    expect(removed).toContain("uh");
+    expect(visibleResult(result)).toContain(
+      "I think we should move the review to Friday",
+    );
+    expect(container.textContent).toContain("2 changes");
+  });
+
+  it("marks a correction with an insertion beside the struck word", () => {
+    seed();
+    render();
+
+    typeSample("there is many reasons to wait");
+
+    const result = previewResult("reasons");
+
+    // The agreement fix reads as a struck word and the word written in its
+    // place, and the rest of the sentence stands.
+    expect(
+      Array.from(result.querySelectorAll("del")).map(
+        (element) => element.textContent,
+      ),
+    ).toContain("is");
+    expect(
+      Array.from(result.querySelectorAll("ins")).map(
+        (element) => element.textContent,
+      ),
+    ).toContain("are");
+    // The result reads as the styled text; the struck words are the only
+    // thing the reader sees on top of it.
+    expect(visibleResult(result)).toBe("There are many reasons to wait.");
+  });
+
+  it("puts the sample back when the reader edited it", () => {
+    seed();
+    render();
+
+    const textarea = must(
+      container.querySelector<HTMLTextAreaElement>("textarea"),
+      "sample dictation",
+    );
+    const original = textarea.value;
+    expect(container.textContent).not.toContain("Restore sample");
+
+    typeSample("a different sentence");
+
+    const restore = must(
+      Array.from(container.querySelectorAll("button")).find(
+        (button) => button.textContent === "Restore sample",
+      ) ?? null,
+      "restore sample",
+    );
+    act(() => restore.click());
+
+    expect(
+      must(
+        container.querySelector<HTMLTextAreaElement>("textarea"),
+        "sample dictation",
+      ).value,
+    ).toBe(original);
+  });
+
+  it("says why a non-English sample is left alone", async () => {
+    seed((draft) => {
+      draft.dictationLanguageOverride = KEYBOARD_LAYOUT_LANGUAGE;
+    });
+    invokeMock.mockResolvedValue("de");
+    await act(async () => {
+      render();
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain(
+      "Local styling supports English only, so this sample is left unchanged.",
+    );
+  });
+
+  it("says so when a style leaves the sample alone", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {
+          default: {
+            cleanup: {
+              fillers: false,
+              stutters: false,
+              selfCorrections: false,
+              spokenPunctuation: false,
+              spokenForms: false,
+            },
+            grammar: {
+              spelling: false,
+              agreement: false,
+              articles: false,
+              wordConfusion: false,
+              punctuation: false,
+            },
+          },
+        },
+        custom: [],
+      };
+    });
+    render();
+
+    typeSample("Move the review to Friday.");
+
+    expect(container.textContent).toContain("No changes");
+    expect(container.textContent).toContain(
+      "This style leaves the sample unchanged.",
+    );
+  });
+
+  it("names a change that is only capitals and sentence marks", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: { default: { cleanup: { fillers: false } } },
+        custom: [],
+      };
+    });
+    render();
+
+    // With the fillers kept, the only difference left is the capital and the
+    // sentence marks, which the preview does not strike.
+    expect(container.textContent).not.toContain("No changes");
+    expect(container.textContent).toContain(
+      "This style only changes capitals, spacing and sentence marks in this sample.",
+    );
+  });
+
+  it("resets one section without touching the others", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {
+          default: {
+            cleanup: { fillers: false },
+            grammar: { spelling: false },
+          },
+        },
+        custom: [],
+      };
+    });
+    render();
+
+    const reset = must(
+      Array.from(container.querySelectorAll("button")).find(
+        (button) => button.textContent === "Reset section",
+      ) ?? null,
+      "reset section",
+    );
+    act(() => reset.click());
+
+    // Only the corrections keys go, so the grammar change the reader made
+    // survives a reset of the section they were looking at.
+    expect(overrideWrites.at(-1)).toEqual({
+      toneId: "default",
+      overrides: { grammar: { spelling: false } },
+    });
+  });
+
+  it("offers no section reset for a style that matches its defaults", () => {
+    seed();
+    render();
+
+    expect(container.textContent).not.toContain("Reset section");
+  });
+
+  it("names the output shape a style writes", () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [],
+      };
+    });
+    render();
+
+    const grammarTab = must(
+      Array.from(container.querySelectorAll<HTMLElement>('[role="tab"]')).find(
+        (candidate) => candidate.textContent?.startsWith("Writing"),
+      ) ?? null,
+      "writing tab",
+    );
+    act(() => grammarTab.click());
+
+    expect(
+      container.querySelector("#setting-local-style-output"),
+    ).not.toBeNull();
+    expect(container.textContent).toContain("Prose");
   });
 });

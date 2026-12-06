@@ -11,6 +11,7 @@ import {
 import {
   Baseline,
   CircleCheck,
+  FileText,
   Globe,
   Hash,
   Heading1,
@@ -32,6 +33,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -40,7 +42,12 @@ import {
   type ReactNode,
   type SyntheticEvent,
 } from "react";
-import { FormattedMessage, useIntl } from "react-intl";
+import {
+  FormattedMessage,
+  defineMessage,
+  useIntl,
+  type MessageDescriptor,
+} from "react-intl";
 import {
   setLocalStyleProfileOverrides,
   setLocalStyleProfiles,
@@ -50,6 +57,10 @@ import {
 import { getAppState, useAppStore } from "../../store";
 import { useWindowFocusRefresh } from "../../hooks/window-focus.hooks";
 import { applyLocalStyle } from "../../utils/local-style/engine.utils";
+import {
+  diffPreviewText,
+  type PreviewDiff,
+} from "../../utils/local-style/preview-diff";
 import { isEnglishSanitizeLanguage } from "../../utils/sanitize-language.utils";
 import { getLogger } from "../../utils/log.utils";
 import { collectStyleDictionaryTerms } from "../../utils/prompt.utils";
@@ -59,6 +70,7 @@ import { LocalModeNotice } from "../styling/LocalModeNotice";
 import {
   LOCAL_PROFILE_LIMIT,
   LOCAL_PROFILE_NAME_MAX_LENGTH,
+  type LocalStyleFormat,
   type LocalStyleProfile,
   type LocalStyleProfileDefinition,
   type LocalStyleProfileOverrides,
@@ -180,6 +192,53 @@ const sectionValues = (
       profile.headings,
     ],
   })[section];
+
+/**
+ * What each output shape is called, in the words the style list uses. The
+ * writing controls below the row are the ones the shape reads, so the row is
+ * what explains why a style shows fewer options than its neighbour.
+ */
+const FORMAT_LABELS: Record<LocalStyleFormat, MessageDescriptor> = {
+  prose: defineMessage({ defaultMessage: "Prose" }),
+  email: defineMessage({ defaultMessage: "Email" }),
+  chat: defineMessage({ defaultMessage: "Chat" }),
+  prompt: defineMessage({ defaultMessage: "Prompt" }),
+  bullets: defineMessage({ defaultMessage: "Bullets" }),
+  notes: defineMessage({ defaultMessage: "Notes" }),
+};
+
+/**
+ * The stored keys each section owns. A section reset drops exactly these, so
+ * the profile returns to the values its base holds and the section dot goes
+ * out, rather than to whatever the base happened to store.
+ */
+const SECTION_OVERRIDE_KEYS: Record<
+  LocalSection,
+  readonly (keyof LocalStyleProfileOverrides)[]
+> = {
+  corrections: ["strictness", "cleanup"],
+  grammar: ["grammar"],
+  writing: [
+    "register",
+    "concision",
+    "contractions",
+    "spellingVariant",
+    "paragraphs",
+    "listMarker",
+    "headings",
+  ],
+};
+
+const withoutSectionOverrides = (
+  overrides: LocalStyleProfileOverrides,
+  section: LocalSection,
+): LocalStyleProfileOverrides => {
+  const next = { ...overrides };
+  for (const key of SECTION_OVERRIDE_KEYS[section]) {
+    delete next[key];
+  }
+  return next;
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
@@ -390,12 +449,14 @@ const LocalSectionTabs = ({
   section,
   customized,
   onChange,
+  onResetSection,
   children,
 }: {
   intl: ReturnType<typeof useIntl>;
   section: LocalSection;
   customized: Record<LocalSection, boolean>;
   onChange: (section: LocalSection) => void;
+  onResetSection: (section: LocalSection) => void;
   children: ReactNode;
 }) => {
   const labels: Record<LocalSection, string> = {
@@ -417,51 +478,68 @@ const LocalSectionTabs = ({
 
   return (
     <Box sx={{ width: "100%", minWidth: 0 }}>
-      <Tabs
-        value={section}
-        onChange={(_event: SyntheticEvent, next: LocalSection) =>
-          onChange(next)
-        }
-        aria-label={intl.formatMessage({
-          defaultMessage: "Local style sections",
-        })}
-        sx={tabsSx}
+      <Stack
+        direction="row"
+        spacing={2}
+        sx={{ alignItems: "center", justifyContent: "space-between" }}
       >
-        {LOCAL_SECTIONS.map((candidate) => (
-          <Tab
-            key={candidate}
-            value={candidate}
-            id={`local-style-tab-${candidate}`}
-            aria-controls={
-              candidate === section ? `local-style-panel-${section}` : undefined
-            }
-            label={
-              <Stack
-                direction="row"
-                spacing={0.75}
-                sx={{ alignItems: "center" }}
-              >
-                <span>{labels[candidate]}</span>
-                <Box
-                  component="span"
-                  aria-hidden
-                  sx={[
-                    customizedDotSx,
-                    ...(customized[candidate]
-                      ? []
-                      : [{ visibility: "hidden" }]),
-                  ]}
-                />
-                {customized[candidate] && (
-                  <Box component="span" sx={visuallyHidden}>
-                    {intl.formatMessage({ defaultMessage: "customized" })}
-                  </Box>
-                )}
-              </Stack>
-            }
-          />
-        ))}
-      </Tabs>
+        <Tabs
+          value={section}
+          onChange={(_event: SyntheticEvent, next: LocalSection) =>
+            onChange(next)
+          }
+          aria-label={intl.formatMessage({
+            defaultMessage: "Local style sections",
+          })}
+          sx={[tabsSx, { flex: 1, minWidth: 0 }]}
+        >
+          {LOCAL_SECTIONS.map((candidate) => (
+            <Tab
+              key={candidate}
+              value={candidate}
+              id={`local-style-tab-${candidate}`}
+              aria-controls={
+                candidate === section
+                  ? `local-style-panel-${section}`
+                  : undefined
+              }
+              label={
+                <Stack
+                  direction="row"
+                  spacing={0.75}
+                  sx={{ alignItems: "center" }}
+                >
+                  <span>{labels[candidate]}</span>
+                  <Box
+                    component="span"
+                    aria-hidden
+                    sx={[
+                      customizedDotSx,
+                      ...(customized[candidate]
+                        ? []
+                        : [{ visibility: "hidden" }]),
+                    ]}
+                  />
+                  {customized[candidate] && (
+                    <Box component="span" sx={visuallyHidden}>
+                      {intl.formatMessage({ defaultMessage: "customized" })}
+                    </Box>
+                  )}
+                </Stack>
+              }
+            />
+          ))}
+        </Tabs>
+        {customized[section] && (
+          <Button
+            size="small"
+            onClick={() => onResetSection(section)}
+            sx={{ flexShrink: 0 }}
+          >
+            <FormattedMessage defaultMessage="Reset section" />
+          </Button>
+        )}
+      </Stack>
       <Typography
         variant="body2"
         sx={{ color: "text.secondary", mt: 1.5, mb: 1 }}
@@ -686,6 +764,15 @@ const LocalWritingCard = ({
   updateProfile: (patch: LocalStyleProfileOverrides) => void;
 }) => (
   <SettingCard surface="flat">
+    <SettingRow
+      settingKey="local-style-output"
+      icon={<FileText {...settingGlyphProps} />}
+      title={<FormattedMessage defaultMessage="Output" />}
+      description={
+        <FormattedMessage defaultMessage="Set by the style. Only the options it reads are shown." />
+      }
+      value={intl.formatMessage(FORMAT_LABELS[format])}
+    />
     <SettingRow
       settingKey="local-style-register"
       icon={<MessageSquare {...settingGlyphProps} />}
@@ -1007,6 +1094,25 @@ const useLocalProfileWrites = ({
     setSelectedToneId(localProfileToneId(id));
   }, [intl, saveProfiles, setSelectedToneId]);
 
+  const resetSection = useCallback(
+    (section: LocalSection) => {
+      if (!hasProfile) return;
+      if (customDefinition) {
+        saveProfiles((current) =>
+          withCustomProfile(current, customDefinition.id, (candidate) => ({
+            ...candidate,
+            overrides: withoutSectionOverrides(candidate.overrides, section),
+          })),
+        );
+        return;
+      }
+      saveOverrides(selectedToneId, (current) =>
+        withoutSectionOverrides(current, section),
+      );
+    },
+    [customDefinition, hasProfile, saveOverrides, saveProfiles, selectedToneId],
+  );
+
   const resetProfile = useCallback(() => {
     if (customDefinition) {
       saveProfiles((current) =>
@@ -1068,6 +1174,7 @@ const useLocalProfileWrites = ({
     updateProfile,
     createProfile,
     resetProfile,
+    resetSection,
     deleteProfile,
     renameProfile,
     setBaseTone,
@@ -1165,6 +1272,66 @@ const PREVIEW_SAMPLE =
 /** One full-width row of the preview card, inset like the rows beside it. */
 const previewRowSx = { px: 2, py: 1.5, width: "100%" };
 
+/** A word the style took out, and a word it wrote in its place. */
+const removedWordSx = {
+  color: "text.secondary",
+  textDecoration: "line-through",
+  textDecorationColor: "currentColor",
+} as const;
+
+const addedWordSx = {
+  color: "text.primary",
+  textDecoration: "underline",
+  textDecorationThickness: "1px",
+  textUnderlineOffset: "2px",
+  textDecorationColor: "currentColor",
+} as const;
+
+/**
+ * The result with the words that changed marked, because two similar paragraphs
+ * make the reader hunt for the difference the panel exists to show.
+ */
+const PreviewResult = ({ diff }: { diff: PreviewDiff }) => {
+  return (
+    <>
+      {diff.segments.map((segment, index) => {
+        if (segment.kind === "same") {
+          return <Fragment key={index}>{segment.text}</Fragment>;
+        }
+        return (
+          <Box
+            key={index}
+            component={segment.kind === "removed" ? "del" : "ins"}
+            sx={segment.kind === "removed" ? removedWordSx : addedWordSx}
+          >
+            {segment.text}
+          </Box>
+        );
+      })}
+    </>
+  );
+};
+
+/**
+ * The count beside the result. The caller renders it only when the style did
+ * something, either a marked change or the same text back.
+ */
+const PreviewChangeCount = ({
+  unchanged,
+  marks,
+}: {
+  unchanged: boolean;
+  marks: number;
+}) =>
+  unchanged ? (
+    <FormattedMessage defaultMessage="No changes" />
+  ) : (
+    <FormattedMessage
+      defaultMessage="{count, plural, one {# change} other {# changes}}"
+      values={{ count: marks }}
+    />
+  );
+
 const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
   // The preview has to read the same language a dictation would, including the
   // saved one and the keyboard layout, or it shows English punctuation to a
@@ -1199,15 +1366,31 @@ const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
     (a, b) =>
       a.length === b.length && a.every((term, index) => term === b[index]),
   );
-  const preview = useMemo(
+  const english = isEnglishSanitizeLanguage(language);
+  const result = useMemo(
     () =>
       // Local mode leaves a non-English dictation alone, so the preview shows
       // the sample unchanged rather than formatting text the engine skips.
-      isEnglishSanitizeLanguage(language)
-        ? applyLocalStyle(sample, profile, { language, dictionaryTerms }).text
-        : sample,
-    [dictionaryTerms, language, profile, sample],
+      english
+        ? applyLocalStyle(sample, profile, { language, dictionaryTerms })
+        : null,
+    [dictionaryTerms, english, language, profile, sample],
   );
+  const diff = useMemo(
+    () => (result ? diffPreviewText(sample, result.text) : null),
+    [result, sample],
+  );
+  // A language the engine skips is not an empty result: the sample stands as
+  // the text a dictation would keep, and the note under it says why.
+  const shown = result ? result.text : sample;
+  const empty = shown.trim() === "";
+  const unchanged = result !== null && result.text === sample.trim();
+  const marks = diff?.changes ?? 0;
+  // The marks are word-level. A style that only capitalised, re-spaced or
+  // repunctuated the sample changes the text without marking anything, and
+  // that state needs its own sentence rather than a bare "no changes".
+  const onlySurfaceChanges = !unchanged && marks === 0;
+
   return (
     <SettingGroup
       flush
@@ -1228,26 +1411,84 @@ const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
           label={<FormattedMessage defaultMessage="Sample dictation" />}
         />
       </Box>
-      <Box sx={previewRowSx}>
-        <Typography
-          variant="caption"
-          component="p"
-          sx={{ color: "text.secondary", mb: 0.5 }}
+      {sample !== PREVIEW_SAMPLE && (
+        <Box
+          sx={{
+            ...previewRowSx,
+            pt: 0,
+            display: "flex",
+            justifyContent: "flex-end",
+          }}
         >
-          <FormattedMessage defaultMessage="Result" />
-        </Typography>
+          <Button size="small" onClick={() => setSample(PREVIEW_SAMPLE)}>
+            <FormattedMessage defaultMessage="Restore sample" />
+          </Button>
+        </Box>
+      )}
+      <Box sx={previewRowSx}>
+        <Stack
+          direction="row"
+          spacing={1.5}
+          sx={{ alignItems: "baseline", justifyContent: "space-between" }}
+        >
+          <Typography
+            variant="caption"
+            component="p"
+            sx={{ color: "text.secondary" }}
+          >
+            <FormattedMessage defaultMessage="Result" />
+          </Typography>
+          {!empty && diff && (unchanged || marks > 0) && (
+            <Typography
+              variant="caption"
+              component="p"
+              sx={{ color: "text.secondary" }}
+            >
+              <PreviewChangeCount unchanged={unchanged} marks={marks} />
+            </Typography>
+          )}
+        </Stack>
         <Typography
           variant="body2"
           sx={{
             whiteSpace: "pre-wrap",
             overflowWrap: "anywhere",
-            color: preview ? "text.primary" : "text.secondary",
+            color: empty ? "text.secondary" : "text.primary",
           }}
         >
-          {preview || (
+          {empty && (
             <FormattedMessage defaultMessage="Nothing to preview yet." />
           )}
+          {!empty && diff && <PreviewResult diff={diff} />}
+          {!empty && !diff && shown}
         </Typography>
+        {!english && (
+          <Typography
+            variant="caption"
+            component="p"
+            sx={{ color: "text.secondary", mt: 1 }}
+          >
+            <FormattedMessage defaultMessage="Local styling supports English only, so this sample is left unchanged." />
+          </Typography>
+        )}
+        {english && !empty && unchanged && (
+          <Typography
+            variant="caption"
+            component="p"
+            sx={{ color: "text.secondary", mt: 1 }}
+          >
+            <FormattedMessage defaultMessage="This style leaves the sample unchanged." />
+          </Typography>
+        )}
+        {english && !empty && onlySurfaceChanges && (
+          <Typography
+            variant="caption"
+            component="p"
+            sx={{ color: "text.secondary", mt: 1 }}
+          >
+            <FormattedMessage defaultMessage="This style only changes capitals, spacing and sentence marks in this sample." />
+          </Typography>
+        )}
       </Box>
     </SettingGroup>
   );
@@ -1292,6 +1533,7 @@ export const LocalStyleProfilesSettings = () => {
     updateProfile,
     createProfile,
     resetProfile,
+    resetSection,
     deleteProfile,
     renameProfile,
     setBaseTone,
@@ -1375,6 +1617,7 @@ export const LocalStyleProfilesSettings = () => {
             section={section}
             customized={customized}
             onChange={setSection}
+            onResetSection={resetSection}
           >
             {sectionContent[section]}
           </LocalSectionTabs>
@@ -1383,6 +1626,11 @@ export const LocalStyleProfilesSettings = () => {
           spacing={2}
           sx={{
             minWidth: 0,
+            // Stacked, the sample leads: it says what the controls below are
+            // for, and a preview under six rows is a preview nobody sees.
+            "@container local-style-panel (max-width: 819.98px)": {
+              order: -1,
+            },
             "@container local-style-panel (min-width: 820px)": {
               position: "sticky",
               top: 0,
