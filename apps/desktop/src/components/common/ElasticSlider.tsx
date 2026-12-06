@@ -30,6 +30,8 @@ export type ElasticSliderProps = {
   valueLabelDisplay?: SliderProps["valueLabelDisplay"];
   valueLabelFormat?: (value: number) => string;
   ariaLabel?: string;
+  /** Id of the text that explains the control, wired to `aria-describedby`. */
+  ariaDescribedBy?: string;
   disabled?: boolean;
   /**
    * Mirrors the displayed value during interaction and when it synchronizes
@@ -47,69 +49,176 @@ export type ElasticSliderProps = {
  */
 export const THUMB_CENTER_TRANSFORM = "translate(-50%, -50%)";
 
+/** Track and rail height, and the height they grow to under the pointer. */
+export const ELASTIC_TRACK_HEIGHT = 4;
+export const ELASTIC_TRACK_HOVER_HEIGHT = 6;
+/** Thumb diameter, and the ring drawn around it. */
+export const ELASTIC_THUMB_SIZE = 16;
+export const ELASTIC_THUMB_RING = 2;
+
 /**
  * The colour the track and the thumb ring are drawn with.
  *
- * `chrome`, not `primary`. The thumb is `#FFFFFF` in both schemes, and in dark
- * mode `primary.main` is white too, so a `primary.main` ring was white-on-white
- * and the slider lost the silver accent it is drawn with.
+ * `chrome`, not `primary`. The thumb is the scheme's `level1` face in dark
+ * (see `elasticSliderThumbFill`), and in dark mode `primary.main` is white
+ * too, so a `primary.main` ring was white-on-white and the slider lost the
+ * silver accent it is drawn with.
  */
 export const elasticSliderAccent = (theme: {
   vars?: { palette?: { chrome?: string } };
   palette: { chrome: string };
 }): string => theme.vars?.palette?.chrome ?? theme.palette.chrome;
 
+/**
+ * The thumb face: the dialog's own surface, which is the brightest tier in
+ * light and the *darkest* in dark.
+ *
+ * The thumb used to be a literal `#FFFFFF` in both schemes. On the cream
+ * paper that reads as a knob; on the onyx paper it read as a hole punched
+ * through the drag handle, the one pure-white disc in the whole dialog.
+ */
+export const elasticSliderThumbFill = (theme: {
+  vars?: { palette?: { level1?: string } };
+  palette: { level1: string };
+}): string => theme.vars?.palette?.level1 ?? theme.palette.level1;
+
+/**
+ * The halo colours under and around the thumb.
+ *
+ * They cannot be `color-mix()`: WebKitGTK, the engine the Linux build links
+ * against, rejects `color-mix()` inside `box-shadow` and drops the whole
+ * declaration, so the hover, drag, and focus rings were silently absent on
+ * Linux. `rgba()` over the palette's own `chromeRgb` channel token gives the
+ * same wash from a syntax every supported engine parses, and it keeps
+ * following the scheme because the channel is a CSS variable.
+ */
+export type ElasticSliderHalo = {
+  hover: string;
+  active: string;
+  focus: string;
+};
+
+/**
+ * Halo alphas for the shared chrome accent.
+ *
+ * One set for both schemes: the accent already flips from warm ink to chalk,
+ * so the ring's strength follows the token rather than a second table.
+ */
+const HALO_ALPHA = { hover: 0.16, active: 0.22, focus: 0.45 } as const;
+
+export const elasticSliderHalo = (chromeRgb: string): ElasticSliderHalo => ({
+  hover: `rgba(${chromeRgb}, ${HALO_ALPHA.hover})`,
+  active: `rgba(${chromeRgb}, ${HALO_ALPHA.active})`,
+  focus: `rgba(${chromeRgb}, ${HALO_ALPHA.focus})`,
+});
+
+/** Hairline under the thumb, the only shadow the control needs. */
+export const ELASTIC_THUMB_SHADOW = "0 1px 3px rgba(0, 0, 0, 0.25)";
+
 /** Builds the MUI Slider `sx` for the ElasticSlider look. */
 export const buildElasticSliderSx = (
   fill: string,
   rail: string,
+  thumbFill: string = "#FDFBF8",
+  halo: ElasticSliderHalo = elasticSliderHalo("107, 103, 96"),
 ): SxProps<Theme> => ({
   "& .MuiSlider-rail": {
-    height: 4,
+    height: ELASTIC_TRACK_HEIGHT,
     borderRadius: 99,
     backgroundColor: rail,
     opacity: 1,
     transition: cssTransition("height", duration.fast, easeOutQuint),
   },
   "& .MuiSlider-track": {
-    height: 4,
+    height: ELASTIC_TRACK_HEIGHT,
     borderRadius: 99,
     border: "none",
     backgroundColor: fill,
     transition: cssTransition("height", duration.fast, easeOutQuint),
   },
   "& .MuiSlider-thumb": {
-    width: 16,
-    height: 16,
-    backgroundColor: "#FFFFFF",
-    border: `2px solid ${fill}`,
-    boxShadow: "0 1px 3px rgba(0, 0, 0, 0.25)",
+    width: ELASTIC_THUMB_SIZE,
+    height: ELASTIC_THUMB_SIZE,
+    backgroundColor: thumbFill,
+    border: `${ELASTIC_THUMB_RING}px solid ${fill}`,
+    boxShadow: ELASTIC_THUMB_SHADOW,
     transition: [
       cssTransition("transform", duration.fast, easeOutQuint),
       cssTransition("box-shadow", duration.fast, easeOutQuint),
     ].join(", "),
     "&:hover": {
       transform: `${THUMB_CENTER_TRANSFORM} scale(1.15)`,
-      boxShadow: `0 1px 4px rgba(0, 0, 0, 0.3), 0 0 0 6px color-mix(in srgb, ${fill} 14%, transparent)`,
+      boxShadow: `${ELASTIC_THUMB_SHADOW}, 0 0 0 6px ${halo.hover}`,
     },
     "&.Mui-active": {
       transform: `${THUMB_CENTER_TRANSFORM} scale(1.25)`,
-      boxShadow: `0 1px 4px rgba(0, 0, 0, 0.3), 0 0 0 8px color-mix(in srgb, ${fill} 18%, transparent)`,
+      boxShadow: `${ELASTIC_THUMB_SHADOW}, 0 0 0 8px ${halo.active}`,
     },
     "&.Mui-focusVisible": {
-      boxShadow: `0 0 0 3px color-mix(in srgb, ${fill} 40%, transparent)`,
+      boxShadow: `${ELASTIC_THUMB_SHADOW}, 0 0 0 3px ${halo.focus}`,
+    },
+    // MUI dims the whole control through one `opacity`, which left the thumb
+    // and the fill just as saturated while the track refused to move. The
+    // control now dims its rail and fill and keeps the thumb at a readable
+    // weight, so "inert" is legible in both schemes.
+    "&.Mui-disabled": {
+      boxShadow: "none",
+      backgroundColor: thumbFill,
+      borderColor: rail,
     },
   },
+  "& .MuiSlider-root.Mui-disabled, &.Mui-disabled": {
+    cursor: "not-allowed",
+  },
+  "&.Mui-disabled .MuiSlider-rail": {
+    opacity: 0.7,
+  },
+  "&.Mui-disabled .MuiSlider-track": {
+    opacity: 0.45,
+  },
   "&:hover .MuiSlider-rail, &:hover .MuiSlider-track": {
-    height: 6,
+    height: ELASTIC_TRACK_HOVER_HEIGHT,
+  },
+  "&.Mui-disabled:hover .MuiSlider-rail, &.Mui-disabled:hover .MuiSlider-track":
+    {
+      height: ELASTIC_TRACK_HEIGHT,
+    },
+});
+
+/**
+ * The floating value bubble MUI paints while the thumb is held.
+ *
+ * MUI's default is `#757575` grey with white text in both schemes: it ignored
+ * the product palette and, being opaque, it covered the helper text directly
+ * above the track each time somebody dragged. The pointer now wears an ink
+ * bubble with paper text, mirroring the app's own tooltip chrome.
+ *
+ * It deliberately keeps MUI's own `transform` and typography here. Both are
+ * inherited from the tooltip's base rules, and a `transform` declared in `sx`
+ * replaces the ones that position and rotate the pointer, which turned the
+ * rounded bubble into a blob.
+ */
+export const buildElasticSliderValueLabelSx = (
+  bubble: string,
+  text: string,
+): SxProps<Theme> => ({
+  "& .MuiSlider-valueLabel": {
+    backgroundColor: bubble,
+    color: text,
+    "&.MuiSlider-valueLabelOpen": {
+      transform: "translateY(-100%) scale(1)",
+    },
+    "&::before": {
+      backgroundColor: bubble,
+    },
   },
 });
 
 /**
  * ElasticSlider — the ElasticSlider look (reactbits.dev) adapted to MUI and
  * the Maus Voice palette: flat rounded track with the accent fill, circular
- * white thumb with an accent ring that blooms on hover/drag, subtle spring
- * press feedback via framer-motion (static under reduced motion).
+ * thumb with an accent ring that blooms on hover/drag, subtle press feedback
+ * via framer-motion (static under reduced motion).
  *
  * Interaction contract: local state during drag, `onCommit` on release.
  */
@@ -122,6 +231,7 @@ export const ElasticSlider = ({
   valueLabelDisplay = "auto",
   valueLabelFormat,
   ariaLabel,
+  ariaDescribedBy,
   disabled = false,
   onChangeDisplay,
   sx,
@@ -180,6 +290,18 @@ export const ElasticSlider = ({
 
   const accentFill = elasticSliderAccent(theme);
   const rail = theme.vars?.palette.level3 ?? theme.palette.level3;
+  const thumbFill = elasticSliderThumbFill(theme);
+  // `rgba(var(--app-palette-chromeRgb), a)` resolves per active scheme, so one
+  // declaration serves both. The resolved value is the fallback for an
+  // environment rendered without CSS variables, which is what the jsdom tests
+  // do.
+  const halo = elasticSliderHalo(
+    theme.vars?.palette.chromeRgb ?? theme.palette.chromeRgb,
+  );
+  // The bubble is the app's inverted ink chip, the same pair its tooltips use.
+  const bubble = theme.vars?.palette.text.primary ?? theme.palette.text.primary;
+  const bubbleText =
+    theme.vars?.palette.background.paper ?? theme.palette.background.paper;
 
   useEffect(() => {
     if (!draggingRef.current && getCommitQueue().getPendingCount() === 0) {
@@ -229,8 +351,25 @@ export const ElasticSlider = ({
         valueLabelDisplay={valueLabelDisplay}
         valueLabelFormat={valueLabelFormat}
         getAriaValueText={valueLabelFormat}
-        aria-label={ariaLabel}
-        sx={buildElasticSliderSx(accentFill, rail)}
+        // MUI forwards unknown props to the styled root and then to the inner
+        // range input, which is the node a screen reader reads. Passing these
+        // through `slotProps.input` keeps the name on one node instead of
+        // leaving a duplicate label on the decorative wrapper.
+        slotProps={{
+          input: {
+            "aria-label": ariaLabel,
+            "aria-describedby": ariaDescribedBy,
+            "aria-valuetext": valueLabelFormat
+              ? valueLabelFormat(dragValue)
+              : undefined,
+          },
+        }}
+        sx={
+          [
+            buildElasticSliderSx(accentFill, rail, thumbFill, halo),
+            buildElasticSliderValueLabelSx(bubble, bubbleText),
+          ] as SxProps<Theme>
+        }
       />
     </Box>
   );

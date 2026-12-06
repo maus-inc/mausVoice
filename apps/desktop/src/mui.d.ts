@@ -14,6 +14,13 @@ declare module "@mui/material/styles" {
     goldFg: string;
     shadow: string;
     chrome: string;
+    /**
+     * The chrome accent's own `r, g, b` channel triple, for the places that
+     * need an alpha wash the engine can parse (`rgba()`); WebKitGTK drops
+     * `color-mix()` inside `box-shadow`, so a slider halo built that way was
+     * invisible on Linux.
+     */
+    chromeRgb: string;
     chromeHover: string;
     chromeActive: string;
     onChrome: string;
@@ -28,6 +35,7 @@ declare module "@mui/material/styles" {
     goldFg?: string;
     shadow?: string;
     chrome?: string;
+    chromeRgb?: string;
     chromeHover?: string;
     chromeActive?: string;
     onChrome?: string;

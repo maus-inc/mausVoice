@@ -1,0 +1,64 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { IntlProvider } from "react-intl";
+import { expect, it, vi } from "vitest";
+import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
+import en from "../../i18n/locales/en.json";
+
+vi.mock("react-intl", async (importOriginal) => {
+  const { reactIntlWithIdsModule } =
+    await import("../../../test/helpers/react-intl-mock");
+  return reactIntlWithIdsModule(importOriginal);
+});
+
+import { SettingSlider } from "./SettingSlider";
+
+ensureUiHarness();
+
+it("names the slider, describes it, and keeps the bubble off the helper text", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const onCommit = vi.fn();
+  try {
+    act(() =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <SettingSlider
+            title="Pill click volume"
+            description="Lower the volume of the click the pill makes."
+            value={0.35}
+            onCommit={onCommit}
+            ariaLabel="Pill click volume"
+          />
+        </IntlProvider>,
+      ),
+    );
+
+    // MUI puts the ARIA surface on the range input inside the thumb, not on the
+    // styled root, so the name and the description are read from there.
+    const slider = document.querySelector<HTMLInputElement>(
+      '.MuiSlider-root input[type="range"]',
+    )!;
+    expect(slider).not.toBeNull();
+    expect(slider.getAttribute("aria-label")).toBe("Pill click volume");
+    expect(slider.getAttribute("aria-valuetext")).toBe("35%");
+
+    // The explanation owns `aria-describedby`, so the control is announced with
+    // its reason rather than its name alone.
+    const describedBy = slider.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    expect(document.getElementById(describedBy!)?.textContent).toBe(
+      "Lower the volume of the click the pill makes.",
+    );
+
+    // The readout is visible whether or not the control is being touched, so
+    // the floating duplicate that used to cover the helper text stays off.
+    expect(document.querySelector(".MuiSlider-valueLabel")).toBeNull();
+    expect(host.textContent).toContain("35%");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
