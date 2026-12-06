@@ -5233,6 +5233,55 @@ mod tests {
         );
     }
 
+    /// Turning reduced motion on while a contact is settled still opens the redraw
+    /// gate.
+    ///
+    /// The branch this guards used to reset the depths to rest, so nothing changed on
+    /// screen and `needs_paint` stayed false -- the deformed pill stayed deformed with
+    /// no frame ever coming to undent it. Now the branch pins the depths to the
+    /// measurement and hands back `calm`, which pins both scales to 1.0, so the shape
+    /// *does* change and the gate has to say so.
+    ///
+    /// Settled first, so this is the case the report describes: an edge the pill has
+    /// come to rest against with every spring at zero. A gate built on `animating()`
+    /// or `leaning()` is false in that state, which is why the fix and the gate are
+    /// both pose-based rather than velocity-based.
+    #[test]
+    fn reduced_motion_switched_on_while_settled_still_redraws() {
+        let mut rig = BoundaryRig::default();
+        rig.set_target(WindowContact {
+            depth_x: 1.0,
+            depth_y: 0.0,
+            toward_x: PRESS_LEFT,
+            toward_y: 0,
+        });
+        run(&mut rig, RENDERER_STIFFNESS, 240);
+        assert!(
+            !rig.animating() && !rig.leaning(),
+            "the fixture must be settled, or the velocity checks would answer for it"
+        );
+        rig.mark_painted();
+        assert!(
+            !rig.needs_paint(),
+            "a settled shape that has been painted needs no frame"
+        );
+
+        let calmed = rig.advance(RENDERER_STIFFNESS, 1.0 / 60.0, true);
+        assert_eq!(
+            (calmed.scale_x, calmed.scale_y),
+            (1.0, 1.0),
+            "the preference removes the elastic shape, so both scales pin"
+        );
+        assert!(
+            calmed.lift > 0.0 && calmed.contact > 0.0,
+            "and the indication survives: {calmed:?}"
+        );
+        assert!(
+            rig.needs_paint(),
+            "the shape changed on screen, so the gate has to be open"
+        );
+    }
+
     /// A preference change during a lean must not leave the redraw gate open.
     ///
     /// The reduced-motion branch returns before the springs run, so a lean left where it
