@@ -352,6 +352,27 @@ pub(crate) struct PillState {
     // `dragging` arms, so neither flag alone can answer "is the button still
     // down?" — which is what hover needs to stay pinned.
     pub(crate) pointer_down: Cell<bool>,
+    /// Whether the press that is ending began on the pill body.
+    ///
+    /// `pointer_down` cannot answer this at release time. `tick_drag_release_fallback`
+    /// polls `GetAsyncKeyState`, so it can see the button up after the release has been
+    /// queued but before `WM_LBUTTONUP` is dispatched -- and it clears `pointer_down` on
+    /// the way. The release then reads "not a body press", `release_is_a_click` skips the
+    /// slop test for that case, and a body flick that crossed the slop runs the click at
+    /// its endpoint.
+    ///
+    /// Latched at the press beside the press origin the slop test already reads, and
+    /// cleared when the release consumes it.
+    pub(crate) press_began_on_body: Cell<bool>,
+    /// The press and release points in **screen** space, for the slop test.
+    ///
+    /// The client positions both ends arrive in are relative to a window that moves:
+    /// the layout re-homes the pill, a DPI change resizes it, the panel opens. A host
+    /// that shifts 20 px under a still pointer makes two client points differ by 20, so
+    /// a slop test on client coordinates answers "flick" for a press the user barely
+    /// touched. `NAN` until a press records them.
+    pub(crate) press_screen_x: Cell<f64>,
+    pub(crate) press_screen_y: Cell<f64>,
 
     // Scratch buffer for the evenly-resampled ring perimeter. Owned by the
     // state so the render path reuses one allocation across frames.

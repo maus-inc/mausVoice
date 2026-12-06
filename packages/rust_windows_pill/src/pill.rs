@@ -482,8 +482,18 @@ unsafe fn cursor_at(state: &PillState, client_x: f64, client_y: f64) -> PCWSTR {
     // the pointer routinely passes over an open style selector on the way; letting the
     // region match answer there would stop the cursor saying the thing the gesture is
     // actually doing, halfway through doing it.
+    //
+    // ...unless the press cannot move anything. Recording, a transcript under review
+    // and the assistant panel all refuse the drag, and a press on the body there still
+    // sets `pointer_down` -- so the held arm alone promised a move the gesture would
+    // not perform. `dragging` says the gesture actually armed; before that, the cursor
+    // asks the same question the press does.
     if state.pointer_down.get() {
-        return IDC_SIZEALL;
+        return if state.dragging.get() || drag_available(state) {
+            IDC_SIZEALL
+        } else {
+            IDC_ARROW
+        };
     }
     let regions = state.click_regions.borrow();
     let hit = regions.iter().rev().find(|r| r.contains(x, y));
@@ -583,6 +593,7 @@ unsafe fn on_wm_lbuttondown(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                     persist_drag_position(hwnd, state);
                 }
                 state.pointer_down.set(true);
+                state.press_began_on_body.set(true);
                 state.long_press_active.set(true);
                 state.long_press_elapsed.set(0.0);
                 state.long_press_start_x.set(x);
@@ -607,10 +618,30 @@ unsafe fn on_wm_lbuttondown(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                 let _ = unsafe { GetWindowRect(hwnd, &mut origin) };
                 state.long_press_origin_x.set(origin.left as f64);
                 state.long_press_origin_y.set(origin.top as f64);
+                // The same press in screen space, for the release slop test. Client
+                // coordinates are relative to a window that can move between the press
+                // and the release, so a host shift would read as pointer travel.
+                let (screen_x, screen_y) = screen_point(hwnd, x, y).unwrap_or((x, y));
+                state.press_screen_x.set(screen_x);
+                state.press_screen_y.set(screen_y);
             }
         }
     });
     LRESULT(0)
+}
+
+/// A client point in screen coordinates, or `None` when the window is gone.
+///
+/// The slop test needs both ends of a gesture in one fixed space, because the window
+/// itself moves between them. `None` is rare and means the window closed, where the
+/// client point is the only thing left to compare and the gesture is ending anyway.
+fn screen_point(hwnd: HWND, x: f64, y: f64) -> Option<(f64, f64)> {
+    let mut point = POINT {
+        x: x.round() as i32,
+        y: y.round() as i32,
+    };
+    let ok = unsafe { ClientToScreen(hwnd, &mut point) };
+    (ok.as_bool()).then(|| (point.x as f64, point.y as f64))
 }
 
 /// Handles `WM_LBUTTONUP`.
@@ -624,8 +655,19 @@ unsafe fn on_wm_lbuttonup(hwnd: HWND, lparam: LPARAM) -> LRESULT {
             // passes, the same branch that sets `pointer_down`. A press on a
             // control (Pause, the style selector) never writes it, so it would
             // still hold the previous body press or the `(0, 0)` initial value.
-            // Read the flag before `end_drag` clears it.
-            let began_on_body = state.pointer_down.get();
+            //
+            // Read from the latch, not from `pointer_down`: the release backstop
+            // polls `GetAsyncKeyState`, so it can clear that flag after the button
+            // came up but before this message is dispatched -- and a release that
+            // reads as "not a body press" skips the slop test.
+            let began_on_body = state.press_began_on_body.get();
+            state.press_began_on_body.set(false);
+            // Both ends of the gesture in *screen* space. `lparam` is client space,
+            // and the host window can move between the press and the release: a
+            // window that shifts 20 px under a still pointer makes the two client
+            // points differ by 20, which the slop test reads as a flick and answers
+            // by suppressing a click that still landed on the body.
+            let release_screen = screen_point(hwnd, x, y).unwrap_or((x, y));
             // End any drag: persists the drop position and releases the
             // pointer capture. Returns whether a drag was in progress so
             // we can suppress the click that would otherwise follow.
@@ -644,11 +686,8 @@ unsafe fn on_wm_lbuttonup(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                 was_dragging,
                 state.drag_cancelled.get(),
                 began_on_body,
-                (
-                    state.long_press_start_x.get(),
-                    state.long_press_start_y.get(),
-                ),
-                (x, y),
+                (state.press_screen_x.get(), state.press_screen_y.get()),
+                release_screen,
             );
             if is_click {
                 let (x, y) = state.pointer_to_canvas(x, y);
@@ -2804,6 +2843,9 @@ fn initial_state(
         drag_label_t: Cell::new(0.0),
         drag_label_velocity: Cell::new(0.0),
         pointer_down: Cell::new(false),
+        press_began_on_body: Cell::new(false),
+        press_screen_x: Cell::new(f64::NAN),
+        press_screen_y: Cell::new(f64::NAN),
         ring_points: RefCell::new(Vec::new()),
         dirty: Cell::new(true),
     }
@@ -4374,6 +4416,10 @@ fn tick_drag_release_fallback(hwnd: HWND, state: &PillState) {
 
     // The physical button is up, so any gesture in flight is finished. This is
     // also the backstop that releases the hover pin if a release event is lost.
+    //
+    // `press_began_on_body` is deliberately left standing. It names the press, not the
+    // hover pin, and the release message that may still be queued behind this tick is
+    // what consumes it -- clearing it here is exactly the bug it exists to prevent.
     state.long_press_active.set(false);
     state.long_press_elapsed.set(0.0);
     state.pointer_down.set(false);

@@ -89,6 +89,19 @@ pub(crate) struct Gfx {
     /// the `ClipKind::Layer` at the same depth.
     layer_masks: Vec<ID2D1Geometry>,
     current_transform: Matrix3x2,
+    /// How many `restore`s are still inside a clip that could not be applied.
+    ///
+    /// A skipped clip is not a no-op for the *content*: the caller goes on painting
+    /// into it, and `draw_edge_gradient` paints full-height rectangles, so their corner
+    /// pixels land outside the rounded body. Continuing without the requested clip is
+    /// how ink escapes the silhouette.
+    ///
+    /// Painting is therefore suppressed until the matching restore, and the frame is
+    /// reported as failed at `end_frame` -- a frame that never drew is owed another,
+    /// which is the same rule a `EndDraw` failure follows. Suppressing rather than
+    /// rejecting outright keeps the save/pop bookkeeping balanced, which is what the
+    /// `ClipKind::Skipped` pop exists for.
+    unclipped_depth: usize,
 }
 
 impl Drop for Gfx {
@@ -189,6 +202,7 @@ impl Gfx {
                 clip_kinds: Vec::new(),
                 layer_masks: Vec::new(),
                 current_transform: Matrix3x2::identity(),
+                unclipped_depth: 0,
             })
         }
     }
@@ -237,6 +251,7 @@ impl Gfx {
         self.clip_kinds.clear();
         self.layer_masks.clear();
         self.current_transform = Matrix3x2::identity();
+        self.unclipped_depth = 0;
         unsafe {
             let rect = RECT {
                 left: 0,
@@ -294,8 +309,15 @@ impl Gfx {
             }
         }
         self.save_stack.clear();
+        // A clip that could not be applied means the frame is missing whatever that
+        // clip was holding back, so it is not a frame that reached the screen. Reported
+        // after `EndDraw` has run, so a lost target is still told apart from an ordinary
+        // failure.
+        let suppressed = self.unclipped_depth > 0;
+        self.unclipped_depth = 0;
         unsafe {
             match self.rt.EndDraw(None, None) {
+                Ok(()) if suppressed => FrameResult::Failed,
                 Ok(()) => FrameResult::Presented,
                 Err(error) if error.code().0 == RECREATE_TARGET => FrameResult::Lost,
                 Err(_) => FrameResult::Failed,
@@ -333,6 +355,11 @@ impl Gfx {
             unsafe {
                 self.rt.SetTransform(&self.current_transform);
             }
+            // Out of the clip this save was inside. The count is per save, so a
+            // restore that closes several clips at once releases them all.
+            self.unclipped_depth = self
+                .unclipped_depth
+                .saturating_sub(state.clip_count.min(self.unclipped_depth));
         }
     }
 
@@ -393,15 +420,18 @@ impl Gfx {
         let points = outline.points();
         if points.len() < 3 {
             self.clip_kinds.push(ClipKind::Skipped);
+            self.unclipped_depth += 1;
             return;
         }
         unsafe {
             let Ok(geom) = self.factory.CreatePathGeometry() else {
                 self.clip_kinds.push(ClipKind::Skipped);
+                self.unclipped_depth += 1;
                 return;
             };
             let Ok(sink) = geom.Open() else {
                 self.clip_kinds.push(ClipKind::Skipped);
+                self.unclipped_depth += 1;
                 return;
             };
             sink.BeginFigure(vec2(points[0].0, points[0].1), D2D1_FIGURE_BEGIN_FILLED);
@@ -413,10 +443,12 @@ impl Gfx {
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             if sink.Close().is_err() {
                 self.clip_kinds.push(ClipKind::Skipped);
+                self.unclipped_depth += 1;
                 return;
             }
             let Ok(geom_id2d1) = geom.cast::<ID2D1Geometry>() else {
                 self.clip_kinds.push(ClipKind::Skipped);
+                self.unclipped_depth += 1;
                 return;
             };
             // Same ownership rule as `clip_rounded_rect`: `PushLayer` borrows the
@@ -462,11 +494,13 @@ impl Gfx {
             else {
                 // Nothing was pushed, so the pop for this clip must be a no-op.
                 self.clip_kinds.push(ClipKind::Skipped);
+                self.unclipped_depth += 1;
                 return;
             };
 
             let Ok(geom_id2d1) = geom.cast::<ID2D1Geometry>() else {
                 self.clip_kinds.push(ClipKind::Skipped);
+                self.unclipped_depth += 1;
                 return;
             };
             // `PushLayer` borrows this geometry until the matching `PopLayer`, and
@@ -507,6 +541,13 @@ impl Gfx {
     /// outline painters used this while the rounded rectangles, lines and text used
     /// that -- so the pill body survived a lost device and its own buttons did not.
     fn try_brush(&self, rgba: [f64; 4]) -> Option<ID2D1SolidColorBrush> {
+        // Every solid painter goes through here, so this is the one place painting can
+        // be held back for a clip that was never applied. A suppressed frame reports
+        // `Failed` at `end_frame`, and the caller keeps the frame owed until a retry
+        // draws it with the clip back in place.
+        if self.unclipped_depth > 0 {
+            return None;
+        }
         unsafe {
             self.rt
                 .CreateSolidColorBrush(&color(rgba[0], rgba[1], rgba[2], rgba[3]), None)

@@ -624,6 +624,7 @@ extern "C" fn mouse_down(_this: &Object, _sel: Sel, event: id) {
                     persist_drag_position(&ctx.state, ctx.window);
                 }
                 ctx.state.pointer_down.set(true);
+                ctx.state.press_began_on_body.set(true);
                 ctx.state.long_press_active.set(true);
                 ctx.state.long_press_elapsed.set(0.0);
                 // Both ends of the slop are kept in screen space: this point below
@@ -793,7 +794,12 @@ extern "C" fn mouse_up(_this: &Object, _sel: Sel, event: id) {
         // sets `pointer_down`. A press on a control (Pause, the style selector)
         // never writes it, so it would still hold the previous body press or the
         // `(0, 0)` initial value. Read the flag before `end_drag` clears it.
-        let began_on_body = ctx.state.pointer_down.get();
+        // Read from the latch, not from `pointer_down`: the release backstop polls the
+        // pressed-button mask and ends the gesture through `end_drag`, which clears that
+        // flag -- so a release dispatched after it would read as a control press and
+        // skip the slop test entirely.
+        let began_on_body = ctx.state.press_began_on_body.get();
+        ctx.state.press_began_on_body.set(false);
         // Where the press ended, in the same screen space `mouse_down` stored its
         // start in, so the release can apply the same slop test the tick does. A
         // fast flick can begin and end between two ticks: the tick that arms the
@@ -4132,6 +4138,7 @@ unsafe fn setup(
         drag_label_t: Cell::new(0.0),
         drag_label_velocity: Cell::new(0.0),
         pointer_down: Cell::new(false),
+        press_began_on_body: Cell::new(false),
         ring_points: RefCell::new(Vec::new()),
     });
 

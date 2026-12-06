@@ -338,6 +338,17 @@ pub(crate) struct PillState {
     // `dragging` arms, so neither flag alone can answer "is the button still
     // down?" — which is what hover needs to stay pinned.
     pub(crate) pointer_down: Cell<bool>,
+    /// Whether the press that is ending began on the pill body.
+    ///
+    /// `pointer_down` cannot answer this at release time. `release_pointer_if_button_up`
+    /// polls `NSEvent.pressedMouseButtons`, and it ends the gesture through `end_drag`,
+    /// which clears `pointer_down`. A release queued behind that tick then reads "not a
+    /// body press", `release_is_a_click` skips the slop test for that case, and a flick
+    /// that travelled runs the click at its endpoint.
+    ///
+    /// Latched at the press beside the press origin the slop test already reads, and
+    /// cleared when the release consumes it.
+    pub(crate) press_began_on_body: Cell<bool>,
 
     // Scratch buffer for the evenly-resampled ring perimeter. Owned by the
     // state so the render path reuses one allocation across frames.
