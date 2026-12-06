@@ -11,31 +11,7 @@ import {
 } from "./chromeMenu";
 import { theme } from "../../theme";
 
-/**
- * Reads the `border-radius` emotion emitted for the first of an element's
- * classes that carries one.
- *
- * `el.style` is empty for anything styled through `sx`, so the value has to come
- * from the cascade. Reading it back keeps these tests pointed at what renders.
- */
-const emittedRadiusFor = (el: HTMLElement): string | undefined => {
-  const classes = [...el.classList];
-  for (const sheet of Array.from(document.styleSheets)) {
-    let rules: CSSRuleList;
-    try {
-      rules = sheet.cssRules;
-    } catch {
-      continue;
-    }
-    for (const rule of Array.from(rules)) {
-      const selector = (rule as CSSStyleRule).selectorText ?? "";
-      if (!classes.some((c) => selector.includes(`.${c}`))) continue;
-      const radius = (rule as CSSStyleRule).style?.borderRadius;
-      if (radius) return radius;
-    }
-  }
-  return undefined;
-};
+import { emittedBorderRadius } from "../../../test/helpers/css-cascade";
 
 ensureUiHarness();
 
@@ -125,7 +101,7 @@ it("takes its corner from the shared menu radius, not the shape scale", () => {
     // stopped applying it, which is the regression worth catching. jsdom routes
     // `sx` through emotion, so the value is read back from the emitted rule
     // rather than from the element's inline style.
-    const radius = emittedRadiusFor(menu);
+    const radius = emittedBorderRadius(menu);
     expect(radius).toBe("12px");
     expect(radius).toBe(CHROME_MENU_RADIUS);
     // The radius is asserted as a literal above on purpose: comparing the

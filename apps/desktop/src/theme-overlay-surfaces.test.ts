@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 import { theme } from "./theme";
+import { emittedBorderRadius } from "../test/helpers/css-cascade";
 
 /**
  * The overlay surfaces share one corner ladder: 7 for chips, 14 for anything
@@ -103,25 +104,6 @@ describe("tooltip surface", () => {
  * The result is `18px`: `styleOverrides` is applied verbatim. The multiplication
  * lives in the `sx` path, which is where the two real bugs were.
  */
-const emittedRadiusFor = (el: HTMLElement): string | undefined => {
-  const classes = [...el.classList];
-  for (const sheet of Array.from(document.styleSheets)) {
-    let rules: CSSRuleList;
-    try {
-      rules = sheet.cssRules;
-    } catch {
-      continue;
-    }
-    for (const rule of Array.from(rules)) {
-      const selector = (rule as CSSStyleRule).selectorText ?? "";
-      if (!classes.some((c) => selector.includes(`.${c}`))) continue;
-      const radius = (rule as CSSStyleRule).style?.borderRadius;
-      if (radius) return radius;
-    }
-  }
-  return undefined;
-};
-
 describe("the shape-scale mechanism, measured", () => {
   const renderPaperRadius = (styleOverridesRadius: number): string => {
     const themed = createTheme({
@@ -150,7 +132,7 @@ describe("the shape-scale mechanism, measured", () => {
       const paper = document.querySelector<HTMLElement>(
         ".MuiDialog-paper",
       ) as HTMLElement;
-      return String(emittedRadiusFor(paper));
+      return String(emittedBorderRadius(paper));
     } finally {
       act(() => root.unmount());
       host.remove();
