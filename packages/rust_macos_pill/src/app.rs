@@ -618,6 +618,15 @@ extern "C" fn mouse_down(_this: &Object, _sel: Sel, event: id) {
             let loc: NSPoint = msg_send![event, locationInWindow];
             let view_loc = convert_point_to_view(_this as *const _ as *mut _, loc);
             ctx.state.drag_cancelled.set(false);
+            // Every per-gesture latch is reset here, not just the ones this branch
+            // sets. A body press whose `mouseUp:` never arrived leaves
+            // `press_began_on_body` standing, and the next press on a control would
+            // then run the body slop test against the old body origin and drop a
+            // stationary click that ended far from it.
+            ctx.state.press_began_on_body.set(false);
+            ctx.state
+                .press_arm
+                .set(rust_pill_shared::PressArm::NotOnBody);
             // Start long-press tracking if clicking on the pill body
             if input::is_on_pill_at(&ctx.state, view_loc.x, view_loc.y) {
                 if ctx.state.drag_motion.borrow_mut().interrupt_settle() {
@@ -625,6 +634,15 @@ extern "C" fn mouse_down(_this: &Object, _sel: Sel, event: id) {
                 }
                 ctx.state.pointer_down.set(true);
                 ctx.state.press_began_on_body.set(true);
+                // Whether this press could have dragged when it began. The tick that
+                // finds the pill undraggable reads it, so the click that stops a take
+                // -- never a candidate for a drag -- is not refused as one.
+                ctx.state
+                    .press_arm
+                    .set(rust_pill_shared::PressArm::for_press(
+                        true,
+                        drag_available(&ctx.state),
+                    ));
                 ctx.state.long_press_active.set(true);
                 ctx.state.long_press_elapsed.set(0.0);
                 // Both ends of the slop are kept in screen space: this point below
@@ -2696,6 +2714,15 @@ fn tick_transcript(state: &PillState, dt: f64) {
     }
 }
 
+/// Whether a press on the body may become a drag right now.
+///
+/// Only from the idle body: a take that is running, a transcript under review and an
+/// assistant session all own the surface. Stated once so the press latch and the tick
+/// that refuses a hold cannot disagree about the same instant.
+fn drag_available(state: &PillState) -> bool {
+    state.phase.get() == Phase::Idle && !state.owns_panel()
+}
+
 fn tick_long_press(state: &PillState, window: id, dt: f64) {
     if !state.long_press_active.get() {
         return;
@@ -2715,9 +2742,17 @@ fn tick_long_press(state: &PillState, window: id, dt: f64) {
         // alone leaves `drag_cancelled` clear, and that is the flag the release reads,
         // so an unmoved press would click the body of a gesture the pill had just
         // refused -- the case a review arriving under a still hand produces.
+        //
+        // Only for a press that was offered a drag, though. A press opening on a
+        // recording or paused body was never a candidate: that click is how the take is
+        // stopped or resumed, and refusing it cost the user the click whenever it
+        // outlasted a frame tick, while the same click between ticks still reached the
+        // desktop.
         state.long_press_active.set(false);
         state.long_press_elapsed.set(0.0);
-        state.drag_cancelled.set(true);
+        if rust_pill_shared::refuses_the_click(state.press_arm.get()) {
+            state.drag_cancelled.set(true);
+        }
         return;
     }
 
@@ -4139,6 +4174,7 @@ unsafe fn setup(
         drag_label_velocity: Cell::new(0.0),
         pointer_down: Cell::new(false),
         press_began_on_body: Cell::new(false),
+        press_arm: Cell::new(rust_pill_shared::PressArm::NotOnBody),
         ring_points: RefCell::new(Vec::new()),
     });
 

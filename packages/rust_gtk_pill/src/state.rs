@@ -239,6 +239,13 @@ pub(crate) struct PillState {
     /// Latched at the press, next to the press origin the slop test already reads, so
     /// the release decides with what the gesture had rather than with what survived.
     pub(crate) press_began_on_body: Cell<bool>,
+    /// What the press could do about dragging when it began.
+    ///
+    /// Reading eligibility when the refusal is decided cannot answer this: the take
+    /// may have started since the press, so that read says "cannot drag" for a press
+    /// that was offered a drag. Latched at the press, so the refusal paths cancel only
+    /// presses that had something to refuse -- see [`rust_pill_shared::PressArm`].
+    pub(crate) press_arm: Cell<rust_pill_shared::PressArm>,
 
     // Scratch buffer for the evenly-resampled ring perimeter. Owned by the
     // state so the render path reuses one allocation across frames.

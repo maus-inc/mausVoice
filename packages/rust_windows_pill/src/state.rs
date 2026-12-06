@@ -381,6 +381,13 @@ pub(crate) struct PillState {
     /// touched. `NAN` until a press records them.
     pub(crate) press_screen_x: Cell<f64>,
     pub(crate) press_screen_y: Cell<f64>,
+    /// What the press could do about dragging when it began.
+    ///
+    /// Reading eligibility at release cannot answer it. The take may have started
+    /// between the press and the release, so that read says "cannot drag" for a press
+    /// that was offered a drag and could have taken it. Latched at the press, so the
+    /// refusal paths cancel only presses that had something to refuse.
+    pub(crate) press_arm: Cell<rust_pill_shared::PressArm>,
 
     // Scratch buffer for the evenly-resampled ring perimeter. Owned by the
     // state so the render path reuses one allocation across frames.

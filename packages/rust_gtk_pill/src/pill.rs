@@ -932,15 +932,23 @@ fn arm_drag_if_moved(state: &Rc<PillState>, mx: f64, my: f64) {
 ///
 /// Every path that decides a held press can no longer become a drag runs through
 /// here, so the ring and the release decision cannot be set by one and not the
-/// other. There are two such paths -- movement past the slop finding the pill
+/// other. There were two such paths -- movement past the slop finding the pill
 /// undraggable, and the frame tick finding it became undraggable while the hand was
 /// still (`tick_long_press`). The second one dropping the hold silently was the bug:
 /// an unmoved release then passed `release_is_a_click` and clicked the body of a
 /// press the pill had just refused.
+///
+/// What is refused is a press that *was* offered a drag. A press that opens on a
+/// recording or paused body was never a candidate -- that click is how the take is
+/// stopped or resumed -- and refusing it cost the user the click whenever it lasted
+/// longer than a frame. Those presses are [`rust_pill_shared::PressArm::ClickOnly`],
+/// and the ring still shows so the hand is not left without feedback.
 fn cancel_held_press(state: &PillState) {
     state.long_press_active.set(false);
     state.long_press_elapsed.set(0.0);
-    state.drag_cancelled.set(true);
+    if rust_pill_shared::refuses_the_click(state.press_arm.get()) {
+        state.drag_cancelled.set(true);
+    }
     state.cancel_flash.set(CANCEL_FLASH_DURATION);
 }
 
@@ -988,6 +996,12 @@ fn begin_press(
     }
     state.pointer_down.set(true);
     state.press_began_on_body.set(true);
+    // Whether this press could have dragged when it began, so the tick that finds the
+    // pill undraggable can tell a refused gesture from a click that stops a take.
+    state.press_arm.set(rust_pill_shared::PressArm::for_press(
+        true,
+        drag_available(state),
+    ));
     state.long_press_active.set(true);
     state.long_press_elapsed.set(0.0);
     state.long_press_start_x.set(x);
@@ -1305,6 +1319,7 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         drag_label_velocity: Cell::new(0.0),
         pointer_down: Cell::new(false),
         press_began_on_body: Cell::new(false),
+        press_arm: Cell::new(rust_pill_shared::PressArm::NotOnBody),
         ring_points: RefCell::new(Vec::new()),
         drag_cursor_x: Cell::new(0.0),
         drag_cursor_y: Cell::new(0.0),

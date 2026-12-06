@@ -2033,6 +2033,56 @@ pub fn release_is_a_click(
     !(armed_as_drag || cancelled || began_on_body && moved_past_drag_slop(start, now))
 }
 
+/// What a press may do about dragging: move the pill, or only click.
+///
+/// Three states rather than a bool, because the release has to tell "this press
+/// could have been a drag and was refused" from "this press was never a drag at
+/// all". Only the first is a gesture to cancel.
+///
+/// A press that opens while the pill cannot be dragged -- the take is running, the
+/// pill is paused, a panel owns the surface -- is *click-only*. That click is how
+/// the user stops a recording or resumes a paused one, and it has to keep working:
+/// a slow press spans several frame ticks, and the tick used to read "cannot drag"
+/// as "cancel the gesture", so the same click stopped the take when it was quick and
+/// did nothing when it was slow. Nothing was refused, because nothing was offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PressArm {
+    /// The press began on the body while a drag was available.
+    Eligible,
+    /// The press began on the body, but no drag was on offer then.
+    ClickOnly,
+    /// The press was not on the body, so only a control can answer it.
+    NotOnBody,
+}
+
+/// Whether a press that the tick can no longer drag is a gesture to cancel.
+///
+/// The tick that finds the pill undraggable used to cancel unconditionally, which
+/// suppressed a click that was never a drag -- the ordinary press that stops a take.
+/// The answer depends on what the press was offered, not on what the pill can do now.
+pub fn refuses_the_click(arm: PressArm) -> bool {
+    arm == PressArm::Eligible
+}
+
+impl Default for PressArm {
+    /// The arm that cancels nothing. A state struct that derives `Default` starts
+    /// here, and every press overwrites it before any release can read it.
+    fn default() -> Self {
+        Self::NotOnBody
+    }
+}
+
+impl PressArm {
+    /// What a press starting with this drag availability is.
+    pub fn for_press(on_body: bool, dragging_available: bool) -> Self {
+        match (on_body, dragging_available) {
+            (false, _) => Self::NotOnBody,
+            (true, true) => Self::Eligible,
+            (true, false) => Self::ClickOnly,
+        }
+    }
+}
+
 /// How far the long-press outline has filled, from 0 to 1.
 ///
 /// The ramp only starts once [`LONG_PRESS_HOLD_DELAY`] has elapsed, so a quick
@@ -3324,6 +3374,50 @@ mod tests {
         // and the boundary is what `moved_past_drag_slop` already defines.
         let inside = (100.0 + DRAG_SLOP * 0.5, 100.0);
         assert!(release_is_a_click(false, false, true, start, inside));
+    }
+
+    /// A press that opens where no drag is on offer is a click, not a refused drag.
+    ///
+    /// This is the defect the three platforms shared: the frame tick read "cannot
+    /// drag" and set the cancel flag, so a press on a recording body that outlasted
+    /// one tick was suppressed while the same click between ticks still reached the
+    /// desktop and stopped the take. The press was never a candidate for a drag --
+    /// nothing was refused, because nothing was offered -- so the tick must leave the
+    /// click alone. An *eligible* press that loses the offer is still cancelled, which
+    /// is the behaviour the tick gained that walk.
+    #[test]
+    fn a_press_that_could_never_drag_is_not_a_cancelled_gesture() {
+        let start = (100.0, 100.0);
+        // The press that stops a take: on the body, no drag available.
+        let arm = PressArm::for_press(true, false);
+        assert_eq!(arm, PressArm::ClickOnly);
+        // The tick refuses the hold without cancelling the click.
+        let cancelled = refuses_the_click(arm);
+        assert!(!cancelled, "a click-only press must survive the tick");
+        assert!(
+            release_is_a_click(false, cancelled, true, start, start),
+            "the stationary click has to reach the desktop"
+        );
+        // The press that has to stay suppressed: offered a drag, and the pill began
+        // typing under the still hand.
+        let arm = PressArm::for_press(true, true);
+        assert_eq!(arm, PressArm::Eligible);
+        let cancelled = refuses_the_click(arm);
+        assert!(
+            cancelled,
+            "an eligible press that lost the offer is refused"
+        );
+        assert!(
+            !release_is_a_click(false, cancelled, true, start, start),
+            "an unmoved release must not click the body that was just refused"
+        );
+        // A control press is not a body press at all.
+        assert_eq!(PressArm::for_press(false, true), PressArm::NotOnBody);
+        assert_eq!(PressArm::for_press(false, false), PressArm::NotOnBody);
+        assert!(!refuses_the_click(PressArm::NotOnBody));
+        // A flick on a click-only press is still a flick.
+        let gone = (100.0 + DRAG_SLOP * 4.0, 100.0);
+        assert!(!release_is_a_click(false, false, true, start, gone));
     }
 
     /// A press that began on a control, not on the body, is never withheld by the

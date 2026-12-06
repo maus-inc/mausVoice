@@ -581,8 +581,15 @@ unsafe fn on_wm_lbuttondown(hwnd: HWND, lparam: LPARAM) -> LRESULT {
             if state.is_typing() {
                 focus_edit_control();
             }
-            // A fresh press owns its release, including selector clicks.
+            // A fresh press owns its release, including selector clicks. Every
+            // per-gesture latch is reset here rather than only the ones this branch
+            // sets: a body press whose `WM_LBUTTONUP` never arrived leaves
+            // `press_began_on_body` standing, and the next press on a control would
+            // then run the body slop test against the old body origin and drop a
+            // stationary click that ended far from it.
             state.drag_cancelled.set(false);
+            state.press_began_on_body.set(false);
+            state.press_arm.set(rust_pill_shared::PressArm::NotOnBody);
             // Start long-press tracking if clicking on the pill body. The hit test
             // is laid out on the fixed canvas, so the press takes the same mapping
             // the renderer does; the stored press point stays in window pixels,
@@ -594,6 +601,13 @@ unsafe fn on_wm_lbuttondown(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                 }
                 state.pointer_down.set(true);
                 state.press_began_on_body.set(true);
+                // Whether this press could have dragged when it began. The tick that
+                // discovers the pill became undraggable reads it, so a click that was
+                // never a drag -- the one that stops a take -- is not refused as one.
+                state.press_arm.set(rust_pill_shared::PressArm::for_press(
+                    true,
+                    drag_available(state),
+                ));
                 state.long_press_active.set(true);
                 state.long_press_elapsed.set(0.0);
                 state.long_press_start_x.set(x);
@@ -2845,6 +2859,7 @@ fn initial_state(
         drag_label_velocity: Cell::new(0.0),
         pointer_down: Cell::new(false),
         press_began_on_body: Cell::new(false),
+        press_arm: Cell::new(rust_pill_shared::PressArm::NotOnBody),
         press_screen_x: Cell::new(f64::NAN),
         press_screen_y: Cell::new(f64::NAN),
         ring_points: RefCell::new(Vec::new()),
@@ -3864,15 +3879,25 @@ fn tick_long_press(state: &PillState, dt: f64) {
     }
 
     if !drag_available(state) {
-        // The pill stopped being draggable while the hand was still -- a review took
-        // the surface, the pill began typing. Dropping the hold alone is silent:
-        // nothing keeps the release from reading as a click, and `drag_cancelled` is
-        // what the release reads, so an unmoved press would click the body of a
-        // gesture the pill had just refused. GTK says the same thing with its cancel
-        // ring; this platform has no ring, so the flag is the whole of it.
+        // The pill cannot be dragged now. Two very different presses reach this.
+        //
+        // A press that *was* offered a drag and has since lost the offer -- a review
+        // took the surface, the pill began typing -- is a gesture to refuse, and
+        // dropping the hold alone is silent: nothing keeps the release from reading as
+        // a click on a body the pill just declined to move. GTK says the same with its
+        // cancel ring; this platform has no ring, so the flag is the whole of it.
+        //
+        // A press that was *never* offered a drag is the ordinary click that stops a
+        // take or resumes a paused one. Refusing it here was a real regression: the
+        // take starts and the phase leaves `Idle`, so any press on the recording body
+        // that spans a frame tick was cancelled, while the same click between ticks
+        // still reached the desktop. The press is click-only either way, so there is
+        // no gesture to cancel -- nothing was refused, because nothing was offered.
         state.long_press_active.set(false);
         state.long_press_elapsed.set(0.0);
-        state.drag_cancelled.set(true);
+        if rust_pill_shared::refuses_the_click(state.press_arm.get()) {
+            state.drag_cancelled.set(true);
+        }
         return;
     }
 
