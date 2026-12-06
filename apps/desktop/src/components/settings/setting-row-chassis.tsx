@@ -384,7 +384,7 @@ export const SettingRowText = ({
       <Typography
         variant="caption"
         component="span"
-        sx={{ display: "block", color: "text.secondary" }}
+        sx={{ display: "block", color: "text.secondary", lineHeight: 1.4 }}
       >
         {subtitle}
       </Typography>
@@ -393,7 +393,11 @@ export const SettingRowText = ({
       id={titleId}
       component={titleHeadingLevel ? `h${titleHeadingLevel}` : "span"}
       variant="body1"
-      sx={{ display: "block", fontWeight: 600 }}
+      sx={{
+        display: "block",
+        fontWeight: 600,
+        ...(subtitle ? { lineHeight: 1.4, overflowWrap: "anywhere" } : {}),
+      }}
     >
       {title}
     </Typography>

@@ -1,22 +1,22 @@
+import type { ApiKeyProvider, PostProcessingMode } from "@maus-inc/types";
 import { getRec } from "@maus-inc/utilities";
 import type { LucideIcon } from "lucide-react";
-import { FormattedMessage, useIntl } from "react-intl";
-import { useAppStore } from "../../../store";
+import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import type { AppState } from "../../../state/app.state";
-import type { ApiKeyProvider } from "@maus-inc/types";
-import type { SettingsApiKey } from "../../../state/settings.state";
 import {
-  getProviderDisplayName,
-  getProviderLocation,
-  type ProviderLocation,
-} from "../api-key-provider-config";
-import type { ApiKeyListContext } from "../ApiKeyList";
+  isLocalTranscriptionModelSelectable,
+  type SettingsApiKey,
+} from "../../../state/settings.state";
+import { useAppStore } from "../../../store";
+import {
+  apiKeyNeedsAttention,
+  apiKeyNeedsReentry,
+} from "../../../utils/api-key.utils";
 import {
   LOCAL_MODEL_OPTIONS,
   LOCAL_MODEL_SHORT_LABELS,
   normalizeLocalWhisperModel,
 } from "../../../utils/local-transcription.utils";
-import { apiKeyNeedsReentry } from "../../../utils/api-key.utils";
 import {
   getAgentModePrefs,
   getEffectiveAgentMode,
@@ -25,21 +25,27 @@ import {
   getGenerativePrefs,
   getTranscriptionPrefs,
 } from "../../../utils/user.utils";
+import { hasProviderLogo } from "../../common/provider-logos/ProviderLogo";
+import type { ApiKeyListContext } from "../ApiKeyList";
+import {
+  getProviderDisplayName,
+  getProviderLocation,
+  type ProviderLocation,
+} from "../api-key-provider-config";
+import { MODEL_JOB_GLYPHS } from "../model-job-glyphs";
 import { SettingGroup, SettingGroupLink } from "../SettingRow";
 import {
-  hasProviderLogo,
-  ProviderLogo,
-} from "../../common/provider-logos/ProviderLogo";
-import { MODEL_JOB_GLYPHS } from "../model-job-glyphs";
-import { SettingSummaryRow } from "../SettingSummaryRow";
-import { settingGlyphProps } from "../setting-row-chassis";
+  SettingSummaryRow,
+  type SettingSummaryTone,
+} from "../SettingSummaryRow";
 import { settingsPagePath } from "../settings-routes";
+import { ModelJobBadge, type ModelJobBadgeScale } from "./ModelJobBadge";
 
 /**
  * The key row a selection points at, unresolved.
  *
- * The row itself is what a summary needs: it carries the provider *and* the base
- * URL, and the base URL is half of where the work actually happens.
+ * The row itself is what a summary needs: it carries the provider, credential
+ * status, and base URL (which determines where requests travel).
  */
 const apiKeyOf = (
   state: AppState,
@@ -47,40 +53,217 @@ const apiKeyOf = (
 ): SettingsApiKey | null => getRec(state.apiKeyById, keyId) ?? null;
 
 /**
- * One model row's state, resolved to the words the row shows.
+ * One capability's resolved summary for the Overview card.
  *
- * The words carry the state on their own. A row with no provider selected says
- * "Not configured", and a local model whose loaded status says it is not on
- * disk says "Not downloaded yet". A colour on the glyph would repeat that in a
- * second channel, which is the one thing the design document rules out for a
- * status.
+ * Words carry the state on their own. Tone governs only neutral ink emphasis so
+ * active and attention rows stay crisp while off or unconfigured rows recede.
  */
 type ModelSummary = {
-  /** The model, provider or state the row names. */
+  /** The model, provider, or fallback state naming the row. */
   model: string;
-  /** Where the work happens, when that is knowable. */
+  /** Where the work happens, or the action/attention state when degraded. */
   location: string | null;
+  /** Neutral typographic emphasis derived strictly from runtime resolution. */
+  tone: SettingSummaryTone;
   /**
-   * The provider the row resolves to, when it resolves to one.
-   *
-   * Kept separate from `model` because the row's leading tile shows the
-   * provider's own mark when there is one, and only falls back to the generic
-   * lucide glyph when the answer is a local model or nothing at all.
+   * Vendored provider overlaid as a bottom-right corner mark on the stock job
+   * glyph. Always paired with the visible provider name so no corner mark
+   * stands alone without prose.
    */
   provider?: ApiKeyProvider;
 };
 
+type SummaryCopy = {
+  cloud: string;
+  onThisComputer: string;
+  notConfigured: string;
+  needsAttention: string;
+  reenterKey: string;
+  off: string;
+  localEngine: string;
+};
+
+const locationWord = (
+  location: ProviderLocation,
+  copy: SummaryCopy,
+): string | null => {
+  if (location === "local") {
+    return copy.onThisComputer;
+  }
+  if (location === "cloud") {
+    return copy.cloud;
+  }
+  // An unreadable or non-loopback endpoint URL does not establish where
+  // requests travel, so stop after naming the provider instead of guessing.
+  return null;
+};
+
+const attentionSummaryOf = (
+  key: SettingsApiKey,
+  context: ApiKeyListContext,
+  statusLabel: string,
+): ModelSummary => {
+  const name = getProviderDisplayName(key.provider, context);
+  if (!name) {
+    return { model: statusLabel, location: null, tone: "attention" };
+  }
+  return {
+    model: name,
+    location: statusLabel,
+    tone: "attention",
+    provider: hasProviderLogo(key.provider) ? key.provider : undefined,
+  };
+};
+
+const apiSummaryOf = (
+  key: SettingsApiKey | null,
+  context: ApiKeyListContext,
+  dispatches: boolean,
+  copy: SummaryCopy,
+): ModelSummary => {
+  if (key && apiKeyNeedsReentry(key)) {
+    return attentionSummaryOf(key, context, copy.reenterKey);
+  }
+  // Aligns Overview with `AiModelsSettingsPage`: invalid key formats and
+  // missing required fields (e.g. blank Azure region or custom endpoint) report
+  // "Needs attention" instead of collapsing into "Not configured".
+  if (key && apiKeyNeedsAttention(key)) {
+    return attentionSummaryOf(key, context, copy.needsAttention);
+  }
+  if (!key || !dispatches) {
+    return { model: copy.notConfigured, location: null, tone: "inactive" };
+  }
+  const name = getProviderDisplayName(key.provider, context);
+  if (!name) {
+    return { model: copy.notConfigured, location: null, tone: "inactive" };
+  }
+  return {
+    model: name,
+    location: locationWord(
+      getProviderLocation(key.provider, key.baseUrl),
+      copy,
+    ),
+    tone: "active",
+    provider: hasProviderLogo(key.provider) ? key.provider : undefined,
+  };
+};
+
+type LocalTranscriptionStatus = {
+  downloaded: boolean;
+  checked: boolean;
+  selectable: boolean;
+  loaded: boolean;
+};
+
+const localTranscriptionSummary = (
+  intl: IntlShape,
+  model: ReturnType<typeof normalizeLocalWhisperModel>,
+  status: LocalTranscriptionStatus,
+  copy: Pick<SummaryCopy, "onThisComputer" | "needsAttention">,
+): ModelSummary => {
+  const localModel = LOCAL_MODEL_OPTIONS.find(
+    (option) => option.value === model,
+  );
+  const shortName = localModel
+    ? intl.formatMessage(
+        LOCAL_MODEL_SHORT_LABELS[localModel.value] ?? localModel.label,
+      )
+    : model;
+  // Before statuses load, the store intentionally reports the selected model as
+  // active so startup does not flash a false warning.
+  if (status.loaded && !status.downloaded) {
+    return {
+      model: intl.formatMessage({ defaultMessage: "Not downloaded yet" }),
+      location: copy.onThisComputer,
+      tone: "attention",
+    };
+  }
+  if (status.loaded && !status.selectable) {
+    return {
+      model: shortName,
+      location: copy.needsAttention,
+      tone: "attention",
+    };
+  }
+  const unchecked = status.loaded && !status.checked;
+
+  return {
+    model: shortName,
+    location: unchecked
+      ? intl.formatMessage({
+          id: "not_checked_yet",
+          defaultMessage: "Not checked yet.",
+        })
+      : copy.onThisComputer,
+    tone: "active",
+  };
+};
+
+const optionalCapabilitySummaryOf = (
+  isOff: boolean,
+  key: SettingsApiKey | null,
+  dispatches: boolean,
+  copy: SummaryCopy,
+): ModelSummary =>
+  isOff
+    ? { model: copy.off, location: null, tone: "inactive" }
+    : apiSummaryOf(key, "post-processing", dispatches, copy);
+
 /**
- * The models card: which model answers each of the three questions the app asks
- * of one, and where that model runs.
- *
- * The rows are the settings chassis rather than a shape of their own, so they
- * hover, focus and align exactly like the rows they summarize; the *label* of
- * each is the name the AI models page gives the same setting, and the row's own
- * line carries the answer. Two names for one setting is how a summary and the
- * page behind it start disagreeing.
+ * Post processing has three modes where the other capabilities have two, and
+ * the on-device engine is not a provider: it runs here, with no key and no
+ * network, so it must not read "Not configured".
  */
-export const YourModelsCard = () => {
+const postProcessingSummaryOf = (
+  mode: PostProcessingMode,
+  key: SettingsApiKey | null,
+  dispatches: boolean,
+  copy: SummaryCopy,
+): ModelSummary =>
+  mode === "local"
+    ? { model: copy.localEngine, location: copy.onThisComputer, tone: "active" }
+    : optionalCapabilitySummaryOf(mode === "none", key, dispatches, copy);
+
+/**
+ * Leading mark helper audited by `settings-row-icon-coverage.test.ts`.
+ *
+ * Always renders the stock job glyph (`AudioLines`, `WandSparkles`,
+ * `MessagesSquare`) and overlays a smaller bottom-right `ProviderLogo` with a
+ * transparent radial mask cutout when the row resolves to a vendored provider.
+ */
+const leadingGlyph = (
+  summary: ModelSummary,
+  Glyph: LucideIcon,
+  scale: ModelJobBadgeScale,
+) => (
+  <ModelJobBadge
+    Glyph={Glyph}
+    provider={summary.provider}
+    scale={scale}
+    muted={summary.tone === "inactive"}
+  />
+);
+
+export type YourModelsCardProps = {
+  /**
+   * Corner-badge size preset. Defaults to `"default"` (`24/12 px` with `13 px`
+   * optical boost for wide/intricate marks); `"crisp"` enlarges to `26/13 px`.
+   */
+  badgeScale?: ModelJobBadgeScale;
+};
+
+/**
+ * The unified AI configuration summary on Settings Overview.
+ *
+ * Uses three equal `SettingSummaryRow` peer rows so it shares exact height,
+ * surface, divider, hover, and focus parity with `Shortcuts` beside it. Each
+ * row keeps its stock job glyph visible and badges it with a smaller
+ * bottom-right provider logo when configured, preserving both job and provider
+ * identity even when all three rows share the same provider.
+ */
+export const YourModelsCard = ({
+  badgeScale = "default",
+}: YourModelsCardProps) => {
   const intl = useIntl();
 
   const [
@@ -88,6 +271,7 @@ export const YourModelsCard = () => {
     transcriptionModel,
     transcriptionDownloaded,
     transcriptionChecked,
+    transcriptionSelectable,
     transcriptionStatusesLoaded,
     transcriptionKey,
     transcriptionDispatches,
@@ -100,12 +284,11 @@ export const YourModelsCard = () => {
       model,
       Boolean(status?.downloaded),
       Boolean(status?.checked),
+      isLocalTranscriptionModelSelectable(config, model),
       config.localModelManagement.modelStatusesLoaded,
       apiKeyOf(state, config.selectedApiKeyId),
-      // What the app would actually dispatch with, which is not the same thing
-      // as the mode that is selected: a key row with no credential in it falls
-      // back at runtime, and a summary of the selection would describe a
-      // request the app never makes.
+      // What the app would actually dispatch with, not only the mode that is
+      // selected: a key row with no credential falls back at runtime.
       getTranscriptionPrefs(state).mode === "api",
     ] as const;
   });
@@ -129,141 +312,49 @@ export const YourModelsCard = () => {
       ] as const,
   );
 
-  const localModel = LOCAL_MODEL_OPTIONS.find(
-    (option) => option.value === transcriptionModel,
-  );
-  // The catalogue name is written with its download size, which is what the
-  // model picker needs and what a card reporting the current choice does not:
-  // the row has one line for the name, and the parenthetical is what pushed
-  // "Whisper Tiny" onto two of them at every window width the app allows.
-  const localModelShortName = localModel
-    ? intl.formatMessage(
-        LOCAL_MODEL_SHORT_LABELS[localModel.value] ?? localModel.label,
-      )
-    : transcriptionModel;
-
-  const cloud = intl.formatMessage({ defaultMessage: "Cloud" });
-  const onThisComputer = intl.formatMessage({
-    defaultMessage: "On this computer",
-  });
-  // The same words the AI models page puts on its configured chip: a state the
-  // overview reports and the page decides must not have two names.
-  const notConfigured = intl.formatMessage({
-    defaultMessage: "Not configured",
-  });
-  const reenterKey = intl.formatMessage({
-    defaultMessage: "Re-enter key",
-  });
-  const off = intl.formatMessage({ defaultMessage: "Off" });
-  const localEngine = intl.formatMessage({ defaultMessage: "Local engine" });
-
-  // Where the work happens, in the app's own words: the local engine's row says
-  // "On this computer" for the same reason an endpoint on loopback does.
-  const locationWord = (location: ProviderLocation): string | null => {
-    if (location === "local") {
-      return onThisComputer;
-    }
-    if (location === "cloud") {
-      return cloud;
-    }
-    // A base URL that cannot be read tells us nothing about where the bytes go,
-    // so the row reports the provider and stops rather than guessing.
-    return null;
+  const copy: SummaryCopy = {
+    cloud: intl.formatMessage({ defaultMessage: "Cloud" }),
+    onThisComputer: intl.formatMessage({ defaultMessage: "On this computer" }),
+    notConfigured: intl.formatMessage({ defaultMessage: "Not configured" }),
+    needsAttention: intl.formatMessage({ defaultMessage: "Needs attention" }),
+    reenterKey: intl.formatMessage({ defaultMessage: "Re-enter key" }),
+    off: intl.formatMessage({ defaultMessage: "Off" }),
+    localEngine: intl.formatMessage({ defaultMessage: "Local engine" }),
   };
 
-  const apiRowOf = (
-    key: SettingsApiKey | null,
-    context: ApiKeyListContext,
-    dispatches: boolean,
-  ): ModelSummary => {
-    if (key?.credentialStatus === "needs_reentry" && apiKeyNeedsReentry(key)) {
-      return {
-        model: reenterKey,
-        location: null,
-        provider: hasProviderLogo(key.provider) ? key.provider : undefined,
-      };
-    }
-    // A selection the runtime will not use is not a configured provider, and
-    // "Cloud" beside it would describe a request the app never makes. The page
-    // that owns the setting is one click away and names the missing piece.
-    if (!key || !dispatches) {
-      return { model: notConfigured, location: null };
-    }
-    const name = getProviderDisplayName(key.provider, context);
-    // A provider this build has no entry for is the same answer: nothing here
-    // can say where the work happens, so the row does not say anything.
-    if (!name) {
-      return { model: notConfigured, location: null };
-    }
-    return {
-      model: name,
-      location: locationWord(getProviderLocation(key.provider, key.baseUrl)),
-      provider: hasProviderLogo(key.provider) ? key.provider : undefined,
-    };
-  };
-
-  // A loaded status that says "not on disk" is the only thing that makes the
-  // missing-model word true; before the statuses load, the app does not know.
-  // A downloaded model that has not been validated yet is on disk, so it names
-  // itself and reports the pending check instead of reading as missing.
-  const localModelMissing =
-    transcriptionStatusesLoaded && !transcriptionDownloaded;
-  const localModelUnchecked =
-    transcriptionStatusesLoaded &&
-    transcriptionDownloaded &&
-    !transcriptionChecked;
-  // The catalogue name when this build knows the model, and the raw id when it
-  // does not, so a model added ahead of its entry still names itself.
-  const localModelName = localModelShortName;
-
-  const transcriptionSummary: ModelSummary =
+  const transcriptionSummary =
     transcriptionMode === "local"
-      ? {
-          model: localModelMissing
-            ? intl.formatMessage({ defaultMessage: "Not downloaded yet" })
-            : localModelName,
-          location: localModelUnchecked
-            ? intl.formatMessage({
-                id: "not_checked_yet",
-                defaultMessage: "Not checked yet.",
-              })
-            : onThisComputer,
-        }
-      : apiRowOf(transcriptionKey, "transcription", transcriptionDispatches);
+      ? localTranscriptionSummary(
+          intl,
+          transcriptionModel,
+          {
+            downloaded: transcriptionDownloaded,
+            checked: transcriptionChecked,
+            selectable: transcriptionSelectable,
+            loaded: transcriptionStatusesLoaded,
+          },
+          copy,
+        )
+      : apiSummaryOf(
+          transcriptionKey,
+          "transcription",
+          transcriptionDispatches,
+          copy,
+        );
 
-  const postProcessingSummary: ModelSummary = (() => {
-    if (postProcessingMode === "none") return { model: off, location: null };
-    if (postProcessingMode === "local") {
-      return { model: localEngine, location: onThisComputer };
-    }
-    return apiRowOf(
-      postProcessingKey,
-      "post-processing",
-      postProcessingDispatches,
-    );
-  })();
+  const postProcessingSummary = postProcessingSummaryOf(
+    postProcessingMode,
+    postProcessingKey,
+    postProcessingDispatches,
+    copy,
+  );
 
-  const agentSummary: ModelSummary =
-    agentMode === "none"
-      ? { model: off, location: null }
-      : apiRowOf(agentKey, "post-processing", agentDispatches);
-
-  /**
-   * What leads a row: the provider's own mark when the row resolves to one, and
-   * the job's glyph otherwise.
-   *
-   * A provider's mark is its identity, so it leads the row that names it. Every
-   * other row leads with the job it reports (transcription, post processing,
-   * assistant), drawn from the app's one icon family at the shared settings
-   * size. Both fill the same lane, so the three rows keep one rhythm rather than
-   * one row starting a little left of the others.
-   */
-  const leadingGlyph = (summary: ModelSummary, Glyph: LucideIcon) =>
-    summary.provider ? (
-      <ProviderLogo provider={summary.provider} size={settingGlyphProps.size} />
-    ) : (
-      <Glyph {...settingGlyphProps} />
-    );
+  const agentSummary = optionalCapabilitySummaryOf(
+    agentMode === "none",
+    agentKey,
+    agentDispatches,
+    copy,
+  );
 
   return (
     <SettingGroup
@@ -273,36 +364,43 @@ export const YourModelsCard = () => {
           <FormattedMessage defaultMessage="Manage models" />
         </SettingGroupLink>
       }
-      // See `QuickShortcutsCard`: the two Overview cards space themselves, so
-      // this one does not also carry the margin that spaces groups on a page.
       flush
     >
       <SettingSummaryRow
         linksTo="ai_transcription"
+        subtitle={<FormattedMessage defaultMessage="AI transcription" />}
+        title={transcriptionSummary.model}
+        value={transcriptionSummary.location ?? undefined}
+        tone={transcriptionSummary.tone}
         icon={leadingGlyph(
           transcriptionSummary,
           MODEL_JOB_GLYPHS.transcription,
+          badgeScale,
         )}
-        subtitle={<FormattedMessage defaultMessage="AI transcription" />}
-        title={transcriptionSummary.model}
-        value={transcriptionSummary.location}
       />
       <SettingSummaryRow
         linksTo="ai_post_processing"
+        subtitle={<FormattedMessage defaultMessage="AI post processing" />}
+        title={postProcessingSummary.model}
+        value={postProcessingSummary.location ?? undefined}
+        tone={postProcessingSummary.tone}
         icon={leadingGlyph(
           postProcessingSummary,
           MODEL_JOB_GLYPHS.postProcessing,
+          badgeScale,
         )}
-        subtitle={<FormattedMessage defaultMessage="AI post processing" />}
-        title={postProcessingSummary.model}
-        value={postProcessingSummary.location}
       />
       <SettingSummaryRow
         linksTo="assistant_mode"
-        icon={leadingGlyph(agentSummary, MODEL_JOB_GLYPHS.assistant)}
         subtitle={<FormattedMessage defaultMessage="Assistant mode" />}
         title={agentSummary.model}
-        value={agentSummary.location}
+        value={agentSummary.location ?? undefined}
+        tone={agentSummary.tone}
+        icon={leadingGlyph(
+          agentSummary,
+          MODEL_JOB_GLYPHS.assistant,
+          badgeScale,
+        )}
       />
     </SettingGroup>
   );
