@@ -28,7 +28,11 @@ Collapses to **199 root findings** (111 distinct after de-duplication).
 | CRITICAL | 6 |
 | NITPICK | 3 |
 
-**Answered by maintainer: 151 / 199. Unanswered: 48.**
+**At fetch time: 151 / 199 answered, 48 open.** All 48 have since been closed and were
+re-verified against the tree at `ef52e869`, not taken from the marker: 41 carry an
+`Addressed in` commit and the remaining 7 were checked by hand (see each finding's
+**Disposition**). Every review thread on the PR is resolved -- 0 unresolved of 263 --
+and the dispositions for the round that closed them are in the replies on that PR.
 
 
 ---
@@ -345,6 +349,9 @@ Click Pause without moving. `begin_press` returns before recording the press coo
 
 ✅ Confirmed as addressed by @Owie6789
 
+**Disposition:** Verified addressed at `ef52e869`: `rust_pill_shared::release_is_a_click` gates the drag-slop test on `began_on_body`, so a control press is never measured from an unrelated body origin or the `(0, 0)` initial value. Shared by all three platforms, not patched per-platform.
+
+
 ### 17. ✅ `MAJOR` — `packages/rust_gtk_pill/src/pill.rs:2394`
 *coderabbitai[bot] · 2026-12-04 · 2 replies*
 
@@ -466,6 +473,8 @@ Update the `mouse_down` and `mouse_up` handling in `app.rs` so a stationary clic
 After applying the fix, consider running `coderabbit review --agent` for local review. Visit https://docs.coderabbit.ai/cli?utm_source=ghpr
 ```
 
+**Disposition:** Verified addressed at `ef52e869`: same shared rule -- macOS calls `release_is_a_click(.., began_on_body, ..)` and a Pause click never enters the distance test. Covered by `a_press_that_could_never_drag_is_not_a_cancelled_gesture`.
+
 
 ### 22. ✅ `MAJOR` — `packages/rust_macos_pill/src/app.rs:3115`
 *coderabbitai[bot] · 2026-12-04 · 6 replies*
@@ -561,6 +570,9 @@ Use the current button-down point for the slop test, or apply the slop test only
 
 
 ✅ Confirmed as addressed by @Owie6789
+
+**Disposition:** Verified addressed at `ef52e869`: same shared rule on Windows; `long_press_start_x/y` still belong to the body press alone, which is now harmless because a control release is not asked for its distance.
+
 
 ### 26. ✅ `MAJOR` — `packages/rust_windows_pill/src/pill.rs:3003`
 *coderabbitai[bot] · 2026-12-04 · 5 replies*
@@ -1799,6 +1811,8 @@ The doc comment says "Inset by the contact ring plus the border... so the answer
 /// intersection is clamped to a bare point at its own centre rather than a
 /// negative width, because a negative size draws backwards on two backends.
 
+**Disposition:** Verified addressed at `ef52e869`: `boundary.rs:977` now reads "No border inset is subtracted, because the content already ran to the edge of the capsule before this existed" -- the reviewer's own suggested wording, and it matches what the function does (`outline.bounds()` only, no inset).
+
 
 ### 85. ✅ `NITPICK` — `packages/rust_pill_shared/src/boundary.rs:1612`
 *kilo-code-bot[bot] · 2026-12-03 · 1 reply*
@@ -1965,6 +1979,8 @@ When using this syntax with `N` set to `0`, `expr` is evaluated, but the
 resulting array is just `[]`. Similarly, for zero-sized array-types, the new
 type created is the empty-array type: `[]`, which does not have much practical
 use.
+
+**Disposition:** Verified addressed: the `let stacking: [u64; 0] = [];` array was removed in `63a770a4`; no zero-length repeat remains in `x11.rs`.
 
 
 ### 93. ✅ `note` — `packages/rust_gtk_pill/src/x11.rs:2057`
@@ -3574,6 +3590,8 @@ Once fix is implemented, also check other comments on the same PR, and ask user 
  
  👍 | 👎
 
+**Disposition:** Verified addressed at `ef52e869`: `BoundaryRig::needs_paint` compares the painted pose with the current pose and answers true without any spring moving, so a reduced-motion snap back to rest does request the frame. `needs_frame` ORs it in.
+
 
 ### 192. ⬜ `note` — `packages/rust_windows_pill/src/pill.rs:3008`
 *codeant-ai[bot] · 2026-12-01 · 1 reply*
@@ -3597,6 +3615,8 @@ Once fix is implemented, also check other comments on the same PR, and ask user 
 ```
  
  👍 | 👎
+
+**Disposition:** Verified addressed at `ef52e869`: the same `needs_paint` term. Its doc comment names this exact case -- "reduced motion snaps the depths straight to their measurement, and the frame that has to show the result is exactly the frame no velocity reports".
 
 
 ### 193. ✅ `note` — `packages/rust_windows_pill/src/pill.rs:3044`
