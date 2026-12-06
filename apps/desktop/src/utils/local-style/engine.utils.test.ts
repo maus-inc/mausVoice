@@ -500,8 +500,10 @@ describe("local style engine", () => {
       [BULLETS_TONE_ID]: { listMarker: "numbered" },
     });
     if (!profile) throw new Error("bullets profile missing");
-    const text = applyLocalStyle("- Keep `first\n- second`\n- Third", profile)
-      .text;
+    const text = applyLocalStyle(
+      "- Keep `first\n- second`\n- Third",
+      profile,
+    ).text;
     expect(text).toContain("`first\n- second`");
     expect(text).toContain("2. Third");
   });
