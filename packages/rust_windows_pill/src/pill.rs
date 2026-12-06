@@ -1014,6 +1014,7 @@ fn draw_and_present(hwnd: HWND, gfx: &mut Gfx, state: &PillState) -> Option<(i32
     // to a permanently stale dent.
     if presented == Some(true) {
         state.boundary.borrow().mark_painted();
+        crate::draw::publish_staged_regions(state);
     } else {
         state.dirty.set(true);
     }
@@ -3486,7 +3487,9 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
         let probe = rust_pill_shared::boundary::window_probe(pill_rect);
         // SAFETY: the probe is derived from the pill's own on-screen rectangle and
         // the monitor rect it was resolved against; both come from live geometry.
-        let window_rect = unsafe { foreground_window_at(probe) };
+        // The pill itself goes with the probe: the walk uses it to skip a window
+        // caught in a probe corner, which meets the probe without meeting the pill.
+        let window_rect = unsafe { foreground_window_at(probe, pill_rect) };
         // The window half gets the full monitor rect: a window that merely touches the
         // monitor edge is a different question from the pill being pressed into it.
         state
@@ -3622,6 +3625,16 @@ struct WindowProbe {
     /// ever return a window the pill already sits inside, so with a point probe that
     /// response could never start here.
     probe: (f64, f64, f64, f64),
+    /// The pill's own rectangle, so a candidate that meets the probe without sharing
+    /// an axis with the pill can be walked past instead of answering for the boundary.
+    ///
+    /// The probe is the pill widened by the approach band, and its corners reach areas
+    /// the pill does not: a window caught in one of them overlaps the probe on both
+    /// axes while overlapping the pill on neither, and the contact maths answers zero
+    /// for it on both. Because the walk stops at the first claimant, such a window hid
+    /// the one the pill is really touching. GTK and macOS already continue past it --
+    /// [`rust_pill_shared::boundary::reaches_pill`] is the shared predicate.
+    pill: rust_pill_shared::edge::MonitorRect,
     /// The pill's own process. Every window of ours is skipped.
     own_pid: u32,
     /// The first window that answered, once one has, with the rectangle the
@@ -3657,6 +3670,7 @@ struct WindowProbe {
 /// started.
 unsafe fn foreground_window_at(
     probe: (f64, f64, f64, f64),
+    pill: rust_pill_shared::edge::MonitorRect,
 ) -> Option<rust_pill_shared::boundary::WindowCover> {
     let (px, py, pw, ph) = probe;
     if !px.is_finite() || !py.is_finite() || !pw.is_finite() || !ph.is_finite() {
@@ -3666,6 +3680,7 @@ unsafe fn foreground_window_at(
     let hwnd = HWND_CELL.with(Cell::get);
     let mut probe = WindowProbe {
         probe,
+        pill,
         own_pid,
         found: None,
     };
@@ -3771,6 +3786,20 @@ unsafe extern "system" fn collect_foreground_candidate(window: HWND, data: LPARA
         return BOOL(1);
     };
     if !rect_meets_probe(rect, probe.probe) {
+        return BOOL(1);
+    }
+    // The probe's corners reach past the pill, so meeting the probe is not enough.
+    // A window caught in one shares neither axis with the pill; the contact maths
+    // answers zero for it on both, and stopping here would hide the window the pill
+    // is actually against. Sharing *one* axis is enough to keep it -- that is the
+    // approach response, which has to start before the pill overlaps the window.
+    let candidate = rust_pill_shared::edge::MonitorRect::without_id(
+        rect.left as f64,
+        rect.top as f64,
+        (rect.right - rect.left) as f64,
+        (rect.bottom - rect.top) as f64,
+    );
+    if !rust_pill_shared::boundary::reaches_pill(probe.pill, candidate) {
         return BOOL(1);
     }
     probe.found = Some((window, rect));

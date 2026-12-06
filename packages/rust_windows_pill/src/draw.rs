@@ -75,21 +75,24 @@ pub(crate) fn draw_all(gfx: &mut Gfx, state: &PillState) -> crate::gfx::FrameRes
     }
 
     gfx.restore();
-    let result = gfx.end_frame();
-    // Hit regions describe what is on the screen, so they are published only for a
-    // frame that reached it.
-    //
-    // Publishing during the draw made a frame that `EndDraw` rejected or lost leave its
-    // regions behind: the previous picture is still showing, and clicks would land on
-    // buttons the user cannot see. The staged list is what the painters fill; the live
-    // one is replaced here and nowhere else.
-    if result == crate::gfx::FrameResult::Presented {
-        let staged = state.click_regions_staging.borrow();
-        let mut live = state.click_regions.borrow_mut();
-        live.clear();
-        live.extend(staged.iter().cloned());
-    }
-    result
+    // The staged regions are not published here. `Presented` only says `EndDraw`
+    // succeeded; the bitmap still has to be uploaded, and `UpdateLayeredWindow` can
+    // refuse it -- in which case the previous picture is still on screen and clicks on
+    // buttons that were never drawn would dispatch. `draw_and_present` publishes on the
+    // upload's own success arm, which is the first moment the frame is really visible.
+    gfx.end_frame()
+}
+
+/// Replace the live hit regions with the ones the finished frame staged.
+///
+/// Only for a frame that reached the screen: hit regions describe what the user can
+/// see and click, not what the renderer intended. The staged list is what the painters
+/// fill; the live one is written here and nowhere else.
+pub(crate) fn publish_staged_regions(state: &PillState) {
+    let staged = state.click_regions_staging.borrow();
+    let mut live = state.click_regions.borrow_mut();
+    live.clear();
+    live.extend(staged.iter().cloned());
 }
 
 pub(crate) fn pill_position(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f64, f64) {

@@ -135,7 +135,7 @@ pub(crate) struct Gfx {
     /// It is a per-frame tally, not a depth: `end_frame` clears it and no `restore`
     /// or `pop` subtracts from it, so a frame cannot talk itself back into looking
     /// complete by closing the clip that failed.
-    frame_incomplete: usize,
+    frame_incomplete: std::cell::Cell<usize>,
 }
 
 impl Drop for Gfx {
@@ -236,7 +236,7 @@ impl Gfx {
                 clip_kinds: Vec::new(),
                 layer_masks: Vec::new(),
                 current_transform: Matrix3x2::identity(),
-                frame_incomplete: 0,
+                frame_incomplete: std::cell::Cell::new(0),
             })
         }
     }
@@ -285,7 +285,7 @@ impl Gfx {
         self.clip_kinds.clear();
         self.layer_masks.clear();
         self.current_transform = Matrix3x2::identity();
-        self.frame_incomplete = 0;
+        self.frame_incomplete.set(0);
         unsafe {
             let rect = RECT {
                 left: 0,
@@ -347,8 +347,8 @@ impl Gfx {
         // clip was holding back, so it is not a frame that reached the screen. Reported
         // after `EndDraw` has run, so a lost target is still told apart from an ordinary
         // failure.
-        let suppressed = self.frame_incomplete > 0;
-        self.frame_incomplete = 0;
+        let suppressed = self.frame_incomplete.get() > 0;
+        self.frame_incomplete.set(0);
         // A lost target still outranks an incomplete frame: retrying against it
         // draws nothing at all, so the caller has to rebuild first either way.
         let end = unsafe { self.rt.EndDraw(None, None) }.map_err(|error| error.code().0);
@@ -389,7 +389,8 @@ impl Gfx {
             // `state.clip_count` looked like bookkeeping and quietly counted only the
             // clips that *were* applied, so a scope with one applied and one skipped
             // clip lost the skip on exit and the frame reported `Presented`.
-            self.frame_incomplete -= released_tally(state.clip_count);
+            self.frame_incomplete
+                .set(self.frame_incomplete.get() - released_tally(state.clip_count));
         }
     }
 
@@ -481,10 +482,9 @@ impl Gfx {
                 self.skip_clip();
                 return;
             };
-            // Same ownership rule as `clip_rounded_rect`: `PushLayer` borrows the
-            // geometry until `PopLayer`, so a Rust-side owner keeps it alive and
-            // `pop_layer` releases it.
-            self.layer_masks.push(geom_id2d1.clone());
+            // Same ownership rule as `clip_rounded_rect`: `layer_masks` owns the mask
+            // for as long as the layer borrows it, and `pop_layer` releases it.
+            self.layer_masks.push(geom_id2d1);
             let params = D2D1_LAYER_PARAMETERS {
                 contentBounds: D2D_RECT_F {
                     left: f32::MIN,
@@ -492,7 +492,7 @@ impl Gfx {
                     right: f32::MAX,
                     bottom: f32::MAX,
                 },
-                geometricMask: ManuallyDrop::new(Some(geom_id2d1)),
+                geometricMask: ManuallyDrop::new(self.layer_masks.last().cloned()),
                 maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                 maskTransform: Matrix3x2::identity(),
                 opacity: 1.0,
@@ -531,12 +531,16 @@ impl Gfx {
                 self.skip_clip();
                 return;
             };
-            // `PushLayer` borrows this geometry until the matching `PopLayer`, and
-            // `ManuallyDrop` suppresses the drop that would otherwise release the
-            // reference `cast()` just took — one leaked geometry per call, and the
-            // draw pass makes five of these calls a frame. Keep a Rust-side owner
-            // so `pop_layer` can release it when the borrow actually ends.
-            self.layer_masks.push(geom_id2d1.clone());
+            // `PushLayer` borrows this geometry until the matching `PopLayer`, so
+            // something has to own it for that long: `layer_masks` does, and
+            // `pop_layer` releases it when the borrow ends.
+            //
+            // The parameters get their own reference, and `ManuallyDrop` stops Rust
+            // from releasing that one -- `PushLayer` took it. What must not happen is
+            // handing over the reference `cast()` took: nothing would release it, so
+            // each layer leaked one native path geometry per frame, and the draw pass
+            // makes five of these calls a frame.
+            self.layer_masks.push(geom_id2d1);
             let params = D2D1_LAYER_PARAMETERS {
                 contentBounds: D2D_RECT_F {
                     left: f32::MIN,
@@ -544,7 +548,7 @@ impl Gfx {
                     right: f32::MAX,
                     bottom: f32::MAX,
                 },
-                geometricMask: ManuallyDrop::new(Some(geom_id2d1)),
+                geometricMask: ManuallyDrop::new(self.layer_masks.last().cloned()),
                 maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                 maskTransform: Matrix3x2::identity(),
                 opacity: 1.0,
@@ -567,7 +571,7 @@ impl Gfx {
     /// three-line sequence written out; one function keeps them from drifting.
     fn skip_clip(&mut self) {
         self.clip_kinds.push(ClipKind::Skipped);
-        self.frame_incomplete += 1;
+        self.frame_incomplete.set(self.frame_incomplete.get() + 1);
     }
 
     /// A solid brush, or `None` when it cannot be created.
@@ -584,13 +588,24 @@ impl Gfx {
         // be held back for a clip that was never applied. A suppressed frame reports
         // `Failed` at `end_frame`, and the caller keeps the frame owed until a retry
         // draws it with the clip back in place.
-        if self.frame_incomplete > 0 {
+        if self.frame_incomplete.get() > 0 {
             return None;
         }
-        unsafe {
+        // A creation failure is reported by the creating call and never reaches
+        // `EndDraw`. Left untallied, a body whose brush could not be made was skipped,
+        // the rest of the frame drew over it, and `frame_outcome` heard `Ok(())` and
+        // answered `Presented` -- so the boundary was recorded painted and nothing
+        // asked for the frame again. The tally is a `Cell` for exactly this: every
+        // painter takes `&self`, so the record cannot need a mutable borrow.
+        match unsafe {
             self.rt
                 .CreateSolidColorBrush(&color(rgba[0], rgba[1], rgba[2], rgba[3]), None)
-                .ok()
+        } {
+            Ok(brush) => Some(brush),
+            Err(_) => {
+                self.frame_incomplete.set(self.frame_incomplete.get() + 1);
+                None
+            }
         }
     }
 
@@ -657,7 +672,7 @@ impl Gfx {
         if !self.with_contour_geometry(outline, |geom| unsafe {
             rt.FillGeometry(geom, &brush, None);
         }) {
-            self.frame_incomplete += 1;
+            self.frame_incomplete.set(self.frame_incomplete.get() + 1);
         }
     }
 
@@ -675,7 +690,7 @@ impl Gfx {
         if !self.with_contour_geometry(outline, |geom| unsafe {
             rt.DrawGeometry(geom, &brush, width as f32, style.as_ref());
         }) {
-            self.frame_incomplete += 1;
+            self.frame_incomplete.set(self.frame_incomplete.get() + 1);
         }
     }
 
