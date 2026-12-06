@@ -28,11 +28,28 @@ Collapses to **199 root findings** (111 distinct after de-duplication).
 | CRITICAL | 6 |
 | NITPICK | 3 |
 
+**Coverage at `7d372a70`: every root inline comment has an answer -- 265 roots, 0
+unanswered -- plus the two findings posted after the threads closed and the two body-only
+nitpicks that had no thread at all.**
+
+It took three passes to get there, and the first two were each wrong in a different way.
+The unresolved-thread count said zero while 44 root comments had never been answered
+individually, because a resolved thread is not the same as an answered finding. Then
+resolving the threads hid a second category: CodeRabbit replied to six of those
+resolutions with corrections, and a resolved thread does not show that either. Both are
+fixed now, and the corrections were right -- see the commit messages for what each one
+cost.
+
 **At fetch time: 151 / 199 answered, 48 open.** All 48 have since been closed and were
 re-verified against the tree at `ef52e869`, not taken from the marker: 41 carry an
 `Addressed in` commit and the remaining 7 were checked by hand (see each finding's
 **Disposition**). Every review thread on the PR is resolved -- 0 unresolved of 263 --
 and the dispositions for the round that closed them are in the replies on that PR.
+
+Every one of the 44 root comments that had no individual answer is answered in its own
+thread at `7d372a70`. Most were already fixed and the answer says which commit and which
+code path; a handful were not taken, and the reason is in the thread rather than left as
+an unresolved silence.
 
 
 ---
