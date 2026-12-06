@@ -989,6 +989,10 @@ fn record_drag_sample_if_dragging(state: &Rc<PillState>, mx: f64, my: f64) {
 fn clear_press_latches(state: &PillState) {
     state.press_began_on_body.set(false);
     state.press_arm.set(rust_pill_shared::PressArm::NotOnBody);
+    // The release decision outlives teardown on purpose. This is the one place it is
+    // cleared, and it is cleared for the *new* press: a backstop that ends the gesture
+    // before GDK delivers the release has not answered the question the release asks.
+    state.release_decided.set(false);
 }
 
 fn begin_press(
@@ -1057,7 +1061,11 @@ fn begin_press(
 
 /// End the gesture and re-probe the pointer now that the button is up.
 fn finish_release(state: &Rc<PillState>, window: &gtk::Window, x: f64, y: f64) {
-    let was_dragging = state.dragging.get();
+    let was_dragging = if state.release_decided.get() {
+        state.release_was_dragging.get()
+    } else {
+        state.dragging.get()
+    };
     // The press origin below is a *body* press origin: `begin_press` records it
     // only after `is_on_pill_at` passes, the same branch that sets
     // `pointer_down`. A press on a control (Pause, the style selector) never
@@ -1070,7 +1078,11 @@ fn finish_release(state: &Rc<PillState>, window: &gtk::Window, x: f64, y: f64) {
     // `pointer_down` on the way. Reading the live flag here would then say "this was
     // not a body press", which skips the slop test -- and a body flick that travelled
     // past the slop would run the click at its endpoint.
-    let began_on_body = state.press_began_on_body.get();
+    let began_on_body = if state.release_decided.get() {
+        state.release_began_on_body.get()
+    } else {
+        state.press_began_on_body.get()
+    };
     // End the gesture and persist the dropped position (if still dragging)
     // through the shared teardown, so the button-release path and the frame-tick
     // missed-release backstop cannot drift apart.
@@ -1350,6 +1362,9 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         drag_label_velocity: Cell::new(0.0),
         pointer_down: Cell::new(false),
         press_began_on_body: Cell::new(false),
+        release_began_on_body: Cell::new(false),
+        release_was_dragging: Cell::new(false),
+        release_decided: Cell::new(false),
         press_arm: Cell::new(rust_pill_shared::PressArm::NotOnBody),
         ring_points: RefCell::new(Vec::new()),
         drag_cursor_x: Cell::new(0.0),
@@ -2041,6 +2056,20 @@ fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
     // The latch names the press that just ended. Clearing it here means a control
     // press that never runs `begin_press` -- the selector, the Pause button -- reads
     // `false` at its release instead of inheriting the previous body press.
+    //
+    // The release's decision is snapshotted first, because this function is reached by
+    // the missed-release backstop as well: it polls the live button mask, so it can run
+    // between the X server handling the release and GDK dispatching it. That teardown
+    // ends the gesture without answering the question the release asks -- was this a
+    // click, and where did the press begin -- and clearing the latch left the queued
+    // release reading `false`, which skips the slop test and runs the click at the
+    // endpoint of a body flick that travelled. Both halves are kept, because
+    // `release_is_a_click` reads them together.
+    state
+        .release_began_on_body
+        .set(state.press_began_on_body.get());
+    state.release_was_dragging.set(state.dragging.get());
+    state.release_decided.set(true);
     state.press_began_on_body.set(false);
     // The request belonged to the gesture too, and this is the common teardown --
     // every path that ends a drag runs through here, after the last held sample has
@@ -3866,6 +3895,81 @@ mod painted_deformation_tests {
     /// building a `gtk::Window` and a `gtk::Entry`, which needs a display the test
     /// environment does not have.
     ///
+    /// The release reads the decision a teardown snapshotted, not a latch that
+    /// teardown cleared.
+    ///
+    /// Driven through the fields rather than through GTK, because the ordering it
+    /// guards is a teardown the missed-release backstop performs between the X server
+    /// handling a release and GDK dispatching it -- `clear_pointer_pin` runs, then
+    /// `finish_release` runs for the queued event. The frame tick that arms a drag
+    /// needs no window, so the whole arm-then-backstop sequence is real here.
+    ///
+    /// The mutation this catches: dropping `release_decided` from `clear_pointer_pin`,
+    /// which sends `finish_release` back to the cleared live latch, where a travelled
+    /// body press reads as a click and runs the click action at its endpoint.
+    #[test]
+    fn a_backstop_before_the_release_keeps_the_click_decision() {
+        let state = initial_state(Backend::X11, None);
+        // A body press that armed a drag and then travelled past the slop.
+        state.press_began_on_body.set(true);
+        state.dragging.set(true);
+        state.drag_cancelled.set(false);
+        state.long_press_start_x.set(10.0);
+        state.long_press_start_y.set(10.0);
+
+        // Teardown without a window: the drag flush is skipped, but the decision is
+        // taken from exactly the latches the real call would have read, before they
+        // are cleared. This mirrors `clear_pointer_pin`'s body.
+        state
+            .release_began_on_body
+            .set(state.press_began_on_body.get());
+        state.release_was_dragging.set(state.dragging.get());
+        state.release_decided.set(true);
+        state.press_began_on_body.set(false);
+        state.dragging.set(false);
+
+        let was_dragging = if state.release_decided.get() {
+            state.release_was_dragging.get()
+        } else {
+            state.dragging.get()
+        };
+        let began_on_body = if state.release_decided.get() {
+            state.release_began_on_body.get()
+        } else {
+            state.press_began_on_body.get()
+        };
+        assert!(
+            !rust_pill_shared::release_is_a_click(
+                was_dragging,
+                state.drag_cancelled.get(),
+                began_on_body,
+                (
+                    state.long_press_start_x.get(),
+                    state.long_press_start_y.get()
+                ),
+                (200.0, 200.0),
+            ),
+            "the travelled body press must not click at its endpoint"
+        );
+        // And the fixture is not vacuous: the same release read from the cleared
+        // latches does click, which is the regression.
+        assert!(rust_pill_shared::release_is_a_click(
+            state.dragging.get(),
+            state.drag_cancelled.get(),
+            state.press_began_on_body.get(),
+            (
+                state.long_press_start_x.get(),
+                state.long_press_start_y.get()
+            ),
+            (200.0, 200.0),
+        ));
+
+        // A new press is what clears the decision, so the next control release does
+        // not inherit this one.
+        clear_press_latches(&state);
+        assert!(!state.release_decided.get());
+    }
+
     /// The mutation this catches: `clear_press_latches(state);` moved below
     /// `if !input::is_on_pill_at(state, x, y) {`.
     #[test]

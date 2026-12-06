@@ -239,6 +239,17 @@ pub(crate) struct PillState {
     /// Latched at the press, next to the press origin the slop test already reads, so
     /// the release decides with what the gesture had rather than with what survived.
     pub(crate) press_began_on_body: Cell<bool>,
+    /// The release decision, snapshotted when teardown ends the gesture.
+    ///
+    /// The missed-release backstop polls the live button mask, so it can tear the
+    /// gesture down between the X server handling the release and GDK dispatching it.
+    /// The queued release then reads a latch the teardown already cleared, skips the
+    /// slop test, and runs the click at the endpoint of a body flick that travelled.
+    /// These hold the answer the release needs, and `release_decided` says whether a
+    /// teardown supplied it; only a new press clears all three.
+    pub(crate) release_began_on_body: Cell<bool>,
+    pub(crate) release_was_dragging: Cell<bool>,
+    pub(crate) release_decided: Cell<bool>,
     /// What the press could do about dragging when it began.
     ///
     /// Reading eligibility when the refusal is decided cannot answer this: the take
