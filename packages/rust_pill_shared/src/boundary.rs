@@ -1021,6 +1021,27 @@ impl EdgeContact {
         }
     }
 
+    /// The same contact on a screen whose y axis grows upward.
+    ///
+    /// The arithmetic here reads `min` as the top or left end of the work area, which
+    /// is how the published space and both Windows and X11 describe a rectangle. Cocoa
+    /// is the other way up: its origin is the bottom-left of the primary display, so
+    /// its minimum y is the *floor* and its maximum y is the ceiling. Feeding Cocoa's
+    /// numbers in unmirrored names the wrong end of the pill -- a press into the floor
+    /// came out as a press into the ceiling, denting the far end while the end against
+    /// the edge stayed round, which is the one end the user is looking at.
+    ///
+    /// The mirror is on y only. Neither convention disagrees about x, and flipping it
+    /// as well would move a press from the left of the screen to the right.
+    pub fn in_bottom_up_y(self) -> Self {
+        Self {
+            depth_min_x: self.depth_min_x,
+            depth_max_x: self.depth_max_x,
+            depth_min_y: self.depth_max_y,
+            depth_max_y: self.depth_min_y,
+        }
+    }
+
     /// The dominant side on each axis as `(depth, side)`, matching
     /// [`WindowContact`]'s convention: `+1` presses the far edge inward.
     fn axes(self) -> ((f64, i8), (f64, i8)) {
@@ -2882,55 +2903,91 @@ mod tests {
         );
     }
 
-    /// The vertical offset is in the controller's space, not the view's.
+    /// The vertical offset is the adapter's, against the work area the clamp used.
     ///
-    /// This is the macOS port's defect, expressed where it can be tested. The
-    /// controller works top-down from a window origin already shifted up by the
-    /// window height, and `clamp_bounds` bounds the pill by `-(win_h - fy - ph)`,
-    /// so on that axis the offset that turns a window origin into the pill is
-    /// `win_h - fy - ph`. The view is y-down, and its raw `fy` is a different
-    /// quantity: a port that adds it measures the pill a window-height away.
+    /// The macOS adapter hands the composer `(fx, win_h - fy - ph)`: the pill's offset
+    /// inside its window, with `fy` -- already `content_offset.1 + pill_position.1` --
+    /// flipped out of the flipped view. Its work area is Cocoa's own, because the
+    /// controller subtracts the grab from a screen pointer and passes the result
+    /// straight to `set_window_origin`.
     ///
-    /// The oracle is the one the adapter itself uses for the seam -- the pill's
-    /// centre, `(fx + pw/2, win_h - fy - ph/2)`. Recovering that centre through
-    /// `requested_edge_pressure` is what proves the offset convention, and the
-    /// two centres differ by more than the gap, so the wrong offset cannot pass.
+    /// Shifting that rectangle up by the window height, which is what the adapter used
+    /// to do, moves the floor line a window height up the screen. A press into the floor
+    /// then reports nothing -- the press disappears, which is the quietest failure this
+    /// code has -- while a pill floating mid-screen reports a full floor press and dents
+    /// its bottom end at an edge it is nowhere near. Both halves are asserted, because
+    /// "reports zero" alone is indistinguishable from "reports almost nothing".
     #[test]
-    fn the_vertical_offset_is_measured_in_the_controller_space() {
+    fn the_vertical_offset_is_measured_against_the_unshifted_work_area() {
         let win_h = 600.0;
-        let (fx, fy, pw, ph) = (120.0, 480.0, 120.0, 40.0);
-        // The controller's space: the work area shifted up by the window height,
-        // which is what `monitor_rect_to_drag_space` does on macOS.
-        let work = MonitorRect::without_id(0.0, -win_h, 1920.0, 1040.0);
+        let (fx, fy, pw, ph) = (240.0, 540.0, 120.0, 40.0);
+        // Cocoa's work area: 1920x1080 with a 40 px menu bar, so y runs 0..1040.
+        let work = MonitorRect::without_id(0.0, 0.0, 1920.0, 1040.0);
         let gap = crate::edge::EDGE_REST_GAP;
-
-        // The origin that puts the pill's bottom edge on the floor's resting line.
         let off_y = win_h - fy - ph;
         let half_ph = ph / 2.0;
-        let floor_line = work.bottom() - gap - half_ph;
-        let requested = (500.0, floor_line - off_y - half_ph);
+        let offset = (fx, off_y);
+        let half = (pw / 2.0, half_ph);
 
-        let honest = requested_edge_pressure(requested, (fx, off_y), (pw / 2.0, half_ph), work);
+        // The request that puts the painted pill's bottom edge on the floor's line.
+        let on_the_line = (500.0, work.y + gap + half_ph - off_y - half_ph);
         assert_eq!(
-            honest,
+            requested_edge_pressure(on_the_line, offset, half, work),
             EdgeContact::NONE,
-            "on the line is not a press: {honest:?}"
+            "a pill on the floor's resting line is not pressing"
+        );
+        // One gap deeper is the press the clamp refuses. In Cocoa's space that is a
+        // smaller y, so it lands under the floor line and reads as the work area's
+        // minimum side -- which is the floor, not the ceiling.
+        let pressed =
+            requested_edge_pressure((on_the_line.0, on_the_line.1 - gap), offset, half, work);
+        assert_eq!(
+            pressed.depth_min_y, 1.0,
+            "the floor is Cocoa's minimum y: {pressed:?}"
+        );
+        // Read unmirrored it names the ceiling, which is the defect the adapter has to
+        // correct at the boundary. Mirrored, the same press dents the end it should.
+        assert_eq!(
+            pressed.axes().1 .1,
+            PRESS_TOP,
+            "unmirrored, the floor press names the wrong end: {pressed:?}"
+        );
+        assert_eq!(
+            pressed.in_bottom_up_y().axes().1 .1,
+            PRESS_BOTTOM,
+            "mirrored, a press into the floor dents the pill's bottom end"
+        );
+        let mirrored = pressed.in_bottom_up_y();
+        assert_eq!(
+            (mirrored.depth_min_x, mirrored.depth_max_x),
+            (pressed.depth_min_x, pressed.depth_max_x),
+            "the mirror is on y only: a left press must not become a right one"
         );
 
-        // The view's raw `fy` puts the centre `win_h - fy - ph - fy` away from the
-        // honest one. That is 400 px here -- the pill's 80 px bottom offset against a
-        // raw `fy` of 480 -- which is two orders of magnitude past the gap, so it
-        // cannot be a near miss.
-        let from_view_offset =
-            requested_edge_pressure(requested, (fx, fy), (pw / 2.0, half_ph), work);
-        let drift = (win_h - fy - ph - fy).abs();
-        assert!(
-            drift > gap,
-            "the two conventions must differ by more than the gap for this to discriminate: {drift} vs {gap}"
+        // The same two requests against the rectangle the adapter used to pass, shifted
+        // up by the window height. The floor line rises with it, so the press is lost.
+        let shifted = MonitorRect::without_id(0.0, -win_h, 1920.0, 1040.0);
+        for requested in [on_the_line, (on_the_line.0, on_the_line.1 - gap)] {
+            assert_eq!(
+                requested_edge_pressure(requested, offset, half, shifted).in_bottom_up_y(),
+                EdgeContact::NONE,
+                "the shifted rectangle loses a press into the floor: {requested:?}"
+            );
+        }
+
+        // And it invents one elsewhere. The shifted band spans -600..440, so its far
+        // side sits in the middle of the screen, and a pill floating there reads a
+        // full press against that line while the real work area has no edge near it.
+        let mid_screen = (500.0, 500.0 - off_y - half_ph);
+        assert_eq!(
+            requested_edge_pressure(mid_screen, offset, half, work),
+            EdgeContact::NONE,
+            "mid-screen is not an edge"
         );
-        assert!(
-            from_view_offset.depth_max_y > 0.0,
-            "the view-space offset must be the one that reads a false press: {from_view_offset:?}"
+        let invented = requested_edge_pressure(mid_screen, offset, half, shifted);
+        assert_eq!(
+            invented.depth_max_y, 1.0,
+            "the shifted band's far side presses where the screen has no edge: {invented:?}"
         );
     }
 

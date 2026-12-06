@@ -12,6 +12,7 @@ on:
       - "llms.txt"
       - "setup-toolchain.sh"
       - "scripts/ci/pr28-contracts.test.mjs"
+      - "scripts/ci/macos-boundary-contract.test.mjs"
       - "scripts/ci/pr37-contracts.test.mjs"
       - "scripts/ci/release-shell-contracts.test.mjs"
       - "scripts/ci/generate-release-body.mjs"
@@ -72,6 +73,10 @@ jobs:
         run: pnpm install --filter docs... --frozen-lockfile --ignore-scripts
       - name: Run PR28 contract tests
         run: node --test scripts/ci/pr28-contracts.test.mjs
+      - name: Run macOS boundary contract tests
+        # The macOS crate cannot be compiled off macOS, so its wiring is pinned by a
+        # source contract here rather than by a test in the crate.
+        run: node --test scripts/ci/macos-boundary-contract.test.mjs
       - name: Run updater manifest tests
         run: node --test scripts/ci/updater-manifest.test.mjs
       - name: Run changelog artifact tests

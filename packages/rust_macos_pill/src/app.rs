@@ -2926,21 +2926,6 @@ fn resolve_placement(
     }
 }
 
-/// A monitor rectangle as the drag controller sees it.
-///
-/// `clamp_bounds` builds `DragBounds` from the work area by subtracting the window
-/// origin, so the controller's space is the top-down one shifted up by the window's
-/// own height. The pressure measurement has to happen in that same space, otherwise
-/// its "pill centre" is compared with a rectangle from a different frame of
-/// reference -- and on a display above the primary the two differ by more than a
-/// translation.
-fn monitor_rect_to_drag_space(
-    rect: rust_pill_shared::edge::MonitorRect,
-    win_h: f64,
-) -> rust_pill_shared::edge::MonitorRect {
-    rust_pill_shared::edge::MonitorRect::without_id(rect.x, rect.y - win_h, rect.width, rect.height)
-}
-
 /// The drag bounds for this frame.
 ///
 /// In dictation mode the OS window is a fixed transparent canvas, so the clamp
@@ -3225,9 +3210,15 @@ fn reposition_window(window: id, state: &PillState, dt: f64, now: f64) {
                     bounds,
                     visible,
                     edges: edge_work_mask,
-                    // The same rectangle `bounds` was built from, expressed in the
-                    // window-origin space the controller reports a request in.
-                    work: monitor_rect_to_drag_space(clamp_frame, win_h),
+                    // The same rectangle `bounds` was built from, in the space the
+                    // controller reports a request in. That space is Cocoa's: the
+                    // controller subtracts the grab from a screen pointer and hands
+                    // the result straight to `set_window_origin`. Shifting this
+                    // rectangle up by the window height, as it used to, compared the
+                    // request with a work area a window-height away and named the
+                    // wrong end of the pill -- a pill on the floor read as a press
+                    // into the ceiling, with the far end denting.
+                    work: clamp_frame,
                     footprint: (pw, ph),
                     // Flipped into the controller's space, not the view's. `work`
                     // above is shifted up by the window height and `clamp_bounds`
@@ -3270,11 +3261,11 @@ struct DragTick {
     bounds: rust_pill_shared::drag::DragBounds,
     visible: NSRect,
     edges: rust_pill_shared::edge::EdgeMask,
-    /// The work area the `bounds` were built from, in the **window-origin space**
-    /// the drag controller works in. Kept beside `bounds` on purpose: the request
-    /// the controller reports is a window origin in that space, so measuring it
-    /// against a rectangle taken from anywhere else would compare a top-down point
-    /// with a bottom-up one.
+    /// The work area the `bounds` were built from, in the space the controller
+    /// reports a request in -- Cocoa's own, unshifted. Kept beside `bounds` on
+    /// purpose: the request is a window origin in that space, so measuring it
+    /// against a rectangle from anywhere else compares a point with a rectangle a
+    /// window-height away and names the wrong end of the pill.
     work: rust_pill_shared::edge::MonitorRect,
     /// The painted pill's size in that same space.
     footprint: (f64, f64),
@@ -3327,15 +3318,21 @@ fn drive_drag_frame(window: id, state: &PillState, tick: DragTick) {
     // gap, and the pill dented against a seam that is not a wall. Windows and GTK
     // already ask the masked form; this was the one platform still asking the
     // unmasked one while its applied-position fallback below used the mask.
+    // Mirrored into the composer's y-up convention last: Cocoa's minimum y is the
+    // floor, the arithmetic reads it as the top, so an unmapped contact named the
+    // ceiling for a press into the floor and dented the wrong end of the pill.
     state
         .drag_edge_contact
-        .set(rust_pill_shared::boundary::requested_edge_pressure_masked(
-            output.requested,
-            tick.offset_in_drag_space,
-            (tick.footprint.0 / 2.0, tick.footprint.1 / 2.0),
-            tick.work,
-            tick.edges,
-        ));
+        .set(
+            rust_pill_shared::boundary::requested_edge_pressure_masked(
+                output.requested,
+                tick.offset_in_drag_space,
+                (tick.footprint.0 / 2.0, tick.footprint.1 / 2.0),
+                tick.work,
+                tick.edges,
+            )
+            .in_bottom_up_y(),
+        );
     unsafe { set_window_origin(window, NSPoint::new(output.x, output.y)) };
     if tick.settling && output.settled {
         persist_drag_position(state, window);
