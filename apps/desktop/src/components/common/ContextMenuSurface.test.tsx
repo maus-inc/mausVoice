@@ -4,7 +4,11 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import { ContextMenu, buildContextMenuPaperSx } from "./ContextMenuSurface";
-import { CHROME_MENU_RADIUS } from "./chromeMenu";
+import {
+  CHROME_MENU_FOCUS_RING,
+  CHROME_MENU_RADIUS,
+  CHROME_MENU_Z_INDEX,
+} from "./chromeMenu";
 import { theme } from "../../theme";
 
 ensureUiHarness();
@@ -103,4 +107,22 @@ it("takes its corner from the shared menu radius, not the shape scale", () => {
     act(() => root.unmount());
     host.remove();
   }
+});
+
+it("stacks the menu in the modal band and rings its focus on the paper", () => {
+  // The wrapper that positions the menu is a different component from this one
+  // and used to repeat the number, so the two could disagree and the paper
+  // would paint behind its own anchor. Asserting the built rule against the
+  // shared constant is what keeps them together.
+  const paper = buildContextMenuPaperSx()(theme) as {
+    zIndex?: unknown;
+    "&:focus-visible"?: { outline?: unknown; outlineColor?: unknown };
+  };
+  expect(paper.zIndex).toBe(CHROME_MENU_Z_INDEX);
+  expect(paper["&:focus-visible"]?.outline).toBe(
+    `${CHROME_MENU_FOCUS_RING} solid`,
+  );
+  // A focus ring on a menu paper is an outline rather than a shadow because the
+  // paper clips its children; a shadow ring would be cut off by that clip.
+  expect(paper["&:focus-visible"]?.outlineColor).toBe("primary.main");
 });

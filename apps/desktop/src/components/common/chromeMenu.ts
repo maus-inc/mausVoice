@@ -22,6 +22,29 @@ const MENU_VIEWPORT_INSET = 96;
  */
 export const CHROME_MENU_RADIUS = "12px";
 
+/**
+ * Stacking layer for a menu and its portal wrapper.
+ *
+ * 1400 is MUI's own modal band: above a dialog's paper (1300) and below a
+ * snackbar (1400 sits at the modal/tooltip boundary), which is where a menu
+ * opened from a dialog has to land. The number was duplicated in
+ * `buildContextMenuPaperSx` and in the hook that positions the wrapper, so the
+ * two could drift and the menu would paint behind its own anchor. One constant
+ * keeps them together, and names why the band was chosen.
+ */
+export const CHROME_MENU_Z_INDEX = 1400;
+
+/**
+ * Focus ring width for a menu surface.
+ *
+ * A menu draws its ring as an `outline` rather than a shadow, because the paper
+ * clips its children and a shadow ring would be cut off by that clip. Two pixels
+ * matches the ring width the rest of the app uses for focus-visible. It is a
+ * length here rather than a bare number for the usual reason: an outline is not
+ * multiplied, but keeping the unit explicit stops the next reader wondering.
+ */
+export const CHROME_MENU_FOCUS_RING = "2px";
+
 /** Watermelon dropdown paper: hairline + rest lift, not hover-stage chrome. */
 const chromeMenuPaperStyles = (theme: Theme): SystemStyleObject<Theme> => ({
   borderRadius: CHROME_MENU_RADIUS,

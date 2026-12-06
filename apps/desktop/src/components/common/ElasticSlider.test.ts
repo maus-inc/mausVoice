@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { theme } from "../../theme";
 import {
+  DISABLED_RAIL_OPACITY,
   ELASTIC_THUMB_SIZE,
   THUMB_CENTER_TRANSFORM,
   buildElasticSliderSx,
@@ -171,7 +172,13 @@ describe("ElasticSlider state sizing", () => {
     const thumb = sx["& .MuiSlider-thumb"] as Record<string, any>;
     // No halo when inert, and the thumb itself dimmed rather than just the rail.
     expect(thumb["&.Mui-disabled"]?.boxShadow).toBe("none");
-    expect(Number(thumb["&.Mui-disabled"]?.opacity)).toBeLessThan(1);
+    // The thumb dims, but only as far as the rail: it is the one element that
+    // still has to be findable on an inert control. Asserting the exact
+    // relationship (rather than "less than 1") is what makes this test
+    // discriminate the intent the component's comment states.
+    expect(Number(thumb["&.Mui-disabled"]?.opacity)).toBe(
+      DISABLED_RAIL_OPACITY,
+    );
 
     const rail = sx["&.Mui-disabled .MuiSlider-rail"] as Record<
       string,

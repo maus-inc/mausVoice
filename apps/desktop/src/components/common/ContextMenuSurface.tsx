@@ -10,7 +10,11 @@ import {
 } from "@mui/material";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { hairline, premiumSurface } from "../../styles/shadows";
-import { CHROME_MENU_RADIUS } from "./chromeMenu";
+import {
+  CHROME_MENU_FOCUS_RING,
+  CHROME_MENU_RADIUS,
+  CHROME_MENU_Z_INDEX,
+} from "./chromeMenu";
 import {
   ITEM_HEIGHT,
   MENU_MAX_HEIGHT,
@@ -124,7 +128,7 @@ const resolveMenuKeyNavigation = (
  */
 export const buildContextMenuPaperSx = (): SxProps<Theme> => (theme) => ({
   position: "fixed",
-  zIndex: 1400,
+  zIndex: CHROME_MENU_Z_INDEX,
   minWidth: `min(${MENU_MIN_WIDTH}px, calc(100vw - 24px))`,
   maxWidth: "calc(100vw - 24px)",
   maxHeight: `min(${MENU_MAX_HEIGHT}px, calc(100dvh - 24px))`,
@@ -140,7 +144,7 @@ export const buildContextMenuPaperSx = (): SxProps<Theme> => (theme) => ({
       backgroundColor: "transparent",
     },
   "&:focus-visible": {
-    outline: "2px solid",
+    outline: `${CHROME_MENU_FOCUS_RING} solid`,
     outlineColor: "primary.main",
   },
   ...theme.applyStyles("dark", {

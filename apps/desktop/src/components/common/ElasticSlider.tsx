@@ -115,17 +115,21 @@ export const elasticSliderHalo = (chromeRgb: string): ElasticSliderHalo => ({
   focus: `rgba(${chromeRgb}, ${HALO_ALPHA.focus})`,
 });
 
-/** Hairline under the thumb, the only shadow the control needs. */
-
 /**
- * How far an inert slider's rail and fill recede.
+ * How far an inert slider's rail, fill and thumb recede.
  *
  * Alphas rather than palette entries: the point is that the same colour reads as
  * unavailable in both schemes, which one fixed alpha does and a scheme-specific
  * colour would not. The fill recedes further than the rail because it is the
  * part that would otherwise still promise a value.
+ *
+ * The thumb sits at the rail's alpha rather than at 1. Dimming it is what makes
+ * the control read as inert — the hand icon and the removed shadow do less work
+ * than the colour does. It stops at the rail's value because the thumb still has
+ * to be findable: an inert slider whose handle had faded into the track would
+ * hide the one thing that says where the value is.
  */
-const DISABLED_RAIL_OPACITY = 0.7;
+export const DISABLED_RAIL_OPACITY = 0.7;
 const DISABLED_TRACK_OPACITY = 0.45;
 
 /** Builds the MUI Slider `sx` for the ElasticSlider look. */
@@ -171,10 +175,16 @@ export const buildElasticSliderSx = (
     "&.Mui-focusVisible": {
       boxShadow: `${thumbShadow}, 0 0 0 3px ${halo.focus}`,
     },
-    // MUI dims the whole control through one `opacity`, which left the thumb
-    // and the fill just as saturated while the track refused to move. The
-    // control now dims its rail and fill and keeps the thumb at a readable
-    // weight, so "inert" is legible in both schemes.
+    // The thumb carries `Mui-disabled` itself: MUI lists `disabled` in both the
+    // root's and the thumb's class composition, which a rendered disabled slider
+    // confirms (`class="MuiSlider-thumb Mui-disabled"`). So this nested selector
+    // matches, and moving it to the root would work too.
+    //
+    // MUI's own disabled treatment is `pointer-events: none` plus the theme's
+    // grey, which leaves the track fully saturated and the fill still promising
+    // a value. Ours keeps the pointer-events rule and dims the three parts by
+    // the alphas above, at the rail's alpha for the thumb so the handle stays
+    // findable.
     "&.Mui-disabled": {
       boxShadow: "none",
       backgroundColor: thumbFill,
