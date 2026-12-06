@@ -47,11 +47,16 @@ drawn on, measured by `ProviderLogo.test.tsx`:
 
 ## Sizes
 
-16px in the provider menu and the disclosure sentence, 14px in a key card
-caption, 20px on the overview card, 22px leading a settings row. House rule
+12px (default) and 13px (crisp preset and automatic optical step for wide or
+fine-stroke marks: OpenRouter, DeepSeek, Azure, OpenAI, Cerebras) as a
+bottom-right corner overlay on the `Your models` overview card over 24px or
+26px stock job glyphs via a transparent radial CSS mask cutout, 14px in a key
+card caption, 16px in the provider menu and disclosure sentence, 20px in
+`PersonalApiKeyDialog`, and 22px leading a settings row. House rule
 (`.agents/skills/brand/references/logo-usage-rules.md`): 24px minimum for a mark
 standing alone, so a mark is never the only thing labelling a control at these
-sizes — the name is always beside it.
+sizes — the name is always beside it (including on degraded `Re-enter key` and
+`Needs attention` rows).
 
 ## Accessibility
 

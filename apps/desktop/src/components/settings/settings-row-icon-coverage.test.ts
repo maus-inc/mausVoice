@@ -333,17 +333,35 @@ describe("settings row icon coverage", () => {
     ]);
   });
 
-  it("holds the models card's own mark helper to the same size", () => {
-    // The three summary rows hand their mark to a helper that chooses between a
-    // provider's artwork and a glyph, so the row blocks themselves carry no
-    // element to inspect. The decision still has to draw at the shared size,
-    // and that is the line this assertion reads.
+  it("holds the overview models card and corner badge to the shared stroke, presets, and webkit mask order", () => {
+    // The Overview models card uses equal SettingSummaryRow peer rows paired
+    // with `ModelJobBadge`, keeping stock `MODEL_JOB_GLYPHS` visible at stroke
+    // 1.9 while overlaying a smaller bottom-right `ProviderLogo` through a
+    // single-layer transparent radial CSS mask cutout.
     const card = readFileSync(
       `${REPO_ROOT_PATH}apps/desktop/src/components/settings/home/YourModelsCard.tsx`,
       "utf8",
     );
-    expect(card).toContain("<Glyph {...settingGlyphProps} />");
-    expect(card).toContain("<ProviderLogo provider={summary.provider}");
+    const badge = readFileSync(
+      `${REPO_ROOT_PATH}apps/desktop/src/components/settings/home/ModelJobBadge.tsx`,
+      "utf8",
+    );
+    expect(card).toContain("MODEL_JOB_GLYPHS");
+    expect(card).toContain("<SettingSummaryRow");
+    expect(card).toContain("ModelJobBadge");
+    expect(badge).toContain(
+      "<Glyph size={geometry.glyph} strokeWidth={1.9} />",
+    );
+    expect(badge).toContain("provider={badgedProvider}");
+    expect(badge).toMatch(
+      /default:\s*\{[\s\S]*?glyph:\s*24[\s\S]*?badge:\s*12/,
+    );
+    expect(badge).toMatch(/crisp:\s*\{[\s\S]*?glyph:\s*26[\s\S]*?badge:\s*13/);
+    // Declare the prefixed mask before standard maskImage for WebKit engines.
+    const webkitIndex = badge.indexOf("WebkitMaskImage:");
+    const standardIndex = badge.indexOf("maskImage:");
+    expect(webkitIndex).toBeGreaterThan(-1);
+    expect(standardIndex).toBeGreaterThan(webkitIndex);
 
     // And a summary row with no mark at all fails the same way a page row does.
     expect(
