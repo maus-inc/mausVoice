@@ -196,6 +196,12 @@ export const theme = createTheme({
         goldBg: "rgba(255, 193, 7, 0.6)",
         shadow: ink(0.12),
         chrome: accent.light.main,
+        // The accent's own `r, g, b` channels. A scalar, so MUI's CSS-variable
+        // mode publishes it as `--app-palette-chromeRgb` and a caller can build
+        // `rgba(var(--app-palette-chromeRgb), a)`. That matters because
+        // WebKitGTK rejects `color-mix()` inside `box-shadow`, which silently
+        // dropped the slider's halo on Linux.
+        chromeRgb: accent.light.rgb,
         chromeHover: inkSolid.raised,
         chromeActive: inkSolid.pressed,
         onChrome: surfaces.light.level1,
@@ -219,6 +225,7 @@ export const theme = createTheme({
         goldBg: "rgba(255, 215, 0, 0.2)",
         shadow: darkInk(0.5),
         chrome: accent.dark.main,
+        chromeRgb: accent.dark.rgb,
         chromeHover: chalkSolid.raised,
         chromeActive: chalkSolid.pressed,
         onChrome: surfaces.dark.level0,
@@ -449,10 +456,14 @@ export const theme = createTheme({
 
     MuiDialog: {
       styleOverrides: {
+        // Every dialog sits on the recorded radius ladder: 14 for a standard
+        // dialog, 28 for a large one (`chromeDialogPaperSx`). A literal here
+        // drifted to 18, a value the ladder does not have, so a dialog corner
+        // disagreed with the cards and inputs inside it.
         paper: ({ theme }) => ({
           backgroundColor: theme.vars.palette.level1,
           backgroundImage: "none",
-          borderRadius: 18,
+          borderRadius: theme.shape.borderRadius,
           boxShadow: premiumSurface.light.hover,
           border: hairline.light(),
           ...theme.applyStyles("dark", {
@@ -482,7 +493,15 @@ export const theme = createTheme({
 
     MuiTooltip: {
       styleOverrides: {
+        // The one surface the palette never reached. MUI's stock tooltip is
+        // `rgba(97, 97, 97, 0.92)` with white text in *both* schemes, so every
+        // tooltip in the app was a grey chip of Material chrome sitting on
+        // cream paper or onyx. It now wears the same inverted ink surface as
+        // the rest of the product's chrome and takes its text from the
+        // scheme's own paper, so the pair flips together.
         tooltip: ({ theme }) => ({
+          backgroundColor: theme.vars.palette.text.primary,
+          color: theme.vars.palette.background.paper,
           fontSize: theme.typography.pxToRem(13),
           fontWeight: 550,
           borderRadius: 10,
@@ -491,6 +510,9 @@ export const theme = createTheme({
           ...theme.applyStyles("dark", {
             boxShadow: premiumSurface.dark.rest,
           }),
+        }),
+        arrow: ({ theme }) => ({
+          color: theme.vars.palette.text.primary,
         }),
       },
     },
@@ -649,7 +671,12 @@ export const theme = createTheme({
         paper: ({ theme }) => ({
           backgroundColor: theme.vars.palette.level1,
           backgroundImage: "none",
-          borderRadius: 14,
+          // A numeric radius on a themed slot is multiplied by the shape
+          // scale, so `14` rendered as `1.5 * 14 = 21px` on every select and
+          // menu paper and disagreed with the 12px rows inside it. `shape`
+          // resolves to 14px as written, and `chromeMenuPaperSx` can then add
+          // the tighter menu radius on top.
+          borderRadius: theme.shape.borderRadius,
           border: hairline.light(),
           boxShadow: premiumSurface.light.hover,
           ...theme.applyStyles("dark", {

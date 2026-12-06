@@ -10,9 +10,21 @@ import { hairline, premiumSurface } from "../../styles/shadows";
  */
 const MENU_VIEWPORT_INSET = 96;
 
+/**
+ * Menu paper radius, in px, as a CSS length.
+ *
+ * The menu paper is tighter than a card so a dense list does not read as a
+ * floating card; 12 is the value `chromeMenuItemSx` was measured against. It is
+ * a length rather than a bare number on purpose. A number handed to a themed
+ * `sx` `borderRadius` is multiplied by the shape scale, which is how the old
+ * `borderRadius: 1.5` here rendered the paper at 21px around 14px rows. The
+ * app's other menu radii are in `styles/tokens.css`.
+ */
+export const CHROME_MENU_RADIUS = "12px";
+
 /** Watermelon dropdown paper: hairline + rest lift, not hover-stage chrome. */
 const chromeMenuPaperStyles = (theme: Theme): SystemStyleObject<Theme> => ({
-  borderRadius: 1.5,
+  borderRadius: CHROME_MENU_RADIUS,
   py: 0.5,
   mt: 0.5,
   // Every chrome menu bounds itself and scrolls. Without a maxHeight the
@@ -90,6 +102,15 @@ export const chromeStyleSelectMenuProps = {
   },
 } as const;
 
-export const chromeDialogPaperSx: SxProps<Theme> = {
-  borderRadius: 2.5,
-};
+/**
+ * A large dialog's paper, the second rung of the dialog radius ladder.
+ *
+ * DESIGN.md keeps two dialog sizes apart by corner: 14 for a standard dialog,
+ * 28 for a large one. The value is derived from the shape token and formatted
+ * as a length, so it stays tied to the ladder. A bare `2` here would have been
+ * read as a scale multiple and rendered 28px by accident, and `1.5` rendered
+ * 21px, which is how the menu paper drifted off the ladder.
+ */
+export const chromeDialogPaperSx: SxProps<Theme> = (theme) => ({
+  borderRadius: `${Number(theme.shape.borderRadius) * 2}px`,
+});

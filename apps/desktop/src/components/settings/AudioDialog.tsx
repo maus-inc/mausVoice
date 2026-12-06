@@ -4,11 +4,9 @@ import {
   Dialog,
   DialogActions,
   DialogContent,
-  DialogTitle,
   Switch,
-  Typography,
 } from "@mui/material";
-import { ChangeEvent, useEffect, useId, useState } from "react";
+import { ChangeEvent, useId } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import {
   setDictationAudioDim,
@@ -16,73 +14,33 @@ import {
   setInteractionFeedbackVolume,
 } from "../../actions/user.actions";
 import { produceAppState, useAppStore } from "../../store";
+import { cssTransition } from "../../styles/motion";
 import { getMyUser } from "../../utils/user.utils";
-import { ElasticSlider } from "../common/ElasticSlider";
+import {
+  DialogTitleWithClose,
+  useDialogTitleId,
+} from "../common/DialogTitleWithClose";
 import { SettingSection } from "../common/SettingSection";
+import { SettingSlider } from "../common/SettingSlider";
 
-type ThockVolumeControlProps = {
-  enabled: boolean;
-  volume: number;
-  onCommit: (v: number) => void | Promise<void>;
-};
+/** The Rust sink's safe window for the pill click, mirrored here. */
+const THOCK_MIN_VOLUME = 0.05;
+const THOCK_MAX_VOLUME = 0.5;
+const THOCK_STEP = 0.05;
 
 /**
- * Slider row for the interaction-feedback (thock) click volume. Its
- * range mirrors the Rust sink's safe window.
+ * Audio settings dialog: interaction chime, the pill's click volume, and the
+ * dictation dim level.
+ *
+ * The three settings are one task, "how loud is the app while I dictate", so
+ * they share one reading edge and one control language. The switch sits in its
+ * section header; the two sliders are the same row component, at the same
+ * indent, each with its name, its reason, and its value beside the name rather
+ * than floating at the end of the track.
  */
-const ThockVolumeControl = ({
-  enabled,
-  volume,
-  onCommit,
-}: ThockVolumeControlProps) => {
-  const intl = useIntl();
-  const [display, setDisplay] = useState(volume);
-  useEffect(() => {
-    setDisplay(volume);
-  }, [volume]);
-  return (
-    <Box sx={{ mt: 2, pl: 1, opacity: enabled ? 1 : 0.4 }}>
-      <Typography variant="body2" sx={{ fontWeight: 600 }}>
-        <FormattedMessage defaultMessage="Pill click volume" />
-      </Typography>
-      <Typography
-        variant="caption"
-        sx={{ color: "text.secondary", display: "block", mb: 1 }}
-      >
-        {/* Scoped to the pill's own click. The start and stop recording clips go
-            through `play_audio`, which plays the clip at full volume; only the
-            pill thock path reads `interactionFeedbackVolume`. Claiming the
-            slider covers recording feedback too promised a control that does
-            not change it. */}
-        <FormattedMessage defaultMessage="Lower the volume of the click the pill makes when you press it, or turn the click off entirely." />
-      </Typography>
-      <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-        <ElasticSlider
-          value={volume}
-          onChangeDisplay={setDisplay}
-          onCommit={onCommit}
-          // The effective range matches the Rust sink's safe window
-          // [0.05, 0.5]; showing a wider range would persist values
-          // the sink silently caps at 50%.
-          min={0.05}
-          max={0.5}
-          step={0.05}
-          valueLabelFormat={(value) => `${Math.round(value * 100)}%`}
-          disabled={!enabled}
-          ariaLabel={intl.formatMessage({
-            defaultMessage: "Pill click volume",
-          })}
-        />
-        <Typography variant="body2" sx={{ minWidth: 40, textAlign: "right" }}>
-          {Math.round(display * 100)}%
-        </Typography>
-      </Box>
-    </Box>
-  );
-};
-/** Audio settings dialog: interaction chime toggle, thock volume slider, and dictation dim. */
 export const AudioDialog = () => {
   const intl = useIntl();
+  const titleId = useDialogTitleId();
   const feedbackId = useId();
   const [
     open,
@@ -110,18 +68,25 @@ export const AudioDialog = () => {
     void setInteractionChimeEnabled(enabled).catch(() => {});
   };
 
-  // Live display value while dragging; the persisted value updates on commit.
-  const [displayDim, setDisplayDim] = useState(dictationAudioDim);
-
-  useEffect(() => {
-    setDisplayDim(dictationAudioDim);
-  }, [dictationAudioDim]);
   return (
-    <Dialog open={open} onClose={handleClose}>
-      <DialogTitle>
+    <Dialog
+      open={open}
+      onClose={handleClose}
+      maxWidth="xs"
+      fullWidth
+      aria-labelledby={titleId}
+    >
+      <DialogTitleWithClose onClose={handleClose} titleId={titleId}>
         <FormattedMessage defaultMessage="Audio" />
-      </DialogTitle>
-      <DialogContent sx={{ minWidth: "min(360px, 100%)" }}>
+      </DialogTitleWithClose>
+      <DialogContent
+        sx={{
+          pb: 1,
+          // Two sliders and their explanations need room to read as a column;
+          // below this the dialog collapses to a single cramped line.
+          minWidth: "min(360px, 100%)",
+        }}
+      >
         <SettingSection
           title={
             <span id={feedbackId}>
@@ -146,45 +111,53 @@ export const AudioDialog = () => {
               }}
             />
           }
+          sx={{ alignItems: "flex-start", pt: 1 }}
         />
-        <ThockVolumeControl
-          enabled={playInteractionChime}
-          volume={interactionFeedbackVolume}
-          onCommit={setInteractionFeedbackVolume}
-        />
-        <Box sx={{ mt: 3 }}>
-          <Typography variant="body1" sx={{ fontWeight: 600 }}>
-            <FormattedMessage defaultMessage="Dim audio while dictating" />
-          </Typography>
-          <Typography
-            variant="body2"
-            sx={{
-              color: "text.secondary",
-              mb: 1,
-            }}
-          >
-            <FormattedMessage defaultMessage="Lower system volume while recording, then restore it when done." />
-          </Typography>
-          <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-            <ElasticSlider
-              value={dictationAudioDim}
-              onCommit={setDictationAudioDim}
-              onChangeDisplay={setDisplayDim}
-              min={0}
-              max={1}
-              step={0.05}
-              valueLabelFormat={(value) => `${Math.round(value * 100)}%`}
-              ariaLabel={intl.formatMessage({
-                defaultMessage: "Dictation audio dim level",
-              })}
-            />
-            <Typography
-              variant="body2"
-              sx={{ minWidth: 40, textAlign: "right" }}
-            >
-              {Math.round(displayDim * 100)}%
-            </Typography>
-          </Box>
+        <Box
+          sx={{
+            mt: 2.5,
+            // The switch is disabled, not the row, so the row keeps its
+            // explanation visible and only the control it governs goes inert.
+            opacity: playInteractionChime ? 1 : 0.55,
+            transition: cssTransition("opacity"),
+          }}
+        >
+          <SettingSlider
+            title={<FormattedMessage defaultMessage="Pill click volume" />}
+            description={
+              // Scoped to the pill's own click. The start and stop recording
+              // clips go through `play_audio`, which plays at full volume; only
+              // the pill thock path reads `interactionFeedbackVolume`.
+              <FormattedMessage defaultMessage="Lower the volume of the click the pill makes when you press it, or turn the click off entirely." />
+            }
+            value={interactionFeedbackVolume}
+            onCommit={setInteractionFeedbackVolume}
+            min={THOCK_MIN_VOLUME}
+            max={THOCK_MAX_VOLUME}
+            step={THOCK_STEP}
+            disabled={!playInteractionChime}
+            ariaLabel={intl.formatMessage({
+              defaultMessage: "Pill click volume",
+            })}
+          />
+        </Box>
+        <Box sx={{ mt: 4 }}>
+          <SettingSlider
+            title={
+              <FormattedMessage defaultMessage="Dim audio while dictating" />
+            }
+            description={
+              <FormattedMessage defaultMessage="Lower system volume while recording, then restore it when done." />
+            }
+            value={dictationAudioDim}
+            onCommit={setDictationAudioDim}
+            min={0}
+            max={1}
+            step={0.05}
+            ariaLabel={intl.formatMessage({
+              defaultMessage: "Dictation audio dim level",
+            })}
+          />
         </Box>
       </DialogContent>
       <DialogActions>

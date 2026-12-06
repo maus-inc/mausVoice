@@ -3,7 +3,9 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
-import { ContextMenu } from "./ContextMenuSurface";
+import { ContextMenu, buildContextMenuPaperSx } from "./ContextMenuSurface";
+import { CHROME_MENU_RADIUS } from "./chromeMenu";
+import { theme } from "../../theme";
 
 ensureUiHarness();
 
@@ -68,6 +70,35 @@ it("keeps keyboard selection distinct from a stationary pointer and restores poi
     expect(menu.getAttribute("aria-activedescendant")).toBe(
       "context-menu-item-1",
     );
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it("takes its corner from the shared menu radius, not the shape scale", () => {
+  // `borderRadius: 1.5` here was multiplied by the shape token and rendered a
+  // 21px paper around 14px rows. The paper has to agree with the menu rows.
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <ContextMenu items={[{ label: "Delete", onClick: vi.fn() }]} />,
+      ),
+    );
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    expect(menu).not.toBeNull();
+    // Assert the authored style rather than the computed one: jsdom routes `sx`
+    // through emotion, so the paper's inline style stays empty.
+    const paper = (
+      buildContextMenuPaperSx() as (t: typeof theme) => {
+        borderRadius: unknown;
+      }
+    )(theme);
+    expect(paper.borderRadius).toBe(CHROME_MENU_RADIUS);
+    expect(CHROME_MENU_RADIUS.endsWith("px")).toBe(true);
   } finally {
     act(() => root.unmount());
     host.remove();
