@@ -711,6 +711,31 @@ const cueTextStart = (
   return Math.min(keptStart, afterCue);
 };
 
+/** The cue that may split here, or null when this position carries none. */
+const cueForSplit = (
+  tokens: readonly Token[],
+  index: number,
+  sinceBoundary: number,
+  listMode: boolean,
+): CueMatch | null => {
+  const cue = matchCue(tokens, index);
+  if (!cue || !cueAllowed(tokens, index, cue, sinceBoundary, listMode)) {
+    return null;
+  }
+  // "we can ship today or then we can wait" is two alternatives in one
+  // sentence. Absorbing the "or" would delete the word that carries the
+  // alternative, so this cue does not split at all.
+  if (cue.split && tokenWord(tokens, index - 1) === "or") return null;
+  return cue;
+};
+
+/**
+ * Dictation often already carries the comma, and a second pass over the
+ * engine's own output must not stack another one.
+ */
+const alreadyMarkedBefore = (text: string, cutStart: number): boolean =>
+  /[.,;:!?]$/u.test(text.slice(0, cutStart).trimEnd());
+
 /** The boundary a cue phrase marks, or null when it cannot split here. */
 const cueBoundary = (
   text: string,
@@ -721,24 +746,13 @@ const cueBoundary = (
   lastBoundary: number,
   listMode: boolean,
 ): Boundary | null => {
-  const cue = matchCue(tokens, index);
-  if (!cue || !cueAllowed(tokens, index, cue, sinceBoundary, listMode)) {
-    return null;
-  }
-  // "we can ship today or then we can wait" is two alternatives in one
-  // sentence. Absorbing the "or" would delete the word that carries the
-  // alternative, so this cue does not split at all.
-  if (cue.split && tokenWord(tokens, index - 1) === "or") return null;
+  const cue = cueForSplit(tokens, index, sinceBoundary, listMode);
+  if (!cue) return null;
   const start = tokens[index].start;
   const cueEnd = tokens[index + cue.length - 1]?.end ?? start + cue.length;
   if (overlapsProtectedSpan(start, cueEnd, spans)) return null;
   const cut = absorbConjunction(tokens, index, lastBoundary);
-  // Dictation often already carries the comma, and a second pass over the
-  // engine's own output must not stack another one.
-  const alreadyMarked = /[.,;:!?]$/u.test(
-    text.slice(0, tokens[cut].start).trimEnd(),
-  );
-  if (alreadyMarked && !cue.split) return null;
+  if (!cue.split && alreadyMarkedBefore(text, tokens[cut].start)) return null;
   return {
     index: cut,
     mark: cueMark(text, tokens, cue, cut, lastBoundary),

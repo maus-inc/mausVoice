@@ -199,14 +199,11 @@ const toUpsertRow = (
  * against the store, refuse an unregistered app, skip a value the row already
  * holds, otherwise persist the row with the change applied.
  */
-const writeAppTargetRow = async (
+const appTargetRowForWrite = (
   id: string,
-  changes: AppTargetChanges,
-  { skipWhenUnchanged, isCancelled, guard, canWrite }: AppTargetWriteOptions,
-  lease: LocalDataWriteLease,
-): Promise<boolean> => {
-  await reconcileAppTarget(id, lease);
-  if (isCancelled?.()) return false;
+  { isCancelled, canWrite }: AppTargetWriteOptions,
+): AppTarget | null => {
+  if (isCancelled?.()) return null;
   const existing = getRec(getAppState().appTargetById, id);
   if (!existing) {
     showErrorSnackbar(
@@ -214,9 +211,21 @@ const writeAppTargetRow = async (
         defaultMessage: "This app is not registered.",
       }),
     );
-    return false;
+    return null;
   }
-  if (canWrite && !canWrite()) return false;
+  return canWrite && !canWrite() ? null : existing;
+};
+
+const writeAppTargetRow = async (
+  id: string,
+  changes: AppTargetChanges,
+  options: AppTargetWriteOptions,
+  lease: LocalDataWriteLease,
+): Promise<boolean> => {
+  const { skipWhenUnchanged, guard } = options;
+  await reconcileAppTarget(id, lease);
+  const existing = appTargetRowForWrite(id, options);
+  if (!existing) return false;
   if (guard && !guard(existing)) return true;
   if (skipWhenUnchanged && alreadyHolds(existing, changes, skipWhenUnchanged)) {
     return false;

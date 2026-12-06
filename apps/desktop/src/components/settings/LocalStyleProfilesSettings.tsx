@@ -1332,10 +1332,28 @@ const PreviewChangeCount = ({
     />
   );
 
-const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
-  // The preview has to read the same language a dictation would, including the
-  // saved one and the keyboard layout, or it shows English punctuation to a
-  // speaker whose dictations never get it.
+/** The note under the result, in the one state that applies to it. */
+const previewNoteSx = { color: "text.secondary", mt: 1 } as const;
+
+type PreviewState = {
+  /** Local styling is English only, and a skipped language is not a result. */
+  english: boolean;
+  empty: boolean;
+  unchanged: boolean;
+  /** The style moved capitals, spacing or sentence marks and nothing else. */
+  onlySurfaceChanges: boolean;
+};
+
+/**
+ * The language the preview styles for.
+ *
+ * The preview has to read the same language a dictation would, including the
+ * saved one and the keyboard layout, or it shows English punctuation to a
+ * speaker whose dictations never get it. Following the keyboard layout means
+ * the OS, not the store, holds the answer, so a layout the speaker switched
+ * while the app was in the background is only read again on the next focus.
+ */
+const usePreviewLanguage = (): { language: string; english: boolean } => {
   const dictationLanguage = useAppStore(getMyDictationLanguage);
   const [language, setLanguage] = useState<string>(dictationLanguage);
   // The lookup can finish after a later one, when the OS answers the older
@@ -1354,10 +1372,140 @@ const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
     setLanguage(dictationLanguage);
     resolve();
   }, [dictationLanguage, resolve]);
-  // Following the keyboard layout means the OS, not the store, holds the
-  // answer, so a layout the speaker switched while the app was in the
-  // background is only read again on the next focus.
   useWindowFocusRefresh(resolve);
+  return { language, english: isEnglishSanitizeLanguage(language) };
+};
+
+/** The sample field, with the restore control that appears once it is edited. */
+const PreviewSampleField = ({
+  sample,
+  onChange,
+}: {
+  sample: string;
+  onChange: (value: string) => void;
+}) => (
+  <>
+    <Box sx={previewRowSx}>
+      <TextField
+        size="small"
+        fullWidth
+        multiline
+        minRows={3}
+        value={sample}
+        onChange={(event) => onChange(event.target.value)}
+        label={<FormattedMessage defaultMessage="Sample dictation" />}
+      />
+    </Box>
+    {sample !== PREVIEW_SAMPLE && (
+      <Box
+        sx={{
+          ...previewRowSx,
+          pt: 0,
+          display: "flex",
+          justifyContent: "flex-end",
+        }}
+      >
+        <Button size="small" onClick={() => onChange(PREVIEW_SAMPLE)}>
+          <FormattedMessage defaultMessage="Restore sample" />
+        </Button>
+      </Box>
+    )}
+  </>
+);
+
+/**
+ * Why the result reads as it does. A skipped language is not an empty result,
+ * and a style that only moved capitals is not a style that changed nothing, so
+ * each of those states needs its own sentence rather than a bare count.
+ */
+const PreviewStateNote = ({ state }: { state: PreviewState }) => {
+  if (!state.english) {
+    return (
+      <Typography variant="caption" component="p" sx={previewNoteSx}>
+        <FormattedMessage defaultMessage="Local styling supports English only, so this sample is left unchanged." />
+      </Typography>
+    );
+  }
+  if (state.empty || (!state.unchanged && !state.onlySurfaceChanges)) {
+    return null;
+  }
+  return (
+    <Typography variant="caption" component="p" sx={previewNoteSx}>
+      {state.unchanged ? (
+        <FormattedMessage defaultMessage="This style leaves the sample unchanged." />
+      ) : (
+        <FormattedMessage defaultMessage="This style only changes capitals, spacing and sentence marks in this sample." />
+      )}
+    </Typography>
+  );
+};
+
+/** The marked result, or the plain text when there is no comparison to show. */
+const PreviewText = ({
+  diff,
+  shown,
+}: {
+  diff: PreviewDiff | null;
+  shown: string;
+}) => (diff ? <PreviewResult diff={diff} /> : <>{shown}</>);
+
+const PreviewResultBody = ({
+  diff,
+  shown,
+  state,
+}: {
+  diff: PreviewDiff | null;
+  shown: string;
+  state: PreviewState;
+}) => {
+  const marks = diff?.changes ?? 0;
+  const showsCount =
+    diff !== null && !state.empty && (state.unchanged || marks > 0);
+  return (
+    <Box sx={previewRowSx}>
+      <Stack
+        direction="row"
+        spacing={1.5}
+        sx={{ alignItems: "baseline", justifyContent: "space-between" }}
+      >
+        <Typography
+          variant="caption"
+          component="p"
+          sx={{ color: "text.secondary" }}
+        >
+          <FormattedMessage defaultMessage="Result" />
+        </Typography>
+        {showsCount && (
+          <Typography
+            variant="caption"
+            component="p"
+            sx={{ color: "text.secondary" }}
+          >
+            <PreviewChangeCount unchanged={state.unchanged} marks={marks} />
+          </Typography>
+        )}
+      </Stack>
+      <Typography
+        variant="body2"
+        sx={{
+          whiteSpace: "pre-wrap",
+          overflowWrap: "anywhere",
+          color: state.empty ? "text.secondary" : "text.primary",
+        }}
+      >
+        {state.empty ? (
+          <FormattedMessage defaultMessage="Nothing to preview yet." />
+        ) : (
+          <PreviewText diff={diff} shown={shown} />
+        )}
+      </Typography>
+      <PreviewStateNote state={state} />
+    </Box>
+  );
+};
+
+const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
+  const { language, english } = usePreviewLanguage();
   const [sample, setSample] = useState(PREVIEW_SAMPLE);
   // The same terms the live path hands the engine, so a dictionary name in the
   // sample previews with the spelling a dictation would get.
@@ -1366,7 +1514,6 @@ const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
     (a, b) =>
       a.length === b.length && a.every((term, index) => term === b[index]),
   );
-  const english = isEnglishSanitizeLanguage(language);
   const result = useMemo(
     () =>
       // Local mode leaves a non-English dictation alone, so the preview shows
@@ -1380,16 +1527,16 @@ const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
     () => (result ? diffPreviewText(sample, result.text) : null),
     [result, sample],
   );
-  // A language the engine skips is not an empty result: the sample stands as
-  // the text a dictation would keep, and the note under it says why.
   const shown = result ? result.text : sample;
-  const empty = shown.trim() === "";
   const unchanged = result !== null && result.text === sample.trim();
-  const marks = diff?.changes ?? 0;
-  // The marks are word-level. A style that only capitalised, re-spaced or
-  // repunctuated the sample changes the text without marking anything, and
-  // that state needs its own sentence rather than a bare "no changes".
-  const onlySurfaceChanges = !unchanged && marks === 0;
+  // The marks are word-level, so a style that only capitalised, re-spaced or
+  // repunctuated the sample changes the text without marking anything.
+  const state: PreviewState = {
+    english,
+    empty: shown.trim() === "",
+    unchanged,
+    onlySurfaceChanges: !unchanged && (diff?.changes ?? 0) === 0,
+  };
 
   return (
     <SettingGroup
@@ -1400,96 +1547,8 @@ const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
         <FormattedMessage defaultMessage="See what this style does to a sentence." />
       }
     >
-      <Box sx={previewRowSx}>
-        <TextField
-          size="small"
-          fullWidth
-          multiline
-          minRows={3}
-          value={sample}
-          onChange={(event) => setSample(event.target.value)}
-          label={<FormattedMessage defaultMessage="Sample dictation" />}
-        />
-      </Box>
-      {sample !== PREVIEW_SAMPLE && (
-        <Box
-          sx={{
-            ...previewRowSx,
-            pt: 0,
-            display: "flex",
-            justifyContent: "flex-end",
-          }}
-        >
-          <Button size="small" onClick={() => setSample(PREVIEW_SAMPLE)}>
-            <FormattedMessage defaultMessage="Restore sample" />
-          </Button>
-        </Box>
-      )}
-      <Box sx={previewRowSx}>
-        <Stack
-          direction="row"
-          spacing={1.5}
-          sx={{ alignItems: "baseline", justifyContent: "space-between" }}
-        >
-          <Typography
-            variant="caption"
-            component="p"
-            sx={{ color: "text.secondary" }}
-          >
-            <FormattedMessage defaultMessage="Result" />
-          </Typography>
-          {!empty && diff && (unchanged || marks > 0) && (
-            <Typography
-              variant="caption"
-              component="p"
-              sx={{ color: "text.secondary" }}
-            >
-              <PreviewChangeCount unchanged={unchanged} marks={marks} />
-            </Typography>
-          )}
-        </Stack>
-        <Typography
-          variant="body2"
-          sx={{
-            whiteSpace: "pre-wrap",
-            overflowWrap: "anywhere",
-            color: empty ? "text.secondary" : "text.primary",
-          }}
-        >
-          {empty && (
-            <FormattedMessage defaultMessage="Nothing to preview yet." />
-          )}
-          {!empty && diff && <PreviewResult diff={diff} />}
-          {!empty && !diff && shown}
-        </Typography>
-        {!english && (
-          <Typography
-            variant="caption"
-            component="p"
-            sx={{ color: "text.secondary", mt: 1 }}
-          >
-            <FormattedMessage defaultMessage="Local styling supports English only, so this sample is left unchanged." />
-          </Typography>
-        )}
-        {english && !empty && unchanged && (
-          <Typography
-            variant="caption"
-            component="p"
-            sx={{ color: "text.secondary", mt: 1 }}
-          >
-            <FormattedMessage defaultMessage="This style leaves the sample unchanged." />
-          </Typography>
-        )}
-        {english && !empty && onlySurfaceChanges && (
-          <Typography
-            variant="caption"
-            component="p"
-            sx={{ color: "text.secondary", mt: 1 }}
-          >
-            <FormattedMessage defaultMessage="This style only changes capitals, spacing and sentence marks in this sample." />
-          </Typography>
-        )}
-      </Box>
+      <PreviewSampleField sample={sample} onChange={setSample} />
+      <PreviewResultBody diff={diff} shown={shown} state={state} />
     </SettingGroup>
   );
 };

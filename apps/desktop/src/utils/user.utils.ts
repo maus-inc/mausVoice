@@ -191,14 +191,6 @@ export const loadMyEffectiveDictationLanguage = async (
 ): Promise<DictationLanguageCode> =>
   resolveConcreteDictationLanguage(getMyDictationLanguage(state));
 
-export const formatDictationLanguageCode = (language: string): string => {
-  if (language === AUTO_LANGUAGE) {
-    return "AUTO";
-  }
-  const baseCode = language.split("-")[0];
-  return baseCode.toUpperCase().slice(0, 2);
-};
-
 export const getMyUserPreferences = (
   state: AppState,
 ): Nullable<UserPreferences> => {

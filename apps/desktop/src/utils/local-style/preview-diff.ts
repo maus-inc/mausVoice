@@ -68,12 +68,8 @@ const tokensMatch = (
   left.tokens[i] === right.tokens[j] ||
   (left.keys[i] !== "" && left.keys[i] === right.keys[j]);
 
-/**
- * Longest common subsequence over tokens, walked back into an edit script.
- * Tokens, not characters: a word is the unit a reader compares, and comparing
- * characters would mark the inside of every corrected word.
- */
-const diffTokens = (left: ComparedTokens, right: ComparedTokens): DiffOp[] => {
+/** The longest common subsequence table, filled from the end backwards. */
+const lcsTable = (left: ComparedTokens, right: ComparedTokens): number[][] => {
   const rows = left.tokens.length;
   const columns = right.tokens.length;
   const lcs: number[][] = Array.from({ length: rows + 1 }, () =>
@@ -86,7 +82,25 @@ const diffTokens = (left: ComparedTokens, right: ComparedTokens): DiffOp[] => {
         : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
     }
   }
+  return lcs;
+};
 
+/** The tokens one side still holds once the walk reached the other's end. */
+const remainingOps = (
+  kind: "removed" | "added",
+  tokens: readonly string[],
+  from: number,
+): DiffOp[] => tokens.slice(from).map((token) => ({ kind, token }));
+
+/**
+ * Longest common subsequence over tokens, walked back into an edit script.
+ * Tokens, not characters: a word is the unit a reader compares, and comparing
+ * characters would mark the inside of every corrected word.
+ */
+const diffTokens = (left: ComparedTokens, right: ComparedTokens): DiffOp[] => {
+  const rows = left.tokens.length;
+  const columns = right.tokens.length;
+  const lcs = lcsTable(left, right);
   const ops: DiffOp[] = [];
   let i = 0;
   let j = 0;
@@ -105,12 +119,8 @@ const diffTokens = (left: ComparedTokens, right: ComparedTokens): DiffOp[] => {
       j += 1;
     }
   }
-  for (; i < rows; i += 1) {
-    ops.push({ kind: "removed", token: left.tokens[i] });
-  }
-  for (; j < columns; j += 1) {
-    ops.push({ kind: "added", token: right.tokens[j] });
-  }
+  ops.push(...remainingOps("removed", left.tokens, i));
+  ops.push(...remainingOps("added", right.tokens, j));
   return ops;
 };
 

@@ -452,6 +452,20 @@ const SELF_CORRECTION_POSTMODIFIERS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * A postmodifier only counts when it ends the lead. "in General
+ * Correspondence" is a name that continues past the pair, and "in Charge" is a
+ * role that ends there.
+ */
+const endsLeadWithPostmodifier = (
+  words: readonly string[],
+  index: number,
+): boolean => {
+  if (index + 1 !== words.length - 1) return false;
+  const tail = `${words[index] ?? ""} ${words[index + 1] ?? ""}`.toLowerCase();
+  return SELF_CORRECTION_POSTMODIFIERS.has(tail);
+};
+
+/**
  * A replacement that opens with a determiner ("a blue one") names a phrase of
  * its own, so the phrase it replaces is the last determiner phrase in the lead,
  * not just its final word. The scan stops at a preposition that introduces the
@@ -467,15 +481,11 @@ const cutBackToDeterminer = (
   for (let index = words.length - 1; index >= 0; index -= 1) {
     const word = (words[index] ?? "").toLowerCase();
     if (SELF_CORRECTION_DETERMINERS.has(word)) return words.slice(0, index);
-    if (SELF_CORRECTION_PREPOSITIONS.has(word)) {
-      // A postmodifier only counts when it ends the lead. "in General
-      // Correspondence" is a name that continues past the pair, and "in
-      // Charge" is a role that ends there.
-      const tail = `${word} ${(words[index + 1] ?? "").toLowerCase()}`;
-      const endsLead = index + 1 === words.length - 1;
-      if (!(endsLead && SELF_CORRECTION_POSTMODIFIERS.has(tail))) {
-        return null;
-      }
+    if (
+      SELF_CORRECTION_PREPOSITIONS.has(word) &&
+      !endsLeadWithPostmodifier(words, index)
+    ) {
+      return null;
     }
   }
   return null;
