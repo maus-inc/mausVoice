@@ -462,8 +462,9 @@ const buildPostProcessingRequest = (
   rawTranscript: string,
   toneId: Nullable<string>,
   dictationLanguage: string,
-): { system: string; prompt: string; glossaryTruncated: boolean } => {
+): { system: string; prompt: string; glossaryTruncated: boolean } | null => {
   const toneConfig = getToneConfig(state, toneId);
+  if (!toneConfig) return null;
   const input: PostProcessingPromptInput = {
     transcript: rawTranscript,
     userName: getMyUserName(state),
@@ -812,9 +813,16 @@ const reportMissingStyle = (
   reason: string,
   toneId: Nullable<string>,
   failed: boolean,
+  customProfileId: string | null,
 ): void => {
   if (reason !== "local-mode") return;
-  markLocalModeUnsupported(metadata, failed ? "error" : "style");
+  // A custom profile that no longer resolves was deleted, or lost the style it
+  // was built on, between the take and this run. That is not the same as a
+  // provider style having no local implementation.
+  markLocalModeUnsupported(
+    metadata,
+    failed ? "error" : customProfileId ? "profile" : "style",
+  );
   getLogger().warning(
     failed
       ? `Local mode failed to style tone=${toneId}`
@@ -874,7 +882,13 @@ const buildFastLocalStyle = ({
   });
 
   if (styled === null) {
-    reportMissingStyle(metadata, reason, effectiveToneId, failed);
+    reportMissingStyle(
+      metadata,
+      reason,
+      effectiveToneId,
+      failed,
+      customProfileId,
+    );
     return null;
   }
 
@@ -963,12 +977,22 @@ const runPostProcessingRequest = async ({
     state,
     dictationLanguageOverride,
   );
-  const { system, prompt, glossaryTruncated } = buildPostProcessingRequest(
+  const request = buildPostProcessingRequest(
     state,
     rawTranscript,
     toneId,
     dictationLanguage,
   );
+  if (!request) {
+    // A named style that is gone must not be swapped for another one. The run
+    // reports it and delivers the raw transcript, the way the local path
+    // reports a style it cannot apply.
+    markLocalModeUnsupported(metadata, "profile");
+    pushLocalUnsupportedWarning("profile", warnings);
+    metadata.postProcessMode = "none";
+    return rawTranscript;
+  }
+  const { system, prompt, glossaryTruncated } = request;
   if (glossaryTruncated) {
     warnings.push(
       "Some dictionary entries were omitted from the post-processing glossary because the safe prompt budget was reached.",
@@ -1095,6 +1119,14 @@ const pushLocalUnsupportedWarning = (
         }),
       );
       return;
+    case "profile":
+      warnings.push(
+        getIntl().formatMessage({
+          defaultMessage:
+            "This style is no longer available, so the transcript was left unchanged.",
+        }),
+      );
+      return;
     case "error":
       warnings.push(
         getIntl().formatMessage({
@@ -1177,6 +1209,9 @@ const applyNoProviderFallback = (
   }
   getLogger().info("No post-processing repo configured, skipping");
   metadata.postProcessMode = "none";
+  // The row holds raw ASR, and a retranscription that read this as a finished
+  // styling pass would replace text the user already had polished.
+  markLocalModeUnsupported(metadata, "style");
   return rawTranscript;
 };
 
@@ -1241,8 +1276,13 @@ const applyPreProviderRoute = (
   // while API mode is selected. A local profile has no prompt, and a local
   // style's prompt documents the on-device behaviour, so sending either to a
   // provider would ask it to do nothing or to break the promise.
+  // A take records `local:<id>`, and the profile behind that id may be deleted
+  // while the take is still in flight. The tone then resolves to nothing, so
+  // the id itself is the proof that this dictation was promised on-device
+  // styling and must not be sent to a provider.
   const localRequested =
     state.settings.aiPostProcessing.mode === "local" ||
+    parseLocalProfileToneId(input.toneId) !== null ||
     Boolean(tone?.localProfileId) ||
     tone?.isLocalStyle === true;
   if (!localRequested) return null;

@@ -18,27 +18,35 @@ import {
 } from "./tone.actions";
 import { seedManualStyles } from "../../test/helpers/tone-test.utils";
 
-const { listTonesMock, setSelectedToneIdMock, setPreferencesMock } = vi.hoisted(
-  () => ({
-    listTonesMock: vi.fn<() => Promise<unknown[]>>(() => Promise.resolve([])),
-    setPreferencesMock: vi.fn((prefs: unknown) => Promise.resolve(prefs)),
-    setSelectedToneIdMock: vi.fn(
-      (toneId: string, lease?: LocalDataWriteLease) => {
-        produceAppState((draft) => {
-          const user = draft.userById[LOCAL_USER_ID];
-          if (user) {
-            user.selectedToneId = toneId;
-          }
-        }, lease);
-        return Promise.resolve();
-      },
-    ),
-  }),
-);
+const {
+  listTonesMock,
+  listAppTargetsMock,
+  setSelectedToneIdMock,
+  setPreferencesMock,
+} = vi.hoisted(() => ({
+  listTonesMock: vi.fn<() => Promise<unknown[]>>(() => Promise.resolve([])),
+  // The stored rows are what the store was loaded from, so the fake repo reads
+  // the store the same way the real one backs it.
+  listAppTargetsMock: vi.fn<() => Promise<unknown[]>>(() =>
+    Promise.resolve([]),
+  ),
+  setPreferencesMock: vi.fn((prefs: unknown) => Promise.resolve(prefs)),
+  setSelectedToneIdMock: vi.fn(
+    (toneId: string, lease?: LocalDataWriteLease) => {
+      produceAppState((draft) => {
+        const user = draft.userById[LOCAL_USER_ID];
+        if (user) {
+          user.selectedToneId = toneId;
+        }
+      }, lease);
+      return Promise.resolve();
+    },
+  ),
+}));
 
 vi.mock("../repos", () => ({
   getAppTargetRepo: () => ({
-    listAppTargets: vi.fn(() => Promise.resolve([])),
+    listAppTargets: listAppTargetsMock,
     upsertAppTarget: vi.fn((target: unknown) => Promise.resolve(target)),
   }),
   getToneRepo: () => ({
@@ -85,6 +93,9 @@ describe("writing style switch channels share one state transition", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     seedManualStyles("default");
+    listAppTargetsMock.mockImplementation(() =>
+      Promise.resolve(Object.values(getAppState().appTargetById)),
+    );
   });
 
   afterEach(() => {

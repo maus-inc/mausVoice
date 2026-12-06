@@ -90,6 +90,47 @@ it("keeps an unrelated selected style when another profile is deleted", async ()
   expect(getAppState().userPrefs?.activeToneId).toBe("default");
 });
 
+it("keeps an edit whose earlier save was still in flight", async () => {
+  // The first two saves hold their completion until the test releases them, so
+  // the second edit lands in the settings slice before the first save
+  // re-applies its own payload over it. A third edit read from that slice
+  // would extend the first save and drop the second edit from what it persists.
+  const releases: Array<() => void> = [];
+  mocks.save.mockImplementation((value) => {
+    if (releases.length >= 2) return Promise.resolve(value);
+    return new Promise<UserPreferences>((resolve) => {
+      releases.push(() => resolve(value));
+    });
+  });
+
+  const first = setLocalStyleProfileOverrides("default", {
+    concision: "strong",
+  });
+  await vi.waitFor(() => expect(releases).toHaveLength(1));
+  const second = setLocalStyleProfileOverrides("formal", {
+    register: "casual",
+  });
+  releases[0]?.();
+  await first;
+  await vi.waitFor(() => expect(releases).toHaveLength(2));
+
+  const third = setLocalStyleProfileOverrides("default", {
+    concision: "light",
+  });
+  releases[1]?.();
+  await Promise.all([second, third]);
+
+  const expected = {
+    default: { concision: "light" },
+    formal: { register: "casual" },
+  };
+  const persisted = JSON.parse(
+    mocks.save.mock.calls.at(-1)?.[0]?.localStyleProfiles ?? "{}",
+  );
+  expect(persisted.builtIn).toEqual(expected);
+  expect(getAppState().settings.localStyleProfiles.builtIn).toEqual(expected);
+});
+
 it("stores a built-in override and removes the key when reset", async () => {
   await setLocalStyleProfileOverrides("default", { concision: "strong" });
 

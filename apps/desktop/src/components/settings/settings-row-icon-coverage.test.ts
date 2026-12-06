@@ -448,13 +448,59 @@ describe("settings row icon coverage", () => {
   });
 
   const LUCIDE_IMPORT_RE = /import\s*\{([^}]+)\}\s*from\s*"lucide-react"/gu;
-  const LUCIDE_ELEMENT_RE = /<([A-Za-z0-9]+)\b([^>]*)>/gu;
-  const STROKE_WIDTH_RE = /strokeWidth=\{\s*([^}]+?)\s*\}/gu;
+  const STROKE_WIDTH_RE = /\bstrokeWidth\s*=\s*/gu;
   const SHARED_STROKE_SPREADS = [
     "settingGlyphProps",
     "settingSearchGlyphProps",
     "settingDisabledGlyphProps",
   ];
+
+  /**
+   * Every element of the source, read to the `>` that closes its opening tag.
+   * `tagEnd` walks braces and quotes, so the arrow in `onClick={() => x}` and a
+   * `>` inside a string do not cut the props short the way `[^>]*` does.
+   */
+  const jsxElements = (
+    source: string,
+  ): Array<{ name: string; props: string; start: number }> =>
+    Array.from(source.matchAll(/<([A-Za-z0-9]+)\b/gu), (match) => {
+      const start = match.index ?? 0;
+      const end = tagEnd(source, start);
+      return {
+        name: match[1],
+        props: source.slice(start + match[0].length, end),
+        start,
+      };
+    });
+
+  /** The literal text of each `strokeWidth`, whether braced, quoted or spaced. */
+  const strokeWidthValues = (props: string): string[] => {
+    const values: string[] = [];
+    for (const match of props.matchAll(STROKE_WIDTH_RE)) {
+      let index = (match.index ?? 0) + match[0].length;
+      const char = props[index];
+      if (char === '"' || char === "'") {
+        const close = props.indexOf(char, index + 1);
+        values.push(props.slice(index + 1, close === -1 ? undefined : close));
+        continue;
+      }
+      if (char !== "{") continue;
+      const start = index;
+      let depth = 0;
+      let quote: string | null = null;
+      for (; index < props.length; index++) {
+        const inner = props[index];
+        if (quote) {
+          if (inner === quote) quote = null;
+        } else if (inner === '"' || inner === "'" || inner === "`") {
+          quote = inner;
+        } else if (inner === "{") depth++;
+        else if (inner === "}" && --depth === 0) break;
+      }
+      values.push(props.slice(start + 1, index).trim());
+    }
+    return values;
+  };
 
   const lucideImportsOf = (source: string): Set<string> => {
     const imported = new Set<string>();
@@ -474,8 +520,8 @@ describe("settings row icon coverage", () => {
    * before the spread is considered at all.
    */
   const strokeIsShared = (props: string): boolean => {
-    const strokes = [...props.matchAll(STROKE_WIDTH_RE)].map((match) =>
-      match[1].trim(),
+    const strokes = strokeWidthValues(props).map((value) =>
+      value.replace(/^["'`]|["'`]$/gu, "").trim(),
     );
     if (strokes.some((value) => value !== "1.9")) return false;
     if (SHARED_STROKE_SPREADS.some((name) => props.includes(name))) return true;
@@ -492,15 +538,42 @@ describe("settings row icon coverage", () => {
     const imported = lucideImportsOf(source);
     if (imported.size === 0) return [];
     const offenders: string[] = [];
-    for (const match of source.matchAll(LUCIDE_ELEMENT_RE)) {
-      const [, name, props] = match;
-      if (!imported.has(name)) continue;
-      if (strokeIsShared(props)) continue;
-      const line = source.slice(0, match.index).split("\n").length;
-      offenders.push(`${path}:${line} <${name}> without the shared stroke`);
+    for (const element of jsxElements(source)) {
+      if (!imported.has(element.name)) continue;
+      if (strokeIsShared(element.props)) continue;
+      const line = source.slice(0, element.start).split("\n").length;
+      offenders.push(
+        `${path}:${line} <${element.name}> without the shared stroke`,
+      );
     }
     return offenders;
   };
+
+  it("reads a glyph's whole tag and every form of stroke override", () => {
+    // The guard is only as good as its reader: a tag cut at the arrow of an
+    // inline handler, or a stroke written as a string or with spaces around the
+    // `=`, would let a heavier glyph through while the file still passes.
+    const source = [
+      'import { ChevronDown } from "lucide-react";',
+      "const sample = (",
+      "  <>",
+      "    <ChevronDown {...settingGlyphProps} />",
+      "    <ChevronDown {...settingGlyphProps} strokeWidth={2} />",
+      '    <ChevronDown {...settingGlyphProps} strokeWidth="2" />',
+      "    <ChevronDown {...settingGlyphProps} strokeWidth = {2} />",
+      "    <ChevronDown {...settingGlyphProps} onClick={() => x} strokeWidth={2} />",
+      "    <ChevronDown {...settingGlyphProps} strokeWidth={1.9} />",
+      "  </>",
+      ");",
+    ].join("\n");
+
+    expect(unsharedStrokeOffenders({ path: "sample.tsx", source })).toEqual([
+      "sample.tsx:5 <ChevronDown> without the shared stroke",
+      "sample.tsx:6 <ChevronDown> without the shared stroke",
+      "sample.tsx:7 <ChevronDown> without the shared stroke",
+      "sample.tsx:8 <ChevronDown> without the shared stroke",
+    ]);
+  });
 
   it("gives every lucide glyph in the settings surface the shared stroke", () => {
     // Lucide 0.544.0 defaults `strokeWidth` to 2, not to the 1.9 the surface

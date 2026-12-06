@@ -44,11 +44,15 @@ export type PostProcessMetadata = {
   postProcessFallback?: boolean | null;
   /** Sanitized, non-secret error message from a failed post-processing request. */
   postProcessError?: string | null;
-  /** True when local mode could not style the dictation and returned it raw. */
+  /**
+   * True when the run stored raw ASR because nothing styled it: the local path
+   * was asked for and refused, no provider was configured, or the named style
+   * no longer exists. A retranscription reads this to know the row is raw.
+   */
   postProcessUnsupportedLocal?: boolean | null;
-  /** Why local mode could not style the dictation, when it could not. */
+  /** Why the run could not style the dictation, when it could not. */
   postProcessUnsupportedLocalReason?:
-    "language" | "style" | "empty" | "error" | null;
+    "language" | "style" | "profile" | "empty" | "error" | null;
   /**
    * Characters the fast local style path dropped from the end of an
    * over-length dictation, or null when nothing was dropped. The durable

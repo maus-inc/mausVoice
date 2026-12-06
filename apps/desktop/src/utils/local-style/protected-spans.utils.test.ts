@@ -129,6 +129,42 @@ describe("findProtectedSpans", () => {
     ).not.toContain("file-path");
   });
 
+  it("protects an inline span longer than the old body limit", () => {
+    const body = `${"x".repeat(501)} + recieve()`;
+    const text = `fix this: \`${body}\` today`;
+    const spans = findProtectedSpans(text, []);
+
+    expect(
+      spans.some(
+        (span) =>
+          span.kinds.includes("code") &&
+          text.slice(span.start, span.end) === `\`${body}\``,
+      ),
+    ).toBe(true);
+  });
+
+  it("protects a filename that ends the sentence", () => {
+    // The dot after the name closes the sentence, so the name is whole and the
+    // spelling rule never reaches inside it.
+    const text = "rename recieve.ts.";
+
+    expect(
+      findProtectedSpans(text, []).map((span) =>
+        text.slice(span.start, span.end),
+      ),
+    ).toContain("recieve.ts");
+  });
+
+  it("leaves an unknown extension attached to the name it continues", () => {
+    const text = "rename recieve.ts.bak now";
+
+    expect(
+      findProtectedSpans(text, []).map((span) =>
+        text.slice(span.start, span.end),
+      ),
+    ).not.toContain("recieve.ts");
+  });
+
   it("protects a fenced block longer than four thousand characters", () => {
     const body = "x".repeat(5000);
     const text = `here it is\n\`\`\`\n${body}\n\`\`\`\ndone`;

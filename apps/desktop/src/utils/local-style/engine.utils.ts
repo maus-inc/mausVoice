@@ -245,6 +245,26 @@ const fencedLines = (lines: readonly string[]): boolean[] => {
   });
 };
 
+/**
+ * Which lines begin inside an inline code span. A span may run over a line
+ * break, so a line that starts inside one is the middle of a snippet, not a
+ * list item, however much it looks like one.
+ */
+const inlineCodeLines = (text: string): boolean[] => {
+  const spans = Array.from(text.matchAll(INLINE_CODE_RE), (match) => ({
+    start: match.index ?? 0,
+    end: (match.index ?? 0) + match[0].length,
+  }));
+  let lineStart = 0;
+  return text.split("\n").map((line) => {
+    const inside = spans.some(
+      (span) => span.start <= lineStart && span.end > lineStart,
+    );
+    lineStart += line.length + 1;
+    return inside;
+  });
+};
+
 const applyListMarker = (
   text: string,
   marker: LocalStyleProfile["listMarker"],
@@ -252,11 +272,12 @@ const applyListMarker = (
   let index = 0;
   const lines = text.split("\n");
   const fenced = fencedLines(lines);
+  const inInlineCode = inlineCodeLines(text);
   return lines
     .map((line, lineIndex) => {
       // A fence holds code the speaker dictated exactly. A line in it that
       // starts like a list item is part of the snippet, not an item to convert.
-      if (fenced[lineIndex]) return line;
+      if (fenced[lineIndex] || inInlineCode[lineIndex]) return line;
       // The counter restarts at each heading, so the two sections number
       // separately. A checkbox is an action item that neither resets the count
       // nor consumes a number.
@@ -356,8 +377,12 @@ export const applyLocalStyle = (
         if (structured && isAlreadyStructuredList(segment, noteHeadings)) {
           return segment.trim();
         }
-        return withMaskedInlineCode(segment, (masked) =>
-          applyFastStyleFormatting(masked, FORMAT_TO_TONE[profile.format]),
+        return withMaskedInlineCode(segment, (masked, maskedSpans) =>
+          applyFastStyleFormatting(
+            masked,
+            FORMAT_TO_TONE[profile.format],
+            maskedSpans,
+          ),
         );
       });
 

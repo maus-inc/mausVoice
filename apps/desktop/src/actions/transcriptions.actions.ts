@@ -340,11 +340,13 @@ const getFeedbackSnackbarAction = (
  * same split is what the dictation strategy uses, where a degraded run is still
  * delivered and pasted.
  *
- * `postProcessUnsupportedLocal` means Local mode was asked for and delivered the
- * raw ASR: the style needs a provider, the dictation language is not English, the
- * engine threw, or the transform emptied the text. No request left the machine,
- * so no failure sentinel accompanies it, and the text stored is raw ASR all the
- * same. Leaving it out let a retranscription replace polished text with raw ASR.
+ * `postProcessUnsupportedLocal` means nothing styled the run and the row holds
+ * raw ASR: Local mode was asked for and refused (the style needs a provider, the
+ * language is not English, the engine threw, the transform emptied the text, or
+ * the custom profile was deleted), no provider was configured, or the named
+ * style no longer exists. No failure sentinel accompanies any of those, so the
+ * text stored is raw ASR all the same. Without the flag a retranscription read
+ * the row as finished and replaced text the person already had polished.
  */
 export const isUnstyledPostProcess = (metadata: PostProcessMetadata): boolean =>
   orFalse(metadata.postProcessFailed) ||

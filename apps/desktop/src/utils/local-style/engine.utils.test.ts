@@ -492,6 +492,31 @@ describe("local style engine", () => {
     expect(text).toBe("1. Buy milk\n- [ ] Call mom\n2. Pick up keys");
   });
 
+  it("does not renumber a list marker inside a multiline code span", () => {
+    // The span runs over the line break, so the second line is the middle of a
+    // snippet the speaker dictated. Numbering it would rewrite code and shift
+    // the number of the real item after it.
+    const profile = resolveLocalStyleProfile(BULLETS_TONE_ID, {
+      [BULLETS_TONE_ID]: { listMarker: "numbered" },
+    });
+    if (!profile) throw new Error("bullets profile missing");
+    const text = applyLocalStyle("- Keep `first\n- second`\n- Third", profile)
+      .text;
+    expect(text).toContain("`first\n- second`");
+    expect(text).toContain("2. Third");
+  });
+
+  it("keeps an inline span whole when a chunk cut falls inside its mask", () => {
+    // The formatter cuts long input at a size cap, and a mask that straddles
+    // the cut would come back as two halves that no longer restore.
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {});
+    if (!profile) throw new Error("polished profile missing");
+    const text = `${"x".repeat(14_995)}\`a\` tail`;
+    const result = applyLocalStyle(text, profile).text;
+    expect(result).toContain("`a`");
+    expect(result).not.toContain("zzmask");
+  });
+
   it("keeps the space around an inline span in one paragraph", () => {
     expect(run("`a  b` tail", { paragraphs: "single" })).toBe("`a  b` tail.");
   });

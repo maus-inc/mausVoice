@@ -451,14 +451,14 @@ const LocalSectionTabs = ({
   customized,
   onChange,
   onResetSection,
-  children,
+  panels,
 }: {
   intl: ReturnType<typeof useIntl>;
   section: LocalSection;
   customized: Record<LocalSection, boolean>;
   onChange: (section: LocalSection) => void;
   onResetSection: (section: LocalSection) => void;
-  children: ReactNode;
+  panels: Record<LocalSection, ReactNode>;
 }) => {
   const labels: Record<LocalSection, string> = {
     corrections: intl.formatMessage({ defaultMessage: "Corrections" }),
@@ -499,11 +499,7 @@ const LocalSectionTabs = ({
               key={candidate}
               value={candidate}
               id={`local-style-tab-${candidate}`}
-              aria-controls={
-                candidate === section
-                  ? `local-style-panel-${section}`
-                  : undefined
-              }
+              aria-controls={`local-style-panel-${candidate}`}
               label={
                 <Stack
                   direction="row"
@@ -547,13 +543,17 @@ const LocalSectionTabs = ({
       >
         {descriptions[section]}
       </Typography>
-      <Box
-        role="tabpanel"
-        id={`local-style-panel-${section}`}
-        aria-labelledby={`local-style-tab-${section}`}
-      >
-        {children}
-      </Box>
+      {LOCAL_SECTIONS.map((candidate) => (
+        <Box
+          key={candidate}
+          role="tabpanel"
+          id={`local-style-panel-${candidate}`}
+          aria-labelledby={`local-style-tab-${candidate}`}
+          hidden={section !== candidate}
+        >
+          {panels[candidate]}
+        </Box>
+      ))}
     </Box>
   );
 };
@@ -1219,19 +1219,30 @@ const useLocalProfileEditor = () => {
     [config, customDefinition, selectedToneId],
   );
 
-  const profileOptions = useMemo(
-    () => [
-      ...getBuiltInLocalProfileToneIds().map((toneId) => ({
-        value: toneId,
-        label: toneById[toneId]?.name ?? toneId,
-      })),
+  const profileOptions = useMemo(() => {
+    const builtIn = getBuiltInLocalProfileToneIds().map((toneId) => ({
+      value: toneId,
+      label: toneById[toneId]?.name ?? toneId,
+    }));
+    // A custom profile may carry a built-in name, and a rename that reaches one
+    // after a locale change is no different. The suffix keeps two options that
+    // edit different profiles apart, in the picker and in the accessible name.
+    const builtInNames = new Set(
+      builtIn.map((option) => option.label.trim().toLowerCase()),
+    );
+    return [
+      ...builtIn,
       ...config.custom.map((definition) => ({
         value: localProfileToneId(definition.id),
-        label: definition.name,
+        label: builtInNames.has(definition.name.trim().toLowerCase())
+          ? intl.formatMessage(
+              { defaultMessage: "{name} (custom)" },
+              { name: definition.name },
+            )
+          : definition.name,
       })),
-    ],
-    [config.custom, toneById],
-  );
+    ];
+  }, [config.custom, intl, toneById]);
 
   const writes = useLocalProfileWrites({
     customDefinition,
@@ -1356,9 +1367,12 @@ const previewNoteSx = { color: "text.secondary", mt: 1 } as const;
 type PreviewState = {
   /** Local styling is English only, and a skipped language is not a result. */
   english: boolean;
+  /** The sample itself is blank, so there is nothing to compare. */
   empty: boolean;
+  /** Cleanup removed every word, and Local mode keeps the original text. */
+  keepsOriginal: boolean;
   unchanged: boolean;
-  /** The style moved capitals, spacing or sentence marks and nothing else. */
+  /** The comparison ran and only capitals, spacing or sentence marks moved. */
   onlySurfaceChanges: boolean;
 };
 
@@ -1441,6 +1455,13 @@ const PreviewStateNote = ({ state }: { state: PreviewState }) => {
     return (
       <Typography variant="caption" component="p" sx={previewNoteSx}>
         <FormattedMessage defaultMessage="Local styling supports English only, so this sample is left unchanged." />
+      </Typography>
+    );
+  }
+  if (state.keepsOriginal) {
+    return (
+      <Typography variant="caption" component="p" sx={previewNoteSx}>
+        <FormattedMessage defaultMessage="Cleanup removes every word in this sample, so Local mode keeps the original text." />
       </Typography>
     );
   }
@@ -1541,19 +1562,28 @@ const LocalPreviewCard = ({ profile }: { profile: LocalStyleProfile }) => {
         : null,
     [dictionaryTerms, english, language, profile, sample],
   );
+  // An empty result is a refusal, not a blank style: the live path keeps the
+  // raw transcript when cleanup removes every word, so the preview shows the
+  // sample and says why rather than claiming there is nothing to preview.
+  const keepsOriginal =
+    sample.trim() !== "" && result !== null && result.text.trim() === "";
   const diff = useMemo(
-    () => (result ? diffPreviewText(sample, result.text) : null),
-    [result, sample],
+    () =>
+      result && !keepsOriginal ? diffPreviewText(sample, result.text) : null,
+    [keepsOriginal, result, sample],
   );
-  const shown = result ? result.text : sample;
-  const unchanged = result !== null && result.text === sample.trim();
+  const shown = result && !keepsOriginal ? result.text : sample;
+  const unchanged =
+    result !== null && !keepsOriginal && result.text === sample.trim();
   // The marks are word-level, so a style that only capitalised, re-spaced or
-  // repunctuated the sample changes the text without marking anything.
+  // repunctuated the sample changes the text without marking anything. A
+  // comparison that did not run proves nothing about what the style changed.
   const state: PreviewState = {
     english,
-    empty: shown.trim() === "",
+    empty: sample.trim() === "",
+    keepsOriginal,
     unchanged,
-    onlySurfaceChanges: !unchanged && (diff?.changes ?? 0) === 0,
+    onlySurfaceChanges: diff !== null && !unchanged && diff.changes === 0,
   };
 
   return (
@@ -1672,7 +1702,34 @@ export const LocalStyleProfilesSettings = () => {
           },
         }}
       >
-        <Stack spacing={2} sx={{ minWidth: 0 }}>
+        <Stack
+          spacing={2}
+          sx={{
+            minWidth: 0,
+            // The preview leads in the DOM, so a stacked layout reads and tabs
+            // through it before the controls it explains. The wide layout puts
+            // it back in the right column without reordering the DOM.
+            "@container local-style-panel (min-width: 820px)": {
+              gridColumn: 2,
+              gridRow: 1,
+              position: "sticky",
+              top: 0,
+            },
+          }}
+        >
+          <LocalPreviewCard profile={profile} />
+          <LocalPrivacyCard />
+        </Stack>
+        <Stack
+          spacing={2}
+          sx={{
+            minWidth: 0,
+            "@container local-style-panel (min-width: 820px)": {
+              gridColumn: 1,
+              gridRow: 1,
+            },
+          }}
+        >
           <LocalProfileCard
             intl={intl}
             profileOptions={profileOptions}
@@ -1695,27 +1752,8 @@ export const LocalStyleProfilesSettings = () => {
             customized={customized}
             onChange={setSection}
             onResetSection={resetSection}
-          >
-            {sectionContent[section]}
-          </LocalSectionTabs>
-        </Stack>
-        <Stack
-          spacing={2}
-          sx={{
-            minWidth: 0,
-            // Stacked, the sample leads: it says what the controls below are
-            // for, and a preview under six rows is a preview nobody sees.
-            "@container local-style-panel (max-width: 819.98px)": {
-              order: -1,
-            },
-            "@container local-style-panel (min-width: 820px)": {
-              position: "sticky",
-              top: 0,
-            },
-          }}
-        >
-          <LocalPreviewCard profile={profile} />
-          <LocalPrivacyCard />
+            panels={sectionContent}
+          />
         </Stack>
       </Box>
       <ConfirmDialog

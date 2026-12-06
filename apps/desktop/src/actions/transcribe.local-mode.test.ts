@@ -239,6 +239,71 @@ describe("local-only post-processing", () => {
     expect(generateTextMock).not.toHaveBeenCalled();
   });
 
+  it("keeps a deleted local style on device instead of sending it to the provider", async () => {
+    // The take recorded `local:p1`, and the profile was deleted while the take
+    // was still in flight. The tone no longer resolves, and the id alone is the
+    // record that this dictation was promised on-device styling.
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "api";
+      draft.settings.localStyleProfiles = { builtIn: {}, custom: [] };
+    });
+
+    const result = await postProcessTranscript({
+      rawTranscript: "I can't go today.",
+      toneId: "local:p1",
+      dictationLanguage: "en",
+    });
+
+    expect(generateTextMock).not.toHaveBeenCalled();
+    expect(result.transcript).toBe("I can't go today.");
+    expect(result.metadata.postProcessMode).toBe("none");
+    expect(result.metadata.postProcessUnsupportedLocal).toBe(true);
+    expect(result.metadata.postProcessUnsupportedLocalReason).toBe("profile");
+    expect(result.warnings.join(" ")).toMatch(/no longer available/i);
+  });
+
+  it("reports a style that no longer exists instead of styling with another one", async () => {
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "api";
+    });
+
+    const result = await postProcessTranscript({
+      rawTranscript: LONG_DICTATION,
+      toneId: "deleted-style",
+      dictationLanguage: "en",
+    });
+
+    expect(generateTextMock).not.toHaveBeenCalled();
+    expect(result.transcript).toBe(LONG_DICTATION);
+    expect(result.metadata.postProcessMode).toBe("none");
+    expect(result.metadata.postProcessUnsupportedLocalReason).toBe("profile");
+  });
+
+  it("marks a run with no provider as unstyled so a retranscription keeps polished text", async () => {
+    // API mode with nothing configured and a dictation the local rules cannot
+    // style. The row holds raw ASR, and a retranscription that read this as a
+    // finished styling pass would replace text the person already had polished.
+    getGenerateTextRepoMock.mockReturnValue({
+      repo: null,
+      apiKeyId: null,
+      provider: null,
+      warnings: ["No post-processing provider is configured."],
+    });
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "api";
+    });
+
+    const result = await postProcessTranscript({
+      rawTranscript: LONG_DICTATION,
+      toneId: "default",
+      dictationLanguage: "de",
+    });
+
+    expect(result.transcript).toBe(LONG_DICTATION);
+    expect(result.metadata.postProcessMode).toBe("none");
+    expect(result.metadata.postProcessUnsupportedLocal).toBe(true);
+  });
+
   it("runs a custom local profile", async () => {
     seed((draft) => {
       draft.toneById["local:p1"] = tone({

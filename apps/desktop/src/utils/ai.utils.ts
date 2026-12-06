@@ -7,9 +7,8 @@ import {
   normalizeTranscriptionDevice,
   supportsGpuTranscriptionDevice,
 } from "./local-transcription.utils";
-import type { LocalStyleProfilesConfig } from "./local-style/local-style.types";
 import { applyLocalProfileTones } from "./local-style/local-profile-tones.utils";
-import { normalizeLocalStyleProfilesConfig } from "./local-style/profiles.utils";
+import { parseLocalStyleProfilesConfig } from "./local-style/profiles.utils";
 
 export const extractJsonFromMarkdown = (text: string): string => {
   // Try to extract JSON from markdown code blocks
@@ -626,17 +625,6 @@ const applyGenerativePreferences = (
   );
 };
 
-const parseLocalStyleProfiles = (
-  value: string | null | undefined,
-): LocalStyleProfilesConfig => {
-  if (!value) return { builtIn: {}, custom: [] };
-  try {
-    return normalizeLocalStyleProfilesConfig(JSON.parse(value));
-  } catch {
-    return { builtIn: {}, custom: [] };
-  }
-};
-
 const applyFeaturePreferences = (
   draft: AppState,
   preferences: UserPreferences,
@@ -653,7 +641,7 @@ const applyFeaturePreferences = (
     preferences.fastStyleShortDictationsEnabled,
     true,
   );
-  draft.settings.localStyleProfiles = parseLocalStyleProfiles(
+  draft.settings.localStyleProfiles = parseLocalStyleProfilesConfig(
     preferences.localStyleProfiles,
   );
   applyLocalProfileTones(draft);

@@ -266,6 +266,22 @@ export const emptyLocalStyleProfilesConfig = (): LocalStyleProfilesConfig => ({
 });
 
 /**
+ * The config a stored preference holds. A missing or unreadable value is the
+ * empty config, which every reader treats as the built-in defaults, so one
+ * corrupt row cannot take the settings screen down with it.
+ */
+export const parseLocalStyleProfilesConfig = (
+  value: string | null | undefined,
+): LocalStyleProfilesConfig => {
+  if (!value) return emptyLocalStyleProfilesConfig();
+  try {
+    return normalizeLocalStyleProfilesConfig(JSON.parse(value));
+  } catch {
+    return emptyLocalStyleProfilesConfig();
+  }
+};
+
+/**
  * Parse the persisted config. Unknown built-in tone ids are dropped, a custom
  * profile whose base style does not exist is dropped, and duplicate ids keep
  * the first definition so a hand-edited JSON cannot make two tones share one

@@ -484,12 +484,12 @@ export const resolveEffectiveToneId = (id: Nullable<string>): string =>
 export const getToneConfig = (
   state: AppState,
   id: Nullable<string>,
-): ToneConfig => {
-  const tone = getToneById(state, id) ?? getToneById(state, DEFAULT_TONE_ID);
-  if (!tone) {
-    throw new Error("Default tone not found in state");
-  }
-  return toneToConfig(tone);
+): ToneConfig | null => {
+  // Only an unnamed request takes the default. A named tone that is missing
+  // answers null, because styling with a different style than the one asked
+  // for is a substitution the caller has to report rather than make.
+  const tone = getToneById(state, id ?? DEFAULT_TONE_ID);
+  return tone ? toneToConfig(tone) : null;
 };
 
 export const getActiveManualToneIds = (state: AppState): string[] => {

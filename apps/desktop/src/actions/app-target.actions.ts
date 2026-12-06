@@ -288,30 +288,35 @@ export const clearDeletedToneAssignments = async (
   toneIds: ReadonlySet<string>,
 ): Promise<boolean> => {
   if (toneIds.size === 0) return true;
-  const stale = Object.values(getAppState().appTargetById).filter(
-    (target) => target.toneId != null && toneIds.has(target.toneId),
-  );
-  // One failed write must not stop the others, and the caller must not report
-  // success while a target still points at the style that is gone. The guard
-  // reads the row inside the queued write, so a style the person assigned while
-  // this clear waited is kept.
-  const results = await Promise.all(
-    stale.map((target) =>
-      updateAppTarget(
-        target.id,
-        { toneId: null },
-        {
-          guard: (existing) =>
-            existing.toneId != null && toneIds.has(existing.toneId),
-        },
-      ).catch((error: unknown) => {
-        console.error("Failed to clear a deleted app target style", error);
-        showAppTargetSaveError();
-        return false;
-      }),
-    ),
-  );
-  return results.every(Boolean);
+  try {
+    // The scan and the clears run as one queued operation against the stored
+    // rows. A snapshot taken before the queue would miss a style assigned by a
+    // write that was still waiting, and a list that never loaded would hide an
+    // assignment that is in the database all the same.
+    return await enqueueAppTargetWrite(async (lease) => {
+      const targets = await getAppTargetRepo().listAppTargets();
+      const stale = targets.filter(
+        (target) => target.toneId != null && toneIds.has(target.toneId),
+      );
+      let cleared = true;
+      for (const target of stale) {
+        try {
+          await persistAppTarget(toUpsertRow(target, { toneId: null }), lease);
+        } catch (error) {
+          // One failed write must not stop the others, and the caller must not
+          // hear success while a target still points at the style that is gone.
+          console.error("Failed to clear a deleted app target style", error);
+          showAppTargetSaveError();
+          cleared = false;
+        }
+      }
+      return cleared;
+    });
+  } catch (error) {
+    console.error("Failed to clear deleted app target styles", error);
+    showAppTargetSaveError();
+    return false;
+  }
 };
 
 /**

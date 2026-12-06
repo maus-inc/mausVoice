@@ -236,6 +236,13 @@ describe("LocalStyleProfilesSettings", () => {
         }),
       ],
     });
+    // Storing the record is not the same as showing it. The row names the
+    // style the controls below edit, and the name field only exists for a
+    // custom profile, so both prove the new one is selected.
+    expect(container.textContent).toContain(
+      "Applies to My style wherever it is selected.",
+    );
+    expect(container.querySelector("input[maxlength]")).not.toBeNull();
   });
 
   it("explains the profile limit in text instead of a hover tooltip", () => {
@@ -746,10 +753,15 @@ describe("LocalStyleProfilesSettings", () => {
     seed();
     render();
 
-    expect(
-      container.querySelector("#setting-local-style-fillers"),
-    ).not.toBeNull();
-    expect(container.querySelector("#setting-local-style-spelling")).toBeNull();
+    // Every section keeps its panel mounted so each tab names the panel it
+    // controls. Only the selected panel is visible, so the person still reads
+    // and tabs through one section at a time.
+    const hidden = (id: string): boolean =>
+      must(container.querySelector<HTMLElement>(`#${id}`), id).closest(
+        "[hidden]",
+      ) !== null;
+    expect(hidden("setting-local-style-fillers")).toBe(false);
+    expect(hidden("setting-local-style-spelling")).toBe(true);
 
     const tab = must(
       Array.from(container.querySelectorAll<HTMLElement>('[role="tab"]')).find(
@@ -759,10 +771,8 @@ describe("LocalStyleProfilesSettings", () => {
     );
     act(() => tab.click());
 
-    expect(container.querySelector("#setting-local-style-fillers")).toBeNull();
-    expect(
-      container.querySelector("#setting-local-style-spelling"),
-    ).not.toBeNull();
+    expect(hidden("setting-local-style-fillers")).toBe(true);
+    expect(hidden("setting-local-style-spelling")).toBe(false);
   });
 
   it("marks the section that holds a change from the defaults", () => {
@@ -1065,6 +1075,145 @@ describe("LocalStyleProfilesSettings", () => {
     expect(container.textContent).toContain(
       "This style only changes capitals, spacing and sentence marks in this sample.",
     );
+  });
+
+  it("keeps the original text when cleanup empties the sample", () => {
+    seed();
+    render();
+
+    // Filler-only input is what a subtractive pass empties. The live path keeps
+    // the raw transcript rather than inserting nothing, so the preview has to
+    // show the sample and say why instead of claiming there is nothing here.
+    typeSample("um uh er");
+
+    expect(container.textContent).not.toContain("Nothing to preview yet.");
+    expect(container.textContent).toContain("um uh er");
+    expect(container.textContent).toContain(
+      "Cleanup removes every word in this sample, so Local mode keeps the original text.",
+    );
+  });
+
+  it("says there is nothing to preview only when the sample is blank", () => {
+    seed();
+    render();
+
+    typeSample("   ");
+
+    expect(container.textContent).toContain("Nothing to preview yet.");
+    expect(container.textContent).not.toContain(
+      "Cleanup removes every word in this sample",
+    );
+  });
+
+  it("claims no surface-only change when the sample is too long to compare", () => {
+    seed();
+    render();
+
+    // Over the comparison limit the card has no marks to read. A capital and a
+    // sentence mark still change the text, and claiming the style moved only
+    // those would hide whatever else it did.
+    typeSample(
+      Array.from({ length: 401 }, (_, index) => `word${index}`).join(" "),
+    );
+
+    expect(container.textContent).not.toContain(
+      "This style only changes capitals, spacing and sentence marks in this sample.",
+    );
+  });
+
+  it("gives every tab its own panel and shows only the selected one", () => {
+    seed();
+    render();
+
+    const tabs = Array.from(
+      container.querySelectorAll<HTMLElement>('[role="tab"]'),
+    );
+    expect(tabs).toHaveLength(3);
+    for (const tab of tabs) {
+      const panel = must(
+        container.querySelector<HTMLElement>(
+          `#${CSS.escape(tab.getAttribute("aria-controls") ?? "")}`,
+        ),
+        `panel for ${tab.textContent ?? "tab"}`,
+      );
+      // A panel is labelled by the tab it belongs to, so a screen reader
+      // announces the section the controls below it change.
+      expect(panel.getAttribute("aria-labelledby")).toBe(tab.id);
+      const selected = tab.getAttribute("aria-selected") === "true";
+      expect(panel.hasAttribute("hidden")).toBe(!selected);
+    }
+  });
+
+  it("puts the preview before the controls in the document", () => {
+    seed();
+    render();
+
+    const preview = must(
+      Array.from(container.querySelectorAll("h6, p, span, div")).find(
+        (candidate) => candidate.textContent === "Preview",
+      ) ?? null,
+      "preview heading",
+    );
+    const controls = must(
+      container.querySelector<HTMLElement>("#setting-local-style-profile"),
+      "profile row",
+    );
+    // Stacked, the sample leads the controls it explains, so the reading order
+    // and the tab order agree with the visual order without a CSS reorder.
+    expect(
+      preview.compareDocumentPosition(controls) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("marks a custom profile that reuses a built-in name", () => {
+    seed((draft) => {
+      draft.toneById.default = {
+        id: "default",
+        name: "Polished",
+        promptTemplate: "",
+        isSystem: true,
+        createdAt: 0,
+        sortOrder: 0,
+      };
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          {
+            id: "p1",
+            name: "Polished",
+            baseToneId: "default",
+            overrides: {},
+          },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "Polished",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+    });
+    render();
+
+    const combobox = must(
+      container.querySelector<HTMLElement>('[role="combobox"]'),
+      "profile select",
+    );
+    act(() => {
+      combobox.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+      );
+    });
+    const labels = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="option"]'),
+    ).map((option) => option.textContent?.trim() ?? "");
+
+    expect(labels).toContain("Polished");
+    expect(labels).toContain("Polished (custom)");
   });
 
   it("resets one section without touching the others", () => {

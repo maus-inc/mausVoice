@@ -4,7 +4,7 @@ import {
   type UserPreferences,
 } from "@maus-inc/types";
 import type { AppState } from "../state/app.state";
-import { produceAppState } from "../store";
+import { getAppState, produceAppState } from "../store";
 import type {
   LocalStyleProfileOverrides,
   LocalStyleProfilesConfig,
@@ -12,8 +12,8 @@ import type {
 import { applyLocalProfileTones } from "../utils/local-style/local-profile-tones.utils";
 import { localProfileToneId } from "../utils/local-style/local-style.ids";
 import {
-  emptyLocalStyleProfilesConfig,
   normalizeLocalStyleProfilesConfig,
+  parseLocalStyleProfilesConfig,
 } from "../utils/local-style/profiles.utils";
 import {
   type PostProcessingMode,
@@ -156,39 +156,34 @@ const clearRemovedToneIds = (
 export const setLocalStyleProfiles = (
   update: LocalStyleProfilesUpdate,
 ): Promise<void> => {
-  // The recipe below runs synchronously, so both callbacks and the cleanup read
-  // the config this call resolved rather than the one it replaced.
-  const resolved = {
-    normalized: emptyLocalStyleProfilesConfig(),
-    removedToneIds: new Set<string>(),
-  };
+  const applyUpdate = (current: LocalStyleProfilesConfig) =>
+    normalizeLocalStyleProfilesConfig(
+      typeof update === "function" ? update(current) : update,
+    );
 
-  return persistAiPreference(
-    (draft) => {
-      // The update runs against the draft, so an edit computed from a render
-      // that predates a sibling edit extends that edit instead of replacing it.
-      resolved.normalized = normalizeLocalStyleProfilesConfig(
-        typeof update === "function"
-          ? update(draft.settings.localStyleProfiles)
-          : update,
-      );
-      resolved.removedToneIds = removedLocalToneIds(
-        draft.settings.localStyleProfiles,
-        resolved.normalized,
-      );
-      draft.settings.localStyleProfiles = resolved.normalized;
-      applyLocalProfileTones(draft);
-      if (draft.userPrefs) {
-        clearRemovedToneIds(draft.userPrefs, resolved.removedToneIds);
-      }
-      clearRemovedToneIds(draft.tones, resolved.removedToneIds);
-    },
-    (preferences) => {
-      preferences.localStyleProfiles = JSON.stringify(resolved.normalized);
-      clearRemovedToneIds(preferences, resolved.removedToneIds);
-    },
-  ).then(async () => {
-    await clearDeletedToneAssignments(resolved.removedToneIds);
+  // The settings slice moves now, so the controls answer the click, and the
+  // tone ids this edit removed are read from what the person was looking at.
+  const previous = getAppState().settings.localStyleProfiles;
+  const next = applyUpdate(previous);
+  const removed = removedLocalToneIds(previous, next);
+  produceAppState((draft) => {
+    draft.settings.localStyleProfiles = next;
+    applyLocalProfileTones(draft);
+    if (draft.userPrefs) clearRemovedToneIds(draft.userPrefs, removed);
+    clearRemovedToneIds(draft.tones, removed);
+  });
+
+  // The value that gets saved is resolved again inside the queue, against the
+  // config the save before it stored: a save that finishes while a second edit
+  // waits must not leave the second edit out of the config the third extends.
+  return updateUserPreferences((preferences) => {
+    const next = applyUpdate(
+      parseLocalStyleProfilesConfig(preferences.localStyleProfiles),
+    );
+    preferences.localStyleProfiles = JSON.stringify(next);
+    clearRemovedToneIds(preferences, removed);
+  }).then(async () => {
+    await clearDeletedToneAssignments(removed);
   });
 };
 

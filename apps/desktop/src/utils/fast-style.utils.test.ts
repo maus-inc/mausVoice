@@ -1104,6 +1104,14 @@ describe("over-length dictation keeps every character", () => {
   const overCap = (repeats: number) => "dictation word ".repeat(repeats);
   const TAIL = "zztaillowzz";
 
+  it("keeps a URL longer than the chunk size in one piece", () => {
+    // A cut inside the address, joined with a space, is a different address.
+    const url = `https://example.com/${"a".repeat(FAST_STYLE_MAX_INPUT_CHARS)}`;
+    const styled = applyFastStyle(`${url} done`, "default");
+
+    expect(styled).toContain(url);
+  });
+
   it("carries a tail marker past the cap into the output", () => {
     // Sized so the marker sits well beyond one chunk, and the body before it is
     // padded so the marker cannot survive by staying inside the first chunk.

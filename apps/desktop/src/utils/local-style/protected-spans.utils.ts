@@ -72,7 +72,7 @@ const FILE_EXTENSIONS = [
  * An inline code span. The formatter and the corrections both have to agree on
  * what one is, so the source lives here and the engine builds its own regex.
  */
-export const INLINE_CODE_SOURCE = "`[^`]{1,500}`";
+export const INLINE_CODE_SOURCE = "`[^`]+`";
 
 const INLINE_CODE_SPAN_RE = new RegExp(INLINE_CODE_SOURCE, "gu");
 
@@ -84,10 +84,13 @@ const INLINE_CODE_SPAN_RE = new RegExp(INLINE_CODE_SOURCE, "gu");
  */
 export const withMaskedInlineCode = (
   text: string,
-  transform: (masked: string) => string,
+  transform: (
+    masked: string,
+    maskedSpans: ReadonlyArray<{ start: number; end: number }>,
+  ) => string,
 ): string => {
   const spans = Array.from(text.matchAll(INLINE_CODE_SPAN_RE), (m) => m[0]);
-  if (spans.length === 0) return transform(text);
+  if (spans.length === 0) return transform(text, []);
   // A prefix the input does not already hold keeps a dictated "zzmask0zz" out
   // of the restore, which would otherwise swap in a span the speaker never
   // wrote and lose the word they did. The restore matches without regard to
@@ -100,21 +103,35 @@ export const withMaskedInlineCode = (
     INLINE_CODE_SPAN_RE,
     () => `${prefix}${maskIndex++}zz`,
   );
-  return transform(masked).replace(
+  // The mask is a word the formatter may reflow. A transform that cuts long
+  // input on a size cap needs the ranges so a cut cannot land inside one and
+  // leave two halves that no longer restore.
+  const maskedSpans = Array.from(
+    masked.matchAll(new RegExp(String.raw`${prefix}\d+zz`, "giu")),
+    (match) => ({
+      start: match.index ?? 0,
+      end: (match.index ?? 0) + match[0].length,
+    }),
+  );
+  return transform(masked, maskedSpans).replace(
     new RegExp(String.raw`${prefix}(\d+)zz`, "giu"),
     (mask, digits: string) => spans[Number(digits)] ?? mask,
   );
 };
 
 // Unicode letters and digits, so a name like `recieve-é.ts` is protected too.
-const NAME_CHAR = String.raw`\p{L}\p{N}_.-`;
+const NAME_BODY = String.raw`\p{L}\p{N}_\-`;
+const NAME_CHAR = `${NAME_BODY}.`;
 const NOT_NAME_CHAR_BEFORE = `(?<![${NAME_CHAR}])`;
 
 // Words that open a sentence rather than continue a folder name.
 const PATH_STOP_WORDS = String.raw`(?:Next|Then|Now|So|But|Also|Finally|Please|And|Or|The|This|That|These|Those|We|I|You|He|She|They|It|If|When)\b`;
 
 const FILENAME_RE = new RegExp(
-  String.raw`${NOT_NAME_CHAR_BEFORE}[${NAME_CHAR}]+\.(?:${FILE_EXTENSIONS.join("|")})(?![${NAME_CHAR}])`,
+  // A sentence may end right after a filename, so a dot followed by anything
+  // that does not continue a name closes it. A dot that does continue one, as
+  // in `notes.ts.bak`, leaves the name whole and unprotected by extension.
+  String.raw`${NOT_NAME_CHAR_BEFORE}[${NAME_CHAR}]+\.(?:${FILE_EXTENSIONS.join("|")})(?![${NAME_BODY}]|\.(?=[${NAME_CHAR}]))`,
   "gu",
 );
 

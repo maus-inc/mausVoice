@@ -567,6 +567,28 @@ describe("concurrent app target changes", () => {
     expect(getAppState().appTargetById.other.toneId).toBe("default");
   });
 
+  it("clears an assignment a write commits while the clear waits", async () => {
+    seedAppTarget(targetWithTone("app", "default"));
+    upsertAppTargetMock.mockClear();
+    let releaseAssign!: () => void;
+    const assignGate = new Promise<void>((resolve) => {
+      releaseAssign = resolve;
+    });
+    upsertAppTargetMock.mockImplementationOnce(async (params) => {
+      await assignGate;
+      return { ...targetWithTone(params.id, params.toneId), name: params.name };
+    });
+
+    // The person points the app at the style, then deletes it before that save
+    // lands. The clear has to see the row the save is about to commit.
+    const assigning = setAppTargetTone("app", "email");
+    const clearing = clearDeletedToneAssignments(new Set(["email"]));
+    releaseAssign();
+    await Promise.all([assigning, clearing]);
+
+    expect(getAppState().appTargetById.app.toneId).toBeNull();
+  });
+
   it("leaves an assignment that points at a style that still exists", async () => {
     seedAppTarget(targetWithTone("app", "email"));
     upsertAppTargetMock.mockClear();

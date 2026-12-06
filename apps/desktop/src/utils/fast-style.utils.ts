@@ -18,6 +18,7 @@ import {
   isSpokenNumberWord,
   normalizeSpokenForms,
 } from "./inverse-text-normalization.utils";
+import { findProtectedSpans } from "./local-style/protected-spans.utils";
 import {
   BULLETS_TONE_ID,
   CHAT_TONE_ID,
@@ -1553,8 +1554,14 @@ const applyToneAcrossChunks = (
   raw: string,
   toneId: string,
   prepared: boolean,
+  extraSpans: ReadonlyArray<{ start: number; end: number }> = [],
 ): string => {
-  const chunks = splitIntoChunks(raw);
+  // A cut that lands inside a URL, a number or a masked code span would split
+  // it, and the join puts a space where the split fell.
+  const spans = [...findProtectedSpans(raw), ...extraSpans].sort(
+    (left, right) => left.start - right.start,
+  );
+  const chunks = splitIntoChunks(raw, spans);
 
   if (toneId === NOTES_TONE_ID) {
     const buckets = chunks.reduce<NoteBuckets>(
@@ -1759,6 +1766,7 @@ export const applyFastStyle = (
 export const applyFastStyleFormatting = (
   raw: string,
   toneId: string | null,
+  protectedSpans: ReadonlyArray<{ start: number; end: number }> = [],
 ): string => {
   const trimmed = raw.trim();
   if (!trimmed) return trimmed;
@@ -1766,7 +1774,7 @@ export const applyFastStyleFormatting = (
     return raw;
   }
   try {
-    return applyToneAcrossChunks(trimmed, toneId, true);
+    return applyToneAcrossChunks(trimmed, toneId, true, protectedSpans);
   } catch {
     return raw;
   }
