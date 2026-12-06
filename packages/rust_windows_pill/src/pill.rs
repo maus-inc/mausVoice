@@ -439,6 +439,12 @@ unsafe fn on_wm_dpichanged(hwnd: HWND, lparam: LPARAM) -> LRESULT {
             // Mirrored from the target rather than assumed, so a resize that was
             // refused leaves the state describing the surface that still exists.
             if let Some(scale) = applied {
+                // The target the earlier frame reported lost has just been resized
+                // successfully, so the loss is over. Left standing, the next tick
+                // rebuilds at the size recorded when it was lost and replaces this
+                // target, and the surface then disagrees with the scale and the hit
+                // test built from it.
+                LOST_SURFACE.with(|cell| cell.set(None));
                 rebase_grab_for_scale(state, scale);
                 state.content_scale.set(scale);
                 // The window and its surface are the new size but the presented
@@ -1055,7 +1061,27 @@ fn retry_lost_surface(pending: Option<(i32, i32)>) {
     };
     let (width, height) = rebuild_size(lost, pending);
     match Gfx::new(width, height) {
-        Ok(rebuilt) => GFX.with(|g| *g.borrow_mut() = Some(rebuilt)),
+        Ok(rebuilt) => {
+            let scale = rebuilt.content_scale();
+            GFX.with(|g| *g.borrow_mut() = Some(rebuilt));
+            // The new target is the size that was asked for, so the request is
+            // spent. Leaving it set made `rebuild_size` prefer a stale pending size
+            // over the size the *next* loss reports, and it left a request that
+            // `retry_pending_surface` would apply again to nothing.
+            //
+            // The scale and the grabbed point are rebased here for the same reason
+            // the resize path does it: a rebuild at the pending size means the DPI
+            // changed while the rebuild was failing, and nothing else runs before
+            // the next frame presents with the new target.
+            STATE.with(|s| {
+                if let Some(ref state) = *s.borrow() {
+                    state.pending_surface.set(None);
+                    rebase_grab_for_scale(state, scale);
+                    state.content_scale.set(scale);
+                    state.dirty.set(true);
+                }
+            });
+        }
         // Put the *parked* size back, not the one this attempt used: a pending
         // resize is still pending, and `retry_pending_surface` is what applies it
         // once a target exists again.
@@ -1076,6 +1102,57 @@ fn retry_lost_surface(pending: Option<(i32, i32)>) {
 /// it here means the first frame after recovery is already right.
 fn rebuild_size(lost: (i32, i32), pending: Option<(i32, i32)>) -> (i32, i32) {
     pending.unwrap_or(lost)
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+
+    /// A pending resize that a rebuild already applied must not survive it.
+    ///
+    /// The frame tick reads `pending_surface` and hands it to `retry_pending_surface`
+    /// on every tick. A rebuild that succeeds at the pending size leaves both the size
+    /// and the slot, so the next tick would try to resize the fresh target to a size it
+    /// already has, and a later loss would rebuild at that stale size instead of the
+    /// one it reports.
+    ///
+    /// This pins the invariant the fix relies on, because the two functions that hold
+    /// it need a `Gfx`, and `Gfx` needs a Direct2D device: `retry_lost_surface`'s
+    /// success arm must clear both, and the resize path must clear the lost size.
+    #[test]
+    fn a_rebuild_retires_the_size_it_used() {
+        let source = include_str!("pill.rs");
+        let success = source
+            .find("let scale = rebuilt.content_scale();")
+            .expect("the rebuild still reads the new scale");
+        let arm = &source[success..success + 1200];
+        assert!(
+            arm.contains("state.pending_surface.set(None);"),
+            "a rebuild that used the pending size has to retire it"
+        );
+        assert!(
+            arm.contains("rebase_grab_for_scale(state, scale);")
+                && arm.contains("state.content_scale.set(scale);"),
+            "and it has to synchronize the scale and the grab before presenting"
+        );
+
+        let resize = source
+            .find("if let Some(scale) = applied {")
+            .expect("the resize path still mirrors the applied scale");
+        let resize_arm = &source[resize..resize + 700];
+        assert!(
+            resize_arm.contains("LOST_SURFACE.with(|cell| cell.set(None));"),
+            "a resize of the parked target ends the loss; otherwise the next tick \
+             rebuilds at the lost size and replaces it"
+        );
+    }
+
+    /// The size a rebuild should take, in the order the pending request defines.
+    #[test]
+    fn a_rebuild_prefers_the_newer_pending_size() {
+        assert_eq!(rebuild_size((600, 300), Some((800, 400))), (800, 400));
+        assert_eq!(rebuild_size((600, 300), None), (600, 300));
+    }
 }
 
 fn on_cursor_tick(hwnd: HWND) {
