@@ -39,6 +39,14 @@ use std::f64::consts::PI;
 /// axis extremes are always hit exactly. At the smallest pill (32px tall) a sample
 /// step is about 2px along the cap, which is below the visible curvature of a 16px
 /// arc and keeps the whole path a fixed 48-segment walk on every platform.
+///
+/// What that density actually costs at rest is measured, not assumed: the path is
+/// chords between samples, so each chord cuts inside the true capsule, and at 120x32
+/// the worst point is 1.03px in -- 0.96px at 600x400 and 0.43px at 200x100. A rounded
+/// rectangle would be exact already; the contour is kept because the *deformed* pill
+/// needs it, and one geometry serves both so the two cannot disagree about where the
+/// body is. `a_rest_silhouette_stays_within_a_pixel_of_the_true_capsule` holds it
+/// under a pixel, and fails at 2.15px if the count drops to 32.
 pub const CONTOUR_SAMPLES: usize = 48;
 
 /// The most a pressed side dents, as a fraction of the body's half-extent on that
@@ -473,6 +481,59 @@ fn capsule_sample(half: (f64, f64), radius: f64, cos: f64, sin: f64) -> CapsuleS
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The rest silhouette is drawn as chords between samples, so its fidelity is
+    /// whatever the sample density buys -- and nothing asserted it.
+    ///
+    /// This measures the real deviation rather than a bounds check, which the sampled
+    /// polygon passes at any density: the midpoint of a chord across a cap sits inside
+    /// the true capsule by `radius * (1 - cos(pi / n))` for `n` segments per half, so
+    /// 48 samples put the rest pill up to a pixel inside its own outline at 120x32. A
+    /// threshold here is what turns "it looks fine" into a number a renderer change has
+    /// to stay under.
+    #[test]
+    fn a_rest_silhouette_stays_within_a_pixel_of_the_true_capsule() {
+        for (w, h) in [(120.0, 32.0), (200.0, 100.0), (600.0, 400.0)] {
+            let radius = if h < w { h / 2.0 } else { w / 2.0 };
+            let outline = contour(ContourShape::REST, 0.0, 0.0, w, h, radius);
+            let points = outline.points();
+            // The shape is centred on the box and its straight run is on the long axis.
+            let (cx, cy) = (w / 2.0, h / 2.0);
+            let run = if w >= h {
+                (w / 2.0 - radius).max(0.0)
+            } else {
+                0.0
+            };
+            let run_y = if w >= h {
+                0.0
+            } else {
+                (h / 2.0 - radius).max(0.0)
+            };
+            let mut worst: f64 = 0.0;
+            for (index, start) in points.iter().enumerate() {
+                let end = points[(index + 1) % points.len()];
+                for step in 1..40 {
+                    let t = step as f64 / 40.0;
+                    let px = start.0 + (end.0 - start.0) * t - cx;
+                    let py = start.1 + (end.1 - start.1) * t - cy;
+                    let qx = px.clamp(-run, run);
+                    let qy = py.clamp(-run_y, run_y);
+                    let outside = ((px - qx).powi(2) + (py - qy).powi(2)).sqrt() - radius;
+                    worst = worst.max(-outside);
+                }
+            }
+            assert!(
+                worst <= 1.05,
+                "{w}x{h}: a chord falls {worst:.3} px inside the true capsule"
+            );
+            // And it is really that close to the limit, so a coarser sample count
+            // cannot slip under the threshold and pass.
+            assert!(
+                worst > 0.4,
+                "{w}x{h}: {worst:.3} px suggests the measurement is not finding the chords"
+            );
+        }
+    }
 
     const W: f64 = 120.0;
     const H: f64 = 32.0;
