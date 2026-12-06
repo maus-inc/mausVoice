@@ -1,3 +1,7 @@
+import {
+  isOpenAIRealtimeTranscriptionModel,
+  GEMINI_LIVE_TRANSCRIPTION_MODEL,
+} from "@maus-inc/voice-ai";
 import { ApiKeyProvider } from "@maus-inc/types";
 import { getRec } from "@maus-inc/utilities";
 import { getAppState } from "../store";
@@ -13,7 +17,10 @@ import { BatchTranscriptionSession } from "./batch-transcription-session";
 import { DeepgramTranscriptionSession } from "./deepgram-transcription-session";
 import { ElevenLabsTranscriptionSession } from "./elevenlabs-transcription-session";
 import { GladiaTranscriptionSession } from "./gladia-transcription-session";
+import { GeminiLiveTranscriptionSession } from "./gemini-live-transcription-session";
 import { LocalTranscriptionSession } from "./local-transcription-session";
+import { OpenAIRealtimeTranscriptionSession } from "./openai-realtime-transcription-session";
+import { SonioxTranscriptionSession } from "./soniox-transcription-session";
 
 export { AssemblyAITranscriptionSession } from "./assemblyai-transcription-session";
 export { AzureTranscriptionSession } from "./azure-transcription-session";
@@ -21,6 +28,9 @@ export { BatchTranscriptionSession } from "./batch-transcription-session";
 export { DeepgramTranscriptionSession } from "./deepgram-transcription-session";
 export { ElevenLabsTranscriptionSession } from "./elevenlabs-transcription-session";
 export { GladiaTranscriptionSession } from "./gladia-transcription-session";
+export { GeminiLiveTranscriptionSession } from "./gemini-live-transcription-session";
+export { OpenAIRealtimeTranscriptionSession } from "./openai-realtime-transcription-session";
+export { SonioxTranscriptionSession } from "./soniox-transcription-session";
 
 /**
  * How a session handles the microphone audio, which is the fact the
@@ -37,11 +47,26 @@ export type TranscriptionSessionKind =
 
 type CloudTranscriptionPlan = {
   kind: "live-streaming" | "after-stop";
+  supportsSelection?: (model: string | null) => boolean;
   build: (prefs: ApiTranscriptionPrefs) => TranscriptionSession;
 };
 
 const readAzureRegion = (apiKeyId: string): string =>
   getRec(getAppState().apiKeyById, apiKeyId)?.azureRegion || "eastus";
+
+export const supportsOpenAIRealtimeTranscription = (
+  model: string | null,
+): boolean =>
+  model == null ||
+  model.trim() === "" ||
+  isOpenAIRealtimeTranscriptionModel(model);
+
+export const supportsGeminiLiveTranscription = (
+  model: string | null,
+): boolean =>
+  model == null ||
+  model.trim() === "" ||
+  model === GEMINI_LIVE_TRANSCRIPTION_MODEL;
 
 /**
  * Every provider that gets a session class of its own, with the kind that class
@@ -56,14 +81,23 @@ const readAzureRegion = (apiKeyId: string): string =>
  * A provider absent from this table is handled by `BatchTranscriptionSession`,
  * which uploads only after recording stops.
  *
- * Note that `AzureTranscriptionSession.supportsStreaming()` returns false even
- * though the session subscribes to `audio_chunk` and sends audio live. The
- * capability method is not the discriminator, which is why the kind is recorded
- * here rather than read back off the built session.
+ * `supportsStreaming()` controls whether finalized provider segments may reach
+ * the live-output strategy. The explicit kind remains the source for privacy
+ * disclosure and subscription-failure recovery because those need to describe
+ * the complete audio transport, not only visible transcript events.
  */
 const CLOUD_TRANSCRIPTION_PLANS: Readonly<
   Partial<Record<ApiKeyProvider, CloudTranscriptionPlan>>
 > = {
+  openai: {
+    kind: "live-streaming",
+    supportsSelection: supportsOpenAIRealtimeTranscription,
+    build: (prefs) =>
+      new OpenAIRealtimeTranscriptionSession(
+        prefs.apiKeyValue,
+        prefs.transcriptionModel,
+      ),
+  },
   assemblyai: {
     kind: "live-streaming",
     build: (prefs) => new AssemblyAITranscriptionSession(prefs.apiKeyValue),
@@ -92,6 +126,15 @@ const CLOUD_TRANSCRIPTION_PLANS: Readonly<
         readAzureRegion(prefs.apiKeyId),
       ),
   },
+  gemini: {
+    kind: "live-streaming",
+    supportsSelection: supportsGeminiLiveTranscription,
+    build: (prefs) => new GeminiLiveTranscriptionSession(prefs.apiKeyValue),
+  },
+  soniox: {
+    kind: "live-streaming",
+    build: (prefs) => new SonioxTranscriptionSession(prefs.apiKeyValue),
+  },
 };
 
 export const createTranscriptionSession = (
@@ -101,6 +144,12 @@ export const createTranscriptionSession = (
   if (prefs.mode === "api") {
     const plan = CLOUD_TRANSCRIPTION_PLANS[prefs.provider];
     if (plan) {
+      if (
+        plan.supportsSelection &&
+        !plan.supportsSelection(prefs.transcriptionModel)
+      ) {
+        return new BatchTranscriptionSession();
+      }
       return plan.build(prefs);
     }
   }
@@ -123,6 +172,7 @@ export const createTranscriptionSession = (
 export const resolveTranscriptionSessionKind = (args: {
   mode: "local" | "api";
   provider: ApiKeyProvider | null;
+  transcriptionModel?: string | null;
 }): TranscriptionSessionKind => {
   if (args.mode === "local") {
     return "local";
@@ -130,5 +180,11 @@ export const resolveTranscriptionSessionKind = (args: {
   const plan = args.provider
     ? CLOUD_TRANSCRIPTION_PLANS[args.provider]
     : undefined;
+  if (
+    plan?.supportsSelection &&
+    !plan.supportsSelection(args.transcriptionModel ?? null)
+  ) {
+    return "after-stop";
+  }
   return plan?.kind ?? "after-stop";
 };

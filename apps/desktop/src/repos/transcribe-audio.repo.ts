@@ -9,6 +9,7 @@ import {
   elevenlabsTranscribeAudio,
   geminiTranscribeAudio,
   GeminiTranscriptionModel,
+  GEMINI_LIVE_TRANSCRIPTION_MODEL,
   GEMINI_TRANSCRIPTION_MODELS,
   isGeminiTranscribeModel,
   gladiaTranscribeAudio,
@@ -789,13 +790,10 @@ export class GeminiTranscribeAudioRepo extends BaseTranscribeAudioRepo {
     return text;
   }
 
-  // `GEMINI_TRANSCRIPTION_MODELS` holds exactly one dedicated `-transcribe` id,
-  // so this find always lands on a general model -- and
-  // `transcribeWithGeneralModel` accepts neither `customVocabulary` nor
-  // `transcriptionMode`. The dictionary the user configured was therefore
-  // dropped for the rest of the recording, with no entry in `warnings` and so
-  // nothing on the history row. There is no second transcribe model to fall
-  // back to, so the fallback stays and reports itself.
+  // The live transcription model is not a valid target for this batch path.
+  // On access failures, select a general batch-capable model, not another
+  // dedicated transcription model or the Realtime-only model; the fallback
+  // reports that model switch and its vocabulary limitation in history.
   private fallbackModelMessage(
     effectiveModel: GeminiTranscriptionModel,
     fallbackModel: GeminiTranscriptionModel,
@@ -832,7 +830,9 @@ export class GeminiTranscribeAudioRepo extends BaseTranscribeAudioRepo {
         this.isModelAccessFailure(error);
       const fallbackModel = canFallBack
         ? (GEMINI_TRANSCRIPTION_MODELS.find(
-            (m) => !isGeminiTranscribeModel(m),
+            (m) =>
+              !isGeminiTranscribeModel(m) &&
+              m !== GEMINI_LIVE_TRANSCRIPTION_MODEL,
           ) as GeminiTranscriptionModel | undefined)
         : undefined;
       if (!fallbackModel) throw error;

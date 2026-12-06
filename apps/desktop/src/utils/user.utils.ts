@@ -294,6 +294,7 @@ export const TRANSCRIPTION_CAPABLE_PROVIDERS: Set<ApiKeyProvider> = new Set([
   "speaches",
   "xai",
   "openrouter",
+  "soniox",
 ]);
 
 /**

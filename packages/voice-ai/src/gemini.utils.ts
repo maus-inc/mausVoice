@@ -27,8 +27,12 @@ export const GEMINI_GENERATE_TEXT_MODELS = [
 export type GeminiGenerateTextModel =
   (typeof GEMINI_GENERATE_TEXT_MODELS)[number] | DiscoveredModelId;
 
+export const GEMINI_LIVE_TRANSCRIPTION_MODEL =
+  "gemini-3.5-transcribe-live" as const;
+
 export const GEMINI_TRANSCRIPTION_MODELS = [
   "gemini-3.5-transcribe",
+  GEMINI_LIVE_TRANSCRIPTION_MODEL,
   "gemini-3.8-flash",
   "gemini-3.7-flash",
   "gemini-3.6-flash",

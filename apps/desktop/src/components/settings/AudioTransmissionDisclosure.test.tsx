@@ -24,6 +24,9 @@ import {
   DeepgramTranscriptionSession,
   ElevenLabsTranscriptionSession,
   GladiaTranscriptionSession,
+  GeminiLiveTranscriptionSession,
+  OpenAIRealtimeTranscriptionSession,
+  SonioxTranscriptionSession,
 } from "../../sessions";
 import { TRANSCRIPTION_CAPABLE_PROVIDERS } from "../../utils/user.utils";
 
@@ -39,6 +42,9 @@ const LIVE_STREAMING_CLASSES = [
   ElevenLabsTranscriptionSession,
   GladiaTranscriptionSession,
   AzureTranscriptionSession,
+  GeminiLiveTranscriptionSession,
+  OpenAIRealtimeTranscriptionSession,
+  SonioxTranscriptionSession,
 ];
 
 const selectCloudProvider = (provider: ApiKey["provider"]) =>
@@ -71,9 +77,9 @@ const sessionStreamsLive = (provider: ApiKey["provider"]): boolean => {
     warnings: [],
   });
   if (provider === "azure") {
-    // Pin the premise of the test: Azure streams and says it does not.
+    // Azure now reports its finalized live recognition segments as streaming.
     expect(session).toBeInstanceOf(AzureTranscriptionSession);
-    expect(session.supportsStreaming()).toBe(false);
+    expect(session.supportsStreaming()).toBe(true);
   }
   return LIVE_STREAMING_CLASSES.some((cls) => session instanceof cls);
 };

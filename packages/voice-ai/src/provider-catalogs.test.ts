@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { CLAUDE_MODELS } from "./claude.utils";
 import { DEEPSEEK_MODELS } from "./deepseek.utils";
 import { elevenlabsTranscribeAudio } from "./elevenlabs.utils";
+import { isOpenAIRealtimeTranscriptionModel } from "./openai.utils";
 import {
   GEMINI_GENERATE_TEXT_MODELS,
   GEMINI_TRANSCRIPTION_MODELS,
@@ -29,6 +30,18 @@ const transportCall = <T>(
 };
 
 describe("provider fallback catalogs", () => {
+  it("only marks OpenAI Realtime-compatible transcription models as live", () => {
+    expect(isOpenAIRealtimeTranscriptionModel("gpt-live-transcribe")).toBe(
+      true,
+    );
+    expect(isOpenAIRealtimeTranscriptionModel("gpt-4o-transcribe")).toBe(true);
+    expect(
+      isOpenAIRealtimeTranscriptionModel("gpt-4o-mini-transcribe-2025-03-20"),
+    ).toBe(true);
+    expect(isOpenAIRealtimeTranscriptionModel("whisper-1")).toBe(false);
+    expect(isOpenAIRealtimeTranscriptionModel("gpt-4o")).toBe(false);
+  });
+
   it("contains current Claude, DeepSeek, and Gemini fallbacks", () => {
     expect(CLAUDE_MODELS).toEqual([
       "claude-sonnet-5",
@@ -40,6 +53,7 @@ describe("provider fallback catalogs", () => {
     expect(GEMINI_GENERATE_TEXT_MODELS).toContain("gemini-3.8-flash");
     expect(GEMINI_GENERATE_TEXT_MODELS).toContain("gemini-3.5-flash");
     expect(GEMINI_TRANSCRIPTION_MODELS).toContain("gemini-3.5-transcribe");
+    expect(GEMINI_TRANSCRIPTION_MODELS).toContain("gemini-3.5-transcribe-live");
     expect(GEMINI_TRANSCRIPTION_MODELS).toContain("gemini-3.8-flash");
     // Pin fallback precondition: at least one non-transcribe model must exist
     // so GeminiTranscribeAudioRepo can fallback on 403/404.

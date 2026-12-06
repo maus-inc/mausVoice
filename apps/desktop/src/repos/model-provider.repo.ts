@@ -6,12 +6,14 @@ import {
   DEEPGRAM_TRANSCRIPTION_MODELS,
   DEEPSEEK_MODELS,
   GEMINI_GENERATE_TEXT_MODELS,
+  GEMINI_LIVE_TRANSCRIPTION_MODEL,
   GEMINI_TRANSCRIPTION_MODELS,
   GLADIA_TRANSCRIPTION_MODELS,
   GENERATE_TEXT_MODELS,
   isGeminiTranscribeModel as isGeminiTranscribeModelFromVoiceAI,
   OPENAI_GENERATE_TEXT_MODELS,
   OPENAI_TRANSCRIPTION_MODELS,
+  isOpenAIRealtimeTranscriptionModel,
   TRANSCRIPTION_MODELS,
   isGroqGenerativeModelId,
 } from "@maus-inc/voice-ai";
@@ -126,11 +128,7 @@ function isWhisperModel(modelId: string): boolean {
 }
 
 function isOpenAITranscriptionModel(modelId: string): boolean {
-  return (
-    modelId === "whisper-1" ||
-    modelId.startsWith("gpt-4o-transcribe") ||
-    modelId.startsWith("gpt-4o-mini-transcribe")
-  );
+  return modelId === "whisper-1" || isOpenAIRealtimeTranscriptionModel(modelId);
 }
 
 function isOpenAIGenerativeModel(modelId: string): boolean {
@@ -173,6 +171,7 @@ function isGeneralGeminiModel(modelId: string): boolean {
 }
 
 function isGeminiTranscriptionModel(modelId: string): boolean {
+  if (modelId === GEMINI_LIVE_TRANSCRIPTION_MODEL) return true;
   if (!modelId.startsWith("gemini-")) return false;
   if (
     GEMINI_EXCLUDED_MODALITY_MARKERS.some((marker) => modelId.includes(marker))
@@ -678,6 +677,20 @@ export class XaiModelProviderRepo extends BaseModelProviderRepo {
   getTranscriptionModels(): Promise<string[]> {
     // xAI's dedicated /v1/stt API does not accept a model parameter.
     return noModels();
+  }
+}
+
+export class SonioxModelProviderRepo extends BaseModelProviderRepo {
+  readonly supportsGenerativeTextModels = false;
+
+  readonly supportsTranscriptionModels = true;
+
+  getGenerativeTextModels(): Promise<string[]> {
+    return noModels();
+  }
+
+  getTranscriptionModels(): Promise<string[]> {
+    return staticModels(["stt-rt-v6"]);
   }
 }
 

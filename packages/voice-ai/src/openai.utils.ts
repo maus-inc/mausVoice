@@ -43,11 +43,18 @@ export type OpenAIGenerateTextModel =
 
 export const OPENAI_TRANSCRIPTION_MODELS = [
   "whisper-1",
+  "gpt-live-transcribe",
   "gpt-4o-transcribe",
   "gpt-4o-mini-transcribe",
 ] as const;
 export type OpenAITranscriptionModel =
   (typeof OPENAI_TRANSCRIPTION_MODELS)[number] | DiscoveredModelId;
+
+/** Models documented for OpenAI's Realtime transcription session protocol. */
+export const isOpenAIRealtimeTranscriptionModel = (model: string): boolean =>
+  model === "gpt-live-transcribe" ||
+  model.startsWith("gpt-4o-transcribe") ||
+  model.startsWith("gpt-4o-mini-transcribe");
 
 // Legacy chat models that predate Structured Outputs and therefore REJECT
 // `response_format: { type: "json_schema" }` (400 from the API). Only these

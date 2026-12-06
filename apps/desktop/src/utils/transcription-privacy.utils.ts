@@ -63,8 +63,16 @@ export const getTranscriptionAudioDisclosure = (
   const mode = getEffectiveTranscriptionMode(state);
   const provider = getSelectedTranscriptionProvider(state);
   const providerName = readProviderName(provider);
+  const selectedKeyId = state.settings.aiTranscription.selectedApiKeyId;
+  const transcriptionModel = selectedKeyId
+    ? (state.apiKeyById[selectedKeyId]?.transcriptionModel ?? null)
+    : null;
   return {
-    kind: resolveTranscriptionSessionKind({ mode, provider }),
+    kind: resolveTranscriptionSessionKind({
+      mode,
+      provider,
+      transcriptionModel,
+    }),
     providerName,
     provider: providerName === null ? null : provider,
   };

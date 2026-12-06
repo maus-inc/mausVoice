@@ -75,6 +75,7 @@ import {
   OpenAIModelProviderRepo,
   OpenRouterModelProviderRepo,
   SpeachesModelProviderRepo,
+  SonioxModelProviderRepo,
   XaiModelProviderRepo,
 } from "./model-provider.repo";
 import {
@@ -628,6 +629,8 @@ export const getModelProviderRepo = (
       return new DeepgramModelProviderRepo();
     case "gladia":
       return new GladiaModelProviderRepo();
+    case "soniox":
+      return new SonioxModelProviderRepo();
     case "xai":
       return new XaiModelProviderRepo();
   }

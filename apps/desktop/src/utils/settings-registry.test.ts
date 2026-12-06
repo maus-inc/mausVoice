@@ -34,6 +34,7 @@ const TRANSCRIPTION_CAPABLE = new Set([
   "elevenlabs",
   "gladia",
   "speaches",
+  "soniox",
   "openai-compatible",
   "xai",
 ]);

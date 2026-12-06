@@ -3577,6 +3577,10 @@ export const DictationSideEffects = () => {
         recordingSessionKindRef.current = resolveTranscriptionSessionKind({
           mode: transcriptPrefs.mode,
           provider: getSessionProvider(transcriptPrefs),
+          transcriptionModel:
+            transcriptPrefs.mode === "api"
+              ? transcriptPrefs.transcriptionModel
+              : null,
         });
         releaseAudioIntake(audioChunkUnlistenRef);
         audioChunkUnlistenRef.current = intake.unlisten;
@@ -3682,6 +3686,10 @@ export const DictationSideEffects = () => {
         const sessionKind = resolveTranscriptionSessionKind({
           mode: transcriptPrefs.mode,
           provider: getSessionProvider(transcriptPrefs),
+          transcriptionModel:
+            transcriptPrefs.mode === "api"
+              ? transcriptPrefs.transcriptionModel
+              : null,
         });
         const cleanupStartedSession = () => {
           try {

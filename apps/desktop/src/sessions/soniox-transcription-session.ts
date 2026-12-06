@@ -1,0 +1,342 @@
+import { convertFloat32ToBase64PCM16 } from "@maus-inc/voice-ai";
+import { getAppState } from "../store";
+import { getLogger } from "../utils/log.utils";
+import { secureFetch } from "../utils/secure-fetch.utils";
+import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
+import { createAudioChunkPump } from "../utils/audio-chunking.utils";
+import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
+import { createTranscriptAccumulator } from "./transcript-accumulator.utils";
+import { FINALIZATION_BOUNDS } from "./finalization-bounds";
+import {
+  createStartupSettler,
+  createStreamSessionRuntime,
+  type FinalizationOutcome,
+} from "./streaming-session.utils";
+import { getStartupAbortReason } from "./provider-startup.utils";
+
+const LOGGER_PREFIX = "Soniox WebSocket";
+const TOKEN_URL = "https://api.soniox.com/v1/auth/temporary-api-key";
+const SOCKET_URL = "wss://stt-rt.soniox.com/transcribe-websocket";
+const DEFAULT_MODEL = "stt-rt-v6";
+const MAX_TEMP_KEY_LENGTH = 4_096;
+const MAX_TRANSCRIPT_CHARACTERS = 200_000;
+const MAX_AUDIO_BUFFER_SAMPLES = 5 * 48_000;
+const MAX_SOCKET_BUFFERED_BYTES = 512 * 1_024;
+export const SONIOX_LIVE_MAX_RECORDING_MS = 19 * 60 * 1_000;
+
+type SonioxTokenResponse = { api_key?: unknown };
+type SonioxToken = { text?: unknown; is_final?: unknown };
+type SonioxResponse = {
+  tokens?: unknown;
+  finished?: unknown;
+  error_code?: unknown;
+  error_type?: unknown;
+};
+type SonioxSession = {
+  finalize: () => Promise<FinalizationOutcome>;
+  cleanup: () => void;
+  writeAudioChunk: (chunk: Float32Array) => void;
+};
+
+const getTemporaryApiKey = async (
+  apiKey: string,
+  signal?: AbortSignal,
+): Promise<string> => {
+  let response: Response;
+  try {
+    response = await secureFetch(TOKEN_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey.trim()}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        usage_type: "transcribe_websocket",
+        expires_in_seconds: 60,
+        single_use: true,
+        max_session_duration_seconds: 1_200,
+      }),
+      signal,
+    });
+  } catch {
+    if (signal?.aborted) throw getStartupAbortReason(signal);
+    throw new Error("Soniox credential request could not be completed");
+  }
+  if (!response.ok) {
+    throw new Error(`Soniox credential request failed (${response.status})`);
+  }
+  const result = (await response.json()) as SonioxTokenResponse;
+  if (
+    typeof result.api_key !== "string" ||
+    !result.api_key.trim() ||
+    result.api_key.length > MAX_TEMP_KEY_LENGTH
+  ) {
+    throw new Error("Soniox returned an invalid temporary credential");
+  }
+  return result.api_key.trim();
+};
+
+const createSonioxSession = async (args: {
+  apiKey: string;
+  sampleRate: number;
+  language: string;
+  onFinalTranscript: (text: string) => void;
+  signal?: AbortSignal;
+}): Promise<SonioxSession> => {
+  const { apiKey, sampleRate, language, onFinalTranscript, signal } = args;
+  const temporaryKey = await getTemporaryApiKey(apiKey, signal);
+  if (signal?.aborted) throw getStartupAbortReason(signal);
+
+  let socket: WebSocket | null = null;
+  let finalized = false;
+  let sessionError: Error | null = null;
+  let storedTranscriptCharacters = 0;
+  const transcriptState = createTranscriptAccumulator();
+  let audioPump: ReturnType<typeof createAudioChunkPump> | null = null;
+  let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
+  const readTranscript = () =>
+    transcriptState.text().slice(0, MAX_TRANSCRIPT_CHARACTERS);
+
+  const { cleanup, finalize, bookkeeper } = createStreamSessionRuntime({
+    loggerPrefix: LOGGER_PREFIX,
+    isFinalized: () => finalized,
+    readSessionError: () => sessionError,
+    readSocket: () => socket,
+    clearSocket: () => {
+      socket = null;
+    },
+    readText: readTranscript,
+    resetOwnBuffers: () => {
+      audioPump?.resetBuffers();
+      if (keepaliveTimer !== null) clearInterval(keepaliveTimer);
+      keepaliveTimer = null;
+    },
+    markFinalized: () => {
+      finalized = true;
+      if (keepaliveTimer !== null) clearInterval(keepaliveTimer);
+      keepaliveTimer = null;
+      audioPump?.flushPendingSamples(true, true);
+    },
+    send: (stop, ws) => {
+      stop.armTimeout(
+        FINALIZATION_BOUNDS.sonioxMs,
+        "Timed out waiting for Soniox to finish the transcript,",
+      );
+      try {
+        // Soniox ends a stream with an empty TEXT frame, not an empty binary
+        // audio frame. Keep the socket open until its `finished` response.
+        ws.send("");
+      } catch {
+        bookkeeper.complete("not_open");
+      }
+    },
+  });
+
+  audioPump = createAudioChunkPump({
+    sampleRate,
+    minChunkDurationMs: 20,
+    maxChunkDurationMs: 100,
+    maxBufferedSamples: Math.min(MAX_AUDIO_BUFFER_SAMPLES, sampleRate * 5),
+    canSend: () => socket?.readyState === WebSocket.OPEN,
+    isFinalizing: () => finalized,
+    sendChunk: (chunk) => {
+      if (!chunk.length || !socket || socket.readyState !== WebSocket.OPEN)
+        return;
+      if (socket.bufferedAmount > MAX_SOCKET_BUFFERED_BYTES) {
+        throw new Error("Soniox audio socket backpressure limit exceeded");
+      }
+      // Soniox accepts standard base64 audio in a text frame. PCM16 is
+      // little-endian; the sample rate remains the device rate in the config.
+      socket.send(convertFloat32ToBase64PCM16(chunk));
+    },
+    onError: (error) => {
+      sessionError = new Error("Soniox could not send captured audio", {
+        cause: error,
+      });
+      getLogger().warning(`[${LOGGER_PREFIX}] Audio send failed`, error);
+    },
+  });
+
+  const writeAudioChunk = (chunk: Float32Array) => {
+    if (finalized || !audioPump) return;
+    try {
+      audioPump.pushSamples(chunk);
+      audioPump.flushPendingSamples(false);
+    } catch (error) {
+      sessionError = new Error("Soniox audio buffer limit was exceeded", {
+        cause: error,
+      });
+      getLogger().warning(`[${LOGGER_PREFIX}] Audio buffering failed`, error);
+    }
+  };
+
+  return new Promise((resolve, reject) => {
+    const session = { finalize, cleanup, writeAudioChunk };
+    const settler = createStartupSettler<SonioxSession>({
+      signal,
+      cleanup,
+      resolve,
+      reject,
+      session,
+    });
+    if (settler.settled) return;
+
+    try {
+      socket = new WebSocket(SOCKET_URL, ["soniox-api-key", temporaryKey]);
+    } catch {
+      settler.rejectStartup(new Error("Soniox WebSocket could not be created"));
+      return;
+    }
+
+    socket.onopen = () => {
+      if (signal?.aborted) {
+        settler.rejectStartup(getStartupAbortReason(signal));
+        return;
+      }
+      try {
+        socket?.send(
+          JSON.stringify({
+            model: DEFAULT_MODEL,
+            audio_format: "s16le",
+            sample_rate: sampleRate,
+            num_channels: 1,
+            ...(language && language !== "auto"
+              ? {
+                  language_hints: [language.split(/[-_]/, 1)[0]!.toLowerCase()],
+                }
+              : {}),
+            enable_endpoint_detection: true,
+          }),
+        );
+        audioPump?.flushPendingSamples(false);
+        keepaliveTimer = setInterval(() => {
+          if (finalized || socket?.readyState !== WebSocket.OPEN) return;
+          try {
+            socket.send(JSON.stringify({ type: "keepalive" }));
+          } catch {
+            sessionError = new Error("Soniox keepalive could not be sent");
+          }
+        }, 10_000);
+        settler.resolveStartup();
+      } catch {
+        settler.rejectStartup(new Error("Soniox session setup failed"));
+      }
+    };
+
+    socket.onmessage = (event) => {
+      try {
+        const response = JSON.parse(String(event.data)) as SonioxResponse;
+        if (typeof response.error_code === "number") {
+          sessionError = new Error(
+            `Soniox transcription failed (${response.error_code})${
+              typeof response.error_type === "string" &&
+              /^[a-z0-9_-]{1,80}$/i.test(response.error_type)
+                ? `: ${response.error_type}`
+                : ""
+            }`,
+          );
+          if (bookkeeper.pending) bookkeeper.complete("not_open");
+          return;
+        }
+        if (Array.isArray(response.tokens)) {
+          let finalPiece = "";
+          let partialPiece = "";
+          for (const rawToken of response.tokens) {
+            if (!rawToken || typeof rawToken !== "object") continue;
+            const token = rawToken as SonioxToken;
+            if (typeof token.text !== "string") continue;
+            if (token.is_final === true) finalPiece += token.text;
+            else partialPiece += token.text;
+          }
+          const normalizedFinalPiece = finalPiece.trim();
+          if (
+            normalizedFinalPiece &&
+            storedTranscriptCharacters < MAX_TRANSCRIPT_CHARACTERS
+          ) {
+            const boundedPiece = normalizedFinalPiece.slice(
+              0,
+              MAX_TRANSCRIPT_CHARACTERS - storedTranscriptCharacters,
+            );
+            transcriptState.appendFinal(boundedPiece);
+            storedTranscriptCharacters += boundedPiece.length;
+            onFinalTranscript(boundedPiece);
+          }
+          transcriptState.setPartial(partialPiece.trim().slice(0, 20_000));
+        }
+        if (response.finished === true) bookkeeper.complete("confirmed");
+      } catch (error) {
+        sessionError = new Error("Soniox returned an invalid response", {
+          cause: error,
+        });
+        if (bookkeeper.pending) bookkeeper.complete("not_open");
+      }
+    };
+
+    socket.onerror = () => {
+      if (!settler.settled) {
+        settler.rejectStartup(new Error("Soniox WebSocket connection failed"));
+      } else {
+        sessionError = new Error("Soniox WebSocket connection failed");
+        if (bookkeeper.pending) bookkeeper.complete("not_open");
+        cleanup();
+      }
+    };
+    socket.onclose = () => {
+      if (!settler.settled) {
+        settler.rejectStartup(
+          new Error("Soniox WebSocket closed during startup"),
+        );
+        return;
+      }
+      if (bookkeeper.pending) bookkeeper.complete("not_open");
+      cleanup();
+    };
+  });
+};
+
+export class SonioxTranscriptionSession extends BaseApiTranscriptionSession {
+  private startupPromise: Promise<void> | null = null;
+  private readonly apiKey: string;
+
+  constructor(apiKey: string) {
+    super({
+      providerLabel: "Soniox",
+      inferenceDevice: "API • Soniox (Streaming)",
+    });
+    this.apiKey = apiKey;
+  }
+
+  supportsStreaming(): boolean {
+    return true;
+  }
+
+  getMaximumRecordingDurationMs(): number {
+    return SONIOX_LIVE_MAX_RECORDING_MS;
+  }
+
+  async onRecordingStart(
+    sampleRate: number,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    this.startupPromise = (async () => {
+      const state = getAppState();
+      const language = await loadMyEffectiveDictationLanguage(state);
+      if (signal?.aborted) throw getStartupAbortReason(signal);
+      this.streamSession = await createSonioxSession({
+        apiKey: this.apiKey,
+        sampleRate,
+        language,
+        onFinalTranscript: (text) => this.interimCallback?.(text),
+        signal,
+      });
+    })();
+    await this.startupPromise;
+  }
+
+  async finalize(
+    audio: Parameters<BaseApiTranscriptionSession["finalize"]>[0],
+  ) {
+    if (this.startupPromise) await this.startupPromise.catch(() => undefined);
+    return super.finalize(audio);
+  }
+}

@@ -106,6 +106,7 @@ const approvedHttpsHosts = new Set([
   "streaming.assemblyai.com",
   "api.x.ai",
   "api.aldea.ai",
+  "api.soniox.com",
   "*.stt.speech.microsoft.com",
   "*.ingest.sentry.io",
   "github.com",

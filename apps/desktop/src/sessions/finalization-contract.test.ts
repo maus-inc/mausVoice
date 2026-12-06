@@ -35,6 +35,8 @@ describe("finalization bounds", () => {
     expect(FINALIZATION_BOUNDS.assemblyAiMs).toBeGreaterThanOrEqual(10_000);
     expect(FINALIZATION_BOUNDS.elevenLabsMs).toBeGreaterThanOrEqual(10_000);
     expect(FINALIZATION_BOUNDS.azureMs).toBeGreaterThanOrEqual(10_000);
+    expect(FINALIZATION_BOUNDS.openAiMs).toBeGreaterThanOrEqual(10_000);
+    expect(FINALIZATION_BOUNDS.geminiMs).toBeGreaterThanOrEqual(10_000);
   });
 });
 

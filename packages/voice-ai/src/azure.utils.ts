@@ -898,6 +898,8 @@ export type CreateAzureStreamingSessionArgs = {
   language?: string;
   /** Vocabulary terms fed to the recognizer's phrase list. */
   phrases?: string[];
+  /** A finalized segment, emitted while recording is still active. */
+  onFinalResult?: (segment: string) => void;
   signal?: AbortSignal;
 };
 
@@ -1001,6 +1003,7 @@ export const createAzureStreamingSession = async ({
   sampleRate,
   language,
   phrases,
+  onFinalResult,
   signal,
 }: CreateAzureStreamingSessionArgs): Promise<AzureStreamingSession> => {
   return new Promise((resolve, reject) => {
@@ -1134,6 +1137,7 @@ export const createAzureStreamingSession = async ({
     activeRecognizer.recognized = (_s, e) => {
       if (e.result.reason === sdk.ResultReason.RecognizedSpeech) {
         fullTranscript += (fullTranscript ? " " : "") + e.result.text;
+        onFinalResult?.(e.result.text);
         console.log(
           "[Azure Streaming] Recognized segment, length:",
           e.result.text.length,

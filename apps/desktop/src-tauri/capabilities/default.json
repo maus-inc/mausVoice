@@ -206,6 +206,12 @@
           "url": "https://api.aldea.ai/**"
         },
         {
+          "url": "https://api.soniox.com"
+        },
+        {
+          "url": "https://api.soniox.com/**"
+        },
+        {
           "url": "https://*.stt.speech.microsoft.com"
         },
         {
