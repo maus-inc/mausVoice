@@ -28,9 +28,9 @@ Collapses to **199 root findings** (111 distinct after de-duplication).
 | CRITICAL | 6 |
 | NITPICK | 3 |
 
-**Coverage at `7d372a70`: every root inline comment has an answer -- 265 roots, 0
-unanswered -- plus the two findings posted after the threads closed and the two body-only
-nitpicks that had no thread at all.**
+**Coverage at `666a8383`: every root inline comment has an answer -- 319 roots, 0
+unanswered, counted by `scripts/ci/review-coverage.mjs` -- plus the findings posted after
+the threads closed and the body-only nitpicks that had no thread at all.**
 
 It took three passes to get there, and the first two were each wrong in a different way.
 The unresolved-thread count said zero while 44 root comments had never been answered
@@ -65,7 +65,9 @@ The `screen_edge_contact` function returns `EdgeContact::NONE` when `reduced_mot
 
 > **Maintainer reply:** Correct, and fixed at 63bd7b2.
 
-All three adapters early-returned `EdgeContact::NONE` (and GTK `WindowContact::NONE`) when reduced motion was on, which threw the measurement away before `BoundaryInfluence::calm` could spend it on the border lift and the contact ring -- the two channels that exist precisely for the preference. The branch is gone from `edge_pressure_for` on Windows and macOS and fro
+All three adapters early-returned `EdgeContact::NONE` (and GTK `WindowContact::NONE`) when reduced motion was on, which threw the measurement away before `BoundaryInfluence::calm` could spend it on the border lift and the contact ring -- the two channels that exist precisely for the preference. The branch is gone from `edge_pressure_for` on Windows and macOS and from `screen_edge_contact` and `application_window_contact` on GTK.
+
+`reduced_motion_still_reports_a_pressed_screen_edge` in `packages/rust_pill_shared/src/boundary.rs` asserts the contract: a pressed edge composes to an influence whose scales are exactly 1.0 and whose `lift` and `contact` are not. I checked it discriminates by restoring the old `NONE` answer, which fails it.
 
 
 ### 2. ✅ `CRITICAL` — `packages/rust_macos_pill/src/app.rs:1590`
@@ -77,7 +79,9 @@ The `edge_pressure_for` function returns `EdgeContact::NONE` when `reduced_motio
 
 > **Maintainer reply:** Correct, and fixed at 63bd7b2.
 
-All three adapters early-returned `EdgeContact::NONE` (and GTK `WindowContact::NONE`) when reduced motion was on, which threw the measurement away before `BoundaryInfluence::calm` could spend it on the border lift and the contact ring -- the two channels that exist precisely for the preference. The branch is gone from `edge_pressure_for` on Windows and macOS and fro
+All three adapters early-returned `EdgeContact::NONE` (and GTK `WindowContact::NONE`) when reduced motion was on, which threw the measurement away before `BoundaryInfluence::calm` could spend it on the border lift and the contact ring -- the two channels that exist precisely for the preference. The branch is gone from `edge_pressure_for` on Windows and macOS and from `screen_edge_contact` and `application_window_contact` on GTK.
+
+`reduced_motion_still_reports_a_pressed_screen_edge` in `packages/rust_pill_shared/src/boundary.rs` asserts the contract: a pressed edge composes to an influence whose scales are exactly 1.0 and whose `lift` and `contact` are not. I checked it discriminates by restoring the old `NONE` answer, which fails it.
 
 
 ### 3. ✅ `CRITICAL` — `packages/rust_macos_pill/src/app.rs:1966`
@@ -171,7 +175,9 @@ The `edge_pressure_for` function returns `EdgeContact::NONE` when `reduced_motio
 
 > **Maintainer reply:** Correct, and fixed at 63bd7b2.
 
-All three adapters early-returned `EdgeContact::NONE` (and GTK `WindowContact::NONE`) when reduced motion was on, which threw the measurement away before `BoundaryInfluence::calm` could spend it on the border lift and the contact ring -- the two channels that exist precisely for the preference. The branch is gone from `edge_pressure_for` on Windows and macOS and fro
+All three adapters early-returned `EdgeContact::NONE` (and GTK `WindowContact::NONE`) when reduced motion was on, which threw the measurement away before `BoundaryInfluence::calm` could spend it on the border lift and the contact ring -- the two channels that exist precisely for the preference. The branch is gone from `edge_pressure_for` on Windows and macOS and from `screen_edge_contact` and `application_window_contact` on GTK.
+
+`reduced_motion_still_reports_a_pressed_screen_edge` in `packages/rust_pill_shared/src/boundary.rs` asserts the contract: a pressed edge composes to an influence whose scales are exactly 1.0 and whose `lift` and `contact` are not. I checked it discriminates by restoring the old `NONE` answer, which fails it.
 
 
 ### 7. ⬜ `P1` — `packages/rust_gtk_pill/src/pill.rs:2163`
