@@ -69,7 +69,8 @@ After `set_target(contact)` in the poll block, `note_measured_origin()` must be 
 ```suggestion
  state.boundary.borrow_mut().set_target(contact);
  state.boundary.borrow().note_measured_origin();
- }```
+ }
+```
 
 > **Maintainer reply:** Not a defect here: those two call sites do not use the re-home check.
 

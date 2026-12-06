@@ -4954,9 +4954,11 @@ describe("native gesture adapter contracts", () => {
     // nothing. The body rect is the footprint the user can see, so both renderers that
     // register a body click region must read `paint.body()` and not `bx..bh`.
     for (const platform of ["gtk", "windows"]) {
-      const source_ = source[`${platform}Draw`];
-      const draw = source_.slice(source_.indexOf("fn draw_pill("));
-      const body = draw.slice(0, draw.indexOf("\n}\n"));
+      // `scope` rather than an offset slice: the shared `read()` collapses whitespace, so
+      // `indexOf("\n}\n")` is always -1 and the "body" was the rest of the module. A
+      // matching line in any later function would have satisfied these assertions while
+      // `draw_pill` itself built the click region from the wrong rectangle.
+      const body = scope(`${platform}Draw`, "fn draw_pill(");
       assert.match(
         body,
         /let \(body_x, body_y, body_w, body_h\) = paint\.body\(\);/,

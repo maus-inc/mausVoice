@@ -177,6 +177,27 @@ impl Contour {
         }
         (min_x, min_y, max_x, max_y)
     }
+
+    /// [`Self::bounds`] as the `(x, y, width, height)` rectangle the hit regions use.
+    ///
+    /// The hit region is the silhouette, so this is the rectangle a renderer registers
+    /// as clickable: the contour bulges past the rectangle it was sampled from on the
+    /// free axis, and a hit region built from that rectangle would leave the bulge
+    /// visible but not clickable. A degenerate contour (no points) reports a zero
+    /// rectangle rather than the infinities `bounds` would hand back from its
+    /// `min`/`max` seed, so a caller can never register an infinite click target.
+    pub fn bounds_rect(&self) -> (f64, f64, f64, f64) {
+        let (min_x, min_y, max_x, max_y) = self.bounds();
+        if !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite() {
+            return (0.0, 0.0, 0.0, 0.0);
+        }
+        (
+            min_x,
+            min_y,
+            (max_x - min_x).max(0.0),
+            (max_y - min_y).max(0.0),
+        )
+    }
 }
 
 /// What the silhouette is being asked to do this frame.

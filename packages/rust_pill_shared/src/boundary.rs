@@ -46,6 +46,25 @@ pub const WINDOW_PROXIMITY_FRACTION: f64 = 0.5;
 /// The most a full-band approach is worth, as a fraction of a full press.
 pub const WINDOW_PROXIMITY_CEIL: f64 = 0.06;
 
+/// The depth at which a held dent side is released to the side the contact now names.
+///
+/// Not exactly zero: the spring approaches its rest asymptotically, so waiting for a
+/// literal 0 would keep the old side painted for as long as the new contact stays
+/// pressed -- a side-to-side swap would never resolve. At this depth the old dent is a
+/// few percent of a press, which is under the threshold where the silhouette visibly
+/// changes shape, so handing over here is indistinguishable from a neutral crossing.
+pub const SIDE_CROSSOVER_RELEASE: f64 = 0.02;
+
+/// The depth the crossed arm starts from, so contact does not dim on arrival.
+///
+/// [`WINDOW_PROXIMITY_CEIL`] is what the approach arm reports at the limit, and the
+/// crossed arm used to start from zero: a pill 0.1 px short of a window edge glowed at
+/// 0.06 and dropped to 0.003 the frame it touched. Both arms meet here now. One
+/// definition rather than two so the two axes and the approach ramp cannot drift apart.
+fn approach_at_touch() -> f64 {
+    WINDOW_PROXIMITY_CEIL
+}
+
 /// Peak squeeze along the axis whose edge is being crossed. Deliberately
 /// smaller than [`crate::deform::CROSS_SQUEEZE`] (0.14): a monitor crossing is a
 /// single impulse that decays, while this one is sustained for as long as the
@@ -499,6 +518,13 @@ fn horizontal_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, 
     } else {
         0.0
     };
+    // A pill resting *exactly* on the line has crossed nothing, so both arms above read
+    // 0.0 -- the same reading a pill nowhere near the window gives. They are different
+    // states, and the difference is the whole point of the continuity below: at exact
+    // touch the depth must be the approach ceiling, not zero. These flags name which
+    // line the pill has reached so the 0.0 can be told apart from "not here".
+    let touching_left = pill.x < window.x && pill.right() >= window.x;
+    let touching_right = pill.right() > window.right() && pill.x <= window.right();
     // The deeper crossing wins, and which edge it was sets the direction. Each arm reads
     // exactly 0.0 when the pill is crossing the *other* edge, so at most one is the
     // quantity in question; both are positive together only when the pill is wider than
@@ -507,10 +533,31 @@ fn horizontal_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, 
     // The right arm measures the trailing overlap, not `pill.right() - window.right()`,
     // which would match the left arm while the pill was still arriving and pin the
     // contact at full on first touch.
-    let (depth, side) = if past_left_edge > past_right_edge {
-        (normalised(past_left_edge, band), PRESS_RIGHT)
+    // Both arms are exactly 0.0 at the touch line, so the comparison alone cannot tell
+    // which edge the pill has just reached -- it falls to the right arm and reports
+    // nothing. The `touching` flags break that tie, and the depth then starts from
+    // [`approach_at_touch`] rather than from zero: a pill 0.1 px outside the line was
+    // glowing at 0.06 and went dark the instant it arrived, and reduced motion, which
+    // applies the drop immediately instead of springing it, showed that as a flicker.
+    let (crossed, side, touching) = if past_left_edge > past_right_edge {
+        (normalised(past_left_edge, band), PRESS_RIGHT, touching_left)
+    } else if past_right_edge > past_left_edge {
+        (
+            normalised(past_right_edge, band),
+            PRESS_LEFT,
+            touching_right,
+        )
+    } else if touching_left {
+        (0.0, PRESS_RIGHT, true)
+    } else if touching_right {
+        (0.0, PRESS_LEFT, true)
     } else {
-        (normalised(past_right_edge, band), PRESS_LEFT)
+        (0.0, 0, false)
+    };
+    let depth = if touching {
+        approach_at_touch() + (1.0 - approach_at_touch()) * crossed
+    } else {
+        0.0
     };
     // A side is only named when there is engagement to press with. A pill parked
     // exactly on the edge line has crossed nothing, and naming a side there would
@@ -614,10 +661,29 @@ fn vertical_depth(pill: MonitorRect, window: MonitorRect, band: f64) -> (f64, i8
     } else {
         0.0
     };
-    let (depth, side) = if past_top_edge > past_bottom_edge {
-        (normalised(past_top_edge, band), PRESS_BOTTOM)
+    // The exact-touch flags, for the same reason as the horizontal axis.
+    let touching_top = pill.y < window.y && pill.bottom() >= window.y;
+    let touching_bottom = pill.bottom() > window.bottom() && pill.y <= window.bottom();
+    // Same continuity as the horizontal axis, including the exact-touch case.
+    let (crossed, side, touching) = if past_top_edge > past_bottom_edge {
+        (normalised(past_top_edge, band), PRESS_BOTTOM, touching_top)
+    } else if past_bottom_edge > past_top_edge {
+        (
+            normalised(past_bottom_edge, band),
+            PRESS_TOP,
+            touching_bottom,
+        )
+    } else if touching_top {
+        (0.0, PRESS_BOTTOM, true)
+    } else if touching_bottom {
+        (0.0, PRESS_TOP, true)
     } else {
-        (normalised(past_bottom_edge, band), PRESS_TOP)
+        (0.0, 0, false)
+    };
+    let depth = if touching {
+        approach_at_touch() + (1.0 - approach_at_touch()) * crossed
+    } else {
+        0.0
     };
     (depth, if depth > 0.0 { side } else { 0 })
 }
@@ -814,8 +880,18 @@ pub struct BodyPlan {
     /// rather than three: a press dents one side and bulges the free axis here, and
     /// every platform paints the same silhouette from the same samples.
     pub outline: crate::contour::Contour,
-    /// The rectangle the pill's *content* may occupy: the largest part of
-    /// [`Self::outline`] that is certainly inside it.
+    /// The painted body rectangle: the hit region for the pill body.
+    ///
+    /// This is [`crate::contour::Contour::bounds`] of [`Self::outline`], not the
+    /// rectangle the contour was sampled from. The difference only shows on a deformed
+    /// frame, where the free axis bulges past the sampled rectangle: a hit region built
+    /// from that rectangle leaves the bulge visible but not clickable. At rest the two
+    /// coincide, so an idle pill's hit region is unchanged.
+    pub body: (f64, f64, f64, f64),
+    /// The rectangle the pill's *content* may occupy: the part of the body rectangle
+    /// inside [`Self::outline`]'s axis-aligned bounds. An axis budget, not a
+    /// containment guarantee -- the curved outline leaves the rectangle's outer corners
+    /// outside itself, so a painter that must not overflow clips to the contour.
     ///
     /// This is not [`Self::body_rect`]. The body rectangle is what the interior used to
     /// be measured by, and the contour now gives way inside it: a press pulls the met
@@ -883,8 +959,16 @@ impl EdgeContact {
         // the x pair for both -- which this did -- made a pill pressed into the
         // floor report `PRESS_RIGHT`, so `compose_contact` handed the renderer a
         // horizontal direction for a vertical press and the pill deformed sideways
-        // instead of downward. The `min` side of either axis is the left/top edge,
-        // and meeting it pushes toward larger coordinates.
+        // instead of downward.
+        //
+        // A screen edge presses the *opposite* way from a window edge, and these are
+        // the screen's signs. Meeting a window's left edge dents the window-facing
+        // side, which is the *right* end of the pill. A display's left edge is the
+        // other case: the boundary is behind the pill and the screen-facing end is the
+        // left one, which must dent while the right end stays put. This function used
+        // to hand back the window pair -- the min side as `PRESS_RIGHT` -- so a pill
+        // pressed against the left of the screen dented its right end and left the end
+        // against the edge perfectly round, which is the one end the user is looking at.
         let pick = |min: f64, max: f64, low: i8, high: i8| {
             let (min, max) = (min.clamp(0.0, 1.0), max.clamp(0.0, 1.0));
             if min > max {
@@ -896,8 +980,8 @@ impl EdgeContact {
             }
         };
         (
-            pick(self.depth_min_x, self.depth_max_x, PRESS_RIGHT, PRESS_LEFT),
-            pick(self.depth_min_y, self.depth_max_y, PRESS_BOTTOM, PRESS_TOP),
+            pick(self.depth_min_x, self.depth_max_x, PRESS_LEFT, PRESS_RIGHT),
+            pick(self.depth_min_y, self.depth_max_y, PRESS_TOP, PRESS_BOTTOM),
         )
     }
 }
@@ -1226,6 +1310,18 @@ pub struct BoundaryRig {
     travel_seconds: Cell<f64>,
     reduced: Cell<bool>,
     target: Cell<WindowContact>,
+    /// The ends the dent is currently painted on.
+    ///
+    /// A side is a choice rather than a distance, so it is not sprung -- but it cannot be
+    /// read straight off the target either. When a contact switches ends the depth spring
+    /// has barely moved while the sign flipped, so pairing the current depth with the new
+    /// sign throws almost the whole dent across the pill in a single frame. The painted
+    /// side is therefore held while its depth decays to neutral, and only then does the
+    /// new side take over, so the shape crosses rather than steps.
+    ///
+    /// Written only by [`BoundaryRig::advance`]; `influence` is a pure read of it, so a
+    /// renderer asking for the frame cannot itself move the crossover along.
+    painted_toward: Cell<(i8, i8)>,
     last_seen: Cell<WindowContact>,
     polled_at: Cell<f64>,
     origin: Cell<(f64, f64)>,
@@ -1265,6 +1361,7 @@ impl Default for BoundaryRig {
     fn default() -> Self {
         Self {
             target: Cell::new(WindowContact::NONE),
+            painted_toward: Cell::new((0, 0)),
             depth_x: Cell::new(0.0),
             depth_y: Cell::new(0.0),
             depth_x_vel: Cell::new(0.0),
@@ -1605,23 +1702,29 @@ impl BoundaryRig {
     /// been advanced since the last one.
     pub fn influence(&self) -> BoundaryInfluence {
         let target = self.target.get();
-        let contact = WindowContact {
+        // Reduced motion paints the current measurement directly: the preference asks
+        // for no transition, so there is no crossing to pass through.
+        if self.reduced.get() {
+            return WindowContact {
+                depth_x: self.depth_x.get(),
+                depth_y: self.depth_y.get(),
+                toward_x: target.toward_x,
+                toward_y: target.toward_y,
+            }
+            .calm();
+        }
+        // The side comes from the latch rather than the measurement: a contact that has
+        // just switched ends keeps denting the end it is painted on until its depth has
+        // decayed. `advance` owns that decision, so a renderer reading this cannot move
+        // the crossover along by asking for a frame twice.
+        let (toward_x, toward_y) = self.painted_toward.get();
+        WindowContact {
             depth_x: self.depth_x.get(),
             depth_y: self.depth_y.get(),
-            // The side is not sprung: it is a choice rather than a distance, and
-            // interpolating it would leave the dent on the wrong end while the shape
-            // crossed the edge.
-            toward_x: target.toward_x,
-            toward_y: target.toward_y,
-        };
-        // Reduced motion is decided here, and this is the only way a renderer reads
-        // the rig, so a draw pass cannot forget the preference and paint an elastic
-        // shape for someone who asked it not to.
-        if self.reduced.get() {
-            contact.calm()
-        } else {
-            contact.influence()
+            toward_x,
+            toward_y,
         }
+        .influence()
     }
 
     /// Store the newest window measurement.
@@ -1685,20 +1788,33 @@ impl BoundaryRig {
         self.reduced.set(false);
         let target = self.target.get();
         self.last_seen.set(target);
-        spring_01(
-            &self.depth_x,
-            &self.depth_x_vel,
-            target.depth_x,
-            stiffness,
-            dt,
-        );
-        spring_01(
-            &self.depth_y,
-            &self.depth_y_vel,
-            target.depth_y,
-            stiffness,
-            dt,
-        );
+        // A side change is also a *depth* change: while the dent is moving from one end
+        // of an axis to the other, the spring is driven to zero so the shape goes
+        // neutral on the old end before it grows on the new one. Without this the depth
+        // would spring straight toward the new contact, never fall, and the whole dent
+        // would appear on the far end in a single frame -- the step the spring exists to
+        // prevent.
+        //
+        // A side is adopted at once when it is wanted and nothing is painted on the other
+        // end (`px == 0`), or when the wanted side is already the painted one. Otherwise
+        // the dent decays on the painted end first.
+        let (mut px, mut py) = self.painted_toward.get();
+        let settle = |painted: i8, wanted: i8, depth: f64| {
+            if wanted == painted || painted == 0 || wanted == 0 || depth <= SIDE_CROSSOVER_RELEASE {
+                wanted
+            } else {
+                painted
+            }
+        };
+        px = settle(px, target.toward_x, self.depth_x.get());
+        py = settle(py, target.toward_y, self.depth_y.get());
+        self.painted_toward.set((px, py));
+        let crossing_x = px != target.toward_x && self.depth_x.get() > SIDE_CROSSOVER_RELEASE;
+        let crossing_y = py != target.toward_y && self.depth_y.get() > SIDE_CROSSOVER_RELEASE;
+        let goal_x = if crossing_x { 0.0 } else { target.depth_x };
+        let goal_y = if crossing_y { 0.0 } else { target.depth_y };
+        spring_01(&self.depth_x, &self.depth_x_vel, goal_x, stiffness, dt);
+        spring_01(&self.depth_y, &self.depth_y_vel, goal_y, stiffness, dt);
         // The lean recovers whether or not anything is engaged, so a pill that leaves a
         // boundary straightens up instead of keeping the tilt of the last move. Under
         // reduced motion it is pinned at zero: the caller zeroes the depths, and a tilt
@@ -1904,7 +2020,7 @@ impl BodyPlan {
             width,
             height,
             fill: self.fill,
-            body: (self.x, self.y, self.width, self.height),
+            body: self.body,
         }
     }
 }
@@ -1980,7 +2096,21 @@ macro_rules! impl_body_renderer {
     };
 }
 
-/// The part of a body rectangle that is certainly inside its painted outline.
+/// The part of a body rectangle inside its painted outline's *axis-aligned bounds*.
+///
+/// This is an axis budget, not a containment guarantee. It is the body rectangle
+/// intersected with [`crate::contour::Contour::bounds`], the box the silhouette fits
+/// in, and the silhouette is not that box: a 120x32 capsule leaves both upper corners
+/// of the rectangle outside its own rounded outline, and a diagonal lean bows the edges
+/// further out. Content placed exactly on this rectangle can therefore land outside the
+/// painted pill at a corner, and a painter that trusts this as "certainly inside the
+/// outline" will draw into that corner.
+///
+/// It is what the renderers need anyway, because they lay content out in axis-aligned
+/// rows and columns and what a press changes is which *stretch* of the axis is
+/// available. A consumer that needs the curved boundary itself has to clip to the
+/// contour, which is what the interior pass does; this rectangle is the cheap
+/// conservative answer for layout only.
 ///
 /// The body rectangle intersected with the contour's own bounds. No border inset is
 /// subtracted: at rest the two are the same rectangle, and pulling content inward now
@@ -2241,6 +2371,15 @@ impl PillTransform {
             bh,
             radius,
         );
+        // The hit region is the silhouette's own bounds, not the rectangle the contour
+        // was sampled from. The contour bulges past that rectangle on the free axis -- a
+        // full horizontal press on a 120x32 pill laid out at `(40, 40)` puts the
+        // rectangle's top at 38.88 while the contour reaches 37.168 -- so a hit region
+        // built from the rectangle leaves that visible strip visible-but-unclickable:
+        // the press falls through to whatever is behind the pill. At rest the contour's
+        // bounds and the rectangle are the same numbers, which is what keeps an idle
+        // pill's hit region exactly where it always was.
+        let body = outline.bounds_rect();
         BodyPlan {
             content: content_within(&outline, bx, by, bw, bh),
             x: bx,
@@ -2249,6 +2388,7 @@ impl PillTransform {
             height: bh,
             radius,
             outline,
+            body,
             fill: [0.0, 0.0, 0.0, alpha],
         }
     }
@@ -2523,32 +2663,39 @@ mod tests {
         let floor = EdgeContact::of_pressure(0.0, 0.0, 0.0, EDGE_PRESS_SPAN);
         let ((dx, sx), (dy, sy)) = floor.axes();
         assert_eq!((dx, sx), (0.0, 0), "the horizontal axis is untouched");
-        // The floor pushes the pill *up*, which is `PRESS_TOP`. This asserted
-        // `PRESS_RIGHT` -- a horizontal direction on the vertical axis -- and that
-        // is exactly the pair `axes` was returning, so the test could not see it.
-        assert_eq!((dy, sy), (1.0, PRESS_TOP));
-        // Halfway in gives half the press, so the indication builds instead of
-        // appearing.
+        // The floor dents the bottom end, which is `PRESS_BOTTOM`. This asserted
+        // `PRESS_RIGHT` -- a horizontal direction on the vertical axis -- and that is
+        // exactly the pair `axes` was returning, so the test could not see it. It then
+        // asserted `PRESS_TOP`, which is the *window* convention reused for a screen
+        // edge and so dented the end pointing away from the desk.
+        assert_eq!((dy, sy), (1.0, PRESS_BOTTOM));
+        // Halfway in gives half the press, so the indication builds instead of appearing.
         let half = EdgeContact::of_pressure(0.0, 0.0, 0.0, EDGE_PRESS_SPAN / 2.0);
         assert!((half.axes().1 .0 - 0.5).abs() < 1e-12);
-        assert_eq!(half.axes().1 .1, PRESS_TOP);
-        // The top edge is the other sign on the same axis.
+        assert_eq!(half.axes().1 .1, PRESS_BOTTOM);
+        // The ceiling is the other sign on the same axis, and it dents the top end.
         let ceiling = EdgeContact::of_pressure(0.0, 0.0, EDGE_PRESS_SPAN, 0.0);
-        assert_eq!(ceiling.axes().1, (1.0, PRESS_BOTTOM));
+        assert_eq!(ceiling.axes().1, (1.0, PRESS_TOP));
         // And the horizontal axis names its own sides, not the vertical ones.
+        //
+        // A screen edge is not a window edge and the signs are the opposite way round.
+        // The screen-facing end is the one that dents: a display's left edge dents the
+        // pill's left end, which is `PRESS_LEFT` (-1). This asserted `PRESS_RIGHT` --
+        // the window's convention -- so the dent landed on the end pointing *away* from
+        // the edge, leaving the side against the screen perfectly round.
         assert_eq!(
             EdgeContact::of_pressure(EDGE_PRESS_SPAN, 0.0, 0.0, 0.0)
                 .axes()
                 .0,
-            (1.0, PRESS_RIGHT),
-            "the left edge pushes the pill right"
+            (1.0, PRESS_LEFT),
+            "the left screen edge must dent the left end, which faces the screen"
         );
         assert_eq!(
             EdgeContact::of_pressure(0.0, EDGE_PRESS_SPAN, 0.0, 0.0)
                 .axes()
                 .0,
-            (1.0, PRESS_LEFT),
-            "the right edge pushes the pill left"
+            (1.0, PRESS_RIGHT),
+            "the right screen edge must dent the right end, which faces the screen"
         );
     }
 
@@ -2841,11 +2988,12 @@ mod tests {
         let both = compose_contact(window, edge);
         // The edge is deeper, so it owns the axis rather than adding to the window.
         assert!((both.depth_x - 1.0).abs() < 1e-12, "got {}", both.depth_x);
-        // The edge in this fixture is a *right* edge (`depth_max_x`), and meeting a
-        // right edge pushes the pill left, opposite the window it just beat. This
-        // asserted `PRESS_RIGHT` because `axes` was returning the x-axis constants
-        // for both axes; the side is the point of the assertion, not the depth.
-        assert_eq!(both.toward_x, PRESS_LEFT);
+        // The edge in this fixture is a *right* screen edge (`depth_max_x`). The end
+        // that faces a screen edge is the one that dents, so a right edge presses the
+        // pill's right end inward, which is `PRESS_RIGHT` -- the opposite of the window
+        // it just beat, whose left-edge approach presses left. The side is the point of
+        // the assertion, not the depth.
+        assert_eq!(both.toward_x, PRESS_RIGHT);
         // And a shallow edge loses to a deep window.
         let shallow = EdgeContact::of_pressure(0.0, EDGE_PRESS_SPAN * 0.1, 0.0, 0.0);
         let window_wins = compose_contact(window, shallow);
@@ -2869,11 +3017,12 @@ mod tests {
         let edge = EdgeContact::of_pressure(0.0, 0.0, 0.0, EDGE_PRESS_SPAN);
         let both = compose_contact(window, edge);
         assert_eq!(both.toward_x, PRESS_RIGHT);
-        // A vertical press must stay vertical. This read `PRESS_RIGHT` -- the
-        // horizontal constant -- which is the bug this test was written to guard
-        // against and could not see, because it asserted the same wrong value the
-        // code produced.
-        assert_eq!(both.toward_y, PRESS_TOP);
+        // A vertical press must stay vertical, and a bottom screen edge dents the
+        // bottom end. This read `PRESS_RIGHT` -- the horizontal constant -- which is the
+        // bug this test was written to guard against and could not see, because it
+        // asserted the same wrong value the code produced. It then read `PRESS_TOP`,
+        // which dented the end pointing away from the desk.
+        assert_eq!(both.toward_y, PRESS_BOTTOM);
         assert!((both.depth_x - 1.0).abs() < 1e-12);
         assert!((both.depth_y - 1.0).abs() < 1e-12);
     }
@@ -3541,16 +3690,27 @@ mod tests {
                 (l - r).abs() < 1e-12,
                 "edges disagree at penetration {penetration}: left {l}, right {r}"
             );
+            // The crossed arm begins at the approach ceiling and ramps to 1, so the
+            // depth is continuous across the touch line instead of dropping from 0.06
+            // to 0.003 the frame the pill arrives.
+            let expect =
+                approach_at_touch() + (1.0 - approach_at_touch()) * (penetration / band).min(1.0);
             assert!(
-                (l - (penetration / band).min(1.0)).abs() < 1e-12,
-                "depth must be min(penetration/band, 1) at {penetration}: got {l}"
+                (l - expect).abs() < 1e-12,
+                "depth must ramp from the approach ceiling at {penetration}: want {expect}, \
+                 got {l}"
             );
             if penetration > 0.0 {
                 assert_eq!(ls, PRESS_RIGHT, "crossing the left edge presses right");
                 assert_eq!(rs, PRESS_LEFT, "crossing the right edge presses left");
             } else {
-                assert_eq!(ls, 0, "nothing crossed, nothing pressed");
-                assert_eq!(rs, 0, "nothing crossed, nothing pressed");
+                // Exactly on the line: touching, so the depth is the approach ceiling
+                // and the side is named. This used to read 0.0/0 -- "nothing crossed,
+                // nothing pressed" -- which is the flicker: the pill dimmed to nothing
+                // the frame it arrived.
+                assert_eq!(l, approach_at_touch(), "touching must not read as at rest");
+                assert_eq!(ls, PRESS_RIGHT, "a pill on the left line faces that line");
+                assert_eq!(rs, PRESS_LEFT, "a pill on the right line faces that line");
             }
         }
         // Both sides reach exactly zero once the pill is wholly inside the window,
@@ -3564,9 +3724,12 @@ mod tests {
         // Once its trailing side is past the edge, contact decays with what is left.
         let leaving = MonitorRect::without_id(window.right() - 10.0, 100.0, width, 32.0);
         let (depth, side) = horizontal_depth(leaving, window, band);
+        // The trailing overlap ramps from the approach ceiling like the arriving arm,
+        // so the decay is continuous with the touch point rather than starting over.
+        let expect = approach_at_touch() + (1.0 - approach_at_touch()) * (10.0 / band);
         assert!(
-            (depth - 10.0 / band).abs() < 1e-12,
-            "trailing overlap: {depth}"
+            (depth - expect).abs() < 1e-12,
+            "trailing overlap: {depth}, want {expect}"
         );
         assert_eq!(side, PRESS_LEFT);
     }
@@ -3600,9 +3763,12 @@ mod tests {
                 (t - b).abs() < 1e-12,
                 "edges disagree at penetration {penetration}: top {t}, bottom {b}"
             );
+            let expect =
+                approach_at_touch() + (1.0 - approach_at_touch()) * (penetration / band).min(1.0);
             assert!(
-                (t - (penetration / band).min(1.0)).abs() < 1e-12,
-                "depth must be min(penetration/band, 1) at {penetration}: got {t}"
+                (t - expect).abs() < 1e-12,
+                "depth must ramp from the approach ceiling at {penetration}: want {expect}, \
+                 got {t}"
             );
             if penetration > 0.0 {
                 assert_eq!(ts, PRESS_BOTTOM);
@@ -4528,26 +4694,239 @@ mod tests {
             "the press did not narrow the body: {body_w}"
         );
         // The body rect is the silhouette's footprint, which is what the user can see.
+        // It is measured from the contour and not from the rectangle the contour was
+        // sampled from: the free axis bulges *outside* that rectangle, so a hit region
+        // built from the rectangle leaves the bulge visible and unclickable.
         assert_eq!(
             (body_x, body_y, body_w, body_h),
-            (plan.x, plan.y, plan.width, plan.height)
+            plan.outline.bounds_rect(),
+            "the hit region must be the contour's own footprint"
         );
         assert_eq!(paint.x, plan.content.rect().0, "the content rect moved");
         // A press narrows the content rect further, on the axis that gave way. The two
         // are equal at rest, so a hit region built from the content rect would shrink
         // by this much and leave a painted strip that dispatches nothing -- on the side
         // the pointer is on.
+        // The rectangle the contour was sampled from is the wrong hit region on *both*
+        // axes, in opposite directions, which is why this is measured from the contour.
+        // On the free axis the bulge reaches past the rectangle (the pill is painted
+        // where the rectangle says it is not); on the pressed axis the dent pulls inside
+        // it, so the rectangle would also claim a strip that is not painted.
         assert!(
-            paint.width < body_w,
-            "a pressed frame must inset the content rect it is laid out against: \
-             body {body_w} vs content {}",
-            paint.width
+            body_y < plan.y - 1e-6 && body_y + body_h > plan.y + plan.height + 1e-6,
+            "the free axis must bulge past the sampled rectangle: bounds top {body_y} \
+             bottom {} vs rect top {} bottom {}",
+            body_y + body_h,
+            plan.y,
+            plan.y + plan.height
         );
-        // The un-pressed axis is untouched by the contour, so it survives the
-        // intersection intact up to the rounding of one intersection.
         assert!(
-            paint.height <= body_h + 1e-9,
-            "the un-pressed axis grew past the body it is inside"
+            body_x >= plan.x - 1e-6 && body_x + body_w < plan.x + plan.width - 1e-6,
+            "the pressed axis must dent inside the sampled rectangle: bounds {body_x}..{} \
+             vs rect {}..{}",
+            body_x + body_w,
+            plan.x,
+            plan.x + plan.width
+        );
+        // What the hit region must contain is everything the pill draws, so the content
+        // rect has to sit inside it on both axes.
+        assert!(
+            paint.x >= body_x && paint.y >= body_y,
+            "content starts outside the hit region: content ({}, {}) vs body ({body_x}, {body_y})",
+            paint.x,
+            paint.y
+        );
+        assert!(
+            paint.x + paint.width <= body_x + body_w + 1e-9
+                && paint.y + paint.height <= body_y + body_h + 1e-9,
+            "content runs past the hit region: content ({}, {}) {:?} vs body ({body_x}, \
+             {body_y}) {body_w}x{body_h}",
+            paint.x,
+            paint.y,
+            (paint.width, paint.height)
+        );
+    }
+
+    /// A screen edge dents the end that faces it, not the end that faces away.
+    ///
+    /// The window convention is the other way round -- meeting a window's left edge
+    /// presses the pill rightwards, so the dent lands on the right end -- and
+    /// `EdgeContact::axes` used to reuse that pair for the screen edge too. A pill
+    /// pressed against the left of the display therefore dented its right end: the
+    /// strip against the screen, which is the thing the user is looking at, stayed a
+    /// perfect semicircle while the far end caved in.
+    #[test]
+    fn a_screen_edge_dents_the_end_that_faces_it() {
+        let work = MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
+        let rest = (1.0, 1.0);
+        // A 120x32 pill pushed hard against the left edge: the dent is on the left end,
+        // so it comes in from the screen while the far end holds.
+        let pressed_left = MonitorRect::without_id(0.0, 500.0, 120.0, 32.0);
+        let contact = compose_contact(
+            WindowContact::NONE,
+            screen_edge_pressure(pressed_left, work),
+        );
+        let transform = pill_transform(rest, contact.influence());
+        let (bx, _, bw, _) = transform.body_rect(pressed_left.x, pressed_left.y, 120.0, 32.0);
+        assert!(
+            bw < 120.0 - 1e-6,
+            "the press must narrow the body: width {bw}"
+        );
+        assert!(
+            bx > pressed_left.x + 1e-6,
+            "the end against the left screen edge must dent inward: body starts {bx}, \
+             screen edge at {}",
+            pressed_left.x
+        );
+        assert!(
+            (bx + bw - (pressed_left.x + 120.0)).abs() < 1e-6,
+            "the far end must hold still: body ends {}, layout ends {}",
+            bx + bw,
+            pressed_left.x + 120.0
+        );
+        // The same for the right edge, which is the mirror image.
+        let pressed_right = MonitorRect::without_id(1800.0, 500.0, 120.0, 32.0);
+        let contact = compose_contact(
+            WindowContact::NONE,
+            screen_edge_pressure(pressed_right, work),
+        );
+        let transform = pill_transform(rest, contact.influence());
+        let (bx, _, bw, _) = transform.body_rect(pressed_right.x, pressed_right.y, 120.0, 32.0);
+        assert!(bw < 120.0 - 1e-6, "the press must narrow the body: {bw}");
+        assert!(
+            bx + bw < pressed_right.x + 120.0 - 1e-6,
+            "the end against the right screen edge must dent inward: body ends {}, \
+             screen edge at {}",
+            bx + bw,
+            pressed_right.x + 120.0
+        );
+        assert!(
+            (bx - pressed_right.x).abs() < 1e-6,
+            "the far end must hold still: body starts {bx}, layout starts {}",
+            pressed_right.x
+        );
+    }
+
+    /// The depth may not drop on the frame a window edge is reached.
+    ///
+    /// The approach arm ramps to `WINDOW_PROXIMITY_CEIL` (0.06) as the gap closes, and
+    /// the crossed arm used to start from zero: at 0.1 px penetration it read 0.004, so
+    /// a pill that had been visibly responding went almost dark the instant it touched
+    /// the thing it was responding to. Reduced motion applies that drop at once instead
+    /// of springing it, which is where it reads as a flicker.
+    #[test]
+    fn reaching_a_window_edge_does_not_dim_the_contact() {
+        let window = rect(200.0, 100.0, 400.0, 300.0);
+        let band = 48.0;
+        // Approaching the window's left edge from the left, sampled either side of it.
+        let at_gap = |gap: f64| {
+            horizontal_depth(
+                MonitorRect::without_id(window.x - gap - 120.0, 150.0, 120.0, 32.0),
+                window,
+                band,
+            )
+        };
+        // Penetration is how far the leading (right) edge is past the window's left
+        // line, so the pill starts that much to the right of it.
+        let at_penetration = |penetration: f64| {
+            horizontal_depth(
+                MonitorRect::without_id(window.x + penetration - 120.0, 150.0, 120.0, 32.0),
+                window,
+                band,
+            )
+        };
+        let (outside, outside_side) = at_gap(0.1);
+        let (touch, touch_side) = at_penetration(0.0);
+        let (inside, inside_side) = at_penetration(0.1);
+        assert!(
+            outside > 0.0,
+            "the approach must be visible before contact, or this proves nothing"
+        );
+        // The step across the line must not fall off a cliff. Before the fix this read
+        // 0.06 outside -> 0.0 touching -> 0.004 inside.
+        assert!(
+            touch >= outside - 1e-9,
+            "the depth dropped at the touch line: {outside} just outside, {touch} on it"
+        );
+        assert!(
+            inside >= touch - 1e-9,
+            "the depth dropped just inside the touch line: {touch} on it, {inside} at 0.1 \
+             px penetration"
+        );
+        assert_eq!(outside_side, PRESS_RIGHT, "approaching names the side");
+        assert_eq!(touch_side, PRESS_RIGHT, "touching still names it");
+        assert_eq!(inside_side, PRESS_RIGHT, "and so does penetrating");
+    }
+
+    /// A contact that changes sides must pass through neutral, not step across.
+    ///
+    /// A window holds an x dent at full depth; a screen edge on the opposite side then
+    /// takes the axis. The depth spring has barely moved while the sign flipped, so
+    /// pairing the sprung depth with the new sign moves nearly the whole dent to the
+    /// other end of the pill in a single frame -- the step the spring exists to prevent.
+    #[test]
+    fn a_side_change_passes_through_neutral() {
+        let mut rig = BoundaryRig::default();
+        rig.set_target(WindowContact {
+            depth_x: 1.0,
+            depth_y: 0.0,
+            toward_x: PRESS_RIGHT,
+            toward_y: 0,
+        });
+        run(&mut rig, RENDERER_STIFFNESS, 40);
+        let engaged = rig.influence();
+        assert!(
+            engaged.depth_x > 0.9,
+            "the contact must be fully engaged first: depth {}",
+            engaged.depth_x
+        );
+        // The opposite side takes the axis while the depth is still high.
+        rig.set_target(WindowContact {
+            depth_x: 1.0,
+            depth_y: 0.0,
+            toward_x: PRESS_LEFT,
+            toward_y: 0,
+        });
+        let mut depths = Vec::new();
+        for _ in 0..240 {
+            let frame = rig.advance(RENDERER_STIFFNESS, 1.0 / 60.0, false);
+            depths.push((frame.depth_x, frame.toward_x));
+            if frame.depth_x > 0.99 && frame.toward_x == PRESS_LEFT {
+                break;
+            }
+        }
+        let first_new = depths
+            .iter()
+            .position(|(_, sign)| *sign == PRESS_LEFT)
+            .expect("the new side must appear");
+        // The old side held the paint while its dent decayed.
+        assert!(
+            first_new > 0,
+            "the side swapped on the first frame, without decaying"
+        );
+        let smallest_before = depths[..first_new]
+            .iter()
+            .map(|(d, _)| *d)
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            smallest_before < 0.15,
+            "the dent was still {smallest_before} when the side swapped; the crossover \
+             must spend it first (trajectory {:?})",
+            &depths[..first_new.min(12)]
+        );
+        // The new side inherits a small depth rather than the old, engaged one.
+        assert!(
+            depths[first_new].0 < engaged.depth_x * 0.5,
+            "the new side appeared at {} of an engaged {}",
+            depths[first_new].0,
+            engaged.depth_x
+        );
+        let last = *depths.last().unwrap();
+        assert_eq!(last.1, PRESS_LEFT, "the new side must take over");
+        assert!(
+            last.0 > 0.99,
+            "the dent must be fully engaged on the new side: {}",
+            last.0
         );
     }
 
@@ -4640,7 +5019,16 @@ mod trailing_overlap_tests {
         let symmetric =
             |pill: MonitorRect| ((pill.right() - window.right()).max(0.0) / band).min(1.0);
         // (penetration, what the overlap arm reads, what the symmetric arm reads)
-        let table = [(5.0, 0.10, 1.00), (20.0, 0.40, 1.00), (100.0, 1.00, 0.40)];
+        //
+        // The overlap arm now ramps from the approach ceiling rather than from zero, so
+        // 0.10 and 0.40 become the same values remapped onto 0.06..1. The symmetric
+        // column is the arm this test exists to reject and is unchanged.
+        let ramp = |t: f64| approach_at_touch() + (1.0 - approach_at_touch()) * t;
+        let table = [
+            (5.0, ramp(0.10), 1.00),
+            (20.0, ramp(0.40), 1.00),
+            (100.0, 1.00, 0.40),
+        ];
         for (penetration, expect_current, expect_symmetric) in table {
             let pill = rect(window.right() - penetration, 100.0, width, 32.0);
             let current = horizontal_depth(pill, window, band).0;

@@ -281,6 +281,19 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     // the waveform, the gradient and the loading dots outside their own outline --
     // visible as a sliver of content hanging past the pressed edge.
     let beta = plan.radius;
+    // The interior is clipped to the *contour*, not to a rounded rectangle of the
+    // content box. On a diagonal lean the two disagree: the sheared outline bows away
+    // from the box, so a 120x32 pill at lean (0.5, -0.5) has rounded-rectangle corner
+    // points about 1.77px outside its own silhouette. Every interior pass below -- the
+    // gradient especially, which is a full-height rectangle -- would paint there, and
+    // the result is a dark sliver of "inside" ink outside the body. `plan.outline` is
+    // the shape the fill and border already use, so clipping to it makes the interior
+    // and the body the same shape by construction rather than by matching two
+    // approximations. The separate locate ring and cancel flash stay outside this clip:
+    // they are overlays, not interior.
+    cr.save().ok();
+    trace_contour(cr, &plan.outline);
+    cr.clip();
     match state.phase.get() {
         Phase::Recording | Phase::Paused if expand_t > 0.1 => {
             // Crossfade the live waveform into the paused bar. `pause_t` is
@@ -302,6 +315,7 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
         }
         _ => {}
     }
+    cr.restore().ok();
 
     draw_cancel_flash(cr, bx, by, bw, bh, state);
 

@@ -147,7 +147,15 @@ maps and `drag.rs` holds one spring.
 where a rubber band runs from `EDGE_REST_GAP` 12px down to `EDGE_DRAG_FLOOR` 6px with
 unit slope at the line and an asymptote at the floor. A pointer on the screen boundary
 puts the window 6.2px out, so the hand keeps moving and the pill keeps answering.
-`rest_point` is where a pill belongs, 12px from every exposed edge.
+`rest_point` is where a pill belongs: 12px from every exposed edge, *when the axis has
+room for it*. A line needs one `EDGE_REST_GAP` per exposed side, so an axis with two
+exposed edges needs at least 24px of work area; below that the two resting lines cannot
+both exist, and `rest_axis_between_edges` falls back to a hard clamp between the edges
+rather than pushing the pill past the far one to honour a line that does not fit. (An axis
+that fits the gaps exactly still has room: the two lines meet in the middle.) The bounds
+this is measured against are **footprint-adjusted** -- the pill's own extent is already
+subtracted, so they are the range the pill's origin may occupy, not the work area itself.
+Applying the pill's width to the check a second time is the easy mistake here.
 
 The return is the only spring in the held path, and it runs on a displacement between
 the two maps, never on the window position. Stiffness 140, critically damped, slower
@@ -159,9 +167,15 @@ same distance in fewer frames and reads as a correction rather than motion.
 
 Stillness is `EDGE_STILL_RADIUS`, a 1px disc around the point the pointer came to rest
 at, not a speed: a rattling hand stays inside it and the return runs once. Movement
-stops the return only when it leaves the disc before `EDGE_DWELL` expires, so a hand at
-about 6px/s is out of it inside two frames and one slower than that is treated as resting
-until it moves. A release uses the settle
+cancels the return only when it leaves the disc *before* `EDGE_DWELL` 0.16s expires, and
+that is a much narrower window than it sounds. Two frames of motion is nothing -- at 60Hz
+a pointer moving 6px/s travels 0.2px in two frames. The number that matters is when it
+crosses the radius: 1px at 6px/s takes about 0.167s, which is *longer* than the 0.16s
+dwell. So a hand at 6px/s does not escape in two frames; it sits inside the disc for the
+whole dwell, the return starts, and it is the *leaving* -- around 10 frames in -- that
+cancels it. Anything slower never leaves at all before the dwell expires and is treated
+as resting. The disc and the dwell are therefore the whole test; there is no speed
+threshold to reason about. A release uses the settle
 spring at `SETTLE_STIFFNESS` 220 and lands on `rest_point` from the window's own
 velocity, so a release mid-return continues it. Reduced motion places both maps
 directly, with no spring in the held path and no glide on release.

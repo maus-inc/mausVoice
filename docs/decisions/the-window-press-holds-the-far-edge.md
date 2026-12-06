@@ -32,11 +32,21 @@ was met: the pressed side moves inward and the far edge stays exactly where the 
 it, while the perpendicular axis grows about the centre. It is a rectangle, not a
 transform, because keeping one edge still is not something a scale about a point can do.
 
-The growth is conditional on the perpendicular axis *not* being pressed itself. With one
-axis engaged the free axis bulges; in a corner both axes are engaged, so both compress and
-the pill shrinks on both, which `body_rect` expresses by gating each bulge on the other
-axis's depth being zero. A corner is the one place the pill should look most squeezed, and
-it did grow by 1% until that gate was added.
+The growth is conditional on the perpendicular axis *not* being pressed itself, and that
+condition is a continuous **taper**, not a switch. With one axis engaged the free axis
+bulges by the full `WINDOW_STRETCH`; as the second axis engages, the bulge fades out in
+proportion to how pressed it is (`free_axis`, which is `1 - depth`), reaching zero at full
+engagement. So a corner, where both axes are pressed, is the one place the pill looks most
+squeezed -- both axes compress and neither bulges -- and it did grow by 1% until that
+condition was added.
+
+The taper matters for the frames before the corner, not the corner itself. Gating on
+"the other depth is exactly zero" made a depth of 0.001 -- the first frame of the second
+axis engaging, where its spring has barely moved -- remove a 4.8 px bulge from a 120 px
+pill outright. The continuous form leaves `free_axis(0.001) = 0.999` of it in place, so
+the shape fades instead of stepping. The fully-compressed statement above is therefore
+scoped to *full* engagement: at `depth = 1` the free axis factor is exactly zero, which
+is the case the original gate was written for.
 
 The monitor seam keeps its centred scale, because that is what a display edge is: half
 the pill is over the seam, so a squish about the pill's own centre is the honest shape.
@@ -46,9 +56,18 @@ rect. The seam is a property of where the pill sits on the desktop, so it anchor
 layout; the contact is a property of what the pill is touching, so it anchors to the far
 edge.
 
-The renderers push no surface transform for a window contact at all. `paint_pill_attached`
-is reduced to calling its closure, because anything it scaled would scale the already
-correct rectangle.
+The renderers push no surface transform for a *window contact* at all: anything it
+scaled would scale the already-correct rectangle. `paint_pill_attached` is therefore not a
+no-op, but it is narrower than it looks, and the distinction matters because "it does
+nothing" is how the seam transform would quietly get deleted.
+
+What it still applies is the **monitor seam** transform. When a seam is active it pushes
+`crossing_x` and `crossing_y` about the laid-out centre around its closure, and it returns
+early without pushing anything when neither is off 1.0. It omits the window contact
+entirely -- the dent is already inside `plan`'s rectangle, so re-applying it here would
+scale a shape that is finished. So the rule is: the *crossing* is pushed, the *contact* is
+not. A future renderer change that reads "attached is reduced to calling its closure" and
+removes the push would break every pill straddling two displays.
 
 ## Consequences
 
