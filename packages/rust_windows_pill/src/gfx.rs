@@ -27,6 +27,22 @@ pub(crate) enum FrameResult {
 /// `D2DERR_RECREATE_TARGET`, the `EndDraw` result that asks for a new target.
 const RECREATE_TARGET: i32 = 0x8899_000C_u32 as i32;
 
+/// What a frame is worth to its caller, given how it ended and what it left out.
+///
+/// `Failed` is the answer for a frame that reached `EndDraw` but is known to be
+/// missing something -- a clip it could not apply, or a contour it could not build.
+/// Calling that `Presented` would mark the boundary painted and leave the next
+/// frame to an unrelated event, so the omission is decided here rather than by
+/// `EndDraw` alone, which never hears about a factory failure.
+fn frame_outcome(incomplete: bool, end: std::result::Result<(), i32>) -> FrameResult {
+    match end {
+        Err(code) if code == RECREATE_TARGET => FrameResult::Lost,
+        _ if incomplete => FrameResult::Failed,
+        Ok(()) => FrameResult::Presented,
+        Err(_) => FrameResult::Failed,
+    }
+}
+
 /// How the fixed drawing canvas maps onto a surface of this size.
 ///
 /// The renderer lays out on a fixed canvas, so a surface that is not canvas-sized
@@ -315,14 +331,10 @@ impl Gfx {
         // failure.
         let suppressed = self.frame_incomplete > 0;
         self.frame_incomplete = 0;
-        unsafe {
-            match self.rt.EndDraw(None, None) {
-                Ok(()) if suppressed => FrameResult::Failed,
-                Ok(()) => FrameResult::Presented,
-                Err(error) if error.code().0 == RECREATE_TARGET => FrameResult::Lost,
-                Err(_) => FrameResult::Failed,
-            }
-        }
+        // A lost target still outranks an incomplete frame: retrying against it
+        // draws nothing at all, so the caller has to rebuild first either way.
+        let end = unsafe { self.rt.EndDraw(None, None) }.map_err(|error| error.code().0);
+        frame_outcome(suppressed, end)
     }
 
     pub(crate) fn clear(&self) {
@@ -1210,6 +1222,25 @@ mod tests {
         // smaller keeps the whole canvas inside the bitmap, so nothing is clipped.
         let scale = surface_scale(CANVAS_W / 2, CANVAS_H);
         assert!((scale - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_incomplete_frame_is_never_reported_as_presented() {
+        // The mutation this test exists for: `frame_outcome` answering `Presented`
+        // for an incomplete frame. `EndDraw` reported success in that case too --
+        // a contour the factory refused never reaches it -- so the omission is the
+        // only thing that can say the frame is not worth uploading.
+        assert!(matches!(frame_outcome(true, Ok(())), FrameResult::Failed));
+        assert!(matches!(
+            frame_outcome(false, Ok(())),
+            FrameResult::Presented
+        ));
+        // A lost target still wins, because a retry against it draws nothing.
+        assert!(matches!(
+            frame_outcome(true, Err(RECREATE_TARGET)),
+            FrameResult::Lost
+        ));
+        assert!(matches!(frame_outcome(false, Err(1)), FrameResult::Failed));
     }
 
     #[test]
