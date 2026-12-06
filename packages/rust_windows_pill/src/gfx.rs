@@ -101,7 +101,7 @@ pub(crate) struct Gfx {
     /// which is the same rule a `EndDraw` failure follows. Suppressing rather than
     /// rejecting outright keeps the save/pop bookkeeping balanced, which is what the
     /// `ClipKind::Skipped` pop exists for.
-    unclipped_depth: usize,
+    frame_incomplete: usize,
 }
 
 impl Drop for Gfx {
@@ -202,7 +202,7 @@ impl Gfx {
                 clip_kinds: Vec::new(),
                 layer_masks: Vec::new(),
                 current_transform: Matrix3x2::identity(),
-                unclipped_depth: 0,
+                frame_incomplete: 0,
             })
         }
     }
@@ -251,7 +251,7 @@ impl Gfx {
         self.clip_kinds.clear();
         self.layer_masks.clear();
         self.current_transform = Matrix3x2::identity();
-        self.unclipped_depth = 0;
+        self.frame_incomplete = 0;
         unsafe {
             let rect = RECT {
                 left: 0,
@@ -313,8 +313,8 @@ impl Gfx {
         // clip was holding back, so it is not a frame that reached the screen. Reported
         // after `EndDraw` has run, so a lost target is still told apart from an ordinary
         // failure.
-        let suppressed = self.unclipped_depth > 0;
-        self.unclipped_depth = 0;
+        let suppressed = self.frame_incomplete > 0;
+        self.frame_incomplete = 0;
         unsafe {
             match self.rt.EndDraw(None, None) {
                 Ok(()) if suppressed => FrameResult::Failed,
@@ -357,9 +357,9 @@ impl Gfx {
             }
             // Out of the clip this save was inside. The count is per save, so a
             // restore that closes several clips at once releases them all.
-            self.unclipped_depth = self
-                .unclipped_depth
-                .saturating_sub(state.clip_count.min(self.unclipped_depth));
+            self.frame_incomplete = self
+                .frame_incomplete
+                .saturating_sub(state.clip_count.min(self.frame_incomplete));
         }
     }
 
@@ -420,18 +420,18 @@ impl Gfx {
         let points = outline.points();
         if points.len() < 3 {
             self.clip_kinds.push(ClipKind::Skipped);
-            self.unclipped_depth += 1;
+            self.frame_incomplete += 1;
             return;
         }
         unsafe {
             let Ok(geom) = self.factory.CreatePathGeometry() else {
                 self.clip_kinds.push(ClipKind::Skipped);
-                self.unclipped_depth += 1;
+                self.frame_incomplete += 1;
                 return;
             };
             let Ok(sink) = geom.Open() else {
                 self.clip_kinds.push(ClipKind::Skipped);
-                self.unclipped_depth += 1;
+                self.frame_incomplete += 1;
                 return;
             };
             sink.BeginFigure(vec2(points[0].0, points[0].1), D2D1_FIGURE_BEGIN_FILLED);
@@ -443,12 +443,12 @@ impl Gfx {
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             if sink.Close().is_err() {
                 self.clip_kinds.push(ClipKind::Skipped);
-                self.unclipped_depth += 1;
+                self.frame_incomplete += 1;
                 return;
             }
             let Ok(geom_id2d1) = geom.cast::<ID2D1Geometry>() else {
                 self.clip_kinds.push(ClipKind::Skipped);
-                self.unclipped_depth += 1;
+                self.frame_incomplete += 1;
                 return;
             };
             // Same ownership rule as `clip_rounded_rect`: `PushLayer` borrows the
@@ -494,13 +494,13 @@ impl Gfx {
             else {
                 // Nothing was pushed, so the pop for this clip must be a no-op.
                 self.clip_kinds.push(ClipKind::Skipped);
-                self.unclipped_depth += 1;
+                self.frame_incomplete += 1;
                 return;
             };
 
             let Ok(geom_id2d1) = geom.cast::<ID2D1Geometry>() else {
                 self.clip_kinds.push(ClipKind::Skipped);
-                self.unclipped_depth += 1;
+                self.frame_incomplete += 1;
                 return;
             };
             // `PushLayer` borrows this geometry until the matching `PopLayer`, and
@@ -545,7 +545,7 @@ impl Gfx {
         // be held back for a clip that was never applied. A suppressed frame reports
         // `Failed` at `end_frame`, and the caller keeps the frame owed until a retry
         // draws it with the clip back in place.
-        if self.unclipped_depth > 0 {
+        if self.frame_incomplete > 0 {
             return None;
         }
         unsafe {
@@ -563,20 +563,26 @@ impl Gfx {
     /// reasons (device loss, resource exhaustion) on a call that runs every frame, so a
     /// failure skips the paint instead of panicking: a missing body for one frame is
     /// invisible beside taking the overlay down.
+    /// Build the outline's path and hand it to `paint`, answering whether it drew.
+    ///
+    /// `false` means a native creation failed and nothing was painted. Direct2D does
+    /// *not* report a factory failure from `EndDraw`, so a caller that ignores this
+    /// would let a body-less frame be called `Presented` -- the boundary marked painted,
+    /// and no retry ever asked for. The callers record it in `frame_incomplete`.
     fn with_contour_geometry(
         &self,
         outline: &rust_pill_shared::contour::Contour,
         paint: impl FnOnce(&ID2D1PathGeometry),
-    ) {
+    ) -> bool {
         let points = outline.points();
         if points.len() < 3 {
-            return;
+            return false;
         }
         unsafe {
             let Ok(geom) = self.factory.CreatePathGeometry() else {
-                return;
+                return false;
             };
-            let Ok(sink) = geom.Open() else { return };
+            let Ok(sink) = geom.Open() else { return false };
             // `vec2` takes f64 and narrows inside, which is the one place this module
             // converts: casting at the call site as well produces `f32` arguments for a
             // signature that wants f64.
@@ -589,14 +595,15 @@ impl Gfx {
             // point the contour started from.
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             if sink.Close().is_err() {
-                return;
+                return false;
             }
             paint(&geom);
         }
+        true
     }
 
     pub(crate) fn fill_contour(
-        &self,
+        &mut self,
         outline: &rust_pill_shared::contour::Contour,
         rgba: [f64; 4],
     ) {
@@ -605,13 +612,18 @@ impl Gfx {
         let Some(brush) = self.try_brush(rgba) else {
             return;
         };
-        self.with_contour_geometry(outline, |geom| unsafe {
-            self.rt.FillGeometry(geom, &brush, None);
-        });
+        // The target is read out before the call because `&mut self` is what records a
+        // failed creation, and a closure holding `&self` would borrow it twice.
+        let rt = self.rt.clone();
+        if !self.with_contour_geometry(outline, |geom| unsafe {
+            rt.FillGeometry(geom, &brush, None);
+        }) {
+            self.frame_incomplete += 1;
+        }
     }
 
     pub(crate) fn stroke_contour(
-        &self,
+        &mut self,
         outline: &rust_pill_shared::contour::Contour,
         rgba: [f64; 4],
         width: f64,
@@ -619,14 +631,13 @@ impl Gfx {
         let Some(brush) = self.try_brush(rgba) else {
             return;
         };
-        self.with_contour_geometry(outline, |geom| unsafe {
-            self.rt.DrawGeometry(
-                geom,
-                &brush,
-                width as f32,
-                self.round_stroke_style().as_ref(),
-            );
-        });
+        let rt = self.rt.clone();
+        let style = self.round_stroke_style();
+        if !self.with_contour_geometry(outline, |geom| unsafe {
+            rt.DrawGeometry(geom, &brush, width as f32, style.as_ref());
+        }) {
+            self.frame_incomplete += 1;
+        }
     }
 
     pub(crate) fn fill_rounded_rect(&self, x: f64, y: f64, w: f64, h: f64, r: f64, rgba: [f64; 4]) {
