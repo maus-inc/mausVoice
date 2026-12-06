@@ -2,6 +2,7 @@
   "name": "desktop-voice-activation",
   "description": "Opens Settings > Dictation, scrolls to the Voice activation section, opens the dialog, shows the setup checklist with Behavior disabled, expands the Start phrase accordion in place, opens the inline recorder, cancels it, expands the Stop phrase accordion, then closes the dialog. Recorded against the real app on the mocked Tauri backend.",
   "url": "http://127.0.0.1:1420/dashboard/settings/dictation?previewPopup=hidden",
+  "locale": "en-US",
   "viewport": { "width": 1152, "height": 720 },
   "fps": 30,
   "captureFps": 60,

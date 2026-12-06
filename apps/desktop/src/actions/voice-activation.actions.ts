@@ -150,7 +150,22 @@ export const setVoiceActivationStartPhrase = async (
   phrase: string,
 ): Promise<void> => {
   await updateUserPreferences((preferences) => {
-    preferences.voiceActivationStartPhrase = phrase.trim() || null;
+    const next = phrase.trim() || null;
+    // Reject an invalid pair while enabled. The worker reads the phrases at
+    // start, so persisting one that fails validation would leave the toggle on
+    // with nothing listening on the next launch.
+    if (
+      preferences.voiceActivationEnabled &&
+      validateVoiceActivationPhrases(
+        effectiveVoiceActivationStartPhrase(next),
+        effectiveVoiceActivationStopPhrase(
+          preferences.voiceActivationStopPhrase,
+        ),
+      )
+    ) {
+      return false;
+    }
+    preferences.voiceActivationStartPhrase = next;
   }, saveError());
   await restartVoiceActivationIfEnabled();
 };
@@ -159,7 +174,19 @@ export const setVoiceActivationStopPhrase = async (
   phrase: string,
 ): Promise<void> => {
   await updateUserPreferences((preferences) => {
-    preferences.voiceActivationStopPhrase = phrase.trim() || null;
+    const next = phrase.trim() || null;
+    if (
+      preferences.voiceActivationEnabled &&
+      validateVoiceActivationPhrases(
+        effectiveVoiceActivationStartPhrase(
+          preferences.voiceActivationStartPhrase,
+        ),
+        effectiveVoiceActivationStopPhrase(next),
+      )
+    ) {
+      return false;
+    }
+    preferences.voiceActivationStopPhrase = next;
   }, saveError());
   await restartVoiceActivationIfEnabled();
 };
@@ -543,29 +570,38 @@ export const clearVoiceActivationSamples = async (): Promise<void> => {
   const samples = parseVoiceActivationSamples(
     voiceActivationPreferences()?.voiceActivationSamples,
   );
-  const deletedIds = new Set(samples.map((sample) => sample.id));
-  // Commit the descriptor removal before deleting the files, so a failed save
-  // leaves both the descriptors and the files intact. Filtering by the ids
-  // captured here keeps a clip recorded while the clear runs.
+  if (samples.length === 0) return;
+  const snapshotIds = new Set(samples.map((sample) => sample.id));
+  // Delete the files first and keep the descriptor of any clip that failed, so
+  // a failed delete leaves a visible clip the user can retry instead of an
+  // orphan WAV that no descriptor points at.
+  const results = await Promise.allSettled(
+    samples.map((sample) => getVoiceActivationRepo().deleteSample(sample.id)),
+  );
+  const failedIds = new Set(
+    samples
+      .filter((_, index) => results[index].status === "rejected")
+      .map((sample) => sample.id),
+  );
   await updateUserPreferences((preferences) => {
     const current = parseVoiceActivationSamples(
       preferences.voiceActivationSamples,
     );
+    // Keep clips that failed to delete and clips recorded after the snapshot,
+    // so a clear that races a new recording does not drop its descriptor.
     preferences.voiceActivationSamples = serializeVoiceActivationSamples(
-      current.filter((sample) => !deletedIds.has(sample.id)),
+      current.filter(
+        (sample) => !snapshotIds.has(sample.id) || failedIds.has(sample.id),
+      ),
     );
   }, saveError());
-  await Promise.all(
-    samples.map((sample) =>
-      getVoiceActivationRepo()
-        .deleteSample(sample.id)
-        .catch((error) => {
-          getLogger().warning(
-            `Failed to delete a voice activation sample: ${error}`,
-          );
-        }),
-    ),
-  );
+  if (failedIds.size > 0) {
+    throw new Error(
+      getIntl().formatMessage({
+        defaultMessage: "Could not delete every recording. Please try again.",
+      }),
+    );
+  }
 };
 
 export const loadVoiceActivationSampleAudio = async (

@@ -72,8 +72,8 @@ The parts that do not depend on the engine choice are complete and unit-tested.
 - `platform/audio.rs` gains a native tap. The capture callback hands each block
   to a bounded queue on the audio thread. No idle audio passes through React or
   Tauri events, which is the privacy and overhead requirement in the issue.
-- Migration 101 and the preference row add the opt-in configuration, with voice
-  activation off by default.
+- Migration `102_voice_activation.sql` and the preference row add the opt-in
+  configuration, with voice activation off by default.
 
 ## Data flow once the adapter lands
 

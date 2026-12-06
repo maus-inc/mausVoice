@@ -127,6 +127,17 @@ describe("trimVoiceActivationPhrases", () => {
     );
   });
 
+  it("trims a phrase that contains a dotted capital İ", () => {
+    expect(trimVoiceActivationPhrases("İki draft", "İki", "stop")).toEqual({
+      text: "draft",
+      stopped: false,
+    });
+    expect(trimVoiceActivationPhrases("ship it İki", "never", "İki")).toEqual({
+      text: "ship it",
+      stopped: true,
+    });
+  });
+
   it("does not strip a multi-word phrase from a hyphenated or apostrophized word", () => {
     expect(
       trimVoiceActivationPhrases("foo-bar please", "foo bar", "never"),

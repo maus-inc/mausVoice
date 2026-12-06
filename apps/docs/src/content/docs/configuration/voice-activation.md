@@ -5,14 +5,14 @@ sidebar:
   order: 12
 ---
 
-Voice activation lets you start dictation by speaking a start phrase and stop it by speaking a stop phrase. Both phrases are recognised on this computer. No audio leaves the machine.
+Voice activation lets you start dictation by speaking a start phrase and stop it by speaking a stop phrase. Wake and stop detection run on this computer. Only the dictation audio that follows a match is handled like any other dictation, including a cloud provider if you configured one.
 
 The feature is off by default. Turn it on in **Settings → Dictation → Voice activation**.
 
 ## Before you enable it
 
 - The microphone stays active while voice activation is on. The Voice activation card shows whether it is listening.
-- Recognition runs through the bundled local speech model in the transcription sidecar. It does not use an API provider.
+- Recognition runs through a local speech model in the transcription sidecar. It does not use an API provider.
 - The first enable downloads the SenseVoice model, about 226 MB, and a small voice activity model. The Dictation settings show the model status.
 - The phrases are personal. Choose phrases you do not say in normal speech.
 
@@ -30,7 +30,7 @@ A phrase needs 2 to 64 characters and at least one letter or number. The start a
 
 While voice activation is armed, the app keeps a warm microphone stream and sends it to the local sidecar. The sidecar runs a Silero voice activity detector on the stream. When speech ends, SenseVoice transcribes the segment and returns per-token timestamps, and the app compares the text with your phrases. The timestamps place the phrase boundary on the words themselves, so speech spoken in the same breath is kept. A start match begins the normal dictation path. A stop match ends the session and finalises the transcription.
 
-The spoken phrase is removed from the recording and the transcript, so it does not appear in the text you get back.
+The spoken phrase is removed from the recording and the transcript, so it does not appear in the text you get back. Chunks captured just after the stop phrase can still reach a live streaming provider before the recording is sealed (#432).
 
 ## Accents and languages
 
@@ -54,7 +54,7 @@ Turn voice activation off to test or record, because the worker owns the microph
 
 ## Manage your recordings
 
-Saved samples appear under **Saved recordings**. Each row shows what the model heard, when it was recorded, and its length. Use the play button to replay a clip, the refresh button to record a replacement, and the trash button to delete it. **Delete all** removes every clip after a confirmation.
+Saved samples appear under **Recordings**. Each row shows what the model heard, when it was recorded, and its length. Use the play button to replay a clip, the refresh button to record a replacement, and the trash button to delete it. **Delete all** removes every clip after a confirmation.
 
 When **Keep recordings on this device** is off, new samples are not saved. Clips saved before the phrase changed are marked **Recorded for a different phrase**, so you can replace them.
 
@@ -90,7 +90,13 @@ The Silero detector runs on the CPU while the feature is armed. SenseVoice runs 
 
 ## Supported platforms
 
-Voice activation ships in the Windows, macOS, and Linux builds. The microphone permission steps differ per platform, and the app uses each platform's native audio capture. Supported platforms match the installers the release workflow produces.
+| Platform | Installer | Build workflow |
+| --- | --- | --- |
+| Windows | `.msi` / `.exe` | `.github/workflows/build-desktop.yml` |
+| macOS | `.dmg` | `.github/workflows/build-desktop.yml` |
+| Linux | `.AppImage` / `.deb` | `.github/workflows/build-desktop.yml` |
+
+The microphone permission steps differ per platform, and the app uses each platform's native audio capture. Hardware validation on each platform is still pending, and Linux CI checks do not prove the Windows or macOS capture paths.
 
 ## Troubleshooting
 
@@ -98,5 +104,5 @@ Voice activation ships in the Windows, macOS, and Linux builds. The microphone p
 - **Dictation starts on its own.** Lower the sensitivity or choose a less common start phrase.
 - **The phrase appears in the transcript.** Update to the current version. The phrase is removed from the recording and the transcript.
 - **The card says Unavailable.** Check the microphone permission and that the selected device is connected. The app retries when the device returns and keeps your enabled preference.
-- **A sample is marked Recorded for a different phrase.** The phrase changed after the sample was saved. Record a replacement from the Saved recordings row.
+- **A sample is marked Recorded for a different phrase.** The phrase changed after the sample was saved. Record a replacement from the Recordings row.
 - **Playback sounds like a phone call.** A Bluetooth headset is in its call profile while the microphone is held. Switch to a wired or built-in microphone, or turn voice activation off.

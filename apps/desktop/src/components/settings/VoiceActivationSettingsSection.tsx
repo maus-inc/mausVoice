@@ -678,9 +678,11 @@ const PhrasePractice = ({
   const [error, setError] = useState<string | null>(null);
   const [transientCount, setTransientCount] = useState(0);
 
+  const phraseRef = useRef(phrase);
   // A result belongs to the phrase it was measured against, so clear it when
   // the phrase changes instead of showing a stale verdict.
   useEffect(() => {
+    phraseRef.current = phrase;
     setOutcome(null);
     setError(null);
     setTransientCount(0);
@@ -690,17 +692,20 @@ const PhrasePractice = ({
     (sample) =>
       sample.kind === kind &&
       sampleMatchesPhrase(sample, phrase) &&
-      sample.detected !== false,
+      sample.detected === true,
   ).length;
 
   const run = async () => {
+    const requested = phrase;
     setRunning(true);
     setError(null);
     setOutcome(null);
     try {
-      const result = await testVoiceActivationPhrase(phrase);
+      const result = await testVoiceActivationPhrase(requested);
+      if (phraseRef.current !== requested) return;
       setOutcome({ detected: result.detected, heard: result.heard });
     } catch (cause) {
+      if (phraseRef.current !== requested) return;
       setError(errorText(cause));
     } finally {
       setRunning(false);
@@ -876,7 +881,12 @@ const SavedRecordingRow = ({
           <Trash2 {...settingGlyphProps} />
         </IconButton>
         <Typography variant="caption" color="text.secondary">
-          {(sample.durationMs / 1000).toFixed(1)}s
+          {intl.formatNumber(sample.durationMs / 1000, {
+            style: "unit",
+            unit: "second",
+            unitDisplay: "narrow",
+            maximumFractionDigits: 1,
+          })}
         </Typography>
       </Stack>
       <Typography variant="caption" color="text.secondary" sx={{ pl: 7 }}>
@@ -1052,6 +1062,7 @@ const PhraseInput = ({
   <TextField
     fullWidth
     size="small"
+    error={invalid}
     value={value}
     onChange={(event) => onChange(event.target.value)}
     onBlur={onBlur}
@@ -1737,7 +1748,11 @@ const SetupChecklist = ({
           direction="row"
           sx={{ justifyContent: "space-between", alignItems: "baseline" }}
         >
-          <Typography variant="subtitle2" component="h3">
+          <Typography
+            id="voice-activation-setup-heading"
+            variant="subtitle2"
+            component="h3"
+          >
             <FormattedMessage defaultMessage="Set up voice activation" />
           </Typography>
           <Typography variant="caption" color="text.secondary">
@@ -1749,6 +1764,7 @@ const SetupChecklist = ({
         </Stack>
         <LinearProgress
           variant="determinate"
+          aria-labelledby="voice-activation-setup-heading"
           value={(completed / total) * 100}
           sx={{ mt: 1, height: 6, borderRadius: 3 }}
         />

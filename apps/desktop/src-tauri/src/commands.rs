@@ -13345,6 +13345,9 @@ fn capture_clip(
     let samples = collected
         .lock()
         .map_or_else(|_| Vec::new(), |buffer| buffer.clone());
+    if samples.is_empty() {
+        return Err("the microphone delivered no audio".to_owned());
+    }
     Ok(crate::voice_activation::resample::resample_linear(
         &samples, rate, 16_000,
     ))

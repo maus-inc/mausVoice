@@ -228,7 +228,7 @@ describe("voice activation samples", () => {
 });
 
 describe("clearVoiceActivationSamples", () => {
-  it("saves the descriptor removal before deleting files and keeps a clip added during the clear", async () => {
+  it("deletes files before removing descriptors and keeps a clip added during the clear", async () => {
     const calls: string[] = [];
     mocks.state.userPrefs = {
       voiceActivationRetainSamples: true,
@@ -258,9 +258,9 @@ describe("clearVoiceActivationSamples", () => {
     await clearVoiceActivationSamples();
 
     expect(calls).toEqual([
+      "voice_activation_delete_sample",
+      "voice_activation_delete_sample",
       "save",
-      "voice_activation_delete_sample",
-      "voice_activation_delete_sample",
     ]);
     const saved = JSON.parse(
       (mocks.state.userPrefs as { voiceActivationSamples: string })
