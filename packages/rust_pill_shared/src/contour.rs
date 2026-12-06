@@ -45,8 +45,14 @@ use std::f64::consts::PI;
 /// the worst point is 1.03px in -- 0.96px at 600x400 and 0.43px at 200x100. A rounded
 /// rectangle would be exact already; the contour is kept because the *deformed* pill
 /// needs it, and one geometry serves both so the two cannot disagree about where the
-/// body is. `a_rest_silhouette_stays_within_a_pixel_of_the_true_capsule` holds it
-/// under a pixel, and fails at 2.15px if the count drops to 32.
+/// body is.
+///
+/// `a_rest_silhouette_stays_within_a_pixel_of_the_true_capsule` bounds it at 1.05px,
+/// which is just above the 1.03px measured here rather than a round number: the test is
+/// a regression gate on this density, not a claim of sub-pixel exactness, and 1.03px
+/// *is* over a pixel. Tightening it to 1.0 would fail the current geometry; loosening
+/// it would let the count drop unnoticed. At 32 samples the worst chord is 2.15px, so
+/// the distance between the measurement and the failure is what the assertion buys.
 pub const CONTOUR_SAMPLES: usize = 48;
 
 /// The most a pressed side dents, as a fraction of the body's half-extent on that
@@ -488,9 +494,11 @@ mod tests {
     /// This measures the real deviation rather than a bounds check, which the sampled
     /// polygon passes at any density: the midpoint of a chord across a cap sits inside
     /// the true capsule by `radius * (1 - cos(pi / n))` for `n` segments per half, so
-    /// 48 samples put the rest pill up to a pixel inside its own outline at 120x32. A
-    /// threshold here is what turns "it looks fine" into a number a renderer change has
-    /// to stay under.
+    /// 48 samples put the rest pill 1.03px inside its own outline at 120x32.
+    ///
+    /// The bound is 1.05px and not 1.0px because 1.03px is what the current density
+    /// costs: naming the test after a pixel while asserting more than one would be the
+    /// easy lie, so the number is in the doc comment and the assertion is the gate.
     #[test]
     fn a_rest_silhouette_stays_within_a_pixel_of_the_true_capsule() {
         for (w, h) in [(120.0, 32.0), (200.0, 100.0), (600.0, 400.0)] {

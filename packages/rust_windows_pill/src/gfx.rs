@@ -54,6 +54,46 @@ fn frame_outcome(incomplete: bool, end: std::result::Result<(), i32>) -> FrameRe
     }
 }
 
+/// The frame's tally of paints that were skipped.
+///
+/// Every creation failure in the draw pass -- a clip, a contour, a brush, a gradient --
+/// is a paint that did not happen, and the only way `end_frame` can tell the surface is
+/// not worth presenting is this count. It is a type rather than a bare `Cell` so the
+/// rule is testable without a Direct2D device: failure injection needs a live target,
+/// but "a skip is counted once and an unskipped paint is not" does not.
+#[derive(Debug, Default)]
+struct FrameTally(std::cell::Cell<usize>);
+
+impl FrameTally {
+    /// Record one paint that was skipped. Answers nothing on purpose: a caller that
+    /// could branch on the count would be deciding whether the frame matters, which is
+    /// `frame_outcome`'s job at `end_frame` and nowhere else.
+    fn skip(&self) {
+        self.0.set(self.0.get() + 1);
+    }
+
+    /// How many paints this frame skipped. Read by the test that proves the
+    /// counting rule; production reads [`Self::any`].
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn count(&self) -> usize {
+        self.0.get()
+    }
+
+    /// Clear at the start of a frame.
+    fn reset(&self) {
+        self.0.set(0);
+    }
+
+    /// Give back what a `restore` had counted: see `released_tally`.
+    fn release(&self, released: usize) {
+        self.0.set(self.0.get() - released);
+    }
+
+    fn any(&self) -> bool {
+        self.0.get() > 0
+    }
+}
+
 /// How the fixed drawing canvas maps onto a surface of this size.
 ///
 /// The renderer lays out on a fixed canvas, so a surface that is not canvas-sized
@@ -135,7 +175,7 @@ pub(crate) struct Gfx {
     /// It is a per-frame tally, not a depth: `end_frame` clears it and no `restore`
     /// or `pop` subtracts from it, so a frame cannot talk itself back into looking
     /// complete by closing the clip that failed.
-    frame_incomplete: std::cell::Cell<usize>,
+    frame_incomplete: FrameTally,
 }
 
 impl Drop for Gfx {
@@ -236,7 +276,7 @@ impl Gfx {
                 clip_kinds: Vec::new(),
                 layer_masks: Vec::new(),
                 current_transform: Matrix3x2::identity(),
-                frame_incomplete: std::cell::Cell::new(0),
+                frame_incomplete: FrameTally::default(),
             })
         }
     }
@@ -285,7 +325,7 @@ impl Gfx {
         self.clip_kinds.clear();
         self.layer_masks.clear();
         self.current_transform = Matrix3x2::identity();
-        self.frame_incomplete.set(0);
+        self.frame_incomplete.reset();
         unsafe {
             let rect = RECT {
                 left: 0,
@@ -347,8 +387,8 @@ impl Gfx {
         // clip was holding back, so it is not a frame that reached the screen. Reported
         // after `EndDraw` has run, so a lost target is still told apart from an ordinary
         // failure.
-        let suppressed = self.frame_incomplete.get() > 0;
-        self.frame_incomplete.set(0);
+        let suppressed = self.frame_incomplete.any();
+        self.frame_incomplete.reset();
         // A lost target still outranks an incomplete frame: retrying against it
         // draws nothing at all, so the caller has to rebuild first either way.
         let end = unsafe { self.rt.EndDraw(None, None) }.map_err(|error| error.code().0);
@@ -390,7 +430,7 @@ impl Gfx {
             // clips that *were* applied, so a scope with one applied and one skipped
             // clip lost the skip on exit and the frame reported `Presented`.
             self.frame_incomplete
-                .set(self.frame_incomplete.get() - released_tally(state.clip_count));
+                .release(released_tally(state.clip_count));
         }
     }
 
@@ -485,13 +525,19 @@ impl Gfx {
             // Same ownership rule as `clip_rounded_rect`: `layer_masks` owns the mask
             // for as long as the layer borrows it, and `pop_layer` releases it.
             self.layer_masks.push(geom_id2d1);
-            let params = D2D1_LAYER_PARAMETERS {
+            let mut params = D2D1_LAYER_PARAMETERS {
                 contentBounds: D2D_RECT_F {
                     left: f32::MIN,
                     top: f32::MIN,
                     right: f32::MAX,
                     bottom: f32::MAX,
                 },
+                // Two references, and they need different lifetimes. This one is
+                // handed *to* `PushLayer`, which borrows it rather than taking it, so
+                // the caller still owns it and has to release it -- after the call,
+                // because the parameters must stay valid through it. `layer_masks`
+                // holds the other, and `pop_layer` releases that one when the layer
+                // stops borrowing.
                 geometricMask: ManuallyDrop::new(self.layer_masks.last().cloned()),
                 maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                 maskTransform: Matrix3x2::identity(),
@@ -500,6 +546,11 @@ impl Gfx {
                 layerOptions: D2D1_LAYER_OPTIONS_NONE,
             };
             self.rt.PushLayer(&params, None);
+            // The parameters' own reference, released now that `PushLayer` has
+            // returned. Leaving it to `ManuallyDrop` was the leak: it stops Rust from
+            // releasing the clone, and nothing else does, so every layer leaked one
+            // native geometry and the draw pass opens five a frame.
+            ManuallyDrop::drop(&mut params.geometricMask);
         }
         self.clip_kinds.push(ClipKind::Layer);
         if let Some(s) = self.save_stack.last_mut() {
@@ -535,13 +586,14 @@ impl Gfx {
             // something has to own it for that long: `layer_masks` does, and
             // `pop_layer` releases it when the borrow ends.
             //
-            // The parameters get their own reference, and `ManuallyDrop` stops Rust
-            // from releasing that one -- `PushLayer` took it. What must not happen is
-            // handing over the reference `cast()` took: nothing would release it, so
-            // each layer leaked one native path geometry per frame, and the draw pass
-            // makes five of these calls a frame.
+            // The parameters get their own reference. `ManuallyDrop` is not there to
+            // leak it: it holds the value still while `PushLayer` borrows it, and the
+            // explicit drop below releases it. What must not happen is handing over
+            // the reference `cast()` took: nothing would release that one, so each
+            // layer leaked one native geometry per frame, and the draw pass opens five
+            // a frame.
             self.layer_masks.push(geom_id2d1);
-            let params = D2D1_LAYER_PARAMETERS {
+            let mut params = D2D1_LAYER_PARAMETERS {
                 contentBounds: D2D_RECT_F {
                     left: f32::MIN,
                     top: f32::MIN,
@@ -556,6 +608,9 @@ impl Gfx {
                 layerOptions: D2D1_LAYER_OPTIONS_NONE,
             };
             self.rt.PushLayer(&params, None);
+            // The parameters' own reference, released now that `PushLayer` has
+            // returned; see `clip_contour`.
+            ManuallyDrop::drop(&mut params.geometricMask);
         }
         self.clip_kinds.push(ClipKind::Layer);
         if let Some(s) = self.save_stack.last_mut() {
@@ -571,7 +626,7 @@ impl Gfx {
     /// three-line sequence written out; one function keeps them from drifting.
     fn skip_clip(&mut self) {
         self.clip_kinds.push(ClipKind::Skipped);
-        self.frame_incomplete.set(self.frame_incomplete.get() + 1);
+        self.frame_incomplete.skip();
     }
 
     /// A solid brush, or `None` when it cannot be created.
@@ -588,7 +643,7 @@ impl Gfx {
         // be held back for a clip that was never applied. A suppressed frame reports
         // `Failed` at `end_frame`, and the caller keeps the frame owed until a retry
         // draws it with the clip back in place.
-        if self.frame_incomplete.get() > 0 {
+        if self.frame_incomplete.any() {
             return None;
         }
         // A creation failure is reported by the creating call and never reaches
@@ -603,7 +658,7 @@ impl Gfx {
         } {
             Ok(brush) => Some(brush),
             Err(_) => {
-                self.frame_incomplete.set(self.frame_incomplete.get() + 1);
+                self.frame_incomplete.skip();
                 None
             }
         }
@@ -672,7 +727,7 @@ impl Gfx {
         if !self.with_contour_geometry(outline, |geom| unsafe {
             rt.FillGeometry(geom, &brush, None);
         }) {
-            self.frame_incomplete.set(self.frame_incomplete.get() + 1);
+            self.frame_incomplete.skip();
         }
     }
 
@@ -690,7 +745,7 @@ impl Gfx {
         if !self.with_contour_geometry(outline, |geom| unsafe {
             rt.DrawGeometry(geom, &brush, width as f32, style.as_ref());
         }) {
-            self.frame_incomplete.set(self.frame_incomplete.get() + 1);
+            self.frame_incomplete.skip();
         }
     }
 
@@ -957,12 +1012,17 @@ impl Gfx {
     ) {
         let d2d_stops = d2d_stops(stops);
         unsafe {
-            // Skipped, not fatal: a gradient is paint, and these run every frame.
+            // A gradient is paint, so its failure must not take the frame down -- but
+            // it must still be *counted*. These paths used to `return` silently, unlike
+            // `try_brush`, so the frame was called `Presented` with the gradient
+            // missing and nothing asked for it again. Tallying it makes `end_frame`
+            // report `Failed`, which is what keeps the frame owed.
             let Ok(stop_col) = self.rt.CreateGradientStopCollection(
                 &d2d_stops,
                 D2D1_GAMMA_2_2,
                 D2D1_EXTEND_MODE_CLAMP,
             ) else {
+                self.frame_incomplete.skip();
                 return;
             };
             let Ok(brush) = self.rt.CreateLinearGradientBrush(
@@ -1050,12 +1110,17 @@ impl Gfx {
                 })
                 .collect();
 
-            // Skipped, not fatal: a gradient is paint, and these run every frame.
+            // A gradient is paint, so its failure must not take the frame down -- but
+            // it must still be *counted*. These paths used to `return` silently, unlike
+            // `try_brush`, so the frame was called `Presented` with the gradient
+            // missing and nothing asked for it again. Tallying it makes `end_frame`
+            // report `Failed`, which is what keeps the frame owed.
             let Ok(stop_col) = self.rt.CreateGradientStopCollection(
                 &d2d_stops,
                 D2D1_GAMMA_2_2,
                 D2D1_EXTEND_MODE_CLAMP,
             ) else {
+                self.frame_incomplete.skip();
                 return;
             };
             let Ok(brush) = self.rt.CreateLinearGradientBrush(
@@ -1092,12 +1157,17 @@ impl Gfx {
             .collect();
         let d2d_stops = d2d_stops(&stops);
         unsafe {
-            // Skipped, not fatal: a gradient is paint, and these run every frame.
+            // A gradient is paint, so its failure must not take the frame down -- but
+            // it must still be *counted*. These paths used to `return` silently, unlike
+            // `try_brush`, so the frame was called `Presented` with the gradient
+            // missing and nothing asked for it again. Tallying it makes `end_frame`
+            // report `Failed`, which is what keeps the frame owed.
             let Ok(stop_col) = self.rt.CreateGradientStopCollection(
                 &d2d_stops,
                 D2D1_GAMMA_2_2,
                 D2D1_EXTEND_MODE_CLAMP,
             ) else {
+                self.frame_incomplete.skip();
                 return;
             };
             let Ok(brush) = self.rt.CreateRadialGradientBrush(
@@ -1274,6 +1344,33 @@ mod tests {
         assert_eq!(released_tally(0), 0);
         assert_eq!(released_tally(1), 0);
         assert_eq!(released_tally(5), 0);
+    }
+
+    #[test]
+    fn a_skipped_paint_is_counted_and_an_unskipped_one_is_not() {
+        // The mutation this guards: a creation failure that returns without tallying.
+        // Three gradient paths did exactly that -- they were the only painters left
+        // that could fail silently -- so the frame reported `Presented` with the
+        // gradient missing and nothing asked for it again. Failure injection needs a
+        // live Direct2D target; the rule that a skip is counted does not.
+        let tally = FrameTally::default();
+        assert_eq!(tally.count(), 0);
+        assert!(!tally.any(), "a fresh frame is complete");
+        tally.skip();
+        assert_eq!(tally.count(), 1);
+        assert!(
+            tally.any(),
+            "one skipped paint is enough to withhold the frame"
+        );
+        tally.skip();
+        assert_eq!(tally.count(), 2);
+        // A restored clip gives its own skip back and must not take another's.
+        tally.release(1);
+        assert_eq!(tally.count(), 1);
+        // And the next frame starts clean rather than inheriting this one.
+        tally.reset();
+        assert_eq!(tally.count(), 0);
+        assert!(!tally.any());
     }
 
     #[test]

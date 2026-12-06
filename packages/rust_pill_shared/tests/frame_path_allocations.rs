@@ -247,11 +247,39 @@ fn building_the_body_plan_does_not_touch_the_allocator() {
         "building the body plan allocated {allocations} times"
     );
     // The rig's per-frame advance and its travel sample are on the same path.
+    //
+    // Settled against one side *first*, then flipped to the other side inside the
+    // measurement. Held at `NONE` the whole time, as this did, only the lean spring
+    // ever moves and an allocation added to the depth handoff would pass: the handoff
+    // is the part that has to pick a new side and start a spring on it.
     let mut rig = BoundaryRig::default();
-    rig.set_target(WindowContact::NONE);
+    let left = WindowContact {
+        depth_x: 0.7,
+        depth_y: 0.0,
+        toward_x: -1,
+        toward_y: 0,
+    };
+    rig.set_target(left);
+    for _ in 0..400 {
+        rig.advance(200.0, FRAME_DT, false);
+    }
+    let settled = rig.influence();
+    assert!(
+        settled.depth_x > 0.6,
+        "the fixture needs a settled contact before it switches sides: {settled:?}"
+    );
     let allocations = allocations_during(|| {
         for index in 0..200 {
             let step = index as f64;
+            // Halfway through, the contact crosses to the opposite side. `needs_frame`
+            // reads this as a change even though the depth is unchanged, which is the
+            // path a `NONE` target never took.
+            if index == 100 {
+                rig.set_target(WindowContact {
+                    toward_x: 1,
+                    ..left
+                });
+            }
             rig.note_travel(step, step, FRAME_DT);
             rig.advance(200.0, FRAME_DT, false);
         }
@@ -259,5 +287,10 @@ fn building_the_body_plan_does_not_touch_the_allocator() {
     assert_eq!(
         allocations, 0,
         "advancing the boundary rig allocated {allocations} times"
+    );
+    assert_eq!(
+        rig.influence().toward_x,
+        1,
+        "the side switch never took: the measurement is not exercising the handoff"
     );
 }

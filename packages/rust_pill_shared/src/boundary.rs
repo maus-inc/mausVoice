@@ -1838,11 +1838,17 @@ impl BoundaryRig {
             self.reduced.set(true);
             let target = self.target.get();
             self.last_seen.set(target);
-            // The side goes with the depth. Both are painted without a spring here, so
-            // whatever this branch pins is what the user sees -- and a latch left on the
-            // previous side means the next full-motion frame paints *that* side at
-            // near-full depth before travelling to the one on screen. The user would
-            // see the new side, then a reversal, then the new side again.
+            // The side goes with the depth, but what that costs is worth stating
+            // precisely, because it is easy to describe the wrong bug here.
+            //
+            // Under the preference the contour does not dent at all: `calm` pins both
+            // scales to 1.0, and `engaged_depths` refuses to hand out a depth unless a
+            // scale actually moved. What the user sees is the border lift and the
+            // contact ring. So a stale latch paints no dent on the wrong side -- the
+            // cost lands on the *next* full-motion frame, which reads this latch, paints
+            // the old side at near-full depth, and then travels to the one on screen.
+            // That is the reversal the user sees, and it is one frame of it, not a
+            // wrong-side dent while the preference is on.
             self.painted_toward.set((target.toward_x, target.toward_y));
             self.depth_x.set(target.depth_x);
             self.depth_x_vel.set(0.0);
@@ -3736,11 +3742,16 @@ mod tests {
 
     #[test]
     fn reduced_motion_moves_the_painted_side_with_the_contact() {
-        // Reduced motion pins the depth and paints it directly, so whatever side the
-        // rig has latched is the side the user sees. Left on the previous side, the
-        // first full-motion frame after the preference is turned off reports *that*
-        // side at near-full depth before travelling to the one on screen: the user
-        // sees the new side, then a reversal, then the new side again.
+        // Under reduced motion the shape does not move -- `calm` pins the scales, so no
+        // depth is engaged and the contour stays at rest; only the border and ring
+        // carry the indication. The latch still has to move with the contact, because
+        // it is what the first *full-motion* frame reads: left on the previous side,
+        // that frame reports the old side at near-full depth and then travels to the one
+        // on screen, and the user sees the new side, a reversal, and the new side again.
+        //
+        // So this test asserts the latch, not a painted dent. There is no dent to
+        // assert under the preference; the defect is one frame long and starts when the
+        // preference is turned off.
         let (pill, window) = crossing_left_edge(24.0);
         let right = window_contact(pill, Some(WindowCover::of(window)), MONITOR);
         assert_ne!(right.toward_x, 0, "the fixture needs a real contact");

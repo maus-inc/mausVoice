@@ -31,8 +31,11 @@ edge, and it is the settle target and the target of the return.
 
 Both gaps are conditional on there being room for them. An axis needs one gap
 per exposed side -- `2 * EDGE_REST_GAP` when both are desk edges, one when
-only one is -- and when the work area is shorter than that the line cannot
-exist, so `rest_axis_between_edges` and the drag map fall back to the hard
+only one is -- and what has to hold that much room is not the work area but the
+**span the pill's origin can move in**, the work area deflated by the pill's
+footprint. A 200px work area holding a 190px pill leaves a 10px span; with both
+sides exposed that is less than the 24px two gaps need, so the line cannot
+exist and `rest_axis_between_edges` and the drag map fall back to the hard
 clamp. The pill can then sit at the work-area origin, or travel to it, with no
 gap at all. A pill that reaches the edge of a small work area is therefore
 correct behaviour, not a regression: verify the gaps on a display with room
