@@ -133,7 +133,7 @@ describe("ElasticSlider thumb fill", () => {
     expect(light?.level1).not.toBe(dark?.level1);
 
     for (const palette of [light!, dark!]) {
-      expect(elasticSliderThumbFill({ palette } as never)).toBe(palette.level1);
+      expect(elasticSliderThumbFill({ palette })).toBe(palette.level1);
       expect(palette.level1.toLowerCase()).not.toBe("#ffffff");
     }
   });
