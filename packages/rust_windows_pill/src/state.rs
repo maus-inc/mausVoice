@@ -322,7 +322,14 @@ pub(crate) struct PillState {
     /// next presentation. Without the retry the window stays at the new size while
     /// the surface keeps the old one, and the next frame presents the old size and
     /// resizes the window back.
-    pub(crate) pending_surface: Cell<Option<(i32, i32)>>,
+    /// The surface's recovery state: the pending size, the lost size and the scale.
+    ///
+    /// Kept as one value from the shared crate rather than as loose cells, because the
+    /// invariants that matter are all "this request does not outlive the frame that
+    /// satisfied it", and they cannot be stated one cell at a time. The mutation that
+    /// made them visible -- a rebuild that left the request standing, or a resize that
+    /// left the loss standing -- is now a failing test in `rust_pill_shared::surface`.
+    pub(crate) surface: std::cell::RefCell<rust_pill_shared::surface::SurfaceRecovery>,
     /// The work area the saved position was clamped into, kept so a pill whose
     /// panel is unplugged remaps from the geometry it was saved against rather
     /// than from the survivor it happens to be nearest to.

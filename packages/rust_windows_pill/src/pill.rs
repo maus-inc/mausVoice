@@ -36,13 +36,6 @@ const TOPMOST_REASSERT_INTERVAL: Duration = Duration::from_secs(2);
 
 thread_local! {
     static STATE: RefCell<Option<PillState>> = const { RefCell::new(None) };
-    /// The size of a target that was lost, while it is still being rebuilt.
-    ///
-    /// A device loss is detected inside the frame's borrow and cannot be repaired
-    /// there, so the size has to outlive that borrow. It is `None` in the ordinary
-    /// case, and holding it means "paint is owed and the surface to paint on does
-    /// not exist yet".
-    static LOST_SURFACE: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
     static GFX: RefCell<Option<Gfx>> = const { RefCell::new(None) };
     static RECEIVER: RefCell<Option<Receiver<InMessage>>> = const { RefCell::new(None) };
     static QUIT: Cell<bool> = const { Cell::new(false) };
@@ -320,7 +313,7 @@ fn rebase_grab_for_scale(state: &PillState, scale: f64) {
 /// one. Every frame presents the surface's own dimensions, so the next frame would
 /// resize the window back and nothing would ask for the new allocation again.
 fn retry_pending_surface(state: &PillState) {
-    let Some((width, height)) = state.pending_surface.get() else {
+    let Some((width, height)) = state.surface.borrow().pending() else {
         return;
     };
     let applied = GFX.with(|gfx| {
@@ -331,7 +324,9 @@ fn retry_pending_surface(state: &PillState) {
     let Some(scale) = applied else {
         return;
     };
-    state.pending_surface.set(None);
+    // The shared state spends the request and mirrors the scale in one step, so the
+    // two cannot drift the way they did when the clear and the set were separate.
+    state.surface.borrow_mut().resize_applied(scale);
     rebase_grab_for_scale(state, scale);
     state.content_scale.set(scale);
     state.dirty.set(true);
@@ -439,12 +434,11 @@ unsafe fn on_wm_dpichanged(hwnd: HWND, lparam: LPARAM) -> LRESULT {
             // Mirrored from the target rather than assumed, so a resize that was
             // refused leaves the state describing the surface that still exists.
             if let Some(scale) = applied {
-                // The target the earlier frame reported lost has just been resized
-                // successfully, so the loss is over. Left standing, the next tick
-                // rebuilds at the size recorded when it was lost and replaces this
-                // target, and the surface then disagrees with the scale and the hit
-                // test built from it.
-                LOST_SURFACE.with(|cell| cell.set(None));
+                // The shared state spends the request and ends any loss the earlier
+                // frame recorded: the target it was waiting to rebuild has just been
+                // resized, so leaving the loss standing would have the next tick
+                // rebuild at the lost size and replace this target.
+                state.surface.borrow_mut().resize_applied(scale);
                 rebase_grab_for_scale(state, scale);
                 state.content_scale.set(scale);
                 // The window and its surface are the new size but the presented
@@ -457,7 +451,7 @@ unsafe fn on_wm_dpichanged(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                 // The window keeps the suggested size while the surface keeps the
                 // old one, and the next frame presents the old size and resizes the
                 // window back. The frame loop retries this size before presenting.
-                state.pending_surface.set(Some((w, h)));
+                state.surface.borrow_mut().resize_refused((w, h));
             }
             if let Some(areas) = enumerate_work_areas_with_identity() {
                 if reconcile_display_layout(hwnd, state, &areas) {
@@ -964,14 +958,11 @@ fn write_due_drag_position(hwnd: HWND, state: &PillState) {
 fn paint_frame(hwnd: HWND) {
     maybe_reassert_topmost(hwnd, Instant::now());
 
-    // The size a resize is waiting to apply, read here because the rebuild below
-    // needs it: with no target there is nothing for `retry_pending_surface` to
-    // resize, so it leaves the request standing, and the rebuild is what makes it
-    // applicable.
-    let mut pending = None;
+    // The pending size is applied first, and read from the state rather than copied:
+    // with no target there is nothing to resize, so the request stands, and the rebuild
+    // below is what makes it applicable.
     STATE.with(|s| {
         if let Some(ref state) = *s.borrow() {
-            pending = state.pending_surface.get();
             retry_pending_surface(state);
         }
     });
@@ -979,12 +970,20 @@ fn paint_frame(hwnd: HWND) {
     // A device loss whose rebuild also failed waits for this: the draw block only
     // runs while a `Gfx` exists, so a failed rebuild undone by clearing the slot
     // would never be retried by anything.
-    retry_lost_surface(pending);
+    STATE.with(|s| {
+        if let Some(ref state) = *s.borrow() {
+            retry_lost_surface(state);
+        }
+    });
     if let Some(size) = draw_if_needed(hwnd) {
-        // The attempt is made now, on this tick, and a failure is kept for the
-        // next one -- see `retry_lost_surface`.
-        LOST_SURFACE.with(|cell| cell.set(Some(size)));
-        retry_lost_surface(None);
+        // The attempt is made now, on this tick, and a failure is kept for the next
+        // one -- see `retry_lost_surface`.
+        STATE.with(|s| {
+            if let Some(ref state) = *s.borrow() {
+                state.surface.borrow_mut().target_lost(size);
+                retry_lost_surface(state);
+            }
+        });
     }
 }
 
@@ -1055,103 +1054,28 @@ fn draw_and_present(hwnd: HWND, gfx: &mut Gfx, state: &PillState) -> Option<(i32
 /// top of every tick until it succeeds. Without this, one device loss with a
 /// failed rebuild left the pill permanently invisible: the window stayed up and
 /// kept its input region with nothing painted in it.
-fn retry_lost_surface(pending: Option<(i32, i32)>) {
-    let Some(lost) = LOST_SURFACE.with(Cell::take) else {
+fn retry_lost_surface(state: &PillState) {
+    let Some(lost) = state.surface.borrow().lost_size() else {
         return;
     };
-    let (width, height) = rebuild_size(lost, pending);
-    match Gfx::new(width, height) {
+    let size = state.surface.borrow().rebuild_size(lost);
+    match Gfx::new(size.0, size.1) {
         Ok(rebuilt) => {
             let scale = rebuilt.content_scale();
             GFX.with(|g| *g.borrow_mut() = Some(rebuilt));
-            // The new target is the size that was asked for, so the request is
-            // spent. Leaving it set made `rebuild_size` prefer a stale pending size
-            // over the size the *next* loss reports, and it left a request that
-            // `retry_pending_surface` would apply again to nothing.
-            //
-            // The scale and the grabbed point are rebased here for the same reason
-            // the resize path does it: a rebuild at the pending size means the DPI
-            // changed while the rebuild was failing, and nothing else runs before
-            // the next frame presents with the new target.
-            STATE.with(|s| {
-                if let Some(ref state) = *s.borrow() {
-                    state.pending_surface.set(None);
-                    rebase_grab_for_scale(state, scale);
-                    state.content_scale.set(scale);
-                    state.dirty.set(true);
-                }
-            });
+            // The shared state retires the size this rebuild used and mirrors the
+            // scale, so the request cannot outlive the frame that spent it. The grab
+            // is rebased here for the same reason the resize path does it: a rebuild
+            // at the pending size means the DPI changed while the rebuild was failing,
+            // and nothing else runs before the next frame presents.
+            state.surface.borrow_mut().rebuild_succeeded(size, scale);
+            rebase_grab_for_scale(state, scale);
+            state.content_scale.set(scale);
+            state.dirty.set(true);
         }
-        // Put the *parked* size back, not the one this attempt used: a pending
-        // resize is still pending, and `retry_pending_surface` is what applies it
-        // once a target exists again.
-        Err(_) => LOST_SURFACE.with(|cell| cell.set(Some(lost))),
-    }
-}
-
-/// The size a rebuilt target should take.
-///
-/// A surface that was lost keeps the size it was drawn at, but that is not
-/// necessarily the size wanted now: a DPI change or a layout change can arrive
-/// while the rebuild is failing, and it lands in `pending_surface` because there
-/// is no target to resize. Rebuilding at the parked size would then hand back a
-/// target for a window that no longer exists, and the frames until the pending
-/// resize is applied would be drawn at the old scale.
-///
-/// The pending size wins when there is one. It is the newer request, and applying
-/// it here means the first frame after recovery is already right.
-fn rebuild_size(lost: (i32, i32), pending: Option<(i32, i32)>) -> (i32, i32) {
-    pending.unwrap_or(lost)
-}
-
-#[cfg(test)]
-mod recovery_tests {
-    use super::*;
-
-    /// A pending resize that a rebuild already applied must not survive it.
-    ///
-    /// The frame tick reads `pending_surface` and hands it to `retry_pending_surface`
-    /// on every tick. A rebuild that succeeds at the pending size leaves both the size
-    /// and the slot, so the next tick would try to resize the fresh target to a size it
-    /// already has, and a later loss would rebuild at that stale size instead of the
-    /// one it reports.
-    ///
-    /// This pins the invariant the fix relies on, because the two functions that hold
-    /// it need a `Gfx`, and `Gfx` needs a Direct2D device: `retry_lost_surface`'s
-    /// success arm must clear both, and the resize path must clear the lost size.
-    #[test]
-    fn a_rebuild_retires_the_size_it_used() {
-        let source = include_str!("pill.rs");
-        let success = source
-            .find("let scale = rebuilt.content_scale();")
-            .expect("the rebuild still reads the new scale");
-        let arm = &source[success..success + 1200];
-        assert!(
-            arm.contains("state.pending_surface.set(None);"),
-            "a rebuild that used the pending size has to retire it"
-        );
-        assert!(
-            arm.contains("rebase_grab_for_scale(state, scale);")
-                && arm.contains("state.content_scale.set(scale);"),
-            "and it has to synchronize the scale and the grab before presenting"
-        );
-
-        let resize = source
-            .find("if let Some(scale) = applied {")
-            .expect("the resize path still mirrors the applied scale");
-        let resize_arm = &source[resize..resize + 700];
-        assert!(
-            resize_arm.contains("LOST_SURFACE.with(|cell| cell.set(None));"),
-            "a resize of the parked target ends the loss; otherwise the next tick \
-             rebuilds at the lost size and replaces it"
-        );
-    }
-
-    /// The size a rebuild should take, in the order the pending request defines.
-    #[test]
-    fn a_rebuild_prefers_the_newer_pending_size() {
-        assert_eq!(rebuild_size((600, 300), Some((800, 400))), (800, 400));
-        assert_eq!(rebuild_size((600, 300), None), (600, 300));
+        // The loss is kept rather than dropped, or the pill stays invisible: the draw
+        // block is skipped entirely while the slot is empty.
+        Err(_) => state.surface.borrow_mut().rebuild_failed(),
     }
 }
 
@@ -1205,10 +1129,10 @@ fn poll_display_layout(hwnd: HWND, state: &PillState) {
     if window_scale > 0.0 && (window_scale - state.content_scale.get()).abs() > 0.001 {
         let mut client = RECT::default();
         if unsafe { GetClientRect(hwnd, &mut client) }.is_ok() {
-            state.pending_surface.set(Some((
-                client.right - client.left,
-                client.bottom - client.top,
-            )));
+            state
+                .surface
+                .borrow_mut()
+                .resize_refused((client.right - client.left, client.bottom - client.top));
             retry_pending_surface(state);
         }
     }
@@ -2943,7 +2867,7 @@ fn initial_state(
         saved_y: Cell::new(restored.map_or(0, |origin| origin.1)),
         saved_display_id: Cell::new(restored_display_id),
         pending_restore: Cell::new(pending_restore),
-        pending_surface: Cell::new(None),
+        surface: std::cell::RefCell::new(rust_pill_shared::surface::SurfaceRecovery::default()),
         saved_work_area: Cell::new(restored_work_area.unwrap_or_else(|| {
             rust_pill_shared::edge::MonitorRect::without_id(0.0, 0.0, 0.0, 0.0)
         })),

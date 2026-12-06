@@ -28,6 +28,7 @@ pub mod restore;
 pub mod review_key;
 pub mod spring;
 pub mod stage_label;
+pub mod surface;
 pub mod text_fit;
 
 use std::cell::{Cell, RefCell};
