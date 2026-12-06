@@ -50,11 +50,11 @@ export type ElasticSliderProps = {
 export const THUMB_CENTER_TRANSFORM = "translate(-50%, -50%)";
 
 /** Track and rail height, and the height they grow to under the pointer. */
-export const ELASTIC_TRACK_HEIGHT = 4;
-export const ELASTIC_TRACK_HOVER_HEIGHT = 6;
+const ELASTIC_TRACK_HEIGHT = 4;
+const ELASTIC_TRACK_HOVER_HEIGHT = 6;
 /** Thumb diameter, and the ring drawn around it. */
 export const ELASTIC_THUMB_SIZE = 16;
-export const ELASTIC_THUMB_RING = 2;
+const ELASTIC_THUMB_RING = 2;
 
 /**
  * The colour the track and the thumb ring are drawn with.
@@ -113,7 +113,7 @@ export const elasticSliderHalo = (chromeRgb: string): ElasticSliderHalo => ({
 });
 
 /** Hairline under the thumb, the only shadow the control needs. */
-export const ELASTIC_THUMB_SHADOW = "0 1px 3px rgba(0, 0, 0, 0.25)";
+const ELASTIC_THUMB_SHADOW = "0 1px 3px rgba(0, 0, 0, 0.25)";
 
 /** Builds the MUI Slider `sx` for the ElasticSlider look. */
 export const buildElasticSliderSx = (
@@ -222,6 +222,94 @@ export const buildElasticSliderValueLabelSx = (
  *
  * Interaction contract: local state during drag, `onCommit` on release.
  */
+/** The slider's colours, resolved once per render from the active scheme. */
+const elasticSliderPaint = (theme: Theme) => ({
+  accentFill: elasticSliderAccent(theme),
+  rail: theme.vars?.palette.level3 ?? theme.palette.level3,
+  thumbFill: elasticSliderThumbFill(theme),
+  // `rgba(var(--app-palette-chromeRgb), a)` resolves per active scheme, so one
+  // declaration serves both. The resolved value is the fallback for an
+  // environment rendered without CSS variables, which is what the jsdom tests
+  // do.
+  halo: elasticSliderHalo(
+    theme.vars?.palette.chromeRgb ?? theme.palette.chromeRgb,
+  ),
+  // The bubble is the app's inverted ink chip, the same pair its tooltips use.
+  bubble: theme.vars?.palette.text.primary ?? theme.palette.text.primary,
+  bubbleText:
+    theme.vars?.palette.background.paper ?? theme.palette.background.paper,
+});
+
+/** Everything the commit queue needs from the component, named once. */
+type CommitQueueWiring = {
+  value: number;
+  mountedRef: React.RefObject<boolean>;
+  draggingRef: React.RefObject<boolean>;
+  savedValueRef: React.RefObject<number>;
+  onCommitRef: React.RefObject<(value: number) => void | Promise<void>>;
+  onChangeDisplayRef: React.RefObject<((value: number) => void) | undefined>;
+  setDragValue: (value: number) => void;
+  setSettled: React.Dispatch<React.SetStateAction<number>>;
+};
+
+/**
+ * The save side of the slider, created on first use.
+ *
+ * This was inline in the component and made it the most complex function in the
+ * file. Pulling it out is not cosmetic: the rollback rule (ignore a settle that
+ * belongs to a superseded interaction, or one that lands while the person is
+ * still dragging) is the part most likely to be broken by a later edit, so it
+ * now sits in one named place with its own refs.
+ */
+const useSliderCommitQueue = ({
+  value,
+  mountedRef,
+  draggingRef,
+  savedValueRef,
+  onCommitRef,
+  onChangeDisplayRef,
+  setDragValue,
+  setSettled,
+}: CommitQueueWiring) => {
+  const interactionRef = useRef(0);
+  const commitQueueRef = useRef<SliderCommitQueue | null>(null);
+
+  useEffect(() => {
+    savedValueRef.current = value;
+  });
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [mountedRef]);
+
+  return () => {
+    commitQueueRef.current ??= createSliderCommitQueue({
+      runCommit: (nextValue) => onCommitRef.current(nextValue),
+      onRollback: (interaction) => {
+        if (
+          !mountedRef.current ||
+          interaction !== interactionRef.current ||
+          draggingRef.current
+        ) {
+          return;
+        }
+        const saved = savedValueRef.current;
+        setDragValue(saved);
+        onChangeDisplayRef.current?.(saved);
+      },
+      onSettled: () => {
+        if (mountedRef.current) {
+          setSettled((count) => count + 1);
+        }
+      },
+    });
+    return commitQueueRef.current;
+  };
+};
+
 export const ElasticSlider = ({
   value,
   onCommit,
@@ -249,59 +337,18 @@ export const ElasticSlider = ({
   const onCommitRef = useRef(onCommit);
   const onChangeDisplayRef = useRef(onChangeDisplay);
   const interactionRef = useRef(0);
-  const commitQueueRef = useRef<SliderCommitQueue | null>(null);
-
-  useEffect(() => {
-    savedValueRef.current = value;
-    onCommitRef.current = onCommit;
-    onChangeDisplayRef.current = onChangeDisplay;
+  const getCommitQueue = useSliderCommitQueue({
+    value,
+    mountedRef,
+    draggingRef,
+    savedValueRef,
+    onCommitRef,
+    onChangeDisplayRef,
+    setDragValue,
+    setSettled,
   });
 
-  const getCommitQueue = () => {
-    commitQueueRef.current ??= createSliderCommitQueue({
-      runCommit: (nextValue) => onCommitRef.current(nextValue),
-      onRollback: (interaction) => {
-        if (
-          !mountedRef.current ||
-          interaction !== interactionRef.current ||
-          draggingRef.current
-        ) {
-          return;
-        }
-        const saved = savedValueRef.current;
-        setDragValue(saved);
-        onChangeDisplayRef.current?.(saved);
-      },
-      onSettled: () => {
-        if (mountedRef.current) {
-          setSettled((count) => count + 1);
-        }
-      },
-    });
-    return commitQueueRef.current;
-  };
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const accentFill = elasticSliderAccent(theme);
-  const rail = theme.vars?.palette.level3 ?? theme.palette.level3;
-  const thumbFill = elasticSliderThumbFill(theme);
-  // `rgba(var(--app-palette-chromeRgb), a)` resolves per active scheme, so one
-  // declaration serves both. The resolved value is the fallback for an
-  // environment rendered without CSS variables, which is what the jsdom tests
-  // do.
-  const halo = elasticSliderHalo(
-    theme.vars?.palette.chromeRgb ?? theme.palette.chromeRgb,
-  );
-  // The bubble is the app's inverted ink chip, the same pair its tooltips use.
-  const bubble = theme.vars?.palette.text.primary ?? theme.palette.text.primary;
-  const bubbleText =
-    theme.vars?.palette.background.paper ?? theme.palette.background.paper;
+  const paint = elasticSliderPaint(theme);
 
   useEffect(() => {
     if (!draggingRef.current && getCommitQueue().getPendingCount() === 0) {
@@ -366,8 +413,13 @@ export const ElasticSlider = ({
         }}
         sx={
           [
-            buildElasticSliderSx(accentFill, rail, thumbFill, halo),
-            buildElasticSliderValueLabelSx(bubble, bubbleText),
+            buildElasticSliderSx(
+              paint.accentFill,
+              paint.rail,
+              paint.thumbFill,
+              paint.halo,
+            ),
+            buildElasticSliderValueLabelSx(paint.bubble, paint.bubbleText),
           ] as SxProps<Theme>
         }
       />

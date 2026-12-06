@@ -37,27 +37,84 @@ type AddTermDialogProps = {
  * group and both fields carry a visible label: a placeholder disappears the
  * moment the person types and then nothing said which half was the original.
  */
-export const AddTermDialog = ({
+/** The two halves of a replacement rule, with the arrow that reads between them. */
+const ReplacementFields = ({
+  sourceValue,
+  destinationValue,
+  onSourceChange,
+  onDestinationChange,
+}: {
+  sourceValue: string;
+  destinationValue: string;
+  onSourceChange: (value: string) => void;
+  onDestinationChange: (value: string) => void;
+}) => {
+  const intl = useIntl();
+  return (
+    <Stack spacing={1.5}>
+      <TextField
+        autoFocus
+        fullWidth
+        label={<FormattedMessage defaultMessage="Original term" />}
+        placeholder={intl.formatMessage({ defaultMessage: "What you say" })}
+        value={sourceValue}
+        onChange={(e) => onSourceChange(e.target.value)}
+      />
+      <Stack
+        direction="row"
+        spacing={1}
+        sx={{
+          alignItems: "center",
+          justifyContent: "center",
+          color: "text.secondary",
+        }}
+      >
+        <ArrowDown size={16} strokeWidth={1.9} aria-hidden />
+        <Typography variant="body2" color="text.secondary">
+          <FormattedMessage defaultMessage="becomes" />
+        </Typography>
+      </Stack>
+      <TextField
+        fullWidth
+        label={<FormattedMessage defaultMessage="Replacement term" />}
+        placeholder={intl.formatMessage({
+          defaultMessage: "How it is written",
+        })}
+        value={destinationValue}
+        onChange={(e) => onDestinationChange(e.target.value)}
+      />
+    </Stack>
+  );
+};
+
+/**
+ * The Add term form's state and save rule.
+ *
+ * It lives beside the dialog rather than inside it because the rule has three
+ * branches (which mode, whether both fields are filled, whether anything was
+ * pasted) and mixing them into the markup made a single function the most
+ * complex one in the file. The dialog keeps only layout.
+ */
+const useAddTermForm = ({
   open,
   onClose,
   onAddGlossaryTerms,
   onAddReplacement,
-}: AddTermDialogProps) => {
-  const intl = useIntl();
-  const titleId = useDialogTitleId();
-  const replacementId = useId();
+}: Pick<
+  AddTermDialogProps,
+  "open" | "onClose" | "onAddGlossaryTerms" | "onAddReplacement"
+>) => {
   const [isReplacement, setIsReplacement] = useState(false);
   const [glossaryText, setGlossaryText] = useState("");
   const [sourceValue, setSourceValue] = useState("");
   const [destinationValue, setDestinationValue] = useState("");
 
   useEffect(() => {
-    if (open) {
-      setIsReplacement(false);
-      setGlossaryText("");
-      setSourceValue("");
-      setDestinationValue("");
-    }
+    if (!open) return;
+    setIsReplacement(false);
+    setGlossaryText("");
+    setSourceValue("");
+    setDestinationValue("");
   }, [open]);
 
   const glossaryTerms = useMemo(
@@ -69,13 +126,15 @@ export const AddTermDialog = ({
     [glossaryText],
   );
 
-  const canSave = isReplacement
-    ? sourceValue.trim().length > 0 && destinationValue.trim().length > 0
-    : glossaryTerms.length > 0;
+  const canSave = hasSavableTerm({
+    isReplacement,
+    source: sourceValue,
+    destination: destinationValue,
+    glossaryCount: glossaryTerms.length,
+  });
 
-  const handleSave = useCallback(() => {
+  const save = useCallback(() => {
     if (!canSave) return;
-
     if (isReplacement) {
       onAddReplacement(sourceValue.trim(), destinationValue.trim());
     } else {
@@ -92,6 +151,59 @@ export const AddTermDialog = ({
     onAddGlossaryTerms,
     onClose,
   ]);
+
+  return {
+    isReplacement,
+    setIsReplacement,
+    glossaryText,
+    setGlossaryText,
+    sourceValue,
+    setSourceValue,
+    destinationValue,
+    setDestinationValue,
+    glossaryTerms,
+    canSave,
+    save,
+  };
+};
+
+/**
+ * Whether the current input can be saved.
+ *
+ * A replacement needs both halves, because one half alone would rewrite every
+ * occurrence into nothing. A glossary can take one or many terms, and blank
+ * lines are dropped rather than counted.
+ */
+const hasSavableTerm = ({
+  isReplacement,
+  source,
+  destination,
+  glossaryCount,
+}: {
+  isReplacement: boolean;
+  source: string;
+  destination: string;
+  glossaryCount: number;
+}) => {
+  if (!isReplacement) return glossaryCount > 0;
+  return source.trim().length > 0 && destination.trim().length > 0;
+};
+
+export const AddTermDialog = ({
+  open,
+  onClose,
+  onAddGlossaryTerms,
+  onAddReplacement,
+}: AddTermDialogProps) => {
+  const intl = useIntl();
+  const titleId = useDialogTitleId();
+  const replacementId = useId();
+  const form = useAddTermForm({
+    open,
+    onClose,
+    onAddGlossaryTerms,
+    onAddReplacement,
+  });
 
   return (
     <Dialog
@@ -110,7 +222,7 @@ export const AddTermDialog = ({
           variant="body2"
           sx={{ color: "text.secondary", textWrap: "pretty" }}
         >
-          {isReplacement ? (
+          {form.isReplacement ? (
             <FormattedMessage defaultMessage="Replace one word or phrase with another whenever mausVoice hears it." />
           ) : (
             <FormattedMessage defaultMessage="Add words mausVoice should expect, so it spells names and jargon the way you do. Add multiple terms at once by putting each on a new line." />
@@ -121,8 +233,8 @@ export const AddTermDialog = ({
           sx={{ mt: 2, ml: 0, width: "100%" }}
           control={
             <Switch
-              checked={isReplacement}
-              onChange={(_, checked) => setIsReplacement(checked)}
+              checked={form.isReplacement}
+              onChange={(_, checked) => form.setIsReplacement(checked)}
               slotProps={{ input: { "aria-labelledby": replacementId } }}
             />
           }
@@ -143,42 +255,13 @@ export const AddTermDialog = ({
         />
 
         <Box sx={{ mt: 2.5 }}>
-          {isReplacement ? (
-            <Stack spacing={1.5}>
-              <TextField
-                autoFocus
-                fullWidth
-                label={<FormattedMessage defaultMessage="Original term" />}
-                placeholder={intl.formatMessage({
-                  defaultMessage: "What you say",
-                })}
-                value={sourceValue}
-                onChange={(e) => setSourceValue(e.target.value)}
-              />
-              <Stack
-                direction="row"
-                spacing={1}
-                sx={{
-                  alignItems: "center",
-                  justifyContent: "center",
-                  color: "text.secondary",
-                }}
-              >
-                <ArrowDown size={16} strokeWidth={1.9} aria-hidden />
-                <Typography variant="body2" color="text.secondary">
-                  <FormattedMessage defaultMessage="becomes" />
-                </Typography>
-              </Stack>
-              <TextField
-                fullWidth
-                label={<FormattedMessage defaultMessage="Replacement term" />}
-                placeholder={intl.formatMessage({
-                  defaultMessage: "How it is written",
-                })}
-                value={destinationValue}
-                onChange={(e) => setDestinationValue(e.target.value)}
-              />
-            </Stack>
+          {form.isReplacement ? (
+            <ReplacementFields
+              sourceValue={form.sourceValue}
+              destinationValue={form.destinationValue}
+              onSourceChange={form.setSourceValue}
+              onDestinationChange={form.setDestinationValue}
+            />
           ) : (
             <TextField
               autoFocus
@@ -190,8 +273,8 @@ export const AddTermDialog = ({
               placeholder={intl.formatMessage({
                 defaultMessage: "Enter a term",
               })}
-              value={glossaryText}
-              onChange={(e) => setGlossaryText(e.target.value)}
+              value={form.glossaryText}
+              onChange={(e) => form.setGlossaryText(e.target.value)}
             />
           )}
         </Box>
@@ -204,13 +287,13 @@ export const AddTermDialog = ({
         <Button
           variant="contained"
           startIcon={<Check size={18} strokeWidth={1.9} aria-hidden />}
-          onClick={handleSave}
-          disabled={!canSave}
+          onClick={form.save}
+          disabled={!form.canSave}
         >
-          {!isReplacement && glossaryTerms.length > 1 ? (
+          {!form.isReplacement && form.glossaryTerms.length > 1 ? (
             <FormattedMessage
               defaultMessage="Add {count} terms"
-              values={{ count: glossaryTerms.length }}
+              values={{ count: form.glossaryTerms.length }}
             />
           ) : (
             <FormattedMessage defaultMessage="Add" />
