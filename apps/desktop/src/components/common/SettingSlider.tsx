@@ -1,6 +1,5 @@
 import { Box, Stack, Typography } from "@mui/material";
 import { type ReactNode, useEffect, useId, useState } from "react";
-import { FormattedMessage } from "react-intl";
 import { ElasticSlider } from "./ElasticSlider";
 
 export type SettingSliderProps = {
@@ -119,8 +118,3 @@ export const SettingSlider = ({
     </Stack>
   );
 };
-
-/** The one-line explanation the dim slider carries under its track. */
-export const DimSliderCaption = () => (
-  <FormattedMessage defaultMessage="At 100% the rest of your audio plays at its normal level." />
-);
