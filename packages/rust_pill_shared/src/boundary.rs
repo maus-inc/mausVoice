@@ -3682,7 +3682,6 @@ mod tests {
     /// trailing side enters, then decays. The right-hand arm is not an inverted
     /// formula -- it measures the trailing overlap -- and this test pins both directions
     /// so the next reader does not have to re-derive it.
-    #[test]
     /// A window the probe caught in a corner cannot shape the pill, and saying so is
     /// what lets the platform walk keep looking behind it.
     #[test]
@@ -3705,6 +3704,7 @@ mod tests {
         assert!(reaches_pill(pill, enclosing));
     }
 
+    #[test]
     fn both_horizontal_edges_measure_the_same_way() {
         let window = rect(0.0, 0.0, 400.0, 600.0);
         let band = 50.0;

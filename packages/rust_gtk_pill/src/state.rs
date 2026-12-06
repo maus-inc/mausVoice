@@ -226,6 +226,19 @@ pub(crate) struct PillState {
     // `dragging` arms, so neither flag alone can answer "is the button still
     // down?" — which is what hover needs to stay pinned.
     pub(crate) pointer_down: Cell<bool>,
+    /// Whether the press that is ending began on the pill body.
+    ///
+    /// `pointer_down` cannot answer this at release time. The missed-release backstop
+    /// polls the live button mask, so it can see the button up after the X server has
+    /// processed the release but before GDK dispatches it -- and it clears
+    /// `pointer_down` on the way. The queued release then reaches `finish_release` with
+    /// the flag already false, `release_is_a_click` skips the slop test for that case,
+    /// and a body flick that travelled past the slop runs the click handler at its
+    /// endpoint.
+    ///
+    /// Latched at the press, next to the press origin the slop test already reads, so
+    /// the release decides with what the gesture had rather than with what survived.
+    pub(crate) press_began_on_body: Cell<bool>,
 
     // Scratch buffer for the evenly-resampled ring perimeter. Owned by the
     // state so the render path reuses one allocation across frames.

@@ -276,6 +276,10 @@ fn on_reset_position(
 ) {
     state_tick.dragging.set(false);
     state_tick.pointer_down.set(false);
+    // These handlers end a gesture without `clear_pointer_pin`, so the press latch
+    // is cleared here as well: a cancelled press must not leave it set for the next
+    // release to read.
+    state_tick.press_began_on_body.set(false);
     state_tick.long_press_active.set(false);
     state_tick.long_press_elapsed.set(0.0);
     state_tick.drag_cancelled.set(true);
@@ -348,6 +352,10 @@ fn on_forget_position(ack: Option<u64>, state_tick: &Rc<PillState>, win_tick: &g
     // first; a drag started after the clear still saves normally.
     state_tick.dragging.set(false);
     state_tick.pointer_down.set(false);
+    // These handlers end a gesture without `clear_pointer_pin`, so the press latch
+    // is cleared here as well: a cancelled press must not leave it set for the next
+    // release to read.
+    state_tick.press_began_on_body.set(false);
     state_tick.long_press_active.set(false);
     state_tick.drag_cancelled.set(true);
     state_tick.x11_release_persisted.set(true);
@@ -966,6 +974,7 @@ fn begin_press(
         persist_drag_position(window, state);
     }
     state.pointer_down.set(true);
+    state.press_began_on_body.set(true);
     state.long_press_active.set(true);
     state.long_press_elapsed.set(0.0);
     state.long_press_start_x.set(x);
@@ -995,8 +1004,15 @@ fn finish_release(state: &Rc<PillState>, window: &gtk::Window, x: f64, y: f64) {
     // only after `is_on_pill_at` passes, the same branch that sets
     // `pointer_down`. A press on a control (Pause, the style selector) never
     // writes it, so it would still hold the previous body press or the `(0, 0)`
-    // initial value. Read the flag before `clear_pointer_pin` clears it.
-    let began_on_body = state.pointer_down.get();
+    // initial value.
+    //
+    // It is read from the latch, not from `pointer_down`. The missed-release
+    // backstop polls the live button mask, so it can see the button up after the X
+    // server processed the release but before GDK dispatches it, and it clears
+    // `pointer_down` on the way. Reading the live flag here would then say "this was
+    // not a body press", which skips the slop test -- and a body flick that travelled
+    // past the slop would run the click at its endpoint.
+    let began_on_body = state.press_began_on_body.get();
     // End the gesture and persist the dropped position (if still dragging)
     // through the shared teardown, so the button-release path and the frame-tick
     // missed-release backstop cannot drift apart.
@@ -1275,6 +1291,7 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         drag_label_t: Cell::new(0.0),
         drag_label_velocity: Cell::new(0.0),
         pointer_down: Cell::new(false),
+        press_began_on_body: Cell::new(false),
         ring_points: RefCell::new(Vec::new()),
         drag_cursor_x: Cell::new(0.0),
         drag_cursor_y: Cell::new(0.0),
@@ -1962,6 +1979,10 @@ fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
     state.long_press_active.set(false);
     state.long_press_elapsed.set(0.0);
     state.pointer_down.set(false);
+    // The latch names the press that just ended. Clearing it here means a control
+    // press that never runs `begin_press` -- the selector, the Pause button -- reads
+    // `false` at its release instead of inheriting the previous body press.
+    state.press_began_on_body.set(false);
     // The hand is only held while the pill is. Every path that ends a gesture
     // runs through here, including the frame-tick backstop that no release
     // event reaches, so the cursor cannot be left closed. The next motion, or

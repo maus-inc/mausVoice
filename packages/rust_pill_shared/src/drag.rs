@@ -868,12 +868,40 @@ impl DragController {
                     (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y),
                     frame.edge_work,
                 );
-                // The edge map can expand distances inside its transition.
-                // Preserve the glide cap in displayed coordinates as well.
-                let (dx, dy) = bounded_glide(mapped.0 - self.settle_x, mapped.1 - self.settle_y);
-                let clamped = frame
-                    .bounds
-                    .clamp_point(self.settle_x + dx, self.settle_y + dy);
+                // The edge map can expand distances inside its transition, so the
+                // cap is applied again in displayed coordinates. It is applied to the
+                // *glide* alone, though, not to the edge correction riding on it.
+                //
+                // The correction is mandatory: `rest_point` is what puts the drop on
+                // the resting line, and a cap that scaled it would land the pill inside
+                // the gap the drag map promises it will never rest in. The two parts
+                // are separable -- `raw` is the glided point and `mapped` is where the
+                // edge map moved it -- so the correction is measured off the vector
+                // and only what is left over is capped.
+                let correction = (mapped.0 - raw.0, mapped.1 - raw.1);
+                let budget = (SETTLE_MAX_GLIDE - correction.0.hypot(correction.1)).max(0.0);
+                let glide = (raw.0 - self.settle_x, raw.1 - self.settle_y);
+                let glide_distance = glide.0.hypot(glide.1);
+                let glide = if glide_distance > budget {
+                    let scale = if glide_distance > 0.0 {
+                        budget / glide_distance
+                    } else {
+                        0.0
+                    };
+                    (glide.0 * scale, glide.1 * scale)
+                } else {
+                    glide
+                };
+                // `rest_point` again rather than adding `correction` back by hand: a
+                // capped glide can cross into a different edge's transition, and the
+                // map is the answer, not the delta it happened to apply this time.
+                let mapped = rest_point(
+                    self.settle_x + glide.0,
+                    self.settle_y + glide.1,
+                    (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y),
+                    frame.edge_work,
+                );
+                let clamped = frame.bounds.clamp_point(mapped.0, mapped.1);
                 self.settle_target = Some(clamped);
                 // Critical damping alone cannot prevent overshoot when the
                 // launch velocity exceeds the distance remaining to the cap.
@@ -1348,6 +1376,70 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A drop that is already inside the resting gap must still land on the resting
+    /// line when the glide uses the whole budget.
+    ///
+    /// The finding's case: held a few px from the left edge, flung straight down. The
+    /// downward part of the glide is optional and cappable; the leftward correction is
+    /// not -- it is what `rest_point` promises, and the settle saves whatever position
+    /// it completes on, so the next show starts there. One cap over the sum scaled the
+    /// correction by the same factor as the glide and left the pill short of the line.
+    ///
+    /// The shortfall is sub-pixel at the cap, which is why nothing looked broken: the
+    /// vector is only just over 160 when it is rescaled. The invariant is what the test
+    /// pins, and it is exact.
+    #[test]
+    fn a_vertical_fling_from_inside_the_gap_still_rests_on_the_line() {
+        let mut drag = DragController::new();
+        // Grab the pill's top-left, held at the left edge: `rest_point` answers the
+        // resting gap for x, which is a 12px correction nothing may scale.
+        drag.begin_drag(0.0, 0.0, 0.0, 500.0, 0.0);
+        let mut frame = DragFrame {
+            pointer_x: 0.0,
+            pointer_y: 500.0,
+            now: 0.0,
+            dt: FRAME_DT,
+            bounds: DragBounds {
+                min_x: 0.0,
+                min_y: 0.0,
+                max_x: 1920.0,
+                max_y: 1080.0,
+            },
+            held: true,
+            reduced_motion: false,
+            edge_work: Some(EdgeWork::all(1920.0, 1080.0)),
+        };
+        drag.advance(&frame);
+        // Straight down fast enough that the glide alone wants the whole cap.
+        frame.pointer_y = 500.0 + 4000.0 * FRAME_DT;
+        frame.now = FRAME_DT;
+        let released_at = drag.advance(&frame);
+        drag.end_drag(frame.now);
+        frame.held = false;
+        let mut landed = None;
+        for _ in 0..240 {
+            frame.now += FRAME_DT;
+            let out = drag.advance(&frame);
+            if out.settled {
+                landed = Some(out);
+                break;
+            }
+        }
+        let out = landed.expect("the settle must complete");
+        let gap = crate::edge::EDGE_REST_GAP;
+        assert!(
+            (out.x - gap).abs() < 1e-9,
+            "the drop must land exactly on the resting line, got x={} (gap {gap})",
+            out.x
+        );
+        // The optional glide is still capped, measured from where it was released.
+        let travelled = (out.x - released_at.x).hypot(out.y - released_at.y);
+        assert!(
+            travelled <= SETTLE_MAX_GLIDE + 1e-6,
+            "the glide must stay capped, travelled {travelled}"
+        );
     }
 
     #[test]
