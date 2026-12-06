@@ -331,6 +331,22 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
       expect(input.hallucinationFilterEnabled).toBe(false);
   });
 
+  it("keeps the language the recording was started in for every request", async () => {
+    // The whole-recording fallback runs after the pill was freed, so reading the
+    // store there would use whatever language the next recording selected.
+    const session = makeSession();
+    await session.onRecordingStart(RATE, undefined, {
+      dictationLanguage: "fr",
+    });
+    streamRecording(recording);
+
+    await session.finalize({ samples: recording, sampleRate: RATE });
+
+    expect(mocks.transcribeAudio).toHaveBeenCalled();
+    for (const [input] of mocks.transcribeAudio.mock.calls)
+      expect(input.dictationLanguage).toBe("fr");
+  });
+
   it("keeps an empty filtered span instead of reviving dropped segments", async () => {
     mocks.transcribeAudio.mockResolvedValue({
       rawTranscript: "   ",

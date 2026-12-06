@@ -24,6 +24,14 @@ export type ReviewedTranscriptPersistenceInput = {
 
 export type HandleTranscriptParams = {
   rawTranscript: string;
+  /**
+   * The language this recording was transcribed in, as captured by the take.
+   *
+   * Finalization reads it from here instead of the live preference: a take that
+   * outlives the pill can finish after the user changed the language for the
+   * next recording, and the transcript it holds was produced in the old one.
+   */
+  languageCode?: string | null;
   processedTranscript?: string | null;
   serverPostProcessMetadata?: PostProcessMetadata;
   toneId: string | null;

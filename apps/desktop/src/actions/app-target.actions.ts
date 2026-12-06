@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { AppTarget, Nullable } from "@maus-inc/types";
+import { AppTarget, Nullable, StylingMode } from "@maus-inc/types";
 import { getRec } from "@maus-inc/utilities";
 import { getAppTargetRepo, getStorageRepo } from "../repos";
 import { AppTargetUpsertParams } from "../repos/app-target.repo";
@@ -10,7 +10,6 @@ import { normalizeAppTargetId } from "../utils/apptarget.utils";
 import { createMutationQueue } from "../utils/mutation-queue";
 import { getEffectiveStylingMode } from "../utils/feature.utils";
 import { getLogger } from "../utils/log.utils";
-import { orNull } from "../utils/nullable.utils";
 import { buildAppIconPath, decodeBase64Icon } from "../utils/storage.utils";
 import {
   getActiveManualToneIds,
@@ -125,53 +124,125 @@ type AppTargetChanges = Partial<
   >
 >;
 
-/** The row's stored fields, with a change layered on top. */
-const upsertParamsFor = (
-  target: AppTarget,
+type AppTargetWriteOptions = {
+  /** Skip the write when the row already holds this value. */
+  skipWhenUnchanged?: keyof AppTargetChanges;
+  /**
+   * Asked inside the queued write, after the reconcile and before the persist.
+   *
+   * A deferred write belongs to the take that asked for it. If that take is
+   * cancelled while the write waits its turn, the row it would store is the
+   * choice of a recording nobody wants, and the app may already hold the choice
+   * of the recording that started after it.
+   */
+  isCancelled?: () => boolean;
+  /**
+   * Skip the write when the row no longer matches what the caller acted on.
+   *
+   * A guard that says no is a kept promise: the row it would have written is
+   * already the one the caller wanted gone.
+   */
+  guard?: (existing: AppTarget) => boolean;
+  /**
+   * A dependency the write needs at the time it runs. A dependency that is gone
+   * is a failed save, not a guard that skips the row.
+   */
+  canWrite?: () => boolean;
+};
+
+/**
+ * Whether the row already holds the value this write would store.
+ *
+ * Compared at the write, not at the request: see `skipWhenUnchanged`.
+ */
+const alreadyHolds = (
+  existing: AppTarget,
+  changes: AppTargetChanges,
+  field: keyof AppTargetChanges,
+): boolean => (existing[field] ?? null) === (changes[field] ?? null);
+
+/**
+ * The row as the upsert takes it, with this change applied.
+ *
+ * The binding defaults are why this is destructuring rather than six `?? null`
+ * expressions: the command wants null for an absent value, and a default says
+ * that once, where the fields are named, instead of leaving six copies of the
+ * same fallback in the row write's path.
+ */
+const toUpsertRow = (
+  {
+    id,
+    name,
+    toneId = null,
+    iconPath = null,
+    pasteKeybind = null,
+    insertionMethod = null,
+    typingSpeedMs = null,
+  }: AppTarget,
   changes: AppTargetChanges,
 ): AppTargetUpsertParams => ({
-  id: target.id,
-  name: target.name,
-  toneId: orNull(target.toneId),
-  iconPath: orNull(target.iconPath),
-  pasteKeybind: orNull(target.pasteKeybind),
-  insertionMethod: orNull(target.insertionMethod),
-  typingSpeedMs: orNull(target.typingSpeedMs),
+  id,
+  name,
+  toneId,
+  iconPath,
+  pasteKeybind,
+  insertionMethod,
+  typingSpeedMs,
   ...changes,
 });
 
-const reportUnknownAppTarget = () => {
-  showErrorSnackbar(
-    getIntl().formatMessage({
-      defaultMessage: "This app is not registered.",
-    }),
-  );
+/**
+ * Apply one change to an app target row, inside the write queue.
+ *
+ * Named rather than inlined so the queue call site says only what it does --
+ * enqueue this write -- and this function says what the write is: reconcile
+ * against the store, refuse an unregistered app, skip a value the row already
+ * holds, otherwise persist the row with the change applied.
+ */
+const writeAppTargetRow = async (
+  id: string,
+  changes: AppTargetChanges,
+  { skipWhenUnchanged, isCancelled, guard, canWrite }: AppTargetWriteOptions,
+  lease: LocalDataWriteLease,
+): Promise<boolean> => {
+  await reconcileAppTarget(id, lease);
+  if (isCancelled?.()) return false;
+  const existing = getRec(getAppState().appTargetById, id);
+  if (!existing) {
+    showErrorSnackbar(
+      getIntl().formatMessage({
+        defaultMessage: "This app is not registered.",
+      }),
+    );
+    return false;
+  }
+  if (canWrite && !canWrite()) return false;
+  if (guard && !guard(existing)) return true;
+  if (skipWhenUnchanged && alreadyHolds(existing, changes, skipWhenUnchanged)) {
+    return false;
+  }
+  await persistAppTarget(toUpsertRow(existing, changes), lease);
+  return true;
 };
 
-const alwaysWrite = () => true;
-
+/**
+ * Queue one change to an app target row.
+ *
+ * `skipWhenUnchanged` is answered in `writeAppTargetRow`, against the row as it
+ * stands when the queued write runs, not against whatever the caller read when
+ * it asked. Two takes can save the same app's style out of order: the later one
+ * compares against the row the earlier one has just written, not against the
+ * snapshot it took at its own stop, which is why this cannot live at the call
+ * site. The same reason applies to `isCancelled`.
+ */
 const updateAppTarget = (
   id: string,
   changes: AppTargetChanges,
-  // A guarded write decides inside the queued task, against the row as it is
-  // then, so a value written while the task waited is not overwritten.
-  guard: (existing: AppTarget) => boolean = alwaysWrite,
-  // A dependency the write needs at the time it runs. A dependency that is gone
-  // is a failed save, not a guard that skips the row.
-  canWrite: () => boolean = alwaysWrite,
+  options: AppTargetWriteOptions = {},
 ): Promise<boolean> =>
-  enqueueAppTargetWrite(async (lease) => {
-    await reconcileAppTarget(id, lease);
-    const existing = getRec(getAppState().appTargetById, id);
-    if (!existing) {
-      reportUnknownAppTarget();
-      return false;
-    }
-    if (!canWrite()) return false;
-    if (!guard(existing)) return true;
-    await persistAppTarget(upsertParamsFor(existing, changes), lease);
-    return true;
-  });
+  enqueueAppTargetWrite((lease) =>
+    writeAppTargetRow(id, changes, options, lease),
+  );
 
 const showAppTargetSaveError = () => {
   showErrorSnackbar(
@@ -191,7 +262,7 @@ export const setAppTargetTone = async (
   const toneExists = (): boolean =>
     toneId == null || getRec(getAppState().toneById, toneId) != null;
   try {
-    return await updateAppTarget(id, { toneId }, alwaysWrite, toneExists);
+    return await updateAppTarget(id, { toneId }, { canWrite: toneExists });
   } catch (error) {
     console.error("Failed to update app target tone", error);
     showAppTargetSaveError();
@@ -220,7 +291,10 @@ export const clearDeletedToneAssignments = async (
       updateAppTarget(
         target.id,
         { toneId: null },
-        (existing) => existing.toneId != null && toneIds.has(existing.toneId),
+        {
+          guard: (existing) =>
+            existing.toneId != null && toneIds.has(existing.toneId),
+        },
       ).catch((error: unknown) => {
         console.error("Failed to clear a deleted app target style", error);
         showAppTargetSaveError();
@@ -229,6 +303,29 @@ export const clearDeletedToneAssignments = async (
     ),
   );
   return results.every(Boolean);
+};
+
+/**
+ * Write a tone only if the row does not already hold it.
+ *
+ * The check is made inside the queued write, against the row as it stands then.
+ */
+const setAppTargetToneIfChanged = async (
+  id: string,
+  toneId: string | null,
+  isCancelled?: () => boolean,
+): Promise<boolean> => {
+  try {
+    return await updateAppTarget(
+      id,
+      { toneId },
+      { skipWhenUnchanged: "toneId", isCancelled },
+    );
+  } catch (error) {
+    console.error("Failed to update app target tone", error);
+    showAppTargetSaveError();
+    return false;
+  }
 };
 
 export const setAppTargetPasteKeybind = async (
@@ -414,22 +511,39 @@ export const loadManualStyleForCurrentApp = async (): Promise<void> => {
  *   ACTIVE utterance, not the saved default.
  * - Never read from any start-time snapshot here. Doing so would silently
  *   revert the user's mid-recording switch.
+ * - A caller whose write is deferred past the stop passes the selection it
+ *   captured at stop. Reading the live selection later would give this take's
+ *   app the tone the user picked for the recording that started after it.
  *
  * Returns the persistence promise (already error-logged, never rejects)
  * so callers can await it; fire-and-forget callers are unaffected.
  */
 export const saveManualStyleForApp = async (
   appTarget: AppTarget,
+  /** The manual selection at stop; the live one when the call is not deferred. */
+  manualToneId: string | null = getManuallySelectedToneId(getAppState()),
+  /**
+   * The styling mode the utterance stopped in; the live one when the call is
+   * not deferred. A take passes its own, so a switch made while it finalizes
+   * cannot decide whether its style is saved.
+   */
+  stylingMode: StylingMode = getEffectiveStylingMode(getAppState()),
+  /**
+   * Live cancellation of the take this save belongs to, if the save is deferred
+   * behind its finalize. A cancelled take must not write its selection over the
+   * one the next recording has already saved for the same app.
+   */
+  isCancelled?: () => boolean,
 ): Promise<void> => {
-  if (getEffectiveStylingMode(getAppState()) !== "manual") {
+  if (stylingMode !== "manual") {
     return;
   }
 
-  const manualToneId = getManuallySelectedToneId(getAppState());
-  if (manualToneId === (appTarget.toneId ?? null)) {
-    return;
-  }
-  await setAppTargetTone(appTarget.id, manualToneId).catch((error) => {
+  await setAppTargetToneIfChanged(
+    appTarget.id,
+    manualToneId,
+    isCancelled,
+  ).catch((error) => {
     getLogger().verbose(`Failed to save app style: ${error}`);
   });
 };

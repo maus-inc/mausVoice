@@ -34,7 +34,14 @@ import {
   KEYBOARD_LAYOUT_LANGUAGE,
   mapDictationLanguageToWhisperLanguage,
 } from "../utils/language.utils";
-import { encodeRecordedAudio } from "../utils/recorded-audio.utils";
+import {
+  encodeRecordedAudio,
+  toSampleBuffer,
+} from "../utils/recorded-audio.utils";
+import {
+  recordDictationLifecycle,
+  type DictationLifecycleTrace,
+} from "../utils/dictation-lifecycle";
 import { orNull } from "../utils/nullable.utils";
 import { withTimeout } from "../utils/timeout.utils";
 import { getLogger } from "../utils/log.utils";
@@ -70,7 +77,7 @@ import {
   getMyEffectiveUserId,
   getMyUserName,
   loadMyEffectiveDictationLanguage,
-  resolveKeyboardDictationLanguage,
+  resolveConcreteDictationLanguage,
 } from "../utils/user.utils";
 import {
   measureFastStyleTruncation,
@@ -433,7 +440,7 @@ const resolveDictationLanguage = async (
   // preference, so the retranscribe dialog cannot be answered with the
   // language the preference happens to hold.
   if (override === KEYBOARD_LAYOUT_LANGUAGE) {
-    return resolveKeyboardDictationLanguage();
+    return resolveConcreteDictationLanguage(KEYBOARD_LAYOUT_LANGUAGE);
   }
   const language = override ?? getMyDictationLanguage(state);
   return language === KEYBOARD_LAYOUT_LANGUAGE
@@ -1341,6 +1348,12 @@ export type StoreTranscriptionInput = {
   remoteStatus?: "sent" | "received" | null;
   remoteDeviceId?: string | null;
   trace?: PipelineTrace | null;
+  /**
+   * Lifecycle trace of the utterance this row belongs to. The write runs after
+   * the stop handoff, so its steps are marked on the trace it was handed rather
+   * than on whichever recording is current when the queue reaches it.
+   */
+  lifecycle?: DictationLifecycleTrace | null;
   /** Captured when the utterance ended, not when the background write runs. */
   createdAt?: string;
   /**
@@ -1394,13 +1407,14 @@ const persistAudioSnapshot = async (
   samples: number[] | Float32Array,
   sampleRate: number,
   lease: LocalDataWriteLease,
+  lifecycle: DictationLifecycleTrace | null | undefined,
 ): Promise<TranscriptionAudioSnapshot | undefined> => {
   try {
     // Raw-body invoke: the samples cross IPC as packed f32 bytes with the id
     // in a header, the same framing `stop_recording` uses on the way out. A
     // JSON number array of this size costs hundreds of milliseconds to
     // serialize on long dictations and sits directly on the save path.
-    return await withLocalDataWrite(
+    const snapshot = await withLocalDataWrite(
       () =>
         invoke<TranscriptionAudioSnapshot>(
           "store_transcription_audio",
@@ -1409,6 +1423,8 @@ const persistAudioSnapshot = async (
         ),
       lease,
     );
+    recordDictationLifecycle(lifecycle, "audio-snapshot-saved");
+    return snapshot;
   } catch (error) {
     getLogger().error("Failed to persist audio snapshot", error);
     return undefined;
@@ -1533,12 +1549,14 @@ const buildTranscriptionRecord = ({
 const persistTranscription = async (
   transcription: Transcription,
   lease: LocalDataWriteLease,
+  lifecycle: DictationLifecycleTrace | null | undefined,
 ): Promise<Transcription | null> => {
   try {
     const stored = await getTranscriptionRepo().createTranscription(
       transcription,
       lease,
     );
+    recordDictationLifecycle(lifecycle, "history-row-created");
     produceAppState((draft) => {
       draft.transcriptionById[stored.id] = stored;
       const existingIds = draft.transcriptions.transcriptionIds.filter(
@@ -1546,6 +1564,7 @@ const persistTranscription = async (
       );
       draft.transcriptions.transcriptionIds = [stored.id, ...existingIds];
     }, lease);
+    recordDictationLifecycle(lifecycle, "history-row-registered");
     return stored;
   } catch (error) {
     getLogger().error("Failed to store transcription", error);
@@ -1821,13 +1840,13 @@ const getAudioSnapshotLossWarning = (input: {
   return null;
 };
 
-/** A copy of the recorded samples, in the shape the snapshot command takes. */
-const snapshotSamples = (plan: StorePlan): number[] | Float32Array => {
-  // A payload that decoded without samples still needs a writable snapshot, and
-  // `slice` copies a Float32Array into another Float32Array, so no boxed
-  // number[] is allocated on the way to `encodeRecordedAudio`, which packs the
-  // samples into f32 bytes either way.
-  return plan.input.audio.samples?.slice() ?? [];
+/** The recorded samples, in the shape the snapshot command takes. */
+const snapshotSamples = (plan: StorePlan): Float32Array => {
+  // A typed array is what the History queue already copied, and it is what
+  // `encodeRecordedAudio` wants. A plain number array costs a boxed copy of
+  // every sample plus an element-by-element coercion in the encoder, on the
+  // thread that has to answer the next pill click.
+  return toSampleBuffer(plan.input.audio.samples);
 };
 
 /**
@@ -1854,6 +1873,7 @@ const prepareStoreAudio = async (
         snapshotSamples(plan),
         rate,
         plan.lease,
+        plan.input.lifecycle,
       )
     : undefined;
   const audioLossWarning = getAudioSnapshotLossWarning({
@@ -1895,11 +1915,11 @@ const schedulePostSaveWork = (
 };
 
 /**
- * A row the store refused. Housekeeping is deliberately not awaited: the pill
- * goes idle as soon as the transcript is inserted, so it accepts clicks while
- * the stop path is still unwinding; a click in that gap is taken natively and
- * then dropped. A sweep that hangs would hold the session locked for as long as
- * it takes, so it runs on its own.
+ * A row the store refused. Housekeeping is deliberately not awaited: a sweep
+ * that hangs would hold the write lease for as long as it takes, so it runs on
+ * its own and the failed row is already accounted for. A pill click cannot land
+ * during it, because the stop gate stays held until the stop has finished
+ * unwinding and the pill is not told idle before that.
  */
 const abandonStoredRow = (
   plan: StorePlan,
@@ -1926,7 +1946,11 @@ const persistStoredRow = async (
     createdAt: input.createdAt ?? dayjs().toISOString(),
     createdByUserId: getMyEffectiveUserId(plan.state),
   });
-  const storedTranscription = await persistTranscription(transcription, lease);
+  const storedTranscription = await persistTranscription(
+    transcription,
+    lease,
+    input.lifecycle,
+  );
   if (!storedTranscription) {
     return abandonStoredRow(plan, audioSnapshot);
   }
@@ -2000,6 +2024,10 @@ const storeTranscriptionWithWriteLease = async (
 export const storeTranscription = async (
   input: StoreTranscriptionInput,
 ): Promise<StoreTranscriptionOutput> => {
+  // The queued job starts here, which is the moment the stop path stopped
+  // waiting for it. Recording it separates queue wait from native write time in
+  // a lifecycle trace.
+  recordDictationLifecycle(input.lifecycle, "history-persist-started");
   const releaseWrite = beginLocalDataWrite();
   if (!releaseWrite) return { transcription: null, wordCount: 0 };
 

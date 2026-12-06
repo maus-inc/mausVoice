@@ -153,31 +153,50 @@ export const getMyDictationLanguage = (state: AppState): string => {
 };
 
 /**
- * The language of the keyboard the operating system reports. A layout the app
- * cannot map falls back to auto-detect: throwing here would abort a dictation
- * because the OS named a layout in its own shape.
+ * The code a provider can actually accept.
+ *
+ * `getMyDictationLanguage` answers with what the user *selected*, and two of
+ * those answers are sentinels: auto-detect, which providers accept, and
+ * `keyboard-layout`, which they do not -- `coerceToDictationLanguage` throws on
+ * it. Anything that carries a language past the live store (a take that outlives
+ * the pill, a request sent after it was freed) has to carry this form, because
+ * there is no store left to resolve the sentinel against.
+ *
+ * It reads the keyboard layout now, on purpose: the layout at the moment the
+ * recording started is the one the user was typing in.
  */
-export const resolveKeyboardDictationLanguage =
-  async (): Promise<DictationLanguageCode> => {
-    const lang = await invoke<string>("get_keyboard_language").catch((e) => {
-      console.error("Failed to get keyboard language:", e);
-      return "en";
-    });
-    return toDictationLanguage(lang) ?? AUTO_LANGUAGE;
-  };
+export const resolveConcreteDictationLanguage = async (
+  language: string,
+): Promise<DictationLanguageCode> => {
+  if (language === AUTO_LANGUAGE) {
+    return AUTO_LANGUAGE;
+  }
+  if (language === KEYBOARD_LAYOUT_LANGUAGE) {
+    const detected = await invoke<string>("get_keyboard_language").catch(
+      (e) => {
+        console.error("Failed to get keyboard language:", e);
+        return "en";
+      },
+    );
+    // A layout the app cannot map falls back to auto-detect: throwing here
+    // would abort a dictation because the OS named a layout in its own shape.
+    return toDictationLanguage(detected) ?? AUTO_LANGUAGE;
+  }
+
+  return coerceToDictationLanguage(language);
+};
 
 export const loadMyEffectiveDictationLanguage = async (
   state: AppState,
-): Promise<DictationLanguageCode> => {
-  const lang = getMyDictationLanguage(state);
-  if (lang === AUTO_LANGUAGE) {
-    return AUTO_LANGUAGE;
-  }
-  if (lang === KEYBOARD_LAYOUT_LANGUAGE) {
-    return resolveKeyboardDictationLanguage();
-  }
+): Promise<DictationLanguageCode> =>
+  resolveConcreteDictationLanguage(getMyDictationLanguage(state));
 
-  return coerceToDictationLanguage(lang);
+export const formatDictationLanguageCode = (language: string): string => {
+  if (language === AUTO_LANGUAGE) {
+    return "AUTO";
+  }
+  const baseCode = language.split("-")[0];
+  return baseCode.toUpperCase().slice(0, 2);
 };
 
 export const getMyUserPreferences = (

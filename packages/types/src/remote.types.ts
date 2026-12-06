@@ -68,6 +68,20 @@ export type RouteTranscriptOutputArgs = {
    */
   skipReview?: boolean;
   /**
+   * Live cancellation answer for the take being delivered, when the caller has
+   * one. Routing waits -- the review, the hands-free delay -- and the insert
+   * itself happen after the caller's own checks, so a cancel that lands inside
+   * them would otherwise still type the text. A cancelled request delivers
+   * nothing.
+   */
+  isCancelled?: () => boolean;
+  /**
+   * True when the caller's utterance must not draw a progress label: the
+   * router publishes "Inserting" itself, and a take that no longer owns the
+   * pill would put that text on whichever recording does.
+   */
+  suppressProgressLabel?: boolean;
+  /**
    * Called only for the review pill's Open action. It must return true only
    * after the edited text is durable, so the pill can safely settle and route
    * the user to History without losing an edit.

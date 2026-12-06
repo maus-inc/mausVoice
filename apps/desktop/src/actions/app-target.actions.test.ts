@@ -159,6 +159,21 @@ describe("saveManualStyleForApp", () => {
     expect(getAppState().userById[LOCAL_USER_ID]?.selectedToneId).toBe("email");
   });
 
+  it("writes the selection captured at stop when the write is deferred", async () => {
+    // A take finalizes after the next recording may have started, so the live
+    // selection can already belong to that newer utterance. Passing the value
+    // captured at stop keeps this app's default on the style it was dictated in.
+    const target = targetWithTone("app-1", "default");
+    seedAppTarget(target);
+    seededUser().selectedToneId = "email";
+
+    await saveManualStyleForApp({ ...target, toneId: "default" }, "formal");
+
+    expect(upsertAppTargetMock.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({ id: "app-1", toneId: "formal" }),
+    );
+  });
+
   it("does not rewrite the app target when the live selection already matches", async () => {
     const target = targetWithTone("app-1", "email");
     seedAppTarget(target);
@@ -168,6 +183,94 @@ describe("saveManualStyleForApp", () => {
     await saveManualStyleForApp(target);
 
     expect(upsertAppTargetMock).not.toHaveBeenCalled();
+  });
+
+  it("compares against the row as it stands, not the snapshot taken at stop", async () => {
+    // Two takes save the same app out of order. The earlier one has already
+    // written "email"; this take stopped while the row still said "default" and
+    // its user wants "default". Comparing the request with this take's
+    // stop-time snapshot says "nothing to do" and leaves the app on the earlier
+    // take's style, so the comparison has to read the row instead.
+    const target = targetWithTone("app-1", "email");
+    seedAppTarget(target);
+    seededUser().selectedToneId = "default";
+
+    await saveManualStyleForApp({ ...target, toneId: "default" }, "default");
+
+    expect(upsertAppTargetMock.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({ id: "app-1", toneId: "default" }),
+    );
+  });
+
+  it("still skips the write when the row already holds the request", async () => {
+    const target = targetWithTone("app-1", "email");
+    seedAppTarget(target);
+    seededUser().selectedToneId = "email";
+
+    // The snapshot says "default", which is stale; the row says "email", which
+    // is what the take wants, so there is nothing to write.
+    await saveManualStyleForApp({ ...target, toneId: "default" }, "email");
+
+    expect(upsertAppTargetMock).not.toHaveBeenCalled();
+    expect(getAppState().appTargetById["app-1"]?.toneId).toBe("email");
+  });
+
+  it("drops a deferred write whose take was cancelled while it waited", async () => {
+    // The take released its slot at cancel time, so the next recording can
+    // already have saved its own style for this app. This take's captured
+    // selection must not land on top of it.
+    const target = targetWithTone("app-1", "default");
+    seedAppTarget(target);
+    seededUser().selectedToneId = "email";
+
+    await saveManualStyleForApp(
+      { ...target, toneId: "default" },
+      "default",
+      "manual",
+      () => true,
+    );
+
+    expect(upsertAppTargetMock).not.toHaveBeenCalled();
+    expect(getAppState().appTargetById["app-1"]?.toneId).toBe("default");
+  });
+
+  it("writes a deferred selection for a take that is still live", async () => {
+    // The control for the case above: the same deferral, no cancel, the row is
+    // written.
+    const target = targetWithTone("app-1", "email");
+    seedAppTarget(target);
+    seededUser().selectedToneId = "default";
+
+    await saveManualStyleForApp(
+      { ...target, toneId: "email" },
+      "default",
+      "manual",
+      () => false,
+    );
+
+    expect(upsertAppTargetMock.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({ id: "app-1", toneId: "default" }),
+    );
+  });
+
+  it("follows the mode the take stopped in, not the live one", async () => {
+    // The user switched to automatic while this take was finalizing. That switch
+    // belongs to the next recording; this take stopped in manual mode and its
+    // style still belongs to this app.
+    const target = targetWithTone("app-1", "default");
+    seedAppTarget(target);
+    seededUser().selectedToneId = "email";
+    seededUser().stylingMode = "app";
+
+    await saveManualStyleForApp(
+      { ...target, toneId: "default" },
+      "email",
+      "manual",
+    );
+
+    expect(upsertAppTargetMock.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({ id: "app-1", toneId: "email" }),
+    );
   });
 
   it("is a no-op in automatic styling mode", async () => {
