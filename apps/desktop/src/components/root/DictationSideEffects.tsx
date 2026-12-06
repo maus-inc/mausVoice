@@ -298,7 +298,7 @@ const consumeActivationCue = (
 
 type VoiceActivationController = Pick<
   ActivationController,
-  "isActive" | "toggle"
+  "isActive" | "isStopping" | "toggle"
 >;
 
 type VoiceTakeRefs = {
@@ -331,10 +331,11 @@ const beginVoiceTake = (
     logOnRejection(declineVoiceActivationWake(), "voice activation decline");
     return;
   }
-  // A start that lands while a take is already running must not set the refs:
-  // the running take owns them, and leaving them set would make the next manual
-  // dictation inherit a stale wake boundary and phrase trimming.
-  if (controller.isActive) {
+  // A start that lands while a take is running or the controller is still
+  // stopping must not set the refs: `toggle()` ignores it during stopping, and
+  // leaving the refs set would make the next manual dictation inherit a stale
+  // wake boundary and phrase trimming.
+  if (controller.isActive || controller.isStopping) {
     logOnRejection(declineVoiceActivationWake(), "voice activation decline");
     return;
   }

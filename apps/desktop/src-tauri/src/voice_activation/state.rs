@@ -226,7 +226,13 @@ impl VoiceActivationMachine {
     }
 
     fn finalised(&mut self) {
-        if matches!(self.state, VaState::Finalising | VaState::StopDetected) {
+        // A take that ended without a stop phrase, such as a manual stop from the
+        // pill or hotkey, re-arms rather than sticking in `Unavailable`, so the
+        // next wake still works.
+        if matches!(
+            self.state,
+            VaState::Finalising | VaState::StopDetected | VaState::Dictating
+        ) {
             self.state = VaState::Armed;
             self.stop_boundary = None;
         }
@@ -489,6 +495,24 @@ mod tests {
         );
         machine.reduce(VaEvent::StopConfirmed, now);
         assert_eq!(machine.state(), VaState::Finalising);
+        machine.reduce(VaEvent::Finalised, now);
+        assert_eq!(machine.state(), VaState::Armed);
+    }
+
+    #[test]
+    fn finalised_rearms_from_dictating_after_a_manual_stop() {
+        let mut machine = machine();
+        let now = Instant::now();
+        machine.reduce(
+            VaEvent::WakeDetected {
+                phrase_end_sample: 1_600,
+            },
+            now,
+        );
+        machine.reduce(VaEvent::Started, now);
+        assert_eq!(machine.state(), VaState::Dictating);
+        // A manual stop from the pill or hotkey ends the take with no stop
+        // phrase. The worker must re-arm, not stick in Unavailable.
         machine.reduce(VaEvent::Finalised, now);
         assert_eq!(machine.state(), VaState::Armed);
     }

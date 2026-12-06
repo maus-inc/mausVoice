@@ -74,6 +74,9 @@ const APPEND_BATCH_SAMPLES: usize = 1_600;
 const DETECTION_RING_SECONDS: f32 = 12.0;
 /// How much of the sidecar timeline the chunk map keeps.
 const MAP_HISTORY_SECONDS: u64 = 30;
+/// The longest dropped-block gap filled with silence in the sidecar input. A
+/// longer gap is a capture outage, and the recognition stream is reset instead.
+const MAX_GAP_SECONDS: u64 = 2;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -147,9 +150,15 @@ pub fn spawn(
     // Deep enough to absorb several seconds of audio while a request is in
     // flight, so a slow segment does not drop the detection audio the stop
     // phrase needs. The recording itself is native and unaffected by this tap.
-    let (sender, receiver) = sync_channel::<(Vec<f32>, u64, u32)>(256);
-    let tap: AudioTap = Arc::new(move |samples, offset, rate| {
-        let _ = sender.try_send((samples.to_vec(), offset, rate));
+    let (sender, receiver) = sync_channel::<(Vec<f32>, u64, u32, u64, bool)>(256);
+    let tap: AudioTap = Arc::new(move |block: &crate::platform::AudioTapBlock| {
+        let _ = sender.try_send((
+            block.samples.to_vec(),
+            block.offset,
+            block.rate,
+            block.generation,
+            block.recording,
+        ));
     });
     let stop = Arc::new(AtomicBool::new(false));
     let decline = Arc::new(AtomicBool::new(false));
@@ -261,6 +270,9 @@ struct CaptureTimeline {
     /// End offset (exclusive) of the last block seen, or None before the first.
     /// A block whose offset is not this value came from a new sink.
     expected_next: Option<u64>,
+    /// The sink generation the current timeline was built for. A change means a
+    /// rebuilt device, even when the rate and offset look continuous.
+    generation: u64,
 }
 
 impl CaptureTimeline {
@@ -271,24 +283,39 @@ impl CaptureTimeline {
             guard_samples: guard_samples(rate, guard),
             ring: DetectionRing::new(rate, DETECTION_RING_SECONDS),
             expected_next: None,
+            generation: 0,
         }
     }
 
-    /// Adopt one capture block's rate and offset. Returns true when the block
-    /// belongs to a new sink, so the caller drops the sidecar timeline that was
-    /// built at the old rate and against the old offset.
-    fn observe(&mut self, offset: u64, len: usize, rate: u32, guard: Duration) -> bool {
+    /// Adopt one capture block's generation, rate and offset. Returns true when
+    /// the block belongs to a new sink, so the caller drops the sidecar timeline
+    /// that was built at the old rate and against the old offset.
+    ///
+    /// The generation is authoritative: a rebuilt sink can restart at the same
+    /// rate and the same offset, which rate and offset alone cannot detect. The
+    /// first block adopts its generation without re-arming, because the worker
+    /// starts a stream before any block arrives.
+    fn observe(
+        &mut self,
+        offset: u64,
+        len: usize,
+        rate: u32,
+        generation: u64,
+        guard: Duration,
+    ) -> bool {
+        let generation_changed = self.generation != 0 && generation != self.generation;
         let rate_changed = rate != 0 && rate != self.sample_rate;
         // A reopen builds a fresh sink, whose offset restarts at zero, so the
         // block sits behind the expected next offset. A block ahead of it is a
         // gap from the bounded tap queue dropping audio, which the ring fills
         // with silence, so a forward jump must not re-arm.
         let restarted = self.expected_next.is_some_and(|next| offset < next);
-        let rearmed = rate_changed || restarted;
+        let rearmed = generation_changed || rate_changed || restarted;
         if rearmed {
             let adopted = if rate != 0 { rate } else { self.sample_rate };
             *self = Self::new(adopted, guard);
         }
+        self.generation = generation;
         self.expected_next = Some(offset + len as u64);
         rearmed
     }
@@ -318,7 +345,7 @@ struct Worker {
     sidecar_samples: u64,
     failures: FailureCounter,
     wake_since: Option<Instant>,
-    was_manual: bool,
+    was_excluded: bool,
 }
 
 impl Worker {
@@ -342,25 +369,37 @@ impl Worker {
 
     /// Adds one capture chunk to the detection ring and the sidecar batch, and
     /// returns true when the batch is large enough to send.
-    fn ingest(&mut self, samples: &[f32], offset: u64, rate: u32) -> bool {
-        // A manual recording owns the microphone. Stop feeding the sidecar and
-        // start a fresh stream so the manual take cannot produce a wake or stop
-        // segment, and resume on a clean timeline when it ends.
-        let manual = self.machine.state() == VaState::Armed && self.recorder.is_recording();
-        if manual != self.was_manual {
-            if manual {
+    fn ingest(
+        &mut self,
+        samples: &[f32],
+        offset: u64,
+        rate: u32,
+        generation: u64,
+        recording: bool,
+    ) -> bool {
+        // Audio captured while a recording was subscribed belongs to that
+        // recording. Excluding it by the capture-time tag, not the live recorder
+        // state, stops a queued manual-recording block from triggering a wake
+        // after the manual take ends. A voice take is the exception: its blocks
+        // must still reach the sidecar so the stop phrase is detected.
+        let dictating = self.machine.state() == VaState::Dictating;
+        let excluded = recording && !dictating;
+        if excluded != self.was_excluded {
+            if excluded {
                 self.reset_stream();
             }
-            self.was_manual = manual;
+            self.was_excluded = excluded;
         }
 
-        // A device change reopens the warm stream, which can change the rate and
-        // restarts the offset. Either invalidates the sidecar timeline built at
-        // the old rate, so re-arm it rather than resample the new blocks wrongly.
+        let previous_next = self.timeline.expected_next;
+        // A generation change reopens the stream even at the same rate and
+        // offset. A forward offset gap within one generation is a dropped block,
+        // handled below.
         if self.timeline.observe(
             offset,
             samples.len(),
             rate,
+            generation,
             self.sensitivity.profile().guard,
         ) {
             log::info!(
@@ -368,23 +407,54 @@ impl Worker {
                 self.timeline.sample_rate
             );
             self.reset_stream();
+        } else if !excluded {
+            if let Some(next) = previous_next {
+                if offset > next {
+                    self.fill_gap(next, offset);
+                }
+            }
         }
 
         self.timeline.ring.push(samples, offset);
-        if !manual {
-            let resampled = resample_linear(samples, self.timeline.sample_rate, TARGET_RATE);
-            if !resampled.is_empty() {
-                self.maps.push(ChunkMap {
-                    sidecar_start: self.sidecar_samples,
-                    sidecar_len: resampled.len() as u64,
-                    device_start: offset,
-                    device_len: samples.len() as u64,
-                });
-                self.sidecar_samples += resampled.len() as u64;
-                self.pending.extend_from_slice(&resampled);
-            }
+        if !excluded {
+            self.push_sidecar(samples, offset);
         }
         self.pending.len() >= APPEND_BATCH_SAMPLES
+    }
+
+    /// Appends samples to the sidecar batch and records the sidecar-to-device
+    /// map. Shared by live blocks and the silence that fills a dropped gap.
+    fn push_sidecar(&mut self, samples: &[f32], offset: u64) {
+        let resampled = resample_linear(samples, self.timeline.sample_rate, TARGET_RATE);
+        if resampled.is_empty() {
+            return;
+        }
+        self.maps.push(ChunkMap {
+            sidecar_start: self.sidecar_samples,
+            sidecar_len: resampled.len() as u64,
+            device_start: offset,
+            device_len: samples.len() as u64,
+        });
+        self.sidecar_samples += resampled.len() as u64;
+        self.pending.extend_from_slice(&resampled);
+    }
+
+    /// Fills a dropped-block gap with silence in the sidecar input, so the
+    /// recognizer cannot match speech across the gap. A gap longer than the cap
+    /// is a capture outage, and the stream is reset instead of padding it.
+    fn fill_gap(&mut self, next: u64, offset: u64) {
+        let gap = offset.saturating_sub(next);
+        if gap == 0 {
+            return;
+        }
+        let max_gap = u64::from(self.timeline.sample_rate) * MAX_GAP_SECONDS;
+        if gap > max_gap {
+            log::warn!("capture gap of {gap} samples; restarting recognition");
+            self.reset_stream();
+            return;
+        }
+        let silence = vec![0.0f32; gap as usize];
+        self.push_sidecar(&silence, next);
     }
 
     fn reset_stream(&mut self) {
@@ -470,6 +540,7 @@ impl Worker {
                 &mut self.machine,
                 self.recorder.as_ref(),
                 self.timeline.sample_rate,
+                self.timeline.generation,
                 segment,
                 &self.maps,
                 &self.timeline.ring,
@@ -522,7 +593,7 @@ fn run(
     client: VoiceActivationClient,
     session_id: String,
     app: AppHandle,
-    receiver: std::sync::mpsc::Receiver<(Vec<f32>, u64, u32)>,
+    receiver: std::sync::mpsc::Receiver<(Vec<f32>, u64, u32, u64, bool)>,
     stop: Arc<AtomicBool>,
     decline: Arc<AtomicBool>,
     state: Arc<Mutex<VaState>>,
@@ -546,7 +617,7 @@ fn run(
         sidecar_samples: 0,
         failures: FailureCounter::default(),
         wake_since: None,
-        was_manual: false,
+        was_excluded: false,
     };
     worker.publish(VaEvent::Enable);
     worker.publish(VaEvent::Ready);
@@ -556,7 +627,9 @@ fn run(
             worker.decline_wake();
         }
         let flush = match receiver.recv_timeout(Duration::from_millis(200)) {
-            Ok((samples, offset, rate)) => worker.ingest(&samples, offset, rate),
+            Ok((samples, offset, rate, generation, recording)) => {
+                worker.ingest(&samples, offset, rate, generation, recording)
+            }
             Err(RecvTimeoutError::Timeout) => !worker.pending.is_empty(),
             Err(RecvTimeoutError::Disconnected) => break,
         };
@@ -576,6 +649,7 @@ fn process_segment(
     machine: &mut VoiceActivationMachine,
     recorder: &dyn crate::platform::Recorder,
     sample_rate: u32,
+    generation: u64,
     segment: &VoiceActivationSegment,
     maps: &[ChunkMap],
     ring: &DetectionRing,
@@ -595,6 +669,7 @@ fn process_segment(
                 machine,
                 recorder,
                 sample_rate,
+                generation,
                 segment,
                 maps,
                 ring,
@@ -609,9 +684,11 @@ fn process_segment(
                 machine,
                 segment,
                 maps,
+                ring,
                 &normalized,
                 stop_phrase,
                 guard_samples,
+                generation,
             );
         }
         _ => {}
@@ -655,6 +732,7 @@ fn handle_wake(
     machine: &mut VoiceActivationMachine,
     recorder: &dyn crate::platform::Recorder,
     sample_rate: u32,
+    generation: u64,
     segment: &VoiceActivationSegment,
     maps: &[ChunkMap],
     ring: &DetectionRing,
@@ -694,7 +772,7 @@ fn handle_wake(
         if seed.is_empty() {
             recorder.clear_wake_seed();
         } else {
-            recorder.set_wake_seed(phrase_end_device, sample_rate, seed);
+            recorder.set_wake_seed(phrase_end_device, sample_rate, generation, seed);
         }
     }
     emit_effects(app, machine, &effects);
@@ -709,9 +787,11 @@ fn handle_stop(
     machine: &mut VoiceActivationMachine,
     segment: &VoiceActivationSegment,
     maps: &[ChunkMap],
+    ring: &DetectionRing,
     normalized: &str,
     stop_phrase: &str,
     guard_samples: u64,
+    generation: u64,
 ) {
     let Some((start, _)) = phrase_span_seconds(segment, normalized, stop_phrase) else {
         return;
@@ -721,9 +801,15 @@ fn handle_stop(
         log::warn!("voice activation could not map the stop boundary to the capture timeline");
         return;
     };
-    // Drop the silence margin and the stop phrase, and keep everything before
-    // it, so the phrase never reaches transcription.
-    let stop_boundary = keep_before(phrase_start_device, guard_samples, 0, u64::MAX);
+    // Drop the silence margin before the phrase only when it is actually
+    // silent. A dictated word can end right before a correctly timed phrase, and
+    // subtracting the margin would then cut that word, so the phrase start is
+    // the boundary in that case.
+    let stop_boundary = if guard_window_is_silent(ring, phrase_start_device, guard_samples) {
+        keep_before(phrase_start_device, guard_samples, 0, u64::MAX)
+    } else {
+        phrase_start_device
+    };
     let effects = reduce_event(
         state,
         machine,
@@ -738,11 +824,30 @@ fn handle_stop(
         .iter()
         .any(|effect| matches!(effect, Effect::StopDictation { .. }))
     {
-        crate::platform::audio::set_pending_stop_boundary(stop_boundary);
+        crate::platform::audio::set_pending_stop_boundary(stop_boundary, generation);
     }
     emit_effects(app, machine, &effects);
     // Finalised is published by reconcile_recording once the recorder has
     // actually stopped, so the lifecycle and status do not advance on the emit.
+}
+
+/// Root-mean-square below which the guard window counts as silence. Normalised
+/// capture keeps speech well above this and room tone below it.
+const SILENCE_RMS: f32 = 0.01;
+
+/// Whether the guard window before the stop phrase is silent enough that
+/// trimming it cannot remove dictated speech. A window that is not fully
+/// retained answers false, so the phrase start is used instead.
+fn guard_window_is_silent(ring: &DetectionRing, phrase_start: u64, guard: u64) -> bool {
+    if guard == 0 || phrase_start < guard {
+        return false;
+    }
+    let window = ring.slice(phrase_start - guard, phrase_start);
+    if window.len() as u64 != guard {
+        return false;
+    }
+    let energy = window.iter().map(|sample| sample * sample).sum::<f32>() / window.len() as f32;
+    energy.sqrt() < SILENCE_RMS
 }
 
 /// How long the machine waits for a confirmed recording before giving up.
@@ -802,16 +907,12 @@ fn reconcile_recording(
         }
         VaState::Dictating => {
             *wake_since = None;
-            // The recorder stopped without a stop phrase (device fault or a
-            // manual stop). Surface it instead of staying dictating with no
-            // active recording and ignoring every later wake phrase.
+            // The recorder stopped without a stop phrase, which is a manual stop
+            // from the pill or hotkey. Re-arm so the next wake works instead of
+            // sticking in `Unavailable`. A device fault still surfaces through
+            // the renderer's recording result, which carries `capture_failed`.
             if !recorder.is_recording() {
-                publish(
-                    app,
-                    state,
-                    machine,
-                    VaEvent::Failed(UnavailableReason::Worker),
-                );
+                publish(app, state, machine, VaEvent::Finalised);
             }
         }
         _ => {
@@ -920,16 +1021,16 @@ mod tests {
     #[test]
     fn capture_timeline_keeps_a_contiguous_block_at_the_same_rate() {
         let mut timeline = CaptureTimeline::new(48_000, guard());
-        assert!(!timeline.observe(0, 480, 48_000, guard()));
-        assert!(!timeline.observe(480, 480, 48_000, guard()));
+        assert!(!timeline.observe(0, 480, 48_000, 1, guard()));
+        assert!(!timeline.observe(480, 480, 48_000, 1, guard()));
         assert_eq!(timeline.sample_rate, 48_000);
     }
 
     #[test]
     fn capture_timeline_rearms_when_the_rate_changes() {
         let mut timeline = CaptureTimeline::new(48_000, guard());
-        assert!(!timeline.observe(0, 480, 48_000, guard()));
-        assert!(timeline.observe(0, 441, 44_100, guard()));
+        assert!(!timeline.observe(0, 480, 48_000, 1, guard()));
+        assert!(timeline.observe(0, 441, 44_100, 1, guard()));
         assert_eq!(timeline.sample_rate, 44_100);
         assert_eq!(timeline.guard_samples, 44_100 * 400 / 1000);
     }
@@ -937,26 +1038,36 @@ mod tests {
     #[test]
     fn capture_timeline_rearms_when_the_offset_restarts_at_the_same_rate() {
         let mut timeline = CaptureTimeline::new(48_000, guard());
-        assert!(!timeline.observe(0, 480, 48_000, guard()));
-        assert!(timeline.observe(0, 480, 48_000, guard()));
+        assert!(!timeline.observe(0, 480, 48_000, 1, guard()));
+        assert!(timeline.observe(0, 480, 48_000, 1, guard()));
+    }
+
+    #[test]
+    fn capture_timeline_rearms_when_the_generation_changes_at_the_same_rate() {
+        let mut timeline = CaptureTimeline::new(48_000, guard());
+        assert!(!timeline.observe(0, 480, 48_000, 1, guard()));
+        // A rebuilt sink can continue at the same rate and offset, so only the
+        // generation proves the block came from a different stream.
+        assert!(timeline.observe(480, 480, 48_000, 2, guard()));
+        assert_eq!(timeline.generation, 2);
     }
 
     #[test]
     fn capture_timeline_tolerates_a_forward_gap_from_a_dropped_block() {
         let mut timeline = CaptureTimeline::new(48_000, guard());
-        assert!(!timeline.observe(0, 480, 48_000, guard()));
+        assert!(!timeline.observe(0, 480, 48_000, 1, guard()));
         // A block was dropped by the bounded tap queue: the offset jumps ahead.
         // The ring fills the hole with silence, so the timeline must not re-arm.
-        assert!(!timeline.observe(960, 480, 48_000, guard()));
+        assert!(!timeline.observe(960, 480, 48_000, 1, guard()));
         assert_eq!(timeline.sample_rate, 48_000);
     }
 
     #[test]
     fn capture_timeline_ignores_a_zero_rate() {
         let mut timeline = CaptureTimeline::new(48_000, guard());
-        assert!(!timeline.observe(0, 480, 0, guard()));
+        assert!(!timeline.observe(0, 480, 0, 1, guard()));
         assert_eq!(timeline.sample_rate, 48_000);
-        assert!(!timeline.observe(480, 480, 48_000, guard()));
+        assert!(!timeline.observe(480, 480, 48_000, 1, guard()));
     }
 
     #[test]

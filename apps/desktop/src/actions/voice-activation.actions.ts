@@ -240,7 +240,7 @@ const prepareLocalModel = async (): Promise<PreparedModel | null> => {
   return { sidecarUrl, model: VOICE_ACTIVATION_MODEL };
 };
 
-async function startVoiceActivationInner(): Promise<boolean> {
+const startVoiceActivationInner = async (): Promise<boolean> => {
   const config = resolveActivationConfig();
   if (!config) return false;
   try {
@@ -272,7 +272,7 @@ async function startVoiceActivationInner(): Promise<boolean> {
     getLogger().error(`Voice activation could not start: ${error}`);
     return false;
   }
-}
+};
 
 let startInFlight: Promise<boolean> | null = null;
 
@@ -327,9 +327,11 @@ export const testVoiceActivationPhrase = async (
       }),
     );
   }
+  const language = await loadMyEffectiveDictationLanguage(getAppState());
   return getVoiceActivationRepo().testPhrase({
     sidecarUrl: prepared.sidecarUrl,
     model: prepared.model,
+    language,
     phrase: trimmed,
     durationMs,
   });
@@ -368,9 +370,11 @@ const captureVoiceActivationSample = async (
   }
   const retain =
     voiceActivationPreferences()?.voiceActivationRetainSamples ?? true;
+  const language = await loadMyEffectiveDictationLanguage(getAppState());
   const recorded = await getVoiceActivationRepo().recordSample({
     sidecarUrl: prepared.sidecarUrl,
     model: prepared.model,
+    language,
     phrase: trimmed,
     durationMs,
     retain,
@@ -571,10 +575,10 @@ export const loadVoiceActivationSampleAudio = async (
   return new Blob([new Uint8Array(bytes)], { type: "audio/wav" });
 };
 
-async function stopVoiceActivation(): Promise<void> {
+export const stopVoiceActivation = async (): Promise<void> => {
   releaseActivationLease();
   await getVoiceActivationRepo().stop();
-}
+};
 
 /**
  * Tell the worker a wake was rejected because the renderer's own controller

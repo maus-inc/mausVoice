@@ -1,7 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 const invoke = vi.hoisted(() => vi.fn());
+const stopVoiceActivation = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("../actions/voice-activation.actions", () => ({ stopVoiceActivation }));
 
 import {
   beginNativeRecording,
@@ -12,6 +14,8 @@ import { stopLocalDataSubsystems } from "./stop-local-data-subsystems";
 
 beforeEach(() => {
   invoke.mockReset();
+  stopVoiceActivation.mockReset();
+  stopVoiceActivation.mockResolvedValue(undefined);
   resetNativeRecordingSession();
 });
 
@@ -52,6 +56,8 @@ it("waits for the keyboard listener before stopping recording", async () => {
     "stop_recording",
     "acknowledge_recording",
   ]);
+  // The activation worker holds the mic and a sidecar lease, so teardown stops it.
+  expect(stopVoiceActivation).toHaveBeenCalledTimes(1);
 });
 
 it("attempts recording stop even when the listener fails and reports failure", async () => {

@@ -45,6 +45,10 @@ export class ActivationController {
     return this._isLocked;
   }
 
+  get isStopping(): boolean {
+    return this.phase === "stopping";
+  }
+
   get shouldIgnoreActivation(): boolean {
     return this.ignoreNextActivation;
   }

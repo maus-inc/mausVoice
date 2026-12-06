@@ -221,11 +221,25 @@ pub type ChunkCallback = Arc<dyn Fn(Vec<f32>, u64) + Send + Sync>;
 /// so an implementation must only hand the block to a bounded queue and must not
 /// block, allocate heavily, or run inference.
 ///
-/// The rate travels with every block because the capture device can be reopened
-/// under a long-lived tap (a device change refreshes the warm stream). A
-/// consumer that assumed the rate it saw at start would resample later blocks at
-/// the wrong rate and corrupt detection.
-pub type AudioTap = Arc<dyn Fn(&[f32], u64, u32) + Send + Sync>;
+/// One block handed to a native tap. Carries the sink's generation and whether a
+/// recording was subscribed when the block was captured, so a consumer can tell a
+/// rebuilt device apart from a continuous stream, and can exclude audio that
+/// belonged to a recording. The rate travels with every block because the capture
+/// device can be reopened under a long-lived tap.
+pub struct AudioTapBlock<'a> {
+    /// The delivered samples.
+    pub samples: &'a [f32],
+    /// Absolute index of the first sample on the sink's timeline.
+    pub offset: u64,
+    /// The sink's capture rate.
+    pub rate: u32,
+    /// The sink's generation, bumped each time the sink is rebuilt.
+    pub generation: u64,
+    /// True when a recording was subscribed when this block was captured.
+    pub recording: bool,
+}
+
+pub type AudioTap = Arc<dyn Fn(&AudioTapBlock<'_>) + Send + Sync>;
 
 /// The pre-warm surface: holding a capture device open between dictations.
 ///
@@ -406,9 +420,17 @@ pub trait Recorder: Send + Sync {
     }
     fn is_recording(&self) -> bool;
     /// Provide audio captured after the wake phrase but before the recorder
-    /// starts, on the capture timeline at `sample_rate`. The next
-    /// `start_with_trim` drains it.
-    fn set_wake_seed(&self, _origin: u64, _sample_rate: u32, _samples: Vec<f32>) {}
+    /// starts, on the capture timeline at `sample_rate`. `generation` identifies
+    /// the sink the samples came from, so a replacement at the same rate still
+    /// rejects the seed. The next `start_with_trim` drains it.
+    fn set_wake_seed(
+        &self,
+        _origin: u64,
+        _sample_rate: u32,
+        _generation: u64,
+        _samples: Vec<f32>,
+    ) {
+    }
     /// Drop a wake seed that will never be used.
     fn clear_wake_seed(&self) {}
 }

@@ -27,6 +27,7 @@ export type VoiceActivationStartArgs = {
 export type VoiceActivationTestPhraseArgs = {
   sidecarUrl: string;
   model: string;
+  language: string;
   phrase: string;
   durationMs: number;
 };

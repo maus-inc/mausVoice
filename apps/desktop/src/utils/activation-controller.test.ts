@@ -113,4 +113,25 @@ describe("ActivationController async transitions", () => {
     await flushMicrotasks();
     expect(activate).toHaveBeenCalledTimes(2);
   });
+
+  it("reports isStopping while a stop is in flight and clears it after", async () => {
+    const stop = deferred();
+    const activate = vi.fn();
+    const deactivate = vi.fn(() => stop.promise);
+    const controller = new ActivationController(activate, deactivate);
+
+    controller.toggle();
+    await flushMicrotasks();
+    expect(controller.isActive).toBe(true);
+    expect(controller.isStopping).toBe(false);
+
+    controller.toggle();
+    await flushMicrotasks();
+    expect(controller.isActive).toBe(false);
+    expect(controller.isStopping).toBe(true);
+
+    stop.resolve();
+    await flushMicrotasks();
+    expect(controller.isStopping).toBe(false);
+  });
 });

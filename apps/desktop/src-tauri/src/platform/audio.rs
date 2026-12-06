@@ -12,22 +12,40 @@ use crate::platform::Recorder;
 /// recording seals. It is cleared at the start of every recording so a value
 /// can never leak into another take.
 static PENDING_STOP_BOUNDARY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The capture-stream generation the pending boundary belongs to. A boundary
+/// from a replaced stream addresses a timeline the recording does not have.
+static PENDING_STOP_BOUNDARY_GENERATION: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 
 /// Records where a voice-triggered stop wants the recording to end, in
-/// capture-rate sample units. Zero means no boundary.
-pub fn set_pending_stop_boundary(sample: u64) {
+/// capture-rate sample units, on the capture stream `generation`. Zero means no
+/// boundary.
+pub fn set_pending_stop_boundary(sample: u64, generation: u64) {
+    PENDING_STOP_BOUNDARY_GENERATION.store(generation, std::sync::atomic::Ordering::Release);
     PENDING_STOP_BOUNDARY.store(sample, std::sync::atomic::Ordering::Release);
 }
 
-/// Takes and clears the pending stop boundary, if one was set.
-fn take_pending_stop_boundary() -> Option<u64> {
+/// Takes and clears the pending stop boundary, if one was set on `generation`. A
+/// boundary from another stream is discarded rather than applied to this
+/// recording's pre-roll.
+fn take_pending_stop_boundary(generation: u64) -> Option<u64> {
     let value = PENDING_STOP_BOUNDARY.swap(0, std::sync::atomic::Ordering::AcqRel);
-    (value != 0).then_some(value)
+    if value == 0 {
+        return None;
+    }
+    let boundary_generation =
+        PENDING_STOP_BOUNDARY_GENERATION.load(std::sync::atomic::Ordering::Acquire);
+    if boundary_generation != generation {
+        log::warn!("dropping a stop boundary from a different capture stream");
+        return None;
+    }
+    Some(value)
 }
 
 /// Clears any pending stop boundary, called when a recording starts.
 fn clear_pending_stop_boundary() {
     PENDING_STOP_BOUNDARY.store(0, std::sync::atomic::Ordering::Release);
+    PENDING_STOP_BOUNDARY_GENERATION.store(0, std::sync::atomic::Ordering::Release);
 }
 
 #[derive(Clone, Debug, Serialize, specta::Type)]
@@ -595,6 +613,10 @@ mod cpal_impl {
         /// length. The stop trim subtracts it to map an absolute phrase boundary
         /// onto a buffer index.
         recording_origin: AtomicU64,
+        /// Bumped each time the manager builds a sink, so a consumer can tell a
+        /// rebuilt device apart from a continuous stream even when the rate and
+        /// offset look unchanged.
+        generation: AtomicU64,
     }
 
     impl StreamSink {
@@ -620,6 +642,7 @@ mod cpal_impl {
                 sample_rate: AtomicU32::new(0),
                 delivered_samples: AtomicU64::new(0),
                 recording_origin: AtomicU64::new(0),
+                generation: AtomicU64::new(0),
             })
         }
 
@@ -647,6 +670,14 @@ mod cpal_impl {
 
         fn set_sample_rate(&self, rate: u32) {
             self.sample_rate.store(rate, Ordering::Release);
+        }
+
+        fn set_generation(&self, generation: u64) {
+            self.generation.store(generation, Ordering::Release);
+        }
+
+        fn generation(&self) -> u64 {
+            self.generation.load(Ordering::Acquire)
         }
 
         /// Takes one block from the capture callback.
@@ -733,9 +764,16 @@ mod cpal_impl {
                     }
                 }
             }
+            let recording = matches!(&*state, SinkMode::Recording { .. });
             drop(state);
             if let Some(tap) = tap {
-                tap(samples, offset, self.sample_rate.load(Ordering::Acquire));
+                tap(&crate::platform::AudioTapBlock {
+                    samples,
+                    offset,
+                    rate: self.sample_rate.load(Ordering::Acquire),
+                    generation: self.generation.load(Ordering::Acquire),
+                    recording,
+                });
             }
         }
 
@@ -1272,6 +1310,15 @@ mod cpal_impl {
         first_pcm: Option<Arc<FirstPcmSignal>>,
     }
 
+    /// Audio captured after the wake phrase on the sink identified by
+    /// `generation`, waiting for the take it belongs to.
+    struct WakeSeed {
+        origin: u64,
+        sample_rate: u32,
+        generation: u64,
+        samples: Vec<f32>,
+    }
+
     pub struct LocalRecordingManager {
         inner: Mutex<Option<ActiveRecording>>,
         preferred_input_name: Arc<Mutex<Option<String>>>,
@@ -1314,8 +1361,12 @@ mod cpal_impl {
         /// builds so a rebuilt device keeps feeding recognition.
         audio_tap: Arc<Mutex<Option<crate::platform::AudioTap>>>,
         /// Audio captured after the wake phrase, waiting for the take it
-        /// belongs to. Drained once, by the next voice-activated start.
-        wake_seed: Mutex<Option<(u64, u32, Vec<f32>)>>,
+        /// belongs to. Drained once, by the next voice-activated start. Carries
+        /// the generation of the sink that captured it.
+        wake_seed: Mutex<Option<WakeSeed>>,
+        /// Bumped each time this manager builds a sink, so a wake seed or stop
+        /// boundary can be tied to the stream that produced it.
+        sink_generation: std::cell::Cell<u64>,
     }
 
     struct ActiveRecording {
@@ -1685,6 +1736,7 @@ mod cpal_impl {
                 last_startup: Mutex::new(None),
                 audio_tap: Arc::new(Mutex::new(None)),
                 wake_seed: Mutex::new(None),
+                sink_generation: std::cell::Cell::new(0),
             }
         }
 
@@ -1692,9 +1744,20 @@ mod cpal_impl {
             self.audio_tap.lock().ok().and_then(|guard| guard.clone())
         }
 
-        fn set_wake_seed(&self, origin: u64, sample_rate: u32, samples: Vec<f32>) {
+        fn next_sink_generation(&self) -> u64 {
+            let next = self.sink_generation.get().wrapping_add(1);
+            self.sink_generation.set(next);
+            next
+        }
+
+        fn set_wake_seed(&self, origin: u64, sample_rate: u32, generation: u64, samples: Vec<f32>) {
             if let Ok(mut slot) = self.wake_seed.lock() {
-                *slot = Some((origin, sample_rate, samples));
+                *slot = Some(WakeSeed {
+                    origin,
+                    sample_rate,
+                    generation,
+                    samples,
+                });
             }
         }
 
@@ -1704,24 +1767,35 @@ mod cpal_impl {
             }
         }
 
-        fn take_wake_seed(&self) -> Option<(u64, u32, Vec<f32>)> {
-            self.wake_seed.lock().ok().and_then(|mut slot| slot.take())
+        /// Takes the seed only when it came from `generation`. A sink replaced at
+        /// the same rate would otherwise join the old stream's audio to the new
+        /// one, so a mismatched seed is dropped.
+        fn take_wake_seed(&self, generation: u64) -> Option<(u64, u32, Vec<f32>)> {
+            let mut slot = self.wake_seed.lock().ok()?;
+            if slot.as_ref().is_some_and(|seed| seed.generation != generation) {
+                log::warn!("dropping a wake seed captured on a different capture stream");
+                *slot = None;
+                return None;
+            }
+            slot.take()
+                .map(|seed| (seed.origin, seed.sample_rate, seed.samples))
         }
 
         /// Takes the seed only when it was captured at the rate the cold device
-        /// opened at. A seed from another rate would be read as if it carried
-        /// the new device's samples, so it is dropped instead.
-        fn take_wake_seed_for(&self, sample_rate: u32) -> Option<(u64, Vec<f32>)> {
+        /// opened at and on the same capture stream. Either mismatch would read
+        /// the seed against a timeline it does not belong to.
+        fn take_wake_seed_for(&self, sample_rate: u32, generation: u64) -> Option<(u64, Vec<f32>)> {
             let mut slot = self.wake_seed.lock().ok()?;
-            let seed_rate = slot.as_ref().map(|(_, rate, _)| *rate)?;
-            if seed_rate != sample_rate {
+            if slot.as_ref().is_some_and(|seed| {
+                seed.sample_rate != sample_rate || seed.generation != generation
+            }) {
                 log::warn!(
-                    "dropping a wake seed captured at {seed_rate} Hz for a {sample_rate} Hz cold start"
+                    "dropping a wake seed captured on a different capture stream or rate"
                 );
                 *slot = None;
                 return None;
             }
-            slot.take().map(|(origin, _, samples)| (origin, samples))
+            slot.take().map(|seed| (seed.origin, seed.samples))
         }
 
         /// Remembers the host and disambiguated label of a device that just
@@ -2409,7 +2483,7 @@ mod cpal_impl {
             }
 
             let wake_seed = if keep_from_sample.is_some() {
-                self.take_wake_seed()
+                self.take_wake_seed(warm.sink.generation())
                     .and_then(|(origin, seed_rate, samples)| {
                         if seed_rate == warm.sample_rate {
                             Some((origin, samples))
@@ -3154,12 +3228,15 @@ mod cpal_impl {
                 chunk_emitter.flush();
             }
 
-            let result = seal_capture_audio(
-                &recording,
-                capture_fault,
-                expected_duration,
-                super::take_pending_stop_boundary(),
+            let boundary = super::take_pending_stop_boundary(
+                recording
+                    .sink
+                    .as_ref()
+                    .map(|sink| sink.generation())
+                    .unwrap_or(0),
             );
+            let result =
+                seal_capture_audio(&recording, capture_fault, expected_duration, boundary);
             // Even a complete take can end on a faulted device; never offer
             // that stream to the next press.
             let hold = (resumed_preroll.is_some() && !result.capture_failed).then_some(linger_ms);
@@ -3784,10 +3861,10 @@ mod cpal_impl {
                 .map_err(|err| Box::new(err) as _)
         }
 
-        fn set_wake_seed(&self, origin: u64, sample_rate: u32, samples: Vec<f32>) {
-            let _ = self
-                .worker
-                .call(move |recorder| recorder.set_wake_seed(origin, sample_rate, samples));
+        fn set_wake_seed(&self, origin: u64, sample_rate: u32, generation: u64, samples: Vec<f32>) {
+            let _ = self.worker.call(move |recorder| {
+                recorder.set_wake_seed(origin, sample_rate, generation, samples)
+            });
         }
 
         fn clear_wake_seed(&self) {
@@ -4383,6 +4460,7 @@ mod cpal_impl {
         });
         sink.set_audio_tap(manager.audio_tap());
         sink.set_sample_rate(sample_rate);
+        sink.set_generation(manager.next_sink_generation());
         let stream =
             build_and_play_sink(device, &stream_config, sample_format, &sink, trace, manager)?;
 
@@ -4468,6 +4546,7 @@ mod cpal_impl {
         let sink = StreamSink::new(SinkMode::Discard);
         sink.set_audio_tap(hold.manager.audio_tap());
         sink.set_sample_rate(sample_rate);
+        sink.set_generation(hold.manager.next_sink_generation());
         let stream = build_and_play_sink(
             device,
             &stream_config,
@@ -4481,7 +4560,7 @@ mod cpal_impl {
         // phrase and the device open. It is used only when the device opened at
         // the rate the seed was captured at; the boundary is dropped with the
         // seed, because it addresses the seed's timeline.
-        let seed_override = hold.manager.take_wake_seed_for(sample_rate);
+        let seed_override = hold.manager.take_wake_seed_for(sample_rate, sink.generation());
         let keep_from_sample = if seed_override.is_some() {
             hold.keep_from_sample
         } else {
@@ -5015,8 +5094,11 @@ mod cpal_impl {
             let seen = Arc::new(Mutex::new(Vec::<(usize, u32)>::new()));
             let recorded = Arc::clone(&seen);
             sink.set_audio_tap(Some(Arc::new(
-                move |samples: &[f32], _offset: u64, rate: u32| {
-                    recorded.lock().unwrap().push((samples.len(), rate));
+                move |block: &crate::platform::AudioTapBlock| {
+                    recorded
+                        .lock()
+                        .unwrap()
+                        .push((block.samples.len(), block.rate));
                 },
             )));
             sink.set_sample_rate(48_000);
@@ -6526,19 +6608,31 @@ mod cpal_impl {
         #[test]
         fn a_wake_seed_is_only_taken_at_its_own_rate() {
             let manager = LocalRecordingManager::default();
-            manager.set_wake_seed(1_000, 48_000, vec![0.25; 4]);
+            manager.set_wake_seed(1_000, 48_000, 0, vec![0.25; 4]);
 
-            assert!(manager.take_wake_seed_for(16_000).is_none());
+            assert!(manager.take_wake_seed_for(16_000, 0).is_none());
             // A mismatched seed is dropped, not left for the next press.
-            assert!(manager.take_wake_seed().is_none());
+            assert!(manager.take_wake_seed(0).is_none());
 
-            manager.set_wake_seed(2_000, 48_000, vec![0.5; 4]);
+            manager.set_wake_seed(2_000, 48_000, 0, vec![0.5; 4]);
             let (origin, samples) = manager
-                .take_wake_seed_for(48_000)
+                .take_wake_seed_for(48_000, 0)
                 .expect("a matching seed is taken");
             assert_eq!(origin, 2_000);
             assert_eq!(samples, vec![0.5; 4]);
-            assert!(manager.take_wake_seed().is_none());
+            assert!(manager.take_wake_seed(0).is_none());
+        }
+
+        #[test]
+        fn a_wake_seed_from_another_stream_is_dropped_at_the_same_rate() {
+            let manager = LocalRecordingManager::default();
+            // Same rate, different sink: the seed addresses the old stream's
+            // timeline, so it must not join this one.
+            manager.set_wake_seed(1_000, 48_000, 7, vec![0.25; 4]);
+
+            assert!(manager.take_wake_seed_for(48_000, 8).is_none());
+            // Dropped, not left for the next press.
+            assert!(manager.take_wake_seed(8).is_none());
         }
 
         #[test]

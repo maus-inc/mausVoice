@@ -13136,6 +13136,12 @@ pub fn voice_activation_start(
 ) -> Result<(), String> {
     crate::voice_activation::phrase::validate_phrases(&args.start_phrase, &args.stop_phrase)
         .map_err(|error| format!("invalid voice activation phrases: {error:?}"))?;
+    // Refuse a start that races a local-data clear. The clear gate blocks and
+    // drains in-flight starts, and this check keeps a start that slipped past
+    // that drain from reopening the microphone mid-wipe.
+    let Some(write_generation) = crate::db::local_data_write_gate::current_write_generation() else {
+        return Err("local data is being cleared".to_owned());
+    };
     // Read the generation before the blocking sidecar stream create so a stop
     // that lands during it can invalidate this start.
     let generation = service.generation();
@@ -13168,6 +13174,15 @@ pub fn voice_activation_start(
         }
         return Err("the microphone capture rate is unknown".to_owned());
     };
+    // A clear that started during the warm open released the microphone and
+    // invalidated this start. Close only a stream this attempt opened, and bail
+    // rather than spawn a worker the wipe would leave running.
+    if !crate::db::local_data_write_gate::is_write_generation_current(write_generation) {
+        if !was_ready {
+            warm.warm_close();
+        }
+        return Err("local data was cleared while voice activation was starting".to_owned());
+    }
     let (handle, tap) = match crate::voice_activation::worker::spawn(
         crate::voice_activation::worker::WorkerConfig {
             start_phrase: args.start_phrase,
@@ -13252,6 +13267,7 @@ pub fn voice_activation_status(
 pub struct VoiceActivationTestArgs {
     pub sidecar_url: String,
     pub model: String,
+    pub language: String,
     pub phrase: String,
     pub duration_ms: u64,
 }
@@ -13308,9 +13324,15 @@ fn capture_clip(
     let collected = Arc::new(std::sync::Mutex::new(Vec::<f32>::new()));
     let sink = Arc::clone(&collected);
     warm.set_audio_tap(Some(Arc::new(
-        move |samples: &[f32], _offset: u64, _rate: u32| {
+        move |block: &crate::platform::AudioTapBlock| {
+            // A recording that started during the clip owns the microphone. Drop
+            // its blocks so the clip cannot retain dictation audio, while a clip
+            // with no competing recording still collects normally.
+            if block.recording {
+                return;
+            }
             if let Ok(mut buffer) = sink.lock() {
-                buffer.extend_from_slice(samples);
+                buffer.extend_from_slice(block.samples);
             }
         },
     )));
@@ -13388,6 +13410,7 @@ async fn capture_and_match(
     warm: Arc<dyn crate::platform::WarmCapture>,
     sidecar_url: String,
     model: String,
+    language: String,
     phrase: String,
     duration_ms: u64,
 ) -> Result<(Vec<f32>, String, bool), String> {
@@ -13395,7 +13418,7 @@ async fn capture_and_match(
     tauri::async_runtime::spawn_blocking(move || {
         let samples = capture_clip(&app, warm.as_ref(), duration)?;
         let transcriber =
-            crate::voice_activation::client::HttpTranscriber::new(&sidecar_url, &model, "en")?;
+            crate::voice_activation::client::HttpTranscriber::new(&sidecar_url, &model, &language)?;
         let (heard, detected) = match_phrase(&transcriber, &samples, &phrase)?;
         Ok::<(Vec<f32>, String, bool), String>((samples, heard, detected))
     })
@@ -13421,6 +13444,7 @@ pub async fn voice_activation_test_phrase(
         Arc::clone(&warm),
         args.sidecar_url,
         args.model,
+        args.language,
         args.phrase,
         args.duration_ms,
     )
@@ -13433,6 +13457,7 @@ pub async fn voice_activation_test_phrase(
 pub struct VoiceActivationRecordSampleArgs {
     pub sidecar_url: String,
     pub model: String,
+    pub language: String,
     pub phrase: String,
     pub duration_ms: u64,
     pub retain: bool,
@@ -13471,6 +13496,7 @@ pub async fn voice_activation_record_sample(
         Arc::clone(&warm),
         args.sidecar_url,
         args.model,
+        args.language,
         args.phrase,
         args.duration_ms,
     )

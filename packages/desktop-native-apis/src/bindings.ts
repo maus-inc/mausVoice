@@ -1843,10 +1843,10 @@ pillLoadingIndicator?: string }
 export type UserPreferencesCompareSetExpansionFlagsArgs = { expected: string; flags: string }
 export type UserPreferencesGetArgs = { userId: string }
 export type UserPreferencesSetExpansionFlagsArgs = { flags: string }
-export type VoiceActivationRecordSampleArgs = { sidecarUrl: string; model: string; phrase: string; durationMs: number; retain: boolean }
+export type VoiceActivationRecordSampleArgs = { sidecarUrl: string; model: string; language: string; phrase: string; durationMs: number; retain: boolean }
 export type VoiceActivationRecordSampleResult = { id: string | null; heard: string; detected: boolean; durationMs: number }
 export type VoiceActivationStartArgs = { sidecarUrl: string; model: string; language: string; startPhrase: string; stopPhrase: string; sensitivity: Sensitivity }
-export type VoiceActivationTestArgs = { sidecarUrl: string; model: string; phrase: string; durationMs: number }
+export type VoiceActivationTestArgs = { sidecarUrl: string; model: string; language: string; phrase: string; durationMs: number }
 export type VoiceActivationTestResult = { heard: string; detected: boolean }
 export type VoquillMigrationActionItem = { kind: string; targetSection: string; count: number; providers: string[] }
 export type VoquillMigrationCounts = { hasProfile: boolean; hasPreferences: boolean; transcriptions: number; dictionaryTerms: number; hotkeys: number; tones: number; appTargets: number; providerEntries: number; providersNeedingAttention: number; localModelsMigrated: number; audioFilesMigrated: number; storageFilesMigrated: number }
