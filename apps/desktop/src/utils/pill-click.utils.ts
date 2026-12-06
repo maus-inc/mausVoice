@@ -24,3 +24,25 @@ export const resolvePillBodyClickIntent = ({
   if (!isMainWindow || !isDictationInteractable) return "ignore";
   return isPaused ? "resume" : "toggle";
 };
+
+/**
+ * Whether dictation can take a click or a shortcut right now.
+ *
+ * The pill draws its own idle as soon as it is told to, so this answer and the
+ * pill's visible phase have to agree. The stop gate is what keeps them in step:
+ * it stays held until a stop has finished tearing down, which is also the point
+ * at which a start stops being refused.
+ *
+ * The caller reads `isStopping` from live state rather than from the last
+ * render, because a native click arrives on its own schedule and cannot wait
+ * for React to re-render after a stop ends.
+ */
+export const resolveDictationInteractable = ({
+  isDictationUnlocked,
+  isStopping,
+  hasPendingReview,
+}: {
+  isDictationUnlocked: boolean;
+  isStopping: boolean;
+  hasPendingReview: boolean;
+}): boolean => isDictationUnlocked && !isStopping && !hasPendingReview;

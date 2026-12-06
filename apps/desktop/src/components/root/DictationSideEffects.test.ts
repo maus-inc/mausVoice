@@ -46,6 +46,7 @@ vi.mock("../../utils/log.utils", () => ({
 
 import {
   createPhaseBookkeeper,
+  orderExternalPhaseWrite,
   formatReviewPersistenceFailure,
   handleEmptyTranscriptionResult,
   postProcessFinalizedTranscript,
@@ -643,33 +644,128 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
   });
 });
 
+describe("orderExternalPhaseWrite", () => {
+  it("makes an older write's retry stale before the recording lands", async () => {
+    // The recording phase does not go through `sendPhaseToPill`, so the
+    // bookkeeper would not know a newer write had been sent. An idle whose first
+    // attempt failed could then retry and store idle over the live recording,
+    // which the heartbeat reads as settled and never repairs.
+    const bookkeeper = createPhaseBookkeeper();
+    const idle = bookkeeper.issue("idle");
+    bookkeeper.markFailed(idle);
+    expect(bookkeeper.isLatest(idle)).toBe(true);
+
+    const write = vi.fn().mockResolvedValue(undefined);
+    await orderExternalPhaseWrite(bookkeeper, "recording", write);
+
+    expect(write).toHaveBeenCalledOnce();
+    expect(bookkeeper.isLatest(idle)).toBe(false);
+    expect(bookkeeper.getLastSent()).toBe("recording");
+    // A recording is not an idle, so the heartbeat keeps its hands off.
+    expect(bookkeeper.isIdleSettled()).toBe(false);
+    expect(bookkeeper.isIdleInFlight()).toBe(false);
+  });
+
+  it("issues before the write so a write that never lands still orders", async () => {
+    const bookkeeper = createPhaseBookkeeper();
+    const idle = bookkeeper.issue("idle");
+    // Acknowledged first, so the assertion below is about `markFailed` and not
+    // about an answer that never existed.
+    bookkeeper.markSent(idle, "idle");
+    const retry = bookkeeper.issue("idle");
+    let latestDuringWrite = false;
+    await expect(
+      orderExternalPhaseWrite(bookkeeper, "recording", async () => {
+        latestDuringWrite = bookkeeper.isLatest(retry);
+        throw new Error("set_phase failed");
+      }),
+    ).rejects.toThrow("set_phase failed");
+    expect(latestDuringWrite).toBe(false);
+    // A write that never landed is reported as failed, so its sequence does not
+    // sit in the in-flight set for the life of the page.
+    expect(bookkeeper.getLastSent()).toBeNull();
+    expect(bookkeeper.isIdleInFlight()).toBe(false);
+  });
+});
+
 describe("createPhaseBookkeeper", () => {
   it("records each issued phase on success", () => {
     const bookkeeper = createPhaseBookkeeper();
-    const first = bookkeeper.issue();
+    const first = bookkeeper.issue("loading");
     bookkeeper.markSent(first, "loading");
     expect(bookkeeper.getLastSent()).toBe("loading");
-    const second = bookkeeper.issue();
+    const second = bookkeeper.issue("idle");
     bookkeeper.markSent(second, "idle");
     expect(bookkeeper.getLastSent()).toBe("idle");
   });
 
   it("ignores a stale completion that resolves after a newer phase", () => {
     const bookkeeper = createPhaseBookkeeper();
-    const stale = bookkeeper.issue();
-    const latest = bookkeeper.issue();
+    const stale = bookkeeper.issue("loading");
+    const latest = bookkeeper.issue("idle");
     bookkeeper.markSent(stale, "loading");
     expect(bookkeeper.getLastSent()).toBeNull();
     bookkeeper.markSent(latest, "idle");
     expect(bookkeeper.getLastSent()).toBe("idle");
   });
 
-  it("keeps the previous phase when a send fails so the heartbeat retries", () => {
+  it("reports a sequence stale once a newer phase is issued", () => {
+    // A failed send retries only while its sequence is still the newest: a late
+    // idle retry must not repaint a pill whose next stop already began.
     const bookkeeper = createPhaseBookkeeper();
-    const first = bookkeeper.issue();
-    bookkeeper.markSent(first, "loading");
-    bookkeeper.issue();
-    expect(bookkeeper.getLastSent()).toBe("loading");
+    const first = bookkeeper.issue("loading");
+    expect(bookkeeper.isLatest(first)).toBe(true);
+    const second = bookkeeper.issue("idle");
+    expect(bookkeeper.isLatest(first)).toBe(false);
+    expect(bookkeeper.isLatest(second)).toBe(true);
+  });
+
+  it("tells the heartbeat an acknowledged idle is settled", () => {
+    const bookkeeper = createPhaseBookkeeper();
+    const idle = bookkeeper.issue("idle");
+    expect(bookkeeper.isIdleSettled()).toBe(false);
+    bookkeeper.markSent(idle, "idle");
+    expect(bookkeeper.isIdleSettled()).toBe(true);
+    expect(bookkeeper.isIdleInFlight()).toBe(false);
+  });
+
+  it("tells the heartbeat an idle still on its way is pending", () => {
+    // The heartbeat must not stack a second write behind one in flight, and must
+    // not treat the silence as failure either.
+    const bookkeeper = createPhaseBookkeeper();
+    bookkeeper.issue("loading");
+    bookkeeper.issue("idle");
+    expect(bookkeeper.isIdleInFlight()).toBe(true);
+    expect(bookkeeper.isIdleSettled()).toBe(false);
+  });
+
+  it("does not read a failed idle as settled, so the heartbeat repairs it", () => {
+    const bookkeeper = createPhaseBookkeeper();
+    const loading = bookkeeper.issue("loading");
+    bookkeeper.markSent(loading, "loading");
+    const idle = bookkeeper.issue("idle");
+    // Both attempts failed: the pill is still on loading and the acknowledged
+    // phase before this one says nothing about it.
+    bookkeeper.markFailed(idle);
+    expect(bookkeeper.isIdleSettled()).toBe(false);
+    expect(bookkeeper.isIdleInFlight()).toBe(false);
+    expect(bookkeeper.getLastSent()).toBeNull();
+  });
+
+  it("does not let a late acknowledgement of an older idle hide a failed one", () => {
+    // The stop that dispatches loading without awaiting it can have its
+    // acknowledgement arrive after the idle that followed. That acknowledgement
+    // is ignored, as it must be, and the idle then fails: the pill stays on
+    // loading, and the heartbeat has to see that.
+    const bookkeeper = createPhaseBookkeeper();
+    const earlierIdle = bookkeeper.issue("idle");
+    bookkeeper.markSent(earlierIdle, "idle");
+    const loading = bookkeeper.issue("loading");
+    const idle = bookkeeper.issue("idle");
+    bookkeeper.markSent(loading, "loading");
+    bookkeeper.markFailed(idle);
+    expect(bookkeeper.isIdleSettled()).toBe(false);
+    expect(bookkeeper.isIdleInFlight()).toBe(false);
   });
 });
 
@@ -1387,6 +1483,53 @@ describe("postProcessFinalizedTranscript", () => {
       expect(refreshMember).toHaveBeenCalledOnce();
       expect(sendIdle).not.toHaveBeenCalled();
       expect(showToast).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("settles on the typing, not on the acknowledgement of the cancel", async () => {
+    // `cancel_typing` only sets a latch and returns. Treating its return as the
+    // end of the typing would give the take's delivery slot back while
+    // `simulate_type` is still running, and the next take's insertion is then
+    // refused as "already in progress".
+    vi.useFakeTimers();
+    try {
+      const { input, handleTranscript } = buildInput();
+      const eventualResult = deferred<HandleTranscriptResult>();
+      handleTranscript.mockImplementationOnce((params) => {
+        params.onSimulatedTypingStart?.();
+        return eventualResult.promise;
+      });
+      input.handleTranscriptTimeoutMs = 50;
+
+      const stopping = postProcessFinalizedTranscript(input);
+      await vi.advanceTimersByTimeAsync(50);
+      const response = await stopping;
+
+      let settled = false;
+      const observed = response.settles?.then(() => {
+        settled = true;
+      });
+
+      // The cancel was sent and answered during the wait above; the handling it
+      // was asked to stop has not finished, so the slot is still held.
+      await vi.advanceTimersByTimeAsync(10);
+      expect(settled).toBe(false);
+
+      eventualResult.resolve({
+        shouldContinue: false,
+        transcript: "hello world",
+        sanitizedTranscript: "hello world",
+        postProcessMetadata: {},
+        postProcessWarnings: [],
+        remoteStatus: null,
+        remoteDeviceId: null,
+        historyOwner: "stop-path",
+      });
+      await observed;
+
+      expect(settled).toBe(true);
     } finally {
       vi.useRealTimers();
     }

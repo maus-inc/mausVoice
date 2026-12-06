@@ -729,6 +729,7 @@
   "next_writing_style": "Próximo estilo de escrita",
   "no_api_keys_yet": "Ainda sem chaves API",
   "no_apps_registered_yet_start_dictating_in_an_app_and_it_will": "Nenhum aplicativo registrado ainda. Comece a ditar em um aplicativo e ele aparecerá aqui.",
+  "no_audio_data_received": "Nenhum dado de áudio recebido",
   "no_conversations": "Nenhuma conversa",
   "no_custom_prompt_applied": "Nenhum prompt personalizado aplicado.",
   "no_devices_available": "Nenhum dispositivo disponível",
