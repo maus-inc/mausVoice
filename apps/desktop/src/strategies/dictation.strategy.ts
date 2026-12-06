@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Nullable } from "@maus-inc/types";
+import type { Nullable, RouteTranscriptOutputArgs } from "@maus-inc/types";
 import { showErrorSnackbar, showSnackbar } from "../actions/app.actions";
 import { tryRegisterCurrentAppTarget } from "../actions/app-target.actions";
 import { getIntl } from "../i18n/intl";
@@ -27,13 +27,15 @@ import { sendPillStageText } from "../utils/overlay.utils";
 import {
   routeTranscriptOutput,
   appendToDictationBacklog,
-  clearDictationBacklog,
+  claimDictationBacklog,
   drainDictationBacklog,
   hasDictationBacklog,
-  incrementDictationBacklogNonce,
+  ownsDictationBacklog,
+  releaseDictationBacklog,
   resolveInsertionMethod,
   type RouteTranscriptOutputHooks,
 } from "../utils/output-routing.utils";
+import { createId } from "../utils/id.utils";
 import { sanitizeTranscriptText } from "../utils/sanitize-transcript.utils";
 import { withTimeout } from "../utils/timeout.utils";
 import { getToneIdToUse, VERBATIM_TONE_ID } from "../utils/tone.utils";
@@ -90,6 +92,53 @@ export class DictationStrategy extends BaseStrategy {
   private sessionGeneration = 0;
   private activeSimulatedTypingCount = 0;
   private simulatedTypingStartCallback?: () => void;
+  /**
+   * This take's identity for the merge-ordered resources it shares with the
+   * take after it: the app-state backlog lease, and the delivery queue.
+   */
+  private readonly takeId = `dictation-take-${createId()}`;
+  /**
+   * The language this take was transcribed in, handed over with the transcript.
+   *
+   * Sanitization used to read the live preference. A detached take can finish
+   * after the next recording has already changed the language, and the spoken
+   * commands and replacement rules are language-specific: the words in hand
+   * were transcribed in the language the take captured.
+   */
+  private languageCode: string | null = null;
+  /**
+   * Delivery of every utterance that stopped before this one.
+   *
+   * Interim segments are inserted as they arrive, which is unbounded in time,
+   * so a take that started while the previous transcript was still being
+   * produced would otherwise paste the newer words first. Chaining the paste
+   * queue onto the earlier delivery keeps the field in utterance order without
+   * holding the microphone or the pill for it.
+   */
+  private inheritedDelivery: Promise<void> = Promise.resolve();
+  /** Live cancellation of the take that owns this strategy. */
+  private cancellationCheck?: () => boolean;
+  /** True once the surface released the pill before this take finalized. */
+  private detached = false;
+
+  /**
+   * What every delivery from this take carries besides its text.
+   *
+   * Cancellation and the progress label are properties of the take, not of the
+   * call site. The router waits (review, hands-free delay) after the checks the
+   * callers make, so it needs a live answer, and it writes the "Inserting"
+   * label itself, so it needs the same answer `sendStageLabel` uses. Passing
+   * both from one place means a route added later inherits them.
+   */
+  private get takeRoutingGates(): Pick<
+    RouteTranscriptOutputArgs,
+    "isCancelled" | "suppressProgressLabel"
+  > {
+    return {
+      isCancelled: () => this.deliveryCancelled,
+      suppressProgressLabel: this.detached,
+    };
+  }
 
   private get routeOutputHooks(): RouteTranscriptOutputHooks {
     return {
@@ -110,8 +159,59 @@ export class DictationStrategy extends BaseStrategy {
     return true;
   }
 
+  /**
+   * Wait for an earlier utterance's delivery before inserting anything.
+   *
+   * Called once, when the take is created: the strategy belongs to exactly one
+   * recording, so there is nothing to re-adopt later.
+   */
+  adoptDeliveryBarrier(delivery: Promise<void>): void {
+    // The barrier is released by the take that owns it, which never rejects it;
+    // the catch only keeps a defensive rejection from wedging this queue.
+    this.inheritedDelivery = delivery.catch(() => undefined);
+  }
+
+  setCancellationCheck(isCancelled: () => boolean): void {
+    this.cancellationCheck = isCancelled;
+  }
+
+  markDetached(): void {
+    this.detached = true;
+  }
+
+  /** True once the user cancelled the take this strategy belongs to. */
+  private get deliveryCancelled(): boolean {
+    return this.cancellationCheck?.() === true;
+  }
+
+  /**
+   * Progress label for the pill.
+   *
+   * A detached take draws no label. The pill renders stage text only inside its
+   * loading presentation, and a detached take by definition does not own that
+   * phase: the label would either be invisible or, if the next recording turned
+   * the pill loading, appear on that recording instead. A serial take owns the
+   * pill until it finishes, which is why review-before-insert must keep its
+   * "Polishing" note even though a recording mode is still set.
+   */
+  private sendStageLabel(text: string | null): void {
+    if (this.detached) return;
+    sendPillStageText(text);
+  }
+
   get hasStreamedSegments(): boolean {
     return this.streamedSegmentCount > 0;
+  }
+
+  /**
+   * True while text this take could not paste yet is still waiting.
+   *
+   * Another take's backlog is not this take's pending work: polling for it
+   * would queue drain attempts behind a barrier none of them can help.
+   */
+  hasPendingBacklog(): boolean {
+    if (!ownsDictationBacklog(this.takeId)) return false;
+    return this.backlogActive || hasDictationBacklog();
   }
 
   private getActiveRemoteTargetDeviceId(): string | null {
@@ -134,11 +234,22 @@ export class DictationStrategy extends BaseStrategy {
   private async drainBacklogAndAppendSpace(
     newSegment?: string,
   ): Promise<boolean> {
+    if (!ownsDictationBacklog(this.takeId)) return false;
+    // Ownership survives a cancellation of a detached take -- the generation and
+    // the backlog lease are not touched until finalization ends -- so the
+    // cancelled poll below would otherwise paste text the user cancelled. The
+    // check is here, at the drain itself, because this is the one path both
+    // callers reach.
+    if (this.deliveryCancelled) return false;
     try {
       const result = await drainDictationBacklog(
         newSegment,
         this.currentAppId,
         this.routeOutputHooks,
+        this.takeId,
+        // The queue wait this call joins is not the take's own: the write can
+        // be behind an earlier paste, so the answer is asked again there.
+        () => this.deliveryCancelled,
       );
       // Only add a trailing separator when this is a standalone drain
       // (no newSegment).  When the caller provides newSegment it has
@@ -160,7 +271,7 @@ export class DictationStrategy extends BaseStrategy {
    * silently stop every later interim segment and backlog drain.
    */
   private enqueuePasteWork(work: () => Promise<void>): Promise<void> {
-    const task = this.pasteQueue.then(work);
+    const task = this.pasteQueue.then(() => this.inheritedDelivery).then(work);
     this.pasteQueue = task.catch((error) => {
       getLogger().error(`Queued paste work failed: ${error}`);
     });
@@ -219,9 +330,12 @@ export class DictationStrategy extends BaseStrategy {
     const generation = this.sessionGeneration;
 
     void this.enqueuePasteWork(async () => {
-      if (this.sessionGeneration !== generation) {
-        return;
-      }
+      if (this.sessionGeneration !== generation) return;
+      if (this.deliveryCancelled) return;
+      // Queued work runs after any earlier utterance has delivered, so taking
+      // the shared backlog here cannot discard text that is still owed to the
+      // field.
+      claimDictationBacklog(this.takeId);
       const text = sanitized;
       // Interim sanitize skips structural commands, so this rarely ends with
       // "\n"; keep the branch for replacement/symbol output that already
@@ -252,6 +366,7 @@ export class DictationStrategy extends BaseStrategy {
               currentAppId: this.currentAppId,
               isInterim: true,
               skipReview: true,
+              ...this.takeRoutingGates,
             },
             null,
             this.routeOutputHooks,
@@ -277,11 +392,15 @@ export class DictationStrategy extends BaseStrategy {
     if (this.sessionGeneration !== generation) {
       return;
     }
+    // A cancel that landed while the probe was pending has no new session to
+    // change the generation: for a detached take the generation is frozen until
+    // finalization ends, so the check above cannot see it. Typing here would
+    // deliver text the user cancelled.
+    if (this.deliveryCancelled) return;
 
     if (target === "not_editable") {
       // No editable target: accumulate, don't paste, don't flash.
-      this.backlogActive = true;
-      appendToDictationBacklog(text);
+      this.appendToBacklog(text);
       return;
     }
 
@@ -295,8 +414,7 @@ export class DictationStrategy extends BaseStrategy {
       if (!delivered) {
         // The drain preserved the older backlog entries but never owned
         // this segment; park it too instead of dropping it on the floor.
-        appendToDictationBacklog(text);
-        this.backlogActive = true;
+        this.appendToBacklog(text);
         return;
       }
       this.backlogActive = false;
@@ -313,6 +431,11 @@ export class DictationStrategy extends BaseStrategy {
           currentAppId: this.currentAppId,
           isInterim: true,
           skipReview: true,
+          // A segment can still arrive after the take was cancelled, and the
+          // router waits inside the clipboard queue after the checks above. The
+          // generation check cannot see that cancel for a detached take, whose
+          // generation is frozen until its finalize ends.
+          ...this.takeRoutingGates,
         },
         null,
         this.routeOutputHooks,
@@ -321,14 +444,27 @@ export class DictationStrategy extends BaseStrategy {
         return;
       }
       if (!result.delivered) {
-        appendToDictationBacklog(text);
-        this.backlogActive = true;
+        this.appendToBacklog(text);
       }
     } catch (error) {
       getLogger().error(`Failed to paste interim segment: ${error}`);
-      appendToDictationBacklog(text);
-      this.backlogActive = true;
+      this.appendToBacklog(text);
     }
+  }
+
+  /**
+   * Park a segment the field would not take.
+   *
+   * Only the take that owns the shared backlog may write to it. A cancelled
+   * take can still be finishing a paste, and the take after it may already own
+   * the buffer by then; appending here would deliver this take's text in the
+   * next one's position.
+   */
+  private appendToBacklog(text: string): void {
+    if (this.deliveryCancelled) return;
+    if (!ownsDictationBacklog(this.takeId)) return;
+    appendToDictationBacklog(text);
+    this.backlogActive = true;
   }
 
   private sanitizeTranscript(
@@ -347,7 +483,7 @@ export class DictationStrategy extends BaseStrategy {
     const sanitized = sanitizeTranscriptText({
       rawTranscript: text,
       replacementRules,
-      language: getMyDictationLanguage(state),
+      language: this.languageCode ?? getMyDictationLanguage(state),
       spokenCommandsEnabled: prefs?.spokenCommandsEnabled ?? true,
       hallucinationFilterEnabled: prefs?.hallucinationFilterEnabled ?? true,
       skipStructuralCommands: opts?.interim === true,
@@ -376,11 +512,13 @@ export class DictationStrategy extends BaseStrategy {
   }
 
   async onBeforeStart(): Promise<void> {
-    // Initialize session backlog state, then block (with timeout) until the
-    // focused app id is known so interim paste has currentAppId. Style seeding
-    // is owned by DictationSideEffects after loadManualStyleForCurrentApp.
-    clearDictationBacklog();
-    incrementDictationBacklogNonce();
+    // Nothing about the shared backlog is touched here any more. This take does
+    // not own it until its first queued paste, and clearing it at start would
+    // throw away text the previous utterance has not delivered yet. Resolving
+    // the focused app id is the only work that has to happen before capture:
+    // block on it (with a timeout) so interim paste has currentAppId.
+    // Style seeding is owned by DictationSideEffects after
+    // loadManualStyleForCurrentApp.
     await this.loadAppTarget();
   }
 
@@ -397,9 +535,14 @@ export class DictationStrategy extends BaseStrategy {
     // (checkAndDrainBacklog) may already be in flight; running this drain
     // outside the queue would let both snapshot and deliver the same backlog.
     await this.enqueuePasteWork(async () => {
+      // A cancelled take released its delivery slot the moment it was
+      // cancelled, so the take after it may already own the backlog. Claiming
+      // would clear that take's undelivered text and take its lease.
+      if (this.deliveryCancelled) return;
+      claimDictationBacklog(this.takeId);
       if (hasDictationBacklog()) {
         getLogger().info("Draining backlog segment(s) on finalize");
-        sendPillStageText(
+        this.sendStageLabel(
           getIntl().formatMessage({ defaultMessage: "Inserting" }),
         );
         await this.drainBacklogAndAppendSpace();
@@ -445,6 +588,14 @@ export class DictationStrategy extends BaseStrategy {
       this.logPostProcessOutcome(state.postProcessMetadata);
 
       if (this.mayDeliverBulkTranscript(state)) {
+        // Settle the slot this take waits on before the History decision and the
+        // remote target are read, not after. Both are answered from live
+        // preferences, and a receiver paired during that wait must select the
+        // serial path and be the device the row reports -- capturing the answer
+        // first stored a local-only row and then sent it over the wire as
+        // `sent` with no device. Delivery awaits the same promise; this only
+        // moves the wait in front of the reads it already assumed.
+        await this.inheritedDelivery;
         this.startConcurrentHistoryWrite(args, state);
         await this.deliverBulkTranscript(args, state);
       }
@@ -515,7 +666,7 @@ export class DictationStrategy extends BaseStrategy {
       onPolishStart: tone?.shouldDisablePostProcessing
         ? undefined
         : () => {
-            sendPillStageText(
+            this.sendStageLabel(
               getIntl().formatMessage({ defaultMessage: "Polishing" }),
             );
           },
@@ -610,6 +761,9 @@ export class DictationStrategy extends BaseStrategy {
       queueFull: isHistoryPersistQueueFull(),
     });
     if (!canPersistBeforeDelivery || !persistTranscriptNow) return;
+    // The user cancelled this take, so its words must not reach History even
+    // though delivery is still being attempted.
+    if (this.deliveryCancelled) return;
 
     state.pendingPersistence = persistTranscriptNow({
       transcript,
@@ -655,6 +809,11 @@ export class DictationStrategy extends BaseStrategy {
     const textToPaste = transcript.trim() + " ";
 
     try {
+      // The delivery slot is not the insertion order, and the barrier has already
+      // been awaited by the caller -- before the History decision was taken, so
+      // that decision and the remote target were read from the same moment this
+      // routing does. Awaiting the same settled promise again would yield to
+      // other microtasks first, which reopens exactly that gap.
       getLogger().verbose(
         `Routing transcript output (${transcript.length} chars, app=${args.currentApp?.id ?? "none"})`,
       );
@@ -690,15 +849,25 @@ export class DictationStrategy extends BaseStrategy {
     result: Awaited<ReturnType<typeof routeTranscriptOutput>>;
     editedText: string | null;
   }> {
+    // Cancelled after polishing started: the text must not reach the field.
+    if (this.deliveryCancelled) {
+      return {
+        result: { delivered: false, remote: false, deliveredText: null },
+        editedText: null,
+      };
+    }
     const result = await routeTranscriptOutput(
       {
         text: textToPaste,
         mode: "dictation",
         currentAppId: args.currentApp?.id ?? null,
-        // The concurrent row already stores this exact text. Pinning the
-        // review off keeps a preference flipped mid-delivery from opening
-        // a review whose Save would write a second, edited row.
-        skipReview: concurrentPersistence ? true : undefined,
+        // Two reasons to pin the review off. The concurrent row already stores
+        // this exact text, so a review would offer to save a second row. And a
+        // detached take left the stop with review off: reading the live
+        // preference here would open a card for an utterance that is finishing
+        // behind a recording the user has already started.
+        skipReview: concurrentPersistence || this.detached ? true : undefined,
+        ...this.takeRoutingGates,
       },
       args.trace ?? null,
       this.routeOutputHooks,
@@ -745,6 +914,7 @@ export class DictationStrategy extends BaseStrategy {
   async handleTranscript(
     args: HandleTranscriptParams,
   ): Promise<HandleTranscriptResult> {
+    this.languageCode = args.languageCode ?? this.languageCode;
     this.simulatedTypingStartCallback = args.onSimulatedTypingStart;
     if (this.activeSimulatedTypingCount > 0) {
       this.simulatedTypingStartCallback?.();
@@ -769,7 +939,9 @@ export class DictationStrategy extends BaseStrategy {
     this.streamedProcessedText = "";
     this.currentAppId = null;
     this.backlogActive = false;
-    clearDictationBacklog();
-    incrementDictationBacklogNonce();
+    // The lease, not the buffer: another take may have claimed it by now, and
+    // that take's text is not this one's to clear.
+    releaseDictationBacklog(this.takeId);
+    this.sendStageLabel(null);
   }
 }

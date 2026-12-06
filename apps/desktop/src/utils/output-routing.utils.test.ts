@@ -157,6 +157,62 @@ describe("routeTranscriptOutput hands-free delay", () => {
     expect(showClipboardFallbackNotificationMock).not.toHaveBeenCalled();
   });
 
+  it("drops a final transcript cancelled during the hands-free delay", async () => {
+    // The caller checks cancellation before it routes; the delay is the widest
+    // window after that check. Typing here would deliver text the user
+    // cancelled, and the native cancel had nothing to stop because typing had
+    // not begun.
+    let cancelled = false;
+    const routing = routeTranscriptOutput({
+      text: "final words",
+      mode: "dictation",
+      currentAppId: null,
+      isCancelled: () => cancelled,
+    });
+
+    await vi.advanceTimersByTimeAsync(1000);
+    cancelled = true;
+    await vi.advanceTimersByTimeAsync(2000);
+
+    await expect(routing).resolves.toEqual({
+      delivered: false,
+      remote: false,
+      deliveredText: null,
+    });
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("still delivers a delayed transcript that was never cancelled", async () => {
+    const routing = routeTranscriptOutput({
+      text: "final words",
+      mode: "dictation",
+      currentAppId: null,
+      isCancelled: () => false,
+    });
+
+    await vi.advanceTimersByTimeAsync(3000);
+    await routing;
+
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws no Inserting label for a take that must not label the pill", async () => {
+    const { sendPillStageText } = await import("./overlay.utils");
+    vi.mocked(sendPillStageText).mockClear();
+
+    const routing = routeTranscriptOutput({
+      text: "final words",
+      mode: "dictation",
+      currentAppId: null,
+      suppressProgressLabel: true,
+    });
+    await vi.advanceTimersByTimeAsync(3000);
+    await routing;
+
+    expect(sendPillStageText).not.toHaveBeenCalled();
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+  });
+
   it("delivers nothing when the review is cancelled", async () => {
     getPrefsMock.mockReturnValue({
       insertionMethod: "paste",
@@ -348,6 +404,75 @@ describe("paste clipboard fallback notification", () => {
     ]);
   });
 
+  it("skips a paste cancelled while it waited in the clipboard queue", async () => {
+    // The router's checks run before this write joins the shared clipboard
+    // queue. A cancel that lands behind an earlier write is not seen by them,
+    // and without the recheck the cancelled text reaches the field.
+    let releaseFirst!: (outcome: string) => void;
+    invokeMock.mockImplementation((command: string, args: { text: string }) => {
+      expect(command).toBe("paste");
+      if (args.text === "the earlier paste") {
+        return new Promise<string>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      return Promise.resolve("pasted");
+    });
+    let cancelled = false;
+
+    const first = insertLocalTranscriptOutputViaPaste(
+      "the earlier paste",
+      null,
+    );
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(1));
+    const second = insertLocalTranscriptOutputViaPaste(
+      "words the user withdrew",
+      null,
+      false,
+      undefined,
+      () => cancelled,
+    );
+    await Promise.resolve();
+    cancelled = true;
+
+    releaseFirst("pasted");
+    await first;
+
+    await expect(second).resolves.toBe("cancelled_before_start");
+    expect(invokeMock.mock.calls.map(([, args]) => args)).toEqual([
+      { text: "the earlier paste", keybind: null },
+    ]);
+  });
+
+  it("pastes normally when the queued write is not cancelled", async () => {
+    // The control: the same wait, without a cancel, still reaches the field.
+    let releaseFirst!: (outcome: string) => void;
+    invokeMock.mockImplementation((command: string, args: { text: string }) => {
+      expect(command).toBe("paste");
+      if (args.text === "the first paste") {
+        return new Promise<string>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      return Promise.resolve("pasted");
+    });
+
+    const first = insertLocalTranscriptOutputViaPaste("the first paste", null);
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(1));
+    const second = insertLocalTranscriptOutputViaPaste(
+      "the second paste",
+      null,
+      false,
+      undefined,
+      () => false,
+    );
+
+    releaseFirst("pasted");
+    await first;
+
+    await expect(second).resolves.toBe("pasted");
+  });
+
   it("keeps editable and unknown-target native paste outcomes notification-free", async () => {
     // The native paste command treats an Unknown target as the ordinary paste
     // path; only a successful NotEditable clipboard write has its own outcome.
@@ -436,6 +561,18 @@ function installWindowMock() {
   return windowMock;
 }
 
+/** Holds `simulate_type` open so a test can cancel it mid-session. */
+function stallSimulatedTyping() {
+  let resolveType: () => void = () => {};
+  invokeMock.mockImplementation((cmd: string) => {
+    if (cmd !== "simulate_type") return Promise.resolve(undefined);
+    return new Promise<void>((resolve) => {
+      resolveType = resolve;
+    });
+  });
+  return () => resolveType();
+}
+
 describe("insertLocalTranscriptOutputViaTyping", () => {
   let windowMock: ReturnType<typeof installWindowMock>;
 
@@ -449,15 +586,7 @@ describe("insertLocalTranscriptOutputViaTyping", () => {
   });
 
   it("cancels the live session on blur without a typing id", async () => {
-    let resolveType: (() => void) | null = null;
-    invokeMock.mockImplementation((cmd: string) => {
-      if (cmd === "simulate_type") {
-        return new Promise<void>((resolve) => {
-          resolveType = resolve;
-        });
-      }
-      return Promise.resolve(undefined);
-    });
+    const finishTyping = stallSimulatedTyping();
 
     const typing = insertLocalTranscriptOutputViaTyping("hello", 5);
     await Promise.resolve();
@@ -470,20 +599,12 @@ describe("insertLocalTranscriptOutputViaTyping", () => {
     );
     expect(cancelCall).toEqual(["cancel_typing"]);
 
-    resolveType!();
+    finishTyping();
     await typing;
   });
 
   it("cancels on Escape and does not pass a session id", async () => {
-    let resolveType: (() => void) | null = null;
-    invokeMock.mockImplementation((cmd: string) => {
-      if (cmd === "simulate_type") {
-        return new Promise<void>((resolve) => {
-          resolveType = resolve;
-        });
-      }
-      return Promise.resolve(undefined);
-    });
+    const finishTyping = stallSimulatedTyping();
 
     const typing = insertLocalTranscriptOutputViaTyping("hello", 5);
     await Promise.resolve();
@@ -491,7 +612,7 @@ describe("insertLocalTranscriptOutputViaTyping", () => {
     windowMock.dispatch("keydown", { key: "Escape" });
 
     expect(invokeMock).toHaveBeenCalledWith("cancel_typing");
-    resolveType!();
+    finishTyping();
     await typing;
   });
 });
@@ -623,6 +744,26 @@ describe("simulated typing route hooks", () => {
   });
 });
 
+/**
+ * The prelude both final-insertion cases need: one route, cleared labels and a
+ * pinned preference set, so the case itself only states what it asserts.
+ */
+async function prepareFinalInsertion(remote: boolean) {
+  const { sendPillStageText } = await import("./overlay.utils");
+  const { startPipelineTrace } = await import("./pipeline-trace");
+  vi.mocked(sendPillStageText).mockClear();
+  getAppStateMock.mockReturnValue({
+    appTargetById: {},
+    supportsPasteKeybinds: "none",
+  });
+  getPrefsMock.mockReturnValue({
+    remoteOutputEnabled: remote,
+    remoteTargetDeviceId: "target",
+    handsFreeDelayMs: 0,
+  });
+  return { sendPillStageText, startPipelineTrace };
+}
+
 describe("final insertion stage", () => {
   beforeEach(() => {
     beginClipboardFallbackOutputMock.mockReset();
@@ -636,18 +777,8 @@ describe("final insertion stage", () => {
   it.each([false, true])(
     "announces before delivery and marks completion (remote=%s)",
     async (remote) => {
-      const { sendPillStageText } = await import("./overlay.utils");
-      const { startPipelineTrace } = await import("./pipeline-trace");
-      vi.mocked(sendPillStageText).mockClear();
-      getAppStateMock.mockReturnValue({
-        appTargetById: {},
-        supportsPasteKeybinds: "none",
-      });
-      getPrefsMock.mockReturnValue({
-        remoteOutputEnabled: remote,
-        remoteTargetDeviceId: "target",
-        handsFreeDelayMs: 0,
-      });
+      const { sendPillStageText, startPipelineTrace } =
+        await prepareFinalInsertion(remote);
       const trace = startPipelineTrace();
       invokeMock.mockImplementation(() => {
         expect(sendPillStageText).toHaveBeenCalledWith("Inserting");
@@ -666,18 +797,8 @@ describe("final insertion stage", () => {
   it.each([false, true])(
     "does not announce/mark interim output or mark a failed delivery (remote=%s)",
     async (remote) => {
-      const { sendPillStageText } = await import("./overlay.utils");
-      const { startPipelineTrace } = await import("./pipeline-trace");
-      vi.mocked(sendPillStageText).mockClear();
-      getAppStateMock.mockReturnValue({
-        appTargetById: {},
-        supportsPasteKeybinds: "none",
-      });
-      getPrefsMock.mockReturnValue({
-        remoteOutputEnabled: remote,
-        remoteTargetDeviceId: "target",
-        handsFreeDelayMs: 0,
-      });
+      const { sendPillStageText, startPipelineTrace } =
+        await prepareFinalInsertion(remote);
       invokeMock.mockResolvedValue("pasted");
       const trace = startPipelineTrace();
       await routeTranscriptOutput(
@@ -752,5 +873,156 @@ describe("final insertion stage", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+/**
+ * The backlog is shared app state, but it is not shared between utterances: a
+ * stop releases the pill while its own text may still be waiting to be pasted,
+ * so a second take can start before the first has delivered. These checks pin
+ * the lease that keeps one take from delivering -- or discarding -- another's.
+ */
+describe("dictation backlog lease", () => {
+  beforeEach(() => {
+    produceAppStateMock.mockReset();
+    invokeMock.mockReset();
+  });
+
+  const installBacklog = (initial: string[] = []) => {
+    const state: {
+      appTargetById: Record<string, never>;
+      supportsPasteKeybinds: string;
+      dictationBacklog: string[];
+      dictationBacklogNonce: number;
+      dictationBacklogOwner: string | null;
+    } = {
+      appTargetById: {},
+      supportsPasteKeybinds: "none",
+      dictationBacklog: initial,
+      dictationBacklogNonce: 1,
+      dictationBacklogOwner: null,
+    };
+    // The same object for reads and writes: a claim or release mutates the
+    // buffer and the nonce, and a later read has to see that.
+    getAppStateMock.mockReturnValue(state);
+    produceAppStateMock.mockImplementation((fn) => fn(state));
+    return state;
+  };
+
+  it("discards another take's leftovers when a new take claims it", async () => {
+    const state = installBacklog(["stale words"]);
+    const { claimDictationBacklog } = await import("./output-routing.utils");
+
+    claimDictationBacklog("take-2");
+
+    expect(state.dictationBacklog).toEqual([]);
+    expect(state.dictationBacklogNonce).toBe(2);
+    // The lease is part of the same write as the buffer and the nonce: a reader
+    // must never see one without the others.
+    expect(state.dictationBacklogOwner).toBe("take-2");
+  });
+
+  it("lets only the take that holds the lease read or write the backlog", async () => {
+    const state = installBacklog(["loose words"]);
+    const {
+      claimDictationBacklog,
+      ownsDictationBacklog,
+      releaseDictationBacklog,
+    } = await import("./output-routing.utils");
+
+    // Nobody holds it yet, so any take may claim it.
+    expect(ownsDictationBacklog("take-1")).toBe(true);
+
+    claimDictationBacklog("take-1");
+    expect(ownsDictationBacklog("take-1")).toBe(true);
+    expect(ownsDictationBacklog("take-2")).toBe(false);
+
+    releaseDictationBacklog("take-2");
+    expect(state.dictationBacklogOwner).toBe("take-1");
+
+    releaseDictationBacklog("take-1");
+    expect(state.dictationBacklogOwner).toBeNull();
+    expect(ownsDictationBacklog("take-2")).toBe(true);
+  });
+
+  it("keeps the backlog when the same take claims it twice", async () => {
+    const state = installBacklog([]);
+    const { claimDictationBacklog } = await import("./output-routing.utils");
+
+    claimDictationBacklog("take-1");
+    state.dictationBacklog.push("mine", "and mine");
+    claimDictationBacklog("take-1");
+
+    expect(state.dictationBacklog).toEqual(["mine", "and mine"]);
+  });
+
+  it("skips a backlog paste cancelled while it waited in the clipboard queue", async () => {
+    // The drain itself runs inside the take's queued work, but its write joins
+    // the shared clipboard queue and can sit behind an earlier one. A cancel
+    // that lands during that wait is asked about again, right before the paste.
+    installBacklog(["words the user withdrew"]);
+    let releaseEarlier!: (outcome: string) => void;
+    invokeMock.mockImplementation((command: string, args: { text: string }) => {
+      expect(command).toBe("paste");
+      if (args.text === "the earlier paste") {
+        return new Promise<string>((resolve) => {
+          releaseEarlier = resolve;
+        });
+      }
+      return Promise.resolve("pasted");
+    });
+    let cancelled = false;
+
+    const earlier = insertLocalTranscriptOutputViaPaste(
+      "the earlier paste",
+      null,
+    );
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(1));
+
+    const drained = drainDictationBacklog(
+      undefined,
+      null,
+      {},
+      undefined,
+      () => cancelled,
+    );
+    cancelled = true;
+    releaseEarlier("pasted");
+
+    await expect(drained).resolves.toEqual({
+      delivered: false,
+      copiedToClipboard: false,
+    });
+    await earlier;
+    const pasted = invokeMock.mock.calls
+      .filter(([command]) => command === "paste")
+      .map(([, args]) => (args as { text: string }).text);
+    expect(pasted).toEqual(["the earlier paste"]);
+  });
+
+  it("refuses to drain a backlog it does not own", async () => {
+    installBacklog(["someone else's words"]);
+    const { claimDictationBacklog, drainDictationBacklog } =
+      await import("./output-routing.utils");
+
+    claimDictationBacklog("take-1");
+
+    await expect(
+      drainDictationBacklog("mine", null, {}, "take-2"),
+    ).resolves.toEqual({ delivered: false, copiedToClipboard: false });
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("lets go of the backlog without clearing a newer owner's text", async () => {
+    const state = installBacklog([]);
+    const { claimDictationBacklog, releaseDictationBacklog } =
+      await import("./output-routing.utils");
+
+    claimDictationBacklog("take-1");
+    claimDictationBacklog("take-2");
+    state.dictationBacklog.push("take 2 words");
+    releaseDictationBacklog("take-1");
+
+    expect(state.dictationBacklog).toEqual(["take 2 words"]);
   });
 });
