@@ -1,5 +1,6 @@
 import { Box, Fab, Stack, type FabProps } from "@mui/material";
 import React, { useLayoutEffect, useRef, useState } from "react";
+import { cssTransition, duration } from "../../styles/motion";
 
 export type AppFabProps = Omit<FabProps, "variant"> & {
   onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
@@ -44,12 +45,19 @@ export const AppFab = ({
       onClick={onClick}
       disabled={disabled}
       sx={{
-        width: labelWidth,
-        transition: (theme) =>
-          theme.transitions.create("width", {
-            easing: theme.transitions.easing.easeInOut,
-            duration: theme.transitions.duration.shortest,
-          }),
+        minWidth: labelWidth,
+        transition: [
+          cssTransition("transform", duration.instant),
+          cssTransition("box-shadow"),
+        ].join(", "),
+        "&:active:not(:disabled)": {
+          transform: "scale(0.97)",
+        },
+        "@media (prefers-reduced-motion: reduce)": {
+          "&:active:not(:disabled)": {
+            transform: "none",
+          },
+        },
         overflow: "hidden",
         border: isOutline ? "1px solid currentColor" : "none",
         backgroundColor: isOutline ? "background.paper" : "primary.main",

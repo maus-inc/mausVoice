@@ -1,0 +1,80 @@
+{
+  "name": "pill-toasts",
+  "description": "Toasts on a recording pill: a plain notice, one with an action button, and an early dismissal.",
+  "screen": {
+    "width": 640,
+    "height": 400
+  },
+  "focus": {
+    "width": 480,
+    "height": 220,
+    "scale": 1.25
+  },
+  "fps": 30,
+  "tailMs": 700,
+  "steps": [
+    {
+      "caption": "Recording, then a plain notice",
+      "label": "01-notice",
+      "send": [
+        {
+          "type": "visibility",
+          "visibility": "persistent"
+        },
+        {
+          "type": "phase",
+          "phase": "recording"
+        },
+        {
+          "type": "toast",
+          "message": "Copied transcript to clipboard",
+          "toast_type": "info",
+          "duration": null,
+          "action": null,
+          "action_label": null
+        }
+      ],
+      "levelsMs": 1200
+    },
+    {
+      "caption": "Notice with an action button",
+      "label": "02-action",
+      "send": [
+        {
+          "type": "toast",
+          "message": "Version 2.1.0 is ready to install",
+          "toast_type": "info",
+          "duration": 8.0,
+          "action": "surface_window",
+          "action_label": "Open"
+        }
+      ],
+      "levelsMs": 1800
+    },
+    {
+      "caption": "Error toast while still recording",
+      "label": "03-error",
+      "send": [
+        {
+          "type": "toast",
+          "message": "Chat request failed",
+          "toast_type": "error",
+          "duration": 5.0,
+          "action": "open_agent_settings",
+          "action_label": "Fix"
+        }
+      ],
+      "holdMs": 1500
+    },
+    {
+      "caption": "Toast dismissed early, pill keeps recording",
+      "label": "04-dismissed",
+      "send": [
+        {
+          "type": "dismiss_toast"
+        }
+      ],
+      "levelsMs": 1400
+    }
+  ]
+}

@@ -11,7 +11,16 @@ export const ChatsSideEffects = () => {
 
   useOnExit(() => {
     produceAppState((draft) => {
-      Object.assign(draft.chat, INITIAL_CHAT_STATE);
+      const settled = draft.chat.status === "success";
+      const conversationIds = settled ? draft.chat.conversationIds : [];
+      const messageLoadStatusByConversationId = settled
+        ? draft.chat.messageLoadStatusByConversationId
+        : {};
+      Object.assign(draft.chat, INITIAL_CHAT_STATE, {
+        conversationIds,
+        status: settled ? "success" : "idle",
+        messageLoadStatusByConversationId,
+      });
     });
   });
 
