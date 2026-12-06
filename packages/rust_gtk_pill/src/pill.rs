@@ -973,6 +973,24 @@ fn record_drag_sample_if_dragging(state: &Rc<PillState>, mx: f64, my: f64) {
 /// landed on the body, and everything that follows from it. It is a function
 /// because it is the one part of the press closure with nesting in it, and the
 /// event wiring reads better as wiring.
+/// Clear the two press latches. Belongs at the top of [`begin_press`], before the body
+/// test decides whether this press is one.
+///
+/// They used to be written only in the body branch, so a press on a control (Pause, the
+/// style selector) inherited whatever the last body press had left. A body release that
+/// never reached `finish_release` -- the missed-release backstop polls the live button
+/// mask and can clear the gesture between the X server handling the release and GDK
+/// dispatching it -- therefore left `press_began_on_body` true, and the next control
+/// release ran the drag-slop test against a body origin from an unrelated press. Move
+/// the pointer between the two and the control click is discarded.
+///
+/// Windows and macOS clear theirs in `on_wm_lbuttondown` and `mouse_down`; this is the
+/// third platform of that fix rather than a new one.
+fn clear_press_latches(state: &PillState) {
+    state.press_began_on_body.set(false);
+    state.press_arm.set(rust_pill_shared::PressArm::NotOnBody);
+}
+
 fn begin_press(
     state: &Rc<PillState>,
     entry: &gtk::Entry,
@@ -982,6 +1000,19 @@ fn begin_press(
     y: f64,
 ) {
     state.drag_cancelled.set(false);
+    // Both press latches are cleared at the top, before the body test, and that
+    // placement is the fix rather than a tidy-up.
+    //
+    // They used to be written only in the body branch below, so a press on a control
+    // (Pause, the style selector) left whatever the last body press had set. A body
+    // release that never reached `finish_release` -- the missed-release backstop polls
+    // the live button mask and can clear the gesture between the X server handling the
+    // release and GDK dispatching it -- therefore left `press_began_on_body` true, and
+    // the next control release ran the drag-slop test against a body origin from an
+    // unrelated press. If the two are further apart than the slop, the control click is
+    // discarded. Windows and macOS clear theirs in `on_wm_lbuttondown` and `mouse_down`
+    // for the same reason; this is the third platform of that fix, not a new one.
+    clear_press_latches(state);
     if state.is_typing() {
         if backend == Backend::X11 {
             x11::force_keyboard_focus(window);
@@ -3756,6 +3787,144 @@ mod painted_deformation_tests {
         state.expand_t.set(1.0);
         state.current_level.set(0.6);
         state
+    }
+
+    /// A press on a control must not inherit a body press that never finished.
+    ///
+    /// `begin_press` writes the body latches inside its `is_on_pill_at` branch, so a
+    /// press on Pause or the style selector left whatever the last body press set. The
+    /// missed-release backstop polls the live button mask and can clear the gesture
+    /// between the X server handling the release and GDK dispatching it, which leaves
+    /// `press_began_on_body` true -- and the next control release then runs the drag-slop
+    /// test against a body origin from an unrelated press. Move the pointer between the
+    /// two and the control click is discarded.
+    ///
+    /// The mutation this catches: clearing the latches inside the body branch instead
+    /// of before it.
+    /// A control press must not inherit a body press whose release never arrived.
+    ///
+    /// A body press that travelled sets `press_began_on_body`, and the missed-release
+    /// backstop can clear the gesture without GDK ever dispatching the release, so the
+    /// latch outlives the press. If the next press is on a control, `begin_press`
+    /// returns before writing any latch of its own -- and the control's release then
+    /// runs the drag-slop test against a body origin hundreds of pixels away, discarding
+    /// a click that travelled nowhere.
+    ///
+    /// The mutation this catches: clearing the latches inside the body branch, where
+    /// only a body press ever reaches them.
+    #[test]
+    fn a_control_press_does_not_inherit_a_lost_body_press() {
+        with_gtk(|| ());
+        let state = initial_state(Backend::X11, None);
+
+        // A body press that travelled, whose release GDK never delivered.
+        state.press_began_on_body.set(true);
+        state.press_arm.set(rust_pill_shared::PressArm::Eligible);
+        state.long_press_start_x.set(10.0);
+        state.long_press_start_y.set(10.0);
+
+        clear_press_latches(&state);
+
+        assert!(
+            !state.press_began_on_body.get(),
+            "the body latch outlived the press it belonged to"
+        );
+        assert_eq!(
+            state.press_arm.get(),
+            rust_pill_shared::PressArm::NotOnBody,
+            "a press that never reached the body must not claim a drag arm"
+        );
+        // With the latch clear, the slop test is not asked of the control's release at
+        // all, so a click 700px from the old origin is still a click.
+        assert!(
+            rust_pill_shared::release_is_a_click(
+                false,
+                false,
+                state.press_began_on_body.get(),
+                (
+                    state.long_press_start_x.get(),
+                    state.long_press_start_y.get()
+                ),
+                (710.0, 710.0),
+            ),
+            "the control click was rejected against an unrelated body origin"
+        );
+        // And the same release with the latch left set would have been discarded, so
+        // this test is comparing two different answers rather than asserting a constant.
+        assert!(
+            !rust_pill_shared::release_is_a_click(false, false, true, (10.0, 10.0), (710.0, 710.0),),
+            "the fixture no longer produces the defect, so it proves nothing"
+        );
+    }
+
+    /// The latch reset has to happen *before* `begin_press` decides whether the press is
+    /// on the body, which is what makes it apply to control presses at all.
+    ///
+    /// Testing `clear_press_latches` alone cannot catch the regression that matters --
+    /// moving the call inside the body branch -- because the helper would still clear
+    /// correctly when called. This is a source assertion because the alternative is
+    /// building a `gtk::Window` and a `gtk::Entry`, which needs a display the test
+    /// environment does not have.
+    ///
+    /// The mutation this catches: `clear_press_latches(state);` moved below
+    /// `if !input::is_on_pill_at(state, x, y) {`.
+    #[test]
+    fn begin_press_clears_the_latches_before_the_body_test() {
+        let source = include_str!("pill.rs");
+        let begin = source
+            .find("fn begin_press(")
+            .expect("begin_press is in this file");
+        let body_test = source[begin..]
+            .find("if !input::is_on_pill_at(")
+            .expect("begin_press still tests the body")
+            + begin;
+        let clear = source[begin..]
+            .find("clear_press_latches(state);")
+            .expect("begin_press still clears its latches")
+            + begin;
+        assert!(
+            clear < body_test,
+            "clear_press_latches must come before the body test, or a press on a control \
+             inherits the last body press"
+        );
+    }
+
+    /// The press dip is anticipation in the painted shape, and must not shrink the
+    /// clickable one: `is_on_pill_at` and the compositor's input shape both read the hit
+    /// box, so a dip there rejects a release near the edge.
+    ///
+    /// The mutation this catches: `pill_hit_box` forwarding the dip, i.e. simply
+    /// returning `pill_position`.
+    #[test]
+    fn the_press_dip_does_not_shrink_the_clickable_pill() {
+        with_gtk(|| ());
+        let state = initial_state(Backend::X11, None);
+        state.alloc_width.set(DICTATION_WINDOW_WIDTH as f64);
+        state.alloc_height.set(DICTATION_WINDOW_HEIGHT as f64);
+
+        // No press: the two agree, so the idle clickable area is unchanged.
+        let rest_hit =
+            crate::draw::pill_hit_box(&state, state.draw_width.get(), state.draw_height.get());
+        let rest_drawn =
+            crate::draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
+        assert_eq!(rest_drawn, rest_hit);
+
+        // Mid-dip the painted pill is smaller than the clickable one, by the amount
+        // the dip takes off.
+        state.long_press_active.set(true);
+        state.long_press_elapsed.set(0.0);
+        let dipped =
+            crate::draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
+        let hit =
+            crate::draw::pill_hit_box(&state, state.draw_width.get(), state.draw_height.get());
+        assert!(
+            dipped.2 < hit.2 && dipped.3 < hit.3,
+            "the dip has to be visible in the painted geometry: {dipped:?} vs {hit:?}"
+        );
+        assert_eq!(
+            hit, rest_hit,
+            "pressing must not move or shrink the clickable rectangle"
+        );
     }
 
     /// A recording of a pill pushed into the desk floor, which is the boundary the

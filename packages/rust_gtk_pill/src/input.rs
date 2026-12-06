@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use crate::ipc::{self, OutMessage, Phase};
 
 use crate::constants::*;
-use crate::draw::{pill_position, tooltip_rendered_origin};
+use crate::draw::{pill_hit_box, pill_position, tooltip_rendered_origin};
 use crate::state::{rect_contains, rect_contains_padded, ClickAction, PillState};
 
 pub(crate) fn is_over_pill_area(state: &PillState, x: f64, y: f64) -> bool {
@@ -77,7 +77,9 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
         return false;
     }
 
-    let (px, py, pw, ph) = pill_position(state, dw, dh);
+    // The hit box, not the drawn box: the press dip shrinks what is painted, and a
+    // clickable area that shrinks with it rejects a release near the edge.
+    let (px, py, pw, ph) = pill_hit_box(state, dw, dh);
     if rect_contains(x, y, px, py, pw, ph) {
         let regions = state.click_regions.borrow();
         for region in regions.iter().rev() {
@@ -635,7 +637,10 @@ pub(crate) fn set_expanded_input_region(gdk_window: &gdk::Window, state: &PillSt
         // region follows the pill after a Wayland/LayerShell drag. The
         // static EXPANDED_* rectangle used to leave the moved pill unable
         // to receive hover/click once dropped elsewhere.
-        let (pill_x, pill_y, pill_w, pill_h) = pill_position(state, dw, dh);
+        //
+        // Without the press dip: the shape the compositor routes clicks through
+        // must not shrink because the pill is anticipating one.
+        let (pill_x, pill_y, pill_w, pill_h) = pill_hit_box(state, dw, dh);
         let region = input_region(state, ox, oy, pill_x, pill_y, pill_w, pill_h);
         gdk_window.input_shape_combine_region(&region, 0, 0);
     }

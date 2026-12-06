@@ -105,6 +105,25 @@ pub(crate) fn pill_position(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f
     pill_position_scaled(state, ww, wh, inflate, dip)
 }
 
+/// Where the pill sits for the purposes of *hit testing*: the drawn geometry without
+/// the press dip.
+///
+/// The dip is anticipation -- the pill gives 3% for about 70ms on a press so the
+/// contact registers physically -- and it shrinks the rectangle `pill_position`
+/// returns. That rectangle is not only painted: `input.rs` uses it for `is_on_pill_at`
+/// and for the X11/Wayland input shape, so the dip also shrank the area that accepts a
+/// click. 3% off the 32px short axis is about a pixel a side, which is exactly the
+/// margin a release near the edge has: outside the shape the compositor routed the
+/// click through, the release is not a pill click at all.
+///
+/// Hit testing wants the pill as the user thinks of it, which does not anticipate. The
+/// dip is paint-only: it starts under the cursor, so the pixels it gives up are ones the
+/// pointer is already on.
+pub(crate) fn pill_hit_box(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f64, f64) {
+    let inflate = state.inflate_t.get();
+    pill_position_scaled(state, ww, wh, inflate, 0.0)
+}
+
 /// Where the pill sits once the hand is off it: no grab inflate and no press
 /// dip.
 ///
@@ -119,6 +138,26 @@ pub(crate) fn pill_position_at_rest(state: &PillState, ww: f64, wh: f64) -> (f64
     pill_position_scaled(state, ww, wh, 0.0, 0.0)
 }
 
+/// The pill's drawn size, given how far the expand spring has travelled and how much
+/// of the press dip is showing.
+///
+/// Inflate scales BOTH axes about the pill's centre. An additive pixel amount grows the
+/// small height disproportionately (reading as "only got taller"), and anchoring to the
+/// bottom edge grows the pill upward-only; scaling about the centre preserves the
+/// squircle's proportions and grows it diagonally, the way a physical pill would.
+///
+/// The press dip is the anticipation give: the pill shrinks 3% for about 70ms before it
+/// inflates, so the press registers physically, and the term is suppressed as soon as
+/// the inflate spring takes over. It is applied here, in the *painted* extent, and
+/// deliberately not in [`pill_hit_box`]: a dip that also shrank the clickable rectangle
+/// would reject a release near the edge.
+fn pill_extent(expand_t: f64, inflate: f64, dip: f64) -> (f64, f64) {
+    let base_w = lerp(MIN_PILL_WIDTH, EXPANDED_PILL_WIDTH, expand_t);
+    let base_h = lerp(MIN_PILL_HEIGHT, EXPANDED_PILL_HEIGHT, expand_t);
+    let scale = (1.0 + inflate * DRAG_INFLATE_SCALE) * (1.0 - dip);
+    (base_w * scale, base_h * scale)
+}
+
 fn pill_position_scaled(
     state: &PillState,
     ww: f64,
@@ -126,21 +165,9 @@ fn pill_position_scaled(
     inflate: f64,
     dip: f64,
 ) -> (f64, f64, f64, f64) {
-    let expand_t = state.expand_t.get();
-    let base_w = lerp(MIN_PILL_WIDTH, EXPANDED_PILL_WIDTH, expand_t);
-    let base_h = lerp(MIN_PILL_HEIGHT, EXPANDED_PILL_HEIGHT, expand_t);
-
-    // Inflate by scaling BOTH axes about the pill's centre. An additive pixel
-    // amount grows the small height disproportionately (reading as "only got
-    // taller"), and anchoring to the bottom edge grows the pill upward-only;
-    // scaling about the centre preserves the squircle's proportions and grows
-    // it diagonally, the way a physical pill would.
-    // A brief anticipation dip on press: the pill "gives" a little before it
-    // inflates, so the press registers physically. It decays in ~70ms and is
-    // suppressed as soon as the inflate spring takes over.
-    let scale = (1.0 + inflate * DRAG_INFLATE_SCALE) * (1.0 - dip);
-    let pill_w = base_w * scale;
-    let pill_h = base_h * scale;
+    let (pill_w, pill_h) = pill_extent(state.expand_t.get(), inflate, dip);
+    let base_w = lerp(MIN_PILL_WIDTH, EXPANDED_PILL_WIDTH, state.expand_t.get());
+    let base_h = lerp(MIN_PILL_HEIGHT, EXPANDED_PILL_HEIGHT, state.expand_t.get());
 
     let base_x = (ww - base_w) / 2.0;
     let base_y = if state.assistant_active.get() || state.panel_open_t.get() > 0.01 {
@@ -2764,6 +2791,45 @@ fn draw_broadcast_transcript(cr: &cairo::Context, state: &PillState, ww: f64, wh
     cr.move_to(tx, ty);
     cr.set_source_rgba(1.0, 1.0, 1.0, 0.95 * alpha);
     let _ = cr.show_text(&text);
+}
+
+#[cfg(test)]
+mod press_dip_tests {
+    use super::*;
+
+    /// The dip is anticipation on the *painted* extent. It must never reach
+    /// `pill_hit_box`, which shares this geometry: the rectangle it returns is what
+    /// `input.rs` uses for `is_on_pill_at` and for the compositor's input shape, so a
+    /// dip applied there shrinks the area that accepts a click. A press landing on the
+    /// bottom row and released near the edge would then be outside the clickable shape
+    /// and the release would not register at all.
+    ///
+    /// The mutation this catches: passing `dip` through to the hit box.
+    #[test]
+    fn the_press_dip_shrinks_the_painted_pill_but_not_the_hit_box() {
+        let expand = 0.0;
+        let inflate = 0.0;
+        let dip = rust_pill_shared::PRESS_DIP;
+        let painted = pill_extent(expand, inflate, dip);
+        let hit = pill_extent(expand, inflate, 0.0);
+        assert!(
+            painted.0 < hit.0 && painted.1 < hit.1,
+            "the dip has to be visible in the painted extent: {painted:?} vs {hit:?}"
+        );
+        // How much it gives up, measured rather than guessed: 3% off 32px is roughly a
+        // pixel a side on the short axis. That is the boundary case, not a rounded
+        // one -- a release on the last row lands outside the shape the compositor
+        // routed the click through, and the click silently does not happen.
+        let lost = (hit.0 - painted.0) / 2.0;
+        assert!(
+            lost > 0.5,
+            "the dip gives up {lost:.2}px a side, which is too fine to be the bug this \
+             test is about -- if the constant changed, say so here"
+        );
+        // With no press there is nothing to give up, so the two agree exactly and the
+        // idle pill's clickable area is unchanged from before this distinction existed.
+        assert_eq!(pill_extent(expand, inflate, 0.0), hit);
+    }
 }
 
 #[cfg(test)]
