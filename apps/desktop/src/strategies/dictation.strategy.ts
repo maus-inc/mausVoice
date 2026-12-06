@@ -662,6 +662,10 @@ export class DictationStrategy extends BaseStrategy {
     const result = await postProcessTranscript({
       rawTranscript: sanitizedTranscript,
       toneId: effectiveToneId,
+      // The take's own language, not the preference as it stands now. A take
+      // that finishes after the next recording changed the language would
+      // otherwise be gated and styled as the language the user picked since.
+      dictationLanguage: this.languageCode ?? undefined,
       trace: args.trace,
       onPolishStart: tone?.shouldDisablePostProcessing
         ? undefined
