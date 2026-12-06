@@ -80,18 +80,53 @@ icon, is it Lucide and is its label translated.
 The complaint this replaces was fair: a decision record that says "the remaining
 files have to take the shape below" is a plan, not a result. This is the result,
 measured from the tree by walking every component that renders a `Dialog` rather
-than by sampling. Thirty-three files.
+than by sampling. The selector is written down so the count can be re-taken
+rather than trusted: a file under `apps/desktop/src` containing `<Dialog` or
+`<Dialog ` (the element, so `<DialogTitle` and `<DialogActions` are not matched)
+and not ending in `.test.tsx`. That query returns thirty-three files, and
+`grep -l '@mui/icons-material'` over those files returns exactly the five below.
 
-Twenty-eight are clean on both counts. Five still import `@mui/icons-material`
-and no Lucide equivalent:
+Each surface is listed on its own line with its own finding, because an
+aggregate count is the same thing as a plan: it cannot be checked. A surface is
+named by a `DialogTitle` child, by an explicit `aria-labelledby`, or — where the
+heading is composed from several `Typography` children — by `aria-label` on the
+paper. All thirty-three meet one of those three; the column says which.
 
-| Surface | Finding | Severity |
-| --- | --- | --- |
-| `dashboard/UpdateDialog.tsx` | MUI icons | low |
-| `dashboard/PermissionsDialog.tsx` | MUI icons | low |
-| `dashboard/FeatureReleaseDialog.tsx` | MUI icons | low |
-| `styling/StylingDialog.tsx` | MUI icons | low |
-| `transcriptions/TranscriptionDetailsDialog.tsx` | MUI icons | low |
+| Surface | Named by | Icons | Finding |
+| --- | --- | --- | --- |
+| `common/ConfirmDialog.tsx` | `DialogTitle` | clean | clean |
+| `common/PromptLeave.tsx` | `DialogTitle` | clean | clean |
+| `dashboard/FeatureReleaseDialog.tsx` | paper `aria-label` | MUI | MUI icons, low |
+| `dashboard/PermissionsDialog.tsx` | `DialogTitle` | MUI | MUI icons, low |
+| `dashboard/UpdateDialog.tsx` | `DialogTitle` | MUI | MUI icons, low |
+| `dictionary/AddTermDialog.tsx` | `DialogTitle` | clean | clean |
+| `onboarding/SignInAccountStep.tsx` | `DialogTitle` | clean | clean |
+| `root/ChangelogDialog.tsx` | `DialogTitle` | clean | clean |
+| `root/ElevationDeclinedDialog.tsx` | `DialogTitle` | clean | clean |
+| `root/GpuMigrationDialog.tsx` | `DialogTitle` | clean | clean |
+| `settings/AIAgentModeDialog.tsx` | `DialogTitle` | clean | clean |
+| `settings/AIPostProcessingDialog.tsx` | `DialogTitle` | clean | clean |
+| `settings/AITranscriptionDialog.tsx` | `DialogTitle` | clean | clean |
+| `settings/ApiKeyList.tsx` | `DialogTitle` | clean | clean |
+| `settings/AppKeybindingsDialog.tsx` | `DialogTitle` | clean | clean |
+| `settings/AudioDialog.tsx` | `DialogTitle` | clean | clean |
+| `settings/ChangePasswordDialog.tsx` | `DialogTitle` | clean | clean |
+| `settings/ClearLocalDataDialog.tsx` | `DialogTitle` | clean | clean |
+| `settings/DeleteAccountDialog.tsx` | `DialogTitle` | clean | clean |
+| `settings/DiagnosticsDialog.tsx` | `DialogTitle` | clean | clean |
+| `settings/DictationLanguageDialog.tsx` | `DialogTitle` | clean | clean |
+| `settings/MicrophoneDialog.tsx` | `DialogTitle` | clean | clean |
+| `settings/MultiDeviceDialog.tsx` | `DialogTitle` | clean | clean |
+| `settings/PersonalApiKeyDialog.tsx` | `DialogTitle` | clean | clean |
+| `settings/ProfileDialog.tsx` | `DialogTitle` | clean | clean |
+| `settings/ShortcutsDialog.tsx` | `DialogTitle` | clean | clean |
+| `settings/StyleHotkeysDialog.tsx` | `DialogTitle` | clean | clean |
+| `styling/StylingDialog.tsx` | `DialogTitle` | MUI | MUI icons, low |
+| `tones/ToneCreateWizard.tsx` | `DialogTitle` | clean | clean |
+| `tones/ToneEditForm.tsx` | `DialogTitle` | clean | clean |
+| `transcriptions/RetranscribeDialog.tsx` | `DialogTitle` | clean | clean |
+| `transcriptions/TranscriptionDetailsDialog.tsx` | `DialogTitle` | MUI | MUI icons, low |
+| `transcriptions/TranscriptionsPage.tsx` | `DialogTitle` | clean | clean |
 
 Low, not high, and deliberately left: swapping a glyph family changes every one
 of those surfaces visually, which belongs in its own diff where the before and
