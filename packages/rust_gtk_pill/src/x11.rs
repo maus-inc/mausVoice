@@ -197,6 +197,14 @@ fn is_desktop_type(types: &[XAtom], desktop_atom: XAtom) -> bool {
     desktop_atom != 0 && types.contains(&desktop_atom)
 }
 
+/// How many of a frame's children the client resolution will look at.
+///
+/// A reparenting window manager gives a frame one child: the client. The fallback
+/// walk exists for the managers that do not, and eight is well past what any of them
+/// needs while keeping the per-candidate cost a property read each rather than a scan
+/// of a frame that happens to own a lot of windows.
+const MAX_CLIENT_CHILD_PROBES: usize = 8;
+
 /// How many atoms a type query will read. `_NET_WM_WINDOW_TYPE` is a short list.
 const MAX_WINDOW_TYPE_ATOMS: c_long = 16;
 
@@ -717,11 +725,24 @@ unsafe fn resolve_client(
             return frame;
         }
         let mut client = None;
-        for index in 0..count as usize {
+        // Bounded, because the root-child cap does not bound this. A frame with
+        // hundreds of immediate children -- an unmanaged application's own window, a
+        // toolkit that puts every widget in its own X window -- would otherwise cost a
+        // `WM_STATE` read, a round trip, per child, on the GTK main loop, for a window
+        // that may not even be near the pill.
+        //
+        // The first tier answers almost every case free: the client is a member of the
+        // manager's stacking list, and that comparison is a slice scan with no server
+        // traffic. Only the windows the list does not name pay for the property read,
+        // and only up to the cap. A frame with more children than that answers with the
+        // frame itself, which is what this function already does when it finds nothing.
+        for index in 0..(count as usize).min(MAX_CLIENT_CHILD_PROBES) {
             let child = *children.add(index);
-            if client_rank(child, stacking).is_some()
-                || is_client_marker(has_wm_state(display, xdisplay, child))
-            {
+            if client_rank(child, stacking).is_some() {
+                client = Some(child);
+                break;
+            }
+            if is_client_marker(has_wm_state(display, xdisplay, child)) {
                 client = Some(child);
                 break;
             }
@@ -792,6 +813,41 @@ impl CandidateQuery {
     fn cover_at(&self, frame: XWindow) -> Option<WindowCover> {
         let xdisplay = self.xdisplay;
         unsafe {
+            // The frame's own rectangle is one attributes read and one translate -- the
+            // two cheapest queries in the walk -- and it is enough to reject a frame
+            // that is nowhere near the pill before the client resolution runs. That
+            // resolution is the expensive part (a stacking scan, then up to
+            // `MAX_CLIENT_CHILD_PROBES` property reads for a frame the manager's list
+            // does not name), and it used to run for every root child in the cap even
+            // when the window was on another monitor.
+            //
+            // Rejecting here cannot hide a boundary the client test would have found:
+            // a reparenting manager keeps the frame around the client, so the two
+            // rectangles overlap and a frame outside the probe holds no client inside
+            // it. A frame whose attributes cannot be read is left to the walk below,
+            // which answers `None` for it anyway.
+            let mut frame_attributes = XWindowAttributes::default();
+            let mut frame_guard = ErrorGuard::new(self.display);
+            let frame_ok = XGetWindowAttributes(xdisplay, frame, &mut frame_attributes);
+            let frame_errors = frame_guard.finish();
+            if frame_errors == 0 && frame_ok != 0 {
+                let frame_rect = (
+                    frame_attributes.x,
+                    frame_attributes.y,
+                    frame_attributes.width,
+                    frame_attributes.height,
+                );
+                // Only the extent is known here, not the root-space origin: the
+                // attributes are parent-relative. The translate is what the walk pays
+                // for the client, so it is paid for the frame instead -- one call,
+                // before any of the resolution work.
+                if let Some((left, top)) = window_rect(self.display, xdisplay, frame, self.root) {
+                    let placed = (left, top, frame_rect.2, frame_rect.3);
+                    if !rect_meets(placed, self.probe) {
+                        return None;
+                    }
+                }
+            }
             let client = resolve_client(self.display, xdisplay, frame, &self.client_list);
             let mut attributes = XWindowAttributes::default();
             let mut guard = ErrorGuard::new(self.display);

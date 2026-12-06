@@ -1996,6 +1996,14 @@ fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
     // press that never runs `begin_press` -- the selector, the Pause button -- reads
     // `false` at its release instead of inheriting the previous body press.
     state.press_began_on_body.set(false);
+    // The request belonged to the gesture too, and this is the common teardown --
+    // every path that ends a drag runs through here, after the last held sample has
+    // been flushed above. Nothing replaces it once no drag frame runs, so a leftover
+    // request keeps `screen_edge_contact` denting the pill against an edge no hand is
+    // pressing. `interrupt_settle` is the case that made this visible: a press that
+    // stops a settle before it can write NaN leaves the previous gesture's request
+    // standing, and a press that ends without becoming a drag then reads it.
+    state.x11_drag_requested.set((f64::NAN, f64::NAN));
     // The hand is only held while the pill is. Every path that ends a gesture
     // runs through here, including the frame-tick backstop that no release
     // event reaches, so the cursor cannot be left closed. The next motion, or

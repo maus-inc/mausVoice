@@ -114,6 +114,7 @@ fn a_whole_gesture_advances_without_touching_the_allocator() {
     drag.end_drag(FRAME_DT);
     drag.advance(&frame(420.0, 520.0, 2.0 * FRAME_DT, false));
 
+    let mut settle_frames = 0usize;
     let allocations = allocations_during(|| {
         let mut now = 3.0;
         drag.begin_drag(0.0, 0.0, 400.0, 500.0, now);
@@ -125,21 +126,35 @@ fn a_whole_gesture_advances_without_touching_the_allocator() {
             x -= 9.0;
             drag.advance(&frame(x, 500.0, now, true));
         }
-        for _ in 0..60 {
+        // Release *while the edge return is still running*, not after it. The dwell
+        // used to run 60 frames, which parked the pill on its resting line with zero
+        // pointer velocity and a settle target equal to where it already was -- so the
+        // first free frame could answer `Idle` and the whole `Settling` path, where an
+        // allocation would actually appear, went unmeasured.
+        //
+        // Ten frames is past `EDGE_DWELL` (0.16s), so the return spring is moving, and
+        // the fling velocity below keeps the settle alive across several frames.
+        for _ in 0..10 {
             now += FRAME_DT;
             drag.advance(&frame(-40.0, 500.0, now, true));
         }
-        // Release at the edge, then run the settle to its completion.
         drag.end_drag(now);
         while drag.phase() == DragPhase::Settling {
             now += FRAME_DT;
             drag.advance(&frame(-40.0, 500.0, now, false));
+            settle_frames += 1;
+            assert!(settle_frames < 600, "the measured settle never finished");
         }
     });
 
     assert!(
         drag.phase() == DragPhase::Idle,
         "the measured gesture never finished"
+    );
+    assert!(
+        settle_frames > 0,
+        "the measurement must cover at least one settling frame, or an allocation \
+         added to the settle path would pass unnoticed"
     );
     assert_eq!(
         allocations, 0,
