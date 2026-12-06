@@ -1044,7 +1044,11 @@ impl EdgeContact {
 
     /// The dominant side on each axis as `(depth, side)`, matching
     /// [`WindowContact`]'s convention: `+1` presses the far edge inward.
-    fn axes(self) -> ((f64, i8), (f64, i8)) {
+    ///
+    /// Public because every adapter's test needs to name the end the contact
+    /// describes, and the alternative -- each test re-deriving it from the four depths
+    /// -- is a second copy of this rule that can disagree with the one that ships.
+    pub fn axes(self) -> ((f64, i8), (f64, i8)) {
         // The two axes name their directions with different constants, because the
         // constants name a *direction* and not a side: `PRESS_RIGHT` is `+1`, which
         // on the x axis is the left edge and on the y axis would be nonsense. Using

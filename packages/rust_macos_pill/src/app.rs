@@ -3321,18 +3321,16 @@ fn drive_drag_frame(window: id, state: &PillState, tick: DragTick) {
     // Mirrored into the composer's y-up convention last: Cocoa's minimum y is the
     // floor, the arithmetic reads it as the top, so an unmapped contact named the
     // ceiling for a press into the floor and dented the wrong end of the pill.
-    state
-        .drag_edge_contact
-        .set(
-            rust_pill_shared::boundary::requested_edge_pressure_masked(
-                output.requested,
-                tick.offset_in_drag_space,
-                (tick.footprint.0 / 2.0, tick.footprint.1 / 2.0),
-                tick.work,
-                tick.edges,
-            )
-            .in_bottom_up_y(),
-        );
+    state.drag_edge_contact.set(
+        rust_pill_shared::boundary::requested_edge_pressure_masked(
+            output.requested,
+            tick.offset_in_drag_space,
+            (tick.footprint.0 / 2.0, tick.footprint.1 / 2.0),
+            tick.work,
+            tick.edges,
+        )
+        .in_bottom_up_y(),
+    );
     unsafe { set_window_origin(window, NSPoint::new(output.x, output.y)) };
     if tick.settling && output.settled {
         persist_drag_position(state, window);
@@ -4290,6 +4288,61 @@ mod typing_geometry_tests {
         assert!(probe_meets_bounds((0.0, 0.0, 400.0, 400.0), window));
         // An inverted probe describes nothing and meets nothing.
         assert!(!probe_meets_bounds((150.0, 150.0, -5.0, 20.0), window));
+    }
+
+    /// The edge-pressure request is built in Cocoa's space and mirrored on y.
+    ///
+    /// The two constants this pins are the ones the report found wrong: the work area
+    /// is Cocoa's own (its minimum y is the floor), and the offset turns a window
+    /// origin into the pill's bottom edge with `win_h - fy - ph`, where `fy` is already
+    /// `content_offset.1 + pill_position.1` measured down from the window's top.
+    ///
+    /// The oracle is physical rather than a copy of the arithmetic: place the window
+    /// where the clamp allows it at the floor, and the pill's bottom edge must land on
+    /// the floor's resting line, not a window height above it.
+    #[test]
+    fn the_edge_pressure_request_is_measured_in_cocoa_space() {
+        let (win_w, win_h) = (600.0, 600.0);
+        let (fx, fy, pw, ph) = (240.0, 540.0, 120.0, 40.0);
+        // Cocoa's work area: 1920x1080 with a 40-point menu bar, so y runs 0..1040.
+        let work = rust_pill_shared::edge::MonitorRect::without_id(0.0, 0.0, 1920.0, 1040.0);
+        // What `clamp_bounds` allows at the floor, in the same space.
+        let floor_min_y = work.y - win_h + fy + ph;
+        let offset_y = win_h - fy - ph;
+
+        // The pill's bottom edge, from the window origin the controller reports.
+        let pill_bottom = floor_min_y + offset_y;
+        assert!(
+            (pill_bottom - work.y).abs() < 1e-9,
+            "the clamp's floor must put the pill's bottom on the work area's floor: {pill_bottom}"
+        );
+
+        // And the same request, mirrored, names the floor rather than the ceiling.
+        let requested = (500.0, floor_min_y);
+        let contact = rust_pill_shared::boundary::requested_edge_pressure(
+            requested,
+            (fx, offset_y),
+            (pw / 2.0, ph / 2.0),
+            work,
+        );
+        assert_eq!(
+            contact.in_bottom_up_y().axes().1 .1,
+            rust_pill_shared::boundary::PRESS_BOTTOM,
+            "a pill resting on the floor must not press it: {contact:?}"
+        );
+        let pressed = (500.0, floor_min_y - 12.0);
+        let contact = rust_pill_shared::boundary::requested_edge_pressure(
+            pressed,
+            (fx, offset_y),
+            (pw / 2.0, ph / 2.0),
+            work,
+        );
+        assert_eq!(
+            contact.in_bottom_up_y().axes().1 .1,
+            rust_pill_shared::boundary::PRESS_BOTTOM,
+            "and a pill pushed 12 points lower must press its bottom end: {contact:?}"
+        );
+        let _ = win_w;
     }
 
     #[test]

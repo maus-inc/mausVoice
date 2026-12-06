@@ -269,6 +269,7 @@ const PATHS = [
   ["gtkInput", "packages/rust_gtk_pill/src/input.rs"],
   ["gtkX11", "packages/rust_gtk_pill/src/x11.rs"],
   ["windowsPill", "packages/rust_windows_pill/src/pill.rs"],
+  ["rustPillShared", "packages/rust_pill_shared/src/surface.rs"],
   ["macApp", "packages/rust_macos_pill/src/app.rs"],
   ["pillProcess", "apps/desktop/src-tauri/src/pill_process.rs"],
   ["pillPosition", "apps/desktop/src-tauri/src/pill_position.rs"],
@@ -1435,7 +1436,10 @@ describe("PR28 ring-alpha render-loop policy", () => {
     assert.match(backstop, /clear_pointer_pin\(state, window\)/);
     const probe = backstop.indexOf("hover_probe_y.set");
     const name = backstop.indexOf("refresh_drag_cursor(");
-    assert.ok(probe > 0 && name > probe, "GTK: the backstop leaves the hand cleared");
+    assert.ok(
+      probe > 0 && name > probe,
+      "GTK: the backstop leaves the hand cleared",
+    );
   });
 
   it("measures the macOS drag slop between two points in the same space", () => {
@@ -2153,8 +2157,16 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // surface the hand could still drag out from under the user. GTK and macOS
     // both ask one question that covers every owner; Windows now asks the same one.
     const gate = scope("windowsPill", "fn drag_available(");
-    assert.match(gate, /phase\.get\(\) == Phase::Idle/, "the phase term is missing");
-    assert.match(gate, /!state\.owns_panel\(\)/, "the ownership term is missing");
+    assert.match(
+      gate,
+      /phase\.get\(\) == Phase::Idle/,
+      "the phase term is missing",
+    );
+    assert.match(
+      gate,
+      /!state\.owns_panel\(\)/,
+      "the ownership term is missing",
+    );
 
     const tick = scope("windowsPill", "fn tick_long_press(");
     assert.match(
@@ -2172,7 +2184,11 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // drag the hold refused. On Windows both ways in go through `arm_drag`, so the
     // call site inside the hold tick is the whole of it -- asserted above -- and
     // the arm itself must not be reachable past the guard.
-    assert.match(tick, /arm_drag\(/, "the tick must be able to arm a drag at all");
+    assert.match(
+      tick,
+      /arm_drag\(/,
+      "the tick must be able to arm a drag at all",
+    );
   });
 
   it("releases the Windows device context when the DIB cannot be created", () => {
@@ -2182,7 +2198,10 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // succeeds, so a persistent DIB failure would leak at frame rate.
     const ctor = scope("windowsGfx", "pub(crate) fn new(");
     const dibAt = ctor.indexOf("create_dib(hdc, width, height)");
-    assert.ok(dibAt > 0, "the DIB is still created with the `?` that leaks the DC");
+    assert.ok(
+      dibAt > 0,
+      "the DIB is still created with the `?` that leaks the DC",
+    );
     const failureArm = ctor.slice(dibAt);
     assert.match(
       failureArm,
@@ -2208,11 +2227,18 @@ describe("PR28 ring-alpha render-loop policy", () => {
     );
     // And the rejected arm has to re-dirty the state, or nothing asks again.
     const tail = draw.slice(markAt);
-    assert.match(tail, /else \{\s*state\.dirty\.set\(true\);/, "a rejected frame is not retried");
+    assert.match(
+      tail,
+      /else \{\s*state\.dirty\.set\(true\);/,
+      "a rejected frame is not retried",
+    );
     // A lost target returns its size instead of presenting, so the caller can
     // rebuild; that arm must come before any presentation is recorded.
     const lostAt = draw.indexOf("FrameResult::Lost");
-    assert.ok(lostAt > 0 && lostAt < markAt, "a lost target must not be recorded as painted");
+    assert.ok(
+      lostAt > 0 && lostAt < markAt,
+      "a lost target must not be recorded as painted",
+    );
   });
 
   it("does not treat a GTK drag as a re-home", () => {
@@ -2242,7 +2268,11 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // a press 80 points above a 600-point window's bottom latched 520, and the
     // first held frame asked for an origin 440 points below where the window was.
     const flip = scope("macApp", "fn drag_grab_for(");
-    assert.match(flip, /window_height - view_y/, "the latch is not flipped bottom-up");
+    assert.match(
+      flip,
+      /window_height - view_y/,
+      "the latch is not flipped bottom-up",
+    );
 
     const press = scope("macApp", "fn mouse_down(");
     assert.match(
@@ -2265,10 +2295,18 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // point twice, which is why a click-and-hold looked right and a press-and-drag
     // did not.
     const press = scope("windowsPill", "fn on_wm_lbuttondown(");
-    assert.match(press, /drag_grab\.set\(\(x, y\)\)/, "the press does not latch its grab point");
+    assert.match(
+      press,
+      /drag_grab\.set\(\(x, y\)\)/,
+      "the press does not latch its grab point",
+    );
 
     const arm = scope("windowsPill", "fn arm_drag(");
-    assert.match(arm, /state\.drag_grab\.get\(\)/, "the arm ignores the latched grab point");
+    assert.match(
+      arm,
+      /state\.drag_grab\.get\(\)/,
+      "the arm ignores the latched grab point",
+    );
     // And it still falls back to the pointer, for a press that somehow never
     // recorded one; without that an arm would anchor at (NAN, NAN) and the
     // controller would ignore the whole gesture.
@@ -2277,7 +2315,11 @@ describe("PR28 ring-alpha render-loop policy", () => {
       /grab_x\.is_finite\(\) && grab_y\.is_finite\(\)/,
       "the fallback for a missing grab point is gone",
     );
-    assert.match(arm, /begin_drag\(\s*grab_x,\s*grab_y,/, "the latched grab is not what arms");
+    assert.match(
+      arm,
+      /begin_drag\(\s*grab_x,\s*grab_y,/,
+      "the latched grab is not what arms",
+    );
   });
 
   it("re-asks for a lost Direct2D target instead of forgetting it", () => {
@@ -2285,12 +2327,19 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // there, so the size is parked and rebuilt after it. If that rebuild fails and
     // the slot is simply left empty, nothing ever draws again: the draw block runs
     // only while a target exists, so there is no frame left that could retry it.
-    // The pill then keeps its window and its input region with nothing painted.
+    //
+    // The parking, the retry and the size the rebuild should take now live in
+    // `rust_pill_shared::surface::SurfaceRecovery`, where a test can run them; the
+    // Windows crate keeps only the calls, and this pins that it still makes them.
     const retry = scope("windowsPill", "fn retry_lost_surface(");
-    assert.match(retry, /LOST_SURFACE/, "the parked size is not read");
     assert.match(
       retry,
-      /Err\(_\)[\s\S]*LOST_SURFACE[\s\S]*set\(Some/,
+      /state\.surface\.borrow\(\)\.lost_size\(\)/,
+      "the parked size is not read",
+    );
+    assert.match(
+      retry,
+      /Err\(_\)[\s\S]*rebuild_failed\(\)/,
       "a failed rebuild must keep the size for the next tick",
     );
     assert.match(
@@ -2298,19 +2347,24 @@ describe("PR28 ring-alpha render-loop policy", () => {
       /Ok\(rebuilt\)[\s\S]*GFX/,
       "a successful rebuild must be installed",
     );
-    // A resize that arrived while the rebuild was failing is the newer request,
-    // and rebuilding at the parked size would hand back a target for a window
-    // that no longer exists.
-    assert.match(retry, /rebuild_size\(lost, pending\)/, "the pending size is ignored");
-    const pick = scope("windowsPill", "fn rebuild_size(");
-    assert.match(pick, /pending\.unwrap_or\(lost\)/, "the pending size must win");
+    assert.match(
+      retry,
+      /rebuild_succeeded\(/,
+      "a successful rebuild must retire the size it used",
+    );
+    // The shared state is what decides the size, and the pending request wins there.
+    assert.match(
+      scope("rustPillShared", "fn rebuild_size(&self"),
+      /self\.pending\.unwrap_or\(lost\)/,
+      "the pending size must win",
+    );
     // And the retry has to happen *before* the frame tries to draw, or it is
     // never reached on the ticks that need it: the draw block is the thing that
     // is skipped while the slot is empty, so a retry after it runs only on a tick
     // that already lost a target -- and the tick after a failed rebuild is exactly
     // the one that has nothing to draw.
     const paint = scope("windowsPill", "fn paint_frame(");
-    const retryAt = paint.indexOf("retry_lost_surface(pending)");
+    const retryAt = paint.indexOf("retry_lost_surface(state)");
     const drawAt = paint.indexOf("draw_if_needed(");
     assert.ok(retryAt > 0, "the frame loop never retries the rebuild");
     assert.ok(
@@ -2318,7 +2372,10 @@ describe("PR28 ring-alpha render-loop policy", () => {
       "the retry must run before the draw it is standing in for",
     );
     // And the tick has to reach the paint, or the retry is unreachable.
-    assert.match(scope("windowsPill", "fn on_anim_tick("), /paint_frame\(hwnd\)/);
+    assert.match(
+      scope("windowsPill", "fn on_anim_tick("),
+      /paint_frame\(hwnd\)/,
+    );
   });
 
   it("forgets the boundary reading that belonged to the place a reset left", () => {
@@ -2328,7 +2385,10 @@ describe("PR28 ring-alpha render-loop policy", () => {
     // frame after a reset deforms the pill toward a window it has just left.
     const forget = scope("windowsPill", "fn forget_boundary(");
     for (const [pattern, why] of [
-      [/boundary_window[\s\S]*WindowContact::NONE/, "the cached window reading"],
+      [
+        /boundary_window[\s\S]*WindowContact::NONE/,
+        "the cached window reading",
+      ],
       [/drag_edge_contact[\s\S]*EdgeContact::NONE/, "the drag pressure sample"],
       [/\.reset\(\)/, "the rig's own reset"],
       [/\.invalidate\(\)/, "the poll clock"],
@@ -2375,11 +2435,7 @@ describe("PR28 ring-alpha render-loop policy", () => {
     );
     // And every backend's own gate has to reach that predicate, or the pulse is
     // culled mid-flight on whichever one forgot. Windows is the strictest case.
-    for (const src of [
-      source.windowsState,
-      source.gtkState,
-      source.macState,
-    ]) {
+    for (const src of [source.windowsState, source.gtkState, source.macState]) {
       assert.match(src, /visible_motion_is_running\(/);
     }
   });
@@ -4898,7 +4954,10 @@ describe("native gesture adapter contracts", () => {
     assert.ok(okArm.includes(".mark_painted()"), "a drawn frame is recorded");
     // The stale flag is consumed on exactly the same arm, so a failed draw keeps
     // the request the flag is.
-    assert.ok(okArm.includes("stale.set(false)"), "a drawn frame answers its request");
+    assert.ok(
+      okArm.includes("stale.set(false)"),
+      "a drawn frame answers its request",
+    );
     assert.ok(
       !helper.slice(helper.indexOf("Err(")).includes("mark_painted"),
       "a failed draw must not be recorded as painted",
@@ -4941,7 +5000,10 @@ describe("native gesture adapter contracts", () => {
     // the guarantee that the renderer takes the shared paint is now this one-line
     // destructure of it, and the renderer never re-derives the numbers from the plan's
     // own fields.
-    assert.match(source.gtkDraw, /let \(bx, by, bw, bh, fill\) = paint\.cols\(\);/);
+    assert.match(
+      source.gtkDraw,
+      /let \(bx, by, bw, bh, fill\) = paint\.cols\(\);/,
+    );
     assert.doesNotMatch(
       source.gtkDraw,
       /plan\.content\.(?:x|y|width|height)/,
@@ -4964,7 +5026,9 @@ describe("native gesture adapter contracts", () => {
     // Travel is per-frame and the window poll is a half-second timer. A sample taken on
     // the poll clock spans 0.5 s, which is over `TRAVEL_MAX_SAMPLE_SECONDS` (0.25), so
     // every one is dropped as a stall and the silhouette never leans. That was macOS.
-    const macTick = source.macApp.slice(source.macApp.indexOf("let travelled_from"));
+    const macTick = source.macApp.slice(
+      source.macApp.indexOf("let travelled_from"),
+    );
     assert.match(source.macApp, /let travelled_from = unsafe \{/);
     // The sample is assigned *before* the gate opens, and never inside it. `read()`
     // collapses Rust comments and whitespace, so this states the order rather than
@@ -4981,7 +5045,10 @@ describe("native gesture adapter contracts", () => {
     );
     // GTK and Windows were already right; pin them so the three stay together.
     assert.match(source.gtkPill, /note_travel\(cx, cy, dt\)/);
-    assert.match(source.windowsPill, /note_travel\(pill_rect\.x, pill_rect\.y, dt\)/);
+    assert.match(
+      source.windowsPill,
+      /note_travel\(pill_rect\.x, pill_rect\.y, dt\)/,
+    );
   });
 
   it("registers the click region from the body, not the tightened content rect", () => {
@@ -5023,9 +5090,15 @@ describe("native gesture adapter contracts", () => {
       source.windowsDraw,
       /let Some\(\(transform, plan, paint\)\) =\s*\s*rust_pill_shared::boundary::body_paint_for\(/,
     );
-    assert.match(source.windowsDraw, /let \(bx, by, bw, bh, fill\) = paint\.cols\(\);/);
+    assert.match(
+      source.windowsDraw,
+      /let \(bx, by, bw, bh, fill\) = paint\.cols\(\);/,
+    );
     assert.match(source.windowsDraw, /gfx\.fill_contour\(&plan\.outline, /);
-    assert.match(source.windowsDraw, /gfx\.stroke_contour\(\s*&plan\.outline\.inset\(0\.5\)/);
+    assert.match(
+      source.windowsDraw,
+      /gfx\.stroke_contour\(\s*&plan\.outline\.inset\(0\.5\)/,
+    );
     assert.match(source.windowsDraw, /pill_position\(state, ww, wh\),/);
     assert.doesNotMatch(
       source.windowsDraw,
@@ -5147,7 +5220,10 @@ describe("native gesture adapter contracts", () => {
     // And the cap covers the glide alone. Applying it to the sum scaled the edge
     // correction too, which left a drop resting inside the gap `rest_point` had just
     // put it outside of -- and the settle saves whatever position it completes on.
-    assert.match(settle, /let correction = \(mapped\.0 - raw\.0, mapped\.1 - raw\.1\)/);
+    assert.match(
+      settle,
+      /let correction = \(mapped\.0 - raw\.0, mapped\.1 - raw\.1\)/,
+    );
   });
 
   it("refreshes GTK hover after a missed release flushes the last drag move", () => {
