@@ -746,11 +746,36 @@ const reap = () => {
   if (server && server.exitCode === null && server.signalCode === null) {
     for (let i = 0; i < 40 && server.exitCode === null; i += 1) sleepSync(50);
   }
+  // Before the display is released: the button belongs to this display, and once the
+  // lock is gone another run can start against it.
+  releaseHeldButton();
   xvfb = null;
   releaseOutput(heldLock);
   heldLock = null;
   releaseArtifactDir(displayLock, { log: say });
   displayLock = null;
+};
+
+// The button this process pressed and has not released yet, if any.
+//
+// `reap()` runs from the signal handlers and from `exit`, and neither unwinds
+// through `runDrag`'s `finally` -- the process is gone before it can. A press left
+// down is inherited by every later run on the same display as a drag that never
+// ends, which is worse than a lost recording, so the release is owned here where the
+// cleanup can reach it. `runDrag` sets it on the press and clears it once its own
+// `mouseup` succeeds.
+let heldButton = null;
+
+/// Release a press this process still owns. Synchronous on purpose: it runs inside a
+/// signal handler, where nothing after it is guaranteed to execute.
+const releaseHeldButton = () => {
+  if (!heldButton) return;
+  const { display, xdo } = heldButton;
+  heldButton = null;
+  spawnSync(xdo, ["mouseup", "1"], {
+    env: xEnv({ DISPLAY: display }),
+    encoding: "utf8",
+  });
 };
 
 for (const [signal, code] of [
@@ -1170,6 +1195,7 @@ const runDrag = async (drag) => {
   await sleep(120);
   run("mousedown", "1");
   buttonDown = true;
+  heldButton = { display: DISPLAY, xdo };
   let gestureError = null;
   try {
     // Either way in arms the drag: this hold, if it is long enough, and the
@@ -1195,6 +1221,9 @@ const runDrag = async (drag) => {
     // into a drag that never ends.
     buttonDown = false;
     run("mouseup", "1");
+    // Only now is nothing pressed: the tracker has to outlive the `try` so a signal
+    // arriving mid-gesture can still release it.
+    heldButton = null;
   }
   if (gestureError) fail(gestureError.message);
   await sleep(settleMs);
