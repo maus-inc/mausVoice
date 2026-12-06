@@ -423,13 +423,7 @@ pub trait Recorder: Send + Sync {
     /// starts, on the capture timeline at `sample_rate`. `generation` identifies
     /// the sink the samples came from, so a replacement at the same rate still
     /// rejects the seed. The next `start_with_trim` drains it.
-    fn set_wake_seed(
-        &self,
-        _origin: u64,
-        _sample_rate: u32,
-        _generation: u64,
-        _samples: Vec<f32>,
-    ) {
+    fn set_wake_seed(&self, _origin: u64, _sample_rate: u32, _generation: u64, _samples: Vec<f32>) {
     }
     /// Drop a wake seed that will never be used.
     fn clear_wake_seed(&self) {}

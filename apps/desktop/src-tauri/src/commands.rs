@@ -13139,7 +13139,8 @@ pub fn voice_activation_start(
     // Refuse a start that races a local-data clear. The clear gate blocks and
     // drains in-flight starts, and this check keeps a start that slipped past
     // that drain from reopening the microphone mid-wipe.
-    let Some(write_generation) = crate::db::local_data_write_gate::current_write_generation() else {
+    let Some(write_generation) = crate::db::local_data_write_gate::current_write_generation()
+    else {
         return Err("local data is being cleared".to_owned());
     };
     // Read the generation before the blocking sidecar stream create so a stop

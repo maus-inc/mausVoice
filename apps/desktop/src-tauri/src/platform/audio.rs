@@ -1772,7 +1772,10 @@ mod cpal_impl {
         /// one, so a mismatched seed is dropped.
         fn take_wake_seed(&self, generation: u64) -> Option<(u64, u32, Vec<f32>)> {
             let mut slot = self.wake_seed.lock().ok()?;
-            if slot.as_ref().is_some_and(|seed| seed.generation != generation) {
+            if slot
+                .as_ref()
+                .is_some_and(|seed| seed.generation != generation)
+            {
                 log::warn!("dropping a wake seed captured on a different capture stream");
                 *slot = None;
                 return None;
@@ -1789,9 +1792,7 @@ mod cpal_impl {
             if slot.as_ref().is_some_and(|seed| {
                 seed.sample_rate != sample_rate || seed.generation != generation
             }) {
-                log::warn!(
-                    "dropping a wake seed captured on a different capture stream or rate"
-                );
+                log::warn!("dropping a wake seed captured on a different capture stream or rate");
                 *slot = None;
                 return None;
             }
@@ -3235,8 +3236,7 @@ mod cpal_impl {
                     .map(|sink| sink.generation())
                     .unwrap_or(0),
             );
-            let result =
-                seal_capture_audio(&recording, capture_fault, expected_duration, boundary);
+            let result = seal_capture_audio(&recording, capture_fault, expected_duration, boundary);
             // Even a complete take can end on a faulted device; never offer
             // that stream to the next press.
             let hold = (resumed_preroll.is_some() && !result.capture_failed).then_some(linger_ms);
@@ -4560,7 +4560,9 @@ mod cpal_impl {
         // phrase and the device open. It is used only when the device opened at
         // the rate the seed was captured at; the boundary is dropped with the
         // seed, because it addresses the seed's timeline.
-        let seed_override = hold.manager.take_wake_seed_for(sample_rate, sink.generation());
+        let seed_override = hold
+            .manager
+            .take_wake_seed_for(sample_rate, sink.generation());
         let keep_from_sample = if seed_override.is_some() {
             hold.keep_from_sample
         } else {
