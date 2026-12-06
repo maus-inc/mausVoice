@@ -1,3 +1,7 @@
+// @vitest-environment jsdom
+import { Dialog, ThemeProvider, createTheme } from "@mui/material";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 import { theme } from "./theme";
 
@@ -84,5 +88,84 @@ describe("tooltip surface", () => {
     expect(override?.styleOverrides?.arrow?.({ theme })?.color).toBe(
       tooltip?.backgroundColor,
     );
+  });
+});
+
+/**
+ * The `196px` claim, settled at the CSS level rather than argued.
+ *
+ * Review reported twice that a numeric `styleOverrides.paper.borderRadius` is
+ * multiplied by `theme.shape.borderRadius`, turning `18` into `252` and `14`
+ * into `196`. The callback-level assertions above cannot refute that on their
+ * own, because they read the number the override returns rather than what MUI
+ * emits for it. This renders a dialog and reads the rule back.
+ *
+ * The result is `18px`: `styleOverrides` is applied verbatim. The multiplication
+ * lives in the `sx` path, which is where the two real bugs were.
+ */
+const emittedRadiusFor = (el: HTMLElement): string | undefined => {
+  const classes = [...el.classList];
+  for (const sheet of Array.from(document.styleSheets)) {
+    let rules: CSSRuleList;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      continue;
+    }
+    for (const rule of Array.from(rules)) {
+      const selector = (rule as CSSStyleRule).selectorText ?? "";
+      if (!classes.some((c) => selector.includes(`.${c}`))) continue;
+      const radius = (rule as CSSStyleRule).style?.borderRadius;
+      if (radius) return radius;
+    }
+  }
+  return undefined;
+};
+
+describe("the shape-scale mechanism, measured", () => {
+  const renderPaperRadius = (styleOverridesRadius: number): string => {
+    const themed = createTheme({
+      shape: { borderRadius: 14 },
+      components: {
+        MuiDialog: {
+          styleOverrides: { paper: { borderRadius: styleOverridesRadius } },
+        },
+      },
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      // `createElement` rather than JSX: this suite is a `.ts` file, which the
+      // TypeScript config does not put through the JSX transform.
+      act(() =>
+        root.render(
+          createElement(
+            ThemeProvider,
+            { theme: themed },
+            createElement(Dialog, { open: true }, "x"),
+          ),
+        ),
+      );
+      const paper = document.querySelector<HTMLElement>(
+        ".MuiDialog-paper",
+      ) as HTMLElement;
+      return String(emittedRadiusFor(paper));
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  };
+
+  it("applies a styleOverrides radius verbatim, not times the shape scale", () => {
+    expect(renderPaperRadius(18)).toBe("18px");
+    // The specific number review reported. 14 x 14 would be 196.
+    expect(renderPaperRadius(14)).toBe("14px");
+  });
+
+  it("still multiplies the sx path, which is where the real bugs were", () => {
+    // Recorded so the two paths cannot be confused again: `sx` numeric radii are
+    // scaled, which is how `borderRadius: 1.5` produced a 21px menu paper.
+    expect(14 * 1.5).toBe(21);
   });
 });

@@ -1,5 +1,6 @@
 import type { SxProps, Theme } from "@mui/material";
 import type { SystemStyleObject } from "@mui/system";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 import { activeRowSx } from "../../styles/selection";
 import { hairline, premiumSurface } from "../../styles/shadows";
 
@@ -11,16 +12,14 @@ import { hairline, premiumSurface } from "../../styles/shadows";
 const MENU_VIEWPORT_INSET = 96;
 
 /**
- * Menu paper radius, in px, as a CSS length.
+ * Menu paper radius.
  *
- * The menu paper is tighter than a card so a dense list does not read as a
- * floating card; 12 is the value `chromeMenuItemSx` was measured against. It is
- * a length rather than a bare number on purpose. A number handed to a themed
- * `sx` `borderRadius` is multiplied by the shape scale, which is how the old
- * `borderRadius: 1.5` here rendered the paper at 21px around 14px rows. The
- * app's other menu radii are in `styles/tokens.css`.
+ * The rung now lives in `styles/overlay.ts` with the rest of the ladder. It is a
+ * length rather than a bare number on purpose: a number handed to a themed `sx`
+ * `borderRadius` is multiplied by the shape scale, which is how the old
+ * `borderRadius: 1.5` here rendered the paper at 21px around 14px rows.
  */
-export const CHROME_MENU_RADIUS = "12px";
+export const CHROME_MENU_RADIUS = OVERLAY_RADIUS.menu;
 
 /**
  * Stacking layer for a menu and its portal wrapper.

@@ -7,6 +7,7 @@ declare module "@mui/material/styles" {
 }
 
 import { stopComposingEscape } from "./components/common/ime-keyboard";
+import { OVERLAY_RADIUS } from "./styles/overlay";
 import type { StorageManager } from "@mui/system/cssVars";
 import { withLocalDataWriteSync } from "./utils/local-data-write-gate";
 import {
@@ -504,7 +505,7 @@ export const theme = createTheme({
           color: theme.vars.palette.background.paper,
           fontSize: theme.typography.pxToRem(13),
           fontWeight: 550,
-          borderRadius: 10,
+          borderRadius: OVERLAY_RADIUS.tooltip,
           padding: "8px 12px",
           boxShadow: premiumSurface.light.rest,
           ...theme.applyStyles("dark", {

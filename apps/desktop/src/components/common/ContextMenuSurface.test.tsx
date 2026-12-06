@@ -11,6 +11,32 @@ import {
 } from "./chromeMenu";
 import { theme } from "../../theme";
 
+/**
+ * Reads the `border-radius` emotion emitted for the first of an element's
+ * classes that carries one.
+ *
+ * `el.style` is empty for anything styled through `sx`, so the value has to come
+ * from the cascade. Reading it back keeps these tests pointed at what renders.
+ */
+const emittedRadiusFor = (el: HTMLElement): string | undefined => {
+  const classes = [...el.classList];
+  for (const sheet of Array.from(document.styleSheets)) {
+    let rules: CSSRuleList;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      continue;
+    }
+    for (const rule of Array.from(rules)) {
+      const selector = (rule as CSSStyleRule).selectorText ?? "";
+      if (!classes.some((c) => selector.includes(`.${c}`))) continue;
+      const radius = (rule as CSSStyleRule).style?.borderRadius;
+      if (radius) return radius;
+    }
+  }
+  return undefined;
+};
+
 ensureUiHarness();
 
 it("focuses the context menu without scrolling its page", () => {
@@ -94,15 +120,17 @@ it("takes its corner from the shared menu radius, not the shape scale", () => {
     );
     const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
     expect(menu).not.toBeNull();
-    // Assert the authored style rather than the computed one: jsdom routes `sx`
-    // through emotion, so the paper's inline style stays empty.
-    const paper = (
-      buildContextMenuPaperSx() as (t: typeof theme) => {
-        borderRadius: unknown;
-      }
-    )(theme);
-    expect(paper.borderRadius).toBe(CHROME_MENU_RADIUS);
-    expect(CHROME_MENU_RADIUS.endsWith("px")).toBe(true);
+    // The rendered menu, not a separately invoked builder: calling
+    // `buildContextMenuPaperSx()` here would still pass if `ContextMenu`
+    // stopped applying it, which is the regression worth catching. jsdom routes
+    // `sx` through emotion, so the value is read back from the emitted rule
+    // rather than from the element's inline style.
+    const radius = emittedRadiusFor(menu);
+    expect(radius).toBe("12px");
+    expect(radius).toBe(CHROME_MENU_RADIUS);
+    // The radius is asserted as a literal above on purpose: comparing the
+    // paper only to `CHROME_MENU_RADIUS` passes when the constant itself moves
+    // to 21px, because both sides move together. 12px is the rung.
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -114,7 +142,10 @@ it("stacks the menu in the modal band and rings its focus on the paper", () => {
   // and used to repeat the number, so the two could disagree and the paper
   // would paint behind its own anchor. Asserting the built rule against the
   // shared constant is what keeps them together.
-  const paper = buildContextMenuPaperSx()(theme) as {
+  const built = buildContextMenuPaperSx() as unknown as (
+    t: typeof theme,
+  ) => Record<string, unknown>;
+  const paper = built(theme) as {
     zIndex?: unknown;
     "&:focus-visible"?: { outline?: unknown; outlineColor?: unknown };
   };

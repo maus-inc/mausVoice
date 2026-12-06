@@ -77,12 +77,15 @@ rule for the overlay papers — whose rungs are named above — rather than a tr
 lint. A lint for "bare number" flags 68 correct call sites and would teach people
 to disable it.
 
-One rung on this ladder is still a bare number and is deliberately left: the
-tooltip's `10` in `theme.ts`. Ten is not a multiple of the shape scale, so writing
-it as a number does not express a rung — but converting it to `"10px"` would only
-move the magic number, since there is no token for 10 to point at. It belongs with
-the tooltip's other hand-tuned values (13px text, 8/12 padding, 550 weight), and
-tokenising that set is a typography change, not a corner one.
+The rungs that are not the shape token live in `apps/desktop/src/styles/overlay.ts`
+as `OVERLAY_RADIUS`: `chip` (7), `tooltip` (10) and `menu` (12). An earlier version
+of this record argued the tooltip's `10` had to stay a bare literal because "there
+is no token for 10 to point at" — which was circular, since the token is exactly
+what the file did not yet have. Once the ladder existed, the literal had somewhere
+to go, and the menu and the tooltip now read their rung from the same module.
+
+What stays out of that module is the 28 rung, computed as
+`theme.shape.borderRadius * 2`, because that one genuinely follows the token.
 
 ## Consequences
 
