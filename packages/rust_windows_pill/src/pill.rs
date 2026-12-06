@@ -641,7 +641,7 @@ fn screen_point(hwnd: HWND, x: f64, y: f64) -> Option<(f64, f64)> {
         y: y.round() as i32,
     };
     let ok = unsafe { ClientToScreen(hwnd, &mut point) };
-    (ok.as_bool()).then(|| (point.x as f64, point.y as f64))
+    ok.as_bool().then_some((point.x as f64, point.y as f64))
 }
 
 /// Handles `WM_LBUTTONUP`.
