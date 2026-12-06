@@ -24,7 +24,7 @@ import { premiumSurface } from "../../styles/shadows";
 const settingsCardBorderWidth = 1;
 
 /** The horizontal inset a row takes inside its card, in theme spacing units. */
-export const settingsRowInset = 2;
+const settingsRowInset = 2;
 
 /** The gap between a row's leading mark and the words beside it, in spacing units. */
 const settingsRowLabelGap = 2;
@@ -360,7 +360,7 @@ export const SettingRowText = ({
       <Typography
         variant="caption"
         component="span"
-        sx={{ display: "block", color: "text.secondary" }}
+        sx={{ display: "block", color: "text.secondary", lineHeight: 1.4 }}
       >
         {subtitle}
       </Typography>
@@ -369,7 +369,11 @@ export const SettingRowText = ({
       id={titleId}
       component={titleHeadingLevel ? `h${titleHeadingLevel}` : "span"}
       variant="body1"
-      sx={{ display: "block", fontWeight: 600 }}
+      sx={{
+        display: "block",
+        fontWeight: 600,
+        ...(subtitle ? { lineHeight: 1.4, overflowWrap: "anywhere" } : {}),
+      }}
     >
       {title}
     </Typography>

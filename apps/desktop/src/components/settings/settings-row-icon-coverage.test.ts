@@ -322,6 +322,7 @@ describe("settings row icon coverage", () => {
       "apps/desktop/src/components/settings/UpdateChannelSetting.tsx",
       "apps/desktop/src/components/settings/UpdateSettingSection.tsx",
       "apps/desktop/src/components/settings/VoquillMigrationSettingsSection.tsx",
+      "apps/desktop/src/components/settings/home/YourModelsCard.tsx",
       "apps/desktop/src/components/settings/pages/AccountSettingsPage.tsx",
       "apps/desktop/src/components/settings/pages/AiModelsSettingsPage.tsx",
       "apps/desktop/src/components/settings/pages/AppearanceSettingsPage.tsx",
@@ -332,31 +333,35 @@ describe("settings row icon coverage", () => {
     ]);
   });
 
-  it("holds the unified models card to the shared stroke and primary-over-supporting scale", () => {
-    // The Overview models card intentionally pairs a prominent transcription
-    // anchor with smaller supporting capabilities rather than three equal rows.
-    // It still draws from `MODEL_JOB_GLYPHS` and `ProviderLogo` with the shared
-    // 1.9 stroke weight so the unified card stays in the settings icon family.
+  it("holds the overview models card and corner badge to the shared stroke, presets, and webkit mask order", () => {
+    // The Overview models card uses equal SettingSummaryRow peer rows paired
+    // with `ModelJobBadge`, keeping stock `MODEL_JOB_GLYPHS` visible at stroke
+    // 1.9 while overlaying a smaller bottom-right `ProviderLogo` through a
+    // single-layer transparent radial CSS mask cutout.
     const card = readFileSync(
       `${REPO_ROOT_PATH}apps/desktop/src/components/settings/home/YourModelsCard.tsx`,
       "utf8",
     );
+    const badge = readFileSync(
+      `${REPO_ROOT_PATH}apps/desktop/src/components/settings/home/ModelJobBadge.tsx`,
+      "utf8",
+    );
     expect(card).toContain("MODEL_JOB_GLYPHS");
-    expect(card).toContain("<Glyph size={size} strokeWidth={1.9} />");
-    expect(card).toContain("provider={summary.provider}");
-
-    const primaryGlyphSize = Number(
-      /PRIMARY_GLYPH_SIZE\s*=\s*(\d+)/.exec(card)?.[1],
+    expect(card).toContain("<SettingSummaryRow");
+    expect(card).toContain("ModelJobBadge");
+    expect(badge).toContain(
+      "<Glyph size={geometry.glyph} strokeWidth={1.9} />",
     );
-    const primaryLogoSize = Number(
-      /PRIMARY_PROVIDER_LOGO_SIZE\s*=\s*(\d+)/.exec(card)?.[1],
+    expect(badge).toContain("provider={badgedProvider}");
+    expect(badge).toMatch(
+      /default:\s*\{[\s\S]*?glyph:\s*24[\s\S]*?badge:\s*12/,
     );
-    const supportingMarkSize = Number(
-      /SUPPORTING_MARK_SIZE\s*=\s*(\d+)/.exec(card)?.[1],
-    );
-    expect(primaryGlyphSize).toBeGreaterThan(supportingMarkSize);
-    expect(primaryLogoSize).toBeGreaterThan(supportingMarkSize);
-    expect(supportingMarkSize).toBeGreaterThan(0);
+    expect(badge).toMatch(/crisp:\s*\{[\s\S]*?glyph:\s*26[\s\S]*?badge:\s*13/);
+    // Declare the prefixed mask before standard maskImage for WebKit engines.
+    const webkitIndex = badge.indexOf("WebkitMaskImage:");
+    const standardIndex = badge.indexOf("maskImage:");
+    expect(webkitIndex).toBeGreaterThan(-1);
+    expect(standardIndex).toBeGreaterThan(webkitIndex);
 
     // And a summary row with no mark at all fails the same way a page row does.
     expect(

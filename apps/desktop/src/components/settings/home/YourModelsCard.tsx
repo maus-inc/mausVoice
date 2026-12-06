@@ -1,21 +1,17 @@
-import { getRec } from "@maus-inc/utilities";
-import { Box, Typography, type Theme } from "@mui/material";
-import type { SystemStyleObject } from "@mui/system";
-import type { LucideIcon } from "lucide-react";
-import { ChevronRight } from "lucide-react";
-import type { ReactNode } from "react";
-import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
-import { useNavigate } from "react-router-dom";
 import type { ApiKeyProvider } from "@maus-inc/types";
+import { getRec } from "@maus-inc/utilities";
+import type { LucideIcon } from "lucide-react";
+import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import type { AppState } from "../../../state/app.state";
 import {
   isLocalTranscriptionModelSelectable,
   type SettingsApiKey,
 } from "../../../state/settings.state";
 import { useAppStore } from "../../../store";
-import { cssTransition } from "../../../styles/motion";
-import { highlight, ink } from "../../../styles/palette";
-import { apiKeyNeedsReentry } from "../../../utils/api-key.utils";
+import {
+  apiKeyNeedsAttention,
+  apiKeyNeedsReentry,
+} from "../../../utils/api-key.utils";
 import {
   LOCAL_MODEL_OPTIONS,
   LOCAL_MODEL_SHORT_LABELS,
@@ -29,10 +25,7 @@ import {
   getGenerativePrefs,
   getTranscriptionPrefs,
 } from "../../../utils/user.utils";
-import {
-  hasProviderLogo,
-  ProviderLogo,
-} from "../../common/provider-logos/ProviderLogo";
+import { hasProviderLogo } from "../../common/provider-logos/ProviderLogo";
 import type { ApiKeyListContext } from "../ApiKeyList";
 import {
   getProviderDisplayName,
@@ -41,208 +34,41 @@ import {
 } from "../api-key-provider-config";
 import { MODEL_JOB_GLYPHS } from "../model-job-glyphs";
 import { SettingGroup, SettingGroupLink } from "../SettingRow";
-import { resolveSummaryTarget } from "../SettingSummaryRow";
 import {
-  interactiveSx,
-  settingsRowInset,
-  TrailingGlyph,
-} from "../setting-row-chassis";
+  SettingSummaryRow,
+  type SettingSummaryTone,
+} from "../SettingSummaryRow";
 import { settingsPagePath } from "../settings-routes";
-
-/**
- * Visual scale for the unified AI configuration card.
- *
- * All three capabilities share one leading lane so their icons align along a
- * single vertical spine and their labels begin on the same column. AI
- * transcription leads with a larger primary mark while post-processing and
- * Assistant mode sit grouped below at a subordinate scale.
- */
-const ICON_LANE_WIDTH = 36;
-const ICON_LABEL_GAP = 1.75;
-const PRIMARY_PROVIDER_LOGO_SIZE = 32;
-const PRIMARY_GLYPH_SIZE = 30;
-const PRIMARY_MODEL_LETTER_SPACING = "-0.015em";
-const SUPPORTING_MARK_SIZE = 16;
-// Keep concise capability labels on one line while yielding gracefully in
-// narrow panes or verbose translations.
-const SUPPORTING_LABEL_MAX_WIDTH = "52%";
-const CHEVRON_LANE_WIDTH = 20;
-// Trim the trailing button gap from 14px to 8px so it matches
-// `SettingSummaryRow` before its chevron without shifting the label column.
-const SUPPORTING_CHEVRON_MARGIN_ADJUSTMENT = -0.75;
-const PRIMARY_CHEVRON_SIZE = 20;
-const SUPPORTING_CHEVRON_SIZE = 16;
-const CHEVRON_CLASS = "models-card-chevron";
-
-const buttonResetSx: SystemStyleObject<Theme> = {
-  display: "flex",
-  alignItems: "center",
-  gap: ICON_LABEL_GAP,
-  width: "100%",
-  px: settingsRowInset,
-  m: 0,
-  border: 0,
-  background: "none",
-  font: "inherit",
-  color: "inherit",
-  textAlign: "left",
-  textDecoration: "none",
-  [`& .${CHEVRON_CLASS}`]: {
-    transition: `${cssTransition("color")}, ${cssTransition("opacity")}`,
-  },
-  [`&:hover .${CHEVRON_CLASS}`]: {
-    color: "text.primary",
-    opacity: 1,
-  },
-};
-
-const primaryButtonSx =
-  (hasSupporting: boolean) =>
-  (theme: Theme): SystemStyleObject<Theme> => ({
-    ...buttonResetSx,
-    // 93 + 1px band divider + 2 * 40 supporting rows + 2px card borders = 176px,
-    // matching the 3-row default Shortcuts card beside it on Overview.
-    minHeight: 93,
-    py: 2,
-    // Individual corner keys bypass MUI's numeric borderRadius multiplier, so
-    // read the theme token directly to trace the card's rounded corners on focus.
-    borderTopLeftRadius: theme.shape.borderRadius,
-    borderTopRightRadius: theme.shape.borderRadius,
-    ...(hasSupporting
-      ? {}
-      : {
-          borderBottomLeftRadius: theme.shape.borderRadius,
-          borderBottomRightRadius: theme.shape.borderRadius,
-        }),
-  });
-
-const primaryIconLaneSx: SystemStyleObject<Theme> = {
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  flexShrink: 0,
-  width: ICON_LANE_WIDTH,
-  height: ICON_LANE_WIDTH,
-  lineHeight: 0,
-};
-
-const primaryTextColumnSx: SystemStyleObject<Theme> = {
-  display: "flex",
-  flexDirection: "column",
-  flex: 1,
-  minWidth: 0,
-};
-
-const supportingBandSx = (theme: Theme): SystemStyleObject<Theme> => ({
-  bgcolor: ink(0.024),
-  ...theme.applyStyles("dark", {
-    bgcolor: highlight(0.024),
-  }),
-});
-
-const supportingButtonSx =
-  (isFirst: boolean, isLast: boolean, roundTop: boolean) =>
-  (theme: Theme): SystemStyleObject<Theme> => ({
-    ...buttonResetSx,
-    minHeight: 40,
-    pt: isFirst ? 1.125 : 0.875,
-    pb: isLast ? 1.125 : 0.875,
-    ...(roundTop
-      ? {
-          borderTopLeftRadius: theme.shape.borderRadius,
-          borderTopRightRadius: theme.shape.borderRadius,
-        }
-      : {}),
-    ...(isLast
-      ? {
-          borderBottomLeftRadius: theme.shape.borderRadius,
-          borderBottomRightRadius: theme.shape.borderRadius,
-        }
-      : {}),
-  });
-
-const supportingIconLaneSx: SystemStyleObject<Theme> = {
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  flexShrink: 0,
-  width: ICON_LANE_WIDTH,
-  height: SUPPORTING_MARK_SIZE,
-  lineHeight: 0,
-};
-
-const supportingBodySx: SystemStyleObject<Theme> = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-  gap: 1,
-  flex: 1,
-  minWidth: 0,
-};
-
-const supportingLabelSx: SystemStyleObject<Theme> = {
-  color: "text.secondary",
-  lineHeight: 1.3,
-  minWidth: 0,
-  flexShrink: 0,
-  maxWidth: SUPPORTING_LABEL_MAX_WIDTH,
-};
-
-const supportingValueClusterSx: SystemStyleObject<Theme> = {
-  display: "inline-flex",
-  flexWrap: "wrap",
-  justifyContent: "flex-end",
-  alignItems: "baseline",
-  columnGap: 0.75,
-  rowGap: 0,
-  textAlign: "right",
-  minWidth: 0,
-  flexShrink: 1,
-};
-
-const supportingChevronLaneSx: SystemStyleObject<Theme> = {
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  flexShrink: 0,
-  width: CHEVRON_LANE_WIDTH,
-  ml: SUPPORTING_CHEVRON_MARGIN_ADJUSTMENT,
-  color: "text.secondary",
-  opacity: 0.7,
-};
+import { ModelJobBadge, type ModelJobBadgeScale } from "./ModelJobBadge";
 
 /**
  * The key row a selection points at, unresolved.
  *
- * The row itself is what a summary needs: it carries the provider and the base
- * URL, and the base URL is half of where the work actually happens.
+ * The row itself is what a summary needs: it carries the provider, credential
+ * status, and base URL (which determines where requests travel).
  */
 const apiKeyOf = (
   state: AppState,
   keyId: string | null,
 ): SettingsApiKey | null => getRec(state.apiKeyById, keyId) ?? null;
 
-type ModelTone = "active" | "inactive" | "attention";
-
 /**
  * One capability's resolved summary for the Overview card.
  *
- * The words carry the state on their own. Tone governs only typographic weight
- * and neutral ink hierarchy so active and attention states stay crisp while
- * disabled or unconfigured capabilities visually recede.
+ * Words carry the state on their own. Tone governs only neutral ink emphasis so
+ * active and attention rows stay crisp while off or unconfigured rows recede.
  */
 type ModelSummary = {
-  /** The model, provider, or state the capability names. */
+  /** The model, provider, or fallback state naming the row. */
   model: string;
-  /** Where the work happens, when that is knowable. */
+  /** Where the work happens, or the action/attention state when degraded. */
   location: string | null;
-  /** Visual emphasis derived strictly from runtime resolution. */
-  tone: ModelTone;
+  /** Neutral typographic emphasis derived strictly from runtime resolution. */
+  tone: SettingSummaryTone;
   /**
-   * The provider the capability resolves to, when it has published artwork.
-   *
-   * Kept separate from `model` so the mark renders the provider's logo when
-   * applicable and falls back to the shared job glyph otherwise.
+   * Vendored provider overlaid as a bottom-right corner mark on the stock job
+   * glyph. Always paired with the visible provider name so no corner mark
+   * stands alone without prose.
    */
   provider?: ApiKeyProvider;
 };
@@ -251,6 +77,7 @@ type SummaryCopy = {
   cloud: string;
   onThisComputer: string;
   notConfigured: string;
+  needsAttention: string;
   reenterKey: string;
   off: string;
 };
@@ -270,19 +97,37 @@ const locationWord = (
   return null;
 };
 
+const attentionSummaryOf = (
+  key: SettingsApiKey,
+  context: ApiKeyListContext,
+  statusLabel: string,
+): ModelSummary => {
+  const name = getProviderDisplayName(key.provider, context);
+  if (!name) {
+    return { model: statusLabel, location: null, tone: "attention" };
+  }
+  return {
+    model: name,
+    location: statusLabel,
+    tone: "attention",
+    provider: hasProviderLogo(key.provider) ? key.provider : undefined,
+  };
+};
+
 const apiSummaryOf = (
   key: SettingsApiKey | null,
   context: ApiKeyListContext,
   dispatches: boolean,
   copy: SummaryCopy,
 ): ModelSummary => {
-  if (key?.credentialStatus === "needs_reentry" && apiKeyNeedsReentry(key)) {
-    return {
-      model: copy.reenterKey,
-      location: null,
-      tone: "attention",
-      provider: hasProviderLogo(key.provider) ? key.provider : undefined,
-    };
+  if (key && apiKeyNeedsReentry(key)) {
+    return attentionSummaryOf(key, context, copy.reenterKey);
+  }
+  // Aligns Overview with `AiModelsSettingsPage`: invalid key formats and
+  // missing required fields (e.g. blank Azure region or custom endpoint) report
+  // "Needs attention" instead of collapsing into "Not configured".
+  if (key && apiKeyNeedsAttention(key)) {
+    return attentionSummaryOf(key, context, copy.needsAttention);
   }
   if (!key || !dispatches) {
     return { model: copy.notConfigured, location: null, tone: "inactive" };
@@ -313,7 +158,7 @@ const localTranscriptionSummary = (
   intl: IntlShape,
   model: ReturnType<typeof normalizeLocalWhisperModel>,
   status: LocalTranscriptionStatus,
-  onThisComputer: string,
+  copy: Pick<SummaryCopy, "onThisComputer" | "needsAttention">,
 ): ModelSummary => {
   const localModel = LOCAL_MODEL_OPTIONS.find(
     (option) => option.value === model,
@@ -323,20 +168,19 @@ const localTranscriptionSummary = (
         LOCAL_MODEL_SHORT_LABELS[localModel.value] ?? localModel.label,
       )
     : model;
-  // Before statuses load, the store carries no error distinction and
-  // intentionally displays the selected model as active so startup does not
-  // flash a false warning.
+  // Before statuses load, the store intentionally reports the selected model as
+  // active so startup does not flash a false warning.
   if (status.loaded && !status.downloaded) {
     return {
       model: intl.formatMessage({ defaultMessage: "Not downloaded yet" }),
-      location: onThisComputer,
+      location: copy.onThisComputer,
       tone: "attention",
     };
   }
   if (status.loaded && !status.selectable) {
     return {
       model: shortName,
-      location: intl.formatMessage({ defaultMessage: "Needs attention" }),
+      location: copy.needsAttention,
       tone: "attention",
     };
   }
@@ -349,12 +193,12 @@ const localTranscriptionSummary = (
           id: "not_checked_yet",
           defaultMessage: "Not checked yet.",
         })
-      : onThisComputer,
+      : copy.onThisComputer,
     tone: "active",
   };
 };
 
-const supportingSummaryOf = (
+const optionalCapabilitySummaryOf = (
   isOff: boolean,
   key: SettingsApiKey | null,
   dispatches: boolean,
@@ -364,220 +208,46 @@ const supportingSummaryOf = (
     ? { model: copy.off, location: null, tone: "inactive" }
     : apiSummaryOf(key, "post-processing", dispatches, copy);
 
-type CapabilityMarkProps = {
-  summary: ModelSummary;
-  Glyph: LucideIcon;
-  tier: "primary" | "supporting";
-};
+/**
+ * Leading mark helper audited by `settings-row-icon-coverage.test.ts`.
+ *
+ * Always renders the stock job glyph (`AudioLines`, `WandSparkles`,
+ * `MessagesSquare`) and overlays a smaller bottom-right `ProviderLogo` with a
+ * transparent radial mask cutout when the row resolves to a vendored provider.
+ */
+const leadingGlyph = (
+  summary: ModelSummary,
+  Glyph: LucideIcon,
+  scale: ModelJobBadgeScale,
+) => (
+  <ModelJobBadge
+    Glyph={Glyph}
+    provider={summary.provider}
+    scale={scale}
+    muted={summary.tone === "inactive"}
+  />
+);
 
-const CapabilityMark = ({ summary, Glyph, tier }: CapabilityMarkProps) => {
-  if (summary.provider) {
-    return (
-      <ProviderLogo
-        provider={summary.provider}
-        size={
-          tier === "primary" ? PRIMARY_PROVIDER_LOGO_SIZE : SUPPORTING_MARK_SIZE
-        }
-      />
-    );
-  }
-  const size = tier === "primary" ? PRIMARY_GLYPH_SIZE : SUPPORTING_MARK_SIZE;
-  return <Glyph size={size} strokeWidth={1.9} />;
-};
-
-type PrimaryTranscriptionButtonProps = {
-  to: string;
-  label: ReactNode;
-  summary: ModelSummary;
-  hasSupporting: boolean;
-};
-
-const PrimaryTranscriptionButton = ({
-  to,
-  label,
-  summary,
-  hasSupporting,
-}: PrimaryTranscriptionButtonProps) => {
-  const navigate = useNavigate();
-  const isInactive = summary.tone === "inactive";
-
-  return (
-    <Box
-      component="button"
-      type="button"
-      data-model-role="primary"
-      data-model-tone={summary.tone}
-      onClick={() => navigate(to)}
-      sx={[primaryButtonSx(hasSupporting), interactiveSx]}
-    >
-      <Box
-        component="span"
-        aria-hidden
-        sx={[
-          primaryIconLaneSx,
-          { color: isInactive ? "text.secondary" : "text.primary" },
-        ]}
-      >
-        <CapabilityMark
-          summary={summary}
-          Glyph={MODEL_JOB_GLYPHS.transcription}
-          tier="primary"
-        />
-      </Box>
-      <Box
-        component="span"
-        className="setting-row-label"
-        sx={primaryTextColumnSx}
-      >
-        <Typography
-          variant="caption"
-          component="span"
-          sx={{ color: "text.secondary", fontWeight: 500, lineHeight: 1.3 }}
-        >
-          {label}
-        </Typography>
-        <Typography
-          variant="titleMedium"
-          component="span"
-          sx={{
-            color: isInactive ? "text.secondary" : "text.primary",
-            letterSpacing: PRIMARY_MODEL_LETTER_SPACING,
-            lineHeight: 1.25,
-            mt: 0.25,
-            // `anywhere` participates in CSS flex min-content sizing so long
-            // unspaced model identifiers wrap inside narrow panes without overflow.
-            overflowWrap: "anywhere",
-          }}
-        >
-          {summary.model}
-        </Typography>
-        {summary.location && (
-          <Typography
-            variant="bodySmall"
-            component="span"
-            sx={{ color: "text.secondary", lineHeight: 1.35, mt: 0.25 }}
-          >
-            {summary.location}
-          </Typography>
-        )}
-      </Box>
-      <TrailingGlyph>
-        <Box
-          component="span"
-          aria-hidden
-          className={CHEVRON_CLASS}
-          sx={{ display: "inline-flex", opacity: 0.75 }}
-        >
-          <ChevronRight size={PRIMARY_CHEVRON_SIZE} strokeWidth={1.9} />
-        </Box>
-      </TrailingGlyph>
-    </Box>
-  );
-};
-
-type SupportingCapabilityButtonProps = {
-  to: string;
-  label: ReactNode;
-  summary: ModelSummary;
-  Glyph: LucideIcon;
-  isFirst: boolean;
-  isLast: boolean;
-  roundTop: boolean;
-};
-
-const SupportingCapabilityButton = ({
-  to,
-  label,
-  summary,
-  Glyph,
-  isFirst,
-  isLast,
-  roundTop,
-}: SupportingCapabilityButtonProps) => {
-  const navigate = useNavigate();
-  const isInactive = summary.tone === "inactive";
-
-  return (
-    <Box
-      component="button"
-      type="button"
-      data-model-role="supporting"
-      data-model-tone={summary.tone}
-      onClick={() => navigate(to)}
-      sx={[supportingButtonSx(isFirst, isLast, roundTop), interactiveSx]}
-    >
-      <Box
-        component="span"
-        aria-hidden
-        sx={[
-          supportingIconLaneSx,
-          {
-            color: "text.secondary",
-            opacity: isInactive && !summary.provider ? 0.68 : 1,
-          },
-        ]}
-      >
-        <CapabilityMark summary={summary} Glyph={Glyph} tier="supporting" />
-      </Box>
-      <Box component="span" sx={supportingBodySx}>
-        <Typography
-          variant="bodySmall"
-          component="span"
-          className="setting-row-label"
-          sx={supportingLabelSx}
-        >
-          {label}
-        </Typography>
-        <Box component="span" sx={supportingValueClusterSx}>
-          <Typography
-            variant={isInactive ? "bodySmall" : "labelMedium"}
-            component="span"
-            sx={{
-              color: isInactive ? "text.secondary" : "text.primary",
-              lineHeight: 1.3,
-              overflowWrap: "anywhere",
-            }}
-          >
-            {summary.model}
-          </Typography>
-          {summary.location && (
-            <Typography
-              variant="caption"
-              component="span"
-              sx={{
-                color: "text.secondary",
-                lineHeight: 1.3,
-                // Match model wrapping so verbose translations never exceed
-                // narrow flex panes on min-content calculation.
-                overflowWrap: "anywhere",
-              }}
-            >
-              {summary.location}
-            </Typography>
-          )}
-        </Box>
-      </Box>
-      <Box
-        component="span"
-        aria-hidden
-        className={CHEVRON_CLASS}
-        sx={supportingChevronLaneSx}
-      >
-        <ChevronRight size={SUPPORTING_CHEVRON_SIZE} strokeWidth={1.9} />
-      </Box>
-    </Box>
-  );
+export type YourModelsCardProps = {
+  /**
+   * Corner-badge size preset. Defaults to `"default"` (`24/12 px` with `13 px`
+   * optical boost for wide/intricate marks); `"crisp"` enlarges to `26/13 px`.
+   */
+  badgeScale?: ModelJobBadgeScale;
 };
 
 /**
  * The unified AI configuration summary on Settings Overview.
  *
- * AI transcription forms the primary anchor at the top of the card. Post
- * processing and Assistant mode sit grouped beneath it on a recessed shelf with
- * subordinate marks aligned to the same lower-left spine, while keeping each
- * capability an independent button linked to its setting on AI and models.
+ * Uses three equal `SettingSummaryRow` peer rows so it shares exact height,
+ * surface, divider, hover, and focus parity with `Shortcuts` beside it. Each
+ * row keeps its stock job glyph visible and badges it with a smaller
+ * bottom-right provider logo when configured, preserving both job and provider
+ * identity even when all three rows share the same provider.
  */
-export const YourModelsCard = () => {
+export const YourModelsCard = ({
+  badgeScale = "default",
+}: YourModelsCardProps) => {
   const intl = useIntl();
 
   const [
@@ -630,6 +300,7 @@ export const YourModelsCard = () => {
     cloud: intl.formatMessage({ defaultMessage: "Cloud" }),
     onThisComputer: intl.formatMessage({ defaultMessage: "On this computer" }),
     notConfigured: intl.formatMessage({ defaultMessage: "Not configured" }),
+    needsAttention: intl.formatMessage({ defaultMessage: "Needs attention" }),
     reenterKey: intl.formatMessage({ defaultMessage: "Re-enter key" }),
     off: intl.formatMessage({ defaultMessage: "Off" }),
   };
@@ -645,7 +316,7 @@ export const YourModelsCard = () => {
             selectable: transcriptionSelectable,
             loaded: transcriptionStatusesLoaded,
           },
-          copy.onThisComputer,
+          copy,
         )
       : apiSummaryOf(
           transcriptionKey,
@@ -654,37 +325,19 @@ export const YourModelsCard = () => {
           copy,
         );
 
-  const postProcessingSummary = supportingSummaryOf(
+  const postProcessingSummary = optionalCapabilitySummaryOf(
     postProcessingMode === "none",
     postProcessingKey,
     postProcessingDispatches,
     copy,
   );
 
-  const agentSummary = supportingSummaryOf(
+  const agentSummary = optionalCapabilitySummaryOf(
     agentMode === "none",
     agentKey,
     agentDispatches,
     copy,
   );
-
-  const transcriptionTarget = resolveSummaryTarget("ai_transcription");
-  const supportingItems = [
-    {
-      key: "ai_post_processing",
-      to: resolveSummaryTarget("ai_post_processing"),
-      label: <FormattedMessage defaultMessage="AI post processing" />,
-      summary: postProcessingSummary,
-      Glyph: MODEL_JOB_GLYPHS.postProcessing,
-    },
-    {
-      key: "assistant_mode",
-      to: resolveSummaryTarget("assistant_mode"),
-      label: <FormattedMessage defaultMessage="Assistant mode" />,
-      summary: agentSummary,
-      Glyph: MODEL_JOB_GLYPHS.assistant,
-    },
-  ].filter((item): item is typeof item & { to: string } => item.to !== null);
 
   return (
     <SettingGroup
@@ -696,30 +349,42 @@ export const YourModelsCard = () => {
       }
       flush
     >
-      {transcriptionTarget && (
-        <PrimaryTranscriptionButton
-          to={transcriptionTarget}
-          label={<FormattedMessage defaultMessage="AI transcription" />}
-          summary={transcriptionSummary}
-          hasSupporting={supportingItems.length > 0}
-        />
-      )}
-      {supportingItems.length > 0 && (
-        <Box data-model-role="supporting-group" sx={supportingBandSx}>
-          {supportingItems.map((item, index) => (
-            <SupportingCapabilityButton
-              key={item.key}
-              to={item.to}
-              label={item.label}
-              summary={item.summary}
-              Glyph={item.Glyph}
-              isFirst={index === 0}
-              isLast={index === supportingItems.length - 1}
-              roundTop={index === 0 && transcriptionTarget === null}
-            />
-          ))}
-        </Box>
-      )}
+      <SettingSummaryRow
+        linksTo="ai_transcription"
+        subtitle={<FormattedMessage defaultMessage="AI transcription" />}
+        title={transcriptionSummary.model}
+        value={transcriptionSummary.location ?? undefined}
+        tone={transcriptionSummary.tone}
+        icon={leadingGlyph(
+          transcriptionSummary,
+          MODEL_JOB_GLYPHS.transcription,
+          badgeScale,
+        )}
+      />
+      <SettingSummaryRow
+        linksTo="ai_post_processing"
+        subtitle={<FormattedMessage defaultMessage="AI post processing" />}
+        title={postProcessingSummary.model}
+        value={postProcessingSummary.location ?? undefined}
+        tone={postProcessingSummary.tone}
+        icon={leadingGlyph(
+          postProcessingSummary,
+          MODEL_JOB_GLYPHS.postProcessing,
+          badgeScale,
+        )}
+      />
+      <SettingSummaryRow
+        linksTo="assistant_mode"
+        subtitle={<FormattedMessage defaultMessage="Assistant mode" />}
+        title={agentSummary.model}
+        value={agentSummary.location ?? undefined}
+        tone={agentSummary.tone}
+        icon={leadingGlyph(
+          agentSummary,
+          MODEL_JOB_GLYPHS.assistant,
+          badgeScale,
+        )}
+      />
     </SettingGroup>
   );
 };

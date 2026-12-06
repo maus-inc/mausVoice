@@ -15,6 +15,7 @@ vi.mock("react-intl", async (importOriginal) => {
   return reactIntlWithIdsModule(importOriginal);
 });
 
+import type { ApiKeyProvider } from "@maus-inc/types";
 import { ThemeProvider } from "@mui/material";
 import { theme } from "../../../theme";
 import { INITIAL_APP_STATE } from "../../../state/app.state";
@@ -23,6 +24,7 @@ import { ensureUiHarness } from "../../../../test/helpers/jsdom-ui-harness";
 import { requireElement } from "../../../../test/helpers/dom";
 import { seedManualStyles } from "../../../../test/helpers/tone-test.utils";
 import en from "../../../i18n/locales/en.json";
+import { YourModelsCard } from "../home/YourModelsCard";
 import HomeSettingsPage from "./HomeSettingsPage";
 
 ensureUiHarness();
@@ -511,9 +513,120 @@ describe("HomeSettingsPage", () => {
 
     render();
 
-    const text = row("AI post processing")?.textContent ?? "";
+    const postRow = requireElement(
+      row("AI post processing"),
+      "the post-processing row",
+    );
+    const text = postRow.textContent ?? "";
+    expect(text).toContain("Groq");
     expect(text).toContain("Re-enter key");
     expect(text).not.toContain("Cloud");
+    expect(postRow.getAttribute("data-model-tone")).toBe("attention");
+    expect(postRow.querySelector("svg.lucide-wand-sparkles")).not.toBeNull();
+    expect(
+      postRow.querySelector('[data-badge-provider="groq"]'),
+    ).not.toBeNull();
+    expect(
+      postRow.querySelector("[data-job-glyph]")?.getAttribute("data-masked"),
+    ).toBe("true");
+  });
+
+  it("reports Needs attention for invalid_format and incomplete API keys to match AI and models", () => {
+    act(() => {
+      setAppState((state) => ({
+        ...state,
+        apiKeyById: {
+          "key-bad-format": {
+            id: "key-bad-format",
+            name: "Groq",
+            provider: "groq",
+            keyFull: "bad\nkey",
+            credentialStatus: "invalid_format",
+            credentialIssue: "invalid_key_format",
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+          "key-missing-region": {
+            id: "key-missing-region",
+            name: "Azure",
+            provider: "azure",
+            keyFull: "az_test",
+            azureRegion: "   ",
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+          "key-missing-endpoint": {
+            id: "key-missing-endpoint",
+            name: "Local compat",
+            provider: "openai-compatible",
+            baseUrl: "",
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+        },
+        settings: {
+          ...state.settings,
+          aiTranscription: {
+            ...state.settings.aiTranscription,
+            mode: "api",
+            selectedApiKeyId: "key-missing-region",
+          },
+          aiPostProcessing: {
+            mode: "api",
+            selectedApiKeyId: "key-bad-format",
+          },
+          agentMode: {
+            ...state.settings.agentMode,
+            mode: "api",
+            selectedApiKeyId: "key-missing-endpoint",
+          },
+        },
+      }));
+    });
+
+    render();
+
+    const transcription = requireElement(
+      row("AI transcription"),
+      "the transcription row",
+    );
+    expect(transcription.textContent).toContain("Azure");
+    expect(transcription.textContent).toContain("Needs attention");
+    expect(transcription.textContent).not.toContain("Cloud");
+    expect(transcription.getAttribute("data-model-tone")).toBe("attention");
+    expect(
+      transcription.querySelector('[data-badge-provider="azure"]'),
+    ).not.toBeNull();
+    expect(
+      transcription
+        .querySelector('[data-badge-provider="azure"]')
+        ?.getAttribute("data-badge-size"),
+    ).toBe("13");
+
+    const post = requireElement(
+      row("AI post processing"),
+      "the post-processing row",
+    );
+    expect(post.textContent).toContain("Groq");
+    expect(post.textContent).toContain("Needs attention");
+    expect(post.textContent).not.toContain("Cloud");
+    expect(post.getAttribute("data-model-tone")).toBe("attention");
+    expect(post.querySelector('[data-badge-provider="groq"]')).not.toBeNull();
+    expect(
+      post
+        .querySelector('[data-badge-provider="groq"]')
+        ?.getAttribute("data-badge-size"),
+    ).toBe("12");
+
+    // Unvendored provider stays unbadged and unmasked while still surfacing Needs attention.
+    const assistant = requireElement(
+      row("Assistant mode"),
+      "the assistant row",
+    );
+    expect(assistant.textContent).toContain("OpenAI Compatible");
+    expect(assistant.textContent).toContain("Needs attention");
+    expect(assistant.getAttribute("data-model-tone")).toBe("attention");
+    expect(assistant.querySelector("[data-badge-provider]")).toBeNull();
+    expect(
+      assistant.querySelector("[data-job-glyph]")?.getAttribute("data-masked"),
+    ).toBe("false");
   });
 
   it("does not call an endpoint it cannot place Cloud", () => {
@@ -566,10 +679,10 @@ describe("HomeSettingsPage", () => {
     );
   });
 
-  it("anchors AI transcription as primary above the grouped supporting capabilities", () => {
+  it("renders three uniform peer rows in order with shared 1.9 stroke glyphs and hidden decorative icons", () => {
     render();
 
-    const primary = requireElement(
+    const transcription = requireElement(
       row("AI transcription"),
       "the transcription button",
     );
@@ -581,56 +694,58 @@ describe("HomeSettingsPage", () => {
       row("Assistant mode"),
       "the assistant button",
     );
-    const supportingGroup = requireElement(
-      container.querySelector('[data-model-role="supporting-group"]'),
-      "the supporting capabilities group",
-    );
 
-    expect(primary.getAttribute("type")).toBe("button");
-    expect(primary.getAttribute("data-model-role")).toBe("primary");
-    expect(primary.getAttribute("data-model-tone")).toBe("active");
-    expect(supportingGroup.contains(primary)).toBe(false);
+    expect(
+      container.querySelector('[data-model-role="supporting-group"]'),
+    ).toBeNull();
+    expect(transcription.parentElement).toBe(postProcessing.parentElement);
+    expect(postProcessing.parentElement).toBe(assistant.parentElement);
     expect(
       Boolean(
-        primary.compareDocumentPosition(supportingGroup) &
+        transcription.compareDocumentPosition(postProcessing) &
         Node.DOCUMENT_POSITION_FOLLOWING,
       ),
     ).toBe(true);
-    expect(supportingGroup.contains(postProcessing)).toBe(true);
-    expect(supportingGroup.contains(assistant)).toBe(true);
-    expect(postProcessing.getAttribute("data-model-role")).toBe("supporting");
+    expect(
+      Boolean(
+        postProcessing.compareDocumentPosition(assistant) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+
+    expect(transcription.getAttribute("data-model-tone")).toBe("active");
     expect(postProcessing.getAttribute("data-model-tone")).toBe("inactive");
-    expect(assistant.getAttribute("data-model-role")).toBe("supporting");
     expect(assistant.getAttribute("data-model-tone")).toBe("inactive");
 
-    const primarySvg = requireElement(
-      primary.querySelector("svg"),
-      "primary capability glyph",
-    );
-    const supportingSvg = requireElement(
-      postProcessing.querySelector("svg"),
-      "supporting capability glyph",
-    );
-    expect(Number(primarySvg.getAttribute("width"))).toBeGreaterThan(
-      Number(supportingSvg.getAttribute("width")),
-    );
-    expect(primarySvg.getAttribute("stroke-width")).toBe("1.9");
-    expect(supportingSvg.getAttribute("stroke-width")).toBe("1.9");
-
-    // Keep buttons accessible and valid HTML phrasing content with decorative marks hidden.
-    for (const button of [primary, postProcessing, assistant]) {
-      expect(button.querySelector("div, p")).toBeNull();
-      const iconLane = button.firstElementChild;
-      expect(iconLane?.getAttribute("aria-hidden")).toBe("true");
-      const chevronWrapper = requireElement(
-        button.querySelector(".models-card-chevron"),
-        "decorative chevron wrapper",
+    for (const button of [transcription, postProcessing, assistant]) {
+      expect(button.getAttribute("type")).toBe("button");
+      const badge = requireElement(
+        button.querySelector("[data-job-badge]"),
+        "leading job badge",
       );
-      expect(chevronWrapper.getAttribute("aria-hidden")).toBe("true");
+      expect(badge.getAttribute("data-badge-scale")).toBe("default");
+      expect(badge.querySelector("div, p")).toBeNull();
+      expect(badge.parentElement?.getAttribute("aria-hidden")).toBe("true");
+      // Default state is local + Off + Off, so no corner provider badges render.
+      expect(badge.querySelector("[data-badge-provider]")).toBeNull();
+      expect(
+        badge.querySelector("[data-job-glyph]")?.getAttribute("data-masked"),
+      ).toBe("false");
+      const glyphSvg = requireElement(
+        badge.querySelector("[data-job-glyph] svg"),
+        "stock job glyph",
+      );
+      expect(glyphSvg.getAttribute("width")).toBe("24");
+      expect(glyphSvg.getAttribute("stroke-width")).toBe("1.9");
+      const chevron = requireElement(
+        button.querySelector("svg.lucide-chevron-right"),
+        "trailing chevron",
+      );
+      expect(chevron.getAttribute("aria-hidden")).toBe("true");
     }
   });
 
-  it("reports attention and unconfigured states on primary transcription without guessing Cloud", () => {
+  it("reports attention and unconfigured states on transcription while keeping the stock job glyph visible", () => {
     act(() => {
       setAppState((state) => ({
         ...state,
@@ -648,6 +763,14 @@ describe("HomeSettingsPage", () => {
             id: "key-empty-stt",
             name: "Groq",
             provider: "groq",
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+          "key-unsupported-stt": {
+            id: "key-unsupported-stt",
+            name: "Legacy",
+            provider: "unknown-provider" as ApiKeyProvider,
+            keyFull: null,
+            credentialStatus: "needs_reentry",
             createdAt: "2026-01-01T00:00:00.000Z",
           },
         },
@@ -668,16 +791,47 @@ describe("HomeSettingsPage", () => {
       row("AI transcription"),
       "the transcription button",
     );
+    expect(reentryButton.textContent).toContain("Deepgram");
     expect(reentryButton.textContent).toContain("Re-enter key");
     expect(reentryButton.textContent).not.toContain("Cloud");
     expect(reentryButton.getAttribute("data-model-tone")).toBe("attention");
-    expect(reentryButton.querySelector("svg.lucide-audio-lines")).toBeNull();
-    const reentryLogoBox = requireElement(
-      reentryButton.firstElementChild?.firstElementChild,
-      "primary re-entry provider logo wrapper",
+    expect(
+      reentryButton.querySelector("svg.lucide-audio-lines"),
+    ).not.toBeNull();
+    const reentryBadge = requireElement(
+      reentryButton.querySelector('[data-badge-provider="deepgram"]'),
+      "re-entry provider corner badge",
     );
-    expect(reentryLogoBox.querySelector("svg")).not.toBeNull();
-    expect(Number.parseFloat(getComputedStyle(reentryLogoBox).width)).toBe(32);
+    expect(reentryBadge.getAttribute("data-badge-size")).toBe("12");
+    expect(reentryBadge.querySelector("svg")).not.toBeNull();
+    expect(
+      reentryButton
+        .querySelector("[data-job-glyph]")
+        ?.getAttribute("data-masked"),
+    ).toBe("true");
+
+    // When a key's provider has no display name in this context, omit the corner badge
+    // so no provider mark appears without an adjacent label.
+    act(() => {
+      setAppState((state) => ({
+        ...state,
+        settings: {
+          ...state.settings,
+          aiTranscription: {
+            ...state.settings.aiTranscription,
+            mode: "api",
+            selectedApiKeyId: "key-unsupported-stt",
+          },
+        },
+      }));
+    });
+
+    const unsupportedButton = requireElement(
+      row("AI transcription"),
+      "the transcription button",
+    );
+    expect(unsupportedButton.textContent).toContain("Re-enter key");
+    expect(unsupportedButton.querySelector("[data-badge-provider]")).toBeNull();
 
     act(() => {
       setAppState((state) => ({
@@ -703,9 +857,17 @@ describe("HomeSettingsPage", () => {
     expect(
       unconfiguredButton.querySelector("svg.lucide-audio-lines"),
     ).not.toBeNull();
+    expect(
+      unconfiguredButton.querySelector("[data-badge-provider]"),
+    ).toBeNull();
+    expect(
+      unconfiguredButton
+        .querySelector("[data-job-glyph]")
+        ?.getAttribute("data-masked"),
+    ).toBe("false");
   });
 
-  it("reports loopback API endpoints as running on this computer", () => {
+  it("reports loopback API endpoints as running on this computer with the provider corner badge", () => {
     act(() => {
       setAppState((state) => ({
         ...state,
@@ -739,9 +901,15 @@ describe("HomeSettingsPage", () => {
     expect(assistant.textContent).toContain("On this computer");
     expect(assistant.textContent).not.toContain("Cloud");
     expect(assistant.getAttribute("data-model-tone")).toBe("active");
+    expect(
+      assistant.querySelector("svg.lucide-messages-square"),
+    ).not.toBeNull();
+    expect(
+      assistant.querySelector('[data-badge-provider="ollama"]'),
+    ).not.toBeNull();
   });
 
-  it("renders provider logos at distinct primary and supporting sizes when configured", () => {
+  it("keeps distinct job glyphs when all three rows share the same provider, and pairs 12px default with 13px crisp optical sizing", () => {
     act(() => {
       setAppState((state) => ({
         ...state,
@@ -760,6 +928,13 @@ describe("HomeSettingsPage", () => {
             keyFull: "sk_or_test",
             createdAt: "2026-01-01T00:00:00.000Z",
           },
+          "key-openai": {
+            id: "key-openai",
+            name: "OpenAI",
+            provider: "openai",
+            keyFull: "sk_openai_test",
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
         },
         settings: {
           ...state.settings,
@@ -770,7 +945,12 @@ describe("HomeSettingsPage", () => {
           },
           aiPostProcessing: {
             mode: "api",
-            selectedApiKeyId: "key-or",
+            selectedApiKeyId: "key-groq",
+          },
+          agentMode: {
+            ...state.settings.agentMode,
+            mode: "api",
+            selectedApiKeyId: "key-groq",
           },
         },
       }));
@@ -778,30 +958,101 @@ describe("HomeSettingsPage", () => {
 
     render();
 
-    const primary = requireElement(
-      row("AI transcription"),
-      "the transcription button",
-    );
-    const postProcessing = requireElement(
-      row("AI post processing"),
-      "the post-processing button",
-    );
-    expect(primary.querySelector("svg.lucide-audio-lines")).toBeNull();
-    expect(postProcessing.querySelector("svg.lucide-wand-sparkles")).toBeNull();
-
-    const primaryLogoBox = requireElement(
-      primary.firstElementChild?.firstElementChild,
-      "primary provider logo wrapper",
-    );
-    const supportingLogoBox = requireElement(
-      postProcessing.firstElementChild?.firstElementChild,
-      "supporting provider logo wrapper",
-    );
+    // Same provider x3 still shows three distinct job glyphs.
     expect(
-      Number.parseFloat(getComputedStyle(primaryLogoBox).width),
-    ).toBeGreaterThan(
-      Number.parseFloat(getComputedStyle(supportingLogoBox).width),
-    );
+      row("AI transcription")?.querySelector("svg.lucide-audio-lines"),
+    ).not.toBeNull();
+    expect(
+      row("AI post processing")?.querySelector("svg.lucide-wand-sparkles"),
+    ).not.toBeNull();
+    expect(
+      row("Assistant mode")?.querySelector("svg.lucide-messages-square"),
+    ).not.toBeNull();
+    expect(
+      container.querySelectorAll('[data-badge-provider="groq"]').length,
+    ).toBe(3);
+
+    // Wide and fine-stroke marks (OpenRouter, OpenAI) step up to 13px inside the 24px default glyph row.
+    act(() => {
+      setAppState((state) => ({
+        ...state,
+        settings: {
+          ...state.settings,
+          aiPostProcessing: {
+            mode: "api",
+            selectedApiKeyId: "key-or",
+          },
+          agentMode: {
+            ...state.settings.agentMode,
+            mode: "api",
+            selectedApiKeyId: "key-openai",
+          },
+        },
+      }));
+    });
+
+    expect(
+      row("AI transcription")
+        ?.querySelector('[data-badge-provider="groq"]')
+        ?.getAttribute("data-badge-size"),
+    ).toBe("12");
+    expect(
+      row("AI post processing")
+        ?.querySelector('[data-badge-provider="openrouter"]')
+        ?.getAttribute("data-badge-size"),
+    ).toBe("13");
+    expect(
+      row("Assistant mode")
+        ?.querySelector('[data-badge-provider="openai"]')
+        ?.getAttribute("data-badge-size"),
+    ).toBe("13");
+    // All three base job glyphs stay locked at 24px for vertical alignment.
+    for (const label of [
+      "AI transcription",
+      "AI post processing",
+      "Assistant mode",
+    ]) {
+      expect(
+        row(label)
+          ?.querySelector("[data-job-glyph] svg")
+          ?.getAttribute("width"),
+      ).toBe("24");
+    }
+
+    // Explicit `crisp` preset enlarges every row uniformly to 26/13px.
+    act(() => {
+      root.render(
+        createElement(
+          ThemeProvider,
+          { theme },
+          createElement(
+            IntlProvider,
+            { locale: "en", messages: en },
+            createElement(
+              MemoryRouter,
+              null,
+              createElement(YourModelsCard, { badgeScale: "crisp" }),
+            ),
+          ),
+        ),
+      );
+    });
+
+    expect(
+      row("AI transcription")
+        ?.querySelector("[data-job-badge]")
+        ?.getAttribute("data-badge-scale"),
+    ).toBe("crisp");
+    expect(
+      row("AI transcription")
+        ?.querySelector("[data-job-glyph] svg")
+        ?.getAttribute("width"),
+    ).toBe("26");
+    expect(
+      row("AI transcription")
+        ?.querySelector('[data-badge-provider="groq"]')
+        ?.getAttribute("data-badge-size"),
+    ).toBe("13");
   });
 
   it("links each heading to the page that owns the whole group", () => {

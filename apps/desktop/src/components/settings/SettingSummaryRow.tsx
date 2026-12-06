@@ -38,6 +38,8 @@ type SettingSummaryTarget =
       linksTo?: never;
     };
 
+export type SettingSummaryTone = "active" | "inactive" | "attention";
+
 export type SettingSummaryRowProps = SettingSummaryTarget & {
   /** What the row is about, above its answer: see `SettingRowText`. */
   subtitle?: ReactNode;
@@ -57,6 +59,13 @@ export type SettingSummaryRowProps = SettingSummaryTarget & {
   value?: ReactNode;
   /** A control in place of a value, such as a keycap cluster. */
   control?: ReactNode;
+  /**
+   * Optional neutral typographic emphasis for summary rows reporting runtime
+   * status. `"inactive"` dims the title so unset/off rows recede behind active
+   * entries; `"attention"` elevates the right-aligned value without adding
+   * chromatic badges or alert chips.
+   */
+  tone?: SettingSummaryTone;
 };
 
 /**
@@ -110,7 +119,7 @@ const RowTitle = ({
  * already destructured its props; the union on `SettingSummaryTarget` is what
  * stops a row being given both at the call site.
  */
-export const resolveSummaryTarget = (
+const resolveSummaryTarget = (
   linksTo: string | undefined,
   path?: string,
 ): string | null => {
@@ -138,6 +147,7 @@ export const SettingSummaryRow = ({
   icon,
   value,
   control,
+  tone,
 }: SettingSummaryRowProps) => {
   const navigate = useNavigate();
   const infoRef = useRef<HTMLSpanElement>(null);
@@ -149,10 +159,29 @@ export const SettingSummaryRow = ({
     return null;
   }
 
+  const styledTitle =
+    tone === "inactive" ? (
+      <Box component="span" sx={{ color: "text.secondary", fontWeight: 500 }}>
+        {title}
+      </Box>
+    ) : (
+      title
+    );
+
+  const styledValue =
+    value != null && tone === "attention" ? (
+      <Box component="span" sx={{ color: "text.primary", fontWeight: 500 }}>
+        {value}
+      </Box>
+    ) : (
+      value
+    );
+
   const row = (
     <Box
       component="button"
       type="button"
+      data-model-tone={tone}
       onClick={() => navigate(to)}
       sx={[rowSx, interactiveSx]}
     >
@@ -161,11 +190,13 @@ export const SettingSummaryRow = ({
       <SettingRowLabel icon={icon}>
         <SettingRowText
           subtitle={subtitle}
-          title={<RowTitle title={title} tooltip={tooltip} infoRef={infoRef} />}
+          title={
+            <RowTitle title={styledTitle} tooltip={tooltip} infoRef={infoRef} />
+          }
         />
       </SettingRowLabel>
       <Box sx={contentControlColumnSx}>
-        <SettingRowValue value={value} />
+        <SettingRowValue value={styledValue} />
         {control}
         <TrailingGlyph>
           <ChevronRight size={20} strokeWidth={1.9} />

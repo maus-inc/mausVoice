@@ -11,8 +11,14 @@ import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import { ApiKeyList } from "@desktop/components/settings/ApiKeyList";
 import { PersonalApiKeyDialog } from "@desktop/components/settings/PersonalApiKeyDialog";
+import {
+  ModelJobBadge,
+  type ModelJobBadgeScale,
+} from "@desktop/components/settings/home/ModelJobBadge";
 import { YourModelsCard } from "@desktop/components/settings/home/YourModelsCard";
+import { MODEL_JOB_GLYPHS } from "@desktop/components/settings/model-job-glyphs";
 import { ProviderLogo } from "@desktop/components/common/provider-logos/ProviderLogo";
+import type { ApiKeyProvider } from "@maus-inc/types";
 import { AudioTransmissionDisclosure } from "@desktop/components/settings/AudioTransmissionDisclosure";
 import { produceAppState } from "@desktop/store";
 import type { AppState } from "@desktop/state/app.state";
@@ -142,6 +148,31 @@ const Section = ({
  * component: the dialog's backdrop dims everything behind it, and a reviewer
  * wants to look at it against the real page, not in isolation.
  */
+const BADGE_PROVIDERS: readonly ApiKeyProvider[] = [
+  "assemblyai",
+  "azure",
+  "cerebras",
+  "claude",
+  "deepgram",
+  "deepseek",
+  "elevenlabs",
+  "gemini",
+  "gladia",
+  "groq",
+  "ollama",
+  "openai",
+  "openrouter",
+  "xai",
+];
+
+const BADGE_SCALES: readonly {
+  scale: ModelJobBadgeScale;
+  label: string;
+}[] = [
+  { scale: "default", label: "default · 24/12px (13px wide/fine)" },
+  { scale: "crisp", label: "crisp · 26/13px" },
+];
+
 const DIALOG_PROVIDERS = ["deepgram", "groq"] as const;
 type DialogProvider = (typeof DIALOG_PROVIDERS)[number];
 
@@ -190,10 +221,77 @@ export const ProviderMarksPage = () => {
         />
       </Section>
 
-      <Section title="Your models (Overview card)">
-        <Paper variant="outlined" sx={{ p: 2 }}>
-          <YourModelsCard />
-        </Paper>
+      <Section title="Your models (Overview card · default 24/12px vs crisp 26/13px)">
+        <Box
+          sx={{
+            display: "grid",
+            gap: 2,
+            gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" },
+          }}
+        >
+          <Paper variant="outlined" sx={{ p: 2 }}>
+            <Typography
+              variant="caption"
+              component="p"
+              sx={{ color: "text.secondary", mb: 1 }}
+            >
+              Default · 24/12px (13px optical boost on OpenRouter)
+            </Typography>
+            <YourModelsCard />
+          </Paper>
+          <Paper variant="outlined" sx={{ p: 2 }}>
+            <Typography
+              variant="caption"
+              component="p"
+              sx={{ color: "text.secondary", mb: 1 }}
+            >
+              Crisp · 26/13px across all providers
+            </Typography>
+            <YourModelsCard badgeScale="crisp" />
+          </Paper>
+        </Box>
+      </Section>
+
+      <Section title="Corner-badged job glyphs · all 14 vendored providers">
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          {BADGE_SCALES.map(({ scale, label }) => (
+            <Box key={scale}>
+              <Typography
+                variant="caption"
+                component="p"
+                sx={{ color: "text.secondary", mb: 1 }}
+              >
+                {label}
+              </Typography>
+              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.5 }}>
+                {BADGE_PROVIDERS.map((provider) => (
+                  <Box
+                    key={provider}
+                    sx={{
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      gap: 0.5,
+                      minWidth: 46,
+                    }}
+                  >
+                    <ModelJobBadge
+                      Glyph={MODEL_JOB_GLYPHS.postProcessing}
+                      provider={provider}
+                      scale={scale}
+                    />
+                    <Typography
+                      variant="caption"
+                      sx={{ color: "text.secondary", fontSize: 10 }}
+                    >
+                      {provider}
+                    </Typography>
+                  </Box>
+                ))}
+              </Box>
+            </Box>
+          ))}
+        </Box>
       </Section>
 
       <Section title="Audio transmission disclosure">
@@ -214,7 +312,7 @@ export const ProviderMarksPage = () => {
 
       <Section title="Every mark at the sizes the surfaces use">
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
-          {[14, 16, 18, 20, 22, 32].map((size) => (
+          {[12, 13, 14, 16, 18, 20, 22].map((size) => (
             <Box
               key={size}
               sx={{ display: "flex", alignItems: "center", gap: 0.5 }}
