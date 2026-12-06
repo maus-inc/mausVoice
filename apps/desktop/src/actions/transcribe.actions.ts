@@ -783,10 +783,10 @@ const applyLegacyFastStyle = (
 const isLocalLanguageSupported = (
   language: string,
   metadata: PostProcessMetadata,
-  reason: string,
+  reportUnsupported: boolean,
 ): boolean => {
   if (isEnglishSanitizeLanguage(language)) return true;
-  if (reason === "local-mode") {
+  if (reportUnsupported) {
     markLocalModeUnsupported(metadata, "language");
   }
   return false;
@@ -810,12 +810,12 @@ const resolveStyledText = (
 
 const reportMissingStyle = (
   metadata: PostProcessMetadata,
-  reason: string,
+  reportUnsupported: boolean,
   toneId: Nullable<string>,
   failed: boolean,
   customProfileId: string | null,
 ): void => {
-  if (reason !== "local-mode") return;
+  if (!reportUnsupported) return;
   // A custom profile that no longer resolves was deleted, or lost the style it
   // was built on, between the take and this run. That is not the same as a
   // provider style having no local implementation.
@@ -830,10 +830,11 @@ const reportMissingStyle = (
 
 const reportEmptyStyle = (
   metadata: PostProcessMetadata,
+  reportUnsupported: boolean,
   reason: string,
   toneId: Nullable<string>,
 ): void => {
-  if (reason === "local-mode") {
+  if (reportUnsupported) {
     markLocalModeUnsupported(metadata, "empty");
   }
   getLogger().warning(
@@ -850,6 +851,12 @@ type LocalStyleRequest = {
   dictionaryTerms?: readonly string[];
   /** The dictation language. The local rules are English-only. */
   language: string;
+  /**
+   * Whether this attempt is the last resort for the dictation. Only then is the
+   * reason it did nothing worth recording, because a later provider run that
+   * succeeds must not carry it.
+   */
+  reportUnsupported: boolean;
 };
 
 const buildFastLocalStyle = ({
@@ -859,6 +866,7 @@ const buildFastLocalStyle = ({
   dictionaryTerms,
   reason,
   language,
+  reportUnsupported,
 }: LocalStyleRequest): { styled: string; fastDurationMs: number } | null => {
   const state = getAppState();
   // The provider path styles with the default tone when no style is set, so the
@@ -882,7 +890,7 @@ const buildFastLocalStyle = ({
   if (styled === null) {
     reportMissingStyle(
       metadata,
-      reason,
+      reportUnsupported,
       effectiveToneId,
       failed,
       customProfileId,
@@ -900,7 +908,7 @@ const buildFastLocalStyle = ({
   // raw transcript when no provider is configured, the provider request when
   // one is.
   if (styled.trim().length === 0) {
-    reportEmptyStyle(metadata, reason, effectiveToneId);
+    reportEmptyStyle(metadata, reportUnsupported, reason, effectiveToneId);
     return null;
   }
 
@@ -939,7 +947,7 @@ export const applyFastLocalStyle = (
     !isLocalLanguageSupported(
       request.language,
       request.metadata,
-      request.reason,
+      request.reportUnsupported,
     )
   ) {
     return null;
@@ -1051,6 +1059,7 @@ const runPostProcessingRequest = async ({
       reason: "llm-failed",
       dictionaryTerms: collectStyleDictionaryTerms(state),
       language: dictationLanguage,
+      reportUnsupported: false,
     });
     if (fast !== null) {
       recordPostProcessFailure(
@@ -1170,6 +1179,7 @@ const applyLocalModePostProcessing = (
     reason: "local-mode",
     dictionaryTerms: collectStyleDictionaryTerms(state),
     language: dictationLanguage,
+    reportUnsupported: true,
   });
   if (local !== null) return local.styled;
 
@@ -1200,6 +1210,7 @@ const applyNoProviderFallback = (
     reason: "no-llm",
     dictionaryTerms: collectStyleDictionaryTerms(state),
     language: dictationLanguage,
+    reportUnsupported: true,
   });
   if (fast !== null) {
     onPolishStart?.();
@@ -1208,8 +1219,11 @@ const applyNoProviderFallback = (
   getLogger().info("No post-processing repo configured, skipping");
   metadata.postProcessMode = "none";
   // The row holds raw ASR, and a retranscription that read this as a finished
-  // styling pass would replace text the user already had polished.
-  markLocalModeUnsupported(metadata, "style");
+  // styling pass would replace text the user already had polished. The attempt
+  // records its own reason, so this only covers a path that reported none.
+  if (!metadata.postProcessUnsupportedLocal) {
+    markLocalModeUnsupported(metadata, "style");
+  }
   return rawTranscript;
 };
 
@@ -1246,6 +1260,7 @@ const applyShortInputRoute = (
     reason: "short-input",
     dictionaryTerms: collectStyleDictionaryTerms(state),
     language: dictationLanguage,
+    reportUnsupported: false,
   });
   // The local transform produced nothing usable (filler-only input, or a
   // throw). The provider is still configured and the user asked it to style
