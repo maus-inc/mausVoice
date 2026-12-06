@@ -81,12 +81,14 @@ function routesPhase(raw, owner, bannerOwner) {
   // the phase moved and the renderer turns that answer into its dirty bit -- a
   // `Loading` to `Idle` swap settles every spring in place, so without that the
   // stale frame stays on screen. The routing is unchanged; only the arm's shape is.
-  // Both spellings are accepted, and nothing else is: the call still has to be the
-  // only statement, and the wrapper still has to be a test of its answer.
-  const guarded = `if${owner}.indicator.apply_phase(phase,seq,reduced_motion,||clear_flash(${bannerOwner}))`;
-  return [`{${guarded}{${owner}.stale.set(true);}}`, `{${owner}.stale.set(true);}`].some(
-    (shape) => body === shape,
-  );
+  //
+  // The wrapper is accepted; the *bare dirty bit* is not. An arm that sets `stale`
+  // and never calls `apply_phase` routes nothing -- the indicator keeps the old phase
+  // and the banner keeps its flash -- and it used to be on this list, so the guard
+  // passed on the one body it exists to reject. Negative fixture below, in
+  // `rejects a phase arm that only sets the stale flag`.
+  const guarded = `if${call}{${owner}.stale.set(true);}`;
+  return body === `{${guarded}}`;
 }
 
 // Every Rust file under a directory. A guard that has to prove a shape holds on
@@ -5599,6 +5601,50 @@ describe("native pill loading animation behind stage text", () => {
       `r##"example " ${wire}"##;`,
     ]) {
       assert.equal(routes(inactive), false);
+    }
+  });
+
+  it("rejects a phase arm that only sets the stale flag", () => {
+    // The guard is only worth the shape it accepts. An arm that marks the frame stale
+    // and never calls `apply_phase` routes nothing: the indicator keeps the old phase
+    // and the banner keeps its flash. This used to pass, because the accepted list
+    // carried the bare `{state.stale.set(true);}` spelling beside the guarded call.
+    const owner = "state";
+    const bannerOwner = "state";
+    const wire = (arm) =>
+      `InMessage::Phase { phase, seq } => ${arm},InMessage::Levels => {},`;
+    const guarded = `{if${owner}.indicator.apply_phase(phase,seq,reduced_motion,||clear_flash(${bannerOwner})){${owner}.stale.set(true);}}`;
+    assert.equal(
+      routesPhase(wire(guarded), owner, bannerOwner),
+      true,
+      "the guarded call is the shape GTK and macOS write",
+    );
+    // Windows writes the call unwrapped, and that is a real arm: it routes the phase
+    // and lets the next tick find the frame. Both are accepted, and neither is the
+    // defect this fixture is about.
+    assert.equal(
+      routesPhase(
+        wire(
+          `{${owner}.indicator.apply_phase(phase,seq,reduced_motion,||clear_flash(${bannerOwner}));}`,
+        ),
+        owner,
+        bannerOwner,
+      ),
+      true,
+      "the bare call is the shape Windows writes",
+    );
+    for (const rejected of [
+      // The defect: no `apply_phase` at all.
+      `{${owner}.stale.set(true);}`,
+      `${owner}.stale.set(true);`,
+      // The wrapper present but nothing asks for the redraw.
+      `{if${owner}.indicator.apply_phase(phase,seq,reduced_motion,||clear_flash(${bannerOwner})){}}`,
+    ]) {
+      assert.equal(
+        routesPhase(wire(rejected), owner, bannerOwner),
+        false,
+        `must reject: ${rejected}`,
+      );
     }
   });
 

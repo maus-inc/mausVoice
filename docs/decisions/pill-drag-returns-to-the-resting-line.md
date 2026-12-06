@@ -29,6 +29,15 @@ touching it; a pointer on the boundary puts the window 6.22px out.
 `edge::rest_point` is the clamped origin moved onto the line of every exposed
 edge, and it is the settle target and the target of the return.
 
+Both gaps are conditional on there being room for them. An axis needs one gap
+per exposed side -- `2 * EDGE_REST_GAP` when both are desk edges, one when
+only one is -- and when the work area is shorter than that the line cannot
+exist, so `rest_axis_between_edges` and the drag map fall back to the hard
+clamp. The pill can then sit at the work-area origin, or travel to it, with no
+gap at all. A pill that reaches the edge of a small work area is therefore
+correct behaviour, not a regression: verify the gaps on a display with room
+to spare.
+
 The return is a spring on an additive displacement, never on the window position.
 `DragController` carries `edge_x`/`edge_y` between the two maps, integrated by the
 critically damped `spring_integrate` at stiffness 140: the travel is under six
@@ -50,8 +59,13 @@ Rejected: a spring on the window position, because a spring that tracks the
 pointer lags it by `2 * zeta * v / omega`, which is the animated direct
 manipulation `engineering/motion-design.md` forbids. Rejected: keeping the 5%
 band, because a window that moves 23px on its own under a still cursor is not a
-magnet. Rejected: folding the displacement velocity into the release, because the
-settle then overshoots the resting line.
+magnet. The displacement velocity *is* folded into the release, but only as a bounded
+launch: `end_drag` adds `edge_vx`/`edge_vy` to the pointer's velocity so a release
+that interrupts a return carries it into the settle instead of stopping the window
+dead and starting the same travel again from rest, and `track_settle` then bounds
+that launch against the distance remaining to the cap. An unbounded fold is the
+rejected version -- it overshoots the resting line, which is what the bound exists
+to prevent.
 
 ## Consequences
 

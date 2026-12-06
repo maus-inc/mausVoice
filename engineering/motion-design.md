@@ -166,9 +166,12 @@ target, so the displacement decays instead of snapping. A stiffer spring covers 
 same distance in fewer frames and reads as a correction rather than motion.
 
 Stillness is `EDGE_STILL_RADIUS`, a 1px disc around the point the pointer came to rest
-at, not a speed: a rattling hand stays inside it and the return runs once. Movement
-cancels the return only when it leaves the disc _before_ `EDGE_DWELL` 0.16s expires, and
-that is a much narrower window than it sounds. Two frames of motion is nothing -- at 60Hz
+at, not a speed: a rattling hand stays inside it and the return runs once. Movement and the dwell do different jobs, which is worth
+keeping straight. Leaving the disc _before_ `EDGE_DWELL` 0.16s expires **prevents** the
+return from starting at all: the target is still zero until the dwell is up. Leaving it
+_after_ the dwell **cancels** a return already running. Both are the same stillness test,
+and neither is a speed threshold. The window for prevention is much narrower than it
+sounds. Two frames of motion is nothing -- at 60Hz
 a pointer moving 6px/s travels 0.2px in two frames. The number that matters is when it
 crosses the radius: 1px at 6px/s takes about 0.167s, which is _longer_ than the 0.16s
 dwell. So a hand at 6px/s does not escape in two frames; it sits inside the disc for the
