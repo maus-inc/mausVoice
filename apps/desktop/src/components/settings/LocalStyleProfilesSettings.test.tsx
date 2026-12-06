@@ -126,6 +126,22 @@ const typeSample = (text: string) => {
   });
 };
 
+/** Every label the profile picker offers, read the way a person reads it. */
+const profileOptionLabels = () => {
+  const combobox = must(
+    container.querySelector<HTMLElement>('[role="combobox"]'),
+    "profile select",
+  );
+  act(() => {
+    combobox.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+    );
+  });
+  return Array.from(
+    document.querySelectorAll<HTMLElement>('[role="option"]'),
+  ).map((option) => option.textContent?.trim() ?? "");
+};
+
 const selectProfile = (name: string) => {
   const combobox = must(
     container.querySelector<HTMLElement>('[role="combobox"]'),
@@ -1199,21 +1215,56 @@ describe("LocalStyleProfilesSettings", () => {
     });
     render();
 
-    const combobox = must(
-      container.querySelector<HTMLElement>('[role="combobox"]'),
-      "profile select",
-    );
-    act(() => {
-      combobox.dispatchEvent(
-        new MouseEvent("mousedown", { bubbles: true, button: 0 }),
-      );
-    });
-    const labels = Array.from(
-      document.querySelectorAll<HTMLElement>('[role="option"]'),
-    ).map((option) => option.textContent?.trim() ?? "");
+    const labels = profileOptionLabels();
 
     expect(labels).toContain("Polished");
     expect(labels).toContain("Polished (custom)");
+  });
+
+  it("keeps every custom label distinct from the labels around it", () => {
+    // A custom named after another custom's rendered label used to come out
+    // with the same visible text and the same accessible name.
+    seed((draft) => {
+      draft.toneById.default = {
+        id: "default",
+        name: "Polished",
+        promptTemplate: "",
+        isSystem: true,
+        createdAt: 0,
+        sortOrder: 0,
+      };
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          { id: "p1", name: "Polished", baseToneId: "default", overrides: {} },
+          {
+            id: "p2",
+            name: "Polished (custom)",
+            baseToneId: "default",
+            overrides: {},
+          },
+        ],
+      };
+      for (const id of ["p1", "p2"]) {
+        draft.toneById[`local:${id}`] = {
+          id: `local:${id}`,
+          name: id,
+          promptTemplate: "",
+          isSystem: false,
+          createdAt: 0,
+          sortOrder: 10_000,
+          localProfileId: id,
+        };
+      }
+    });
+    render();
+
+    const labels = profileOptionLabels();
+
+    expect(labels).toHaveLength(new Set(labels).size);
+    expect(labels.filter((label) => label.startsWith("Polished"))).toHaveLength(
+      3,
+    );
   });
 
   it("resets one section without touching the others", () => {

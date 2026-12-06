@@ -1226,22 +1226,21 @@ const useLocalProfileEditor = () => {
     }));
     // A custom profile may carry a built-in name, and a rename that reaches one
     // after a locale change is no different. The suffix keeps two options that
-    // edit different profiles apart, in the picker and in the accessible name.
-    const builtInNames = new Set(
+    // edit different profiles apart, in the picker and in the accessible name,
+    // so it is compared against every label already handed out rather than
+    // against the built-in names alone.
+    const usedLabels = new Set(
       builtIn.map((option) => option.label.trim().toLowerCase()),
     );
-    return [
-      ...builtIn,
-      ...config.custom.map((definition) => ({
-        value: localProfileToneId(definition.id),
-        label: builtInNames.has(definition.name.trim().toLowerCase())
-          ? intl.formatMessage(
-              { defaultMessage: "{name} (custom)" },
-              { name: definition.name },
-            )
-          : definition.name,
-      })),
-    ];
+    const custom = config.custom.map((definition) => {
+      const { name } = definition;
+      const label = usedLabels.has(name.trim().toLowerCase())
+        ? intl.formatMessage({ defaultMessage: "{name} (custom)" }, { name })
+        : name;
+      usedLabels.add(label.trim().toLowerCase());
+      return { value: localProfileToneId(definition.id), label };
+    });
+    return [...builtIn, ...custom];
   }, [config.custom, intl, toneById]);
 
   const writes = useLocalProfileWrites({

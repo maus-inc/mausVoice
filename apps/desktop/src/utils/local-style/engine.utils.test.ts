@@ -508,6 +508,21 @@ describe("local style engine", () => {
     expect(text).toContain("2. Third");
   });
 
+  it("does not read prose as code after a fenced block", () => {
+    // The closing fence's backticks pair with the backtick before `x`, which
+    // used to mark the item after the block as the middle of a snippet.
+    const profile = resolveLocalStyleProfile(BULLETS_TONE_ID, {
+      [BULLETS_TONE_ID]: { listMarker: "numbered" },
+    });
+    if (!profile) throw new Error("bullets profile missing");
+    const text = applyLocalStyle(
+      "- One\n```\ncode\n```\n- Two `x`\n- Three",
+      profile,
+    ).text;
+    expect(text).toContain("2. Two `x`");
+    expect(text).toContain("3. Three");
+  });
+
   it("keeps an inline span whole when a chunk cut falls inside its mask", () => {
     // The formatter cuts long input at a size cap, and a mask that straddles
     // the cut would come back as two halves that no longer restore.

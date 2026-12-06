@@ -188,7 +188,12 @@ export const findChunkCut = (
  * One chunk of a long dictation, plus what the transforms need to know about where it
  * starts.
  */
-type Chunk = { text: string; startsSentence: boolean };
+type Chunk = {
+  text: string;
+  startsSentence: boolean;
+  /** One protected token with no place to cut, so it is left unstyled. */
+  indivisible?: boolean;
+};
 
 /**
  * Moves a cut out of a protected span. A cut inside an inline code span leaves
@@ -248,6 +253,26 @@ export const splitIntoChunks = (
       break;
     }
     const windowEnd = start + MAX_INPUT_CHARS;
+    // A protected span that opens at the chunk start and runs past the window is
+    // one token with no place to cut. Moving the cut to its end would hand a
+    // transform a chunk over the cap, which it refuses, so the span is emitted
+    // whole and kept opaque while the text around it is still styled.
+    const spanning = protectedSpans.find(
+      (span) => span.start <= start && span.end - start > MAX_INPUT_CHARS,
+    );
+    if (spanning) {
+      chunks.push({
+        text: text.slice(start, spanning.end),
+        startsSentence,
+        indivisible: true,
+      });
+      startsSentence =
+        spanning.end < text.length &&
+        (!isSpace(text[spanning.end] ?? "") ||
+          SENTENCE_TERMINATORS.has(text[spanning.end - 1] ?? ""));
+      start = spanning.end;
+      continue;
+    }
     const cut = findChunkCut(text, start, windowEnd);
     // `findChunkCut` returns an index above `start` for any window wider than
     // one character, but a cut that fails to advance would spin forever, so the
@@ -1578,16 +1603,18 @@ const applyToneAcrossChunks = (
   const lastIndex = chunks.length - 1;
   return chunks
     .map((chunk, index) =>
-      applyStyleToChunk(
-        chunk.text,
-        toneId,
-        {
-          isFirst: index === 0,
-          isLast: index === lastIndex,
-          startsSentence: chunk.startsSentence,
-        },
-        prepared,
-      ),
+      chunk.indivisible
+        ? chunk.text
+        : applyStyleToChunk(
+            chunk.text,
+            toneId,
+            {
+              isFirst: index === 0,
+              isLast: index === lastIndex,
+              startsSentence: chunk.startsSentence,
+            },
+            prepared,
+          ),
     )
     .join(CHUNK_JOIN_BY_TONE[toneId] ?? " ");
 };

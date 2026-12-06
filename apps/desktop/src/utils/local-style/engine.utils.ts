@@ -246,20 +246,38 @@ const fencedLines = (lines: readonly string[]): boolean[] => {
 };
 
 /**
- * Which lines begin inside an inline code span. A span may run over a line
- * break, so a line that starts inside one is the middle of a snippet, not a
- * list item, however much it looks like one.
+ * Inline spans outside every fenced block. A fence's backticks pair with each
+ * other and with a later prose backtick, which would read the lines between
+ * them as one snippet, so the fenced lines are blanked first and the offsets
+ * stay those of the original text.
  */
-const inlineCodeLines = (text: string): boolean[] => {
-  const spans = Array.from(text.matchAll(INLINE_CODE_RE), (match) => ({
+const inlineSpansOutsideFences = (
+  lines: readonly string[],
+  fenced: readonly boolean[],
+): { start: number; end: number }[] => {
+  const masked = lines
+    .map((line, index) => (fenced[index] ? " ".repeat(line.length) : line))
+    .join("\n");
+  return Array.from(masked.matchAll(INLINE_CODE_RE), (match) => ({
     start: match.index ?? 0,
     end: (match.index ?? 0) + match[0].length,
   }));
+};
+
+/**
+ * Which lines begin inside an inline code span. A span may run over a line
+ * break, so a line that starts inside one is the middle of a snippet, not a
+ * list item, however much it looks like one. The spans arrive in order, so a
+ * cursor advances with the line start instead of rescanning them per line.
+ */
+const inlineCodeLines = (text: string): boolean[] => {
+  const lines = text.split("\n");
+  const spans = inlineSpansOutsideFences(lines, fencedLines(lines));
   let lineStart = 0;
-  return text.split("\n").map((line) => {
-    const inside = spans.some(
-      (span) => span.start <= lineStart && span.end > lineStart,
-    );
+  let cursor = 0;
+  return lines.map((line) => {
+    while (cursor < spans.length && spans[cursor].end <= lineStart) cursor += 1;
+    const inside = cursor < spans.length && spans[cursor].start <= lineStart;
     lineStart += line.length + 1;
     return inside;
   });

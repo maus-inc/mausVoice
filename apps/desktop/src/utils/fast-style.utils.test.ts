@@ -1112,6 +1112,20 @@ describe("over-length dictation keeps every character", () => {
     expect(styled).toContain(url);
   });
 
+  it("still styles the prose around an oversized URL", () => {
+    // The URL is one token with no place to cut, so it is emitted whole and
+    // left opaque. Handing it to a transform over the cap made the transform
+    // refuse, and the whole dictation came back raw.
+    const url = `https://example.com/${"a".repeat(FAST_STYLE_MAX_INPUT_CHARS)}`;
+    const styled = applyFastStyle(
+      `um so basically I sent ${url} and um it worked`,
+      "concise",
+    );
+
+    expect(styled).toContain(url);
+    expect(styled).not.toMatch(/\bum\b/u);
+  });
+
   it("carries a tail marker past the cap into the output", () => {
     // Sized so the marker sits well beyond one chunk, and the body before it is
     // padded so the marker cannot survive by staying inside the first chunk.
