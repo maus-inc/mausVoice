@@ -57,6 +57,9 @@ const isValidPrerelease = (prerelease) =>
 
 const parseSemver = (version) => {
   if (typeof version !== "string") return null;
+  // A trailing newline satisfies `$` in JavaScript regexes, so reject any
+  // whitespace before parsing to keep the value safe for GITHUB_OUTPUT.
+  if (/\s/.test(version)) return null;
   const { withoutBuild, build } = splitBuild(version);
   if (!isValidBuild(build)) return null;
   const { core, prerelease } = splitCore(withoutBuild);

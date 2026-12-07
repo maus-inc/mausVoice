@@ -81,6 +81,10 @@ describe("release dispatcher inputs", () => {
       "1.2.3-",
       "1.2.3-01",
       "1.2.3-rc_1",
+      "1.2.3\n",
+      "1.2.3 ",
+      "1.2.3\t",
+      "1.2.3\n1.2.4",
     ]) {
       assert.equal(isStrictSemver(version), false, version);
       assert.throws(
