@@ -51,10 +51,29 @@ describe("AudioDialog", () => {
         slider.getAttribute("aria-labelledby")!,
       )!;
       expect(heading.textContent).toBe("Pill click volume");
-      const row = heading.parentElement!.parentElement!.parentElement!;
-      expect(getComputedStyle(row).opacity).not.toBe("0.55");
-      expect(row.textContent).toContain("35%");
-      expect(row.textContent).toContain("Lower the volume");
+      const readout = heading.nextElementSibling as HTMLElement;
+      const sliderRoot = heading.parentElement!.parentElement!;
+      const description = document.getElementById(
+        slider.getAttribute("aria-describedby")!,
+      )!;
+      expect(sliderRoot.contains(description)).toBe(true);
+      expect(readout.textContent).toBe("35%");
+      expect(description.textContent).toContain("Lower the volume");
+      for (const element of [heading, readout, description]) {
+        for (
+          let node: HTMLElement | null = element;
+          node;
+          node = node.parentElement
+        ) {
+          const style = getComputedStyle(node);
+          expect(style.display).not.toBe("none");
+          expect(style.visibility).not.toBe("hidden");
+          expect(style.opacity === "" || Number(style.opacity) === 1).toBe(
+            true,
+          );
+          if (node.getAttribute("role") === "dialog") break;
+        }
+      }
     } finally {
       act(() => root.unmount());
       container.remove();

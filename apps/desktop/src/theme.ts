@@ -672,11 +672,10 @@ export const theme = createTheme({
         paper: ({ theme }) => ({
           backgroundColor: theme.vars.palette.level1,
           backgroundImage: "none",
-          // A numeric radius on a themed slot is multiplied by the shape
-          // scale, so `14` rendered as `1.5 * 14 = 21px` on every select and
-          // menu paper and disagreed with the 12px rows inside it. `shape`
-          // resolves to 14px as written, and `chromeMenuPaperSx` can then add
-          // the tighter menu radius on top.
+          // styleOverrides applies this numeric shape token verbatim (14px).
+          // The former 21px menu corner came from `borderRadius: 1.5` in sx,
+          // where MUI multiplies by the shape scale. Chrome menus apply their
+          // tighter 12px radius through `chromeMenuPaperSx`.
           borderRadius: theme.shape.borderRadius,
           border: hairline.light(),
           boxShadow: premiumSurface.light.hover,
