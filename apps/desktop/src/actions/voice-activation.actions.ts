@@ -89,6 +89,14 @@ const resolveActivationConfig = (): ActivationConfig | null => {
   };
 };
 
+/** Turn the preference off and release the microphone after a failed start. */
+const rollbackVoiceActivation = async (): Promise<void> => {
+  await updateUserPreferences((preferences) => {
+    preferences.voiceActivationEnabled = false;
+  }, saveError());
+  await stopVoiceActivation().catch(() => undefined);
+};
+
 /**
  * Restart the worker so it picks up a new phrase or sensitivity. The worker
  * reads these at startup, so persisting alone leaves the running one stale.
@@ -103,10 +111,7 @@ export const restartVoiceActivationIfEnabled = async (): Promise<void> => {
     // Roll back so the toggle never reports "on" while the worker is stopped,
     // matching setVoiceActivationEnabled. A failed restart would otherwise
     // leave the preference enabled with no recognition running.
-    await updateUserPreferences((preferences) => {
-      preferences.voiceActivationEnabled = false;
-    }, saveError());
-    await stopVoiceActivation().catch(() => undefined);
+    await rollbackVoiceActivation();
     getLogger().warning(
       "Voice activation could not restart after a settings change.",
     );
@@ -138,10 +143,7 @@ export const setVoiceActivationEnabled = async (
   if (!started) {
     // Roll back so the toggle never reports "on" while recognition is not
     // running, and release the microphone if a partial start held it.
-    await updateUserPreferences((preferences) => {
-      preferences.voiceActivationEnabled = false;
-    }, saveError());
-    await stopVoiceActivation().catch(() => undefined);
+    await rollbackVoiceActivation();
     return false;
   }
   return true;
@@ -374,14 +376,6 @@ export const getVoiceActivationModelStatus =
     });
     return { downloaded: status.downloaded, valid: status.valid };
   };
-
-/**
- * Downloads the activation model on an explicit user request, then starts the
- * worker. The settings show the "Preparing" state while this runs, so the
- * download is visible. Restore never calls this: it asks the user first.
- */
-export const downloadVoiceActivationModel = (): Promise<boolean> =>
-  startVoiceActivation();
 
 /**
  * Records a short clip from the microphone and runs the local matcher on it, so

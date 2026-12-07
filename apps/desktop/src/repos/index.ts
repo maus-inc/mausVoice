@@ -119,7 +119,6 @@ import {
   LocalTranscriptionRepo,
 } from "./transcription.repo";
 import { BaseUserRepo, LocalUserRepo } from "./user.repo";
-export { BaseModelProviderRepo } from "./model-provider.repo";
 
 // The mausVoice Cloud backend (hosted AI, membership, billing) and the
 // enterprise self-hosted gateway were both deprecated and removed in 0.1.6.
