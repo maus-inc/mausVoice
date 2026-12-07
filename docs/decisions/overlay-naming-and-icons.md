@@ -53,7 +53,7 @@ New icon usage is Lucide, imported per icon, at `strokeWidth={1.9}`. There is no
 size-based exception: at 16 the weight reads slightly heavier than at 22, which is
 the intended effect of one stroke across the set, not a reason to draw a second
 weight. A size that genuinely needs a different stroke is a baseline change and
-belongs in `docs/design-system-baseline.md` with its own reason. `@mui/icons-material` stays in the dependency
+belongs in `apps/desktop/docs/design-system-baseline.md` with its own reason. `@mui/icons-material` stays in the dependency
 tree because swapping every icon is a separate piece of work with its own visual
 diff, but no new site is added.
 
@@ -169,7 +169,7 @@ produced invented work:
 | `common/ToolParamsTooltip.tsx` | yes, `Tooltip` | clean: same override; content is a read-only parameter list, not instructions, so nothing essential is hover-only |
 | `MuiTooltip` theme override | — | fixed: stock MUI grey in both schemes replaced by the scheme's own inverted ink, at `OVERLAY_RADIUS.tooltip` |
 | `Select` menus (12 call sites) | yes | clean: they resolve to the `MuiPopover.paper` override, which the radius ladder owns |
-| `settings/FreeSoloModelAutocomplete.tsx` | yes, `Autocomplete` | clean: the popper is a `MuiPopover` paper, so the model pickers inherit the ladder without a local override |
+| `settings/FreeSoloModelAutocomplete.tsx` | yes, `Autocomplete` | clean, but **not** through `MuiPopover`: MUI builds this dropdown's own `Paper` (`MuiAutocomplete-paper`), which the theme reaches by neither `MuiPopover` nor a `MuiAutocomplete` override. It lands on the shape token anyway, because `Paper`'s own default is `theme.shape.borderRadius`, which here is the same 14 rung `MuiPopover` sets explicitly |
 | `settings/OllamaModelPicker.tsx` | no | not an overlay: it renders an `Autocomplete`, so the layer belongs to the row above |
 | `settings/OpenAICompatibleModelPicker.tsx` | no | not an overlay: same, through the shared autocomplete |
 | `settings/OpenRouterModelPicker.tsx` | no | **not an overlay**: it expands inline (`const [expanded, setExpanded]`) and draws a `Paper` in the page flow, so it is page content rather than a layer |
