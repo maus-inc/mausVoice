@@ -28,6 +28,7 @@ import { ElasticSlider } from "../common/ElasticSlider";
 import { StorageImage } from "../common/StorageImage";
 
 export const AppKeybindingsDialog = () => {
+  const intl = useIntl();
   const open = useAppStore((state) => state.settings.appKeybindingsDialogOpen);
   const appTargets = useAppStore((state) => state.appTargetById);
   const defaultPasteKeybind = useAppStore(
@@ -117,6 +118,11 @@ export const AppKeybindingsDialog = () => {
           </Stack>
           <Select
             value={defaultInsertionMethod}
+            inputProps={{
+              "aria-label": intl.formatMessage({
+                defaultMessage: "Default insertion method",
+              }),
+            }}
             onChange={handleDefaultInsertionMethodChange}
             size="small"
             variant="outlined"
@@ -152,6 +158,9 @@ export const AppKeybindingsDialog = () => {
             >
               <ElasticSlider
                 value={defaultTypingSpeedMs}
+                ariaLabel={intl.formatMessage({
+                  defaultMessage: "Default simulated typing speed",
+                })}
                 onCommit={handleDefaultTypingSpeedCommit}
                 min={1}
                 max={40}
@@ -190,6 +199,11 @@ export const AppKeybindingsDialog = () => {
             </Stack>
             <Select
               value={defaultPasteKeybind}
+              inputProps={{
+                "aria-label": intl.formatMessage({
+                  defaultMessage: "Default paste binding",
+                }),
+              }}
               onChange={handleDefaultChange}
               size="small"
               variant="outlined"
@@ -290,6 +304,7 @@ const AppKeybindingRow = ({
   defaultTypingSpeedMs,
 }: AppKeybindingRowProps) => {
   const intl = useIntl();
+  const appName = target.name ?? target.id;
   const pasteKeybindValue = target.pasteKeybind ?? "default";
   const insertionMethodValue = target.insertionMethod ?? "default";
   const effectiveInsertionMethod =
@@ -398,6 +413,12 @@ const AppKeybindingRow = ({
           </Typography>
           <Select
             value={insertionMethodValue}
+            inputProps={{
+              "aria-label": intl.formatMessage(
+                { defaultMessage: "Insertion method for {app}" },
+                { app: appName },
+              ),
+            }}
             onChange={handleInsertionMethodChange}
             size="small"
             variant="outlined"
@@ -437,6 +458,12 @@ const AppKeybindingRow = ({
           </Typography>
           <Select
             value={pasteKeybindValue}
+            inputProps={{
+              "aria-label": intl.formatMessage(
+                { defaultMessage: "Paste binding for {app}" },
+                { app: appName },
+              ),
+            }}
             onChange={handlePasteKeybindChange}
             size="small"
             variant="outlined"
@@ -498,6 +525,14 @@ const AppKeybindingRow = ({
               </Typography>
               <Switch
                 size="small"
+                slotProps={{
+                  input: {
+                    "aria-label": intl.formatMessage(
+                      { defaultMessage: "Use default typing speed for {app}" },
+                      { app: appName },
+                    ),
+                  },
+                }}
                 checked={useDefaultTypingSpeed}
                 onChange={handleUseDefaultTypingSpeedChange}
               />
@@ -522,6 +557,10 @@ const AppKeybindingRow = ({
               </Typography>
               <ElasticSlider
                 value={typingSpeedValue}
+                ariaLabel={intl.formatMessage(
+                  { defaultMessage: "Simulated typing speed for {app}" },
+                  { app: appName },
+                )}
                 onCommit={handleTypingSpeedCommit}
                 min={1}
                 max={40}

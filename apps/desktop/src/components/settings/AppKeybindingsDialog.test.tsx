@@ -1,0 +1,99 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { IntlProvider } from "react-intl";
+import { afterEach, expect, it, vi } from "vitest";
+import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
+import en from "../../i18n/locales/en.json";
+import { INITIAL_APP_STATE } from "../../state/app.state";
+import { setAppState } from "../../store";
+import { AppKeybindingsDialog } from "./AppKeybindingsDialog";
+
+vi.mock("react-intl", async (importOriginal) => {
+  const { reactIntlWithIdsModule } =
+    await import("../../../test/helpers/react-intl-mock");
+  return reactIntlWithIdsModule(importOriginal);
+});
+
+ensureUiHarness();
+afterEach(() => setAppState(structuredClone(INITIAL_APP_STATE), true));
+
+it("names default and per-app insertion controls, including the typing branches", () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.settings.appKeybindingsDialogOpen = true;
+  state.appTargetById = {
+    slack: {
+      id: "slack",
+      name: "Slack",
+      createdAt: "2026-01-01",
+      toneId: null,
+      iconPath: null,
+      pasteKeybind: null,
+      insertionMethod: "type",
+      typingSpeedMs: 8,
+    },
+    notion: {
+      id: "notion",
+      name: "Notion",
+      createdAt: "2026-01-01",
+      toneId: null,
+      iconPath: null,
+      pasteKeybind: null,
+      insertionMethod: "paste",
+      typingSpeedMs: null,
+    },
+  };
+  setAppState(state, true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <AppKeybindingsDialog />
+        </IntlProvider>,
+      ),
+    );
+    const dialog = document.querySelector('[role="dialog"]')!;
+    const names = [...dialog.querySelectorAll('[role="combobox"]')].map((e) =>
+      e.getAttribute("aria-label"),
+    );
+    expect(names).toEqual([
+      "Default insertion method",
+      "Default paste binding",
+      "Insertion method for Notion",
+      "Paste binding for Notion",
+      "Insertion method for Slack",
+    ]);
+    const slider = dialog.querySelector<HTMLInputElement>(
+      'input[type="range"]',
+    )!;
+    expect(slider.getAttribute("aria-label")).toBe(
+      "Simulated typing speed for Slack",
+    );
+    const toggle = dialog.querySelector<HTMLInputElement>(
+      'input[role="switch"]',
+    )!;
+    expect(toggle.getAttribute("aria-label")).toBe(
+      "Use default typing speed for Slack",
+    );
+    expect(toggle.checked).toBe(false);
+    act(() =>
+      setAppState({
+        userPrefs: {
+          insertionMethod: "type",
+          typingSpeedMs: 5,
+        } as NonNullable<typeof state.userPrefs>,
+      }),
+    );
+    expect(
+      dialog.querySelector(
+        'input[aria-label="Default simulated typing speed"]',
+      ),
+    ).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

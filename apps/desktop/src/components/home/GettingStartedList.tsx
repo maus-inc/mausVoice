@@ -6,6 +6,7 @@ import { FormattedMessage, useIntl } from "react-intl";
 import { useLocalStorage } from "../../hooks/local-storage.hooks";
 import { useAppStore } from "../../store";
 import { cssTransition } from "../../styles/motion";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import { getMyUser } from "../../utils/user.utils";
 import { StorageImage } from "../common/StorageImage";
 
@@ -81,7 +82,7 @@ function ChecklistRow({ item }: { item: ChecklistItem }) {
             p: 0,
             borderRadius: 0.5,
             "&:focus-visible": {
-              outline: "2px solid",
+              outline: `${FOCUS_OUTLINE_WIDTH} solid`,
               outlineColor: "primary.main",
               outlineOffset: 2,
             },
@@ -250,7 +251,7 @@ export function GettingStartedList() {
               borderRadius: 0.5,
               "&:hover": { textDecoration: "underline" },
               "&:focus-visible": {
-                outline: "2px solid",
+                outline: `${FOCUS_OUTLINE_WIDTH} solid`,
                 outlineColor: "primary.main",
                 outlineOffset: 2,
               },

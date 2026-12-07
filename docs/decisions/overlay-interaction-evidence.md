@@ -37,6 +37,15 @@ above. Change password was not exposed by this preview account, so it was not
 inspected in this run. Other overlays and non-default states also remain
 unverified; the source inventory is in `overlay-naming-and-icons.md`.
 
+The fourteen settings dialogs in the table were also opened in both themes at
+720 × 620 and at 900 × 650 with 125% CSS zoom (device scale factor 1). In each
+of the 56 cases, Chromium measured the dialog paper inside the viewport, no
+horizontal overflow on the paper, Escape dismissal, and focus returning to the
+trigger. A selector initially failed to find Edit profile; rerunning it with the
+actual Name row completed those four checks. This is a geometry and dismissal
+matrix, not a visual or interaction audit of every nested control; CSS zoom is
+not a native OS scaling test.
+
 In the Audio dialog, keyboard arrows changed pill click volume from 35% to 40%
 and dictation dim from 100% to 95%. Both values were retained after closing and
 reopening the dialog in the preview session. Turning feedback off disabled only
@@ -52,7 +61,14 @@ interactions, not native persistence verification.
 In Dictation language, ArrowDown opened the language list, and Add language added
 a second combobox. In Edit profile, clearing the name left Save disabled. Keyboard
 shortcuts was opened and its available rows inspected in the preview, but hotkey
-capture and native global shortcuts were not exercised.
+capture and native global shortcuts were not exercised. In Text insertion options,
+all six initial select controls lacked names despite adjacent visible labels.
+The defaults, per-app selects and conditionally displayed typing-speed slider and
+switch now have localized, app-specific names. Chromium verified the six initial
+names, opened the default select with ArrowDown, selected simulated typing, and
+used Space on Slack's default-speed switch to expose its named slider. The test
+covers both paste and typing branches; this was a preview session, not verification
+of native text insertion.
 
 In the three AI dialogs, selecting API from the initial local/off state exposed
 provider controls. The seeded OpenAI preview key reported that it could not be
@@ -74,8 +90,13 @@ was performed in those checks.
 
 In AI post processing, Add another key exposed an inline provider form; Save was
 disabled with empty fields. The provider select listed ten providers, and choosing
-OpenAI Compatible exposed the base URL, optional key and `/v1` guidance. No real key
-was submitted. On Home, the theme menu exposed Light, Dark and System and returned
+OpenAI Compatible exposed the base URL, optional key and `/v1` guidance. The
+`/v1` switch was not associated with its visible label, and the help button's
+name was hard-coded English. It is now named by the visible label; the help button
+has a translated name, exposes the explanation as a description, and opens on
+activation as well as focus. In Chromium, Space toggled the named switch, Enter
+opened the help, and Escape closed it. A regression test covers the association,
+change callback and help text. No real key was submitted. On Home, the theme menu exposed Light, Dark and System and returned
 focus after Escape. Keyboard Tab reached the speed metric and opened its tooltip;
 the heatmap's focusable region exposes a summary and the source also renders a
 visually hidden daily-count list. Individual heatmap cells were not keyboard

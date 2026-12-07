@@ -43,6 +43,13 @@ const FAILURE_AUDIO_MESSAGES = [
 ];
 
 const REQUIRED_TRANSLATION_MESSAGES = [
+  "tool_parameters",
+  "more_information_about_item",
+  "about_the_v1_path_setting",
+  "insertion_method_for_app",
+  "paste_binding_for_app",
+  "simulated_typing_speed_for_app",
+  "use_default_typing_speed_for_app",
   "could_not_activate_the_current_hotkey_please_try_again",
   "does_the_shortcut_highlight_when_pressed",
   "failed_to_save_hotkey_please_try_again",
@@ -78,6 +85,11 @@ const REQUIRED_TRANSLATION_MESSAGES = [
 ] as const;
 
 const REQUIRED_MESSAGE_PLACEHOLDERS: Record<string, readonly string[]> = {
+  more_information_about_item: ["item"],
+  insertion_method_for_app: ["app"],
+  paste_binding_for_app: ["app"],
+  simulated_typing_speed_for_app: ["app"],
+  use_default_typing_speed_for_app: ["app"],
   fast_styling_left_the_last_droppedchars_characters_of_that_d: [
     "droppedChars",
   ],
