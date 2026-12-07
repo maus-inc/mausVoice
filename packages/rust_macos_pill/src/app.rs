@@ -737,6 +737,29 @@ extern "C" fn mouse_entered(this: &Object, _sel: Sel, event: id) {
 /// moving under it), and the arrow elsewhere in the (rectangular, partly
 /// transparent) window.
 ///
+/// Re-settle the pointer over a pill that no longer owns it.
+///
+/// `set_drag_cursor` only runs when the pointer moves or crosses the tracking area,
+/// and a tracking area does not fire again while the pointer stays inside it. So a
+/// gesture a reset or a clear cancelled left the closed hand on screen indefinitely if
+/// the user did not move -- the cursor described a drag that had already ended. Asking
+/// where the pointer is re-decides it without waiting for an event.
+///
+/// The app is not asked whether it is active: the panel is nonactivating, so it
+/// normally is not, and `set_drag_cursor` documents the same exclusion.
+unsafe fn settle_cursor(ctx: &AppContext) {
+    let mouse: NSPoint = msg_send![class!(NSEvent), mouseLocation];
+    let window_frame: NSRect = msg_send![ctx.window, frame];
+    // `mouseLocation` is in screen space, bottom-left origin; the view is y-down from
+    // the window's top, and `convertPoint:fromView:nil` expects that same space.
+    let in_window = NSPoint::new(
+        mouse.x - window_frame.origin.x,
+        window_frame.size.height - (mouse.y - window_frame.origin.y),
+    );
+    let view_loc = convert_point_to_view(ctx.view, in_window);
+    set_drag_cursor(&ctx.state, view_loc.x, view_loc.y);
+}
+
 /// There is deliberately no `[NSApp isActive]` guard here, though it looks like
 /// the tidy thing to add: the panel is
 /// `NSWindowStyleMaskNonactivatingPanel`, whose whole point is to take input
@@ -1318,6 +1341,9 @@ fn on_reset_position(ctx: &AppContext, msg: InMessage, dt: f64, now: f64) {
     // carries its id and the desktop retires exactly this
     // declaration, not a later clear's.
     rust_pill_shared::ipc::record_applied_clear(ack);
+    // The closed hand belonged to the drag this reset just cancelled, and the pointer
+    // is not moving, so nothing else will put it back.
+    unsafe { settle_cursor(ctx) };
     let (rect, monitor) = unsafe { pill_geometry(ctx.window, &ctx.state) };
     ipc::send(&OutMessage::PositionChanged {
         report: rust_pill_shared::restore::PositionReport::new(false, Some(rect), monitor, None),
@@ -1376,6 +1402,10 @@ fn on_forget_position(ctx: &AppContext, msg: InMessage) {
     // `RequestPosition` asks for, so the id is held for the reports
     // that follow.
     rust_pill_shared::ipc::record_applied_clear(ack);
+    // The gesture is cancelled above without the pointer moving, and the tracking area
+    // does not fire again while the pointer stays on the pill: without this the closed
+    // hand outlives the drag it was showing.
+    unsafe { settle_cursor(ctx) };
 }
 
 /// Reports the geometry, and marks it storable only when it describes a drop.
@@ -2292,8 +2322,40 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
     // was a whole interaction the user had and the shape never showed. GTK already
     // composes the two on different clocks; this is the same split.
     let monitor = rust_pill_shared::edge::MonitorRect::without_id(mon_x, mon_y, mon_w, mon_h);
+    // Where the pill is, recorded every frame, so the re-home test below has something
+    // to compare the *measurement's* origin against.
+    if let Some((origin_x, origin_y)) = travelled_from {
+        state.boundary.borrow().note_origin(origin_x, origin_y);
+    }
+    // A pill that has been re-homed refuses the old window's shape: the boundary
+    // belonged to the place it used to be, and keeping it painted something the user is
+    // no longer touching.
+    //
+    // The re-home this catches is the one nothing asks for -- a display removed under
+    // the pill, so `reconcile_display_layout` sets a new window origin from the system's
+    // callback, and an idle clamp. Both move the window without going through the drag,
+    // which is why the drag is excluded: the pointer's request is applied as the pill's
+    // origin before this runs, so a drag crosses the slop on every frame and the reset
+    // would fire on every frame of it -- and `reset` invalidates the poll, so that would
+    // mean a walk of the window stack per frame, for a contact the drag is already
+    // animating.
+    //
+    // Without this the cached `boundary_window` survives the move: it is only refreshed
+    // inside the `is_due` gate below, so its contact keeps deforming the pill, at the old
+    // place's depth and side, for up to half a second after the pill has left. GTK
+    // re-homes on the same rule at `tick_crossing_frame`.
+    if !state.dragging.get() && state.boundary.borrow().stale_since_poll() {
+        state.boundary.borrow_mut().reset();
+        state.boundary.borrow_mut().invalidate();
+        state
+            .boundary_window
+            .set(rust_pill_shared::boundary::WindowContact::NONE);
+    }
     if state.boundary.borrow().is_due(now) {
         state.boundary.borrow().note_poll(now);
+        // The origin the contact about to be measured belongs to, so the next frame's
+        // re-home test measures from the poll rather than from where the drag is now.
+        state.boundary.borrow().note_measured_origin();
         let window_contact = unsafe {
             let frame = window_frame(window);
             // The painted pill, not the canvas, then flipped into the same

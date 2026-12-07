@@ -146,26 +146,47 @@ pub(crate) fn pill_radius(pill_w: f64, pill_h: f64, inflate: f64) -> f64 {
 /// Share the exact paint-only transform between the body and attached outlines.
 /// Register click regions in unscaled coordinates and preserve overlay order.
 fn paint_pill_attached(ctx: &Ctx, state: &PillState, ww: f64, wh: f64, paint: impl FnOnce(&Ctx)) {
-    // The *window* half of the influence is deliberately not scaled here: it is
-    // already in the body rect, anchored per side so only the edge that met the
-    // window moves. Applying it again would multiply the same squeeze in twice and,
-    // being centre-anchored, cancel the asymmetry.
+    // An attached outline is drawn *outside* the body, so it has to follow the body
+    // wherever the body goes rather than stay on the laid-out rectangle.
     //
-    // The monitor-crossing half must still be applied: a seam is a whole-pill squish
-    // about the centre, so an outline that hangs off the pill has to carry it or it
-    // detaches from the body as the pill crosses a display boundary. Suppressing the
-    // whole transform here to stop the double squeeze also suppressed the seam.
-    let transform = pill_paint_transform(state);
-    let scaled = (transform.crossing_x - 1.0).abs() > f64::EPSILON
-        || (transform.crossing_y - 1.0).abs() > f64::EPSILON;
-    if !scaled {
+    // Both deformation sources are folded into one transform about the drawn body's
+    // own centre, which is exact for both of them and needs no per-source case:
+    //
+    // - A seam is a scale about the pill's centre, and the transform is that same
+    //   scale about that same centre while the body is the laid-out rectangle.
+    // - Window contact leaves the far edge where the layout put it and moves only the
+    //   pressed one, so it is *not* a scale about the centre -- which is why the body
+    //   rect carries it. Mapping the laid-out rectangle onto the body rect is exactly
+    //   that per-side movement, and it is the only way an outline keeps its gap to the
+    //   pressed edge: at a full press the near edge comes in 6% of the pill together
+    //   with the body, and a 2px ring inset does not survive a 7px move.
+    //
+    // What must not happen is the body rect being deformed a second time. The body is
+    // painted from `body_rect`, so this transform is pushed only around `paint`, and
+    // callers inside it draw from the laid-out rectangle.
+    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
+    let Some((_, _, frame)) = rust_pill_shared::boundary::body_paint_for(
+        state,
+        pill_position(state, ww, wh),
+        state.expand_t.get(),
+    ) else {
+        // No frame to follow. The laid-out rectangle is the only honest answer left.
+        paint(ctx);
+        return;
+    };
+    let (sx, sy, centre_x, centre_y) =
+        rust_pill_shared::boundary::outline_follows_body((rx, ry, pill_w, pill_h), frame.body);
+    let moved = (centre_x - (rx + pill_w / 2.0)).abs() > f64::EPSILON
+        || (centre_y - (ry + pill_h / 2.0)).abs() > f64::EPSILON
+        || (sx - 1.0).abs() > f64::EPSILON
+        || (sy - 1.0).abs() > f64::EPSILON;
+    if !moved {
         paint(ctx);
         return;
     }
-    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
     ctx.save();
-    ctx.translate(rx + pill_w / 2.0, ry + pill_h / 2.0);
-    ctx.scale(transform.crossing_x, transform.crossing_y);
+    ctx.translate(centre_x, centre_y);
+    ctx.scale(sx, sy);
     ctx.translate(-(rx + pill_w / 2.0), -(ry + pill_h / 2.0));
     paint(ctx);
     ctx.restore();

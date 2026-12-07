@@ -2051,6 +2051,39 @@ pub fn body_frame(
 /// unpacked here rather than at each call site so a backend cannot read the body
 /// rectangle where the content rectangle is meant: the outline gives way inside the body,
 /// so content laid out against it hangs out of a silhouette that is no longer there.
+/// The transform that carries an outline painted on the laid-out rectangle onto the
+/// body this frame actually drew.
+///
+/// Attached outlines -- the long-press ring, the flash -- are drawn outside the body,
+/// and both deformation sources move the body, so an outline left on the laid-out
+/// rectangle detaches from it. Folding both sources into one affine map about the
+/// body's own centre is exact for each of them and needs no per-source case:
+///
+/// - A monitor seam is a scale about the pill's centre, and this is that same scale
+///   about that same centre while the body is still the laid-out rectangle.
+/// - Window contact is deliberately *not* a scale about the centre -- it holds the far
+///   edge where the layout put it and moves only the pressed one, which is why the body
+///   rect carries it. Mapping the laid-out rectangle onto the body rect is exactly that
+///   per-side movement, and it is the only way an outline keeps its gap to the pressed
+///   edge: at a full press the near edge travels [`WINDOW_SQUEEZE`] of the pill's width,
+///   which is several times the ring's own 2px inset.
+///
+/// The body itself must never be drawn through this: it already carries both sources
+/// through [`PillTransform::body_rect`], and applying them again deforms it twice.
+///
+/// Returns `(scale_x, scale_y, translate_x, translate_y)` for a canvas that draws the
+/// outline in laid-out coordinates -- `translate(centre_of_body)`, `scale`, then
+/// `translate(-centre_of_laid_out)`.
+pub fn outline_follows_body(
+    laid_out: (f64, f64, f64, f64),
+    body: (f64, f64, f64, f64),
+) -> (f64, f64, f64, f64) {
+    let (_, _, laid_w, laid_h) = laid_out;
+    let sx = if laid_w > 0.0 { body.2 / laid_w } else { 1.0 };
+    let sy = if laid_h > 0.0 { body.3 / laid_h } else { 1.0 };
+    (sx, sy, body.0 + body.2 / 2.0, body.1 + body.3 / 2.0)
+}
+
 pub fn body_paint_for<T: BodyRenderer>(
     state: &T,
     laid_out: (f64, f64, f64, f64),
@@ -4361,6 +4394,59 @@ mod tests {
         );
     }
 
+    /// An attached outline must land exactly where the body it hangs off has gone.
+    ///
+    /// The ring and the flash are drawn outside the body, from the laid-out rectangle.
+    /// `outline_follows_body` is the map from one to the other, and the property that
+    /// makes it right is not "the scale matches" but the composition: applying it to
+    /// the laid-out rectangle has to give back the body rectangle exactly. Anything
+    /// less leaves the outline detached by the difference.
+    #[test]
+    fn an_attached_outline_lands_exactly_on_the_body_it_follows() {
+        fn mapped(
+            laid_out: (f64, f64, f64, f64),
+            body: (f64, f64, f64, f64),
+        ) -> (f64, f64, f64, f64) {
+            let (sx, sy, cx, cy) = outline_follows_body(laid_out, body);
+            let (lx, ly, lw, lh) = laid_out;
+            let left = (lx - (lx + lw / 2.0)) * sx + cx;
+            let top = (ly - (ly + lh / 2.0)) * sy + cy;
+            (left, top, lw * sx, lh * sy)
+        }
+        fn close(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
+            (a.0 - b.0).abs() < 1e-9
+                && (a.1 - b.1).abs() < 1e-9
+                && (a.2 - b.2).abs() < 1e-9
+                && (a.3 - b.3).abs() < 1e-9
+        }
+        let laid_out = (40.0, 480.0, 120.0, 32.0);
+        // At rest there is nothing to do, and the identity is exact rather than near:
+        // an idle pill must not be painted through a transform at all.
+        assert_eq!(
+            outline_follows_body(laid_out, laid_out),
+            (1.0, 1.0, 100.0, 496.0),
+            "an undeformed frame must map to itself"
+        );
+        assert!(close(mapped(laid_out, laid_out), laid_out));
+        // A window on the left holds the right edge where the layout put it and pulls
+        // the left one in by the squeeze. This is the case a centre scale cannot do,
+        // and the one that used to leave the ring hanging in mid-air.
+        let pressed_left = (
+            laid_out.0 + 120.0 * WINDOW_SQUEEZE,
+            laid_out.1,
+            laid_out.2 - 120.0 * WINDOW_SQUEEZE,
+            laid_out.3,
+        );
+        assert!(
+            close(mapped(laid_out, pressed_left), pressed_left),
+            "the outline must land on the pressed body, not on a centre scale of it"
+        );
+        // A monitor seam is a scale about the centre of the laid-out rectangle, and
+        // the same map has to reproduce it -- so neither source needs its own case.
+        let seam = (46.0, 483.2, 108.0, 25.6);
+        assert!(close(mapped(laid_out, seam), seam));
+    }
+
     #[test]
     fn a_settled_pill_keeps_its_exact_outline() {
         // An idle pill is on screen all day, so a dent that never quite returns to
@@ -4393,6 +4479,49 @@ mod tests {
         // An unknown origin can be recorded, and then nothing looks like a move.
         rig.note_origin(f64::NAN, f64::NAN);
         assert!(!rig.stale_for(5000.0, 5000.0));
+    }
+
+    /// A pill can only be re-homed against the place its contact was measured.
+    ///
+    /// `stale_for` answers a different question for a different caller -- "has the
+    /// pill moved since the measurement's origin was recorded" -- and a renderer that
+    /// asks it is asking whether to throw away a contact that belongs to somewhere
+    /// else. The origin is recorded every frame, so the record has to be *seeded* at
+    /// the poll; without that the very first frame after a measurement looks like a
+    /// move and the contact is discarded the moment it is taken.
+    ///
+    /// The two failure directions matter equally: never stale means a re-homed pill
+    /// keeps the old window's deformation for half a second, and always stale means
+    /// the deformation never survives a frame.
+    #[test]
+    fn a_contact_is_only_stale_once_the_pill_moves_away_from_where_it_was_measured() {
+        let rig = BoundaryRig::default();
+        // Nothing measured yet, so nothing can be stale against it.
+        assert!(
+            !rig.stale_since_poll(),
+            "a rig that has never measured must not claim a stale contact"
+        );
+        rig.note_origin(1000.0, 500.0);
+        rig.note_measured_origin();
+        assert!(
+            !rig.stale_since_poll(),
+            "the frame the contact is measured on is not a move"
+        );
+        // The pill is dragged a few pixels: not a re-home, and the contact still
+        // describes where the pill is.
+        rig.note_origin(1002.0, 501.0);
+        assert!(!rig.stale_since_poll(), "sub-pill jitter is not a re-home");
+        // A display came out from under it: the window moved the pill, not the user.
+        rig.note_origin(1700.0, 500.0);
+        assert!(
+            rig.stale_since_poll(),
+            "a pill moved away from its measurement must re-read before painting"
+        );
+        // And a nudge below the slop still is not one, in either direction.
+        rig.note_origin(1698.0, 500.0);
+        rig.note_measured_origin();
+        rig.note_origin(1700.0, 500.0);
+        assert!(!rig.stale_since_poll());
     }
 
     #[test]

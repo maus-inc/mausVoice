@@ -165,31 +165,44 @@ fn paint_pill_attached(
     wh: f64,
     paint: impl FnOnce(&mut Gfx),
 ) {
-    // The *window* half of the influence is deliberately not scaled here: it is
-    // already in the body rect, anchored per side so only the edge that met the
-    // window moves. Applying it again would multiply the same squeeze in twice and,
-    // being centre-anchored, cancel the asymmetry that makes it read as a dent.
+    // An attached outline is drawn *outside* the body, so it has to follow the body
+    // wherever the body goes rather than stay on the laid-out rectangle.
     //
-    // The monitor-crossing half must still be applied. A display seam is a
-    // whole-pill squish about the centre, with no body rect and no anchored side, so
-    // outlines that hang off the pill have to carry it or they detach from the body
-    // as the pill is squished across a seam. Suppressing the whole transform here to
-    // stop the double squeeze also suppressed the seam.
-    let transform = pill_paint_transform(state);
-    let scaled = (transform.crossing_x - 1.0).abs() > f64::EPSILON
-        || (transform.crossing_y - 1.0).abs() > f64::EPSILON;
-    if !scaled {
+    // Both deformation sources go through one map about the drawn body's own centre,
+    // which is exact for each and needs no per-source case. A seam is a scale about
+    // the pill's centre, and this is that same scale about that same centre while the
+    // body is still the laid-out rectangle. Window contact is deliberately *not* a
+    // scale about the centre -- it holds the far edge where the layout put it and moves
+    // only the pressed one, which is why the body rect carries it -- so mapping the
+    // laid-out rectangle onto the body rect is the only way an outline keeps its gap to
+    // the pressed edge. At a full press that edge travels `WINDOW_SQUEEZE` of the
+    // pill's width, several times the ring's own 2px inset.
+    //
+    // The body is painted from `body_rect`, so it must never be drawn through this:
+    // applying both sources again would deform it twice.
+    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
+    let Some((_, _, frame)) = rust_pill_shared::boundary::body_paint_for(
+        state,
+        (rx, ry, pill_w, pill_h),
+        state.expand_t.get(),
+    ) else {
+        paint(gfx);
+        return;
+    };
+    let (sx, sy, centre_x, centre_y) =
+        rust_pill_shared::boundary::outline_follows_body((rx, ry, pill_w, pill_h), frame.body);
+    let (laid_cx, laid_cy) = (rx + pill_w / 2.0, ry + pill_h / 2.0);
+    let moved = (centre_x - laid_cx).abs() > f64::EPSILON
+        || (centre_y - laid_cy).abs() > f64::EPSILON
+        || (sx - 1.0).abs() > f64::EPSILON
+        || (sy - 1.0).abs() > f64::EPSILON;
+    if !moved {
         paint(gfx);
         return;
     }
-    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
     gfx.save();
-    gfx.scale_around(
-        rx + pill_w / 2.0,
-        ry + pill_h / 2.0,
-        transform.crossing_x,
-        transform.crossing_y,
-    );
+    gfx.translate(centre_x - laid_cx, centre_y - laid_cy);
+    gfx.scale_around(laid_cx, laid_cy, sx, sy);
     paint(gfx);
     gfx.restore();
 }
