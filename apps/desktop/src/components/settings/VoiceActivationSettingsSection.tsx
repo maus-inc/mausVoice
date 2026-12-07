@@ -151,8 +151,11 @@ const useVoiceActivationModelMissing = (
         .then((status) => {
           if (active) setMissing(!status.downloaded || !status.valid);
         })
-        .catch(() => {
+        .catch((error: unknown) => {
           if (active) setMissing(false);
+          getLogger().warning(
+            `Voice activation model status check failed: ${String(error)}`,
+          );
         });
     };
     check();
