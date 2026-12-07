@@ -61,6 +61,7 @@ const createTap = ({
   sha256 = ":no_check",
   tag = `mausVoice-v${version}`,
   readme = "# mausVoice tap\n",
+  caskText,
 } = {}) => {
   const root = mkdtempSync(join(tmpdir(), "mausvoice-tap-test-"));
   const remote = join(root, "tap.git");
@@ -71,7 +72,7 @@ const createTap = ({
   writeFileSync(join(seed, "README.md"), readme, "utf8");
   writeFileSync(
     join(seed, "Casks", "mausvoice-desktop.rb"),
-    caskFor({ version, sha256, tag }),
+    caskText ?? caskFor({ version, sha256, tag }),
     "utf8",
   );
   git(seed, ["add", "."]);
@@ -138,6 +139,44 @@ describe("Homebrew tap publishing", () => {
     try {
       assert.equal(publish(tap).status, "published");
       assert.deepEqual(publish(tap), { status: "unchanged", attempts: 1 });
+    } finally {
+      rmSync(tap.root, { recursive: true, force: true });
+    }
+  });
+
+  it("republishes a same-version cask whose URL points at another tag", () => {
+    const caskText = caskFor({
+      version: "0.1.6",
+      sha256: digest,
+      tag: "mausVoice-v0.1.6",
+    }).replace("mausVoice-v0.1.6", "mausVoice-v0.1.7");
+    const tap = createTap({
+      version: "0.1.6",
+      sha256: digest,
+      tag: "mausVoice-v0.1.6",
+      caskText,
+    });
+    try {
+      assert.deepEqual(publish(tap), { status: "published", attempts: 1 });
+      assert.equal(
+        parseCaskTag(remoteFile(tap, "Casks/mausvoice-desktop.rb"), "0.1.6"),
+        "mausVoice-v0.1.6",
+      );
+    } finally {
+      rmSync(tap.root, { recursive: true, force: true });
+    }
+  });
+
+  it("refreshes a stale README at the same version and digest", () => {
+    const tap = createTap({
+      version: "0.1.6",
+      sha256: digest,
+      tag: "mausVoice-v0.1.6",
+      readme: "# old tap\n",
+    });
+    try {
+      assert.deepEqual(publish(tap), { status: "published", attempts: 1 });
+      assert.equal(remoteFile(tap, "README.md"), "# mausVoice tap\n");
     } finally {
       rmSync(tap.root, { recursive: true, force: true });
     }
@@ -263,18 +302,40 @@ describe("Homebrew tap publishing", () => {
       true,
     );
     assert.equal(
-      isRetryablePushError("! [remote rejected] main -> main"),
+      isRetryablePushError("! [rejected] main -> main (fetch first)"),
       true,
     );
     assert.equal(
       isRetryablePushError(
-        "! [remote rejected] main -> main (protected branch hook declined)",
+        "! [rejected] main -> main (protected branch hook declined)",
+      ),
+      false,
+    );
+    assert.equal(
+      isRetryablePushError(
+        "remote: error: GH013: Repository rule violations found",
       ),
       false,
     );
   });
 
-  it("rejects a remote tag that disagrees with the version", () => {
+  it("republishes a remote tag that disagrees with the version", () => {
+    assert.equal(
+      assertRemoteCaskSafe({
+        remoteCask: caskFor({
+          version: "0.1.6",
+          sha256: digest,
+          tag: "mausVoice-v0.1.6",
+        }).replace("mausVoice-v0.1.6", "mausVoice-v0.1.7"),
+        version: "0.1.6",
+        sha256: digest,
+        tag: "mausVoice-v0.1.6",
+      }),
+      "publish",
+    );
+  });
+
+  it("rejects a remote checksum that disagrees with the version", () => {
     assert.throws(
       () =>
         assertRemoteCaskSafe({
@@ -282,7 +343,7 @@ describe("Homebrew tap publishing", () => {
             version: "0.1.6",
             sha256: digest,
             tag: "mausVoice-v0.1.6",
-          }).replace("mausVoice-v0.1.6", "mausVoice-v0.1.7"),
+          }),
           version: "0.1.6",
           sha256: nextDigest,
           tag: "mausVoice-v0.1.6",
@@ -314,6 +375,46 @@ describe("Homebrew tap publishing", () => {
         },
       );
     } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("redacts a token that git prints in its own error", () => {
+    const root = mkdtempSync(join(tmpdir(), "mausvoice-tap-token-"));
+    const bin = join(root, "bin");
+    const token = "super-secret-token";
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "git"),
+      `#!/bin/sh\necho "fatal: https://x-access-token:${token}@github.com/maus-inc/homebrew-mausvoice.git" >&2\nexit 1\n`,
+      "utf8",
+    );
+    chmodSync(join(bin, "git"), 0o755);
+    const originalPath = process.env.PATH;
+    process.env.PATH = `${bin}:${originalPath}`;
+    try {
+      assert.throws(
+        () =>
+          syncTap({
+            tapUrl: "https://github.com/maus-inc/homebrew-mausvoice.git",
+            token,
+            caskContent: caskFor({
+              version: "0.1.6",
+              sha256: digest,
+              tag: "mausVoice-v0.1.6",
+            }),
+            version: "0.1.6",
+            sha256: digest,
+            tag: "mausVoice-v0.1.6",
+          }),
+        (error) => {
+          assert.equal(error.message.includes(token), false);
+          assert.match(error.message, /\*\*\*/);
+          return true;
+        },
+      );
+    } finally {
+      process.env.PATH = originalPath;
       rmSync(root, { recursive: true, force: true });
     }
   });

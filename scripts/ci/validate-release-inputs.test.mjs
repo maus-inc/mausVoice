@@ -156,6 +156,20 @@ describe("release dispatcher inputs", () => {
     assert.equal(compareReleaseVersions("0.2.0-rc.1", "0.2.0-rc.1.1"), -1);
     assert.equal(compareReleaseVersions("0.2.0-alpha", "0.2.0-beta"), -1);
     assert.equal(compareReleaseVersions("0.2.0-1", "0.2.0-alpha"), -1);
+    assert.equal(
+      compareReleaseVersions(
+        "1.0.0-99999999999999999999",
+        "1.0.0-100000000000000000000",
+      ),
+      -1,
+    );
+    assert.equal(
+      compareReleaseVersions(
+        "99999999999999999999.0.0",
+        "100000000000000000000.0.0",
+      ),
+      -1,
+    );
     assert.throws(
       () => compareReleaseVersions("not-a-version", "0.1.6"),
       /Cannot compare/,

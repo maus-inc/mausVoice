@@ -145,8 +145,8 @@ export const assertRemoteCaskSafe = ({ remoteCask, version, sha256, tag }) => {
     );
   }
   if (order === 0) {
-    if (remoteSha === sha256 && (remoteTag === null || remoteTag === tag)) {
-      return "unchanged";
+    if (remoteSha === sha256) {
+      return remoteTag === tag ? "unchanged" : "publish";
     }
     if (remoteSha === ":no_check") {
       return "publish";
@@ -160,15 +160,13 @@ export const assertRemoteCaskSafe = ({ remoteCask, version, sha256, tag }) => {
 
 export const isRetryablePushError = (message) => {
   if (
-    /authentication failed|could not read username|permission denied|repository not found|protected branch|GH006|\b403\b|\b404\b/i.test(
+    /authentication failed|could not read username|permission denied|repository not found|protected branch|GH006|GH013|repository rule|\b403\b|\b404\b/i.test(
       message,
     )
   ) {
     return false;
   }
-  return /non-fast-forward|fetch first|rejected|failed to push some refs/i.test(
-    message,
-  );
+  return /non-fast-forward|fetch first/i.test(message);
 };
 
 const writeFile = (path, content) => {
@@ -239,6 +237,8 @@ const prepareTap = ({ tapUrl, token, directory }) => {
   }
 };
 
+const normalizeNewlines = (text) => text.replace(/\r\n?/g, "\n");
+
 const stageTapUpdate = ({
   directory,
   token,
@@ -254,7 +254,16 @@ const stageTapUpdate = ({
   if (
     assertRemoteCaskSafe({ remoteCask, version, sha256, tag }) === "unchanged"
   ) {
-    return "unchanged";
+    const remoteReadme = existsSync(readmeFile)
+      ? readFileSync(readmeFile, "utf8")
+      : undefined;
+    const caskMatches =
+      normalizeNewlines(remoteCask) === normalizeNewlines(caskContent);
+    const readmeMatches =
+      readmeContent === undefined ||
+      (remoteReadme !== undefined &&
+        normalizeNewlines(remoteReadme) === normalizeNewlines(readmeContent));
+    if (caskMatches && readmeMatches) return "unchanged";
   }
 
   writeFile(caskFile, caskContent);

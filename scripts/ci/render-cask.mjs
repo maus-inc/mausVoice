@@ -119,7 +119,10 @@ const validateZapPath = (path) => {
     /[*?[\]]/.test(path) ||
     path.includes("..") ||
     path.includes("$") ||
-    path.includes("`")
+    path.includes("`") ||
+    path.includes("#") ||
+    path.includes("@") ||
+    path.includes("\\")
   ) {
     fail(`Cask zap path '${path}' contains an unsafe character`);
   }

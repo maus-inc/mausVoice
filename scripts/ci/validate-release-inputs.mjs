@@ -41,11 +41,15 @@ const splitCore = (withoutBuild) => {
 const parseCore = (core) => {
   const parts = core.split(".");
   if (parts.length !== 3 || !parts.every(isNumericIdentifier)) return null;
-  return {
-    major: Number(parts[0]),
-    minor: Number(parts[1]),
-    patch: Number(parts[2]),
-  };
+  return { major: parts[0], minor: parts[1], patch: parts[2] };
+};
+
+// SemVer numeric identifiers are unbounded. Comparing their lengths and then
+// their text avoids the precision loss of Number for values above 2^53.
+const compareNumericIdentifiers = (left, right) => {
+  if (left.length !== right.length) return left.length < right.length ? -1 : 1;
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
 };
 
 const isValidPrerelease = (prerelease) =>
@@ -86,8 +90,7 @@ const comparePrereleaseIdentifier = (left, right) => {
   const leftNumeric = isNumericIdentifier(left);
   const rightNumeric = isNumericIdentifier(right);
   if (leftNumeric && rightNumeric) {
-    const difference = Number(left) - Number(right);
-    return difference === 0 ? 0 : difference < 0 ? -1 : 1;
+    return compareNumericIdentifiers(left, right);
   }
   // Numeric identifiers always have lower precedence than non-numeric ones.
   if (leftNumeric) return -1;
@@ -132,7 +135,8 @@ export const compareReleaseVersions = (left, right) => {
     );
   }
   for (const part of ["major", "minor", "patch"]) {
-    if (a[part] !== b[part]) return a[part] < b[part] ? -1 : 1;
+    const result = compareNumericIdentifiers(a[part], b[part]);
+    if (result !== 0) return result;
   }
   return comparePrerelease(a.prerelease, b.prerelease);
 };

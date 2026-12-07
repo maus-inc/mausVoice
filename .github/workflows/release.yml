@@ -715,6 +715,9 @@ jobs:
           body_path: ${{ steps.body.outputs.body_file }}
           draft: false
           prerelease: ${{ needs.validate.outputs.is_prerelease == 'true' }}
+          # The tap pins one checksum per version. A rerun that rebuilds
+          # different bytes must bump the version instead of replacing assets.
+          overwrite_files: false
           files: |
             dist/**/*.dmg
             dist/**/*.app.tar.gz

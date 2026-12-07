@@ -63,8 +63,17 @@ describe("Homebrew release workflow contracts", () => {
     assert.match(cask, /gh release download "\$TAG"/);
     assert.match(cask, /--pattern "\$DMG_NAME"/);
     assert.match(cask, /EXPECTED_SHA256/);
-    assert.match(cask, /shasum -a 256/);
+    assert.match(
+      cask,
+      /EXPECTED_SHA256: \$\{\{ needs\.publish\.outputs\.dmg_sha256 \}\}/,
+    );
+    assert.match(cask, /shasum -a 256 "\$RUNNER_TEMP\/dmg\/\$DMG_NAME"/);
+    assert.match(cask, /if \[ "\$actual" != "\$EXPECTED_SHA256" \]/);
     assert.match(cask, /does not match the built artifact/);
+  });
+
+  it("refuses to replace an existing release asset", () => {
+    assert.match(job("publish"), /overwrite_files: false/);
   });
 
   it("delegates tap synchronization to the retrying, verifying script", () => {
@@ -110,7 +119,11 @@ describe("Homebrew release workflow contracts", () => {
       publish,
       /DMG_NAME: \$\{\{ needs\.validate\.outputs\.dmg_name \}\}/,
     );
-    assert.match(publish, /shasum -a 256/);
+    assert.match(publish, /find dist -type f -name "\$DMG_NAME"/);
+    assert.match(
+      publish,
+      /echo "sha256=\$\(shasum -a 256 "\$dmg" \| cut -d' ' -f1\)" >> "\$GITHUB_OUTPUT"/,
+    );
     assert.match(publish, /Expected exactly one \$DMG_NAME/);
   });
 
