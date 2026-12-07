@@ -320,7 +320,7 @@ describe("counting threads whose parent a force push discarded", () => {
     assert.equal(report.unanswered.length, 2);
   });
 
-  it("does not fold a finding whose text repeats another's opening", () => {
+  it("folds a finding whose text repeats another's opening, the accepted cost", () => {
     // Same first forty characters, same line, but the second is its own report.
     const comments = [
       {
@@ -343,5 +343,66 @@ describe("counting threads whose parent a force push discarded", () => {
     // accepted cost of the heuristic rather than left to surprise someone.
     assert.equal(report.roots, 1);
     void reply;
+  });
+
+  it("takes the earliest comment as the head, not the first one listed", () => {
+    // The API does not promise an order within an anchor. If a reply arrives
+    // first in the payload it must not become the head, or the finding it answers
+    // is folded into it and the finding disappears from the count.
+    const comments = [
+      {
+        id: 7,
+        body: "Thanks, that is fixed.",
+        user: { login: "Owie6789" },
+        path: "src/c.rs",
+        line: 40,
+        created_at: "2026-12-06T10:00:00Z",
+      },
+      {
+        id: 8,
+        body: "**WARNING:** the layer is never popped",
+        user: { login: "kilo-code-bot[bot]" },
+        path: "src/c.rs",
+        line: 40,
+        created_at: "2026-12-05T09:00:00Z",
+      },
+    ];
+    const report = coverage({ comments, reviews: [], me: "Owie6789" });
+    assert.equal(
+      report.roots,
+      1,
+      "the finding is the root, the thanks is folded",
+    );
+    assert.equal(report.unanswered.length, 1, "and it still needs an answer");
+    assert.equal(
+      report.unanswered[0].id,
+      8,
+      "the root is the earlier comment, not the first in the list",
+    );
+  });
+
+  it("does not fold a finding that opens with a negation", () => {
+    // "I did not" is how a reviewer says the fix is still wrong. Folding that as
+    // an answer would close a finding on the strength of the word "I".
+    const comments = [
+      {
+        id: 9,
+        body: "**WARNING:** the probe uses the probe point alone",
+        user: { login: "codeant-ai[bot]" },
+        path: "src/d.rs",
+        line: 50,
+        created_at: "2026-12-05T08:00:00Z",
+      },
+      {
+        id: 10,
+        body: "I did not find the guard in the current tree.",
+        user: { login: "kilo-code-bot[bot]" },
+        path: "src/d.rs",
+        line: 50,
+        created_at: "2026-12-06T08:00:00Z",
+      },
+    ];
+    const report = coverage({ comments, reviews: [], me: "Owie6789" });
+    assert.equal(report.roots, 2, "the second comment is its own finding");
   });
 });

@@ -137,16 +137,24 @@ function threadRoots(comments) {
   const roots = comments.filter((comment) => !comment.in_reply_to_id);
   const byAnchor = new Map();
   for (const comment of roots) {
-    const anchor = `${comment.path ?? ""}:${comment.line ?? comment.original_line ?? ""}`;
+    // A comment with no line at all (a file-level one) must not share an anchor
+    // with every other such comment on the same file.
+    const anchor = `${comment.path ?? ""}:${comment.line ?? comment.original_line ?? "no-line"}`;
     if (!byAnchor.has(anchor)) byAnchor.set(anchor, []);
     byAnchor.get(anchor).push(comment);
   }
   const replies = new Set();
   for (const group of byAnchor.values()) {
     if (group.length < 2) continue;
-    const head = firstLine(group[0].body).slice(0, REPLY_EXCERPT);
+    // The earliest comment is the finding; the ones after it are candidates for
+    // the reply fold. `roots` arrives in the order the API pages happened to
+    // return, which is not a guarantee, so order it here rather than trust it.
+    const [first, ...later] = [...group].sort((a, b) =>
+      String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")),
+    );
+    const head = firstLine(first.body).slice(0, REPLY_EXCERPT);
     if (!head) continue;
-    for (const comment of group.slice(1)) {
+    for (const comment of later) {
       if (looksLikeReply(comment, head)) replies.add(comment.id);
     }
   }
@@ -165,10 +173,17 @@ function threadRoots(comments) {
  * line - folding those would hide a finding.
  */
 function looksLikeReply(comment, head) {
-  if (firstLine(comment.body).slice(0, REPLY_EXCERPT).startsWith(head))
-    return true;
-  return /^(?:@|you(?:'re|’re| are)|thanks|thank you|fixed|agreed|i (?:checked|verified|did|have)|verified|confirmed)/i.test(
-    String(comment.body ?? "").trim(),
+  // Both tests read the same stripped text: the comparison needs HTML removed or a
+  // `<details>` block would displace the opening line, and the regex needs it or a
+  // leading `<!-- marker -->` would stop the `^` anchor from matching.
+  const opening = firstLine(comment.body);
+  if (opening.slice(0, REPLY_EXCERPT).startsWith(head)) return true;
+  // "I did" and "I have" answer a finding; "I did not" and "I have not" report one,
+  // which is the form a reviewer uses to say a fix is still wrong. The earlier
+  // alternation listed both verbs without that distinction, so a finding opening
+  // "I have found..." would have been folded as an answer.
+  return /^(?:@|you(?:'re|’re| are)|thanks|thank you|fixed|agreed|verified|confirmed)\b/i.test(
+    opening,
   );
 }
 
