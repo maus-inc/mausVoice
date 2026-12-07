@@ -3,16 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement, Fragment, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { INITIAL_APP_STATE } from "../../state/app.state";
-import { produceAppState, setAppState } from "../../store";
+import { produceAppState, setAppState, useAppStore } from "../../store";
 
 /**
  * A dialog must give focus back to the control that opened it.
  *
- * This is the one interactive state the audit could only confirm by hand. The
- * rest of the dialog contract is asserted in jsdom already -- that every dialog
- * resolves to an accessible name (`dialog-accessible-name.test.ts`), and that
- * its title is the thing naming it (`DialogLabelledBy.test.tsx`) -- but focus
- * restoration was verified once in Chromium and then had nothing holding it.
+ * Source-level naming checks and selected rendered name tests cover other
+ * aspects of dialogs; they do not prove all dialog interactions. These tests
+ * exercise Escape and focus restoration for two different control patterns.
  *
  * It is easy to lose and hard to notice. MUI restores focus to whatever was
  * focused when the dialog mounted, so a component that re-renders while the
@@ -87,8 +85,6 @@ const focusAfterEscape = async (
   render: (opened: boolean, close: () => void) => ReactNode,
   setStoreFlag: (open: boolean) => void,
 ): Promise<string | null> => {
-  let closeFromDialog: () => void = () => {};
-
   /**
    * `opened` is React state here rather than only app state, because the two
    * dialogs this covers are controlled differently: `AudioDialog` reads its flag
@@ -102,8 +98,6 @@ const focusAfterEscape = async (
       setOpened(false);
       setStoreFlag(false);
     };
-    closeFromDialog = close;
-
     return createElement(
       Fragment,
       null,
@@ -145,11 +139,11 @@ const focusAfterEscape = async (
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
       );
   });
-  // The dialog's `onClose` is what the Escape handler calls; invoking it is the
-  // same path without depending on MUI's transition timing in jsdom.
-  await act(async () => closeFromDialog());
   await flush();
   await flush();
+  // The closing transition can keep the dialog mounted in jsdom. Its focus
+  // trap must nevertheless have released focus through the real Escape path.
+  expect(document.activeElement).toBe(button);
 
   return document.activeElement?.textContent ?? null;
 };
@@ -169,16 +163,21 @@ describe("a dismissed dialog returns focus to its trigger", () => {
     );
 
     expect(label).toBe("Open");
+    expect(useAppStore.getState().settings.audioDialogOpen).toBe(false);
   });
 
   it("restores focus for the add-term dialog", async () => {
     const { AddTermDialog } = await import("../dictionary/AddTermDialog");
+    const onClose = vi.fn();
 
     const label = await focusAfterEscape(
       (opened, close) =>
         createElement(AddTermDialog, {
           open: opened,
-          onClose: close,
+          onClose: () => {
+            onClose();
+            close();
+          },
           onAddGlossaryTerms: () => {},
           onAddReplacement: () => {},
         }),
@@ -186,5 +185,6 @@ describe("a dismissed dialog returns focus to its trigger", () => {
     );
 
     expect(label).toBe("Open");
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });
