@@ -36,6 +36,7 @@ const CASK_PATH = "Casks/mausvoice-desktop.rb";
 const README_PATH = "README.md";
 const COMMIT_NAME = "mausVoice release";
 const COMMIT_EMAIL = "release@maus-inc.local";
+const GIT_TIMEOUT_MS = 120_000;
 
 const fail = (message) => {
   throw new Error(message);
@@ -61,6 +62,7 @@ const runGit = ({
   const result = spawnSync("git", gitArgs, {
     cwd,
     encoding: "utf8",
+    timeout: GIT_TIMEOUT_MS,
     env: {
       ...process.env,
       TAP_TOKEN: token,

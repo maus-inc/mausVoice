@@ -13,7 +13,7 @@ cask "mausvoice-desktop" do
     regex(/^mausVoice-v(\d+\.\d+\.\d+(?:\+[0-9A-Za-z.-]+)?)$/i)
     strategy :github_latest do |json, regex|
       match = json["tag_name"]&.match(regex)
-      next if match.blank?
+      next if match.nil?
       match[1]
     end
   end
