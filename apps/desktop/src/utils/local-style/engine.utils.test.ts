@@ -1054,6 +1054,27 @@ describe("profile controls", () => {
     );
   });
 
+  it("keeps consecutive initials with the name that follows", () => {
+    expect(runTone("we met J. A. Smith yesterday.", BULLETS_TONE_ID)).toBe(
+      "- We met J. A. Smith yesterday",
+    );
+  });
+
+  it("capitalizes after a label even when the next word was dictated lower case", () => {
+    expect(run("the answer is plan B. tomorrow we ship")).toBe(
+      "The answer is plan B. Tomorrow we ship.",
+    );
+  });
+
+  it("capitalizes the sentence after a single-letter label", () => {
+    expect(run("the answer is plan B. then we ship")).toBe(
+      "The answer is plan B. Then we ship.",
+    );
+    expect(run("we met J. Smith yesterday. he was late")).toBe(
+      "We met J. Smith yesterday. He was late.",
+    );
+  });
+
   it("capitalizes the sentence after a protected opening span", () => {
     expect(run("https://example.com. the retry failed")).toContain(
       "The retry failed",

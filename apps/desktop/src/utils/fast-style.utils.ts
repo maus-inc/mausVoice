@@ -1801,18 +1801,26 @@ export const applyDictionaryCasing = (
   // that matches part of one must not recase it. A span inside a match of the
   // term is the term itself and stays editable, or "IOS" could never become
   // "iOS" and "GITHUB API" could never become "GitHub API".
-  const termSpans = candidates.flatMap((term) =>
-    [...text.matchAll(termPattern(term))].map((match) => ({
-      start: match.index ?? 0,
-      end: (match.index ?? 0) + match[0].length,
-    })),
-  );
-  const spans = findProtectedSpans(text).filter(
-    (span) =>
-      !termSpans.some(
-        (term) => term.start <= span.start && span.end <= term.end,
-      ),
-  );
+  const termSpans = candidates
+    .flatMap((term) =>
+      [...text.matchAll(termPattern(term))].map((match) => ({
+        start: match.index ?? 0,
+        end: (match.index ?? 0) + match[0].length,
+      })),
+    )
+    .sort((a, b) => a.start - b.start);
+  let termIndex = 0;
+  const spans = findProtectedSpans(text).filter((span) => {
+    // Spans and term matches are both sorted, so one sweep answers every span.
+    while (
+      termIndex < termSpans.length &&
+      termSpans[termIndex].end < span.start
+    ) {
+      termIndex += 1;
+    }
+    const term = termSpans[termIndex];
+    return !(term && term.start <= span.start && span.end <= term.end);
+  });
   return rewriteOutsideSpans(text, spans, rewrite);
 };
 

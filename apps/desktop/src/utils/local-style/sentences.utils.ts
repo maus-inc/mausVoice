@@ -72,6 +72,9 @@ const wordBefore = (text: string, index: number): string => {
 const wordAfter = (text: string, index: number): string =>
   /^\s*(\p{L}+)/u.exec(text.slice(index + 1))?.[1] ?? "";
 
+const capitalizeWord = (word: string): string =>
+  word.charAt(0).toUpperCase() + word.slice(1);
+
 /**
  * Words a sentence opens on. A single capital letter ends a sentence when one
  * of these follows ("we chose plan B. Then we ship") and is an initial when a
@@ -219,11 +222,14 @@ export const isAbbreviationDot = (text: string, index: number): boolean => {
   const word = wordBefore(text, index);
   if (!word) return false;
   // A single capital is an initial only when a name follows it, as in
-  // "J. Smith". When a sentence opener follows, as in "we chose plan B. Then we
-  // ship", the letter is an ordinary word and the dot ends the sentence.
+  // "J. Smith" or "J. A. Smith". A lowercase word after the dot, or a sentence
+  // opener as in "we chose plan B. Then we ship", makes the letter an ordinary
+  // word and the dot a sentence end.
   if (word.length === 1 && word === word.toUpperCase()) {
     const next = wordAfter(text, index);
-    return next !== "" && !SENTENCE_OPENERS.has(next.toLowerCase());
+    if (!next || next !== capitalizeWord(next)) return false;
+    if (next.length === 1) return true;
+    return !SENTENCE_OPENERS.has(next.toLowerCase());
   }
   const lower = word.toLowerCase();
   if (NUMBERED_ABBREVIATIONS.has(lower)) {
