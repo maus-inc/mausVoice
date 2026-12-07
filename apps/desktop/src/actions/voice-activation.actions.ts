@@ -28,6 +28,7 @@ import {
   type VoiceActivationSampleKind,
 } from "../utils/voice-activation.utils";
 import { updateUserPreferences } from "./user-actions-core";
+import { runToast, showToast } from "./toast.actions";
 
 export type { RecordedVoiceSample, VoiceActivationTestResult };
 
@@ -326,11 +327,61 @@ const startVoiceActivation = (): Promise<boolean> => {
  */
 export const restoreVoiceActivation = async (): Promise<void> => {
   if (!isVoiceActivationEnabled()) return;
+  // A model already present restores silently. A missing one must not be
+  // downloaded behind the user's back at startup: ask them to start it from
+  // Settings instead, where the download is visible.
+  const modelStatus = await getVoiceActivationModelStatus().catch(() => null);
+  if (modelStatus && (!modelStatus.downloaded || !modelStatus.valid)) {
+    runToast(
+      showToast({
+        message: getIntl().formatMessage({
+          defaultMessage:
+            "Voice activation needs its speech model. Open Settings to download it.",
+        }),
+        toastType: "info",
+        duration: 8_000,
+      }),
+    );
+    return;
+  }
   const started = await startVoiceActivation();
   if (!started) {
     getLogger().warning("Voice activation could not be restored on startup.");
   }
 };
+
+/**
+ * Reads the worker status for the settings chip. The poll lives in the UI, but
+ * the native command contract stays behind the action and repo boundary.
+ */
+export const getVoiceActivationStatus = (): Promise<string> =>
+  getVoiceActivationRepo().status();
+
+export type VoiceActivationModelStatus = {
+  downloaded: boolean;
+  valid: boolean;
+};
+
+/**
+ * Reports whether the activation model is present and usable, so the settings
+ * can offer a download without starting the worker.
+ */
+export const getVoiceActivationModelStatus =
+  async (): Promise<VoiceActivationModelStatus> => {
+    const status = await getLocalTranscriptionSidecarManager().getModelStatus({
+      model: VOICE_ACTIVATION_MODEL,
+      preferGpu: false,
+    });
+    return { downloaded: status.downloaded, valid: status.valid };
+  };
+
+/**
+ * Downloads the activation model on an explicit user request, then starts the
+ * worker. The settings show the "Preparing" state while this runs, so the
+ * download is visible. Restore never calls this: it asks the user first.
+ */
+export const downloadVoiceActivationModel = (): Promise<boolean> =>
+  startVoiceActivation();
 
 /**
  * Records a short clip from the microphone and runs the local matcher on it, so

@@ -319,7 +319,12 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
 
   it("delivers the trimmed text when a voice-activated take falls back to the whole recording", async () => {
     const short = join(segment(10, true, 1), segment(10, true, 2));
-    const session = new LocalTranscriptionSession(() => ADMISSION, true);
+    const phrases = { startPhrase: "Hey Maus", stopPhrase: "Stop listening" };
+    const session = new LocalTranscriptionSession(
+      () => ADMISSION,
+      true,
+      phrases,
+    );
     await session.onRecordingStart(RATE);
     streamRecording(short);
 
@@ -327,6 +332,12 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
 
     expect(requestedAudio()).toEqual([short.length]);
     expect(result.rawTranscript).toBe(`span of ${short.length}`);
+    expect(mocks.transcribeAudio).toHaveBeenCalledWith(
+      expect.objectContaining({
+        activationOrigin: true,
+        activationPhrases: phrases,
+      }),
+    );
   });
 
   it("keeps a recording's filter snapshot for every span and the whole recording", async () => {

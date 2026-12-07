@@ -27,6 +27,7 @@ vi.mock("../repos", () => ({
   getVoiceActivationRepo: () => ({
     start: (args: unknown) => mocks.invoke("voice_activation_start", { args }),
     stop: () => mocks.invoke("voice_activation_stop"),
+    status: () => mocks.invoke("voice_activation_status"),
     testPhrase: (args: unknown) =>
       mocks.invoke("voice_activation_test_phrase", { args }),
     recordSample: (args: unknown) =>
@@ -57,15 +58,21 @@ vi.mock("../i18n", () => ({
   getIntl: () => ({ formatMessage: () => "message" }),
 }));
 vi.mock("./user-actions-core", () => ({ updateUserPreferences: vi.fn() }));
+vi.mock("./toast.actions", () => ({
+  showToast: vi.fn(() => Promise.resolve()),
+  runToast: vi.fn(),
+}));
 vi.mock("../utils/user.utils", () => ({
   getMyUserPreferences: (state: { userPrefs: unknown }) => state.userPrefs,
   loadMyEffectiveDictationLanguage: () => Promise.resolve("en"),
 }));
 
 import { updateUserPreferences } from "./user-actions-core";
+import { runToast } from "./toast.actions";
 import {
   clearVoiceActivationSamples,
   deleteVoiceActivationSample,
+  getVoiceActivationStatus,
   recordVoiceActivationSample,
   replaceVoiceActivationSample,
   restoreVoiceActivation,
@@ -85,6 +92,7 @@ beforeEach(() => {
   mocks.acquireLease.mockClear();
   mocks.warning.mockClear();
   vi.mocked(updateUserPreferences).mockReset();
+  vi.mocked(runToast).mockClear();
 });
 
 describe("restoreVoiceActivation", () => {
@@ -122,6 +130,45 @@ describe("restoreVoiceActivation", () => {
 
     expect(mocks.warning).toHaveBeenCalled();
     expect(mocks.state.userPrefs.voiceActivationEnabled).toBe(true);
+  });
+
+  it("asks the user to download a missing model instead of fetching it", async () => {
+    mocks.state.userPrefs = enabledPrefs;
+    mocks.getModelStatus.mockResolvedValueOnce({
+      downloaded: false,
+      valid: false,
+    });
+
+    await restoreVoiceActivation();
+
+    expect(mocks.downloadModel).not.toHaveBeenCalled();
+    expect(mocks.invoke).not.toHaveBeenCalledWith(
+      "voice_activation_start",
+      expect.anything(),
+    );
+    expect(mocks.acquireLease).not.toHaveBeenCalled();
+    expect(runToast).toHaveBeenCalled();
+  });
+
+  it("restores a present model without asking", async () => {
+    mocks.state.userPrefs = enabledPrefs;
+
+    await restoreVoiceActivation();
+
+    expect(runToast).not.toHaveBeenCalled();
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      "voice_activation_start",
+      expect.anything(),
+    );
+  });
+});
+
+describe("getVoiceActivationStatus", () => {
+  it("reads the worker status through the repo", async () => {
+    mocks.invoke.mockResolvedValueOnce("Armed");
+
+    await expect(getVoiceActivationStatus()).resolves.toBe("Armed");
+    expect(mocks.invoke).toHaveBeenCalledWith("voice_activation_status");
   });
 });
 

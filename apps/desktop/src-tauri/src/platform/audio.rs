@@ -1,51 +1,54 @@
 use serde::Serialize;
 use std::cmp;
 use std::sync::Arc;
+use std::sync::PoisonError;
 use std::time::Duration;
 
 use crate::platform::Recorder;
 
-/// Sample index in capture-rate units at which a voice-triggered stop asked the
-/// recording to end, or 0 when none is pending. The voice activation worker
-/// sets it the moment it detects the stop phrase, before it emits the event
-/// that makes the renderer stop, so the boundary is always in place when the
+/// Where a voice-triggered stop asked the recording to end, in capture-rate
+/// sample units, together with the capture-stream generation it belongs to.
+///
+/// `None` means no boundary is pending, which is distinct from a boundary at
+/// sample zero: a stop phrase that starts at the first retained sample is a
+/// valid empty-prefix trim, not an absent one. The voice activation worker sets
+/// it the moment it detects the stop phrase, before it emits the event that
+/// makes the renderer stop, so the boundary is always in place when the
 /// recording seals. It is cleared at the start of every recording so a value
 /// can never leak into another take.
-static PENDING_STOP_BOUNDARY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-/// The capture-stream generation the pending boundary belongs to. A boundary
-/// from a replaced stream addresses a timeline the recording does not have.
-static PENDING_STOP_BOUNDARY_GENERATION: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+static PENDING_STOP_BOUNDARY: std::sync::Mutex<Option<(u64, u64)>> = std::sync::Mutex::new(None);
 
 /// Records where a voice-triggered stop wants the recording to end, in
-/// capture-rate sample units, on the capture stream `generation`. Zero means no
-/// boundary.
+/// capture-rate sample units, on the capture stream `generation`.
 pub fn set_pending_stop_boundary(sample: u64, generation: u64) {
-    PENDING_STOP_BOUNDARY_GENERATION.store(generation, std::sync::atomic::Ordering::Release);
-    PENDING_STOP_BOUNDARY.store(sample, std::sync::atomic::Ordering::Release);
+    *PENDING_STOP_BOUNDARY
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some((sample, generation));
 }
 
 /// Takes and clears the pending stop boundary, if one was set on `generation`. A
 /// boundary from another stream is discarded rather than applied to this
 /// recording's pre-roll.
 fn take_pending_stop_boundary(generation: u64) -> Option<u64> {
-    let value = PENDING_STOP_BOUNDARY.swap(0, std::sync::atomic::Ordering::AcqRel);
-    if value == 0 {
-        return None;
+    let pending = PENDING_STOP_BOUNDARY
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    match pending {
+        Some((sample, boundary_generation)) if boundary_generation == generation => Some(sample),
+        Some(_) => {
+            log::warn!("dropping a stop boundary from a different capture stream");
+            None
+        }
+        None => None,
     }
-    let boundary_generation =
-        PENDING_STOP_BOUNDARY_GENERATION.load(std::sync::atomic::Ordering::Acquire);
-    if boundary_generation != generation {
-        log::warn!("dropping a stop boundary from a different capture stream");
-        return None;
-    }
-    Some(value)
 }
 
 /// Clears any pending stop boundary, called when a recording starts.
 fn clear_pending_stop_boundary() {
-    PENDING_STOP_BOUNDARY.store(0, std::sync::atomic::Ordering::Release);
-    PENDING_STOP_BOUNDARY_GENERATION.store(0, std::sync::atomic::Ordering::Release);
+    *PENDING_STOP_BOUNDARY
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = None;
 }
 
 #[derive(Clone, Debug, Serialize, specta::Type)]
@@ -613,6 +616,13 @@ mod cpal_impl {
         /// length. The stop trim subtracts it to map an absolute phrase boundary
         /// onto a buffer index.
         recording_origin: AtomicU64,
+        /// The stream position where the recording's first live sample was
+        /// delivered, captured at `start_recording` under the state lock. A cold
+        /// start discards blocks before the recording subscribes, and those
+        /// advance `delivered_samples`, so a stop boundary from the tap counts
+        /// them. The cold-seed rebase subtracts this before adding the seed
+        /// length.
+        recording_subscribed_at: AtomicU64,
         /// Bumped each time the manager builds a sink, so a consumer can tell a
         /// rebuilt device apart from a continuous stream even when the rate and
         /// offset look unchanged.
@@ -642,6 +652,7 @@ mod cpal_impl {
                 sample_rate: AtomicU32::new(0),
                 delivered_samples: AtomicU64::new(0),
                 recording_origin: AtomicU64::new(0),
+                recording_subscribed_at: AtomicU64::new(0),
                 generation: AtomicU64::new(0),
             })
         }
@@ -857,6 +868,13 @@ mod cpal_impl {
             let seed_len = seed.len();
             self.recording_origin
                 .store(buffer_origin, Ordering::Release);
+            // The recording's first live sample arrives at this stream position.
+            // A cold start discarded blocks before now, and the stop boundary
+            // counts them, so the rebase subtracts this.
+            self.recording_subscribed_at.store(
+                self.delivered_samples.load(Ordering::Acquire),
+                Ordering::Release,
+            );
             let seed_queued = chunk
                 .as_ref()
                 .is_some_and(|chunk| chunk.buffer_samples(&seed));
@@ -886,6 +904,12 @@ mod cpal_impl {
         /// sample, captured when the recording started. Zero before any start.
         fn recording_origin(&self) -> u64 {
             self.recording_origin.load(Ordering::Acquire)
+        }
+
+        /// The stream position where the recording's first live sample was
+        /// delivered, captured when the recording subscribed.
+        fn recording_subscribed_at(&self) -> u64 {
+            self.recording_subscribed_at.load(Ordering::Acquire)
         }
 
         #[cfg(test)]
@@ -3312,7 +3336,21 @@ mod cpal_impl {
         // sink's stop boundary counts from zero while the buffer's origin is
         // the old stream's. Rebase it so the trim indexes the buffer.
         let keep_to_sample = match (keep_to_sample, recording.cold_seed) {
-            (Some(keep_to), true) => Some(recording.buffer_origin + seed_samples as u64 + keep_to),
+            (Some(keep_to), true) => {
+                // A cold start delivers blocks in `Discard` before the recording
+                // subscribes, and those advance the stream position, so the tap's
+                // boundary counts them. Subtract the position of the first live
+                // sample before adding the seed length.
+                let discarded = recording
+                    .sink
+                    .as_ref()
+                    .map_or(0, |sink| sink.recording_subscribed_at());
+                Some(
+                    recording.buffer_origin
+                        + seed_samples as u64
+                        + keep_to.saturating_sub(discarded),
+                )
+            }
             _ => keep_to_sample,
         };
         let (mut samples, poisoned) =
@@ -3378,11 +3416,13 @@ mod cpal_impl {
         // capture-rate sample units on the same timeline as the buffer. Map it
         // onto the buffer by subtracting the buffer's absolute origin, then drop
         // everything from there on, so the stop phrase itself never reaches
-        // transcription. A boundary at or before the buffer start is left alone:
+        // transcription. A boundary at the buffer start keeps nothing, which is
+        // the correct empty prefix for a stop that began with the first retained
+        // sample. A boundary before the buffer start is stale and left alone:
         // it cannot belong to this take.
         let mut trimmed_samples = 0u32;
         if let Some(keep_to) = keep_to_sample {
-            if keep_to > recording.buffer_origin {
+            if keep_to >= recording.buffer_origin {
                 let index = crate::voice_activation::boundary::trailing_keep(
                     recording.buffer_origin,
                     keep_to,
@@ -5468,6 +5508,59 @@ mod cpal_impl {
             let sealed = seal_capture_audio(&recording, None, Duration::from_secs(1), Some(600));
             assert_eq!(sealed.audio.samples.len(), 800);
             assert_eq!(sealed.audio.trimmed_samples, 400);
+        }
+
+        #[test]
+        fn a_cold_open_seed_rebases_a_boundary_past_the_discarded_prefix() {
+            // A cold start discards blocks before the recording subscribes, so
+            // the tap's stop boundary counts them. The rebase must subtract that
+            // prefix, or the trim lands too far into the buffer.
+            let sink = StreamSink::new(SinkMode::Discard);
+            sink.recording_subscribed_at
+                .store(100, std::sync::atomic::Ordering::Release);
+            let recording = ActiveRecording {
+                stream: None,
+                sink: Some(sink),
+                preroll_after_stop: None,
+                seed_samples: 200,
+                buffer_origin: 5_000,
+                cold_seed: true,
+                start: Instant::now(),
+                buffer: Some(Arc::new(Mutex::new(vec![0.1f32; 1200]))),
+                sample_rate: 16_000,
+                device_label: String::default(),
+                preferred: None,
+                channels: 1,
+            };
+            let sealed =
+                seal_capture_audio(&recording, None, Duration::from_millis(100), Some(600));
+            // keep_to 600 minus the 100 discarded samples is 500 live samples;
+            // plus the 200-sample seed is 700 into the buffer, absolute 5700.
+            assert_eq!(sealed.audio.samples.len(), 700);
+            assert_eq!(sealed.audio.trimmed_samples, 500);
+        }
+
+        #[test]
+        fn a_stop_boundary_at_the_buffer_origin_keeps_nothing() {
+            // A stop that began with the first retained sample leaves an empty
+            // prefix. Equality must trim, not fall through and keep everything.
+            let recording = ActiveRecording {
+                stream: None,
+                sink: None,
+                preroll_after_stop: None,
+                seed_samples: 0,
+                buffer_origin: 600,
+                cold_seed: false,
+                start: Instant::now(),
+                buffer: Some(Arc::new(Mutex::new(vec![0.1f32; 1000]))),
+                sample_rate: 16_000,
+                device_label: String::default(),
+                preferred: None,
+                channels: 1,
+            };
+            let sealed = seal_capture_audio(&recording, None, Duration::from_secs(1), Some(600));
+            assert_eq!(sealed.audio.samples.len(), 0);
+            assert_eq!(sealed.audio.trimmed_samples, 1000);
         }
 
         #[test]

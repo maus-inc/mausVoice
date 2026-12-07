@@ -1,4 +1,3 @@
-import { invoke } from "@tauri-apps/api/core";
 import {
   ChevronDown,
   Circle,
@@ -40,6 +39,8 @@ import { FormattedMessage, type IntlShape, useIntl } from "react-intl";
 import {
   clearVoiceActivationSamples,
   deleteVoiceActivationSample,
+  getVoiceActivationModelStatus,
+  getVoiceActivationStatus,
   loadVoiceActivationSampleAudio,
   recordVoiceActivationSample,
   replaceVoiceActivationSample,
@@ -114,7 +115,7 @@ const useVoiceActivationStatus = (enabled: boolean): string => {
     }
     let active = true;
     const poll = () => {
-      void invoke<string>("voice_activation_status")
+      void getVoiceActivationStatus()
         .then((next) => {
           if (active) setStatus(next);
         })
@@ -130,6 +131,34 @@ const useVoiceActivationStatus = (enabled: boolean): string => {
     };
   }, [enabled]);
   return status;
+};
+
+/**
+ * Reports whether the activation model is missing while the feature is on, so
+ * the card can offer a download instead of leaving the user with an enabled
+ * switch that never listens. Re-checks after a download finishes (`enabling`
+ * goes false), because the prompt should clear once the model is present.
+ */
+const useVoiceActivationModelMissing = (
+  enabled: boolean,
+  enabling: boolean,
+): boolean => {
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    if (!enabled || enabling) return;
+    let active = true;
+    void getVoiceActivationModelStatus()
+      .then((status) => {
+        if (active) setMissing(!status.downloaded || !status.valid);
+      })
+      .catch(() => {
+        if (active) setMissing(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [enabled, enabling]);
+  return missing;
 };
 
 type StatusLabel = (intl: IntlShape) => string;
@@ -1202,15 +1231,34 @@ const EnableAlerts = ({
   enableError,
   enabled,
   status,
+  modelMissing,
+  onDownload,
 }: {
   enableError: boolean;
   enabled: boolean;
   status: string;
+  modelMissing: boolean;
+  onDownload: () => void;
 }) => {
   if (enableError) {
     return (
       <Alert severity="warning" sx={{ mx: 2, mb: 1 }}>
         <FormattedMessage defaultMessage="Voice activation could not start. Check that the local model is downloaded and a microphone is available, then try again." />
+      </Alert>
+    );
+  }
+  if (enabled && modelMissing) {
+    return (
+      <Alert
+        severity="info"
+        sx={{ mx: 2, mb: 1 }}
+        action={
+          <Button color="inherit" size="small" onClick={onDownload}>
+            <FormattedMessage defaultMessage="Download" />
+          </Button>
+        }
+      >
+        <FormattedMessage defaultMessage="The speech model is not downloaded. Download it to start listening." />
       </Alert>
     );
   }
@@ -1477,31 +1525,42 @@ const EnableCard = ({
   enabling: boolean;
   status: string;
   onEnableChange: (next: boolean) => void;
-}) => (
-  <Box sx={dialogCardSx}>
-    <SettingToggleRow
-      settingKey="voice_activation_enabled"
-      title={<FormattedMessage defaultMessage="Hands-free voice activation" />}
-      description={
-        enabling ? (
-          <FormattedMessage defaultMessage="Preparing the local speech model. The first run downloads about 226 MB." />
-        ) : (
-          <FormattedMessage defaultMessage="Say a phrase to start and stop dictating. Detection runs on this device." />
-        )
-      }
-      checked={enabled}
-      disabled={enabling || (!canEnable && !enabled)}
-      icon={<Mic {...settingGlyphProps} />}
-      onChange={(event) => onEnableChange(event.target.checked)}
-    />
-    <EnableAlerts enableError={enableError} enabled={enabled} status={status} />
-    {enabled ? (
-      <RowNote>
-        <FormattedMessage defaultMessage="The microphone stays active while this is on. On a Bluetooth headset, keeping the microphone active switches it to the call profile, so playback sounds like a phone call and the battery drains faster." />
-      </RowNote>
-    ) : null}
-  </Box>
-);
+}) => {
+  const modelMissing = useVoiceActivationModelMissing(enabled, enabling);
+  return (
+    <Box sx={dialogCardSx}>
+      <SettingToggleRow
+        settingKey="voice_activation_enabled"
+        title={
+          <FormattedMessage defaultMessage="Hands-free voice activation" />
+        }
+        description={
+          enabling ? (
+            <FormattedMessage defaultMessage="Preparing the local speech model. The first run downloads about 226 MB." />
+          ) : (
+            <FormattedMessage defaultMessage="Say a phrase to start and stop dictating. Detection runs on this device." />
+          )
+        }
+        checked={enabled}
+        disabled={enabling || (!canEnable && !enabled)}
+        icon={<Mic {...settingGlyphProps} />}
+        onChange={(event) => onEnableChange(event.target.checked)}
+      />
+      <EnableAlerts
+        enableError={enableError}
+        enabled={enabled}
+        status={status}
+        modelMissing={modelMissing}
+        onDownload={() => onEnableChange(true)}
+      />
+      {enabled ? (
+        <RowNote>
+          <FormattedMessage defaultMessage="The microphone stays active while this is on. On a Bluetooth headset, keeping the microphone active switches it to the call profile, so playback sounds like a phone call and the battery drains faster." />
+        </RowNote>
+      ) : null}
+    </Box>
+  );
+};
 
 const PhraseRow = ({
   kind,
@@ -1812,6 +1871,8 @@ const SetupChecklist = ({
         enableError={enableError}
         enabled={enabled}
         status={status}
+        modelMissing={false}
+        onDownload={() => onEnableChange(true)}
       />
     </Box>
   );

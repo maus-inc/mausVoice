@@ -3686,9 +3686,11 @@ export const DictationSideEffects = () => {
   const NO_VOICE_TAKE: {
     activated: boolean;
     keepFromSample: number | null;
+    cue: ActivationCue | null;
   } = {
     activated: false,
     keepFromSample: null,
+    cue: null,
   };
 
   const startRecording = useCallback(
@@ -3701,10 +3703,12 @@ export const DictationSideEffects = () => {
       voiceTake: {
         activated: boolean;
         keepFromSample: number | null;
+        cue: ActivationCue | null;
       } = NO_VOICE_TAKE,
     ) => {
       const keepFromSample = voiceTake.keepFromSample;
       const voiceActivated = voiceTake.activated;
+      const activationCue = voiceTake.cue;
       const state = getAppState();
       const activationPreferences = getMyUserPreferences(state);
       const activationPhrases = voiceActivated
@@ -3891,7 +3895,7 @@ export const DictationSideEffects = () => {
         releaseAudioIntake(audioChunkUnlistenRef);
         audioChunkUnlistenRef.current = intake.unlisten;
 
-        consumeActivationCue("start", voiceActivationCueRef);
+        playActivationCue("start", activationCue, currentAudibleFeedback());
         if (session.supportsStreaming()) {
           session.setInterimResultCallback(
             createCurrentSegmentGuard(
@@ -4096,9 +4100,11 @@ export const DictationSideEffects = () => {
       const voiceTake = {
         activated: voiceOriginRef.current,
         keepFromSample: voiceKeepFromSampleRef.current,
+        cue: voiceActivationCueRef.current,
       };
       voiceOriginRef.current = false;
       voiceKeepFromSampleRef.current = null;
+      voiceActivationCueRef.current = null;
       const state = getAppState();
       if (!getIsDictationUnlocked(state)) {
         getLogger().verbose("Dictation not unlocked, ignoring start");
