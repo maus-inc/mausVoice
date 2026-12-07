@@ -927,17 +927,29 @@ const AN_EXCEPTIONS: ReadonlySet<string> = new Set([
   "usb",
   "use",
   "used",
+  "useful",
+  "usefully",
+  "useless",
   "user",
   "users",
   "using",
   "usual",
   "usually",
+  "usage",
+  "usable",
   "utensil",
   "utility",
   "ubiquitous",
   "ufo",
   "uk",
   "ukulele",
+  "unanimous",
+  "uniform",
+  "unify",
+  "unilateral",
+  "unison",
+  "utopia",
+  "utopian",
   "euro",
   "european",
   "ewe",
@@ -957,10 +969,19 @@ const AN_REQUIRED: ReadonlySet<string> = new Set([
   "hours",
 ]);
 
-const startsWithVowelSound = (word: string): boolean => {
+/**
+ * The article follows the sound, not the letter. A "u" word is /juː/ as in
+ * "user" or /ʌ/ as in "umbrella", and no spelling rule separates the two, so a
+ * word in neither list is left alone rather than guessed at. Guessing wrote
+ * "an useful feature", which is worse than the dictation it replaced.
+ */
+const startsWithVowelSound = (word: string): boolean | null => {
   const lower = word.toLowerCase();
   if (AN_EXCEPTIONS.has(lower)) return false;
   if (AN_REQUIRED.has(lower)) return true;
+  // "eu" and "ewe" are /juː/ in English: euro, eulogy, ewe.
+  if (/^(?:eu|ewe)/u.test(lower)) return false;
+  if (lower.startsWith("u")) return null;
   return /^[aeiou]/u.test(lower);
 };
 
@@ -978,6 +999,7 @@ const ARTICLE_RULE: PatternRule = {
     const word = match[2] ?? "";
     if (!word || isAcronym(word) || /\d/u.test(word)) return null;
     const needsAn = startsWithVowelSound(word);
+    if (needsAn === null) return null;
     const hasAn = article.toLowerCase() === "an";
     if (needsAn === hasAn) return null;
     return `${matchCase(article, needsAn ? "an" : "a")} ${word}`;

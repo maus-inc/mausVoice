@@ -572,6 +572,19 @@ describe("local style engine", () => {
     );
   });
 
+  it("leaves an article alone when the sound of a u word is not decidable", () => {
+    // "useful" is /ˈjuːsfəl/ and "umbrella" is /ʌmˈbrɛlə/, so the first letter
+    // decides nothing. A guess here wrote "an useful", which is worse than
+    // leaving the dictation alone.
+    expect(run("a useful feature and a umbrella")).toBe(
+      "A useful feature and a umbrella.",
+    );
+  });
+
+  it("gives a euro word the article its sound takes", () => {
+    expect(run("an eulogy for a user")).toBe("A eulogy for a user.");
+  });
+
   it("applies light concision", () => {
     expect(
       run("we need to ship in order to hit the date", {
