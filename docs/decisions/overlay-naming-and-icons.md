@@ -169,7 +169,7 @@ produced invented work:
 | `common/ToolParamsTooltip.tsx` | yes, `Tooltip` | clean: same override; content is a read-only parameter list, not instructions, so nothing essential is hover-only |
 | `MuiTooltip` theme override | — | fixed: stock MUI grey in both schemes replaced by the scheme's own inverted ink, at `OVERLAY_RADIUS.tooltip` |
 | `Select` menus (12 call sites) | yes | clean: they resolve to the `MuiPopover.paper` override, which the radius ladder owns |
-| `settings/FreeSoloModelAutocomplete.tsx` | yes, `Autocomplete` | clean, but **not** through `MuiPopover`: MUI builds this dropdown's own `Paper` (`MuiAutocomplete-paper`), which the theme reaches by neither `MuiPopover` nor a `MuiAutocomplete` override. It lands on the shape token anyway, because `Paper`'s own default is `theme.shape.borderRadius`, which here is the same 14 rung `MuiPopover` sets explicitly |
+| `settings/FreeSoloModelAutocomplete.tsx` | yes, `Autocomplete` | rendered radius **unchecked**: MUI builds its own `Paper` (`MuiAutocomplete-paper`), not `MuiPopover`; its default uses `theme.shape.borderRadius` (14px), but the model picker radius has not been measured in a browser |
 | `settings/OllamaModelPicker.tsx` | no | not an overlay: it renders an `Autocomplete`, so the layer belongs to the row above |
 | `settings/OpenAICompatibleModelPicker.tsx` | no | not an overlay: same, through the shared autocomplete |
 | `settings/OpenRouterModelPicker.tsx` | no | **not an overlay**: it expands inline (`const [expanded, setExpanded]`) and draws a `Paper` in the page flow, so it is page content rather than a layer |
