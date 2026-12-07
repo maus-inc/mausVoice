@@ -19,7 +19,10 @@ import {
   normalizeSpokenForms,
 } from "./inverse-text-normalization.utils";
 import { findProtectedSpans } from "./local-style/protected-spans.utils";
-import { isAbbreviationDot } from "./local-style/sentences.utils";
+import {
+  endsSentenceAt,
+  SENTENCE_CLOSERS_SOURCE,
+} from "./local-style/sentences.utils";
 import {
   BULLETS_TONE_ID,
   CHAT_TONE_ID,
@@ -112,8 +115,8 @@ const TERMINATOR_CLASS_SOURCE = `[${TERMINATOR_CHARS.map((char) =>
 
 /** A sentence boundary is whitespace after a terminator and before a capital. */
 const SENTENCE_SPLIT_RE = new RegExp(
-  String.raw`(?<=${TERMINATOR_CLASS_SOURCE})\s+(?=[A-Z0-9])`,
-  "g",
+  String.raw`${TERMINATOR_CLASS_SOURCE}${SENTENCE_CLOSERS_SOURCE}\s+(?=[A-Z0-9])`,
+  "gu",
 );
 
 /** Not global, so `.test` carries no `lastIndex` between calls. */
@@ -761,19 +764,24 @@ const splitIntoSentences = (text: string): string[] => {
   const normalized = text.replace(/\s+/g, " ").trim();
   if (!normalized) return [];
   if (!CONTAINS_TERMINATOR_RE.test(normalized)) return [normalized];
+  const spans = findProtectedSpans(normalized);
   const sentences: string[] = [];
   let start = 0;
   for (const match of normalized.matchAll(SENTENCE_SPLIT_RE)) {
-    // The dot of "Dr." or "e.g." ends a word, not the sentence, and splitting
-    // there turns one bullet into two.
-    const terminator = match.index - 1;
+    // The mark is the terminator itself. A quoted one counts only when the
+    // quote closes on it and a capital follows, and a mark inside code or a URL
+    // never counts, so the splitter asks the same question the sentence spans
+    // do.
     if (
-      normalized[terminator] === "." &&
-      isAbbreviationDot(normalized, terminator)
+      !endsSentenceAt(normalized, match.index, spans, {
+        requireCapitalAfter: true,
+      })
     ) {
       continue;
     }
-    sentences.push(normalized.slice(start, match.index).trim());
+    // The split ends at the mark, so a closer that follows it opens the next
+    // sentence, which is the convention the sentence spans already use.
+    sentences.push(normalized.slice(start, match.index + 1).trim());
     start = match.index + match[0].length;
   }
   sentences.push(normalized.slice(start).trim());

@@ -1962,6 +1962,15 @@ describe("fast style written-form passes", () => {
   it("counts sentences the way the transforms split them", () => {
     expect(countFastStyleSentences("")).toBe(0);
     expect(countFastStyleSentences("hello there")).toBe(1);
+    // A quotation that closes a sentence ends one, and a full stop inside a
+    // quotation that carries on does not.
+    expect(countFastStyleSentences('He said "Ship it." Then call Sam.')).toBe(
+      2,
+    );
+    expect(
+      countFastStyleSentences('He said "Ship it. Then call Sam." today.'),
+    ).toBe(1);
+    expect(countFastStyleSentences("The answer is no. then we ship.")).toBe(1);
     expect(countFastStyleSentences("hello there. How are you")).toBe(2);
     expect(countFastStyleSentences("one. Two. Three.")).toBe(3);
     // A lowercase word after the stop does not open a new sentence under the

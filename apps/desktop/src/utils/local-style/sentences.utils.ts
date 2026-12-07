@@ -289,6 +289,70 @@ const endsToken = (text: string, index: number): boolean => {
   return after >= text.length || /\s/u.test(text[after] ?? "");
 };
 
+/** The closers as a regex class body, so a splitter can step over them. */
+export const SENTENCE_CLOSERS_SOURCE = `[${[...SENTENCE_CLOSERS]
+  .map((char) => char.replace(/[\\\]^-]/g, String.raw`\$&`))
+  .join("")}]*`;
+
+/**
+ * Whether the terminator at `index` ends a sentence.
+ *
+ * A terminator inside a protected span counts only when the span is a quotation
+ * that closes right after it. `She asked "is it ready?" and left` is one
+ * sentence, while `He said "Ship it." Then call Sam` is two, and the capital
+ * after the quote is the only thing that tells them apart, so a quoted mark
+ * always needs one. `requireCapitalAfter` holds every other mark to the same
+ * rule, which is what the fast splitter needs to leave "no. then we ship"
+ * alone.
+ */
+/** Whether the mark at `index` closes the protected span it sits in. */
+const closesQuotedSpan = (
+  text: string,
+  index: number,
+  span: ProtectedSpan | undefined,
+): boolean => {
+  if (!span) return true;
+  if (!span.kinds.includes("quoted")) return false;
+  let after = index + 1;
+  while (after < span.end && SENTENCE_CLOSERS.has(text[after] ?? "")) {
+    after += 1;
+  }
+  return after >= span.end;
+};
+
+/** The first character after the closers and spaces that follow `index`. */
+const nextTokenStart = (text: string, index: number): string | undefined => {
+  let next = index + 1;
+  while (next < text.length && SENTENCE_CLOSERS.has(text[next] ?? "")) {
+    next += 1;
+  }
+  while (next < text.length && /\s/u.test(text[next] ?? "")) next += 1;
+  return text[next];
+};
+
+export const endsSentenceAt = (
+  text: string,
+  index: number,
+  protectedSpans: readonly ProtectedSpan[] = [],
+  options: { requireCapitalAfter?: boolean } = {},
+): boolean => {
+  const span = protectedSpans.find(
+    (candidate) => index >= candidate.start && index < candidate.end,
+  );
+  if (!closesQuotedSpan(text, index, span)) return false;
+  if (
+    !span &&
+    text[index] === "." &&
+    (isDecimalPoint(text, index) || isAbbreviationDot(text, index))
+  ) {
+    return false;
+  }
+  if (!endsToken(text, index)) return false;
+  if (!span && !options.requireCapitalAfter) return true;
+  const first = nextTokenStart(text, index);
+  return first === undefined || /[A-Z0-9]/u.test(first);
+};
+
 /**
  * Sentence spans over the terminators the passes restore.
  *
@@ -303,15 +367,7 @@ export const sentenceSpans = (
   const spans: SentenceSpan[] = [];
   let start = 0;
   for (const match of text.matchAll(/[.!?…。！？]/gu)) {
-    if (isProtectedIndex(protectedSpans, match.index)) continue;
-    if (
-      match[0] === "." &&
-      (isDecimalPoint(text, match.index) ||
-        isAbbreviationDot(text, match.index))
-    ) {
-      continue;
-    }
-    if (!endsToken(text, match.index)) continue;
+    if (!endsSentenceAt(text, match.index, protectedSpans)) continue;
     const end = match.index + 1;
     spans.push({ start, end });
     start = end;

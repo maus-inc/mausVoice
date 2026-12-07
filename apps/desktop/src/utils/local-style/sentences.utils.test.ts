@@ -42,6 +42,32 @@ describe("sentenceSpans", () => {
     ]);
   });
 
+  it("splits after a quotation that closes a sentence", () => {
+    // The dot sits inside the quoted span, and the capital after the closing
+    // quote is what makes it a sentence end rather than a full stop inside a
+    // quotation.
+    expect(split('He said "Ship it." Then call Sam.')).toEqual([
+      'He said "Ship it.',
+      '" Then call Sam.',
+    ]);
+    expect(split('The flag is "on." We ship.')).toEqual([
+      'The flag is "on.',
+      '" We ship.',
+    ]);
+  });
+
+  it("keeps a quoted mark out of the split when the sentence carries on", () => {
+    expect(split('He said "Ship it." then call Sam.')).toEqual([
+      'He said "Ship it." then call Sam.',
+    ]);
+    expect(split('She asked "is it ready?" and left.')).toEqual([
+      'She asked "is it ready?" and left.',
+    ]);
+    expect(split('He said "Ship it. Then call Sam." today.')).toEqual([
+      'He said "Ship it. Then call Sam." today.',
+    ]);
+  });
+
   it("keeps a dot inside a code span out of the split", () => {
     expect(split("run `npm run build.clean` first. then ship.")).toEqual([
       "run `npm run build.clean` first.",
