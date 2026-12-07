@@ -43,7 +43,7 @@ export const providerRowContent = (
         title: NOT_CONFIGURED_TITLE,
         description: (
           <FormattedMessage
-            defaultMessage="{task}, which needs a provider before it can run."
+            defaultMessage="{task} needs a provider before it can run."
             values={{ task }}
           />
         ),
