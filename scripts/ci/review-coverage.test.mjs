@@ -264,8 +264,6 @@ describe("the exit-code decision", () => {
 });
 
 describe("counting threads whose parent a force push discarded", () => {
-  const reply = (body) => ({ body, user: { login: "kilo-code-bot[bot]" } });
-
   it("does not count an orphaned reply as a finding", () => {
     // `in_reply_to_id` is null on a reply whose parent was discarded by a force
     // push. Both comments share the anchor, and the second opens like an answer.
@@ -342,7 +340,6 @@ describe("counting threads whose parent a force push discarded", () => {
     // This one *is* folded: its opening repeats the other's. Recorded as the
     // accepted cost of the heuristic rather than left to surprise someone.
     assert.equal(report.roots, 1);
-    void reply;
   });
 
   it("takes the earliest comment as the head, not the first one listed", () => {

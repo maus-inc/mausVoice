@@ -102,14 +102,6 @@ function repliesByParent(comments) {
   return map;
 }
 
-/** The newest reply to a comment, or null. */
-function newestReply(replies) {
-  if (!replies.length) return null;
-  return replies.reduce((newest, reply) =>
-    reply.created_at > newest.created_at ? reply : newest,
-  );
-}
-
 /**
  * Build the report.
  *
