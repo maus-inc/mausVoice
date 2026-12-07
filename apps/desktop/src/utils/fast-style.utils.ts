@@ -1737,8 +1737,9 @@ const rewriteOutsideSpans = (
   const parts: string[] = [];
   let cursor = 0;
   for (const span of spans) {
-    if (span.start > cursor)
+    if (span.start > cursor) {
       parts.push(rewrite(text.slice(cursor, span.start)));
+    }
     parts.push(text.slice(span.start, span.end));
     cursor = Math.max(cursor, span.end);
   }
