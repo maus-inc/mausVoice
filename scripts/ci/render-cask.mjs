@@ -116,7 +116,7 @@ const validateZapPath = (path) => {
     );
   }
   if (
-    /[*?[\]]/.test(path) ||
+    /[*?\[\]]/.test(path) ||
     path.includes("..") ||
     path.includes("$") ||
     path.includes("`") ||
