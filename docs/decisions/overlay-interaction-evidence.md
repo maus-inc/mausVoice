@@ -46,6 +46,11 @@ actual Name row completed those four checks. This is a geometry and dismissal
 matrix, not a visual or interaction audit of every nested control; CSS zoom is
 not a native OS scaling test.
 
+For Clear local data and Delete account, the preview kept the destructive button
+disabled with an empty or incorrect confirmation phrase, enabled it for the
+matching phrase, and Cancel dismissed the dialog and returned focus. The
+operations themselves were not executed.
+
 In the Audio dialog, keyboard arrows changed pill click volume from 35% to 40%
 and dictation dim from 100% to 95%. Both values were retained after closing and
 reopening the dialog in the preview session. Turning feedback off disabled only
@@ -79,14 +84,24 @@ used, so successful connection, saving, and native device paths remain unchecked
 
 On the History preview, the first Retranscribe dialog and Options menu both
 opened, dismissed with Escape and returned focus to their trigger. Transcription
-Details opened from the Options menu and dismissed with Escape. On Styles, both
+Details opened from the Options menu and dismissed with Escape. Its inline final
+transcript editor had an unnamed field, and Cancel removed the focused control,
+leaving focus on the document body so Escape no longer reached the dialog. The
+field now references its visible label; in Chromium it received focus on Edit,
+Save was disabled when empty, and Cancel returned focus to Edit so Escape closed
+the dialog. A regression test exercises the same focus and dismissal path. On
+Styles, both
 the Add Style and Polished options menus opened and restored focus on Escape;
 New style opened the create wizard, and View full prompt opened the prompt dialog.
 Both dialogs dismissed with Escape. In the Create style wizard, Next was disabled
 until a name was entered, then disabled on Tune until a prompt was entered. The
 review step stated that preview could not run without a provider and offered to
-create without one. No transcription, style save, download or destructive action
-was performed in those checks.
+create without one. In the mock preview, Create added a custom style; its options
+menu exposed Edit, View full prompt, Deselect and Delete. Edit opened a form with
+Save changes disabled until the name changed. Escape on the dirty editor opened
+Discard changes; Cancel returned to the editor and Discard closed it. This was a
+mock-backend style creation, not native persistence verification. No
+transcription, model download or destructive action was performed in those checks.
 
 In AI post processing, Add another key exposed an inline provider form; Save was
 disabled with empty fields. The provider select listed ten providers, and choosing
