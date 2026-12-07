@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   FAST_STYLE_MAX_INPUT_CHARS,
+  applyDictionaryCasing,
   applyFastStyle,
   canApplyFastStyle,
   countFastStyleSentences,
@@ -1098,6 +1099,23 @@ describe("a whitespace-tier cut does not make the next chunk sentence-initial", 
       }
     });
   }
+});
+
+describe("dictionary casing stops at a protected span", () => {
+  it("leaves a path the way it is spelled on disk", () => {
+    expect(applyDictionaryCasing("open src/myapp/config.ts", ["MyApp"])).toBe(
+      "open src/myapp/config.ts",
+    );
+    expect(applyDictionaryCasing("open myapp settings", ["MyApp"])).toBe(
+      "open MyApp settings",
+    );
+  });
+
+  it("still recases a term that looks like an identifier", () => {
+    expect(applyDictionaryCasing("ship it on IOS today", ["iOS"])).toBe(
+      "ship it on iOS today",
+    );
+  });
 });
 
 describe("a chunk boundary carries the kind of cut that made it", () => {

@@ -1724,6 +1724,28 @@ export type FastStyleOptions = {
   dictionaryTerms?: readonly string[];
 };
 
+/**
+ * Runs `rewrite` over the text between spans and leaves every span as it is.
+ * Spans arrive sorted and merged, so one pass is enough.
+ */
+const rewriteOutsideSpans = (
+  text: string,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+  rewrite: (prose: string) => string,
+): string => {
+  if (spans.length === 0) return rewrite(text);
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const span of spans) {
+    if (span.start > cursor)
+      parts.push(rewrite(text.slice(cursor, span.start)));
+    parts.push(text.slice(span.start, span.end));
+    cursor = Math.max(cursor, span.end);
+  }
+  parts.push(rewrite(text.slice(cursor)));
+  return parts.join("");
+};
+
 export const applyDictionaryCasing = (
   text: string,
   terms: readonly string[] | undefined,
@@ -1745,18 +1767,28 @@ export const applyDictionaryCasing = (
         !COMMON_WORD_TERMS.has(term.toLowerCase()),
     )
     .sort((a, b) => b.length - a.length);
-  let out = text;
-  for (const term of candidates) {
-    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
-    // Lookarounds rather than `\b`: the ASCII word boundary never matched a
-    // term that starts or ends in a non-ASCII letter ("Beyoncé"), so those
-    // terms were silently skipped.
-    const pattern = String.raw`(?<![\p{L}\p{N}])${escaped}(?![\p{L}\p{N}])`;
-    out = out.replace(new RegExp(pattern, "giu"), (match) =>
-      match === term ? match : term,
-    );
-  }
-  return out;
+  const rewrite = (prose: string): string => {
+    let out = prose;
+    for (const term of candidates) {
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+      // Lookarounds rather than `\b`: the ASCII word boundary never matched a
+      // term that starts or ends in a non-ASCII letter ("Beyoncé"), so those
+      // terms were silently skipped.
+      const pattern = String.raw`(?<![\p{L}\p{N}])${escaped}(?![\p{L}\p{N}])`;
+      out = out.replace(new RegExp(pattern, "giu"), (match) =>
+        match === term ? match : term,
+      );
+    }
+    return out;
+  };
+  // A path, a URL or an identifier is spelled the way it is on disk, so a term
+  // that matches part of one must not recase it. A span that IS the term is not
+  // protected here, or "IOS" could never become "iOS".
+  const canonical = new Set(candidates.map((term) => term.toLowerCase()));
+  const spans = findProtectedSpans(text).filter(
+    (span) => !canonical.has(text.slice(span.start, span.end).toLowerCase()),
+  );
+  return rewriteOutsideSpans(text, spans, rewrite);
 };
 
 /**
