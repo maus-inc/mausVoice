@@ -85,6 +85,20 @@ export const providerRowContent = (
           />
         ),
       };
+    case "unsupported-for-task":
+      // The row names the provider, because the provider is what the person
+      // picked and it is the thing they have to change. The description says
+      // what this task does instead, in the same shape as the missing-key row:
+      // the title names the problem, the sentence names the repair.
+      return {
+        title: summary.providerName ?? NOT_CONFIGURED_TITLE,
+        description: (
+          <FormattedMessage
+            defaultMessage="{provider} cannot do this task. {task} needs a provider that can. Choose another one."
+            values={{ provider: summary.providerName, task }}
+          />
+        ),
+      };
     case "needs-reentry":
     case "needs-attention":
     case "configured":

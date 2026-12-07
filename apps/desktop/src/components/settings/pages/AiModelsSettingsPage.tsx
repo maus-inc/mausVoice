@@ -1,6 +1,6 @@
 import { Brush, RefreshCw, Zap } from "lucide-react";
 import { Alert, Box, Chip, Stack } from "@mui/material";
-import type { ApiKey, StylingMode } from "@maus-inc/types";
+import type { ApiKey, ApiKeyProvider, StylingMode } from "@maus-inc/types";
 import type { ActionStatus } from "../../../types/state.types";
 import type { ChangeEvent } from "react";
 import { useEffect } from "react";
@@ -10,6 +10,7 @@ import {
   getEffectivePostProcessingMode,
   getEffectiveTranscriptionMode,
   getMyUserPreferences,
+  TRANSCRIPTION_CAPABLE_PROVIDERS,
 } from "../../../utils/user.utils";
 import {
   setFastStyleShortDictationsEnabled,
@@ -28,6 +29,7 @@ import {
   resolveAiProviderSummary,
   type AiProviderSummary,
 } from "../../../utils/ai-provider-summary.utils";
+import { getModelProviderRepo } from "../../../repos";
 import { AiProviderRow } from "../AiProviderRow";
 import { getProviderDisplayName } from "../api-key-provider-config";
 import { SegmentedControl } from "../../common/SegmentedControl";
@@ -123,6 +125,22 @@ const AiModelsAttentionBanner = ({
   );
 };
 
+/**
+ * The providers each task can actually run through.
+ *
+ * These are the dispatcher's own tests, not a second list: `getTranscriptionPrefs`
+ * refuses a provider outside `TRANSCRIPTION_CAPABLE_PROVIDERS` and falls back to
+ * the local model, and the post-processing repo builders only exist for the
+ * providers that serve generative text. Asking the same question here is what
+ * stops the row from reporting a task as configured while the app runs it some
+ * other way.
+ */
+const canTranscribe = (provider: ApiKeyProvider): boolean =>
+  TRANSCRIPTION_CAPABLE_PROVIDERS.has(provider);
+
+const canGenerateText = (provider: ApiKeyProvider): boolean =>
+  getModelProviderRepo(provider).supportsGenerativeTextModels;
+
 const summariseTranscription = (state: AppState): AiProviderSummary =>
   resolveAiProviderSummary({
     apiKeysStatus: state.settings.apiKeysStatus,
@@ -131,6 +149,7 @@ const summariseTranscription = (state: AppState): AiProviderSummary =>
     apiKeyById: state.apiKeyById,
     providerNameOf: (provider) =>
       getProviderDisplayName(provider, "transcription"),
+    supportsTask: canTranscribe,
   });
 
 const summarisePostProcessing = (state: AppState): AiProviderSummary =>
@@ -141,6 +160,7 @@ const summarisePostProcessing = (state: AppState): AiProviderSummary =>
     apiKeyById: state.apiKeyById,
     providerNameOf: (provider) =>
       getProviderDisplayName(provider, "post-processing"),
+    supportsTask: canGenerateText,
   });
 
 export default function AiModelsSettingsPage() {

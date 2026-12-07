@@ -492,6 +492,54 @@ describe("AiModelsSettingsPage", () => {
     }
   });
 
+  it("does not claim a task is configured when the provider cannot do that task", () => {
+    // Claude is a real, usable key for post processing and cannot transcribe.
+    // `getTranscriptionPrefs` refuses it and falls back to the local model, so
+    // the row must say so rather than show the same "Configured" it shows for
+    // a provider that really will run the dictation.
+    setKeys([
+      makeKey({ id: "key-claude", name: "Work Claude", provider: "claude" }),
+    ]);
+    setTranscription("api", "key-claude");
+    render();
+
+    const transcription = rowOf("ai_transcription");
+    expect(transcription.textContent).toContain("Claude");
+    expect(transcription.textContent).toContain("cannot do this task");
+    expect(transcription.textContent).not.toContain("Configured");
+    expect(transcription.textContent).toContain("Cannot do this task");
+
+    // The same key is the correct choice for the other task, which is what
+    // makes this a per-task judgement rather than a verdict on the provider.
+    act(() => setPostProcessing("api", "key-claude"));
+
+    const postProcessing = rowOf("ai_post_processing");
+    expect(postProcessing.textContent).toContain("Claude");
+    expect(postProcessing.textContent).toContain("Configured");
+  });
+
+  it("reports a transcription-only provider as usable for speech and not for cleanup", () => {
+    // Deepgram transcribes and does not generate text, so the pairing with
+    // post processing is the reverse of the Claude case above.
+    setKeys([
+      makeKey({
+        id: "key-deepgram",
+        name: "Personal Deepgram",
+        provider: "deepgram",
+      }),
+    ]);
+    setTranscription("api", "key-deepgram");
+    setPostProcessing("api", "key-deepgram");
+    render();
+
+    expect(rowOf("ai_transcription").textContent).toContain("Deepgram");
+    expect(rowOf("ai_transcription").textContent).toContain("Configured");
+
+    const postProcessing = rowOf("ai_post_processing");
+    expect(postProcessing.textContent).toContain("Deepgram");
+    expect(postProcessing.textContent).toContain("cannot do this task");
+  });
+
   it("names an explicitly chosen key even when a personal default exists", () => {
     // The personal-default rules may only fill in a selection the person has
     // not made. A key someone picked themselves is what the row reports.

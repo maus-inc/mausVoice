@@ -65,6 +65,18 @@ const ProviderStatusChip = ({ kind }: { kind: AiProviderSummary["kind"] }) => {
           label={<FormattedMessage defaultMessage="Unsupported provider" />}
         />
       );
+    case "unsupported-for-task":
+      // Warning, not success: the task will not run as configured. The label
+      // says what is wrong with this task rather than repeating the generic
+      // "Needs attention", so the row and its chip do not say the same thing
+      // twice.
+      return (
+        <Chip
+          size="small"
+          color="warning"
+          label={<FormattedMessage defaultMessage="Cannot do this task" />}
+        />
+      );
     case "loading":
     case "local":
     case "off":
