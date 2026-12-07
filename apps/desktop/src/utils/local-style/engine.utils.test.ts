@@ -571,6 +571,21 @@ describe("local style engine", () => {
     expect(text).toContain("- [ ] not an action");
   });
 
+  it("keeps a checkbox inside an inline span after a fenced block out of the actions", () => {
+    const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
+      [NOTES_TONE_ID]: { format: "notes", headings: true },
+    });
+    if (!profile) throw new Error("notes profile missing");
+    const text = applyLocalStyle(
+      "```\nnpm run build\n```\nthe flag is `run this\n- [ ] not an action\nand stop` for the release",
+      profile,
+    ).text;
+    // The fence moves the line indexes, so the inline span is looked up by its
+    // own line rather than by a count of the segments before it.
+    expect(text).not.toContain("Actions");
+    expect(text).toContain("- [ ] not an action");
+  });
+
   it("keeps an inline span whole across a chunk cut", () => {
     // The span opens just inside the window and closes just past it, so the
     // last space before the cut is the one between "um" and "blue". The cut
