@@ -163,7 +163,7 @@ export const releaseDmgName = (version) => {
  */
 export const resolveReleaseTag = ({ version, tag = "" }) => {
   const expected = releaseTagForVersion(version);
-  if (tag === "" || tag === undefined) return expected;
+  if (tag === "") return expected;
   if (typeof tag !== "string" || tag !== expected) {
     throw new Error(
       `Invalid tag '${tag}': expected '${expected}'. The tag must match the version so the cask URL and livecheck point at the same release.`,
