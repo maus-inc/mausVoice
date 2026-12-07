@@ -128,6 +128,8 @@ it("stacks the menu in the modal band and rings its focus on the paper", () => {
     "&:focus-visible"?: { outline?: unknown; outlineColor?: unknown };
   };
   expect(paper.zIndex).toBe(CHROME_MENU_Z_INDEX);
+  expect(CHROME_MENU_Z_INDEX).toBeGreaterThan(theme.zIndex.modal);
+  expect(CHROME_MENU_Z_INDEX).toBeLessThan(theme.zIndex.snackbar);
   expect(paper["&:focus-visible"]?.outline).toBe(
     `${CHROME_MENU_FOCUS_RING} solid`,
   );

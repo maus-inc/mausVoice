@@ -24,14 +24,12 @@ export const CHROME_MENU_RADIUS = OVERLAY_RADIUS.menu;
 /**
  * Stacking layer for a menu and its portal wrapper.
  *
- * 1400 is MUI's own modal band: above a dialog's paper (1300) and below a
- * snackbar (1400 sits at the modal/tooltip boundary), which is where a menu
- * opened from a dialog has to land. The number was duplicated in
- * `buildContextMenuPaperSx` and in the hook that positions the wrapper, so the
- * two could drift and the menu would paint behind its own anchor. One constant
- * keeps them together, and names why the band was chosen.
+ * Above MUI's modal layer (1300), but below its snackbar layer (1400), so a
+ * context menu opened from a standard dialog stays above it without competing
+ * with notifications. The paper and its portal wrapper share this value; a
+ * child cannot escape the stacking context created by the wrapper.
  */
-export const CHROME_MENU_Z_INDEX = 1400;
+export const CHROME_MENU_Z_INDEX = 1399;
 
 /**
  * Focus ring width for a menu surface.

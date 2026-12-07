@@ -163,7 +163,7 @@ The distinctions below are source findings, not proof of an interactive audit:
 
 | Surface | Opens a layer? | Finding |
 | --- | --- | --- |
-| `common/MenuPopover.tsx` | yes, `Popover` | clean: the only `Popover` in the tree; paper comes from `chromeMenuPaperSx`, so it shares the menu rung, the focus ring and the `1400` band |
+| `common/MenuPopover.tsx` | yes, `Popover` | paper uses `chromeMenuPaperSx`; its modal stacking is provided by MUI rather than the context-menu z-index token |
 | `common/ContextMenuSurface.tsx` | yes, via `MenuPopover` | clean: radius, ring and z-index all from `chromeMenu.ts` |
 | `common/ConditionalTooltip.tsx` | yes, `Tooltip` | clean: a pass-through, so every tooltip wears the `MuiTooltip` override |
 | `common/ToolParamsTooltip.tsx` | yes, `Tooltip` | clean: same override; content is a read-only parameter list, not instructions, so nothing essential is hover-only |

@@ -54,6 +54,14 @@ a second combobox. In Edit profile, clearing the name left Save disabled. Keyboa
 shortcuts was opened and its available rows inspected in the preview, but hotkey
 capture and native global shortcuts were not exercised.
 
+On the History preview, the first Retranscribe dialog and Options menu both
+opened, dismissed with Escape and returned focus to their trigger. Transcription
+Details opened from the Options menu and dismissed with Escape. On Styles, both
+the Add Style and Polished options menus opened and restored focus on Escape;
+New style opened the create wizard, and View full prompt opened the prompt dialog.
+Both dialogs dismissed with Escape. No transcription, style save, download or
+destructive action was performed in those checks.
+
 ## Focusable checklist guidance
 
 The getting-started information icons were source-inspected and found to be
@@ -76,6 +84,10 @@ same preview and viewport, immediately before and after this change, are
 `audio-disabled-current-{light,dark}.png` in `docs/assets/437/`.
 `menu-current-{light,dark}.png` show the current open dictation-language menu;
 in both schemes Chromium reported 12px for the paper and the first option.
+A context menu opened over the Add term dialog in the preview; Chromium reported
+`1399` for its paper and portal wrapper and `1300` for the dialog's modal root.
+The comparison with the MUI snackbar band is asserted in the component test;
+no overlapping notification was exercised in that browser check.
 
 A reduced-motion dark recording shows opening Audio, dragging pill volume from
 35% to 30%, and switching feedback off. The 12-frame inspection sheet showed
