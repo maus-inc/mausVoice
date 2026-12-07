@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Theme } from "@mui/material/styles";
 import { theme } from "../../theme";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 import {
   DISABLED_RAIL_OPACITY,
   ELASTIC_THUMB_SIZE,
@@ -294,5 +295,15 @@ describe("ElasticSlider value label", () => {
 
   it("matches the pointer to the bubble", () => {
     expect(label["&::before"].backgroundColor).toBe(label.backgroundColor);
+  });
+
+  it("takes the tooltip rung of the overlay ladder, not MUI's default", () => {
+    // The bubble is a floating surface and the ladder puts it beside tooltips.
+    // This was the one overlay corner in the app outside the ladder: the
+    // builder set colours and the open-state transform and left the radius to
+    // MUI, so the keybinding and keep-ready sliders kept a default corner while
+    // every neighbouring surface moved to 10.
+    expect(OVERLAY_RADIUS.tooltip).toBe("10px");
+    expect(label.borderRadius).toBe(OVERLAY_RADIUS.tooltip);
   });
 });

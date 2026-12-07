@@ -99,6 +99,24 @@ const dialogOpeningTags = (source: string): string[] => {
 };
 
 /**
+ * The source after each `<Dialog>` opening tag, up to the next one.
+ *
+ * A `DialogTitle` names the dialog it is a child of, nothing else, so "does
+ * this file contain a title" is the wrong question: a file with one titled
+ * dialog and a second, untitled one passed the earlier file-wide check. The
+ * segment lets each dialog be asked about its own children instead.
+ */
+const dialogBodies = (source: string): string[] => {
+  const starts: number[] = [];
+  const opener = /<Dialog(?=[\s>])/g;
+  let match: RegExpExecArray | null;
+  while ((match = opener.exec(source)) !== null) starts.push(match.index);
+  return starts.map((start, index) =>
+    source.slice(start, starts[index + 1] ?? source.length),
+  );
+};
+
+/**
  * The element that carries `role="dialog"`, which is the one that needs the
  * name. MUI forwards `slotProps.paper` onto it; measured against a rendered
  * dialog rather than assumed, the role element came back with the label set.
@@ -112,13 +130,16 @@ describe("dialog accessible names", () => {
     const unnamed: string[] = [];
     for (const file of overlaySources()) {
       const source = readFileSync(file, "utf8");
-      // Route 1 is a child, so it is a property of the file rather than of the
-      // tag. A file that renders a titled dialog keeps that title for each of
-      // its dialogs; the exception is a second dialog in the same file that
-      // deliberately has no heading, which route 2 or 3 must cover.
-      const rendersTitle = /<DialogTitle(?:WithClose)?\b/.test(source);
+      // Route 1 is a child, so it is scoped to the dialog that contains it. A
+      // file-wide match would exempt every dialog in the file, so adding an
+      // untitled second dialog to a file that already had a titled one passed
+      // this test; the body slice keeps the check on the right dialog.
       const tags = dialogOpeningTags(source);
+      const bodies = dialogBodies(source);
       tags.forEach((tag, index) => {
+        const rendersTitle = /<DialogTitle(?:WithClose)?[\s>]/.test(
+          bodies[index] ?? "",
+        );
         if (/aria-labelledby=/.test(tag)) return; // route 2
         if (/aria-label=/.test(tag)) return; // route 3
         if (namesItselfThroughPaperSlot(tag)) return; // route 3, forwarded

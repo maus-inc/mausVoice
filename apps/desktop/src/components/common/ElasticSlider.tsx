@@ -9,6 +9,7 @@ import {
 import { motion, useReducedMotion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 import { sliderThumb } from "../../styles/shadows";
 import {
   type SliderCommitQueue,
@@ -249,6 +250,10 @@ export const buildElasticSliderValueLabelSx = (
   "& .MuiSlider-valueLabel": {
     backgroundColor: bubble,
     color: text,
+    // The bubble is a floating surface, and the ladder puts it on the tooltip
+    // rung (`OVERLAY_RADIUS.tooltip`); without this it kept MUI's default
+    // radius and was the one overlay corner in the app outside the ladder.
+    borderRadius: OVERLAY_RADIUS.tooltip,
     "&.MuiSlider-valueLabelOpen": {
       transform: "translateY(-100%) scale(1)",
     },
