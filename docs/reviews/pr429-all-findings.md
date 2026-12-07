@@ -2,6 +2,11 @@
 
 Fetched from the GitHub API at head `213e0c92`: **616** inline comments, **453** reviews, **48** issue comments.
 
+That fetch undercounted the last surface. There are **59** issue comments, not 48, and
+the index below covers only the inline threads -- the issue-comment findings are recorded
+in their own section near the end. "Every review finding" in this title was therefore
+not true of the document when it was written; it is now, across both surfaces.
+
 Collapses to **254 root findings**. Of the 265 comments GitHub reports with no
 `in_reply_to_id`, **11** are replies whose parent a force push discarded - 19
 `(file, line)` anchors carry more than one such comment, 21 surplus comments in
@@ -3805,6 +3810,51 @@ If no arguments are passed, the behaviour is identical to `default()`.
 
 > **Maintainer reply:** Fixed. These were `BoundaryRig::new()` calls in tests, where `Default` means the same thing. `BoundaryRig` now defines its resting state once in `Default`, `new()` delegates to it, and the test sites use `BoundaryRig::default()`.
 
+
+## Findings posted as issue comments, not inline threads
+
+The index above covers `pulls/429/comments` -- inline threads. A second surface exists:
+`issues/429/comments`, where the bots post bodies that did not fit a review summary and
+their PR-level risk notes. Nothing in the index above could see those, and neither could
+`review-coverage.mjs` until this round; the checker now fetches both and reports them as
+`issueComments` / `unaddressedIssueComments`.
+
+**Six substantive bodies, 29 findings, all verified against the tree at `90f09b6d`:**
+`7308444504` (CodeAnt Nitpicks), `7308460859` (CodeAnt PR Risk, 3 findings),
+`7381840403` (CodeRabbit overflow for `35381f28`, 14 findings), `7410043395` (CodeRabbit
+overflow for `8ec72c8e`, 11 findings), `7424997452` (CodeRabbit overflow for `b2d4c737`,
+4 findings) and `7474674201` (CodeRabbit round three, 2 findings about this checker plus
+one about GTK teardown).
+
+The rest of the 59 issue comments are status posts: review-budget banners, quality-gate
+and coverage tables, "thanks for using" footers, DeepSource and SonarCloud summaries, and
+nine canned "what would you like me to do with this ID?" replies. Those nine are the
+artefact of asking the bots a question through a review trigger rather than replying on
+the thread; they consumed the review quota and answered nothing. The checker now
+classifies that shape as `comment`, not as disagreement, because the author owes it
+nothing.
+
+Two findings from `7424997452` had never been audited before this round:
+`packages/rust_windows_pill/src/pill.rs:3603` (a window move during a held press reading
+as pointer movement) and `packages/rust_macos_pill/src/state.rs:390` (a `StyleInfo` name
+change on a settled selector not asking for a frame). Both are fixed in the tree --
+`press_screen_x/y` holds the press in screen space, and `StyleInfo` sets `state.stale` on
+a real change. The other two from that body, `gfx.rs:428` (brush creation unwrapping) and
+the decision-record paragraph, are fixed as well: `try_brush` returns `Option` and the
+panicking helper is gone.
+
+### The two findings about the checker itself
+
+`7474674201` reported two defects in `scripts/ci/review-coverage.mjs`, and both were real:
+
+- A thread that agreed and then disagreed reported `agrees`, because the verdict was the
+  first non-`comment` in the slice. `openFindings` then scored zero on a thread whose last
+  word was a rejection. A `disagrees` anywhere in the slice now decides it.
+- `looksLikeReply` compared `firstLine`, which truncates at 120 characters for display, so
+  two findings on one anchor that shared a 120-character opening were folded into one.
+  The comparison now uses the whole stripped body.
+
+Both are covered by tests, and I confirmed each failed before the change and passes after.
 
 ## Rounds after the triage index: `a747860b` → `a05efaeb`
 

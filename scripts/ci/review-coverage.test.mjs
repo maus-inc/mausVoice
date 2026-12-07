@@ -558,3 +558,189 @@ describe("counting threads whose parent a force push discarded", () => {
     assert.equal(report.roots, 2, "the second comment is its own finding");
   });
 });
+
+test("coverage counts a finding posted as an issue comment", () => {
+  const report = coverage({
+    comments: [],
+    reviews: [],
+    issueComments: [
+      {
+        id: 1,
+        user: { login: "coderabbitai" },
+        created_at: "2026-12-01T00:00:00Z",
+        body: "## Review comments that did not fit the review summary\n\n1. Bad thing.",
+      },
+    ],
+    me: "Owie6789",
+  });
+  assert.equal(report.issueComments.length, 1);
+  assert.equal(report.unaddressedIssueComments.length, 1);
+  assert.equal(openFindings(report), 1);
+});
+
+test("a later comment from me marks the issue comment followed up", () => {
+  const report = coverage({
+    comments: [],
+    reviews: [],
+    issueComments: [
+      {
+        id: 1,
+        user: { login: "codeant-ai" },
+        created_at: "2026-12-01T00:00:00Z",
+        body: "CodeAnt PR Risk: 3 items",
+      },
+      {
+        id: 2,
+        user: { login: "Owie6789" },
+        created_at: "2026-12-01T01:00:00Z",
+        body: "Checked all three.",
+      },
+    ],
+    me: "Owie6789",
+  });
+  assert.equal(report.issueComments.length, 1);
+  assert.equal(report.unaddressedIssueComments.length, 0);
+  assert.equal(openFindings(report), 0);
+});
+
+test("status posts and rate-limit notices are not findings", () => {
+  const report = coverage({
+    comments: [],
+    reviews: [],
+    issueComments: [
+      {
+        id: 1,
+        user: { login: "codeant-ai" },
+        created_at: "2026-12-01T00:00:00Z",
+        body: "CodeAnt Quality Gate passed",
+      },
+      {
+        id: 2,
+        user: { login: "coderabbitai" },
+        created_at: "2026-12-01T00:00:00Z",
+        body: "Review rate limited",
+      },
+    ],
+    me: "Owie6789",
+  });
+  assert.equal(report.issueComments.length, 0);
+  assert.equal(openFindings(report), 0);
+});
+
+test("the issue-comment surface is optional so old callers keep working", () => {
+  const report = coverage({ comments: [], reviews: [], me: "Owie6789" });
+  assert.equal(report.issueComments.length, 0);
+  assert.equal(openFindings(report), 0);
+});
+
+test("a disagreement after an agreement still reports pushback", () => {
+  // CodeRabbit found this in review comment `7474674201`. The verdict was the first
+  // non-comment in the slice, so "Thanks for the fix." followed by "Still not fixed"
+  // came back `agrees` and `openFindings` scored zero on a thread the reviewer had
+  // just reopened.
+  const report = coverage({
+    comments: [
+      {
+        id: 1,
+        user: { login: "bot" },
+        created_at: "1",
+        path: "a.rs",
+        line: 10,
+        body: "The clip leaks.",
+      },
+      {
+        id: 2,
+        user: { login: "Owie6789" },
+        created_at: "2",
+        in_reply_to_id: 1,
+        body: "Fixed.",
+      },
+      {
+        id: 3,
+        user: { login: "bot" },
+        created_at: "3",
+        in_reply_to_id: 1,
+        body: "Thanks for the fix.",
+      },
+      {
+        id: 4,
+        user: { login: "bot" },
+        created_at: "4",
+        in_reply_to_id: 1,
+        body: "Still not fixed: it leaks when hidden.",
+      },
+    ],
+    reviews: [],
+    me: "Owie6789",
+  });
+  assert.equal(report.pushback[0].kind, "disagrees");
+  assert.equal(openFindings(report), 1);
+});
+
+test("two findings sharing a 120-character opening stay separate", () => {
+  // The other half of `7474674201`. `looksLikeReply` compared `firstLine`, which
+  // truncates at 120 characters for display, so two findings on one anchor that began
+  // alike folded into one and the second was reported answered.
+  const shared =
+    "WARNING: the clip region leaks a reference to the surface backing store when the pill is hidden and the compositor is idle";
+  const report = coverage({
+    comments: [
+      {
+        id: 1,
+        user: { login: "bot" },
+        created_at: "1",
+        path: "a.rs",
+        line: 10,
+        body: `${shared} on layer A`,
+      },
+      {
+        id: 2,
+        user: { login: "bot" },
+        created_at: "2",
+        path: "a.rs",
+        line: 10,
+        body: `${shared} on layer B`,
+      },
+    ],
+    reviews: [],
+    me: "Owie6789",
+  });
+  assert.equal(report.roots, 2);
+});
+
+test("a repair reply is not counted as disagreement", () => {
+  const report = coverage({
+    comments: [
+      {
+        id: 1,
+        user: { login: "bot" },
+        created_at: "1",
+        path: "a.rs",
+        line: 10,
+        body: "The clip leaks.",
+      },
+      {
+        id: 2,
+        user: { login: "Owie6789" },
+        created_at: "2",
+        in_reply_to_id: 1,
+        body: "Fixed.",
+      },
+      {
+        id: 3,
+        user: { login: "bot" },
+        created_at: "3",
+        in_reply_to_id: 1,
+        // The shape that needs the check: a repair reply that also says it is not
+        // marking the finding addressed. Without `deflecting` the disagreement regex
+        // matches "not marking ... as addressed" and the gate claims an open finding
+        // the author was never told how to close.
+        body: "What would you like me to do with comment `4820272478`? I'm not marking the finding as addressed based on the code I read.",
+      },
+    ],
+    reviews: [],
+    me: "Owie6789",
+  });
+  assert.equal(report.pushback[0].kind, "comment");
+  assert.equal(openFindings(report), 0);
+});

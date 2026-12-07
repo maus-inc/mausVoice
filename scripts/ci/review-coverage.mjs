@@ -179,7 +179,11 @@ function looksLikeReply(comment, head) {
   // Both tests read the same stripped text: the comparison needs HTML removed or a
   // `<details>` block would displace the opening line, and the regex needs it or a
   // leading `<!-- marker -->` would stop the `^` anchor from matching.
-  const opening = firstLine(comment.body);
+  // The whole stripped body, not `firstLine`: that helper truncates at 120 characters
+  // for display, and two findings on one anchor that share a 120-character opening
+  // were folded into one. Ten findings on this PR sit two-to-a-line, so the fold has
+  // to compare everything, not the part that fits in a report.
+  const opening = strippedBody(comment.body);
   // The whole first line has to match, not its first forty characters. A prefix is
   // too loose in the other direction: two unrelated findings that begin alike
   // ("**WARNING:** the clip region leaks a reference", and the same words for a leak
@@ -200,7 +204,7 @@ function looksLikeReply(comment, head) {
   );
 }
 
-export function coverage({ comments, reviews, me }) {
+export function coverage({ comments, reviews, issueComments = [], me }) {
   const replies = repliesByParent(comments);
   const { roots, orphanReplies } = threadRoots(comments);
 
@@ -246,11 +250,16 @@ export function coverage({ comments, reviews, me }) {
       .map((comment) => comment.user?.login === me)
       .lastIndexOf(true);
     const since = thread.slice(lastAnswer + 1);
+    // A disagreement wins over an agreement that came before it. Taking the first
+    // non-comment verdict meant "Thanks for the fix." followed by "Still not fixed"
+    // reported `agrees`, and `openFindings` scores zero -- the gate passed on a thread
+    // whose last word was a rejection. The reviewer still holds the finding open, so
+    // any disagree in the slice decides it; only when there is none does an agreement.
+    const verdicts = since.map((comment) => verdictOf(comment.body));
     pushback.push({
-      kind:
-        since
-          .map((comment) => verdictOf(comment.body))
-          .find((kind) => kind !== "comment") ?? "comment",
+      kind: verdicts.includes("disagrees")
+        ? "disagrees"
+        : (verdicts.find((kind) => kind !== "comment") ?? "comment"),
       id: last.id,
       answers: root.id,
       author: last.user?.login ?? "unknown",
@@ -273,6 +282,37 @@ export function coverage({ comments, reviews, me }) {
       excerpt: firstLine(review.body),
     }));
 
+  // Issue comments were named in the comment above from the start but never fetched,
+  // and that is the gap that made "unanswered: 0" true of the wrong population:
+  // CodeRabbit posts "review comments that did not fit the review summary" as a plain
+  // issue comment, and CodeAnt posts PR Risk and Nitpicks the same way. Eleven real
+  // findings on this PR lived only there and the counter could not see one of them.
+  //
+  // `responded` is the honest question for this surface. There is no per-comment
+  // anchor, so the test is whether a comment from `me` follows it, not whether it has
+  // a reply. A note nobody followed up on is reported as unresolved; a note that a
+  // later human comment answers is not, even if it answered a different note, because
+  // an issue-comment thread cannot express more than "someone spoke after this".
+  const issueNotes = issueComments
+    .filter((comment) => comment.user?.login !== me)
+    .map((comment) => ({
+      kind: "issue-comment",
+      id: comment.id,
+      author: comment.user?.login ?? "unknown",
+      submitted: comment.created_at,
+      excerpt: firstLine(comment.body),
+      body: comment.body,
+      responded: issueComments.some(
+        (later) =>
+          later.user?.login === me &&
+          String(later.created_at ?? "") > String(comment.created_at ?? ""),
+      ),
+    }))
+    // Status posts and rate-limit notices carry no finding; a finding's opening line
+    // names what it found. This keeps the list readable without dropping anything that
+    // reads like a report.
+    .filter((note) => !looksLikeStatusPost(note.body));
+
   return {
     roots: roots.length,
     // Comments whose parent the force push took with it, now folded into a root.
@@ -280,7 +320,81 @@ export function coverage({ comments, reviews, me }) {
     unanswered,
     pushback,
     reviewBodies: bodies,
+    issueComments: issueNotes,
+    unaddressedIssueComments: issueNotes.filter((note) => !note.responded),
   };
+}
+
+/**
+ * Whether an issue comment is a status post rather than a finding.
+ *
+ * Inverted on purpose: a comment counts as a finding unless it matches a *known*
+ * status template. The first version of this asked the opposite question -- does the
+ * opening look like a finding? -- and that silently dropped real ones. It missed
+ * CodeAnt's PR Risk and Nitpicks bodies, which open with a logo link in the heading;
+ * it missed CodeRabbit's round-three reply, which opens with an @mention; and it
+ * missed DeepSource's summary. A gate that ignores findings because their first line
+ * was unforeseen is worse than one that over-reports, because nobody re-reads the
+ * comments it claims to have covered.
+ *
+ * So the templates below are the status posts these bots post on every PR. Anything
+ * else that a bot wrote is reported, and a human reads it.
+ */
+function looksLikeStatusPost(body) {
+  const text = String(body ?? "");
+  if (!text.trim()) return true;
+  // Only the opening matters: the templates are identifiable from it, and searching the
+  // whole body would exclude a real finding that merely mentions a quality gate.
+  // Order matters, and the first version had it wrong: a heading inside a blockquote
+  // (`> ## Review limit reached`) does not begin the line, so stripping headings before
+  // the `>` markers left `## Review limit reached` behind and the template never matched.
+  // Quote markers come off first, then the headings they were hiding, then the rules.
+  const opening = text
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<details>[\s\S]*?<\/details>/g, "")
+    .replace(/^\s*>+/gm, "")
+    .replace(/^\s*#{1,6}\s*/gm, "")
+    .replace(/^\s*(?:-{3,}|={3,})\s*$/gm, "")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;|&#160;/g, " ")
+    .replace(/\[[!]?[A-Z ]+\]/g, "")
+    .replace(/\*\*|__/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!opening) return true;
+  const templates = [
+    // CodeRabbit: budget notices, "action performed" replies, review-completed summaries.
+    /^\[!WARNING\]?\s*Review limit reached/i,
+    /^Review rate limited/i,
+    /^Sorry @/i,
+    /^Action (not )?(performed|completed)\b/i,
+    /^Reviews? (completed|finished|passed)\b/i,
+    /^Summar(?:y|ies) (?:by|of) CodeRabbit/i,
+    // CodeAnt: quality gates, coverage, review-status and "thanks for using" footers.
+    /^CodeAnt (Quality Gate|Coverage|Review Status|Quality)\b/i,
+    /^Thanks for using CodeAnt/i,
+    /^Quality Gate (passed|failed)/i,
+    // CodeRabbit's "Review limit reached" banner, once the blockquote markers above are
+    // gone, and CodeAnt's "---" separator before its footer.
+    // CodeRabbit edits this banner in place, so the same comment has read "Review limit
+    // reached" and "Reviews paused" at different times. A snapshot of the body goes
+    // stale and the template stops matching, which is how this one survived the first
+    // pass: the archived copy said one thing, the live comment another.
+    /^Reviews? (paused|limit reached)/i,
+    /^---$/,
+    // A bot restating the human's request with its answer. `7469024573` and `7469705753`
+    // are this shape: the body is the prompt, and the findings are in the linked review.
+    // Not a status template, so it has to be named or it reports the asker's own words
+    // back as an unaddressed finding.
+    /^Question: @/i,
+    /^DeepSource Code Review\b/i,
+    // Others that post a verdict table and no findings.
+    /^\[?!\[?Quality Gate Passed/i,
+    /^SonarQube\b/i,
+    /^DeepSource\b.*\bno (new )?issues/i,
+    /^Code Review Summary\s*Status:\s*No Issues Found/i,
+  ];
+  return templates.some((pattern) => pattern.test(opening));
 }
 
 /**
@@ -317,15 +431,43 @@ export function verdictOf(body) {
   // remains. I will leave thread resolution to a maintainer." pass as a comment.
   const explicitDisagreement =
     /still not (fixed|addressed)|needs (one )?correction|one correction|does not verify|finding remains|finding therefore remains|still needs|not resolved|reopen/i;
+  // "I'm not marking it as addressed" is a disagreement when the bot means it and a
+  // stall when the bot is asking which finding it is. Six of the seven disagreements on
+  // this PR were the stall: a repair reply to a review request that had no question in
+  // it, which answered "`4820272464` identifies this review comment. Would you like me
+  // to explain the finding, recheck the code, or ...". Those are not findings on the
+  // code and the author owes them nothing, so counting them made the gate noisy enough
+  // to ignore -- which is the failure mode this report exists to avoid.
+  const deflecting =
+    /(would you like me to|what would you like me to do|identifies? (this|the) review comment|is (this|the) review comment(\u2019s|'s)? id|let me know (which|if you))/i;
   const disagree =
     /not marking (this|the finding|it)? ?as addressed|still not (fixed|addressed)|needs (one )?correction|one correction|still appears to|still return|does not verify|please make|i\u2019m not marking|i am not marking|finding remains|finding therefore remains|still needs|not resolved|reopen|i did not make the fix/;
   // Order matters: a reply can thank the author for one thing and report a correction
   // in the same breath ("Thanks. The report is present, but the finding remains"). The
   // disagreement wins, because an unresolved finding is the actionable half.
+  // A repair reply is checked first: it is a question about which finding is meant, and
+  // it closes nothing. Reporting it as disagreement claimed the finding was open when the
+  // bot had simply not been told which one to look at.
+  if (deflecting.test(text)) return "comment";
   if (explicitDisagreement.test(text)) return "disagrees";
   if (!handedOff && disagree.test(text)) return "disagrees";
   if (agree.test(text)) return "agrees";
   return "comment";
+}
+
+/**
+ * The body with markup removed, for comparing one comment against another.
+ *
+ * Separate from `firstLine` because that one truncates for display and the comparison
+ * must not: folding is decided on the full text.
+ */
+function strippedBody(body) {
+  return String(body ?? "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<details>[\s\S]*?<\/details>/g, "")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function firstLine(body) {
@@ -374,7 +516,10 @@ function parseArgs(argv) {
  */
 export function openFindings(report) {
   const disagreed = report.pushback.filter((item) => item.kind === "disagrees");
-  return report.unanswered.length + disagreed.length;
+  // The issue-comment surface counts too. It was omitted, so a PR whose only findings
+  // were posted as issue comments scored zero open and the gate passed on nothing.
+  const notes = report.unaddressedIssueComments?.length ?? 0;
+  return report.unanswered.length + disagreed.length + notes;
 }
 
 export function shouldFail(report, maxOpen) {
@@ -388,6 +533,7 @@ function printFinding(item) {
     disagrees: "PUSHBACK  ",
     agrees: "AGREED    ",
     comment: "INCONCLUSIVE",
+    "issue-comment": "NOT FOLLOWED UP",
   }[item.kind];
   const place = `${item.author} ${item.path ?? "?"}:${item.line ?? "?"}`;
   process.stdout.write(`\n  ${label} ${place}\n    ${item.excerpt}\n`);
@@ -404,8 +550,13 @@ function printReport(repo, pr, me, comments, reviews, report) {
     `  ${report.unanswered.length} unanswered, ${count("disagrees")} answered back, ` +
       `${count("agrees")} agreed, ${count("comment")} inconclusive\n`,
   );
+  process.stdout.write(
+    `  ${report.issueComments.length} issue-comment findings, ` +
+      `${report.unaddressedIssueComments.length} with no follow-up\n`,
+  );
   for (const item of report.unanswered) printFinding(item);
   for (const item of report.pushback) printFinding(item);
+  for (const item of report.unaddressedIssueComments) printFinding(item);
 }
 
 function main() {
@@ -420,7 +571,13 @@ function main() {
   }).trim();
   const comments = ghCollection(`repos/${repo}/pulls/${options.pr}/comments`);
   const reviews = ghCollection(`repos/${repo}/pulls/${options.pr}/reviews`);
-  const report = coverage({ comments, reviews, me });
+  // The surface that was missing. Inline threads are `pulls/<n>/comments`; findings
+  // posted as ordinary issue comments are `issues/<n>/comments`, and on this PR eleven
+  // of them exist that the counter could not see.
+  const issueComments = ghCollection(
+    `repos/${repo}/issues/${options.pr}/comments`,
+  );
+  const report = coverage({ comments, reviews, issueComments, me });
 
   if (options.json) {
     process.stdout.write(
