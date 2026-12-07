@@ -49,6 +49,6 @@ See the [feature parity matrix](https://github.com/maus-inc/mausVoice/blob/arena
 
 ## Related pages
 
-- [Permissions and privacy](/mausVoice/docs/mobile/permissions/)
-- [Link and sync](/mausVoice/docs/mobile/link-and-sync/)
-- [Troubleshooting](/mausVoice/docs/mobile/troubleshooting/)
+- [Permissions and privacy](./permissions/)
+- [Link and sync](./link-and-sync/)
+- [Troubleshooting](./troubleshooting/)
