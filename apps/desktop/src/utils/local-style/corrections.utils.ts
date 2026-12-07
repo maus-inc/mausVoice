@@ -452,9 +452,11 @@ type SpokenPunctuationEntry = {
 const SPOKEN_PUNCTUATION_ENTRIES: ReadonlyArray<SpokenPunctuationEntry> = [
   { phrase: "new paragraph", replacement: "\n\n" },
   { phrase: "new line", replacement: "\n", ambiguous: true },
-  { phrase: "question mark", replacement: "?" },
-  { phrase: "exclamation mark", replacement: "!" },
-  { phrase: "exclamation point", replacement: "!" },
+  // "a question mark over the budget" is ordinary prose, so these names take
+  // the same noun guard as "period" and "comma".
+  { phrase: "question mark", replacement: "?", ambiguous: true },
+  { phrase: "exclamation mark", replacement: "!", ambiguous: true },
+  { phrase: "exclamation point", replacement: "!", ambiguous: true },
   { phrase: "full stop", replacement: ".", ambiguous: true },
   { phrase: "open parenthesis", replacement: "(" },
   { phrase: "close parenthesis", replacement: ")" },

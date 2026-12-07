@@ -185,6 +185,15 @@ describe("local style engine", () => {
     );
   });
 
+  it("does not convert a punctuation name used as a noun", () => {
+    expect(run("the question mark on the chart is too small")).toBe(
+      "The question mark on the chart is too small.",
+    );
+    expect(run("there is an exclamation mark after the warning")).toBe(
+      "There is an exclamation mark after the warning.",
+    );
+  });
+
   it("removes spaces before a closing bracket", () => {
     expect(run("call ( the office ) now")).toBe("Call (the office) now.");
   });
