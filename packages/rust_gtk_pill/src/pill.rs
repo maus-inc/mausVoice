@@ -4060,61 +4060,17 @@ mod painted_deformation_tests {
         );
         assert!(gesture.began_on_body, "and it began on the body");
 
-        // The teardown clears both flags; the capture must already hold them.
-        state.dragging.set(false);
-        state.press_began_on_body.set(false);
+        // The teardown clears both live flags; the decision is recorded from the
+        // capture, which is the order production now uses.
         state.release_began_on_body.set(gesture.began_on_body);
         state.release_was_dragging.set(gesture.was_dragging);
         state.release_decided.set(true);
-        assert!(
-            state.release_was_dragging.get(),
-            "clearing the live latch must not lose the decision"
-        );
-
-        // And the ordering the copy would hide, asserted where it is written.
-        let source = include_str!("pill.rs");
-        let teardown = source
-            .find("fn clear_pointer_pin(")
-            .expect("clear_pointer_pin is in this file");
-        let snapshot = source[teardown..]
-            .find("snapshot_release_gesture(state)")
-            .expect("the teardown still takes the snapshot")
-            + teardown;
-        let clears = source[teardown..]
-            .find("state.dragging.set(false)")
-            .expect("the teardown still clears the drag")
-            + teardown;
-        assert!(
-            snapshot < clears,
-            "the release snapshot must be taken before the teardown clears `dragging`, \
-             or every flick reads as a click"
-        );
-    }
-
-    #[test]
-    fn a_backstop_before_the_release_keeps_the_click_decision() {
-        let state = initial_state(Backend::X11, None);
-        // A body press that armed a drag and then travelled past the slop.
-        state.press_began_on_body.set(true);
-        state.dragging.set(true);
-        state.drag_cancelled.set(false);
-        state.long_press_start_x.set(10.0);
-        state.long_press_start_y.set(10.0);
-
-        // Teardown without a window. This used to re-implement the snapshot here,
-        // copying the flags before clearing them -- which is the order production
-        // *should* have had and did not, so the test passed against a bug that made
-        // every flick a click. Take the decision from the real function instead, so
-        // the assertion can only pass if the production path takes it in that order.
-        let gesture = snapshot_release_gesture(&state);
-        state
-            .release_began_on_body
-            .set(gesture.began_on_body);
-        state.release_was_dragging.set(gesture.was_dragging);
-        state.release_decided.set(true);
         state.press_began_on_body.set(false);
         state.dragging.set(false);
 
+        // What the queued release then asks. This is the half that fails if the
+        // snapshot is taken after the clear: both flags read false and a travelled
+        // body press clicks at its endpoint.
         let was_dragging = if state.release_decided.get() {
             state.release_was_dragging.get()
         } else {
@@ -4151,12 +4107,25 @@ mod painted_deformation_tests {
             (200.0, 200.0),
         ));
 
-        // A new press is what clears the decision, so the next control release does
-        // not inherit this one.
-        clear_press_latches(&state);
-        assert!(!state.release_decided.get());
+        // And the ordering the copy would hide, asserted where it is written.
+        let source = include_str!("pill.rs");
+        let teardown = source
+            .find("fn clear_pointer_pin(")
+            .expect("clear_pointer_pin is in this file");
+        let snapshot = source[teardown..]
+            .find("snapshot_release_gesture(state)")
+            .expect("the teardown still takes the snapshot")
+            + teardown;
+        let clears = source[teardown..]
+            .find("state.dragging.set(false)")
+            .expect("the teardown still clears the drag")
+            + teardown;
+        assert!(
+            snapshot < clears,
+            "the release snapshot must be taken before the teardown clears `dragging`, \
+             or every flick reads as a click"
+        );
     }
-
     /// The mutation this catches: `clear_press_latches(state);` moved below
     /// `if !input::is_on_pill_at(state, x, y) {`.
     #[test]

@@ -255,8 +255,8 @@ fn dispatch_click(state: &PillState, action: &ClickAction) {
         ClickAction::PermissionAlwaysAllow(id) => resolve_permission(id, "allowed", true),
         ClickAction::SendButton => submit_send_button(state),
         ClickAction::InputField => crate::pill::focus_edit_control(),
-        ClickAction::FlashAction(token) => dismiss_flash(state, token, false),
-        ClickAction::FlashReject(token) => dismiss_flash(state, token, true),
+        ClickAction::FlashAction(token) => dismiss_flash(state, token.clone(), false),
+        ClickAction::FlashReject(token) => dismiss_flash(state, token.clone(), true),
     }
 }
 
