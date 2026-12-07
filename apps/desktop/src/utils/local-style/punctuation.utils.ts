@@ -1084,8 +1084,10 @@ const assemble = (
 const withTrailingMark = (sentence: string, mark: string): string => {
   const trimmed = sentence.trimEnd();
   if (trimmed.endsWith(mark)) return trimmed;
-  if (trimmed.endsWith(".")) return `${trimmed.slice(0, -1)}${mark}`;
   if (trimmed.endsWith("!") || trimmed.endsWith("?")) return trimmed;
+  // A full stop or a dictated pause at the end of the sentence is replaced by
+  // the mark rather than stacked under it, so "file," never becomes "file,?".
+  if (/[.,;:]$/u.test(trimmed)) return `${trimmed.slice(0, -1)}${mark}`;
   return `${trimmed}${mark}`;
 };
 

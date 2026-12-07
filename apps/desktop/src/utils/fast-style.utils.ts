@@ -19,6 +19,7 @@ import {
   normalizeSpokenForms,
 } from "./inverse-text-normalization.utils";
 import { findProtectedSpans } from "./local-style/protected-spans.utils";
+import { isAbbreviationDot } from "./local-style/sentences.utils";
 import {
   BULLETS_TONE_ID,
   CHAT_TONE_ID,
@@ -741,13 +742,24 @@ export const ensureSentencePunctuation = (
 const splitIntoSentences = (text: string): string[] => {
   const normalized = text.replace(/\s+/g, " ").trim();
   if (!normalized) return [];
-  if (CONTAINS_TERMINATOR_RE.test(normalized)) {
-    return normalized
-      .split(SENTENCE_SPLIT_RE)
-      .map((s) => s.trim())
-      .filter(Boolean);
+  if (!CONTAINS_TERMINATOR_RE.test(normalized)) return [normalized];
+  const sentences: string[] = [];
+  let start = 0;
+  for (const match of normalized.matchAll(SENTENCE_SPLIT_RE)) {
+    // The dot of "Dr." or "e.g." ends a word, not the sentence, and splitting
+    // there turns one bullet into two.
+    const terminator = match.index - 1;
+    if (
+      normalized[terminator] === "." &&
+      isAbbreviationDot(normalized, terminator)
+    ) {
+      continue;
+    }
+    sentences.push(normalized.slice(start, match.index).trim());
+    start = match.index + match[0].length;
   }
-  return [normalized];
+  sentences.push(normalized.slice(start).trim());
+  return sentences.filter(Boolean);
 };
 
 /**

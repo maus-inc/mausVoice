@@ -1025,4 +1025,20 @@ describe("profile controls", () => {
   it("still infers the question mark in an email with punctuation on", () => {
     expect(run("can you send the file", { format: "email" })).toMatch(/\?$/u);
   });
+
+  it("keeps an abbreviation dot when a bullet splits on a sentence end", () => {
+    expect(runTone("Dr. Smith arrived. We should ship.", BULLETS_TONE_ID)).toBe(
+      "- Dr. Smith arrived\n- We should ship",
+    );
+  });
+
+  it("capitalizes the sentence after a protected opening span", () => {
+    expect(run("https://example.com. the retry failed")).toContain(
+      "The retry failed",
+    );
+  });
+
+  it("turns a dictated comma into the inferred question mark", () => {
+    expect(run("can you send the file comma")).toBe("Can you send the file?");
+  });
 });

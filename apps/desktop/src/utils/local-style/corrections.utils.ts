@@ -1132,9 +1132,7 @@ const sentenceCapitalizationEdits = (
   const edits: LocalEdit[] = [];
   const first = /^(\s*)([a-z])/u.exec(text);
   if (first && capitaliseFirst) {
-    const start = first[1].length;
-    if (isProtectedIndex(spans, start)) return edits;
-    edits.push(capitalEdit(start, first[2]));
+    pushCapitalEdit(edits, spans, first[1].length, first[2]);
   }
   terminatorCapitalEdits(text, spans, edits);
   paragraphCapitalEdits(text, spans, edits);
@@ -1153,20 +1151,43 @@ const QUESTION_MARK_EDIT = {
 const isQuestionSentence = (raw: string): boolean =>
   opensQuestionText(raw.replace(LEADING_GREETING_RE, ""));
 
+const questionMarkAt = (
+  index: number,
+  protectedSpans: readonly ProtectedSpan[],
+): LocalEdit | null =>
+  isProtectedIndex(protectedSpans, index)
+    ? null
+    : {
+        start: index,
+        end: index + 1,
+        replacement: "?",
+        ...QUESTION_MARK_EDIT,
+      };
+
 /** Replaces the sentence's own full stop, so "Thanks." becomes "Thanks?". */
 const swappedQuestionMark = (
   text: string,
   span: SentenceSpan,
   protectedSpans: readonly ProtectedSpan[],
+): LocalEdit | null =>
+  questionMarkAt(
+    span.start + text.slice(span.start, span.end).lastIndexOf("."),
+    protectedSpans,
+  );
+
+/**
+ * A dictated comma, semicolon or colon at the end of a question is a pause the
+ * speaker wrote out, so it becomes the question mark rather than "file,?".
+ */
+const pausedQuestionMark = (
+  text: string,
+  span: SentenceSpan,
+  protectedSpans: readonly ProtectedSpan[],
 ): LocalEdit | null => {
-  const index = span.start + text.slice(span.start, span.end).lastIndexOf(".");
-  if (isProtectedIndex(protectedSpans, index)) return null;
-  return {
-    start: index,
-    end: index + 1,
-    replacement: "?",
-    ...QUESTION_MARK_EDIT,
-  };
+  const pause = /[,;:]\s*$/u.exec(text.slice(span.start, span.end));
+  return pause
+    ? questionMarkAt(span.start + pause.index, protectedSpans)
+    : null;
 };
 
 /**
@@ -1195,7 +1216,10 @@ const questionMarkEditForSpan = (
   if (terminator === ".") {
     return swappedQuestionMark(text, span, protectedSpans);
   }
-  if (terminator || span.end <= span.start) return null;
+  if (terminator) return null;
+  const paused = pausedQuestionMark(text, span, protectedSpans);
+  if (paused) return paused;
+  if (span.end <= span.start) return null;
   return appendedQuestionMark(text, span);
 };
 
