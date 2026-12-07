@@ -42,7 +42,7 @@ here rather than listed in the order they were discovered:
 
 | Finding | Severity | Why |
 | --- | --- | --- |
-| `sx` radius `1.5` on the menu paper (`chromeMenuPaperStyles`, `ContextMenuSurface`) | high | visible at a glance in every menu; 21px corner around 12px rows, so the container and its contents stopped sharing a shape language |
+| `sx` radius `1.5` on the menu paper (`chromeMenuPaperStyles`, `ContextMenuSurface`) | high | visible at a glance in every menu; a 21px corner around 14px rows separated the container and its contents visually |
 | `MuiDialog.paper` at the literal `18` | medium | one dialog edge disagreed with inputs, cards and popovers; reads as sloppy rather than broken |
 | `MuiPopover.paper` at the literal `14` | low | correct at its face value, but a second copy of the token that would go stale silently when the token moved |
 
@@ -59,7 +59,7 @@ Every overlay paper takes its radius from one of two sources:
    language stays coherent without restating a number.
 2. An explicit CSS length, formatted from a token, when the surface sits on a
    different rung. The chrome menu is `12px` (`CHROME_MENU_RADIUS`, shared with
-   `ContextMenuSurface`), and the large chrome dialog is
+   `ContextMenuSurface` and their rows), and the large chrome dialog is
    `` `${theme.shape.borderRadius * 2}px` `` so its 28px stays tied to the ladder
    rather than drifting as a literal.
 

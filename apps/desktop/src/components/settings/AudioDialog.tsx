@@ -14,7 +14,6 @@ import {
   setInteractionFeedbackVolume,
 } from "../../actions/user.actions";
 import { produceAppState, useAppStore } from "../../store";
-import { cssTransition } from "../../styles/motion";
 import { getMyUser } from "../../utils/user.utils";
 import {
   DialogTitleWithClose,
@@ -112,15 +111,7 @@ export const AudioDialog = () => {
           }
           sx={{ alignItems: "flex-start", pt: 1 }}
         />
-        <Box
-          sx={{
-            mt: 2.5,
-            // The switch is disabled, not the row, so the row keeps its
-            // explanation visible and only the control it governs goes inert.
-            opacity: playInteractionChime ? 1 : 0.55,
-            transition: cssTransition("opacity"),
-          }}
-        >
+        <Box sx={{ mt: 2.5 }}>
           <SettingSlider
             title={<FormattedMessage defaultMessage="Pill click volume" />}
             description={

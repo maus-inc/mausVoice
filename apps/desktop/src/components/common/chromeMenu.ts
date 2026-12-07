@@ -79,7 +79,7 @@ const chromeStyleSelectMenuPaperSx: SxProps<Theme> = (theme) => ({
  * measured against. Symmetric radius, no stripes.
  */
 const chromeMenuItemSx = {
-  borderRadius: 1,
+  borderRadius: CHROME_MENU_RADIUS,
   mx: 0.5,
   my: 0.25,
   py: 0.75,

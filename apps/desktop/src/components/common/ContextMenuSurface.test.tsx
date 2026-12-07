@@ -84,7 +84,7 @@ it("keeps keyboard selection distinct from a stationary pointer and restores poi
 
 it("takes its corner from the shared menu radius, not the shape scale", () => {
   // `borderRadius: 1.5` here was multiplied by the shape token and rendered a
-  // 21px paper around 14px rows. The paper has to agree with the menu rows.
+  // 21px paper around 14px rows. Both now share the 12px menu rung.
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -104,6 +104,8 @@ it("takes its corner from the shared menu radius, not the shape scale", () => {
     const radius = emittedBorderRadius(menu);
     expect(radius).toBe("12px");
     expect(radius).toBe(CHROME_MENU_RADIUS);
+    const row = menu.querySelector<HTMLElement>('[role="menuitem"]')!;
+    expect(emittedBorderRadius(row)).toBe("12px");
     // The radius is asserted as a literal above on purpose: comparing the
     // paper only to `CHROME_MENU_RADIUS` passes when the constant itself moves
     // to 21px, because both sides move together. 12px is the rung.

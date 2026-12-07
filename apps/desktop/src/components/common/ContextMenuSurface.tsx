@@ -283,6 +283,7 @@ export const ContextMenu = ({ items, sx }: ContextMenuProps) => {
             }}
             sx={{
               px: 2,
+              borderRadius: CHROME_MENU_RADIUS,
               minHeight: ITEM_HEIGHT,
               color: item.danger ? "error.main" : "text.primary",
               "&.Mui-disabled": {
