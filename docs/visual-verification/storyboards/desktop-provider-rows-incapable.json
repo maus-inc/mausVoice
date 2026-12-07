@@ -1,7 +1,7 @@
 {
   "name": "desktop-provider-rows-incapable",
   "description": "The two AI and models rows on a machine where one saved, usable Claude key is selected for both tasks, rendered through the settings verification harness (the real SettingsLayout and the real page, with seeded keys). Transcription cannot dispatch through Claude, so that row names Claude and reports that it cannot do the task; post processing runs on it happily, so the second row reports it as configured. The same record is right for one task and wrong for the other, which is the distinction the rows used to lose by reporting both as Configured.",
-  "url": "http://127.0.0.1:5193/verify-harness/settings.html?page=ai-models&theme=light&models=incapable",
+  "url": "http://127.0.0.1:1420/dashboard/settings/ai-models?previewPopup=hidden",
   "viewport": {
     "width": 1152,
     "height": 720

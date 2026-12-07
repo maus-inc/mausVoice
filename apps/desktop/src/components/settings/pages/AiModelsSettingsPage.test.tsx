@@ -325,7 +325,7 @@ describe("AiModelsSettingsPage", () => {
     // A switched-off task does not suggest a provider is still doing the work,
     // and it says what happens instead.
     expect(off.textContent).not.toContain("Gemini");
-    expect(off.textContent).toContain("text is inserted as you dictated it");
+    expect(off.textContent).toContain("Built-in styles still run");
 
     act(() => setPostProcessing("api", "key-groq"));
 
@@ -613,9 +613,7 @@ describe("AiModelsSettingsPage", () => {
 
     const postProcessing = rowOf("ai_post_processing");
     expect(postProcessing.textContent).toContain("Off");
-    expect(postProcessing.textContent).toContain(
-      "text is inserted as you dictated it",
-    );
+    expect(postProcessing.textContent).toContain("Built-in styles still run");
   });
 
   it("names an explicitly chosen key even when a personal default exists", () => {

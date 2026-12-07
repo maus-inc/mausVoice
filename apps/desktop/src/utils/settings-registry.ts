@@ -227,6 +227,11 @@ export const SETTING_ENTRIES: SettingEntry[] = [
       "api key",
       "apikey",
       "api-key",
+      // Combined provider-and-key searches: someone looking for "groq api key"
+      // or "deepgram api key" finds this row too, alongside the individual
+      // aliases above.
+      "groq api key",
+      "deepgram api key",
     ],
   }),
   ...settingsForGroup("ai-models", "post_processing", {
@@ -254,6 +259,11 @@ export const SETTING_ENTRIES: SettingEntry[] = [
       "api key",
       "apikey",
       "api-key",
+      // Combined provider-and-key searches: someone looking for "groq api key"
+      // or "deepgram api key" finds this row too, alongside the individual
+      // aliases above.
+      "groq api key",
+      "deepgram api key",
     ],
     fast_styling_for_short_dictations: [
       "short dictation",

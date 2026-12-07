@@ -62,7 +62,7 @@ export const providerRowContent = (
       return {
         title: <FormattedMessage defaultMessage="Off" />,
         description: (
-          <FormattedMessage defaultMessage="AI post processing is off, so text is inserted as you dictated it." />
+          <FormattedMessage defaultMessage="AI post processing is off. Built-in styles still run on this device; custom styles need AI post processing." />
         ),
       };
     case "missing-key":

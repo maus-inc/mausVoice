@@ -205,8 +205,8 @@ export const AI_POST_PROCESSING_STATES: {
     label: "unsupported-for-task · key is fine, provider cannot do this job",
     summary: {
       kind: "unsupported-for-task",
-      provider: "claude",
-      providerName: "Claude",
+      provider: "deepgram",
+      providerName: "Deepgram",
       apiKey: providerKey,
     },
   },

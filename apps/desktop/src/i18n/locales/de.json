@@ -884,7 +884,7 @@
   "provider_did_not_report_the_end_of_the_recording_before_this": "{provider} hat das Ende der Aufnahme nicht gemeldet, bevor diese App aufgehört hat zu warten, daher fehlen der Transkription möglicherweise die letzten Wörter.",
   "provider_disconnected_before_reporting_the_end_of_the_record": "{provider} hat die Verbindung getrennt, bevor das Ende der Aufnahme gemeldet wurde, daher fehlen der Transkription möglicherweise die letzten Wörter.",
   "provider_limit_recording_will_stop_in_60_seconds": "Anbieterlimit: Die Aufnahme wird in 60 Sekunden beendet",
-  "provider_needs_a_model_for_this_task_before_it_can_run_choos": "{provider} benötigt ein Modell für diese Aufgabe, bevor es ausgeführt werden kann. Wählen Sie eines im Dialog aus.",
+  "provider_needs_a_model_for_this_task_before_it_can_run_choos": "{provider} benötigt ein Modell für diese Aufgabe, bevor es ausgeführt werden kann. Wähle eines im Dialog aus.",
   "provider_priority": "Anbieter-Priorität",
   "provider_provider": "Anbieter: {provider}",
   "provider_was_no_longer_connected_when_the_recording_stopped": "{provider} war nicht mehr verbunden, als die Aufnahme endete. Das Ende der Aufnahme konnte nicht bestätigt werden, daher fehlen der Transkription möglicherweise die letzten Wörter.",

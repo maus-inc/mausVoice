@@ -196,11 +196,37 @@ export const resolveAiProviderSummary = ({
   // failed to load or are still on their way; gating them on the key list made
   // the row say nothing at all for as long as that list was unsettled, and
   // permanently after a failed load.
+  //
+  // But a selected key that needs attention outranks the mode answer: the
+  // person must repair the key no matter which mode the task runs in, so the
+  // row stays actionable even when transcription is local or post processing
+  // is off. Only check once the key list has settled, and only for these
+  // credential-free modes — for api modes the normal capability-before-
+  // credential order below still applies.
+  let modeAnswer: AiProviderSummary | null = null;
   if (task === "transcription" && mode === "local") {
-    return { kind: "local" };
+    modeAnswer = { kind: "local" };
+  } else if (task === "post-processing" && mode === "none") {
+    modeAnswer = { kind: "off" };
   }
-  if (task === "post-processing" && mode === "none") {
-    return { kind: "off" };
+  if (modeAnswer && apiKeysStatus !== "success") {
+    return modeAnswer;
+  }
+  if (modeAnswer && apiKeysStatus === "success" && selectedApiKeyId) {
+    const apiKey = apiKeyById[selectedApiKeyId];
+    if (apiKey && !isApiKeyUsable(apiKey)) {
+      const provider = apiKey.provider;
+      const providerName = providerNameOf(provider);
+      if (providerName !== null) {
+        if (apiKeyNeedsReentry(apiKey)) {
+          return { kind: "needs-reentry", provider, providerName, apiKey };
+        }
+        return { kind: "needs-attention", provider, providerName, apiKey };
+      }
+    }
+  }
+  if (modeAnswer) {
+    return modeAnswer;
   }
   // Everything below this line is a statement about a selected credential, and
   // that selection cannot be judged before the records carrying it arrive.
