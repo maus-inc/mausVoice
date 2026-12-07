@@ -4,6 +4,7 @@ import { setPreferredLanguage } from "../../actions/user.actions";
 import { getHotkeyRepo } from "../../repos";
 import { getAppState, produceAppState } from "../../store";
 import { createId } from "../../utils/id.utils";
+import { createLoadedHotkeySyncGuard } from "../../utils/hotkey-sync-readiness";
 import {
   enqueueHotkeyWrite,
   optimisticHotkeyRevision,
@@ -22,6 +23,17 @@ import { withLocalDataWrite } from "../../utils/local-data-write-gate";
 import { applyReplacedHotkeys } from "../../utils/style-hotkey";
 
 type LanguageRow = { language: string; hotkeyKeys: string[] };
+
+/** The database commit succeeded, but activating it in native code failed. */
+export class DictationHotkeyActivationError extends Error {
+  constructor(
+    readonly committedHotkeys: Hotkey[],
+    cause: unknown,
+  ) {
+    super("Failed to activate the saved dictation shortcuts.", { cause });
+    this.name = "DictationHotkeyActivationError";
+  }
+}
 
 /** A row of the dictation group: the primary `dictate` shortcut, an extra
  * `dictate` row the shortcuts dialog added, or an additional language. */
@@ -214,7 +226,11 @@ export const saveDictationLanguageSettings = async (
         { primary: primaryRevision, additional: additionalRevision },
         lease,
       );
-      await syncHotkeyCombosToNative();
+      try {
+        await syncHotkeyCombosToNative(createLoadedHotkeySyncGuard());
+      } catch (error) {
+        throw new DictationHotkeyActivationError(saved, error);
+      }
     }),
   );
 };

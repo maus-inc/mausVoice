@@ -73,7 +73,8 @@ const syncLoadedHotkeys = (clearGeneration: number): void => {
   });
 };
 
-export const loadHotkeys = async (): Promise<void> => {
+/** Returns true only when this request published a complete snapshot. */
+export const loadHotkeys = async (): Promise<boolean> => {
   const clearGeneration = getLocalDataClearGeneration();
   const isClearStillSame = () =>
     !isLocalDataClearRequested() &&
@@ -87,7 +88,7 @@ export const loadHotkeys = async (): Promise<void> => {
       draft.settings.hotkeysStatus = "error";
       draft.settings.hotkeysRequestId = null;
     });
-    return;
+    return false;
   }
 
   const requestId = crypto.randomUUID();
@@ -119,8 +120,9 @@ export const loadHotkeys = async (): Promise<void> => {
     // reported, but cannot put already-loaded shortcuts back behind the gate.
     // Only the main window owns the process-global native grab set.
     if (loaded) syncLoadedHotkeys(clearGeneration);
+    return loaded;
   } catch (error) {
-    if (!isCurrentRequest() || !isClearStillSame()) return;
+    if (!isCurrentRequest() || !isClearStillSame()) return false;
     console.error("Failed to load hotkeys", error);
     produceAppState((draft) => {
       draft.settings.hotkeysStatus = "error";
@@ -131,6 +133,7 @@ export const loadHotkeys = async (): Promise<void> => {
         defaultMessage: "Failed to load hotkeys. Please try again.",
       }),
     );
+    return false;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
     if (isCurrentRequest()) {

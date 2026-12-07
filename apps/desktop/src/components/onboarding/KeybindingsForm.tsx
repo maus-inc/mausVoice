@@ -10,6 +10,7 @@ import { getAppState, produceAppState, useAppStore } from "../../store";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { upsertHotkey } from "../../utils/app.utils";
 import { createId } from "../../utils/id.utils";
+import { createLoadedHotkeySyncGuard } from "../../utils/hotkey-sync-readiness";
 import {
   beginOnboardingHotkeyWrite,
   enqueueHotkeyWrite,
@@ -189,7 +190,7 @@ export const KeybindingsForm = () => {
         }
         if (takeOnboardingSyncNeeded()) {
           try {
-            await syncHotkeyCombosToNative();
+            await syncHotkeyCombosToNative(createLoadedHotkeySyncGuard());
           } catch (error) {
             console.error("Failed to synchronize hotkey", error);
             showErrorSnackbar(

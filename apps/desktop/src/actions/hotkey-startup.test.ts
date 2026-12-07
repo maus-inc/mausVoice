@@ -80,7 +80,7 @@ describe("shortcut load readiness", () => {
     });
     mocks.list.mockResolvedValue([binding(["KeyZ"])]);
 
-    await loadHotkeys();
+    await expect(loadHotkeys()).resolves.toBe(true);
 
     expect(getAppState().hotkeyById).toEqual({ primary: binding(["KeyZ"]) });
     expect(getAppState().settings.hotkeyIds).toEqual(["primary"]);
@@ -98,9 +98,9 @@ describe("shortcut load readiness", () => {
     const newer = loadHotkeys();
     await flush();
     newRead.resolve([binding(["KeyN"])]);
-    await newer;
+    await expect(newer).resolves.toBe(true);
     oldRead.resolve([binding(["KeyO"])]);
-    await older;
+    await expect(older).resolves.toBe(false);
 
     expect(getAppState().hotkeyById.primary?.keys).toEqual(["KeyN"]);
     expect(getAppState().settings.hotkeysStatus).toBe("success");
@@ -159,7 +159,7 @@ describe("shortcut load readiness", () => {
     const first = loadHotkeys();
     await flush();
     await vi.advanceTimersByTimeAsync(30_000);
-    await first;
+    await expect(first).resolves.toBe(false);
     expect(getAppState().settings.hotkeysStatus).toBe("error");
     expect(getAppState().settings.hotkeysRequestId).toBeNull();
 
@@ -174,7 +174,7 @@ describe("shortcut load readiness", () => {
     mocks.list.mockRejectedValueOnce(new Error("database unavailable"));
     mocks.list.mockResolvedValueOnce([binding(["KeyR"])]);
 
-    await loadHotkeys();
+    await expect(loadHotkeys()).resolves.toBe(false);
     expect(getAppState().settings.hotkeysStatus).toBe("error");
     expect(mocks.error).toHaveBeenCalledWith(
       "translated:Failed to load hotkeys. Please try again.",
@@ -244,7 +244,7 @@ describe("shortcut load readiness", () => {
   it("does not remain silently idle if a data clear blocks the read", async () => {
     const releaseClear = await beginLocalDataClear();
     try {
-      await loadHotkeys();
+      await expect(loadHotkeys()).resolves.toBe(false);
       expect(mocks.list).not.toHaveBeenCalled();
       expect(getAppState().settings.hotkeysStatus).toBe("error");
     } finally {

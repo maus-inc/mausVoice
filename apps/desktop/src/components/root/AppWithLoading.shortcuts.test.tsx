@@ -254,6 +254,58 @@ describe("startup shortcut readiness", () => {
     expect(mocks.routerMounted).toHaveBeenCalledOnce();
   });
 
+  it("bounds a later reinitialization without treating a shortcut refresh failure as a startup failure", async () => {
+    vi.useFakeTimers();
+    mocks.list.mockResolvedValueOnce([saved]);
+    setReady(true, false);
+    await render();
+    expect(mocks.routerMounted).toHaveBeenCalledOnce();
+
+    setReady(false, false);
+    act(() => {
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "error";
+      });
+      vi.advanceTimersByTime(29_999);
+    });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(host.textContent).toContain(
+      "mausVoice is taking longer than expected to start.",
+    );
+    expect(host.textContent).not.toContain("Could not load shortcuts");
+    expectShortcutRetryTouchTarget(control("Reload app"));
+
+    setReady(true, false);
+    expect(host.textContent).not.toContain(
+      "mausVoice is taking longer than expected to start.",
+    );
+    expect(mocks.routerMounted).toHaveBeenCalledTimes(2);
+    setReady(false, false);
+    act(() => vi.advanceTimersByTime(29_999));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(host.textContent).toContain(
+      "mausVoice is taking longer than expected to start.",
+    );
+  });
+
+  it("does not let the composer's background shortcut error mask a hung initialization", async () => {
+    vi.useFakeTimers();
+    mocks.isMainWindow.mockReturnValue(false);
+    window.history.replaceState(null, "", "/composer");
+    mocks.list.mockRejectedValueOnce(new Error("database unavailable"));
+    setReady(false, false);
+    await render();
+    expect(getAppState().settings.hotkeysStatus).toBe("error");
+    expect(host.textContent).not.toContain("Could not load shortcuts");
+    act(() => vi.advanceTimersByTime(30_000));
+    expect(host.textContent).toContain(
+      "mausVoice is taking longer than expected to start.",
+    );
+    expect(host.textContent).not.toContain("Could not load shortcuts");
+  });
+
   it("offers an accessible retry after a load failure", async () => {
     const retry = deferred<Hotkey[]>();
     mocks.list.mockRejectedValueOnce(new Error("database unavailable"));

@@ -32,18 +32,22 @@ type StartupErrorReason = ComponentProps<typeof StartupError>["reason"];
 const getStartupError = ({
   elevationReady,
   routerStarted,
+  isComposerWindow,
   initialized,
   hotkeysStatus,
   initializationTimedOut,
 }: {
   elevationReady: boolean;
   routerStarted: boolean;
+  isComposerWindow: boolean;
   initialized: boolean;
   hotkeysStatus: ActionStatus;
   initializationTimedOut: boolean;
 }): StartupErrorReason | null => {
-  if (!elevationReady || routerStarted) return null;
-  if (hotkeysStatus === "error") return "shortcuts";
+  if (!elevationReady) return null;
+  if (!routerStarted && !isComposerWindow && hotkeysStatus === "error") {
+    return "shortcuts";
+  }
   if (!initialized && initializationTimedOut) return "initialization";
   return null;
 };
@@ -71,7 +75,9 @@ const useStartupGate = (elevationReady: boolean, isComposerWindow: boolean) => {
   }, [initializedForApp, hotkeysStatus]);
 
   useEffect(() => {
-    if (!elevationReady || initialized || routerStarted) {
+    // Auth changes can close the router again after it has started. Each new
+    // initialization needs its own watchdog, not only the first launch.
+    if (!elevationReady || initialized) {
       setInitializationTimedOut(false);
       return;
     }
@@ -80,7 +86,7 @@ const useStartupGate = (elevationReady: boolean, isComposerWindow: boolean) => {
       INITIALIZATION_TIMEOUT_MS,
     );
     return () => clearTimeout(timer);
-  }, [elevationReady, initialized, routerStarted]);
+  }, [elevationReady, initialized]);
 
   return {
     readyForApp:
@@ -90,6 +96,7 @@ const useStartupGate = (elevationReady: boolean, isComposerWindow: boolean) => {
     errorReason: getStartupError({
       elevationReady,
       routerStarted,
+      isComposerWindow,
       initialized,
       hotkeysStatus,
       initializationTimedOut,

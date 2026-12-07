@@ -108,7 +108,7 @@ it("does not let a read begun before a style-group replacement restore the remov
     });
     act(() => button("Clear style hotkey").click());
 
-    let loading: Promise<void> = Promise.resolve();
+    let loading: Promise<boolean> = Promise.resolve(false);
     await act(async () => {
       loading = loadHotkeys();
       await flush();

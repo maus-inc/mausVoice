@@ -19,6 +19,7 @@ import {
   shortcutBaseline,
 } from "../../utils/hotkey-write-queue";
 import { beginLocalDataWrite } from "../../utils/local-data-write-gate";
+import { createLoadedHotkeySyncGuard } from "../../utils/hotkey-sync-readiness";
 import { syncHotkeyCombosToNative } from "../../utils/keyboard.utils";
 
 /**
@@ -44,7 +45,7 @@ export const useHotkeyPersistence = (actionName: string) => {
 
   const synchronizeSavedHotkeys = async () => {
     try {
-      await syncHotkeyCombosToNative();
+      await syncHotkeyCombosToNative(createLoadedHotkeySyncGuard());
     } catch (error) {
       console.error("Failed to synchronize hotkey", error);
       showErrorSnackbar(

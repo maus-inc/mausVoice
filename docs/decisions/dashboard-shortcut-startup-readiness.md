@@ -41,8 +41,10 @@ snapshot, an outdated preference, or a keycap raster choosing the wrong label.
    clear-generation token, write revision, and store-snapshot checks prevent a
    superseded or racing read from publishing. Validation and replacement of the
    full map, ID list, and `success` status are one synchronous store update.
-   A genuinely empty successful list is usable and correctly resolves defaults;
-   an unresolved or failed read is not.
+   The action returns whether its own request published, so an explicit conflict
+   reload cannot mistake a different request's success for its own. A genuinely
+   empty successful list is usable and correctly resolves defaults; an
+   unresolved or failed read is not.
 5. The main router is first revealed only when elevation, `initialized`, and a
    successful complete shortcut snapshot are all ready. Its first dashboard
    `DictationInstruction` therefore sees the configured row (or the correct
@@ -58,9 +60,19 @@ snapshot, an outdated preference, or a keycap raster choosing the wrong label.
    main-window subscriber waits for both a successful snapshot and a known
    strategy, then resynchronizes when grab-relevant inputs change. The loader's
    own best-effort synchronization is detached and also main-window-only.
-   Both automatic requests recheck readiness and the clear generation when the
-   native queue runs and between its two commands. An already dispatched native
-   command cannot be cancelled; a later successful snapshot queues a fresh sync.
+   Automatic requests and post-save syncs recheck readiness, main-window ownership
+   and the clear generation when the native queue runs and between its two
+   commands. An already dispatched native command cannot be cancelled; a later
+   successful snapshot queues a fresh sync.
+   If recording stops while a read is pending or failed, a removal-only task
+   uses the idle payloads saved with the last native pushes, not the incomplete
+   store. Listener and compositor payloads are tracked separately because one
+   command may have completed while the other was skipped. Each cleanup is
+   attempted even if the other fails, unless recording resumes or ownership
+   changes between them. Shared combinations remain when another action owns
+   them. If a native push rejects, its outcome
+   can be partial or unknown, so cleanup for that target conservatively removes
+   all its grabs until a successful complete refresh restores the normal set.
    A native activation failure is reported without discarding loaded bindings.
 8. `RootSideEffects` starts dictionary, tones, application targets, tools and
    other background work after the router mounts. These are not added to the
@@ -71,8 +83,10 @@ snapshot, an outdated preference, or a keycap raster choosing the wrong label.
 A failed or 30-second-unresponsive shortcut load shows a retry action, never a
 fabricated default. The existing user initialization can also remain pending
 indefinitely, so after 30 seconds it offers a renderer reload rather than treating
-unknown data as ready. Both watchdogs are recovery boundaries, not delays on the
-successful path. Late shortcut completions after timeout, clear, reset, or a newer
+unknown data as ready. The initialization watchdog also restarts if a later auth
+change makes initialization pending again. Composer initialization errors are
+not masked by the background shortcut read. Both watchdogs are recovery
+boundaries, not delays on the successful path. Late shortcut completions after timeout, clear, reset, or a newer
 request cannot publish. Reloading reinitializes queues and is also the fallback
 if a stuck write prevents a shortcut retry from completing.
 
@@ -89,6 +103,15 @@ The native expected-group comparison still rejects a conflicting style group
 written by another process. A future row editor for `switch-to-style:` would
 need the optimistic-publication and rollback rebasing used by the dictation
 transaction before it could safely overlap this replacement.
+
+Both editors retain a rejected draft and disable saving until the user explicitly
+reloads the current shortcut group. A failed, superseded, or late reload cannot
+replace a draft from a different dialog session. Dictation language changes may
+already have committed before a shortcut conflict, and the warning says so. If
+native activation fails after a group transaction commits, retry compares
+against that committed group; a later change still produces a conflict. Starting
+a shortcut recorder also preserves its focus and original comparison baseline
+through a refresh, even before the first key is pressed.
 
 ## Verification
 

@@ -924,6 +924,7 @@
   "refreshing_model_status": "Aggiornamento stato modello...",
   "released_on_date": "Rilasciato il {date}",
   "reload_app": "Ricarica app",
+  "reload_shortcuts": "Ricarica scorciatoie",
   "reminders": "Promemoria",
   "remote": "Remoto",
   "remove_from_favorites": "Rimuovi dai preferiti",
@@ -1026,6 +1027,7 @@
   "short_guides_for_the_features_first_run_skips_dismissed_tips": "Guide brevi per le funzioni ignorate al primo avvio. I suggerimenti ignorati possono essere mostrati di nuovo qui.",
   "shortcut_for_style": "Scorciatoia per {style}",
   "shortcuts": "Scorciatoie",
+  "shortcuts_changed_elsewhere_reloading_replaces_your_unsaved": "Le scorciatoie sono state modificate altrove. Ricaricandole perderai le modifiche non salvate.",
   "show_again": "Mostra di nuovo",
   "show_less": "Mostra meno",
   "show_menu_bar_icon": "Mostra icona della barra dei menu",
@@ -1049,6 +1051,7 @@
   "snoozed_until_time_minutes_plural_one_min_left_other_min_lef": "In pausa fino alle {time} ({minutes, plural, one {# min rimanente} other {# min rimanenti}}).",
   "software_update": "Aggiornamento software",
   "some_app_icon_assets_could_not_be_copied": "Impossibile copiare alcune risorse delle icone delle app.",
+  "some_language_changes_may_already_be_saved": "Alcune modifiche alla lingua potrebbero essere già state salvate.",
   "some_local_transcription_model_files_could_not_be_copied": "Impossibile copiare alcuni file dei modelli di trascrizione locali.",
   "some_saved_audio_recordings_could_not_be_copied": "Impossibile copiare alcune registrazioni audio salvate.",
   "something_went_wrong": "Qualcosa è andato storto:",
@@ -1399,6 +1402,5 @@
   "your_profile_your_sign_in_and_your_account": "Il tuo profilo, il tuo accesso e il tuo account.",
   "your_recording_is_sent_to_provider_in_pieces_as_you_pause_an": "La registrazione viene inviata a {provider} a pezzi durante le tue pause, e il resto quando ti fermi. L’audio già inviato non può essere richiamato.",
   "your_saved_recordings_and_history_were_removed_but_mausvoice": "Le tue registrazioni e la cronologia salvate sono state rimosse, ma mausVoice non è riuscito ad accedere alla memoria di questo computer, quindi alcune preferenze potrebbero restare. Controlla che l’app possa salvare dati e riprova.",
-  "your_style_shortcuts_changed_in_another_window_review_them_a": "Le scorciatoie di stile sono cambiate in un'altra finestra. Controllale e salva di nuovo.",
   "your_voquill_profile_was_imported_into_mausvoice": "Il tuo profilo Voquill è stato importato in mausVoice."
 }

@@ -4,7 +4,10 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ save: vi.fn() }));
-vi.mock("./save-dictation-language-settings", () => ({
+vi.mock("./save-dictation-language-settings", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("./save-dictation-language-settings")
+  >()),
   saveDictationLanguageSettings: mocks.save,
 }));
 vi.mock("@tauri-apps/plugin-os", () => ({ platform: () => "macos" }));

@@ -116,7 +116,149 @@ it("locks style shortcut edits and dismissals while replacing, then allows a fai
       button("Save").click();
     });
     expect(mocks.replace).toHaveBeenCalledTimes(2);
+    expect(mocks.sync).toHaveBeenCalledWith(expect.any(Function));
     expect(getAppState().settings.styleHotkeysDialogOpen).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});
+
+it("retries activation against the group already committed to disk", async () => {
+  mocks.replace.mockReset().mockResolvedValue([]);
+  mocks.sync
+    .mockReset()
+    .mockRejectedValueOnce(new Error("native activation failed"))
+    .mockResolvedValueOnce(undefined);
+  mocks.error.mockReset();
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  produceAppState((draft) => {
+    draft.settings.styleHotkeysDialogOpen = true;
+    draft.settings.hotkeysStatus = "success";
+    draft.toneById.test = {
+      id: "test",
+      name: "Concise",
+      sortOrder: 1,
+      isDeprecated: false,
+    } as (typeof draft.toneById)[string];
+    draft.hotkeyById.existing = {
+      id: "existing",
+      actionName: "switch-to-style:test",
+      keys: ["KeyA"],
+    } as (typeof draft.hotkeyById)[string];
+  });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const button = (text: string) =>
+    requireElement(
+      [...document.querySelectorAll("button")].find(
+        (element) =>
+          element.textContent?.trim() === text ||
+          element.getAttribute("aria-label") === text,
+      ),
+      text,
+    );
+  try {
+    act(() =>
+      root.render(
+        createElement(
+          IntlProvider,
+          { locale: "en", messages: en },
+          createElement(StyleHotkeysDialog),
+        ),
+      ),
+    );
+    act(() => button("Clear style hotkey").click());
+    await act(async () => button("Save").click());
+    expect(mocks.error).toHaveBeenCalledOnce();
+    expect(getAppState().settings.styleHotkeysDialogOpen).toBe(true);
+    await act(async () => button("Save").click());
+    expect(mocks.replace).toHaveBeenLastCalledWith(
+      "switch-to-style:",
+      [],
+      expect.any(Object),
+      [],
+    );
+    expect(getAppState().settings.styleHotkeysDialogOpen).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});
+
+it("does not overwrite a newer style shortcut when activation retry races another writer", async () => {
+  const original = {
+    id: "existing",
+    actionName: "switch-to-style:test",
+    keys: ["KeyA"],
+  };
+  const newer = { ...original, keys: ["KeyC"] };
+  let database = [original];
+  mocks.replace
+    .mockReset()
+    .mockImplementation(
+      async (
+        _prefix: string,
+        next: typeof database,
+        _lease: unknown,
+        expected: typeof database,
+      ) => {
+        if (JSON.stringify(database) !== JSON.stringify(expected)) {
+          throw new Error("STYLE_HOTKEYS_CHANGED");
+        }
+        database = structuredClone(next);
+        return database;
+      },
+    );
+  mocks.sync
+    .mockReset()
+    .mockRejectedValueOnce(new Error("native activation failed"))
+    .mockResolvedValue(undefined);
+  mocks.error.mockReset();
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  produceAppState((draft) => {
+    draft.settings.styleHotkeysDialogOpen = true;
+    draft.settings.hotkeysStatus = "success";
+    draft.toneById.test = {
+      id: "test",
+      name: "Concise",
+      sortOrder: 1,
+      isDeprecated: false,
+    } as (typeof draft.toneById)[string];
+    draft.hotkeyById.existing = original;
+  });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const button = (text: string) =>
+    requireElement(
+      [...document.querySelectorAll("button")].find(
+        (element) =>
+          element.textContent?.trim() === text ||
+          element.getAttribute("aria-label") === text,
+      ),
+      text,
+    );
+  try {
+    act(() =>
+      root.render(
+        createElement(
+          IntlProvider,
+          { locale: "en", messages: en },
+          createElement(StyleHotkeysDialog),
+        ),
+      ),
+    );
+    act(() => button("Clear style hotkey").click());
+    await act(async () => button("Save").click());
+    expect(database).toEqual([]);
+    database = [newer];
+    await act(async () => button("Save").click());
+    expect(mocks.replace.mock.calls[1][3]).toEqual([]);
+    expect(database).toEqual([newer]);
+    expect(document.body.textContent).toContain("Shortcuts changed elsewhere.");
+    expect(button("Save").disabled).toBe(true);
   } finally {
     act(() => root.unmount());
     container.remove();
@@ -141,6 +283,7 @@ it("sends the style group it opened with, and resyncs when another window change
         keys: ["Cmd", "3"],
       } as (typeof draft.hotkeyById)[string];
     });
+    return true;
   });
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   produceAppState((draft) => {
@@ -195,9 +338,14 @@ it("sends the style group it opened with, and resyncs when another window change
         },
       ],
     );
-    expect(mocks.load).toHaveBeenCalledTimes(1);
-    expect(mocks.error).toHaveBeenCalledTimes(1);
+    expect(mocks.load).not.toHaveBeenCalled();
+    expect(mocks.error).not.toHaveBeenCalled();
     expect(getAppState().settings.styleHotkeysDialogOpen).toBe(true);
+    expect(button("Save").disabled).toBe(true);
+    await act(async () => {
+      button("Reload shortcuts").click();
+    });
+    expect(mocks.load).toHaveBeenCalledOnce();
     await act(async () => {
       button("Save").click();
     });

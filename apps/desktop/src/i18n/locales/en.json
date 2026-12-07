@@ -924,6 +924,7 @@
   "refreshing_model_status": "Refreshing model status...",
   "released_on_date": "Released on {date}",
   "reload_app": "Reload app",
+  "reload_shortcuts": "Reload shortcuts",
   "reminders": "Reminders",
   "remote": "Remote",
   "remove_from_favorites": "Remove from favorites",
@@ -1026,6 +1027,7 @@
   "short_guides_for_the_features_first_run_skips_dismissed_tips": "Short guides for the features first run skips. Dismissed tips can be shown again here.",
   "shortcut_for_style": "Shortcut for {style}",
   "shortcuts": "Shortcuts",
+  "shortcuts_changed_elsewhere_reloading_replaces_your_unsaved": "Shortcuts changed elsewhere. Reloading replaces your unsaved edits.",
   "show_again": "Show again",
   "show_less": "Show less",
   "show_menu_bar_icon": "Show menu bar icon",
@@ -1049,6 +1051,7 @@
   "snoozed_until_time_minutes_plural_one_min_left_other_min_lef": "Snoozed until {time} ({minutes, plural, one {# min left} other {# min left}}).",
   "software_update": "Software update",
   "some_app_icon_assets_could_not_be_copied": "Some app icon assets could not be copied.",
+  "some_language_changes_may_already_be_saved": "Some language changes may already be saved.",
   "some_local_transcription_model_files_could_not_be_copied": "Some local transcription model files could not be copied.",
   "some_saved_audio_recordings_could_not_be_copied": "Some saved audio recordings could not be copied.",
   "something_went_wrong": "Something went wrong.",
@@ -1399,6 +1402,5 @@
   "your_profile_your_sign_in_and_your_account": "Your profile, your sign-in, and your account.",
   "your_recording_is_sent_to_provider_in_pieces_as_you_pause_an": "Your recording is sent to {provider} in pieces as you pause, and the rest once you stop. Audio already sent cannot be recalled.",
   "your_saved_recordings_and_history_were_removed_but_mausvoice": "Your saved recordings and history were removed, but mausVoice could not reach this computer’s storage, so some preferences may remain. Check that the app is allowed to store data, then try again.",
-  "your_style_shortcuts_changed_in_another_window_review_them_a": "Your style shortcuts changed in another window. Review them and save again.",
   "your_voquill_profile_was_imported_into_mausvoice": "Your Voquill profile was imported into mausVoice."
 }

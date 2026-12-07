@@ -522,35 +522,53 @@ const collectCombosForAction = (
   return { grabbable, primaryNonModifier };
 };
 
-const syncHotkeyCombosToNativeNow = async (
-  shouldSync?: () => boolean,
-): Promise<void> => {
-  if (shouldSync && !shouldSync()) return;
-  const state = useAppStore.getState();
-  const actionNames = collectActionNames(state);
+type NativeHotkeySnapshot = {
+  combos: string[][];
+  compositorBindings: CompositorBinding[];
+};
 
+// Each native target can finish independently: a guard may stop the bridge
+// push after listener IPC. Retain only the idle payloads for recording grabs,
+// not the current store (which may be stale) or unrelated user data.
+let lastListenerIdleCombos: string[][] | null = null;
+let lastCompositorIdleBindings: CompositorBinding[] | null = null;
+
+const nativeHotkeySnapshot = (state: AppState): NativeHotkeySnapshot => {
   const combos: string[][] = [];
   const compositorBindings: CompositorBinding[] = [];
-
-  for (const actionName of actionNames) {
+  for (const actionName of collectActionNames(state)) {
     const { grabbable, primaryNonModifier } = collectCombosForAction(
       state,
       actionName,
     );
     combos.push(...grabbable);
-
     if (isCompositorTriggerAction(actionName) && primaryNonModifier) {
-      compositorBindings.push({
-        actionName,
-        keys: primaryNonModifier,
-      });
+      compositorBindings.push({ actionName, keys: primaryNonModifier });
     }
   }
+  return { combos, compositorBindings };
+};
 
+const syncHotkeyCombosToNativeNow = async (
+  shouldSync?: () => boolean,
+): Promise<void> => {
+  if (shouldSync && !shouldSync()) return;
+  const state = useAppStore.getState();
+  const { combos, compositorBindings } = nativeHotkeySnapshot(state);
+  const idle = state.activeRecordingMode
+    ? nativeHotkeySnapshot({ ...state, activeRecordingMode: null })
+    : null;
+
+  // A rejected IPC can leave an unknown or partially applied configuration.
+  // Until it succeeds, the only cleanup known not to add a shortcut is empty.
+  lastListenerIdleCombos = [];
   await invoke("sync_hotkey_combos", { combos });
+  lastListenerIdleCombos = idle?.combos ?? null;
 
   if (state.hotkeyStrategy === "bridge" && (!shouldSync || shouldSync())) {
+    lastCompositorIdleBindings = [];
     await invoke("sync_compositor_hotkeys", { bindings: compositorBindings });
+    lastCompositorIdleBindings = idle?.compositorBindings ?? null;
   }
 };
 
@@ -574,6 +592,44 @@ export const syncHotkeyCombosToNative = (
   shouldSync?: () => boolean,
 ): Promise<void> => {
   const run = syncQueue.then(() => syncHotkeyCombosToNativeNow(shouldSync));
+  syncQueue = run.catch(() => undefined);
+  return run;
+};
+
+/**
+ * A stop during a failed or pending read must release recording-only grabs.
+ * Use the idle sets computed with the last native pushes, never the incomplete
+ * current store. Shared combos remain if another action owns them. This shares
+ * the regular queue and rechecks ownership at each IPC.
+ */
+export const removeRecordingGrabsFromNative = (
+  shouldRemove: () => boolean,
+): Promise<void> => {
+  const run = syncQueue.then(async () => {
+    if (!shouldRemove()) return;
+    const errors: unknown[] = [];
+    if (lastListenerIdleCombos) {
+      try {
+        await invoke("sync_hotkey_combos", { combos: lastListenerIdleCombos });
+        if (shouldRemove()) lastListenerIdleCombos = null;
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    if (shouldRemove() && lastCompositorIdleBindings) {
+      try {
+        await invoke("sync_compositor_hotkeys", {
+          bindings: lastCompositorIdleBindings,
+        });
+        if (shouldRemove()) lastCompositorIdleBindings = null;
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1)
+      throw new AggregateError(errors, "Hotkey cleanup failed");
+  });
   syncQueue = run.catch(() => undefined);
   return run;
 };

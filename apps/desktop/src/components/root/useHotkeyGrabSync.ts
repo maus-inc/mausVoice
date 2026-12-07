@@ -2,8 +2,14 @@ import { useEffect } from "react";
 import type { AppState } from "../../state/app.state";
 import { getAppState, useAppStore } from "../../store";
 import { getEffectiveStylingMode } from "../../utils/feature.utils";
-import { canSyncLoadedHotkeys } from "../../utils/hotkey-sync-readiness";
-import { syncHotkeyCombosToNative } from "../../utils/keyboard.utils";
+import {
+  canRemoveRecordingGrabs,
+  canSyncLoadedHotkeys,
+} from "../../utils/hotkey-sync-readiness";
+import {
+  removeRecordingGrabsFromNative,
+  syncHotkeyCombosToNative,
+} from "../../utils/keyboard.utils";
 import { getLocalDataClearGeneration } from "../../utils/local-data-write-gate";
 import { getIsDictationUnlocked } from "../../utils/user.utils";
 
@@ -42,10 +48,29 @@ export const useHotkeyGrabSync = (isMainWindow: boolean): void => {
 
     push();
     let lastFingerprint = hotkeyGrabFingerprint(getAppState());
-    const unsubscribe = useAppStore.subscribe((state) => {
+    const unsubscribe = useAppStore.subscribe((state, previous) => {
       const next = hotkeyGrabFingerprint(state);
       if (next === lastFingerprint) return;
       lastFingerprint = next;
+      if (
+        previous.activeRecordingMode !== null &&
+        state.activeRecordingMode === null
+      ) {
+        const generation = getLocalDataClearGeneration();
+        const shouldRemove = () =>
+          active && canRemoveRecordingGrabs(generation);
+        if (shouldRemove()) {
+          void removeRecordingGrabsFromNative(shouldRemove).catch(
+            (error: unknown) => {
+              if (shouldRemove())
+                console.warn(
+                  "[AppSideEffects] recording grab cleanup failed",
+                  error,
+                );
+            },
+          );
+        }
+      }
       push();
     });
     return () => {

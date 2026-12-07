@@ -32,7 +32,10 @@ import {
   enqueueHotkeyWrite,
   markOptimisticHotkeyWrite,
 } from "../../utils/hotkey-write-queue";
-import { saveDictationLanguageSettings } from "./save-dictation-language-settings";
+import {
+  DictationHotkeyActivationError,
+  saveDictationLanguageSettings,
+} from "./save-dictation-language-settings";
 
 const oldPrimary = {
   id: "primary",
@@ -108,6 +111,7 @@ it("writes the primary and the language rows in one group replacement", async ()
     ),
   );
   expect(mocks.sync).toHaveBeenCalledTimes(1);
+  expect(mocks.sync).toHaveBeenCalledWith(expect.any(Function));
 });
 
 it("keeps a second dictation shortcut the language dialog never displayed", async () => {
@@ -144,6 +148,28 @@ it("publishes and synchronizes nothing when the group replacement fails", async 
     "extra",
   ]);
   expect(mocks.sync).not.toHaveBeenCalled();
+});
+
+it("reports the committed shortcut group when native activation fails", async () => {
+  const nativeError = new Error("activation failed");
+  mocks.sync.mockRejectedValueOnce(nativeError);
+  let failure: unknown;
+  try {
+    await saveDictationLanguageSettings(rows, "en");
+  } catch (error) {
+    failure = error;
+  }
+
+  expect(failure).toBeInstanceOf(DictationHotkeyActivationError);
+  const activationError = failure as DictationHotkeyActivationError;
+  expect(activationError.cause).toBe(nativeError);
+  const [primary, additional] = mocks.replaceGroup.mock.calls[0];
+  expect(activationError.committedHotkeys).toEqual(
+    [primary, ...additional].sort((left, right) =>
+      left.id.localeCompare(right.id),
+    ),
+  );
+  expect(getAppState().hotkeyById.primary.keys).toEqual(["C"]);
 });
 
 it("retries tone loading after the preferred language was already saved", async () => {

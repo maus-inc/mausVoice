@@ -924,6 +924,7 @@
   "refreshing_model_status": "Atualizando o status do modelo...",
   "released_on_date": "Lançado em {date}",
   "reload_app": "Recarregar app",
+  "reload_shortcuts": "Recarregar atalhos",
   "reminders": "Lembretes",
   "remote": "Remoto",
   "remove_from_favorites": "Remover dos favoritos",
@@ -1026,6 +1027,7 @@
   "short_guides_for_the_features_first_run_skips_dismissed_tips": "Guias rápidos dos recursos que a primeira execução pula. Dicas dispensadas podem ser mostradas novamente aqui.",
   "shortcut_for_style": "Atalho para {style}",
   "shortcuts": "Atalhos",
+  "shortcuts_changed_elsewhere_reloading_replaces_your_unsaved": "Os atalhos foram alterados em outro lugar. Recarregar substituirá suas alterações não salvas.",
   "show_again": "Mostrar novamente",
   "show_less": "Mostrar menos",
   "show_menu_bar_icon": "Mostrar ícone da barra de menus",
@@ -1049,6 +1051,7 @@
   "snoozed_until_time_minutes_plural_one_min_left_other_min_lef": "Pausado até {time} ({minutes, plural, one {falta # min} other {faltam # min}}).",
   "software_update": "Atualização de software",
   "some_app_icon_assets_could_not_be_copied": "Não foi possível copiar alguns ícones de aplicativos.",
+  "some_language_changes_may_already_be_saved": "Algumas alterações de idioma podem já ter sido salvas.",
   "some_local_transcription_model_files_could_not_be_copied": "Não foi possível copiar alguns arquivos de modelos locais de transcrição.",
   "some_saved_audio_recordings_could_not_be_copied": "Não foi possível copiar algumas gravações de áudio salvas.",
   "something_went_wrong": "Algo deu errado:",
@@ -1399,6 +1402,5 @@
   "your_profile_your_sign_in_and_your_account": "Seu perfil, seu login e sua conta.",
   "your_recording_is_sent_to_provider_in_pieces_as_you_pause_an": "A sua gravação é enviada para {provider} em partes durante as pausas, e o resto depois que você para. O áudio já enviado não pode ser recuperado.",
   "your_saved_recordings_and_history_were_removed_but_mausvoice": "Suas gravações e seu histórico salvos foram removidos, mas o mausVoice não conseguiu acessar o armazenamento deste computador, então algumas preferências podem permanecer. Verifique se o aplicativo pode armazenar dados e tente novamente.",
-  "your_style_shortcuts_changed_in_another_window_review_them_a": "Seus atalhos de estilo mudaram em outra janela. Revise-os e salve novamente.",
   "your_voquill_profile_was_imported_into_mausvoice": "Seu perfil do Voquill foi importado para o mausVoice."
 }

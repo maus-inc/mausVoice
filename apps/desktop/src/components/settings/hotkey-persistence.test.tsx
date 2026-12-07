@@ -222,7 +222,7 @@ it("leaves a successful save in place and syncs the native listener", async () =
       await api.current?.saveKey("h1", ["KeyB"]);
     });
     expect(getAppState().hotkeyById["h1"]?.keys).toEqual(["KeyB"]);
-    expect(mocks.sync).toHaveBeenCalled();
+    expect(mocks.sync).toHaveBeenCalledWith(expect.any(Function));
     expect(mocks.error).not.toHaveBeenCalled();
   } finally {
     cleanup();
@@ -467,7 +467,7 @@ it("does not replace an in-flight optimistic edit with an older read", async () 
   seed([original]);
   const { api, cleanup } = mountApi("dictate");
   try {
-    let loading: Promise<void> | undefined;
+    let loading: Promise<boolean> | undefined;
     let writing: Promise<boolean> | undefined;
     await act(async () => {
       loading = loadHotkeys();

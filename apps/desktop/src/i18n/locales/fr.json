@@ -924,6 +924,7 @@
   "refreshing_model_status": "Actualisation du statut du modèle...",
   "released_on_date": "Publié le {date}",
   "reload_app": "Recharger l'application",
+  "reload_shortcuts": "Recharger les raccourcis",
   "reminders": "Rappels",
   "remote": "À distance",
   "remove_from_favorites": "Retirer des favoris",
@@ -1026,6 +1027,7 @@
   "short_guides_for_the_features_first_run_skips_dismissed_tips": "Guides courts pour les fonctionnalités ignorées au premier lancement. Les astuces ignorées peuvent être réaffichées ici.",
   "shortcut_for_style": "Raccourci pour {style}",
   "shortcuts": "Raccourcis",
+  "shortcuts_changed_elsewhere_reloading_replaces_your_unsaved": "Les raccourcis ont été modifiés ailleurs. Le rechargement remplace vos modifications non enregistrées.",
   "show_again": "Afficher à nouveau",
   "show_less": "Afficher moins",
   "show_menu_bar_icon": "Afficher l'icône de la barre de menus",
@@ -1049,6 +1051,7 @@
   "snoozed_until_time_minutes_plural_one_min_left_other_min_lef": "En pause jusqu'à {time} ({minutes, plural, one {# min restante} other {# min restantes}}).",
   "software_update": "Mise à jour logicielle",
   "some_app_icon_assets_could_not_be_copied": "Certaines icônes d'application n'ont pas pu être copiées.",
+  "some_language_changes_may_already_be_saved": "Certaines modifications de langue ont peut-être déjà été enregistrées.",
   "some_local_transcription_model_files_could_not_be_copied": "Certains fichiers de modèles locaux de transcription n'ont pas pu être copiés.",
   "some_saved_audio_recordings_could_not_be_copied": "Certains enregistrements audio n'ont pas pu être copiés.",
   "something_went_wrong": "Une erreur s'est produite :",
@@ -1399,6 +1402,5 @@
   "your_profile_your_sign_in_and_your_account": "Votre profil, votre connexion et votre compte.",
   "your_recording_is_sent_to_provider_in_pieces_as_you_pause_an": "Votre enregistrement est envoyé à {provider} par morceaux pendant vos pauses, et le reste une fois que vous vous arrêtez. L’audio déjà envoyé ne peut pas être récupéré.",
   "your_saved_recordings_and_history_were_removed_but_mausvoice": "Vos enregistrements et votre historique ont été supprimés, mais mausVoice n’a pas pu accéder au stockage de cet ordinateur : certains réglages peuvent donc subsister. Vérifiez que l’application est autorisée à stocker des données, puis réessayez.",
-  "your_style_shortcuts_changed_in_another_window_review_them_a": "Vos raccourcis de style ont changé dans une autre fenêtre. Vérifiez-les et enregistrez à nouveau.",
   "your_voquill_profile_was_imported_into_mausvoice": "Votre profil Voquill a été importé dans mausVoice."
 }

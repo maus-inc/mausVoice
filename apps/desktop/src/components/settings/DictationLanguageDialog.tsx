@@ -52,7 +52,12 @@ import { getDetectedSystemLocale, getMyUser } from "../../utils/user.utils";
 import { HotKey } from "../common/HotKey";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
 import { shortcutRetryButtonSx } from "../common/shortcut-retry.styles";
-import { saveDictationLanguageSettings } from "./save-dictation-language-settings";
+import {
+  DictationHotkeyActivationError,
+  saveDictationLanguageSettings,
+} from "./save-dictation-language-settings";
+import { ShortcutGroupConflictAlert } from "./ShortcutGroupConflictAlert";
+import { useShortcutConflictRecovery } from "./useShortcutConflictRecovery";
 
 type DictationLanguageRowProps = {
   language: string;
@@ -196,6 +201,7 @@ const useLanguageDraft = (open: boolean) => {
   const contentRef = useRef<HTMLDivElement>(null);
   const saveInFlight = useRef(false);
   const editedDraft = useRef(false);
+  const recoveryPending = useRef(false);
   const initialLanguage = useRef(storePrimaryLanguage);
   const hotkeySnapshot = useRef<Hotkey[] | null>(null);
 
@@ -203,24 +209,15 @@ const useLanguageDraft = (open: boolean) => {
     if (open && hotkeysStatus === "idle") void loadHotkeys();
   }, [open, hotkeysStatus]);
 
-  useEffect(() => {
-    if (!open) {
-      editedDraft.current = false;
-      hotkeySnapshot.current = null;
-      setHasDraft(false);
-      setSaveFailed(false);
-      return;
-    }
-    // A dialog opened during a refresh must not snapshot the retained (or
-    // empty) map as though it were the completed list. Once editing has begun,
-    // keep that draft and its original snapshot across later refreshes so the
-    // transaction can detect a conflicting change rather than discard edits.
-    if (hotkeysStatus !== "success" || editedDraft.current) return;
+  const resetDraft = useCallback(() => {
     const state = getAppState();
     const primaryLanguage =
       getMyUser(state)?.preferredLanguage ?? getDetectedSystemLocale();
     initialLanguage.current = primaryLanguage;
-    hotkeySnapshot.current = Object.values(state.hotkeyById);
+    hotkeySnapshot.current = Object.values(state.hotkeyById).map((hotkey) => ({
+      ...hotkey,
+      keys: [...hotkey.keys],
+    }));
     setRows([
       {
         rowId: createId(),
@@ -234,7 +231,29 @@ const useLanguageDraft = (open: boolean) => {
       })),
     ]);
     setHasDraft(true);
-  }, [open, hotkeysStatus]);
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      editedDraft.current = false;
+      recoveryPending.current = false;
+      hotkeySnapshot.current = null;
+      setHasDraft(false);
+      setSaveFailed(false);
+      return;
+    }
+    // Focusing a recorder starts an edit before the first key arrives. Keep
+    // its row identity and original transaction baseline through a refresh.
+    if (hasDraft && getAppState().isRecordingHotkey) editedDraft.current = true;
+    // Only an explicit conflict reload replaces an edited draft.
+    if (
+      hotkeysStatus !== "success" ||
+      editedDraft.current ||
+      recoveryPending.current
+    )
+      return;
+    resetDraft();
+  }, [open, hotkeysStatus, resetDraft]);
 
   return {
     storePrimaryLanguage,
@@ -243,6 +262,7 @@ const useLanguageDraft = (open: boolean) => {
     hasDraft,
     hotkeysStatus,
     editedDraft,
+    recoveryPending,
     isSaving,
     setIsSaving,
     saveFailed,
@@ -251,8 +271,213 @@ const useLanguageDraft = (open: boolean) => {
     saveInFlight,
     initialLanguage,
     hotkeySnapshot,
+    resetDraft,
   };
 };
+
+const saveLanguageDraft = async (
+  draft: ReturnType<typeof useLanguageDraft>,
+  hasConflict: boolean,
+  markConflict: () => void,
+) => {
+  const {
+    rows,
+    hasDraft,
+    storePrimaryLanguage,
+    initialLanguage,
+    hotkeySnapshot,
+    editedDraft,
+    recoveryPending,
+    saveInFlight,
+    setIsSaving,
+    setSaveFailed,
+    contentRef,
+  } = draft;
+  if (
+    saveInFlight.current ||
+    hasConflict ||
+    !hasDraft ||
+    getAppState().settings.hotkeysStatus === "error" ||
+    rows.length === 0
+  )
+    return;
+  // A refresh during this transaction must not replace the draft or baseline.
+  editedDraft.current = true;
+  saveInFlight.current = true;
+  setIsSaving(true);
+  try {
+    await saveDictationLanguageSettings(
+      rows,
+      storePrimaryLanguage,
+      initialLanguage.current,
+      hotkeySnapshot.current ?? undefined,
+    );
+    produceAppState((state) => {
+      state.settings.dictationLanguageDialogOpen = false;
+    });
+  } catch (error) {
+    console.error("Failed to save dictation language settings", error);
+    if (String(error).includes("DICTATION_HOTKEYS_CHANGED")) {
+      recoveryPending.current = true;
+      setSaveFailed(false);
+      markConflict();
+    } else {
+      // The database transaction may have committed before activation failed.
+      if (error instanceof DictationHotkeyActivationError) {
+        hotkeySnapshot.current = error.committedHotkeys;
+      }
+      setSaveFailed(true);
+    }
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+  } finally {
+    saveInFlight.current = false;
+    setIsSaving(false);
+  }
+};
+
+const LanguageSaveAlert = ({
+  hasConflict,
+  reloading,
+  reloadFailed,
+  reload,
+  saveFailed,
+}: {
+  hasConflict: boolean;
+  reloading: boolean;
+  reloadFailed: boolean;
+  reload: () => Promise<void>;
+  saveFailed: boolean;
+}) => {
+  if (hasConflict) {
+    return (
+      <ShortcutGroupConflictAlert
+        reloading={reloading}
+        reloadFailed={reloadFailed}
+        partialLanguageSave
+        onReload={() => void reload()}
+      />
+    );
+  }
+  if (!saveFailed) return null;
+  return (
+    <Alert
+      severity="error"
+      variant="outlined"
+      icon={false}
+      sx={{ "@media (max-height: 400px)": { py: 0.5 } }}
+    >
+      <FormattedMessage defaultMessage="Save incomplete. Some changes may be saved. Retry or check settings after closing." />
+    </Alert>
+  );
+};
+
+const LanguageHotkeyStatus = ({
+  hotkeysStatus,
+  hasConflict,
+  hasDraft,
+}: {
+  hotkeysStatus: ReturnType<typeof useLanguageDraft>["hotkeysStatus"];
+  hasConflict: boolean;
+  hasDraft: boolean;
+}) => {
+  if (hotkeysStatus === "error" && !hasConflict) {
+    return (
+      <Stack
+        direction="row"
+        spacing={2}
+        useFlexGap
+        sx={{
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+        }}
+      >
+        <Typography variant="body2" color="text.secondary" role="status">
+          <FormattedMessage defaultMessage="Could not load shortcuts" />
+        </Typography>
+        <Button
+          size="small"
+          onClick={() => void loadHotkeys()}
+          sx={{ ...shortcutRetryButtonSx, ml: "auto" }}
+        >
+          <FormattedMessage defaultMessage="Try again" />
+        </Button>
+      </Stack>
+    );
+  }
+  if (hotkeysStatus !== "error" && !hasDraft) {
+    return (
+      <Typography variant="body2" color="text.secondary" role="status">
+        <FormattedMessage defaultMessage="Loading shortcuts" />
+      </Typography>
+    );
+  }
+  return null;
+};
+
+const LanguageDraftRows = ({
+  rows,
+  disabled,
+  rowConflictLabels,
+  onLanguageChange,
+  onHotkeyChange,
+  onDelete,
+  onAdd,
+}: {
+  rows: LanguageRow[];
+  disabled: boolean;
+  rowConflictLabels: ShortcutConflictLabel[][];
+  onLanguageChange: (rowId: string, language: string) => void;
+  onHotkeyChange: (rowId: string, keys: string[]) => void;
+  onDelete: (rowId: string) => void;
+  onAdd: () => void;
+}) => (
+  <>
+    {rows.map((row, index) => (
+      <Fragment key={row.rowId}>
+        {index === 0 && (
+          <Typography
+            variant="caption"
+            sx={{ color: "text.secondary", fontWeight: 600 }}
+          >
+            <FormattedMessage defaultMessage="Primary language" />
+          </Typography>
+        )}
+        {index === 1 && (
+          <Typography
+            variant="caption"
+            sx={{ color: "text.secondary", fontWeight: 600, pt: 1 }}
+          >
+            <FormattedMessage defaultMessage="Additional languages" />
+          </Typography>
+        )}
+        <DictationLanguageRow
+          disabled={disabled}
+          index={index}
+          language={row.language}
+          hotkeyKeys={row.hotkeyKeys}
+          conflictLabels={rowConflictLabels[index] ?? []}
+          onLanguageChange={(language) => onLanguageChange(row.rowId, language)}
+          onHotkeyChange={(keys) => onHotkeyChange(row.rowId, keys)}
+          onDelete={() => onDelete(row.rowId)}
+          canDelete={rows.length > 1}
+        />
+      </Fragment>
+    ))}
+    <Button
+      variant="text"
+      startIcon={<Plus size={18} strokeWidth={1.9} />}
+      size="small"
+      onClick={onAdd}
+      disabled={disabled}
+      sx={{ alignSelf: "flex-end", py: 0.5 }}
+    >
+      <Typography variant="body2" sx={{ fontWeight: 500 }}>
+        <FormattedMessage defaultMessage="Add language" />
+      </Typography>
+    </Button>
+  </>
+);
 
 export const DictationLanguageDialog = () => {
   const titleId = useId();
@@ -260,22 +485,28 @@ export const DictationLanguageDialog = () => {
   const open = useAppStore(
     (state) => state.settings.dictationLanguageDialogOpen,
   );
+  const draft = useLanguageDraft(open);
   const {
-    storePrimaryLanguage,
     rows,
     setRows,
     hasDraft,
     hotkeysStatus,
     editedDraft,
+    recoveryPending,
     isSaving,
-    setIsSaving,
     saveFailed,
     setSaveFailed,
     contentRef,
     saveInFlight,
-    initialLanguage,
-    hotkeySnapshot,
-  } = useLanguageDraft(open);
+    resetDraft,
+  } = draft;
+  const { hasConflict, reloading, reloadFailed, markConflict, reload } =
+    useShortcutConflictRecovery(open, "dictationLanguageDialogOpen", () => {
+      editedDraft.current = false;
+      recoveryPending.current = false;
+      setSaveFailed(false);
+      resetDraft();
+    });
 
   const handleClose = () => {
     if (saveInFlight.current) return;
@@ -319,38 +550,7 @@ export const DictationLanguageDialog = () => {
     ]);
   };
 
-  const handleSave = async () => {
-    if (
-      saveInFlight.current ||
-      !hasDraft ||
-      getAppState().settings.hotkeysStatus === "error" ||
-      rows.length === 0
-    )
-      return;
-    // A refresh completing while this transaction is pending must not replace
-    // the draft or its expected snapshot, including after a partial failure.
-    editedDraft.current = true;
-    saveInFlight.current = true;
-    setIsSaving(true);
-    try {
-      await saveDictationLanguageSettings(
-        rows,
-        storePrimaryLanguage,
-        initialLanguage.current,
-        hotkeySnapshot.current ?? undefined,
-      );
-      produceAppState((draft) => {
-        draft.settings.dictationLanguageDialogOpen = false;
-      });
-    } catch (error) {
-      console.error("Failed to save dictation language settings", error);
-      setSaveFailed(true);
-      if (contentRef.current) contentRef.current.scrollTop = 0;
-    } finally {
-      saveInFlight.current = false;
-      setIsSaving(false);
-    }
-  };
+  const handleSave = () => saveLanguageDraft(draft, hasConflict, markConflict);
 
   // The dictate row the save rewrites, by the save's own id-ordered rule. A
   // primitive selector keeps this stable across store ticks.
@@ -368,8 +568,6 @@ export const DictationLanguageDialog = () => {
     languageRowLabel,
     ownsDictationBinding,
   );
-
-  const canDelete = rows.length > 1;
 
   return (
     <Dialog
@@ -398,20 +596,19 @@ export const DictationLanguageDialog = () => {
         ref={contentRef}
         dividers
         sx={
-          saveFailed ? { "@media (max-height: 400px)": { pt: 1 } } : undefined
+          saveFailed || hasConflict
+            ? { "@media (max-height: 400px)": { pt: 1 } }
+            : undefined
         }
       >
         <Stack spacing={1}>
-          {saveFailed && (
-            <Alert
-              severity="error"
-              variant="outlined"
-              icon={false}
-              sx={{ "@media (max-height: 400px)": { py: 0.5 } }}
-            >
-              <FormattedMessage defaultMessage="Save incomplete. Some changes may be saved. Retry or check settings after closing." />
-            </Alert>
-          )}
+          <LanguageSaveAlert
+            hasConflict={hasConflict}
+            reloading={reloading}
+            reloadFailed={reloadFailed}
+            reload={reload}
+            saveFailed={saveFailed}
+          />
           <Typography
             aria-hidden
             variant="body2"
@@ -423,84 +620,21 @@ export const DictationLanguageDialog = () => {
           >
             <FormattedMessage defaultMessage="Configure multiple dictation languages with hotkeys." />
           </Typography>
-          {hotkeysStatus === "error" && (
-            <Stack
-              direction="row"
-              spacing={2}
-              useFlexGap
-              sx={{
-                alignItems: "center",
-                justifyContent: "space-between",
-                flexWrap: "wrap",
-              }}
-            >
-              <Typography variant="body2" color="text.secondary" role="status">
-                <FormattedMessage defaultMessage="Could not load shortcuts" />
-              </Typography>
-              <Button
-                size="small"
-                onClick={() => void loadHotkeys()}
-                sx={{ ...shortcutRetryButtonSx, ml: "auto" }}
-              >
-                <FormattedMessage defaultMessage="Try again" />
-              </Button>
-            </Stack>
-          )}
-          {hotkeysStatus !== "error" && !hasDraft && (
-            <Typography variant="body2" color="text.secondary" role="status">
-              <FormattedMessage defaultMessage="Loading shortcuts" />
-            </Typography>
-          )}
-          {hotkeysStatus !== "error" && hasDraft && (
-            <>
-              {rows.map((row, index) => (
-                <Fragment key={row.rowId}>
-                  {index === 0 && (
-                    <Typography
-                      variant="caption"
-                      sx={{ color: "text.secondary", fontWeight: 600 }}
-                    >
-                      <FormattedMessage defaultMessage="Primary language" />
-                    </Typography>
-                  )}
-                  {index === 1 && (
-                    <Typography
-                      variant="caption"
-                      sx={{ color: "text.secondary", fontWeight: 600, pt: 1 }}
-                    >
-                      <FormattedMessage defaultMessage="Additional languages" />
-                    </Typography>
-                  )}
-                  <DictationLanguageRow
-                    disabled={isSaving}
-                    index={index}
-                    language={row.language}
-                    hotkeyKeys={row.hotkeyKeys}
-                    conflictLabels={rowConflictLabels[index] ?? []}
-                    onLanguageChange={(lang) =>
-                      handleLanguageChange(row.rowId, lang)
-                    }
-                    onHotkeyChange={(keys) =>
-                      handleHotkeyChange(row.rowId, keys)
-                    }
-                    onDelete={() => handleDelete(row.rowId)}
-                    canDelete={canDelete}
-                  />
-                </Fragment>
-              ))}
-              <Button
-                variant="text"
-                startIcon={<Plus size={18} strokeWidth={1.9} />}
-                size="small"
-                onClick={handleAddLanguage}
-                disabled={isSaving}
-                sx={{ alignSelf: "flex-end", py: 0.5 }}
-              >
-                <Typography variant="body2" sx={{ fontWeight: 500 }}>
-                  <FormattedMessage defaultMessage="Add language" />
-                </Typography>
-              </Button>
-            </>
+          <LanguageHotkeyStatus
+            hotkeysStatus={hotkeysStatus}
+            hasConflict={hasConflict}
+            hasDraft={hasDraft}
+          />
+          {(hotkeysStatus !== "error" || hasConflict) && hasDraft && (
+            <LanguageDraftRows
+              rows={rows}
+              disabled={isSaving || hasConflict}
+              rowConflictLabels={rowConflictLabels}
+              onLanguageChange={handleLanguageChange}
+              onHotkeyChange={handleHotkeyChange}
+              onDelete={handleDelete}
+              onAdd={handleAddLanguage}
+            />
           )}
         </Stack>
       </DialogContent>
@@ -511,7 +645,9 @@ export const DictationLanguageDialog = () => {
         <Button
           variant="contained"
           onClick={() => void handleSave()}
-          disabled={isSaving || !hasDraft || hotkeysStatus === "error"}
+          disabled={
+            isSaving || hasConflict || !hasDraft || hotkeysStatus === "error"
+          }
           aria-busy={isSaving}
         >
           {isSaving ? (
