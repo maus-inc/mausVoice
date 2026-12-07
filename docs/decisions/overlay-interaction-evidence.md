@@ -54,6 +54,13 @@ a second combobox. In Edit profile, clearing the name left Save disabled. Keyboa
 shortcuts was opened and its available rows inspected in the preview, but hotkey
 capture and native global shortcuts were not exercised.
 
+In the three AI dialogs, selecting API from the initial local/off state exposed
+provider controls. The seeded OpenAI preview key reported that it could not be
+decrypted and offered re-entry; Assistant mode additionally showed its iteration
+and timeout controls. The transcription dialog initially showed device loading,
+then the preview reported no devices. No real provider key or model download was
+used, so successful connection, saving, and native device paths remain unchecked.
+
 On the History preview, the first Retranscribe dialog and Options menu both
 opened, dismissed with Escape and returned focus to their trigger. Transcription
 Details opened from the Options menu and dismissed with Escape. On Styles, both
