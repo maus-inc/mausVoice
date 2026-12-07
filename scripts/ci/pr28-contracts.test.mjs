@@ -5051,6 +5051,66 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("re-homes the cached contact on every backend, not only on the one that was fixed first", () => {
+    // A window contact is cached and refreshed on the poll clock, so a move nothing
+    // asked for -- a display change re-homing the window, an idle clamp -- leaves the
+    // cache describing the old place until the next poll, up to the parked interval.
+    // The fix is the same on all three: record the frame's origin, seed the origin the
+    // measurement belongs to, and clear the cached half when the pill has left it.
+    //
+    // This is a symmetry test, and it is here because the gap has now been found three
+    // separate times on the backend that was not being looked at: GTK had it, macOS did
+    // not; both were fixed, Windows was not. A per-backend assertion states the rule
+    // once so the fourth one cannot be missed the same way. It checks that each adapter
+    // *asks*, not what the shared predicate answers -- `stale_since_poll` and the
+    // reset's effect are covered by the shared crate's own tests.
+    const adapters = [
+      ["GTK", source.gtkPill],
+      ["macOS", source.macApp],
+      ["Windows", source.windowsPill],
+    ];
+    for (const [name, text] of adapters) {
+      assert.match(
+        text,
+        /stale_since_poll\(\)/,
+        `${name} no longer asks whether the cached contact went stale`,
+      );
+      assert.match(
+        text,
+        /note_measured_origin\(\)/,
+        `${name} no longer seeds the origin the contact was measured at`,
+      );
+      // The drag exclusion, for the reason GTK's own comment gives: the pointer's
+      // request *is* the pill's new origin, so every drag frame crosses the re-home
+      // slop, and the reset would fire on all of them.
+      assert.match(
+        text,
+        // GTK passes the answer in as a local `drag`; macOS and Windows read the
+        // state directly. Both spellings are the same exclusion.
+        /!(?:drag|state\.dragging\.get\(\))\s*&&\s*state\.boundary\.borrow\(\)\.stale_since_poll\(\)/,
+        `${name} re-homes during a drag, which would reset the contact every frame`,
+      );
+      // And the stale contact is dropped with it, or the next frame paints the old
+      // place's depth on the new one. The two backends that cache it in
+      // `boundary_window` clear it between the reset and the next poll; GTK derives
+      // the contact inside the gate and never caches it, so its reset is the whole
+      // measurement and there is nothing left to clear.
+      if (name === "GTK") {
+        assert.match(
+          text,
+          /stale_since_poll\(\)[\s\S]{0,200}?\.reset\(\)[\s\S]{0,200}?\.invalidate\(\)/,
+          `${name} re-homes without resetting and invalidating the contact`,
+        );
+      } else {
+        assert.match(
+          text,
+          /stale_since_poll\(\)[\s\S]{0,400}?boundary_window/,
+          `${name} re-homes the rig but keeps the stale cached contact`,
+        );
+      }
+    }
+  });
+
   it("registers the click region from the body, not the tightened content rect", () => {
     // A press pulls the content rect inward on the axis that gave way. A hit region
     // built from it shrinks away from the edge the pointer is on: the strip between

@@ -3499,6 +3499,11 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
     let now = drag_now();
     if state.boundary.borrow().is_due(now) {
         state.boundary.borrow().note_poll(now);
+        // The origin this measurement belongs to: `note_travel` below records the
+        // frame's origin, and pointing at it here is what lets the re-home test ask
+        // "has the pill left the place this was measured" rather than "did it move
+        // since the previous frame", which every drag frame would answer yes to.
+        state.boundary.borrow().note_measured_origin();
         // The probe is the pill widened by the approach band, not the centre point
         // it used to pass -- see `window_probe`. A point only ever returns a window
         // the pill already sits inside, and the shared crate's approach response is
@@ -3563,6 +3568,32 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
         .boundary
         .borrow()
         .note_travel(pill_rect.x, pill_rect.y, dt);
+    // The origin every frame records, and the re-home test that reads it. Both come
+    // after the poll gate, which is the order that works: the gate decides what this
+    // frame measures, and the re-home decides whether the last measurement still
+    // applies. Running the re-home first would clear the cache and then the same
+    // frame's walk would refill it from the new place, so the reset would never
+    // reach a paint.
+    //
+    // `note_travel` records the frame's origin, and the gate seeded the origin that
+    // measurement belongs to, so this compares the two. A drag is excluded: the
+    // pointer's request is applied as the pill's origin before this runs, so every
+    // drag frame moves the pill and the reset would fire on all of them -- and
+    // `reset` invalidates the poll, which would mean a walk of the window stack per
+    // frame for a contact the drag is already animating.
+    //
+    // What this catches is the move nothing asked for: `poll_display_layout` and the
+    // `WM_DISPLAYCHANGE`/`WM_DPICHANGED` paths re-home the window, and without this
+    // the cached half kept deforming the pill from the old place, at the old depth
+    // and side, until the next poll -- up to 500 ms on the parked interval. GTK and
+    // macOS re-home on the same rule.
+    if !state.dragging.get() && state.boundary.borrow().stale_since_poll() {
+        state.boundary.borrow_mut().reset();
+        state.boundary.borrow_mut().invalidate();
+        state
+            .boundary_window
+            .set(rust_pill_shared::boundary::WindowContact::NONE);
+    }
     state
         .boundary
         .borrow_mut()
