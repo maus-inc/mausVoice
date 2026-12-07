@@ -45,6 +45,25 @@ export type AiProviderSummary =
       kind: "unknown-provider";
     }
   | {
+      /**
+       * The selection is a readable provider whose key is fine, but the app
+       * cannot run this task with it: transcription only dispatches for the
+       * transcription-capable providers, and post processing only for the ones
+       * that serve generative text.
+       *
+       * This is distinct from `unknown-provider` on purpose. That state means
+       * the build cannot read the record at all; this one means it read it
+       * perfectly and the task is not one this provider performs, which is what
+       * a saved Claude key selected for transcription looks like. The row said
+       * "Configured" for this before, while the dictation quietly fell back to
+       * the local model.
+       */
+      kind: "unsupported-for-task";
+      provider: ApiKeyProvider;
+      providerName: string | null;
+      apiKey: ApiKey;
+    }
+  | {
       /** The selected key exists and cannot be unlocked. */
       kind: "needs-reentry";
       provider: ApiKeyProvider;
@@ -80,6 +99,17 @@ type AiProviderSummaryArgs = {
    * provider form table and can be read and tested without one.
    */
   providerNameOf: (provider: ApiKeyProvider) => string | null;
+  /**
+   * Whether the task this row reports on can actually run through a provider —
+   * the same question the dispatcher asks before it builds a repo. Passed in
+   * for the same reason as `providerNameOf`: the answer lives in the
+   * transcription capability set and the model-provider repos, and this
+   * resolver must not restate either.
+   *
+   * It is bound to one task rather than taking the task as an argument, so a
+   * caller cannot pair a transcription predicate with the post-processing row.
+   */
+  supportsTask: (provider: ApiKeyProvider) => boolean;
 };
 
 /**
@@ -98,6 +128,7 @@ export const resolveAiProviderSummary = ({
   selectedApiKeyId,
   apiKeyById,
   providerNameOf,
+  supportsTask,
 }: AiProviderSummaryArgs): AiProviderSummary => {
   if (apiKeysStatus !== "success") {
     return { kind: "loading" };
@@ -119,6 +150,15 @@ export const resolveAiProviderSummary = ({
   const providerName = providerNameOf(provider);
   if (providerName === null) {
     return { kind: "unknown-provider" };
+  }
+  // Capability is judged before the credential, because a credential that
+  // cannot be used for this task is not a credential problem the person can
+  // fix by re-entering the key: replacing the key leaves them in the same
+  // place. Only providers that can perform the task go on to the credential
+  // states, which is how "the key is fine" stops being mistaken for "the task
+  // will run".
+  if (!supportsTask(provider)) {
+    return { kind: "unsupported-for-task", provider, providerName, apiKey };
   }
   if (isApiKeyUsable(apiKey)) {
     return { kind: "configured", provider, providerName, apiKey };

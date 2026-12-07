@@ -23,11 +23,41 @@ const NAMES: Partial<Record<ApiKeyProvider, string>> = {
   groq: "Groq",
   gemini: "Gemini",
   ollama: "Ollama",
+  claude: "Claude",
   "openai-compatible": "OpenAI-compatible",
 };
 
 const providerNameOf = (provider: ApiKeyProvider): string | null =>
   NAMES[provider] ?? null;
+
+/**
+ * The two capability sets, written out here as the runtime states them: the
+ * transcription set mirrors `TRANSCRIPTION_CAPABLE_PROVIDERS`, and the
+ * generative set mirrors the providers whose repo builders exist. They are
+ * fixtures for the resolver, which never reads either by itself.
+ */
+const TRANSCRIBES = new Set<ApiKeyProvider>([
+  "groq",
+  "openai",
+  "deepgram",
+  "gemini",
+  "elevenlabs",
+  "openai-compatible",
+  "speaches",
+]);
+
+const GENERATES_TEXT = new Set<ApiKeyProvider>([
+  "groq",
+  "openai",
+  "gemini",
+  "ollama",
+  "openai-compatible",
+  "claude",
+]);
+
+const supportsTask =
+  (task: "transcription" | "post-processing") => (provider: ApiKeyProvider) =>
+    (task === "transcription" ? TRANSCRIBES : GENERATES_TEXT).has(provider);
 
 const resolve = (
   overrides: Partial<Parameters<typeof resolveAiProviderSummary>[0]> = {},
@@ -38,6 +68,7 @@ const resolve = (
     selectedApiKeyId: "key-1",
     apiKeyById: { "key-1": key() },
     providerNameOf,
+    supportsTask: supportsTask("transcription"),
     ...overrides,
   });
 
@@ -126,13 +157,20 @@ describe("resolveAiProviderSummary", () => {
   });
 
   it("treats a provider with a display name as readable even without a credential", () => {
-    // Ollama needs no key, so it is usable rather than incomplete.
+    // Ollama needs no key, so it is usable rather than incomplete. It also
+    // cannot transcribe, so the readable-without-a-credential case is checked
+    // on the task it actually performs.
     const ollama = key({
       provider: "ollama",
       keyFull: null,
       baseUrl: "http://localhost:11434",
     });
-    expect(resolve({ apiKeyById: { "key-1": ollama } })).toMatchObject({
+    expect(
+      resolve({
+        apiKeyById: { "key-1": ollama },
+        supportsTask: supportsTask("post-processing"),
+      }),
+    ).toMatchObject({
       kind: "configured",
       providerName: "Ollama",
     });
@@ -146,5 +184,82 @@ describe("resolveAiProviderSummary", () => {
     });
     expect(summary).toHaveProperty("apiKey.name", "Personal Deepgram");
     expect(summary).toHaveProperty("providerName", "Deepgram");
+  });
+
+  it("reports a readable provider that cannot do this task instead of Configured", () => {
+    // A Claude key is perfectly usable, and Claude cannot transcribe. The row
+    // used to say "Configured" here while `getTranscriptionPrefs` fell back to
+    // the local model, so the person was told a task would run over the API
+    // that never did.
+    const claude = key({ provider: "claude", name: "Work Claude" });
+    // Claude serves generative text and cannot transcribe, which is the real
+    // shape of this case rather than an invented predicate.
+    const summary = resolve({
+      apiKeyById: { "key-1": claude },
+      supportsTask: supportsTask("transcription"),
+    });
+
+    expect(summary).toMatchObject({
+      kind: "unsupported-for-task",
+      provider: "claude",
+      providerName: "Claude",
+    });
+    expect(summary).toHaveProperty("apiKey.name", "Work Claude");
+  });
+
+  it("judges capability before the credential, so a task mismatch outranks a bad key", () => {
+    // Re-entering the key would not fix a provider that cannot do the task, so
+    // the row must not send the person to a key form that leaves them where
+    // they started.
+    const lockedClaude = key({
+      provider: "claude",
+      keyFull: null,
+      credentialStatus: "needs_reentry",
+      credentialIssue: "decryption_failed",
+    });
+
+    expect(
+      resolve({
+        apiKeyById: { "key-1": lockedClaude },
+        supportsTask: supportsTask("transcription"),
+      }),
+    ).toMatchObject({ kind: "unsupported-for-task" });
+  });
+
+  it("accepts the same provider for one task and rejects it for the other", () => {
+    // The two tasks do not share a provider set, and the resolver must read the
+    // task it was given rather than assume one.
+    const groq = key({ provider: "groq" });
+    const common = {
+      apiKeyById: { "key-1": groq },
+      selectedApiKeyId: "key-1",
+    };
+
+    expect(
+      resolve({
+        ...common,
+        supportsTask: supportsTask("transcription"),
+      }),
+    ).toMatchObject({ kind: "configured" });
+    expect(
+      resolve({
+        ...common,
+        supportsTask: supportsTask("post-processing"),
+      }),
+    ).toMatchObject({ kind: "configured" });
+
+    const deepgram = key({ provider: "deepgram" });
+    expect(
+      resolve({
+        apiKeyById: { "key-1": deepgram },
+        supportsTask: supportsTask("transcription"),
+      }),
+    ).toMatchObject({ kind: "configured" });
+    expect(
+      resolve({
+        apiKeyById: { "key-1": deepgram },
+        supportsTask: supportsTask("post-processing"),
+      }),
+    ).toMatchObject({ kind: "unsupported-for-task" });
   });
 });
