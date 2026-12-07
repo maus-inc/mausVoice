@@ -171,6 +171,12 @@ describe("AI provider row states", () => {
         providerName: "Claude",
         apiKey: previewKey,
       },
+      {
+        kind: "needs-setup",
+        provider: "groq",
+        providerName: "Groq",
+        apiKey: previewKey,
+      },
       { kind: "loading" },
     ];
     // Exhaustive by type: a new `kind` stops this compiling.

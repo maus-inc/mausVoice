@@ -32,6 +32,17 @@ const providerKey = {
   createdAt: "2026-01-01T00:00:00.000Z",
 };
 
+const groqKey = {
+  id: "preview-groq",
+  name: "Personal Groq",
+  provider: "groq" as const,
+  keyFull: "sk-preview",
+  keySuffix: "9f2c",
+  credentialStatus: "usable" as const,
+  credentialIssue: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+};
+
 /**
  * One AI task row per state the resolver can produce.
  *
@@ -64,7 +75,7 @@ export const AI_PROVIDER_STATES: {
       kind: "needs-reentry",
       provider: "groq",
       providerName: "Groq",
-      apiKey: providerKey,
+      apiKey: groqKey,
     },
   },
   {
@@ -96,6 +107,16 @@ export const AI_PROVIDER_STATES: {
     id: "off",
     label: "off · post processing disabled",
     summary: { kind: "off" },
+  },
+  {
+    id: "needs_setup",
+    label: "needs-setup · provider + saved key but no model for the task",
+    summary: {
+      kind: "needs-setup",
+      provider: "groq",
+      providerName: "Groq",
+      apiKey: groqKey,
+    },
   },
   {
     id: "unknown_provider",
