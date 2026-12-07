@@ -138,8 +138,12 @@ const AiModelsAttentionBanner = ({
 const canTranscribe = (provider: ApiKeyProvider): boolean =>
   TRANSCRIPTION_CAPABLE_PROVIDERS.has(provider);
 
+// `getModelProviderRepo` has no case for a provider string a newer build wrote,
+// and returns undefined there rather than a repo. The resolver never asks about
+// such a provider (it reads as `unknown-provider` first), so this guard is the
+// second line: a predicate that throws must not take the whole page down.
 const canGenerateText = (provider: ApiKeyProvider): boolean =>
-  getModelProviderRepo(provider).supportsGenerativeTextModels;
+  getModelProviderRepo(provider)?.supportsGenerativeTextModels === true;
 
 const summariseTranscription = (state: AppState): AiProviderSummary =>
   resolveAiProviderSummary({

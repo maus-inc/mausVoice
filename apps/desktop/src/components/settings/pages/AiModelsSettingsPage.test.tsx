@@ -540,6 +540,30 @@ describe("AiModelsSettingsPage", () => {
     expect(postProcessing.textContent).toContain("cannot do this task");
   });
 
+  it("renders a key written by a newer build instead of taking the page down", () => {
+    // `getProviderRepo` has no case for a provider string this build does not
+    // ship, so the capability predicate is one `undefined` away from throwing
+    // during render. A downgrade, or a record written by a newer version, is
+    // exactly the input the unknown-provider state exists for, so the row has
+    // to survive it rather than blank the page.
+    setKeys([
+      makeKey({
+        id: "key-future",
+        provider: "a-provider-from-a-newer-build" as ApiKey["provider"],
+      }),
+    ]);
+    setTranscription("api", "key-future");
+    setPostProcessing("api", "key-future");
+    render();
+
+    expect(rowOf("ai_transcription").textContent).toContain(
+      "Unsupported provider",
+    );
+    expect(rowOf("ai_post_processing").textContent).toContain(
+      "Unsupported provider",
+    );
+  });
+
   it("names an explicitly chosen key even when a personal default exists", () => {
     // The personal-default rules may only fill in a selection the person has
     // not made. A key someone picked themselves is what the row reports.

@@ -176,6 +176,31 @@ describe("resolveAiProviderSummary", () => {
     });
   });
 
+  it("never asks for capability on a provider this build cannot read", () => {
+    // The page's post-processing predicate calls `getModelProviderRepo`, which
+    // returns undefined for a provider string it has no case for. Judging
+    // capability before the display name would therefore throw on exactly the
+    // record the unknown-provider state exists to survive — a downgrade, or a
+    // row written by a newer build. The precedence is what keeps that safe, so
+    // it is asserted rather than left implicit.
+    let asked = 0;
+    const summary = resolve({
+      apiKeyById: {
+        "key-1": key({ provider: "a-newer-build" as ApiKeyProvider }),
+      },
+      providerNameOf: () => null,
+      supportsTask: () => {
+        asked += 1;
+        throw new Error(
+          "capability must not be probed for an unreadable provider",
+        );
+      },
+    });
+
+    expect(summary).toEqual({ kind: "unknown-provider" });
+    expect(asked).toBe(0);
+  });
+
   it("carries the record through so a row can name the key", () => {
     const summary = resolve({
       apiKeyById: {
