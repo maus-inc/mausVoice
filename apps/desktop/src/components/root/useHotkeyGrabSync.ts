@@ -7,6 +7,7 @@ import {
   canRestoreRecordingGrabs,
   canSyncLoadedHotkeys,
 } from "../../utils/hotkey-sync-readiness";
+import { hasPendingOptimisticHotkeyWrites } from "../../utils/hotkey-write-queue";
 import {
   removeRecordingGrabsFromNative,
   restoreRecordingGrabsFromNative,
@@ -47,20 +48,25 @@ export const useHotkeyGrabSync = (isMainWindow: boolean): void => {
             console.warn("[AppSideEffects] hotkey sync failed", error);
         });
       } else {
+        const mayUsePendingCandidate = () =>
+          getAppState().settings.hotkeysStatus === "success" &&
+          hasPendingOptimisticHotkeyWrites();
         const shouldRestore = () =>
           active &&
           canRestoreRecordingGrabs(generation) &&
-          getAppState().settings.hotkeysStatus !== "success";
+          (getAppState().settings.hotkeysStatus !== "success" ||
+            mayUsePendingCandidate());
         if (shouldRestore()) {
-          void restoreRecordingGrabsFromNative(shouldRestore).catch(
-            (error: unknown) => {
-              if (shouldRestore())
-                console.warn(
-                  "[AppSideEffects] recording grab restore failed",
-                  error,
-                );
-            },
-          );
+          void restoreRecordingGrabsFromNative(
+            shouldRestore,
+            mayUsePendingCandidate,
+          ).catch((error: unknown) => {
+            if (shouldRestore())
+              console.warn(
+                "[AppSideEffects] recording grab restore failed",
+                error,
+              );
+          });
         }
       }
     };
@@ -90,7 +96,15 @@ export const useHotkeyGrabSync = (isMainWindow: boolean): void => {
           );
         }
       }
-      push();
+      // A successful repository read schedules its own guarded native sync so
+      // callers outside this subscriber retain activation-failure reporting.
+      // Do not enqueue a second identical push for that same publication.
+      const publishedByLoad =
+        previous.settings.hotkeysStatus === "loading" &&
+        previous.settings.hotkeysRequestId !== null &&
+        state.settings.hotkeysStatus === "success" &&
+        state.settings.hotkeysRequestId === null;
+      if (!publishedByLoad) push();
     });
     return () => {
       active = false;

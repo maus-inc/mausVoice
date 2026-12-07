@@ -123,6 +123,8 @@ export const saveDictationLanguageSettings = async (
   initialLanguage = currentLanguage,
   /** The group the dialog's rows were drafted from, read when it opened. */
   snapshot?: Hotkey[],
+  /** An explicit edit must join the user queue even if the live value matches. */
+  writePrimaryLanguage = false,
 ): Promise<void> => {
   const [primary, ...additional] = rows;
   if (!primary) throw new Error("A primary dictation language is required.");
@@ -142,7 +144,7 @@ export const saveDictationLanguageSettings = async (
 
   await withLocalDataWrite((lease) =>
     enqueueHotkeyWrite(async () => {
-      if (primary.language !== currentLanguage) {
+      if (writePrimaryLanguage || primary.language !== currentLanguage) {
         await setPreferredLanguage(primary.language, lease, {
           showErrorToast: false,
         });
@@ -151,6 +153,7 @@ export const saveDictationLanguageSettings = async (
       // later step failed. Retrying must refresh tones even if the store now
       // already reflects the requested language.
       if (
+        writePrimaryLanguage ||
         primary.language !== currentLanguage ||
         primary.language !== initialLanguage
       ) {

@@ -1,4 +1,5 @@
 import { getAppState } from "../store";
+import { hasPendingOptimisticHotkeyWrites } from "./hotkey-write-queue";
 import {
   getLocalDataClearGeneration,
   isLocalDataClearRequested,
@@ -15,7 +16,8 @@ const hasNativeStrategy = (): boolean => getAppState().hotkeyStrategy !== null;
 export const canSyncLoadedHotkeys = (clearGeneration: number): boolean =>
   sameClearGeneration(clearGeneration) &&
   hasNativeStrategy() &&
-  getAppState().settings.hotkeysStatus === "success";
+  getAppState().settings.hotkeysStatus === "success" &&
+  !hasPendingOptimisticHotkeyWrites();
 
 /** Keep both checks tied to the same clear generation, even across awaits. */
 export const createLoadedHotkeySyncScope = () => {

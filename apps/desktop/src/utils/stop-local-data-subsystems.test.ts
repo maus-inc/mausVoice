@@ -1,7 +1,10 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 const invoke = vi.hoisted(() => vi.fn());
-vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()),
+  invoke,
+}));
 
 import {
   beginNativeRecording,
@@ -38,9 +41,12 @@ it("waits for the keyboard listener before stopping recording", async () => {
       : Promise.resolve(new ArrayBuffer(4)),
   );
   const stopping = stopLocalDataSubsystems();
+  await vi.waitFor(() => expect(release).toBeDefined());
   expect(invoke.mock.calls.map(([command]) => command)).toEqual([
     "recording_generation",
     "start_recording",
+    "sync_hotkey_combos",
+    "sync_compositor_hotkeys",
     "stop_key_listener",
   ]);
   release();
@@ -48,6 +54,8 @@ it("waits for the keyboard listener before stopping recording", async () => {
   expect(invoke.mock.calls.map(([command]) => command)).toEqual([
     "recording_generation",
     "start_recording",
+    "sync_hotkey_combos",
+    "sync_compositor_hotkeys",
     "stop_key_listener",
     "stop_recording",
     "acknowledge_recording",
@@ -66,11 +74,30 @@ it("attempts recording stop even when the listener fails and reports failure", a
   expect(invoke.mock.calls.map(([command]) => command)).toEqual([
     "recording_generation",
     "start_recording",
+    "sync_hotkey_combos",
+    "sync_compositor_hotkeys",
     "stop_key_listener",
     "stop_recording",
     "acknowledge_recording",
   ]);
 });
+
+it.each(["sync_hotkey_combos", "sync_compositor_hotkeys"] as const)(
+  "still stops both subsystems when %s cleanup fails",
+  async (failedCommand) => {
+    await startRecording();
+    const failure = new Error("grab cleanup failed");
+    invoke.mockImplementation((command: string) =>
+      command === failedCommand ? Promise.reject(failure) : Promise.resolve(),
+    );
+    await expect(stopLocalDataSubsystems()).rejects.toBe(failure);
+    const commands = invoke.mock.calls.map(([command]) => command);
+    expect(commands).toContain("sync_hotkey_combos");
+    expect(commands).toContain("sync_compositor_hotkeys");
+    expect(commands).toContain("stop_key_listener");
+    expect(commands).toContain("stop_recording");
+  },
+);
 
 it("discards the failed stop's admission and reports the original error", async () => {
   await startRecording();

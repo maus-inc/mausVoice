@@ -1,9 +1,13 @@
 import { expect, it } from "vitest";
 import {
   beginDeleteOrder,
+  beginOnboardingHotkeyWrite,
+  beginShortcutBaseline,
   deleteRestoreIndex,
   endDeleteOrder,
+  endShortcutBaseline,
   enqueueHotkeyWrite,
+  finishOnboardingHotkeyWrite,
 } from "./hotkey-write-queue";
 
 it("continues later shortcut writes after a rejected write", async () => {
@@ -15,9 +19,18 @@ it("continues later shortcut writes after a rejected write", async () => {
   await expect(second).resolves.toBe("saved");
 });
 
+const beginDelete = (id: string, ids: string[]) => {
+  beginShortcutBaseline(id, undefined);
+  beginDeleteOrder(id, ids, ids);
+};
+const endDelete = (id: string) => {
+  endShortcutBaseline(id);
+  endDeleteOrder();
+};
+
 it("places a failed delete after its surviving predecessor", () => {
-  beginDeleteOrder(["p", "a", "b"]);
-  beginDeleteOrder(["p", "b"]);
+  beginDelete("a", ["p", "a", "b"]);
+  beginDelete("b", ["p", "b"]);
   // a comes back first, into the list both deletes left behind.
   const afterA = ["p"];
   const atA = deleteRestoreIndex(afterA, "a");
@@ -27,30 +40,48 @@ it("places a failed delete after its surviving predecessor", () => {
   const atB = deleteRestoreIndex(afterA, "b");
   afterA.splice(atB, 0, "b");
   expect(afterA).toEqual(["p", "a", "b"]);
-  endDeleteOrder();
-  endDeleteOrder();
+  endDelete("a");
+  endDelete("b");
 });
 
 it("does not resurrect a delete that succeeded", () => {
-  beginDeleteOrder(["p", "a", "b"]);
-  beginDeleteOrder(["p", "b"]);
-  endDeleteOrder(); // a really went
+  beginDelete("a", ["p", "a", "b"]);
+  beginDelete("b", ["p", "b"]);
+  endDelete("a"); // a really went
   const ids = ["p"];
   ids.splice(deleteRestoreIndex(ids, "b"), 0, "b");
   expect(ids).toEqual(["p", "b"]);
-  endDeleteOrder();
+  endDelete("b");
 });
 
 it("keeps rows added while the deletes were in flight", () => {
-  beginDeleteOrder(["p", "a"]);
+  beginDelete("a", ["p", "a"]);
   const ids = ["p", "new"];
   ids.splice(deleteRestoreIndex(ids, "a"), 0, "a");
   expect(ids).toEqual(["p", "a", "new"]);
-  endDeleteOrder();
+  endDelete("a");
+});
+
+it("retains the delete order until a later write for the row settles", () => {
+  beginDelete("a", ["a", "b"]);
+  beginShortcutBaseline("a", undefined);
+  endDelete("a");
+  expect(deleteRestoreIndex(["b"], "a")).toBe(0);
+  endShortcutBaseline("a");
+  expect(deleteRestoreIndex(["b"], "a")).toBe(1);
+});
+
+it("retains the delete order across an overlapping onboarding write", () => {
+  beginDelete("a", ["a", "b"]);
+  beginOnboardingHotkeyWrite("a", undefined);
+  endDelete("a");
+  expect(deleteRestoreIndex(["b"], "a")).toBe(0);
+  finishOnboardingHotkeyWrite("a");
+  expect(deleteRestoreIndex(["b"], "a")).toBe(1);
 });
 
 it("falls back to the end once the run of deletes is over", () => {
-  beginDeleteOrder(["p", "a"]);
-  endDeleteOrder();
+  beginDelete("a", ["p", "a"]);
+  endDelete("a");
   expect(deleteRestoreIndex(["p"], "a")).toBe(1);
 });

@@ -1,4 +1,5 @@
 import type { Hotkey } from "@maus-inc/types";
+import type { AppState } from "../state/app.state";
 
 let queue: Promise<void> = Promise.resolve();
 let writeRevision = 0;
@@ -15,6 +16,8 @@ export const markOptimisticHotkeyWrite = (action: string, id?: string) => {
   optimisticRevisions.set(action, (optimisticRevisions.get(action) ?? 0) + 1);
   const pending = id === undefined ? undefined : onboardingWrites.get(id);
   if (pending) pending.revision += 1;
+  const shortcut = id === undefined ? undefined : shortcutBaselines.get(id);
+  if (shortcut) shortcut.revision += 1;
 };
 
 export const optimisticHotkeyRevision = (prefix: string) =>
@@ -40,9 +43,15 @@ export const enqueueHotkeyWrite = <T>(write: () => Promise<T>): Promise<T> => {
 // restores this rather than the store's current value: after two failed saves
 // in a row the store holds the first unsaved edit, and restoring that would
 // leave a binding on screen that never reached disk.
+type HotkeyOrder = { listed: string[]; stored: string[] };
 const shortcutBaselines = new Map<
   string,
-  { value: Hotkey | undefined; pending: number }
+  {
+    value: Hotkey | undefined;
+    pending: number;
+    revision: number;
+    deleteOrder?: HotkeyOrder;
+  }
 >();
 
 // The row order before the current run of deletes began, and how many are still
@@ -50,13 +59,24 @@ const shortcutBaselines = new Map<
 // shifted, so a failed delete cannot use its own index to find its place: two
 // deletes issued together would come back in the wrong order. The baseline is
 // shared by the whole run and dropped once the last delete settles.
-let deleteOrderBaseline: string[] | undefined;
+let deleteOrderBaseline: HotkeyOrder | undefined;
 let pendingDeletes = 0;
 
-/** Join the run of deletes, seeding the order from the list they started from. */
-export const beginDeleteOrder = (ids: string[]): void => {
-  if (pendingDeletes === 0) deleteOrderBaseline = [...ids];
+/** Join the run, retaining both UI order and native binding order. */
+export const beginDeleteOrder = (
+  id: string,
+  ids: string[],
+  storedIds: string[],
+): void => {
+  if (pendingDeletes === 0)
+    deleteOrderBaseline = { listed: [...ids], stored: [...storedIds] };
   pendingDeletes += 1;
+  const entry = shortcutBaselines.get(id);
+  // A later save for this id may be the operation that finally rolls it back.
+  if (entry && !entry.deleteOrder) entry.deleteOrder = deleteOrderBaseline;
+  const onboarding = onboardingWrites.get(id);
+  if (onboarding && !onboarding.deleteOrder)
+    onboarding.deleteOrder = deleteOrderBaseline;
 };
 
 /** Leave the run; the next delete seeds a fresh order. */
@@ -83,12 +103,42 @@ const restoreAnchor = (
   return after === undefined ? ids.length : ids.indexOf(after);
 };
 
-export const deleteRestoreIndex = (ids: string[], id: string): number => {
-  const baseline = deleteOrderBaseline;
+const getDeleteOrder = (id: string): HotkeyOrder | undefined =>
+  shortcutBaselines.get(id)?.deleteOrder ??
+  onboardingWrites.get(id)?.deleteOrder;
+
+export const deleteRestoreIndex = (
+  ids: string[],
+  id: string,
+  order: "listed" | "stored" = "listed",
+): number => {
+  const baseline = getDeleteOrder(id)?.[order];
   if (!baseline) return ids.length;
   const was = baseline.indexOf(id);
   if (was < 0) return ids.length;
   return restoreAnchor(baseline, ids, was);
+};
+
+/** Restore both UI and bridge order without replacing a newer pending edit. */
+export const restoreShortcutOrder = (draft: AppState, id: string): void => {
+  const current = draft.hotkeyById[id];
+  if (!current || !getDeleteOrder(id)) return;
+  const ids = draft.settings.hotkeyIds.filter((hid) => hid !== id);
+  ids.splice(deleteRestoreIndex(ids, id), 0, id);
+  draft.settings.hotkeyIds = ids;
+  const entries = Object.entries(draft.hotkeyById).filter(
+    ([hid]) => hid !== id,
+  );
+  entries.splice(
+    deleteRestoreIndex(
+      entries.map(([hid]) => hid),
+      id,
+      "stored",
+    ),
+    0,
+    [id, current],
+  );
+  draft.hotkeyById = Object.fromEntries(entries);
 };
 
 /** Join the run of writes for a binding, seeding it from the durable value. */
@@ -101,8 +151,20 @@ export const beginShortcutBaseline = (
     entry.pending += 1;
     return;
   }
-  shortcutBaselines.set(id, { value: current, pending: 1 });
+  // Another editor may already have published an optimistic value for this
+  // id. Share its durable baseline instead of treating that value as saved.
+  const onboarding = onboardingWrites.get(id);
+  shortcutBaselines.set(id, {
+    value: onboarding ? onboarding.saved : current,
+    pending: 1,
+    revision: 0,
+    deleteOrder: onboarding?.deleteOrder,
+  });
 };
+
+/** Invalidate a settings rollback when any editor publishes a newer value. */
+export const shortcutBaselineRevision = (id: string): number | undefined =>
+  shortcutBaselines.get(id)?.revision;
 
 /** What the binding last held on disk, for a write that has to be undone. */
 export const shortcutBaseline = (id: string): Hotkey | undefined =>
@@ -150,10 +212,19 @@ export const endShortcutBaseline = (id: string): void => {
 // outlive a component or a store reset. It is not persisted or UI state.
 const onboardingWrites = new Map<
   string,
-  { count: number; revision: number; saved: Hotkey | undefined }
+  {
+    count: number;
+    revision: number;
+    saved: Hotkey | undefined;
+    deleteOrder?: HotkeyOrder;
+  }
 >();
 let pendingOnboardingWrites = 0;
 let onboardingNeedsSync = false;
+
+/** The live store may contain optimistic rows until every write settles. */
+export const hasPendingOptimisticHotkeyWrites = (): boolean =>
+  shortcutBaselines.size > 0 || pendingOnboardingWrites > 0;
 
 export const beginOnboardingHotkeyWrite = (
   id: string,
@@ -162,7 +233,8 @@ export const beginOnboardingHotkeyWrite = (
   const pending = onboardingWrites.get(id) ?? {
     count: 0,
     revision: 0,
-    saved: previous,
+    saved: shortcutBaselines.has(id) ? shortcutBaseline(id) : previous,
+    deleteOrder: shortcutBaselines.get(id)?.deleteOrder,
   };
   pending.count += 1;
   pendingOnboardingWrites += 1;

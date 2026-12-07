@@ -1,21 +1,22 @@
 import { invoke } from "@tauri-apps/api/core";
+import { clearNativeHotkeyGrabs } from "./keyboard.utils";
 import { stopNativeRecordingForTeardown } from "./native-recording-session";
 
-/** Stop the listener before the recorder, while attempting both on failure. */
+/** Clear grabs and stop both subsystems, reporting the first failure. */
 export const stopLocalDataSubsystems = async (): Promise<void> => {
-  let listenerFailure: unknown;
-  let listenerFailed = false;
-  try {
-    await invoke("stop_key_listener");
-  } catch (error) {
-    listenerFailed = true;
-    listenerFailure = error;
+  let failure: unknown;
+  let failed = false;
+  for (const stop of [
+    clearNativeHotkeyGrabs,
+    () => invoke("stop_key_listener"),
+    stopNativeRecordingForTeardown,
+  ]) {
+    try {
+      await stop();
+    } catch (error) {
+      if (!failed) failure = error;
+      failed = true;
+    }
   }
-
-  try {
-    await stopNativeRecordingForTeardown();
-  } catch (error) {
-    if (!listenerFailed) throw error;
-  }
-  if (listenerFailed) throw listenerFailure;
+  if (failed) throw failure;
 };

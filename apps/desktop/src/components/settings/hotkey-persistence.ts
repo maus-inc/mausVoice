@@ -3,25 +3,33 @@ import { useIntl } from "react-intl";
 import type { Hotkey } from "@maus-inc/types";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import { getHotkeyRepo } from "../../repos";
+import type { AppState } from "../../state/app.state";
 import { produceAppState, useAppStore } from "../../store";
 import { upsertHotkey } from "../../utils/app.utils";
 import { createId } from "../../utils/id.utils";
 import {
   beginDeleteOrder,
   beginShortcutBaseline,
-  deleteRestoreIndex,
   endDeleteOrder,
   endShortcutBaseline,
   enqueueHotkeyWrite,
+  hasPendingOptimisticHotkeyWrites,
   isLastShortcutWrite,
   markOptimisticHotkeyWrite,
+  restoreShortcutOrder,
   setShortcutBaseline,
   setOnboardingSavedHotkey,
   shortcutBaseline,
+  shortcutBaselineRevision,
 } from "../../utils/hotkey-write-queue";
 import { beginLocalDataWrite } from "../../utils/local-data-write-gate";
 import { createLoadedHotkeySyncScope } from "../../utils/hotkey-sync-readiness";
 import { syncHotkeyCombosToNative } from "../../utils/keyboard.utils";
+
+const restoreDurableShortcut = (draft: AppState, durable: Hotkey): void => {
+  upsertHotkey(draft, durable);
+  restoreShortcutOrder(draft, durable.id);
+};
 
 /**
  * The durable write path a shortcut row uses: save a binding, delete one, and
@@ -48,13 +56,18 @@ export const useHotkeyPersistence = (actionName: string) => {
   const activationInFlight = useRef(false);
 
   const synchronizeSavedHotkeys = async () => {
+    // The last settling optimistic writer will synchronize the stable map.
+    if (hasPendingOptimisticHotkeyWrites()) return;
     const scope = createLoadedHotkeySyncScope();
     try {
       const activated = await syncHotkeyCombosToNative(scope.shouldSync);
-      if (!activated && scope.hasAuthority()) {
-        throw new Error(
-          "Shortcut activation was deferred while shortcuts reloaded.",
-        );
+      if (!activated) {
+        if (scope.hasAuthority() && !hasPendingOptimisticHotkeyWrites()) {
+          throw new Error(
+            "Shortcut activation was deferred while shortcuts reloaded.",
+          );
+        }
+        return;
       }
       if (scope.hasAuthority()) setActivationFailed(false);
     } catch (error) {
@@ -93,6 +106,7 @@ export const useHotkeyPersistence = (actionName: string) => {
     );
     try {
       markOptimisticHotkeyWrite(newValue.actionName, newValue.id);
+      const revision = shortcutBaselineRevision(newValue.id);
       produceAppState(
         (draft) => upsertHotkey(draft, newValue),
         releaseWrite.lease,
@@ -102,13 +116,21 @@ export const useHotkeyPersistence = (actionName: string) => {
           await getHotkeyRepo().saveHotkey(newValue, releaseWrite.lease);
           setShortcutBaseline(newValue.id, newValue);
           setOnboardingSavedHotkey(newValue.id, newValue);
-          await synchronizeSavedHotkeys();
+          // A prior optimistic delete may have reinserted this row at the end.
+          // Preserve its original bridge priority even if this save succeeded.
+          produceAppState(
+            (draft) => restoreShortcutOrder(draft, newValue.id),
+            releaseWrite.lease,
+          );
         } catch (error) {
-          if (isLastShortcutWrite(newValue.id)) {
+          if (
+            isLastShortcutWrite(newValue.id) &&
+            shortcutBaselineRevision(newValue.id) === revision
+          ) {
             const durable = shortcutBaseline(newValue.id);
             produceAppState((draft) => {
               if (durable) {
-                upsertHotkey(draft, durable);
+                restoreDurableShortcut(draft, durable);
                 return;
               }
               Reflect.deleteProperty(draft.hotkeyById, newValue.id);
@@ -122,8 +144,11 @@ export const useHotkeyPersistence = (actionName: string) => {
           endShortcutBaseline(newValue.id);
         }
       });
+      await synchronizeSavedHotkeys();
       return true;
     } catch (error) {
+      // Rollback also needs a final push if a prior IPC was already in flight.
+      await synchronizeSavedHotkeys();
       console.error("Failed to save hotkey", error);
       showErrorSnackbar(
         intl.formatMessage({
@@ -152,9 +177,14 @@ export const useHotkeyPersistence = (actionName: string) => {
     // other's optimistic removal already shifted.
     const action = previous?.actionName;
     beginShortcutBaseline(id, previous);
-    beginDeleteOrder(useAppStore.getState().settings.hotkeyIds);
+    beginDeleteOrder(
+      id,
+      useAppStore.getState().settings.hotkeyIds,
+      Object.keys(useAppStore.getState().hotkeyById),
+    );
     try {
       if (action) markOptimisticHotkeyWrite(action, id);
+      const revision = shortcutBaselineRevision(id);
       produceAppState((draft) => {
         Reflect.deleteProperty(draft.hotkeyById, id);
         draft.settings.hotkeyIds = draft.settings.hotkeyIds.filter(
@@ -166,19 +196,17 @@ export const useHotkeyPersistence = (actionName: string) => {
           await getHotkeyRepo().deleteHotkey(id, releaseWrite.lease);
           setShortcutBaseline(id);
           setOnboardingSavedHotkey(id);
-          await synchronizeSavedHotkeys();
         } catch (error) {
           const durable = shortcutBaseline(id);
-          if (durable && isLastShortcutWrite(id)) {
-            produceAppState((draft) => {
-              upsertHotkey(draft, durable);
-              // Put the row back where it was. Appending it would promote the
-              // next binding to primary, so a failed delete of the first row
-              // would silently change which chord leads the action.
-              const ids = draft.settings.hotkeyIds.filter((hid) => hid !== id);
-              ids.splice(deleteRestoreIndex(ids, id), 0, id);
-              draft.settings.hotkeyIds = ids;
-            }, releaseWrite.lease);
+          if (
+            durable &&
+            isLastShortcutWrite(id) &&
+            shortcutBaselineRevision(id) === revision
+          ) {
+            produceAppState(
+              (draft) => restoreDurableShortcut(draft, durable),
+              releaseWrite.lease,
+            );
           }
           throw error;
         } finally {
@@ -186,7 +214,9 @@ export const useHotkeyPersistence = (actionName: string) => {
           endDeleteOrder();
         }
       });
+      await synchronizeSavedHotkeys();
     } catch (error) {
+      await synchronizeSavedHotkeys();
       console.error("Failed to delete hotkey", error);
       showErrorSnackbar(
         intl.formatMessage({

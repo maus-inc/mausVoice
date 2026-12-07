@@ -50,8 +50,11 @@ snapshot, an outdated preference, or a keycap raster choosing the wrong label.
    `DictationInstruction` therefore sees the configured row (or the correct
    default after a successful empty result). Once started, the router remains
    mounted during later shortcut refreshes; the instruction shows loading or
-   retry instead of claiming the previous snapshot is current. Ordinary edits
-   continue to publish optimistically, with queued persistence and rollback.
+   retry instead of claiming the previous snapshot is current. The main-window
+   dictation owner also waits for initialization and shortcuts on its first
+   mount, then stays mounted during later reinitialization so an active take is
+   not torn down. Ordinary edits continue to publish optimistically, with
+   queued persistence and rollback.
 6. The floating composer does not render the dashboard and must deliver its
    `composer-ready` handshake within 15 seconds. Its separate webview keeps the
    existing initialization gate but does not wait for the shortcut read; that
@@ -59,15 +62,22 @@ snapshot, an outdated preference, or a keycap raster choosing the wrong label.
 7. Native shortcut synchronization is independent of visual readiness. The
    main-window subscriber waits for both a successful snapshot and a known
    strategy, then resynchronizes when grab-relevant inputs change. The loader's
-   own best-effort synchronization is detached and also main-window-only.
+   own best-effort synchronization is detached and also main-window-only; the
+   subscriber defers to that push for the same successful read, avoiding a
+   duplicate. If the strategy arrives later, the subscriber handles that change.
    Automatic requests and post-save syncs recheck readiness, main-window ownership
    and the clear generation when the native queue runs and between its two
    commands. They also compare the actual native payload and strategy after each
    IPC, so a newer successful snapshot cannot make an old in-flight push look
    current. Binding order is part of the subscription fingerprint because the
-   bridge selects the first eligible chord for each action. An already dispatched
-   native command cannot be cancelled; a later successful snapshot queues a fresh
-   sync.
+   bridge selects the first eligible chord for each action. While an optimistic
+   row write is pending, complete native pushes wait for the last writer to
+   reconcile the durable or rolled-back store. Settings and onboarding share
+   durable per-ID baselines and revision guards, and restore both list and map
+   order when a deleted row returns, including when a later save succeeds. A
+   skipped activation retry does not clear an existing warning. An already
+   dispatched native command cannot be cancelled; a later stable snapshot queues
+   a fresh sync.
    If recording stops while a read is pending or failed, a removal-only task
    uses the idle payloads saved with the last native pushes, not the incomplete
    store. Listener and compositor payloads are tracked separately because one
@@ -81,9 +91,11 @@ snapshot, an outdated preference, or a keycap raster choosing the wrong label.
    restoration can reapply the last *confirmed* recording payload from the same
    clear generation and strategy, even if the refresh later fails. It never
    constructs a recording payload from an incomplete map or revives one across
-   a clear. If no previously confirmed recording payload exists, restoration
-   cannot guarantee a grab until a complete snapshot is synchronized. A native
-   activation failure is reported without discarding loaded bindings.
+   a clear. During an optimistic write with a still-successful loaded snapshot,
+   it can instead use the recording variant derived from the last successfully
+   applied idle snapshot; it never uses the pending row. Without a safe payload,
+   restoration cannot guarantee a grab until a complete snapshot is synchronized.
+   A native activation failure is reported without discarding loaded bindings.
 8. `RootSideEffects` starts dictionary, tones, application targets, tools and
    other background work after the router mounts. These are not added to the
    shortcut gate. Dashboard keycap prewarming schedules worker-only raster work
@@ -107,9 +119,15 @@ its write-queue entry. The other reachable row editors write different actions:
 `ShortcutsDialog` edits `switch-writing-style-forward` and
 `switch-writing-style-backward`, not that prefix; the assistant dialogs edit
 `agent-dictate`; and onboarding edits `dictate`. The language transaction owns
-only dictation and additional-language rows. A second style dialog cannot edit
-while its save is in flight, and secondary webviews cannot acquire write leases.
-The native expected-group comparison still rejects a conflicting style group
+only dictation and additional-language rows. A primary language not edited in
+this dialog follows the current user preference without resetting shortcut edits
+or their comparison snapshot, and is not written by Save. An explicit primary
+edit joins the separately serialized user-mutation queue even if the current
+preference happens to match: that matching value may itself be an uncommitted
+write which later rolls back. Tones are refreshed for that explicit edit too.
+A second style dialog cannot edit while its save is in flight, and secondary
+webviews cannot acquire write leases. The native expected-group comparison still
+rejects a conflicting style group
 written by another process. A future row editor for `switch-to-style:` would
 need the optimistic-publication and rollback rebasing used by the dictation
 transaction before it could safely overlap this replacement.
@@ -137,10 +155,30 @@ focused completes the rows from the current tone list and the same shortcut
 comparison snapshot. When the draft has been edited, newly visible rows also
 use that baseline rather than a newer optimistic shortcut that may not persist.
 
+## Local clear and native limitations
+
+The main-window clear gate sets its marker and generation before waiting for
+writes. Teardown then queues empty listener and compositor payloads behind any
+already-dispatched native sync, clears retained payloads, and attempts listener
+and recorder stops even if a cleanup fails. A failed teardown leaves clear
+recovery pending rather than reporting success. Empty Wayland cleanup does not
+require the trigger script that nonempty bindings need.
+
+This ordering is per renderer: the app's other webviews cannot own the guarded
+native sync, but the native IPC commands themselves do not implement a cross-
+window generation barrier. A renderer destroyed while IPC is in flight is not
+covered by this queue. Platform cleanup also has pre-existing limitations: the
+keyboard child can log stdin failures without propagating them, and some Wayland
+compositors can skip configuration or ignore reload failures. A resolved IPC is
+therefore not proof that physical grabs were removed or activated.
+
 ## Verification
 
 Deferred-promise tests exercise both initialization orders, delayed and empty
 reads, failure/retry, stale requests, timeout and late completion, restart,
 navigation after startup, edits racing reads, style-group replacement, elevation,
 clear recovery, composer independence, native-sync ownership and strategy order.
-The keycap raster itself and its existing fallback remain unchanged.
+Additional tests cover overlapping optimistic saves/deletes, mixed outcomes and
+bridge priority, activation-warning retry, explicit/untouched language intent,
+and in-flight clear IPC ordering. The keycap raster itself and its existing
+fallback remain unchanged.

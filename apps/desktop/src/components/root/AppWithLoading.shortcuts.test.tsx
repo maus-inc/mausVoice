@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   routerMounted: vi.fn(),
   routerUnmounted: vi.fn(),
+  dictationMounted: vi.fn(),
+  dictationUnmounted: vi.fn(),
   prewarm: vi.fn(),
   isMainWindow: vi.fn(() => true),
 }));
@@ -69,7 +71,15 @@ vi.mock("./LocateGestureSideEffects", () => ({
 }));
 vi.mock("./UpdateDialog", () => ({ UpdateDialog: () => null }));
 vi.mock("./MigratorSideEffects", () => ({ MigratorSideEffects: () => null }));
-vi.mock("./DictationSideEffects", () => ({ DictationSideEffects: () => null }));
+vi.mock("./DictationSideEffects", () => ({
+  DictationSideEffects: () => {
+    useEffect(() => {
+      mocks.dictationMounted();
+      return () => mocks.dictationUnmounted();
+    }, []);
+    return null;
+  },
+}));
 vi.mock("./EditWatchSideEffects", () => ({ EditWatchSideEffects: () => null }));
 vi.mock("./SessionSideEffects", () => ({ SessionSideEffects: () => null }));
 vi.mock("../../router", () => ({ default: TestRouter }));
@@ -209,10 +219,12 @@ describe("startup shortcut readiness", () => {
     expect(getAppState().settings.hotkeysStatus).toBe("success");
     expect(mocks.sync).toHaveBeenCalledOnce();
     expect(mocks.routerMounted).not.toHaveBeenCalled();
+    expect(mocks.dictationMounted).not.toHaveBeenCalled();
 
     setReady(true, false);
     expect(host.querySelector('[aria-label="Z"]')).not.toBeNull();
     expect(mocks.routerMounted).toHaveBeenCalledOnce();
+    expect(mocks.dictationMounted).toHaveBeenCalledOnce();
   });
 
   it("offers a reload when user initialization hangs, without treating the timeout as readiness", async () => {
@@ -268,6 +280,8 @@ describe("startup shortcut readiness", () => {
       });
       vi.advanceTimersByTime(29_999);
     });
+    expect(mocks.dictationMounted).toHaveBeenCalledOnce();
+    expect(mocks.dictationUnmounted).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')).toBeNull();
     act(() => vi.advanceTimersByTime(1));
     expect(host.textContent).toContain(

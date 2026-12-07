@@ -200,8 +200,12 @@ const useLanguageDraft = (open: boolean) => {
   const [saveFailed, setSaveFailed] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
   const saveInFlight = useRef(false);
-  const editedDraft = useRef(false);
-  const recoveryPending = useRef(false);
+  // These flags share the lifetime of one draft and must reset together.
+  const draftFlags = useRef({
+    edited: false,
+    editedPrimaryLanguage: false,
+    recoveryPending: false,
+  });
   const initialLanguage = useRef(storePrimaryLanguage);
   const hotkeySnapshot = useRef<Hotkey[] | null>(null);
 
@@ -214,6 +218,7 @@ const useLanguageDraft = (open: boolean) => {
     const primaryLanguage =
       getMyUser(state)?.preferredLanguage ?? getDetectedSystemLocale();
     initialLanguage.current = primaryLanguage;
+    draftFlags.current.editedPrimaryLanguage = false;
     hotkeySnapshot.current = Object.values(state.hotkeyById).map((hotkey) => ({
       ...hotkey,
       keys: [...hotkey.keys],
@@ -235,8 +240,9 @@ const useLanguageDraft = (open: boolean) => {
 
   useEffect(() => {
     if (!open) {
-      editedDraft.current = false;
-      recoveryPending.current = false;
+      draftFlags.current.edited = false;
+      draftFlags.current.editedPrimaryLanguage = false;
+      draftFlags.current.recoveryPending = false;
       hotkeySnapshot.current = null;
       setHasDraft(false);
       setSaveFailed(false);
@@ -244,25 +250,45 @@ const useLanguageDraft = (open: boolean) => {
     }
     // Focusing a recorder starts an edit before the first key arrives. Keep
     // its row identity and original transaction baseline through a refresh.
-    if (hasDraft && getAppState().isRecordingHotkey) editedDraft.current = true;
+    if (hasDraft && getAppState().isRecordingHotkey)
+      draftFlags.current.edited = true;
     // Only an explicit conflict reload replaces an edited draft.
     if (
       hotkeysStatus !== "success" ||
-      editedDraft.current ||
-      recoveryPending.current
+      draftFlags.current.edited ||
+      draftFlags.current.recoveryPending
     )
       return;
     resetDraft();
   }, [open, hotkeysStatus, resetDraft]);
 
+  useEffect(() => {
+    if (
+      !open ||
+      !hasDraft ||
+      draftFlags.current.editedPrimaryLanguage ||
+      draftFlags.current.recoveryPending ||
+      saveInFlight.current
+    )
+      return;
+    // Update only the untouched language, not the shortcut draft or its CAS
+    // baseline. A focused recorder must keep its row identity and captured keys.
+    setRows((previous) =>
+      previous.map((row, index) =>
+        index === 0 && row.language !== storePrimaryLanguage
+          ? { ...row, language: storePrimaryLanguage }
+          : row,
+      ),
+    );
+    initialLanguage.current = storePrimaryLanguage;
+  }, [open, hasDraft, storePrimaryLanguage]);
+
   return {
-    storePrimaryLanguage,
     rows,
     setRows,
     hasDraft,
     hotkeysStatus,
-    editedDraft,
-    recoveryPending,
+    draftFlags,
     isSaving,
     setIsSaving,
     saveFailed,
@@ -283,11 +309,9 @@ const saveLanguageDraft = async (
   const {
     rows,
     hasDraft,
-    storePrimaryLanguage,
     initialLanguage,
     hotkeySnapshot,
-    editedDraft,
-    recoveryPending,
+    draftFlags,
     saveInFlight,
     setIsSaving,
     setSaveFailed,
@@ -301,16 +325,30 @@ const saveLanguageDraft = async (
     rows.length === 0
   )
     return;
+  // An untouched primary language is not a write intent. Read it at the click,
+  // even if React has not rendered the latest preference yet; matching the two
+  // language arguments also keeps the queued save from writing it later.
+  const currentLanguage =
+    getMyUser(getAppState())?.preferredLanguage ?? getDetectedSystemLocale();
+  const saveRows = draftFlags.current.editedPrimaryLanguage
+    ? rows
+    : rows.map((row, index) =>
+        index === 0 ? { ...row, language: currentLanguage } : row,
+      );
+  const baselineLanguage = draftFlags.current.editedPrimaryLanguage
+    ? initialLanguage.current
+    : currentLanguage;
   // A refresh during this transaction must not replace the draft or baseline.
-  editedDraft.current = true;
+  draftFlags.current.edited = true;
   saveInFlight.current = true;
   setIsSaving(true);
   try {
     await saveDictationLanguageSettings(
-      rows,
-      storePrimaryLanguage,
-      initialLanguage.current,
+      saveRows,
+      currentLanguage,
+      baselineLanguage,
       hotkeySnapshot.current ?? undefined,
+      draftFlags.current.editedPrimaryLanguage,
     );
     produceAppState((state) => {
       state.settings.dictationLanguageDialogOpen = false;
@@ -318,7 +356,7 @@ const saveLanguageDraft = async (
   } catch (error) {
     console.error("Failed to save dictation language settings", error);
     if (String(error).includes("DICTATION_HOTKEYS_CHANGED")) {
-      recoveryPending.current = true;
+      draftFlags.current.recoveryPending = true;
       setSaveFailed(false);
       markConflict();
     } else {
@@ -491,8 +529,7 @@ export const DictationLanguageDialog = () => {
     setRows,
     hasDraft,
     hotkeysStatus,
-    editedDraft,
-    recoveryPending,
+    draftFlags,
     isSaving,
     saveFailed,
     setSaveFailed,
@@ -502,8 +539,8 @@ export const DictationLanguageDialog = () => {
   } = draft;
   const { hasConflict, reloading, reloadFailed, markConflict, reload } =
     useShortcutConflictRecovery(open, "dictationLanguageDialogOpen", () => {
-      editedDraft.current = false;
-      recoveryPending.current = false;
+      draftFlags.current.edited = false;
+      draftFlags.current.recoveryPending = false;
       setSaveFailed(false);
       resetDraft();
     });
@@ -516,26 +553,30 @@ export const DictationLanguageDialog = () => {
   };
 
   const handleLanguageChange = (rowId: string, language: string) => {
-    editedDraft.current = true;
+    draftFlags.current.edited = true;
+    if (rows[0]?.rowId === rowId)
+      draftFlags.current.editedPrimaryLanguage = true;
     setRows((prev) =>
       prev.map((r) => (r.rowId === rowId ? { ...r, language } : r)),
     );
   };
 
   const handleHotkeyChange = (rowId: string, keys: string[]) => {
-    editedDraft.current = true;
+    draftFlags.current.edited = true;
     setRows((prev) =>
       prev.map((r) => (r.rowId === rowId ? { ...r, hotkeyKeys: keys } : r)),
     );
   };
 
   const handleDelete = (rowId: string) => {
-    editedDraft.current = true;
+    draftFlags.current.edited = true;
+    if (rows[0]?.rowId === rowId)
+      draftFlags.current.editedPrimaryLanguage = true;
     setRows((prev) => prev.filter((r) => r.rowId !== rowId));
   };
 
   const handleAddLanguage = () => {
-    editedDraft.current = true;
+    draftFlags.current.edited = true;
     const usedLanguages = new Set(rows.map((r) => r.language));
     const available = DICTATION_LANGUAGE_OPTIONS.find(
       ([value]) =>

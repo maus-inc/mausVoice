@@ -534,6 +534,7 @@ type NativeHotkeySnapshot = {
 type RecordingPayload<T> = {
   idle: T;
   active: T | null;
+  pendingCandidate: T | null;
   activeApplied: boolean;
   generation: number;
   strategy: HotkeyStrategy | null;
@@ -614,6 +615,7 @@ const syncHotkeyCombosToNativeNow = async (
   listenerPayload = {
     idle: [],
     active: null,
+    pendingCandidate: null,
     activeApplied: false,
     generation,
     strategy: state.hotkeyStrategy,
@@ -622,6 +624,7 @@ const syncHotkeyCombosToNativeNow = async (
   listenerPayload = {
     idle: idle.combos,
     active: listenerActive,
+    pendingCandidate: active.combos,
     activeApplied: isRecording,
     generation,
     strategy: state.hotkeyStrategy,
@@ -644,6 +647,7 @@ const syncHotkeyCombosToNativeNow = async (
     compositorPayload = {
       idle: [],
       active: null,
+      pendingCandidate: null,
       activeApplied: false,
       generation,
       strategy: state.hotkeyStrategy,
@@ -654,6 +658,7 @@ const syncHotkeyCombosToNativeNow = async (
     compositorPayload = {
       idle: idle.compositorBindings,
       active: compositorActive,
+      pendingCandidate: active.compositorBindings,
       activeApplied: isRecording,
       generation,
       strategy: state.hotkeyStrategy,
@@ -692,6 +697,34 @@ export const syncHotkeyCombosToNative = (
     () => undefined,
     () => undefined,
   );
+  return run;
+};
+
+/**
+ * A clear must wait for already-dispatched IPC before replacing both native
+ * payloads with empty ones. The clear gate prevents new guarded pushes, and
+ * this shares their queue so a late pre-clear push cannot outlive teardown.
+ */
+export const clearNativeHotkeyGrabs = (): Promise<void> => {
+  const run = syncQueue.then(async () => {
+    const errors: unknown[] = [];
+    try {
+      await invoke("sync_hotkey_combos", { combos: [] });
+    } catch (error) {
+      errors.push(error);
+    }
+    try {
+      await invoke("sync_compositor_hotkeys", { bindings: [] });
+    } catch (error) {
+      errors.push(error);
+    }
+    listenerPayload = null;
+    compositorPayload = null;
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1)
+      throw new AggregateError(errors, "Hotkey teardown failed");
+  });
+  syncQueue = run.catch(() => undefined);
   return run;
 };
 
@@ -743,46 +776,66 @@ export const removeRecordingGrabsFromNative = (
   return run;
 };
 
+const restoreRecordingTarget = async <T>(
+  payload: RecordingPayload<T> | null,
+  generation: number,
+  strategy: HotkeyStrategy | null,
+  mayUsePendingCandidate: () => boolean,
+  apply: (active: T) => Promise<unknown>,
+): Promise<void> => {
+  if (
+    !payload ||
+    payload.generation !== generation ||
+    payload.strategy !== strategy ||
+    payload.activeApplied
+  )
+    return;
+  const active =
+    payload.active ??
+    (mayUsePendingCandidate() ? payload.pendingCandidate : null);
+  if (!active) return;
+  await apply(active);
+  payload.active = active;
+  payload.activeApplied = true;
+};
+
 /**
  * A stop cleanup may already be in flight when a new take starts. If a read
  * then blocks normal synchronization, restore only the previously confirmed
- * recording payload, never the incomplete live map. Both targets share the
- * queue and recheck authority so a stop or local clear cannot revive grabs.
+ * recording payload, never the incomplete live map. During an optimistic write
+ * (with a still-loaded snapshot), the active variant of the last confirmed idle
+ * snapshot is also safe; it does not contain any of the pending edits. Both
+ * targets share the queue and recheck authority at each native boundary.
  */
 export const restoreRecordingGrabsFromNative = (
   shouldRestore: () => boolean,
+  mayUsePendingCandidate: () => boolean = () => false,
 ): Promise<void> => {
   const run = syncQueue.then(async () => {
     if (!shouldRestore()) return;
     const generation = getLocalDataClearGeneration();
     const strategy = useAppStore.getState().hotkeyStrategy;
     const errors: unknown[] = [];
-    if (
-      listenerPayload?.generation === generation &&
-      listenerPayload.strategy === strategy &&
-      listenerPayload.active &&
-      !listenerPayload.activeApplied
-    ) {
-      try {
-        await invoke("sync_hotkey_combos", { combos: listenerPayload.active });
-        listenerPayload.activeApplied = true;
-      } catch (error) {
-        errors.push(error);
-      }
+    try {
+      await restoreRecordingTarget(
+        listenerPayload,
+        generation,
+        strategy,
+        mayUsePendingCandidate,
+        (combos) => invoke("sync_hotkey_combos", { combos }),
+      );
+    } catch (error) {
+      errors.push(error);
     }
-    if (
-      shouldRestore() &&
-      isCurrentStrategy(strategy) &&
-      compositorPayload?.generation === generation &&
-      compositorPayload.strategy === strategy &&
-      compositorPayload.active &&
-      !compositorPayload.activeApplied
-    ) {
+    if (shouldRestore() && isCurrentStrategy(strategy)) {
       try {
-        await invoke("sync_compositor_hotkeys", {
-          bindings: compositorPayload.active,
-        });
-        compositorPayload.activeApplied = true;
+        await restoreRecordingTarget(
+          compositorPayload,
+          generation,
+          strategy,
+          mayUsePendingCandidate,
+          (bindings) => invoke("sync_compositor_hotkeys", { bindings }),
+        );
       } catch (error) {
         errors.push(error);
       }

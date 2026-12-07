@@ -131,11 +131,12 @@ describe("ClearLocalDataDialog", () => {
 
   it("starts only one wipe for two activations before rendering busy state", async () => {
     let reject!: (error: Error) => void;
-    mocks.invoke.mockImplementationOnce(
-      () =>
-        new Promise((_, fail) => {
-          reject = fail;
-        }),
+    mocks.invoke.mockImplementation((command: string) =>
+      command === "stop_key_listener"
+        ? new Promise((_, fail) => {
+            reject = fail;
+          })
+        : Promise.resolve(),
     );
     openDialog();
     render();
@@ -195,6 +196,38 @@ describe("ClearLocalDataDialog", () => {
     expect(window.localStorage.getItem(LOCAL_STATE_STORAGE_KEY)).toBeNull();
     expect(reload).not.toHaveBeenCalled();
   });
+
+  it.each(["sync_hotkey_combos", "sync_compositor_hotkeys"] as const)(
+    "keeps clear recovery pending when %s teardown fails",
+    async (failedCommand) => {
+      mocks.invoke.mockImplementation((command: string) =>
+        command === failedCommand
+          ? Promise.reject(new Error("native cleanup failed"))
+          : Promise.resolve(),
+      );
+      openDialog();
+      render();
+      typeConfirmation("clear");
+      act(() => confirmButton()?.click());
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain(
+          "Local data was cleared, but mausVoice could not confirm that recording or keyboard monitoring stopped.",
+        );
+      });
+      expect(mocks.invoke).toHaveBeenCalledWith("sync_hotkey_combos", {
+        combos: [],
+      });
+      expect(mocks.invoke).toHaveBeenCalledWith("sync_compositor_hotkeys", {
+        bindings: [],
+      });
+      expect(mocks.invoke).toHaveBeenCalledWith("stop_key_listener");
+      expect(mocks.invoke).toHaveBeenCalledWith("clear_local_data");
+      expect(mocks.invoke).not.toHaveBeenCalledWith(
+        "complete_local_data_clear",
+      );
+      expect(window.location.reload).not.toHaveBeenCalled();
+    },
+  );
 
   it("waits for discard, then completes the clear without retrying a failed capture", async () => {
     await startLiveRecording();
@@ -292,8 +325,16 @@ describe("ClearLocalDataDialog", () => {
     // Presence first: `indexOf` returns -1 for a command that never ran, and -1
     // is less than every real index, so an ordering check on its own would pass
     // if the teardown were deleted outright.
+    expect(commands).toContain("sync_hotkey_combos");
+    expect(commands).toContain("sync_compositor_hotkeys");
     expect(commands).toContain("stop_key_listener");
     expect(commands).toContain("stop_recording");
+    expect(commands.indexOf("sync_hotkey_combos")).toBeLessThan(
+      commands.indexOf("stop_key_listener"),
+    );
+    expect(commands.indexOf("sync_compositor_hotkeys")).toBeLessThan(
+      commands.indexOf("stop_key_listener"),
+    );
     expect(commands.indexOf("stop_key_listener")).toBeLessThan(
       commands.indexOf("clear_local_data"),
     );

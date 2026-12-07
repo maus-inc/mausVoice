@@ -9,6 +9,7 @@ import en from "../../i18n/locales/en.json";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { getAppState, produceAppState, setAppState } from "../../store";
 import { LOCAL_USER_ID } from "../../utils/user.utils";
+import { enqueueHotkeyWrite } from "../../utils/hotkey-write-queue";
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
@@ -132,6 +133,66 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   setAppState(structuredClone(INITIAL_APP_STATE), true);
+});
+
+it("does not write an untouched language when the preference changes after Save is queued", async () => {
+  let release!: () => void;
+  const blocked = enqueueHotkeyWrite(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  await vi.waitFor(() => expect(release).toBeDefined());
+  try {
+    await act(async () => button("Save").click());
+    expect(mocks.replace).not.toHaveBeenCalled();
+    act(() => {
+      produceAppState((draft) => {
+        draft.userById[LOCAL_USER_ID]!.preferredLanguage = "fr";
+      });
+    });
+    await act(async () => {
+      release();
+      await blocked;
+      await vi.waitFor(() => expect(mocks.replace).toHaveBeenCalledOnce());
+    });
+    await vi.waitFor(() =>
+      expect(getAppState().settings.dictationLanguageDialogOpen).toBe(false),
+    );
+    expect(mocks.language).not.toHaveBeenCalled();
+    expect(getAppState().userById[LOCAL_USER_ID]?.preferredLanguage).toBe("fr");
+  } finally {
+    release();
+    await blocked;
+  }
+});
+
+it("preserves an explicit language edit when the same preference is still being saved elsewhere", async () => {
+  const selector = document.querySelector<HTMLElement>(
+    '[role="combobox"][aria-label="Language 1"]',
+  );
+  if (!selector) throw new Error("Language selector not found");
+  act(() =>
+    selector.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })),
+  );
+  const french = document.querySelector<HTMLElement>(
+    '[role="option"][data-value="fr"]',
+  );
+  if (!french) throw new Error("French option not found");
+  act(() => french.click());
+  // A separate user-mutation queue can publish this value optimistically and
+  // still roll it back. The dialog's explicit edit must enqueue its own write.
+  act(() => {
+    produceAppState((draft) => {
+      draft.userById[LOCAL_USER_ID]!.preferredLanguage = "fr";
+    });
+  });
+  await act(async () => button("Save").click());
+  expect(mocks.language).toHaveBeenCalledWith("fr", expect.any(Object), {
+    showErrorToast: false,
+  });
+  expect(getAppState().settings.dictationLanguageDialogOpen).toBe(false);
 });
 
 it("keeps a saved language, reloads concurrent shortcuts, and refuses a second conflict", async () => {

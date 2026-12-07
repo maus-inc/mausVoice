@@ -92,7 +92,11 @@ const useStartupGate = (elevationReady: boolean, isComposerWindow: boolean) => {
     readyForApp:
       initializedForApp &&
       (isComposerWindow || routerStarted || hotkeysStatus === "success"),
-    canStartDictation: routerStarted || hotkeysStatus === "success",
+    // Do not start recording before the user and preferences have initialized.
+    // Once started, keep the existing dictation owner mounted across a later
+    // reinitialization so an active take is not torn down by navigation/auth.
+    canStartDictation:
+      routerStarted || (initializedForApp && hotkeysStatus === "success"),
     errorReason: getStartupError({
       elevationReady,
       routerStarted,

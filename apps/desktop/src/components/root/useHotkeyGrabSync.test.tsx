@@ -12,7 +12,15 @@ import {
 
 const mocks = vi.hoisted(() => ({
   sync: vi.fn<(shouldSync?: () => boolean) => Promise<void>>(),
+  list: vi.fn(),
+  error: vi.fn(),
   clearing: vi.fn(() => false),
+}));
+vi.mock("../../actions/app.actions", () => ({
+  showErrorSnackbar: mocks.error,
+}));
+vi.mock("../../repos", () => ({
+  getHotkeyRepo: () => ({ listHotkeys: mocks.list }),
 }));
 vi.mock("../../utils/keyboard.utils", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../utils/keyboard.utils")>()),
@@ -23,8 +31,10 @@ vi.mock("../../utils/local-data-write-gate", async (importOriginal) => ({
     typeof import("../../utils/local-data-write-gate")
   >()),
   isLocalDataClearRequested: mocks.clearing,
+  isMainLocalDataWindow: () => true,
 }));
 
+import { loadHotkeys } from "../../actions/hotkey.actions";
 import { useHotkeyGrabSync } from "./useHotkeyGrabSync";
 
 ensureUiHarness();
@@ -41,7 +51,8 @@ describe("native hotkey grab synchronization", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.clearing.mockReturnValue(false);
-    mocks.sync.mockResolvedValue(undefined);
+    mocks.sync.mockReset().mockResolvedValue(undefined);
+    mocks.list.mockReset().mockResolvedValue([]);
     setAppState(structuredClone(INITIAL_APP_STATE), true);
     host = document.createElement("div");
     document.body.append(host);
@@ -56,6 +67,58 @@ describe("native hotkey grab synchronization", () => {
   const render = (main = true) => act(() => root.render(<Hook main={main} />));
   const update = (recipe: Parameters<typeof produceAppState>[0]) =>
     act(() => produceAppState(recipe));
+
+  it("queues only one native sync for each successful repository load", async () => {
+    update((draft) => {
+      draft.hotkeyStrategy = "listener";
+    });
+    render();
+    mocks.list.mockResolvedValue([
+      { id: "primary", actionName: "dictate", keys: ["KeyZ"] },
+    ]);
+
+    await act(async () => {
+      await expect(loadHotkeys()).resolves.toBe(true);
+    });
+    expect(getAppState().hotkeyById.primary?.keys).toEqual(["KeyZ"]);
+    expect(mocks.sync).toHaveBeenCalledTimes(1);
+    expect(mocks.sync.mock.calls[0]?.[0]?.()).toBe(true);
+
+    await act(async () => {
+      await expect(loadHotkeys()).resolves.toBe(true);
+    });
+    expect(mocks.sync).toHaveBeenCalledTimes(2);
+  });
+
+  it("still syncs after the strategy arrives later than the loaded shortcuts", async () => {
+    render();
+    await act(async () => {
+      await expect(loadHotkeys()).resolves.toBe(true);
+    });
+    expect(mocks.sync).not.toHaveBeenCalled();
+
+    update((draft) => {
+      draft.hotkeyStrategy = "bridge";
+    });
+    expect(mocks.sync).toHaveBeenCalledOnce();
+  });
+
+  it("reports a failed load-triggered native sync without invalidating the snapshot", async () => {
+    update((draft) => {
+      draft.hotkeyStrategy = "listener";
+    });
+    render();
+    mocks.sync.mockRejectedValueOnce(new Error("native listener unavailable"));
+
+    await act(async () => {
+      await expect(loadHotkeys()).resolves.toBe(true);
+    });
+    expect(mocks.sync).toHaveBeenCalledOnce();
+    expect(getAppState().settings.hotkeysStatus).toBe("success");
+    expect(mocks.error).toHaveBeenCalledWith(
+      "Could not activate the current hotkey. Please try again.",
+    );
+  });
 
   it("waits for shortcuts if the strategy arrives first, and syncs a successfully empty list", () => {
     render();

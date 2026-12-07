@@ -15,11 +15,14 @@ import {
   beginOnboardingHotkeyWrite,
   enqueueHotkeyWrite,
   finishOnboardingHotkeyWrite,
+  hasPendingOptimisticHotkeyWrites,
   markOnboardingSyncNeeded,
   markOptimisticHotkeyWrite,
   onboardingHotkeyRevision,
   onboardingSavedHotkey,
+  restoreShortcutOrder,
   setOnboardingSavedHotkey,
+  setShortcutBaseline,
   takeOnboardingSyncNeeded,
 } from "../../utils/hotkey-write-queue";
 import {
@@ -44,9 +47,8 @@ const rollbackHotkey = (
   value: Hotkey,
   revision: number | undefined,
   lease: LocalDataWriteLease,
-): boolean => {
-  if (revision !== onboardingHotkeyRevision(value.id)) return false;
-  let rolledBack = false;
+): void => {
+  if (revision !== onboardingHotkeyRevision(value.id)) return;
   produceAppState((draft) => {
     const current = draft.hotkeyById[value.id];
     if (
@@ -55,24 +57,29 @@ const rollbackHotkey = (
       !current.keys.every((key, index) => key === value.keys[index])
     )
       return;
-    rolledBack = true;
     const saved = onboardingSavedHotkey(value.id);
-    if (saved) draft.hotkeyById[value.id] = saved;
-    else {
+    if (saved) {
+      upsertHotkey(draft, saved);
+      restoreShortcutOrder(draft, value.id);
+    } else {
       Reflect.deleteProperty(draft.hotkeyById, value.id);
       draft.settings.hotkeyIds = draft.settings.hotkeyIds.filter(
         (id) => id !== value.id,
       );
     }
   }, lease);
-  return rolledBack;
 };
 
 const syncOnboardingHotkeys = async (intl: ReturnType<typeof useIntl>) => {
+  if (hasPendingOptimisticHotkeyWrites()) return;
   const scope = createLoadedHotkeySyncScope();
   try {
     const activated = await syncHotkeyCombosToNative(scope.shouldSync);
-    if (!activated && scope.hasAuthority()) {
+    if (
+      !activated &&
+      scope.hasAuthority() &&
+      !hasPendingOptimisticHotkeyWrites()
+    ) {
       throw new Error(
         "Shortcut activation was deferred while shortcuts reloaded.",
       );
@@ -196,11 +203,14 @@ export const KeybindingsForm = () => {
         try {
           await getHotkeyRepo().saveHotkey(newValue, releaseWrite.lease);
           setOnboardingSavedHotkey(newValue.id, newValue);
-          markOnboardingSyncNeeded();
+          setShortcutBaseline(newValue.id, newValue);
+          produceAppState(
+            (draft) => restoreShortcutOrder(draft, newValue.id),
+            releaseWrite.lease,
+          );
         } catch (error) {
           console.error("Failed to save hotkey", error);
-          if (rollbackHotkey(newValue, revision, releaseWrite.lease))
-            markOnboardingSyncNeeded();
+          rollbackHotkey(newValue, revision, releaseWrite.lease);
           showErrorSnackbar(
             intl.formatMessage({
               defaultMessage: "Failed to save hotkey. Please try again.",
@@ -208,6 +218,7 @@ export const KeybindingsForm = () => {
           );
         } finally {
           finishOnboardingHotkeyWrite(newValue.id);
+          markOnboardingSyncNeeded();
         }
         if (takeOnboardingSyncNeeded()) {
           await syncOnboardingHotkeys(intl);

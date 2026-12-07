@@ -208,7 +208,7 @@ const useStyleHotkeyDraft = (open: boolean) => {
   // The style group as it was read when the dialog opened. Native compares it
   // against the group it is about to replace, so a shortcut another dialog
   // saved meanwhile is reported instead of being deleted here.
-  const [snapshot, setSnapshotState] = useState<Hotkey[]>([]);
+  const [snapshotState, setSnapshotState] = useState<Hotkey[]>([]);
   const snapshotRef = useRef<Hotkey[]>([]);
   const setSnapshot = useCallback((next: Hotkey[]) => {
     snapshotRef.current = next;
@@ -275,7 +275,7 @@ const useStyleHotkeyDraft = (open: boolean) => {
     updateRow,
     resetDraft,
     recoveryPending,
-    snapshot,
+    snapshot: snapshotState,
     setSnapshot,
     isSaving,
     setIsSaving,

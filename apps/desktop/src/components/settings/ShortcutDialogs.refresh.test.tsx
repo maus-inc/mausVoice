@@ -9,6 +9,7 @@ import { expectShortcutRetryTouchTarget } from "../../../test/helpers/shortcut-r
 import en from "../../i18n/locales/en.json";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { getAppState, produceAppState, setAppState } from "../../store";
+import { LOCAL_USER_ID } from "../../utils/user.utils";
 
 const mocks = vi.hoisted(() => ({
   load: vi.fn(),
@@ -85,6 +86,108 @@ const render = (child: React.ReactNode) => {
   });
 };
 
+const seedLanguageDialog = () => {
+  produceAppState((draft) => {
+    draft.settings.dictationLanguageDialogOpen = true;
+    draft.settings.hotkeysStatus = "success";
+    draft.hotkeyById.stored = hotkey("dictate", ["KeyA"]);
+    draft.userById[LOCAL_USER_ID] = {
+      id: LOCAL_USER_ID,
+      name: "Tester",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      onboarded: true,
+      preferredLanguage: "en",
+      playInteractionChime: false,
+      hasFinishedTutorial: true,
+      wordsThisMonth: 0,
+      wordsTotal: 0,
+    };
+  });
+};
+
+it("follows an external primary-language change without discarding an edited shortcut", async () => {
+  seedLanguageDialog();
+  render(<DictationLanguageDialog />);
+  const recorder = document.querySelector<HTMLElement>(
+    '[aria-label="Hotkey for language 1"]',
+  );
+  if (!recorder) throw new Error("Missing dictation recorder");
+  act(() => recorder.focus());
+  act(() => {
+    produceAppState((draft) => {
+      draft.keysHeld = ["KeyC"];
+    });
+  });
+  act(() => {
+    produceAppState((draft) => {
+      draft.keysHeld = [];
+      draft.userById[LOCAL_USER_ID]!.preferredLanguage = "fr";
+    });
+  });
+  expect(
+    document.querySelector('[aria-label="Language 1"]')?.textContent,
+  ).toContain("Français");
+  expect(recorder.textContent).toContain("C");
+  await act(async () => button("Save").click());
+  expect(mocks.saveLanguages).toHaveBeenCalledWith(
+    [expect.objectContaining({ language: "fr", hotkeyKeys: ["KeyC"] })],
+    "fr",
+    "fr",
+    [hotkey("dictate", ["KeyA"])],
+    false,
+  );
+});
+
+it("uses the current untouched language even if Save precedes a React rerender", async () => {
+  seedLanguageDialog();
+  render(<DictationLanguageDialog />);
+  await act(async () => {
+    produceAppState((draft) => {
+      draft.userById[LOCAL_USER_ID]!.preferredLanguage = "fr";
+    });
+    button("Save").click();
+  });
+  expect(mocks.saveLanguages).toHaveBeenCalledWith(
+    [expect.objectContaining({ language: "fr", hotkeyKeys: ["KeyA"] })],
+    "fr",
+    "fr",
+    [hotkey("dictate", ["KeyA"])],
+    false,
+  );
+});
+
+it("preserves an explicitly edited primary language when the preference changes", async () => {
+  seedLanguageDialog();
+  render(<DictationLanguageDialog />);
+  const selector = document.querySelector<HTMLElement>(
+    '[role="combobox"][aria-label="Language 1"]',
+  );
+  if (!selector) throw new Error("Language selector not found");
+  act(() =>
+    selector.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })),
+  );
+  const french = [
+    ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+  ].find((option) => option.textContent?.includes("Français"));
+  if (!french) throw new Error("French option not found");
+  act(() => french.click());
+  act(() => {
+    produceAppState((draft) => {
+      draft.userById[LOCAL_USER_ID]!.preferredLanguage = "de";
+    });
+  });
+  expect(selector.textContent).toContain("Français");
+  await act(async () => button("Save").click());
+  expect(mocks.saveLanguages).toHaveBeenCalledWith(
+    [expect.objectContaining({ language: "fr" })],
+    "de",
+    "en",
+    [hotkey("dictate", ["KeyA"])],
+    true,
+  );
+});
+
 it("keeps an active dictation recorder and its baseline when a refresh succeeds", async () => {
   const original = hotkey("dictate", ["KeyA"]);
   const refreshed = hotkey("dictate", ["KeyB"]);
@@ -130,6 +233,7 @@ it("keeps an active dictation recorder and its baseline when a refresh succeeds"
     expect.any(String),
     expect.any(String),
     [original],
+    false,
   );
 });
 
@@ -637,6 +741,7 @@ it("keeps the language draft and warns about partial saves until the user reload
     expect.any(String),
     expect.any(String),
     [newer],
+    false,
   );
 });
 
@@ -672,6 +777,7 @@ it("retries a language activation failure against the group that already committ
     expect.any(String),
     expect.any(String),
     committed,
+    false,
   );
 });
 
@@ -759,6 +865,7 @@ it("does not let a closed dialog's reload interfere with a reopened dialog's rel
     expect.any(String),
     expect.any(String),
     [fresh],
+    false,
   );
 });
 
@@ -872,6 +979,7 @@ it("waits for a successful shortcut retry before drafting languages", async () =
     expect.any(String),
     expect.any(String),
     [fresh],
+    false,
   );
 });
 
@@ -909,6 +1017,7 @@ it("retains an edited language draft and its conflict snapshot across a refresh"
     expect.any(String),
     expect.any(String),
     [original],
+    false,
   );
 });
 
@@ -1059,6 +1168,7 @@ it.each(["language", "style"] as const)(
         expect.any(String),
         expect.any(String),
         expect.any(Array),
+        false,
       );
     else
       expect(mocks.replace).toHaveBeenCalledWith(

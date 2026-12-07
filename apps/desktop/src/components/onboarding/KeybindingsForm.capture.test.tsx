@@ -57,6 +57,7 @@ vi.mock("../common/HotKey", () => ({
 }));
 import { KeybindingsForm } from "./KeybindingsForm";
 import { HotkeySetting } from "../settings/HotkeySetting";
+import { useHotkeyGrabSync } from "../root/useHotkeyGrabSync";
 
 ensureUiHarness();
 let container: HTMLDivElement;
@@ -102,6 +103,57 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+});
+
+it("keeps an onboarding edit out of native synchronization until persistence settles", async () => {
+  let fail!: (error: Error) => void;
+  mocks.save.mockImplementationOnce(
+    () =>
+      new Promise<void>((_, reject) => {
+        fail = reject;
+      }),
+  );
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const Sync = () => {
+    useHotkeyGrabSync(true);
+    return null;
+  };
+  try {
+    act(() => {
+      produceAppState((draft) => {
+        draft.hotkeyById.primary = {
+          id: "primary",
+          actionName: "dictate",
+          keys: ["KeyA"],
+        };
+        draft.settings.hotkeyIds = ["primary"];
+        draft.settings.hotkeysStatus = "success";
+        draft.hotkeyStrategy = "listener";
+      });
+      root.render(
+        createElement(
+          ThemeProvider,
+          { theme: createTheme() },
+          createElement(KeybindingsForm),
+          createElement(Sync),
+        ),
+      );
+    });
+    expect(mocks.sync).toHaveBeenCalledOnce();
+    mocks.sync.mockClear();
+    start();
+    held(["KeyB"]);
+    held([]);
+    await vi.waitFor(() => expect(mocks.save).toHaveBeenCalledOnce());
+    expect(getAppState().hotkeyById.primary.keys).toEqual(["KeyB"]);
+    expect(mocks.sync).not.toHaveBeenCalled();
+    await flushEffects(() => fail(new Error("disk failed")));
+    await vi.waitFor(() => expect(mocks.sync).toHaveBeenCalledOnce());
+    expect(getAppState().hotkeyById.primary.keys).toEqual(["KeyA"]);
+    expect(mocks.sync.mock.calls[0][0]()).toBe(true);
+  } finally {
+    error.mockRestore();
+  }
 });
 
 it("saves the complete chord once on release, not intermediate keys", async () => {
@@ -576,6 +628,112 @@ it("orders onboarding and settings saves of the same shortcut", async () => {
   });
   expect(mocks.save).toHaveBeenCalledTimes(2);
   expect(mocks.save.mock.calls[1][0].keys).toEqual(["KeyB"]);
+});
+
+it("keeps a newer onboarding edit when an older settings write fails", async () => {
+  let failFirst!: (error: Error) => void;
+  mocks.save.mockImplementationOnce(
+    () =>
+      new Promise<void>((_, reject) => {
+        failFirst = reject;
+      }),
+  );
+  mocks.save.mockResolvedValueOnce(undefined);
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    act(() => {
+      produceAppState((draft) => {
+        draft.hotkeyById.primary = {
+          id: "primary",
+          actionName: "dictate",
+          keys: ["KeyA"],
+        };
+        draft.settings.hotkeyIds = ["primary"];
+        draft.settings.hotkeysStatus = "success";
+        draft.hotkeyStrategy = "listener";
+      });
+      root.render(
+        createElement(
+          ThemeProvider,
+          { theme: createTheme() },
+          createElement(KeybindingsForm),
+          createElement(HotkeySetting, {
+            title: "Dictation",
+            description: "",
+            actionName: "dictate",
+          }),
+        ),
+      );
+    });
+    const setB = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Set B",
+    );
+    if (!setB) throw new Error("Settings shortcut recorder not found");
+    act(() => setB.click());
+    await vi.waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    start();
+    held(["KeyC"]);
+    held([]);
+    await flushEffects(() => failFirst(new Error("first write failed")));
+    await vi.waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
+    await flushEffects();
+    expect(getAppState().hotkeyById.primary.keys).toEqual(["KeyC"]);
+  } finally {
+    error.mockRestore();
+  }
+});
+
+it("restores the last durable shortcut when overlapping onboarding and settings saves both fail", async () => {
+  let failFirst!: (error: Error) => void;
+  mocks.save.mockImplementationOnce(
+    () =>
+      new Promise<void>((_, reject) => {
+        failFirst = reject;
+      }),
+  );
+  mocks.save.mockRejectedValueOnce(new Error("second write failed"));
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    act(() => {
+      produceAppState((draft) => {
+        draft.hotkeyById.primary = {
+          id: "primary",
+          actionName: "dictate",
+          keys: ["KeyA"],
+        };
+        draft.settings.hotkeyIds = ["primary"];
+        draft.settings.hotkeysStatus = "success";
+        draft.hotkeyStrategy = "listener";
+      });
+      root.render(
+        createElement(
+          ThemeProvider,
+          { theme: createTheme() },
+          createElement(KeybindingsForm),
+          createElement(HotkeySetting, {
+            title: "Dictation",
+            description: "",
+            actionName: "dictate",
+          }),
+        ),
+      );
+    });
+    start();
+    held(["KeyC"]);
+    held([]);
+    await vi.waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    const setB = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Set B",
+    );
+    if (!setB) throw new Error("Settings shortcut recorder not found");
+    act(() => setB.click());
+    await flushEffects(() => failFirst(new Error("first write failed")));
+    await vi.waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
+    await flushEffects();
+    expect(getAppState().hotkeyById.primary.keys).toEqual(["KeyA"]);
+  } finally {
+    error.mockRestore();
+  }
 });
 
 it("does not roll back a later settings save of the same shortcut value", async () => {
