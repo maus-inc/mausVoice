@@ -1906,9 +1906,20 @@ impl BoundaryRig {
         // A side is adopted at once when it is wanted and nothing is painted on the other
         // end (`px == 0`), or when the wanted side is already the painted one. Otherwise
         // the dent decays on the painted end first.
+        //
+        // A contact that has ended is the case that has to keep its side. `wanted == 0`
+        // used to release the latch in the same frame the measurement went to zero, and
+        // a zero side is no dent at all: the surviving depth, which takes tens of frames
+        // to decay, was spent on nothing, so the contour dropped its whole edge
+        // deformation in a single frame. Holding the side while there is depth left to
+        // spend makes the depth decay the thing that is seen, which is the release the
+        // spring was already computing. Once the depth is below the crossing release
+        // threshold there is nothing left for the side to shape, so it goes -- and it
+        // has to go, because `influence` builds the contact from this latch and a stale
+        // one is a dent that never leaves.
         let (mut px, mut py) = self.painted_toward.get();
         let settle = |painted: i8, wanted: i8, depth: f64| {
-            if wanted == painted || painted == 0 || wanted == 0 || depth <= SIDE_CROSSOVER_RELEASE {
+            if wanted == painted || painted == 0 || depth <= SIDE_CROSSOVER_RELEASE {
                 wanted
             } else {
                 painted
@@ -3634,6 +3645,61 @@ mod tests {
         // And back again: the answer follows the geometry, not a remembered cover.
         let again = window_contact(pill, Some(WindowCover::of(covering)), monitor);
         assert_eq!(again, before, "returning to the same geometry must agree");
+    }
+
+    /// The deformation left behind by a window must ease out, not snap out.
+    ///
+    /// When the contact drops to zero the depths only decay once per frame, but the
+    /// side latch was cleared in the *same* frame the measurement went to zero. From
+    /// then on the surviving depth was spent on side `0`, and a zero side means no
+    /// dent at all -- so the contour lost its entire edge deformation in one frame
+    /// while the depth spring was still travelling. On release from a window edge the
+    /// pill's silhouette jumped instead of easing.
+    ///
+    /// The side cannot simply be kept forever: `influence` builds the contact from
+    /// the latch, so a stale latch is a dent that never leaves. It is kept exactly
+    /// while there is depth left to spend, which is the crossing decay's own release
+    /// threshold, and released after.
+    #[test]
+    fn a_contact_that_ends_eases_out_instead_of_snapping_out() {
+        let mut rig = BoundaryRig::new();
+        let engaged = WindowContact {
+            depth_x: 0.8,
+            depth_y: 0.0,
+            toward_x: 1,
+            toward_y: 0,
+        };
+        rig.set_target(engaged);
+        // Settle to full contact, so the depths are where the release starts from.
+        for _ in 0..240 {
+            rig.advance(200.0, 1.0 / 60.0, false);
+        }
+        let held = rig.influence();
+        assert!(
+            held.depth_x > 0.7 && held.toward_x == 1,
+            "the fixture must reach a held left-side contact: {held:?}"
+        );
+        // The window is gone.
+        rig.set_target(WindowContact::NONE);
+        let first = rig.advance(200.0, 1.0 / 60.0, false);
+        assert!(
+            first.depth_x > 0.0,
+            "the depth must still be decaying, or the rest of this test says nothing"
+        );
+        assert_eq!(
+            first.toward_x, held.toward_x,
+            "the frame after release must still dent the side it was denting"
+        );
+        // And it does let go: a dent with no contact behind it must not survive.
+        for _ in 0..600 {
+            rig.advance(200.0, 1.0 / 60.0, false);
+        }
+        let resting = rig.influence();
+        assert_eq!(
+            resting,
+            BoundaryInfluence::at_rest(),
+            "a released contact must come fully to rest"
+        );
     }
 
     #[test]
