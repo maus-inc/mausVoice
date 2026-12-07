@@ -202,6 +202,24 @@ export default function AiModelsSettingsPage() {
   const transcriptionSummary = useAppStore(summariseTranscription);
   const postProcessingSummary = useAppStore(summarisePostProcessing);
 
+  // A credential-free mode (local/off) still needs to flag a selected key
+  // that requires repair: the row stays actionable even when transcription
+  // is local or post processing is off.
+  const transcriptionKeyAttention = useAppStore((state) => {
+    const { selectedApiKeyId } = state.settings.aiTranscription;
+    if (!selectedApiKeyId) return null;
+    const key = state.apiKeyById[selectedApiKeyId];
+    if (!key || isApiKeyUsable(key)) return null;
+    return apiKeyNeedsReentry(key) ? "needs-reentry" : "needs-attention";
+  });
+  const postProcessingKeyAttention = useAppStore((state) => {
+    const { selectedApiKeyId } = state.settings.aiPostProcessing;
+    if (!selectedApiKeyId) return null;
+    const key = state.apiKeyById[selectedApiKeyId];
+    if (!key || isApiKeyUsable(key)) return null;
+    return apiKeyNeedsReentry(key) ? "needs-reentry" : "needs-attention";
+  });
+
   useEffect(
     () =>
       setTipAction("generative-provider", () => {
@@ -274,6 +292,7 @@ export default function AiModelsSettingsPage() {
           summary={transcriptionSummary}
           fallbackGlyph={<TranscriptionJobGlyph {...settingGlyphProps} />}
           onClick={() => openDialog("aiTranscriptionDialogOpen")}
+          keyAttentionKind={transcriptionKeyAttention}
         />
       </SettingGroup>
 
@@ -286,6 +305,7 @@ export default function AiModelsSettingsPage() {
           summary={postProcessingSummary}
           fallbackGlyph={<PostProcessingJobGlyph {...settingGlyphProps} />}
           onClick={() => openDialog("aiPostProcessingDialogOpen")}
+          keyAttentionKind={postProcessingKeyAttention}
         />
         {availability.fast_styling_for_short_dictations && (
           <SettingToggleRow

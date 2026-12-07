@@ -128,6 +128,7 @@ export const AiProviderRow = ({
   summary,
   fallbackGlyph,
   onClick,
+  keyAttentionKind,
 }: {
   settingKey: string;
   task: string;
@@ -135,9 +136,19 @@ export const AiProviderRow = ({
   /** The job's own glyph, for the states with no provider mark to draw. */
   fallbackGlyph: ReactNode;
   onClick: () => void;
+  /** When the row is in a credential-free mode (local/off) but the selected
+   * key needs attention, this overrides the chip so the row stays actionable. */
+  keyAttentionKind?: "needs-reentry" | "needs-attention" | null;
 }) => {
   const provider = "provider" in summary ? summary.provider : null;
   const content = providerRowContent(summary, task);
+  // A credential-free mode still needs to flag a key that needs repair:
+  // the row stays actionable even when transcription is local or post
+  // processing is off.
+  const chipKind =
+    (summary.kind === "local" || summary.kind === "off") && keyAttentionKind
+      ? keyAttentionKind
+      : summary.kind;
 
   return (
     <SettingRow
@@ -145,7 +156,7 @@ export const AiProviderRow = ({
       title={content.title}
       description={content.description}
       icon={leadingMark(provider, fallbackGlyph)}
-      control={<ProviderStatusChip kind={summary.kind} />}
+      control={<ProviderStatusChip kind={chipKind} />}
       onClick={onClick}
     />
   );

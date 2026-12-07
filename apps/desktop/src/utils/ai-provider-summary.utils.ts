@@ -180,44 +180,6 @@ type AiProviderSummaryArgs =
  * credential is judged before the key list loads, and a selected record's own
  * provider and credential status decide the rest.
  */
-/**
- * For credential-free modes (local transcription, off post-processing), a
- * selected key that needs attention outranks the mode answer: the person must
- * repair the key no matter which mode the task runs in. Returns null when the
- * key list has not settled, no key is selected, or the key is fine — so the
- * caller can fall through to the mode answer.
- */
-function keyNeedsAttentionForCredentialFreeMode({
-  apiKeysStatus,
-  selectedApiKeyId,
-  apiKeyById,
-  providerNameOf,
-}: {
-  apiKeysStatus: ActionStatus;
-  selectedApiKeyId: string | null;
-  apiKeyById: Record<string, ApiKey>;
-  providerNameOf: (provider: ApiKeyProvider) => string | null;
-}): AiProviderSummary | null {
-  if (apiKeysStatus !== "success" || !selectedApiKeyId) return null;
-  const apiKey = apiKeyById[selectedApiKeyId];
-  if (!apiKey || isApiKeyUsable(apiKey)) return null;
-  const providerName = providerNameOf(apiKey.provider);
-  if (providerName === null) return null;
-  return apiKeyNeedsReentry(apiKey)
-    ? {
-        kind: "needs-reentry",
-        provider: apiKey.provider,
-        providerName,
-        apiKey,
-      }
-    : {
-        kind: "needs-attention",
-        provider: apiKey.provider,
-        providerName,
-        apiKey,
-      };
-}
-
 export const resolveAiProviderSummary = ({
   apiKeysStatus,
   mode,
@@ -234,29 +196,11 @@ export const resolveAiProviderSummary = ({
   // failed to load or are still on their way; gating them on the key list made
   // the row say nothing at all for as long as that list was unsettled, and
   // permanently after a failed load.
-  //
-  // But a selected key that needs attention outranks the mode answer: the
-  // person must repair the key no matter which mode the task runs in, so the
-  // row stays actionable even when transcription is local or post processing
-  // is off. Only check once the key list has settled, and only for these
-  // credential-free modes — for api modes the normal capability-before-
-  // credential order below still applies.
-  let modeAnswer: AiProviderSummary | null = null;
   if (task === "transcription" && mode === "local") {
-    modeAnswer = { kind: "local" };
-  } else if (task === "post-processing" && mode === "none") {
-    modeAnswer = { kind: "off" };
+    return { kind: "local" };
   }
-  if (modeAnswer) {
-    if (apiKeysStatus !== "success") return modeAnswer;
-    const keyAttention = keyNeedsAttentionForCredentialFreeMode({
-      apiKeysStatus,
-      selectedApiKeyId,
-      apiKeyById,
-      providerNameOf,
-    });
-    if (keyAttention) return keyAttention;
-    return modeAnswer;
+  if (task === "post-processing" && mode === "none") {
+    return { kind: "off" };
   }
   // Everything below this line is a statement about a selected credential, and
   // that selection cannot be judged before the records carrying it arrive.
