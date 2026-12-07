@@ -9,13 +9,21 @@ Link is the secure companion channel between Android and a desktop. It is design
 
 ## Current status
 
-The Android client and the shared protocol contracts are implemented. The desktop Link v2 host is not part of this build. That means:
+The desktop Link v2 host and the Android client are both implemented. From Settings, Multi-device, Secure phone link you can start the host, show a one-time PIN, approve or reject a pairing request, and revoke a device.
 
-- The Android app cannot pair with a desktop in this release.
-- Phone-to-desktop delivery, remote desktop dictation and bidirectional sync are not available end to end.
-- The older desktop-to-desktop remote output feature still exists for compatibility. Do not expose its port beyond your LAN.
+These flows are implemented on both sides:
 
-Do not treat the presence of the Link screen as proof that a session works. The app shows the connection state it actually has.
+- Discovery over `_mausvoice._tcp` when port 5353 is free. Manual address entry still works when another responder owns that port.
+- Pinned TLS pairing with a one-time PIN and an HMAC-SHA256 proof.
+- Phone-to-desktop text delivery with idempotent event ids.
+- Sync record exchange for the groups listed below, using last-writer-wins or append-only merge per group. The host stores the records in `link_sync_records`. Projecting those records into the desktop dictionary, history and other application tables is not implemented, so treat desktop-side sync as incomplete.
+- Remote dictation start and cancel. The desktop runs the same recording path a hotkey uses.
+- Settings reads and writes through the capability-scoped session.
+- Device rename and revocation from the desktop settings page.
+
+The Android app never becomes the system keyboard. It uses a floating accessibility overlay to start and stop dictation and to insert text into the focused field. Your existing keyboard keeps working.
+
+The older desktop-to-desktop remote output feature still exists for compatibility. Do not expose its port beyond your LAN.
 
 ## Design
 
@@ -44,8 +52,17 @@ These stay local and never sync:
 
 ## Revocation
 
-A desktop owner can rename, review, disable or revoke a device. Revocation is designed to end existing sessions and reject future commands. The phone can forget the pairing locally and shows the desktop as unavailable until it is paired again.
+A desktop owner can rename and revoke a device, and review the scopes granted at pairing. Revocation ends existing sessions and rejects future commands. The phone can forget the pairing locally and shows the desktop as unavailable until it is paired again.
 
-## What the desktop must add
+## Desktop host
 
-A desktop build needs a Link v2 host with TLS, mDNS, pairing approval, device storage, capability checks and typed command handlers. The host must not expose raw Tauri commands, SQL or the filesystem. Until that host exists, Link remains a client-side contract and a documented gap.
+The host lives in `apps/desktop/src-tauri/src/system/link`. It owns:
+
+- A self-signed TLS identity, stored under the app data directory, with its SHA-256 fingerprint pinned by the phone after pairing.
+- A one-time pairing window. The PIN is never sent over the wire. Both sides prove knowledge of it with HMAC-SHA256 over both nonces and both device ids.
+- Per-device credentials and capability scopes. A session cannot use a scope the host did not grant.
+- A WebSocket session endpoint with heartbeats, duplicate suppression and revocation that closes live sessions.
+- A SQLite-backed sync store with per-group merge rules.
+- Typed handlers for text delivery, settings, sync and dictation control.
+
+The host never exposes raw Tauri commands, SQL or the filesystem. Every inbound message is decoded into a typed variant and checked against the device's scopes before it reaches a handler.

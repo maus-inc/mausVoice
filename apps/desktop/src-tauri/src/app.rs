@@ -660,6 +660,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(crate::state::OptionKeyDatabase::new(pool.clone()));
     app.manage(crate::state::OverlayState::new());
     app.manage(crate::state::RemoteReceiverState::new());
+    app.manage(crate::state::LinkHostState::new());
     app.manage(crate::state::FloatingWindowState::new());
 
     #[cfg(desktop)]
@@ -979,6 +980,15 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
             crate::commands::remote_receiver_stop,
             crate::commands::remote_receiver_status,
             crate::commands::remote_sender_deliver_final_text,
+            crate::commands::link_host_start,
+            crate::commands::link_host_stop,
+            crate::commands::link_host_status,
+            crate::commands::link_host_start_pairing,
+            crate::commands::link_host_cancel_pairing,
+            crate::commands::link_host_approve_pairing,
+            crate::commands::link_host_list_devices,
+            crate::commands::link_host_rename_device,
+            crate::commands::link_host_revoke_device,
             crate::commands::remote_sender_pair_with_receiver,
             crate::commands::recording_generation,
             crate::commands::claim_browser_recording,

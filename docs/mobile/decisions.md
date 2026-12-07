@@ -42,17 +42,17 @@ Each entry records a decision, the evidence, the alternatives, the impact and ho
 - Impact: two implementations to maintain, with a test that fails on drift.
 - Reversal: generate the Kotlin codec if the vector suite becomes too costly to maintain.
 
-## 2026-12-07: Desktop Link host is deferred
+## 2026-12-07: Desktop Link host, corrected after implementation
 
-- Decision: ship the Android client and the shared contract, and do not claim an end-to-end Link or sync result.
-- Evidence: `apps/desktop/src-tauri/src/system` has no Link v2 host, and adding TLS, WebSocket, mDNS, pairing, device storage, migrations and desktop UI is a separate vertical slice.
-- Alternatives: a partial host that accepts plaintext, or a host that trusts the phone's claimed scopes. Both weaken the security boundary.
-- Impact: the acceptance criteria for phone-to-desktop delivery and bidirectional sync remain unmet.
-- Reversal: implement `system/link` with `tokio-rustls`, `tokio-tungstenite`, `rcgen`, `mdns-sd`, device storage and typed command handlers, then run the end-to-end suite.
+- Decision: the desktop now hosts Link v2 in `apps/desktop/src-tauri/src/system/link`, with pinned TLS, per-device credentials, typed sessions, mDNS, settings, text delivery, dictation control and sync record storage. Desktop-side projection of sync records into application tables remains deferred.
+- Evidence: `system/link/{server,tls,pairing,store,ws,mdns,protocol}.rs` and `102_link_v2_host.sql` are present, and `cargo test --lib system::link::` passes. The earlier entry below this one said no host existed. That was true when written and is no longer true.
+- Alternatives: keep the client-only slice, or project every sync group into desktop tables at once. The second option needs per-group schema mapping and desktop change capture that this slice does not have.
+- Impact: phone-to-desktop text delivery, remote dictation start and cancel, settings reads and writes, pairing, rename and revocation are implemented. Bidirectional application-data sync and agent control remain incomplete, so the issue is not release-complete.
+- Reversal: delete `system/link` and the `LinkHostSection` surface, or complete projection and desktop change capture group by group.
 
 ## 2026-12-07: Local consent for incoming desktop actions
 
-- Decision: the phone owner enables desktop text delivery and settings access in the Link screen. Both default to off. Remote dictation start stays denied.
+- Decision: the phone owner enables desktop text delivery and settings access in the Link screen. Both default to off.
 - Evidence: `CommandAuthorization` covers scopes the desktop grants the phone. It cannot describe what the phone grants the desktop, so reusing it for incoming commands would invert the trust direction.
 - Alternatives: trust the desktop's claimed capabilities, or gate every incoming action behind the pairing alone.
 - Impact: a paired but compromised desktop cannot insert text or change settings until the user opts in. Sync follows the existing sync switch.

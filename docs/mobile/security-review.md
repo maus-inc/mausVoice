@@ -2,7 +2,7 @@
 
 ## Scope
 
-This review covers the Android client in `apps/android`, the shared protocol package in `packages/mobile-link`, and the boundary to the desktop. It does not certify the desktop v2 host, which is not in this branch.
+This review covers the Android client in `apps/android`, the shared protocol package in `packages/mobile-link`, and the desktop v2 host in `apps/desktop/src-tauri/src/system/link`. It does not certify real-device overlay or microphone behaviour, and it does not certify desktop projection of sync records.
 
 ## Assets
 
@@ -28,7 +28,7 @@ This review covers the Android client in `apps/android`, the shared protocol pac
 | Wrong desktop identity | SHA-256 certificate fingerprint pinning. A mismatch fails closed. | `link/LinkTls.kt` |
 | Replayed pairing | HMAC-SHA256 proof over both nonces and both device IDs. The PIN is never sent. | `core/PairingCrypto.kt`, `PairingCryptoTest` |
 | Shared device secret | The pairing flow issues a credential per device. | `link/LinkManager.kt`, `LinkProtocol.kt` |
-| Unauthorized command | Deny-by-default allowlist in `CommandAuthorization` for scopes the desktop grants the phone. Incoming desktop actions need explicit local consent in `RemoteControlPolicy`; text delivery and settings are off by default, and remote dictation start stays denied until the host exists. | `CommandAuthorizationTest`, `RemoteControlPolicyTest` |
+| Unauthorized command | Deny-by-default allowlist in `CommandAuthorization` for scopes the desktop grants the phone. Incoming desktop actions need explicit local consent in `RemoteControlPolicy`; text delivery and settings are off by default, and remote dictation start is denied until the phone owner opts in. | `CommandAuthorizationTest`, `RemoteControlPolicyTest` |
 | Oversized or malformed frame | 1 MiB frame limit, 200-record sync limit, strict JSON decoding and typed messages. | `LinkProtocol.kt`, `LinkCodecTest` |
 | Sensitive field capture | Password, payment, numeric, phone and own-app fields are ineligible. | `FieldEligibilityTest` |
 | Accidental overwrite | The planner rebuilds the full text from the current value and selection. A stale target returns false and the clipboard fallback is used. | `TextInsertionPlannerTest` |
@@ -56,7 +56,7 @@ This review covers the Android client in `apps/android`, the shared protocol pac
 
 - Instrumentation tests for the accessibility service, overlay attach and detach, and the microphone foreground service. No emulator or device is available in this environment.
 - Real-device overlay layering above Gboard and a second keyboard. This is a named release limitation.
-- Desktop host tests for TLS, pairing proof, session auth, revocation and capability checks. The host is not implemented in this branch.
+- Desktop host tests for TLS, pairing proof, session auth, revocation and capability checks. These run in `cargo test --lib system::link::`.
 - End-to-end Link and sync tests. They need the desktop host and a device on the same LAN.
 - Production signing. No release keystore exists in this environment. The Gradle signing path and `apksigner` verification were exercised with a throwaway key in `/tmp`; the key was deleted and nothing was committed.
 
@@ -64,4 +64,4 @@ This review covers the Android client in `apps/android`, the shared protocol pac
 
 - A malicious app could present an editable field with a misleading label. Eligibility cannot infer intent from a label, so the control appears for any normal editable field that is not classified as sensitive.
 - The held accessibility node may become stale. The code refreshes it and falls back to the clipboard, but a device test should confirm the behaviour across OEM skins.
-- The desktop host is the security authority for remote commands. Until it exists, the Android client has no trusted peer.
+- The desktop host is the security authority for remote commands. It is implemented, but an end-to-end Android-to-desktop session has not run in this environment.

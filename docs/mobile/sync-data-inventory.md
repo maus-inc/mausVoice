@@ -81,8 +81,14 @@ Implemented and unit tested:
 - Incoming records are validated, merged and acknowledged.
 - The Link client sends `SyncPush` and applies `SyncPull`.
 
+Implemented on the desktop host:
+
+- `link_sync_records` storage with per-group merge, tombstones, revision cursors and pagination.
+- Inbound record validation for schema version, identity and payload size.
+- `SyncPush` and `SyncPull` handlers behind the `sync` capability.
+
 Not implemented in this branch:
 
-- The desktop v2 host that serves the sync groups.
+- Projecting `link_sync_records` into the desktop application tables, and capturing desktop edits into the same records. Until both exist, desktop application data does not sync in either direction.
 - End-to-end pagination and acknowledgement against a real desktop.
 - Derived usage counts and full chat conversation reconciliation.

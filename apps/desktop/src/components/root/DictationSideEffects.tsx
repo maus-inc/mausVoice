@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { type UnlistenFn } from "@tauri-apps/api/event";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AppTarget, type StylingMode } from "@maus-inc/types";
 import { delayed } from "@maus-inc/utilities";
@@ -1757,6 +1757,19 @@ export const DictationSideEffects = () => {
     );
     return new ActivationController(activation.start, activation.stop, true);
   }, [revealPillForActivityIfHidden]);
+
+  useEffect(() => {
+    const start = listen("link_dictation_start", () => {
+      if (!dictationController.isActive) dictationController.toggle();
+    });
+    const cancel = listen("link_dictation_cancel", () => {
+      if (dictationController.isActive) dictationController.toggle();
+    });
+    return () => {
+      start.then((dispose) => dispose()).catch(() => undefined);
+      cancel.then((dispose) => dispose()).catch(() => undefined);
+    };
+  }, [dictationController]);
 
   const agentController = useMemo(() => {
     const activation = bindRecordingActivation(

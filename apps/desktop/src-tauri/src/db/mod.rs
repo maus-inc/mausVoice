@@ -222,6 +222,7 @@ pub const PILL_LOCATE_GESTURE_MIGRATION_SQL: &str =
 pub const PILL_POSITION_MIGRATION_SQL: &str = include_str!("migrations/097_pill_position.sql");
 pub const MICROPHONE_READINESS_MIGRATION_SQL: &str =
     include_str!("migrations/098_microphone_readiness.sql");
+pub const LINK_V2_HOST_MIGRATION_SQL: &str = include_str!("migrations/102_link_v2_host.sql");
 /// Schema pieces folded into [`CONSOLIDATED_V0_1_6_MIGRATION_SQL`] /
 /// [`migrations`]: `preserve_audio_on_failure`, `transcription_path`,
 /// `pill_placement`, `hands_free_delay_ms`, `auto_learn_dictionary_enabled`,
@@ -724,6 +725,12 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             version: 101,
             description: "add_pill_loading_indicator",
             sql: PILL_LOADING_INDICATOR_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            version: 102,
+            description: "add_link_v2_host",
+            sql: LINK_V2_HOST_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
     ]

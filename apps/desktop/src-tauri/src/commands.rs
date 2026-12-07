@@ -2714,6 +2714,150 @@ pub async fn remote_sender_deliver_final_text(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn link_host_start(
+    app: AppHandle,
+    database: State<'_, crate::state::OptionKeyDatabase>,
+    state: State<'_, crate::state::LinkHostState>,
+) -> Result<crate::system::link::LinkHostStatus, String> {
+    let mut guard = state.inner.lock().await;
+    if let Some(handle) = guard.as_ref() {
+        return Ok(handle.status.read().await.clone());
+    }
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("Failed to resolve app data directory: {error}"))?
+        .join("link");
+    let config = crate::system::link::HostConfig::new(data_dir);
+    let store = crate::system::link::LinkStore::new(database.pool());
+    let handle = crate::system::link::start(
+        config,
+        store,
+        crate::system::link::EventSink::App(app.clone()),
+        crate::system::link::TextSink::App(app.clone()),
+        crate::system::link::DictationSink::App(app),
+    )
+    .await?;
+    let status = handle.status.read().await.clone();
+    *guard = Some(handle);
+    Ok(status)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_host_stop(state: State<'_, crate::state::LinkHostState>) -> Result<(), String> {
+    let handle = state.inner.lock().await.take();
+    if let Some(handle) = handle {
+        handle.stop().await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_host_status(
+    state: State<'_, crate::state::LinkHostState>,
+) -> Result<Option<crate::system::link::LinkHostStatus>, String> {
+    let guard = state.inner.lock().await;
+    match guard.as_ref() {
+        Some(handle) => Ok(Some(handle.status.read().await.clone())),
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_host_start_pairing(
+    pin: Option<String>,
+    state: State<'_, crate::state::LinkHostState>,
+) -> Result<String, String> {
+    let guard = state.inner.lock().await;
+    let handle = guard
+        .as_ref()
+        .ok_or_else(|| "Start the Link host before pairing".to_string())?;
+    if let Some(pin) = pin.as_deref() {
+        if pin.len() != 6 || !pin.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err("The pairing PIN must be six digits".to_string());
+        }
+    }
+    Ok(handle.start_pairing(pin).await)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_host_cancel_pairing(
+    state: State<'_, crate::state::LinkHostState>,
+) -> Result<(), String> {
+    let guard = state.inner.lock().await;
+    if let Some(handle) = guard.as_ref() {
+        handle.cancel_pairing().await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_host_approve_pairing(
+    device_id: String,
+    approved: bool,
+    state: State<'_, crate::state::LinkHostState>,
+) -> Result<bool, String> {
+    let guard = state.inner.lock().await;
+    let handle = guard
+        .as_ref()
+        .ok_or_else(|| "The Link host is not running".to_string())?;
+    Ok(handle.approve_pairing(&device_id, approved).await)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_host_list_devices(
+    database: State<'_, crate::state::OptionKeyDatabase>,
+) -> Result<Vec<crate::system::link::LinkDevice>, String> {
+    crate::system::link::LinkStore::new(database.pool())
+        .list_devices()
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_host_rename_device(
+    device_id: String,
+    name: String,
+    database: State<'_, crate::state::OptionKeyDatabase>,
+    state: State<'_, crate::state::LinkHostState>,
+) -> Result<bool, String> {
+    let guard = state.inner.lock().await;
+    if let Some(handle) = guard.as_ref() {
+        let renamed = handle.store.rename_device(&device_id, &name).await?;
+        if renamed {
+            handle.refresh_devices().await?;
+        }
+        return Ok(renamed);
+    }
+    crate::system::link::LinkStore::new(database.pool())
+        .rename_device(&device_id, &name)
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_host_revoke_device(
+    device_id: String,
+    database: State<'_, crate::state::OptionKeyDatabase>,
+    state: State<'_, crate::state::LinkHostState>,
+) -> Result<bool, String> {
+    let guard = state.inner.lock().await;
+    if let Some(handle) = guard.as_ref() {
+        return handle.revoke(&device_id).await;
+    }
+    crate::system::link::LinkStore::new(database.pool())
+        .revoke_device(&device_id)
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn remote_sender_pair_with_receiver(
     args: RemoteSenderPairArgs,
     database: State<'_, crate::state::OptionKeyDatabase>,
