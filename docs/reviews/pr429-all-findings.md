@@ -3911,3 +3911,66 @@ deforming the pill at the old place, depth and side for up to 500 ms.
 fixed first`, which mutation-verifies against both the Windows and macOS gaps.
 GTK is exempt from the cache clause by fact rather than by preference: it
 derives the contact inside the gate and keeps no `boundary_window`.
+
+### G. ✅ `P2` — `packages/rust_gtk_pill/src/pill.rs`, `clear_pointer_pin`
+
+*CodeRabbit, second round.*
+
+The teardown cleared `dragging` and then snapshotted it nineteen lines later, so
+`release_was_dragging` was always `false`: a body press released after travel
+took the slop test as a click and ran the click action at its endpoint, which
+starts dictation. The comment above the code described the snapshot as the
+protection against exactly that, so the code argued for a guarantee it did not
+provide.
+
+The unit test for it copied the flag *before* clearing it — the order production
+should have had — so it asserted its own copy and passed with the bug in place.
+
+**Fixed** in `a3585734`. The snapshot is now `snapshot_release_gesture`, taken at
+the top of the teardown; the test drives that function and separately asserts, from
+`include_str!`, that the call precedes the clear. A behavioural test cannot see an
+ordering it re-implements, which is why both halves are asserted.
+
+### H. ✅ `P1` — `packages/rust_windows_pill/src/pill.rs`, `tick_crossing`
+
+*CodeRabbit, second round. This one is the most useful finding of the PR.*
+
+The Windows re-home from entry F could never run. `note_measured_origin` copies
+`origin` into `measured_at`, and `note_travel` — the call the comment named as the
+source of the frame's origin — does not set `origin` at all; it measures lean from
+`travel_from`. Windows had no `note_origin` call anywhere, so the copy took a NaN,
+`stale_since_poll` answered `false` forever, and the branch was dead code.
+
+My symmetry test passed against it, because it asserted `note_measured_origin()`
+and never `note_origin()`. A test written to stop a fix from landing on one backend
+only certified a fix that did nothing on that backend.
+
+**Fixed** in `a3585734`: `note_origin` runs every frame beside `note_travel`, and the
+symmetry test asserts both calls, mutation-verified by removing the `note_origin`
+line and watching it fail by name.
+
+### I. ✅ `P2` — macOS, GTK, Windows, `paint_pill_attached` / `dismiss_flash` /
+`settle_cursor`
+
+*CodeRabbit, second round: four more, all real.*
+
+- GTK's ring and flash were pushed through the seam-only transform, so the ring sat
+  up to ~7 px outside the body it follows on the pressed side. macOS and Windows
+  already used `outline_follows_body`; GTK now does too. This is the fourth finding
+  in the same class — a fix that landed on the backend being looked at.
+- GTK's Reset Position zeroed the draw offsets without requesting a frame; they move
+  no spring, so `needs_frame` could not see the change, and after a settled drop they
+  can be the only change. The visible pill could sit at the old place while the input
+  region had already moved. Sets `stale`, which is the existing request for exactly
+  this kind of change.
+- The Windows toast button carried no identity, so a click on a replaced banner's
+  still-visible button sent the *current* banner's action. `FlashAction`/`FlashReject`
+  now carry the token they were painted with, following `ReviewInsert`'s existing
+  pattern; a click whose banner is gone does nothing.
+- `settle_cursor` flipped Y itself on top of `convertPoint:fromView:nil`, which flips
+  again because the view is `isFlipped`. `mouseLocation` is already in the same
+  bottom-left space `locationInWindow` reports, which every sibling handler passes
+  straight through. Only the no-event path was wrong, which is why moving the pointer
+  appeared to fix it.
+
+All four fixed in `a3585734`.
