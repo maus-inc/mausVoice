@@ -2,7 +2,7 @@ import { Box, IconButton, Popover, Typography } from "@mui/material";
 import { Info, X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useIntl } from "react-intl";
-import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
+import { FOCUS_OUTLINE_WIDTH, infoButtonFeedbackSx } from "../../styles/a11y";
 import { chromeMenuPaperSx } from "./chromeMenu";
 
 type ToolParamsTooltipProps = {
@@ -46,6 +46,7 @@ export const ToolParamsTooltip = ({
           border: 0,
           p: 0,
           borderRadius: 0.5,
+          ...infoButtonFeedbackSx,
           "&:focus-visible": {
             outline: `${FOCUS_OUTLINE_WIDTH} solid currentColor`,
             outlineOffset: 2,

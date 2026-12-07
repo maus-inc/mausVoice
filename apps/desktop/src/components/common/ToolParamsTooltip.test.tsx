@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { IntlProvider } from "react-intl";
 import { afterEach, expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
+import { interactionFeedback } from "../../../test/helpers/interaction-feedback";
 import en from "../../i18n/locales/en.json";
 import { ToolParamsTooltip } from "./ToolParamsTooltip";
 
@@ -33,6 +34,13 @@ it("opens parameters for keyboard and touch, and Escape restores focus", async (
     const button = host.querySelector("button")!;
     expect(button.getAttribute("aria-label")).toBe("Tool parameters");
     expect(button.tabIndex).toBe(0);
+    expect(interactionFeedback(button, ":hover")?.backgroundColor).toBeTruthy();
+    expect(
+      interactionFeedback(button, ":active")?.backgroundColor,
+    ).toBeTruthy();
+    expect(interactionFeedback(button, ":active")?.transform).toBe(
+      "scale(0.94)",
+    );
     act(() => button.focus());
     act(() => button.click());
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;

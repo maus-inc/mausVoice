@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { IntlProvider } from "react-intl";
 import { afterEach, expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
+import { interactionFeedback } from "../../../test/helpers/interaction-feedback";
 import en from "../../i18n/locales/en.json";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { setAppState } from "../../store";
@@ -44,6 +45,9 @@ it("makes checklist guidance available to keyboard and assistive technology", as
     )!;
     expect(info).not.toBeNull();
     expect(info.tabIndex).toBe(0);
+    expect(interactionFeedback(info, ":hover")?.backgroundColor).toBeTruthy();
+    expect(interactionFeedback(info, ":active")?.backgroundColor).toBeTruthy();
+    expect(interactionFeedback(info, ":active")?.transform).toBe("scale(0.94)");
     vi.useFakeTimers();
     act(() => info.focus());
     expect(document.activeElement).toBe(info);

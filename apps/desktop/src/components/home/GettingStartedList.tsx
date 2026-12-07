@@ -6,7 +6,7 @@ import { FormattedMessage, useIntl } from "react-intl";
 import { useLocalStorage } from "../../hooks/local-storage.hooks";
 import { useAppStore } from "../../store";
 import { cssTransition } from "../../styles/motion";
-import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
+import { FOCUS_OUTLINE_WIDTH, infoButtonFeedbackSx } from "../../styles/a11y";
 import { getMyUser } from "../../utils/user.utils";
 import { StorageImage } from "../common/StorageImage";
 
@@ -81,6 +81,7 @@ function ChecklistRow({ item }: { item: ChecklistItem }) {
             border: 0,
             p: 0,
             borderRadius: 0.5,
+            ...infoButtonFeedbackSx,
             "&:focus-visible": {
               outline: `${FOCUS_OUTLINE_WIDTH} solid`,
               outlineColor: "primary.main",

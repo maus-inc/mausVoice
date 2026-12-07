@@ -232,3 +232,36 @@ form showed a disabled Add action. Switching to replacement displayed the two
 fields and kept Add disabled; Escape closed the dialog. The frames are
 `add-term-webkit-dark-{glossary,replacement}.png` in `docs/assets/437/`. This
 check did not submit a term or measure the accessibility tree.
+
+## Long unbroken dialog content
+
+A Chromium component harness opened Change password with a long fixture email
+at 360 × 380. The dialog paper fit, but its content measured 514px scroll width
+against 294px client width and clipped the address. This was missed by the
+paper-only geometry matrix. `MuiDialogContent` now allows long words to wrap,
+which also covers other dialog bodies that contain user-provided identifiers.
+In light and dark, the same content measured 294px by 294px after the change.
+Scrolling the shorter viewport exposed the full address. Escape still closed
+this fixture dialog and returned focus. The before images simulate the old rule
+by setting `overflow-wrap: normal` on the same component; the after images use
+the shared theme. Files are `password-overflow-{before,after}-{light,dark}.png`
+and `password-overflow-after-scrolled-dark.png` in `docs/assets/437/`.
+
+An initial attempt put wrapping on the whole dialog paper. At 360px it split the
+Cancel action across lines, so the rule was narrowed to the content slot. The
+check did not send a reset email or test every dialog's long-content state.
+
+## Information button feedback
+
+CodeRabbit identified missing pointer feedback on the tool-parameters and
+checklist guidance buttons. Both now use the same hover and pressed states.
+In Chromium, each button changed from transparent to the theme's hover colour,
+then to its selected colour and 0.94 scale while pressed. The checks covered
+light and dark with reduced motion. Component tests check that both buttons emit
+hover and active rules and retain their keyboard and disclosure behavior.
+
+After the wrapping change, the Chromium settings matrix was repeated serially:
+13 dialogs passed geometry, Escape and focus checks at both themes and both
+viewport/zoom cases (52 combinations). The profile case used a separate corrected
+locator and passed all four combinations. CSS zoom does not establish native OS
+scaling behavior.

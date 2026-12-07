@@ -2,6 +2,11 @@ import type { SxProps, Theme } from "@mui/material/styles";
 
 export const FOCUS_OUTLINE_WIDTH = "2px";
 
+export const infoButtonFeedbackSx = {
+  "&:hover": { bgcolor: "action.hover" },
+  "&:active": { bgcolor: "action.selected", transform: "scale(0.94)" },
+} as const;
+
 /**
  * Clips an element to a single pixel instead of hiding it with `display` or
  * `visibility`, the two properties a screen reader also skips. Content inside

@@ -480,6 +480,7 @@ export const theme = createTheme({
     // without cancelling the key's default input-method behavior.
     MuiDialogContent: {
       defaultProps: { onKeyDown: stopComposingEscape },
+      styleOverrides: { root: { overflowWrap: "anywhere" } },
     },
 
     MuiDialogActions: {
