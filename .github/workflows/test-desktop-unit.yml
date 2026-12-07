@@ -26,6 +26,10 @@ on:
       - "scripts/ci/check-workflow-pins.test.mjs"
       - "scripts/ci/verify-scripts-load.test.mjs"
       - "scripts/ci/install-chromium-cache.test.mjs"
+      # The counter's own suite, and the script it reads: editing either is the
+      # edit most likely to break the count this PR reports.
+      - "scripts/ci/review-coverage.test.mjs"
+      - "scripts/ci/review-coverage.mjs"
       - "scripts/verify/install-chromium.mjs"
       # The ui-capture overlay guard reads the skill's scripts, so a change to
       # any of them is exactly the edit most likely to break it. Name both the
