@@ -301,6 +301,9 @@ export class LinkProtocolError extends Error {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+const compareCodeUnits = (a: string, b: string): number =>
+  a < b ? -1 : a > b ? 1 : 0; // NOSONAR S2871: canonical JSON needs UTF-16 code unit order, not locale order.
+
 export const canonicalize = (value: unknown): string => {
   if (value === null) return "null";
   if (typeof value === "string") return JSON.stringify(value);
@@ -315,8 +318,11 @@ export const canonicalize = (value: unknown): string => {
     return `[${value.map(canonicalize).join(",")}]`;
   }
   if (isObject(value)) {
-    const keys = Object.keys(value).sort();
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalize(value[key])}`).join(",")}}`;
+    const keys = Object.keys(value).sort(compareCodeUnits);
+    const entries = keys.map(
+      (key) => `${JSON.stringify(key)}:${canonicalize(value[key])}`,
+    );
+    return `{${entries.join(",")}}`;
   }
   throw new LinkProtocolError(
     "Canonical JSON rejects undefined or non-JSON values.",
@@ -424,13 +430,16 @@ const requireJsonPrimitive = (value: unknown, field: string): JsonPrimitive => {
   throw new LinkProtocolError(`Field '${field}' must be a JSON primitive.`);
 };
 
+const requireJsonPayload = (value: unknown): JsonValue => {
+  if (value !== null && !isObject(value) && !Array.isArray(value)) {
+    throw new LinkProtocolError("A sync record payload must be JSON or null.");
+  }
+  return value as JsonValue;
+};
+
 export const validateSyncRecord = (value: unknown): SyncRecord => {
   if (!isObject(value)) {
     throw new LinkProtocolError("A sync record must be an object.");
-  }
-  const payload = value.payload;
-  if (payload !== null && !isObject(payload) && !Array.isArray(payload)) {
-    throw new LinkProtocolError("A sync record payload must be JSON or null.");
   }
   return {
     groupId: requireGroup(value.groupId),
@@ -442,7 +451,7 @@ export const validateSyncRecord = (value: unknown): SyncRecord => {
     deleted: requireBoolean(value, "deleted"),
     deletionSeq:
       value.deletionSeq === null ? null : requireNumber(value, "deletionSeq"),
-    payload: (payload as JsonValue | null) ?? null,
+    payload: requireJsonPayload(value.payload),
   };
 };
 
@@ -729,7 +738,7 @@ export const constantTimeEqualHex = (left: string, right: string): boolean => {
   let diff = a.length ^ b.length;
   const length = Math.max(a.length, b.length);
   for (let index = 0; index < length; index += 1) {
-    diff |= (a.charCodeAt(index) || 0) ^ (b.charCodeAt(index) || 0);
+    diff |= (a.codePointAt(index) ?? 0) ^ (b.codePointAt(index) ?? 0);
   }
   return diff === 0;
 };
@@ -770,26 +779,26 @@ const compareFreshness = (a: SyncRecord, b: SyncRecord): number => {
  * skew between devices cannot change the winner. Deleting wins a tie, which
  * makes resurrection require a strictly newer edit.
  */
-export const resolveSyncRecord = (
-  existing: SyncRecord | null,
+const resolveAppendOnly = (
+  existing: SyncRecord,
   incoming: SyncRecord,
-  policy: SyncPolicy,
 ): SyncRecord => {
-  if (existing === null) return incoming;
-  if (existing.id !== incoming.id) return incoming;
-  if (policy === "append_only") {
-    if (incoming.deleted && !existing.deleted) return incoming;
-    if (existing.deleted && !incoming.deleted) return existing;
-    if (existing.deleted && incoming.deleted) {
-      return (incoming.deletionSeq ?? 0) > (existing.deletionSeq ?? 0)
-        ? incoming
-        : existing;
-    }
-    return existing;
+  if (incoming.deleted && !existing.deleted) return incoming;
+  if (existing.deleted && !incoming.deleted) return existing;
+  if (existing.deleted && incoming.deleted) {
+    return (incoming.deletionSeq ?? 0) > (existing.deletionSeq ?? 0)
+      ? incoming
+      : existing;
   }
+  return existing;
+};
+
+const resolveLastWriteWins = (
+  existing: SyncRecord,
+  incoming: SyncRecord,
+): SyncRecord => {
   const freshness = compareFreshness(existing, incoming);
-  if (freshness < 0) return incoming;
-  if (freshness > 0) return existing;
+  if (freshness !== 0) return freshness < 0 ? incoming : existing;
   if (existing.deleted !== incoming.deleted) {
     return existing.deleted ? existing : incoming;
   }
@@ -799,6 +808,17 @@ export const resolveSyncRecord = (
       : existing;
   }
   return existing;
+};
+
+export const resolveSyncRecord = (
+  existing: SyncRecord | null,
+  incoming: SyncRecord,
+  policy: SyncPolicy,
+): SyncRecord => {
+  if (existing === null || existing.id !== incoming.id) return incoming;
+  return policy === "append_only"
+    ? resolveAppendOnly(existing, incoming)
+    : resolveLastWriteWins(existing, incoming);
 };
 
 /**

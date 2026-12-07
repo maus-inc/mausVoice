@@ -64,7 +64,10 @@
         "clientPlatform": "android",
         "clientNonce": "5b1f0c9e2a",
         "proof": "9f2c",
-        "capabilities": ["dictation.control", "sync"]
+        "capabilities": [
+          "dictation.control",
+          "sync"
+        ]
       },
       "canonical": "{\"capabilities\":[\"dictation.control\",\"sync\"],\"clientDeviceId\":\"android-7f3a\",\"clientDeviceName\":\"Pixel 9\",\"clientNonce\":\"5b1f0c9e2a\",\"clientPlatform\":\"android\",\"kind\":\"pair.request\",\"messageId\":\"m-1\",\"proof\":\"9f2c\",\"protocolVersion\":2,\"sentAt\":\"2026-12-07T10:00:00.000Z\"}"
     },
@@ -94,7 +97,10 @@
         "deviceId": "android-7f3a",
         "credentialId": "cred-1",
         "credentialSecret": "c2VjcmV0",
-        "scopes": ["dictation.control", "sync"],
+        "scopes": [
+          "dictation.control",
+          "sync"
+        ],
         "serverNonce": "c0ffee",
         "proof": "1a2b",
         "expiresAt": "2026-12-07T10:02:00.000Z"
@@ -137,7 +143,10 @@
         "sentAt": "2026-12-07T10:00:00.000Z",
         "sessionId": "s-1",
         "serverId": "desktop-1",
-        "scopes": ["dictation.control", "sync"],
+        "scopes": [
+          "dictation.control",
+          "sync"
+        ],
         "heartbeatIntervalMs": 15000
       },
       "canonical": "{\"heartbeatIntervalMs\":15000,\"kind\":\"session.welcome\",\"messageId\":\"m-6\",\"protocolVersion\":2,\"scopes\":[\"dictation.control\",\"sync\"],\"sentAt\":\"2026-12-07T10:00:00.000Z\",\"serverId\":\"desktop-1\",\"sessionId\":\"s-1\"}"
@@ -230,7 +239,10 @@
         "messageId": "m-13",
         "sentAt": "2026-12-07T10:00:00.000Z",
         "requestId": "req-1",
-        "keys": ["insertion_method", "language_switch_enabled"]
+        "keys": [
+          "insertion_method",
+          "language_switch_enabled"
+        ]
       },
       "canonical": "{\"keys\":[\"insertion_method\",\"language_switch_enabled\"],\"kind\":\"settings.get\",\"messageId\":\"m-13\",\"protocolVersion\":2,\"requestId\":\"req-1\",\"sentAt\":\"2026-12-07T10:00:00.000Z\"}"
     },

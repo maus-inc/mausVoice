@@ -14,6 +14,8 @@ import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
+const compareCodeUnits = (a, b) => (a < b ? -1 : a > b ? 1 : 0); // NOSONAR S2871: canonical JSON needs UTF-16 code unit order, not locale order.
+
 export const canonicalize = (value) => {
   if (value === null) return "null";
   if (typeof value === "string") return JSON.stringify(value);
@@ -25,12 +27,17 @@ export const canonicalize = (value) => {
   if (Array.isArray(value)) {
     return `[${value.map(canonicalize).join(",")}]`;
   }
-  const keys = Object.keys(value).sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalize(value[k])}`).join(",")}}`;
+  const keys = Object.keys(value).sort(compareCodeUnits);
+  const entries = keys.map(
+    (key) => `${JSON.stringify(key)}:${canonicalize(value[key])}`,
+  );
+  return `{${entries.join(",")}}`;
 };
 
 const hmacHex = (key, message) =>
-  createHmac("sha256", Buffer.from(key, "utf8")).update(message, "utf8").digest("hex");
+  createHmac("sha256", Buffer.from(key, "utf8"))
+    .update(message, "utf8")
+    .digest("hex");
 
 const envelope = (kind, messageId, extra) => ({
   protocolVersion: 2,
@@ -66,7 +73,10 @@ const messages = [
     proof: "1a2b",
     expiresAt: "2026-12-07T10:02:00.000Z",
   }),
-  envelope("pair.reject", "m-4", { reason: "pairing_expired", retryAfterMs: 30000 }),
+  envelope("pair.reject", "m-4", {
+    reason: "pairing_expired",
+    retryAfterMs: 30000,
+  }),
   envelope("session.hello", "m-5", {
     sessionId: "s-1",
     deviceId: "android-7f3a",
@@ -142,7 +152,12 @@ const messages = [
         updatedAt: "2026-12-07T09:00:00.000Z",
         deleted: false,
         deletionSeq: null,
-        payload: { source: "kubernetes", destination: "Kubernetes", isReplacement: false, sortOrder: 1 },
+        payload: {
+          source: "kubernetes",
+          destination: "Kubernetes",
+          isReplacement: false,
+          sortOrder: 1,
+        },
       },
     ],
   }),
@@ -174,8 +189,7 @@ const pairingVectors = [
   {
     name: "pair-request-proof",
     pin: "483920",
-    message:
-      "mausvoice-link-pair-v2|c0ffee|5b1f0c9e2a|android-7f3a|desktop-1",
+    message: "mausvoice-link-pair-v2|c0ffee|5b1f0c9e2a|android-7f3a|desktop-1",
   },
   {
     name: "pair-approve-proof",
@@ -198,7 +212,12 @@ const rec = (over) => ({
   updatedAt: "2026-12-07T09:00:00.000Z",
   deleted: false,
   deletionSeq: null,
-  payload: { source: "a", destination: "b", isReplacement: false, sortOrder: 1 },
+  payload: {
+    source: "a",
+    destination: "b",
+    isReplacement: false,
+    sortOrder: 1,
+  },
   ...over,
 });
 
@@ -206,32 +225,86 @@ const syncVectors = [
   {
     name: "newer-timestamp-wins",
     policy: "lww",
-    existing: rec({ updatedAt: "2026-12-07T09:00:00.000Z", originSeq: 1, payload: { source: "a", destination: "old", isReplacement: false, sortOrder: 1 } }),
-    incoming: rec({ updatedAt: "2026-12-07T09:05:00.000Z", originSeq: 2, payload: { source: "a", destination: "new", isReplacement: false, sortOrder: 1 } }),
+    existing: rec({
+      updatedAt: "2026-12-07T09:00:00.000Z",
+      originSeq: 1,
+      payload: {
+        source: "a",
+        destination: "old",
+        isReplacement: false,
+        sortOrder: 1,
+      },
+    }),
+    incoming: rec({
+      updatedAt: "2026-12-07T09:05:00.000Z",
+      originSeq: 2,
+      payload: {
+        source: "a",
+        destination: "new",
+        isReplacement: false,
+        sortOrder: 1,
+      },
+    }),
   },
   {
     name: "equal-timestamp-origin-tiebreak",
     policy: "lww",
-    existing: rec({ originDeviceId: "android-7f3a", updatedAt: "2026-12-07T09:00:00.000Z" }),
-    incoming: rec({ originDeviceId: "desktop-1", updatedAt: "2026-12-07T09:00:00.000Z", payload: { source: "a", destination: "desktop", isReplacement: false, sortOrder: 1 } }),
+    existing: rec({
+      originDeviceId: "android-7f3a",
+      updatedAt: "2026-12-07T09:00:00.000Z",
+    }),
+    incoming: rec({
+      originDeviceId: "desktop-1",
+      updatedAt: "2026-12-07T09:00:00.000Z",
+      payload: {
+        source: "a",
+        destination: "desktop",
+        isReplacement: false,
+        sortOrder: 1,
+      },
+    }),
   },
   {
     name: "tombstone-beats-stale-update",
     policy: "lww",
-    existing: rec({ deleted: true, deletionSeq: 5, updatedAt: "2026-12-07T09:10:00.000Z", payload: null }),
+    existing: rec({
+      deleted: true,
+      deletionSeq: 5,
+      updatedAt: "2026-12-07T09:10:00.000Z",
+      payload: null,
+    }),
     incoming: rec({ updatedAt: "2026-12-07T09:05:00.000Z", originSeq: 2 }),
   },
   {
     name: "edit-after-delete-resurrects",
     policy: "lww",
-    existing: rec({ deleted: true, deletionSeq: 5, updatedAt: "2026-12-07T09:10:00.000Z", payload: null }),
-    incoming: rec({ updatedAt: "2026-12-07T09:20:00.000Z", originSeq: 6, payload: { source: "a", destination: "back", isReplacement: false, sortOrder: 1 } }),
+    existing: rec({
+      deleted: true,
+      deletionSeq: 5,
+      updatedAt: "2026-12-07T09:10:00.000Z",
+      payload: null,
+    }),
+    incoming: rec({
+      updatedAt: "2026-12-07T09:20:00.000Z",
+      originSeq: 6,
+      payload: {
+        source: "a",
+        destination: "back",
+        isReplacement: false,
+        sortOrder: 1,
+      },
+    }),
   },
   {
     name: "equal-freshness-deletion-wins",
     policy: "lww",
     existing: rec({ updatedAt: "2026-12-07T09:00:00.000Z" }),
-    incoming: rec({ deleted: true, deletionSeq: 2, updatedAt: "2026-12-07T09:00:00.000Z", payload: null }),
+    incoming: rec({
+      deleted: true,
+      deletionSeq: 2,
+      updatedAt: "2026-12-07T09:00:00.000Z",
+      payload: null,
+    }),
   },
   {
     name: "repeat-delivery-is-idempotent",
@@ -242,14 +315,30 @@ const syncVectors = [
   {
     name: "append-only-keeps-first-insert",
     policy: "append_only",
-    existing: rec({ id: "hist-1", groupId: "history", payload: { transcript: "first", timestamp: 1 } }),
-    incoming: rec({ id: "hist-1", groupId: "history", payload: { transcript: "second", timestamp: 2 } }),
+    existing: rec({
+      id: "hist-1",
+      groupId: "history",
+      payload: { transcript: "first", timestamp: 1 },
+    }),
+    incoming: rec({
+      id: "hist-1",
+      groupId: "history",
+      payload: { transcript: "second", timestamp: 2 },
+    }),
   },
   {
     name: "append-only-inserts-new-id",
     policy: "append_only",
-    existing: rec({ id: "hist-1", groupId: "history", payload: { transcript: "first", timestamp: 1 } }),
-    incoming: rec({ id: "hist-2", groupId: "history", payload: { transcript: "second", timestamp: 2 } }),
+    existing: rec({
+      id: "hist-1",
+      groupId: "history",
+      payload: { transcript: "first", timestamp: 1 },
+    }),
+    incoming: rec({
+      id: "hist-2",
+      groupId: "history",
+      payload: { transcript: "second", timestamp: 2 },
+    }),
   },
   {
     name: "older-timestamp-loses",
@@ -263,40 +352,56 @@ const syncVectors = [
 // vectors describe intent (the named scenario) while the value stays exact.
 const compareFreshness = (a, b) => {
   if (a.updatedAt !== b.updatedAt) return a.updatedAt < b.updatedAt ? -1 : 1;
-  if (a.originDeviceId !== b.originDeviceId) return a.originDeviceId < b.originDeviceId ? -1 : 1;
+  if (a.originDeviceId !== b.originDeviceId)
+    return a.originDeviceId < b.originDeviceId ? -1 : 1;
   return 0;
+};
+
+const resolveAppendOnly = (existing, incoming) => {
+  if (incoming.deleted && !existing.deleted) return incoming;
+  if (existing.deleted && !incoming.deleted) return existing;
+  if (existing.deleted && incoming.deleted) {
+    return (incoming.deletionSeq ?? 0) > (existing.deletionSeq ?? 0)
+      ? incoming
+      : existing;
+  }
+  return existing;
+};
+
+const resolveLastWriteWins = (existing, incoming) => {
+  const freshness = compareFreshness(existing, incoming);
+  if (freshness !== 0) return freshness < 0 ? incoming : existing;
+  if (existing.deleted !== incoming.deleted)
+    return existing.deleted ? existing : incoming;
+  if ((incoming.originSeq ?? 0) !== (existing.originSeq ?? 0)) {
+    return (incoming.originSeq ?? 0) > (existing.originSeq ?? 0)
+      ? incoming
+      : existing;
+  }
+  return existing;
 };
 
 export const resolveRecord = (existing, incoming, policy) => {
   if (existing === null || existing === undefined) return incoming;
   if (incoming.id !== existing.id) return incoming;
-  if (policy === "append_only") {
-    if (incoming.deleted && !existing.deleted) return incoming;
-    if (existing.deleted && !incoming.deleted) return existing;
-    if (existing.deleted && incoming.deleted) {
-      return (incoming.deletionSeq ?? 0) > (existing.deletionSeq ?? 0) ? incoming : existing;
-    }
-    return existing;
-  }
-  const freshness = compareFreshness(existing, incoming);
-  if (freshness < 0) return incoming;
-  if (freshness > 0) return existing;
-  // Equal freshness: deletion wins, then the larger origin sequence, then id.
-  if (existing.deleted !== incoming.deleted) return existing.deleted ? existing : incoming;
-  if ((incoming.originSeq ?? 0) !== (existing.originSeq ?? 0)) {
-    return (incoming.originSeq ?? 0) > (existing.originSeq ?? 0) ? incoming : existing;
-  }
-  return existing;
+  return policy === "append_only"
+    ? resolveAppendOnly(existing, incoming)
+    : resolveLastWriteWins(existing, incoming);
 };
 
 for (const vector of syncVectors) {
-  vector.expectedWinner = resolveRecord(vector.existing, vector.incoming, vector.policy);
+  vector.expectedWinner = resolveRecord(
+    vector.existing,
+    vector.incoming,
+    vector.policy,
+  );
 }
 
 const output = {
   protocolVersion: 2,
   serviceType: "_mausvoice._tcp",
-  canonicalRules: "object keys sorted ascending, no insignificant whitespace, UTF-8",
+  canonicalRules:
+    "object keys sorted ascending, no insignificant whitespace, UTF-8",
   limits: {
     maxFrameBytes: 1048576,
     maxSyncBatchRecords: 200,
