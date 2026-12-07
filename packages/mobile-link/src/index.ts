@@ -651,7 +651,7 @@ const DECODERS: Record<string, Decoder> = {
   }),
 };
 
-const parseFrame = (input: string | unknown): Record<string, unknown> => {
+const parseFrame = (input: unknown): Record<string, unknown> => {
   let parsed: unknown = input;
   if (typeof input === "string") {
     if (input.length > LINK_MAX_FRAME_BYTES) {
@@ -681,7 +681,7 @@ const parseFrame = (input: string | unknown): Record<string, unknown> => {
   return parsed;
 };
 
-export const decodeMessage = (input: string | unknown): LinkMessage => {
+export const decodeMessage = (input: unknown): LinkMessage => {
   const parsed = parseFrame(input);
   const kind = requireString(parsed, "kind");
   const decoder = DECODERS[kind];
@@ -808,7 +808,7 @@ export const resolveSyncRecord = (
   incoming: SyncRecord,
   policy: SyncPolicy,
 ): SyncRecord => {
-  if (existing === null || existing.id !== incoming.id) return incoming;
+  if (existing?.id !== incoming.id) return incoming;
   return policy === "append_only"
     ? resolveAppendOnly(existing, incoming)
     : resolveLastWriteWins(existing, incoming);
