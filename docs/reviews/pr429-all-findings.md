@@ -3889,3 +3889,25 @@ the pill, so the closed hand outlived the cancelled gesture until the user
 moved. Bounded (the next move fixes it) but the cursor described a drag that had
 already ended. **Fixed** in `a05efaeb`: both handlers re-settle from the
 pointer's real position.
+
+### F. ✅ `P2` — `packages/rust_windows_pill/src/pill.rs`, `tick_crossing`
+
+*CodeAnt, after the round above.*
+
+CodeAnt found the macOS re-home gap (entry C). The same gap was still open on
+Windows, and I did not check the sibling when I fixed macOS — the third time in
+this PR that a fix landed on one backend and not the others, so the symmetry is
+now a test rather than a note in a review.
+
+`boundary_window` is refreshed only inside the `is_due` gate on all three
+backends. GTK and macOS record the origin of that measurement; Windows recorded
+the frame's origin (through `note_travel`) but never the measurement's, and
+never asked `stale_since_poll`, so a `WM_DISPLAYCHANGE`/`WM_DPICHANGED`
+reconciliation or an idle clamp that moved the window left the cached contact
+deforming the pill at the old place, depth and side for up to 500 ms.
+
+**Fixed** in `7e1f345b`, and pinned by
+`re-homes the cached contact on every backend, not only on the one that was
+fixed first`, which mutation-verifies against both the Windows and macOS gaps.
+GTK is exempt from the cache clause by fact rather than by preference: it
+derives the contact inside the gate and keeps no `boundary_window`.
