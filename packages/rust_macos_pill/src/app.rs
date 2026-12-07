@@ -2322,39 +2322,11 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
     // was a whole interaction the user had and the shape never showed. GTK already
     // composes the two on different clocks; this is the same split.
     let monitor = rust_pill_shared::edge::MonitorRect::without_id(mon_x, mon_y, mon_w, mon_h);
-    // Where the pill is, recorded every frame, so the re-home test below has something
-    // to compare the *measurement's* origin against.
-    if let Some((origin_x, origin_y)) = travelled_from {
-        state.boundary.borrow().note_origin(origin_x, origin_y);
-    }
-    // A pill that has been re-homed refuses the old window's shape: the boundary
-    // belonged to the place it used to be, and keeping it painted something the user is
-    // no longer touching.
-    //
-    // The re-home this catches is the one nothing asks for -- a display removed under
-    // the pill, so `reconcile_display_layout` sets a new window origin from the system's
-    // callback, and an idle clamp. Both move the window without going through the drag,
-    // which is why the drag is excluded: the pointer's request is applied as the pill's
-    // origin before this runs, so a drag crosses the slop on every frame and the reset
-    // would fire on every frame of it -- and `reset` invalidates the poll, so that would
-    // mean a walk of the window stack per frame, for a contact the drag is already
-    // animating.
-    //
-    // Without this the cached `boundary_window` survives the move: it is only refreshed
-    // inside the `is_due` gate below, so its contact keeps deforming the pill, at the old
-    // place's depth and side, for up to half a second after the pill has left. GTK
-    // re-homes on the same rule at `tick_crossing_frame`.
-    if !state.dragging.get() && state.boundary.borrow().stale_since_poll() {
-        state.boundary.borrow_mut().reset();
-        state.boundary.borrow_mut().invalidate();
-        state
-            .boundary_window
-            .set(rust_pill_shared::boundary::WindowContact::NONE);
-    }
     if state.boundary.borrow().is_due(now) {
         state.boundary.borrow().note_poll(now);
-        // The origin the contact about to be measured belongs to, so the next frame's
-        // re-home test measures from the poll rather than from where the drag is now.
+        // The origin this measurement belongs to: where the pill is on the frame the
+        // walk runs, recorded through `note_origin` below and pointed at here so the
+        // next frame's re-home test compares against the poll rather than the drag.
         state.boundary.borrow().note_measured_origin();
         let window_contact = unsafe {
             let frame = window_frame(window);
@@ -2395,6 +2367,41 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
             )
         };
         state.boundary_window.set(window_contact);
+    }
+    // The origin every frame records, and the re-home test that reads it, come *after*
+    // the poll gate rather than before it. The gate decides what this frame measures;
+    // the re-home decides whether the last measurement still applies. Running the
+    // re-home first would clear the cached half and then the same frame's walk would
+    // fill it again from the new place -- the reset would be dead weight. Running it
+    // after leaves the cache empty for one frame, and `invalidate()` has already made
+    // the poll due, so the next frame refills it.
+    //
+    // A pill that has been re-homed refuses the old window's shape: the boundary
+    // belonged to the place it used to be, and keeping it painted something the user is
+    // no longer touching.
+    //
+    // The re-home this catches is the one nothing asks for -- a display removed under
+    // the pill, so `reconcile_display_layout` sets a new window origin from the system's
+    // callback, and an idle clamp. Both move the window without going through the drag,
+    // which is why the drag is excluded: the pointer's request is applied as the pill's
+    // origin before this runs, so a drag crosses the slop on every frame and the reset
+    // would fire on every frame of it -- and `reset` invalidates the poll, so that would
+    // mean a walk of the window stack per frame, for a contact the drag is already
+    // animating.
+    //
+    // Without this the cached `boundary_window` survives the move: it is only refreshed
+    // inside the gate, so its contact keeps deforming the pill, at the old place's depth
+    // and side, for up to half a second after the pill has left. GTK re-homes on the
+    // same rule at `tick_crossing_frame`.
+    if let Some((origin_x, origin_y)) = travelled_from {
+        state.boundary.borrow().note_origin(origin_x, origin_y);
+    }
+    if !state.dragging.get() && state.boundary.borrow().stale_since_poll() {
+        state.boundary.borrow_mut().reset();
+        state.boundary.borrow_mut().invalidate();
+        state
+            .boundary_window
+            .set(rust_pill_shared::boundary::WindowContact::NONE);
     }
     // The screen-edge half, every frame. It is measured against the *visible* frame,
     // which is the rectangle the drag clamp actually holds the pill inside, so a press
