@@ -6,6 +6,7 @@ import {
   countFastStyleSentences,
   findChunkCut,
   measureFastStyleTruncation,
+  splitIntoChunks,
   stripEdgePunctuation,
 } from "./fast-style.utils";
 
@@ -1097,6 +1098,27 @@ describe("a whitespace-tier cut does not make the next chunk sentence-initial", 
       }
     });
   }
+});
+
+describe("a chunk boundary carries the kind of cut that made it", () => {
+  // The next chunk's sentence state used to be read back from the two
+  // characters around the cut, which is wrong at both edges: a hard cut inside
+  // one token looked like a sentence start, and a separator running past the
+  // window hid the terminator before it.
+  it("does not call a hard cut inside one token a sentence start", () => {
+    const chunks = splitIntoChunks("a".repeat(FAST_STYLE_MAX_INPUT_CHARS + 1));
+
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks[1].startsSentence).toBe(false);
+  });
+
+  it("keeps a sentence start when the separator runs past the window", () => {
+    const text = `${"a".repeat(FAST_STYLE_MAX_INPUT_CHARS - 3)}.   so I went home.`;
+    const chunks = splitIntoChunks(text);
+
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks[1].startsSentence).toBe(true);
+  });
 });
 
 describe("over-length dictation keeps every character", () => {

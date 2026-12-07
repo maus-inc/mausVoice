@@ -154,15 +154,21 @@ const findSentenceBoundary = (
   return null;
 };
 
-export const findChunkCut = (
+type ChunkCut = {
+  end: number;
+  /** True only for the sentence tier, which the next chunk's state depends on. */
+  opensSentence: boolean;
+};
+
+const findChunkCutDetailed = (
   text: string,
   start: number,
   end: number,
-): number => {
+): ChunkCut => {
   const sentence = findSentenceBoundary(text, start, end);
-  if (sentence !== null) return sentence;
+  if (sentence !== null) return { end: sentence, opensSentence: true };
   for (let i = end - 1; i > start; i -= 1) {
-    if (isSpace(text[i])) return i;
+    if (isSpace(text[i])) return { end: i, opensSentence: false };
   }
   // Only a single token longer than the whole window reaches this tier. Step back
   // when the boundary falls between the two units of an astral character, so the
@@ -179,10 +185,16 @@ export const findChunkCut = (
     (atEnd >= 0xdc00 && atEnd <= 0xdfff) ||
     (beforeEnd >= 0xd800 && beforeEnd <= 0xdbff)
   ) {
-    return end - 1;
+    return { end: end - 1, opensSentence: false };
   }
-  return end;
+  return { end, opensSentence: false };
 };
+
+export const findChunkCut = (
+  text: string,
+  start: number,
+  end: number,
+): number => findChunkCutDetailed(text, start, end).end;
 
 /**
  * One chunk of a long dictation, plus what the transforms need to know about where it
@@ -244,18 +256,32 @@ const nextChunkEnd = (
   start: number,
   windowEnd: number,
   spans: ReadonlyArray<{ start: number; end: number }>,
-): { end: number; indivisible: boolean } => {
+): ChunkCut & { indivisible: boolean } => {
   const spanning = spans.find(
     (span) => span.start <= start && span.end - start > MAX_INPUT_CHARS,
   );
-  if (spanning) return { end: spanning.end, indivisible: true };
-  const cut = findChunkCut(text, start, windowEnd);
+  if (spanning) {
+    return {
+      end: spanning.end,
+      indivisible: true,
+      opensSentence: opensSentenceAt(text, spanning.end),
+    };
+  }
+  const cut = findChunkCutDetailed(text, start, windowEnd);
   // `findChunkCut` returns an index above `start` for any window wider than one
   // character, but a cut that fails to advance would spin forever, so the
   // window end is the floor.
+  const end = keepCutOutsideSpans(
+    cut.end > start ? cut.end : windowEnd,
+    start,
+    spans,
+  );
+  // A cut moved out of a protected span no longer sits on the approved
+  // boundary, so the next chunk cannot be treated as opening a sentence.
   return {
-    end: keepCutOutsideSpans(cut > start ? cut : windowEnd, start, spans),
+    end,
     indivisible: false,
+    opensSentence: cut.opensSentence && end === cut.end,
   };
 };
 
@@ -293,14 +319,14 @@ export const splitIntoChunks = (
       chunks.push({ text: text.slice(start), startsSentence });
       break;
     }
-    const { end, indivisible } = nextChunkEnd(
+    const { end, indivisible, opensSentence } = nextChunkEnd(
       text,
       start,
       start + MAX_INPUT_CHARS,
       protectedSpans,
     );
     chunks.push({ text: text.slice(start, end), startsSentence, indivisible });
-    startsSentence = opensSentenceAt(text, end);
+    startsSentence = opensSentence;
     start = end;
   }
 
