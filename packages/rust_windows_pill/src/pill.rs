@@ -3578,8 +3578,14 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
     // `stale_since_poll` answers false forever -- the re-home below would never run
     // while every static check for it still passed. Windows had no `note_origin`
     // call at all; GTK and macOS both make it every frame.
-    state.boundary.borrow().note_origin(pill_rect.x, pill_rect.y);
-    state.boundary.borrow().note_travel(pill_rect.x, pill_rect.y, dt);
+    state
+        .boundary
+        .borrow()
+        .note_origin(pill_rect.x, pill_rect.y);
+    state
+        .boundary
+        .borrow()
+        .note_travel(pill_rect.x, pill_rect.y, dt);
     // The origin every frame records, and the re-home test that reads it. Both come
     // after the poll gate, which is the order that works: the gate decides what this
     // frame measures, and the re-home decides whether the last measurement still

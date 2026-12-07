@@ -295,8 +295,8 @@ fn on_reset_position(
     // place with no input target that matches it, until some unrelated motion
     // happens to ask for a frame. `stale` is the existing request for exactly this
     // kind of change, and it is what `needs_frame` reads.
-    let offsets_moved = state_tick.drag_draw_offset_x.get() != 0.0
-        || state_tick.drag_draw_offset_y.get() != 0.0;
+    let offsets_moved =
+        state_tick.drag_draw_offset_x.get() != 0.0 || state_tick.drag_draw_offset_y.get() != 0.0;
     state_tick.drag_draw_offset_x.set(0.0);
     state_tick.drag_draw_offset_y.set(0.0);
     if offsets_moved {
