@@ -424,6 +424,12 @@ export const applyLocalStyle = (
   // A fence is code, so neither the calendar pass nor the dictionary may reach
   // inside it: changing the case of an identifier the speaker dictated breaks
   // the snippet.
+  //
+  // Both passes run with the punctuation switch off. That switch is described
+  // as "Sentence starts, standalone I, spacing and question marks", and a
+  // weekday is a proper noun rather than a sentence-boundary decision: nobody
+  // dictates "monday" meaning it lowercase. The dictionary is the speaker's own
+  // list, so it is outside the switch for the same reason.
   const withCalendar = mapProseOnly(formatted, (prose) =>
     capitalizeCalendarWordsOutsideProtected(prose, dictionaryTerms),
   );

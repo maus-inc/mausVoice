@@ -1023,6 +1023,14 @@ describe("profile controls", () => {
     );
   });
 
+  it("keeps a calendar word capitalised when punctuation is off", () => {
+    // The switch governs sentence starts, "I", spacing and question marks. A
+    // weekday is a proper noun, so it keeps its capital either way.
+    expect(run("we meet on monday", { grammar: { punctuation: false } })).toBe(
+      "we meet on Monday",
+    );
+  });
+
   it("leaves a dictionary term inside inline code alone", () => {
     const profile = resolveLocalStyleProfile(POLISHED_TONE_ID);
     if (!profile) throw new Error("polished profile missing");
