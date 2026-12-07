@@ -643,7 +643,7 @@ export const clearVoiceActivationSamples = async (): Promise<void> => {
   if (failedIds.size > 0) {
     throw new Error(
       getIntl().formatMessage({
-        defaultMessage: "Could not delete every recording. Please try again.",
+        defaultMessage: "Could not delete every recording. Try again.",
       }),
     );
   }
