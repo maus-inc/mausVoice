@@ -24,11 +24,13 @@ vi.mock("../../../actions/user.actions", () => ({
 import { ensureUiHarness } from "../../../../test/helpers/jsdom-ui-harness";
 import en from "../../../i18n/locales/en.json";
 import { INITIAL_APP_STATE } from "../../../state/app.state";
-import { setAppState } from "../../../store";
+import { getAppState, produceAppState, setAppState } from "../../../store";
 import { theme } from "../../../theme";
 import AiModelsSettingsPage from "./AiModelsSettingsPage";
 
 ensureUiHarness();
+
+const useAppStoreState = () => getAppState();
 
 const makeAttentionKey = (id: string): ApiKey => ({
   id,
@@ -194,51 +196,381 @@ describe("AiModelsSettingsPage", () => {
     );
   });
 
-  it("omits Not configured and missing-key attention chips until API keys have loaded", () => {
-    for (const status of ["idle", "loading", "error"] as const) {
-      act(() => {
-        setAppState((s) => ({
-          ...s,
-          apiKeyById: {},
-          settings: {
-            ...s.settings,
-            apiKeys: [],
-            apiKeysStatus: status,
-            aiTranscription: {
-              ...s.settings.aiTranscription,
-              mode: "api",
-              selectedApiKeyId: "key-pending-load",
-            },
-          },
-        }));
-      });
+  const makeKey = (
+    overrides: Partial<ApiKey> & Pick<ApiKey, "id">,
+  ): ApiKey => ({
+    name: "Saved provider",
+    provider: "openai",
+    keySuffix: "1234",
+    keyFull: "placeholder-key-value",
+    credentialStatus: "usable",
+    credentialIssue: null,
+    createdAt: "2026-11-24T00:00:00Z",
+    ...overrides,
+  });
 
-      render();
-
-      expect(container.textContent).not.toContain("Not configured");
-      expect(container.textContent).not.toContain("Needs attention");
+  /** The rendered row for one setting, found by its anchor id. */
+  const rowOf = (settingKey: string): HTMLElement => {
+    const row = container.querySelector<HTMLElement>(`#setting-${settingKey}`);
+    if (!row) {
+      throw new Error(`row ${settingKey} is not rendered`);
     }
+    return row;
+  };
 
+  const setKeys = (
+    keys: ApiKey[],
+    status: "success" | "loading" | "idle" | "error" = "success",
+  ) => {
     act(() => {
       setAppState((s) => ({
         ...s,
-        apiKeyById: {},
+        apiKeyById: Object.fromEntries(keys.map((key) => [key.id, key])),
+        settings: { ...s.settings, apiKeys: keys, apiKeysStatus: status },
+      }));
+    });
+  };
+
+  const setTranscription = (
+    mode: "api" | "local" | null,
+    selectedApiKeyId: string | null,
+  ) => {
+    act(() => {
+      setAppState((s) => ({
+        ...s,
         settings: {
           ...s.settings,
-          apiKeys: [],
-          apiKeysStatus: "success",
           aiTranscription: {
             ...s.settings.aiTranscription,
-            mode: "api",
-            selectedApiKeyId: "key-actually-missing",
+            mode,
+            selectedApiKeyId,
           },
         },
       }));
     });
+  };
 
+  const setPostProcessing = (
+    mode: "api" | "none" | null,
+    selectedApiKeyId: string | null,
+  ) => {
+    act(() => {
+      setAppState((s) => ({
+        ...s,
+        settings: {
+          ...s.settings,
+          aiPostProcessing: {
+            ...s.settings.aiPostProcessing,
+            mode,
+            selectedApiKeyId,
+          },
+        },
+      }));
+    });
+  };
+
+  it("reports the provider selected for transcription, not a fixed one", () => {
+    setKeys([
+      makeKey({
+        id: "key-deepgram",
+        name: "Personal Deepgram",
+        provider: "deepgram",
+      }),
+      makeKey({ id: "key-openai", name: "Work OpenAI", provider: "openai" }),
+    ]);
+    setTranscription("api", "key-deepgram");
     render();
 
-    expect(container.textContent).toContain("Not configured");
-    expect(container.textContent).toContain("Needs attention");
+    expect(rowOf("ai_transcription").textContent).toContain("Deepgram");
+    expect(rowOf("ai_transcription").textContent).toContain(
+      "Personal Deepgram",
+    );
+
+    act(() => setTranscription("api", "key-openai"));
+
+    expect(rowOf("ai_transcription").textContent).toContain("OpenAI");
+    expect(rowOf("ai_transcription").textContent).toContain("Work OpenAI");
+    expect(rowOf("ai_transcription").textContent).not.toContain("Deepgram");
+  });
+
+  it("reports the provider selected for post processing, and Off when it is switched off", () => {
+    setKeys([
+      makeKey({ id: "key-gemini", name: "Gemini team", provider: "gemini" }),
+      makeKey({ id: "key-groq", name: "Personal Groq", provider: "groq" }),
+    ]);
+    setPostProcessing("api", "key-gemini");
+    render();
+
+    expect(rowOf("ai_post_processing").textContent).toContain("Gemini");
+    expect(rowOf("ai_post_processing").textContent).toContain("Gemini team");
+
+    act(() => setPostProcessing("none", "key-gemini"));
+
+    const off = rowOf("ai_post_processing");
+    expect(off.textContent).toContain("Off");
+    // A switched-off task does not suggest a provider is still doing the work,
+    // and it says what happens instead.
+    expect(off.textContent).not.toContain("Gemini");
+    expect(off.textContent).toContain("text is inserted as you dictated it");
+
+    act(() => setPostProcessing("api", "key-groq"));
+
+    expect(rowOf("ai_post_processing").textContent).toContain("Groq");
+  });
+
+  it("reports local transcription as running on this computer, with no key", () => {
+    setKeys([makeKey({ id: "key-deepgram", provider: "deepgram" })]);
+    setTranscription("local", "key-deepgram");
+    render();
+
+    const row = rowOf("ai_transcription");
+    expect(row.textContent).toContain("On this computer");
+    expect(row.textContent).toContain("runs on this computer, with no API key");
+    expect(row.textContent).not.toContain("Deepgram");
+  });
+
+  it("says nothing about a credential until the key list loads", () => {
+    setKeys([], "loading");
+    setTranscription("api", "key-pending-load");
+    setPostProcessing("api", "key-pending-load");
+    render();
+
+    // Neither row can judge a selection it has not read, so neither claims one.
+    expect(rowOf("ai_transcription").textContent).toContain("AI transcription");
+    expect(rowOf("ai_transcription").textContent).not.toContain(
+      "Not configured",
+    );
+    expect(rowOf("ai_transcription").textContent).not.toContain(
+      "Needs attention",
+    );
+    expect(rowOf("ai_post_processing").textContent).not.toContain(
+      "Not configured",
+    );
+
+    setKeys([], "success");
+
+    expect(rowOf("ai_transcription").textContent).toContain("Not configured");
+    expect(rowOf("ai_post_processing").textContent).toContain("Not configured");
+  });
+
+  it("reports a selected key that no longer exists as missing rather than configured", () => {
+    setKeys([makeKey({ id: "key-other", provider: "openai" })]);
+    setTranscription("api", "key-deleted-in-another-window");
+    render();
+
+    const row = rowOf("ai_transcription");
+    expect(row.textContent).toContain("Missing key");
+    expect(row.textContent).toContain("no longer exists");
+  });
+
+  it("reports a provider this build cannot read instead of a blank row", () => {
+    setKeys([
+      makeKey({
+        id: "key-future",
+        provider: "a-provider-from-a-newer-build" as ApiKey["provider"],
+      }),
+    ]);
+    setTranscription("api", "key-future");
+    render();
+
+    const row = rowOf("ai_transcription");
+    expect(row.textContent).toContain("Unsupported provider");
+    expect(row.textContent).toContain("does not know");
+  });
+
+  it("separates an unreadable key from an incomplete one", () => {
+    setKeys([
+      makeKey({
+        id: "key-locked",
+        provider: "groq",
+        keyFull: null,
+        credentialStatus: "needs_reentry",
+        credentialIssue: "decryption_failed",
+      }),
+      makeKey({
+        id: "key-incomplete",
+        provider: "openai-compatible",
+        keyFull: "",
+        baseUrl: "",
+        credentialStatus: "invalid_format",
+        credentialIssue: "missing_endpoint",
+      }),
+    ]);
+    setPostProcessing("api", "key-locked");
+    render();
+
+    expect(rowOf("ai_post_processing").textContent).toContain("Re-enter key");
+
+    act(() => setPostProcessing("api", "key-incomplete"));
+
+    expect(rowOf("ai_post_processing").textContent).toContain(
+      "Needs attention",
+    );
+  });
+
+  it("opens each task's own configuration dialog, never a provider key form", () => {
+    setKeys([
+      makeKey({ id: "key-groq", provider: "groq" }),
+      makeKey({ id: "key-openai", provider: "openai" }),
+    ]);
+    setTranscription("api", "key-openai");
+    setPostProcessing("api", "key-groq");
+    render();
+
+    act(() => rowOf("ai_transcription").click());
+    expect(useAppStoreState().settings.aiTranscriptionDialogOpen).toBe(true);
+    expect(useAppStoreState().settings.aiPostProcessingDialogOpen).toBe(false);
+
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.aiTranscriptionDialogOpen = false;
+      }),
+    );
+    act(() => rowOf("ai_post_processing").click());
+    expect(useAppStoreState().settings.aiPostProcessingDialogOpen).toBe(true);
+  });
+
+  it("reports every transcription and post-processing pairing the issue describes", () => {
+    const keys = [
+      makeKey({ id: "dg", name: "Personal Deepgram", provider: "deepgram" }),
+      makeKey({ id: "gr", name: "Personal Groq", provider: "groq" }),
+      makeKey({ id: "oa", name: "Work OpenAI", provider: "openai" }),
+      makeKey({ id: "ge", name: "Team Gemini", provider: "gemini" }),
+    ];
+    setKeys(keys);
+    render();
+
+    const cases = [
+      {
+        transcription: ["api", "dg"] as const,
+        postProcessing: ["api", "gr"] as const,
+        speech: ["Deepgram", "Personal Deepgram"],
+        cleanup: ["Groq", "Personal Groq"],
+      },
+      {
+        transcription: ["api", "oa"] as const,
+        postProcessing: ["api", "oa"] as const,
+        speech: ["OpenAI", "Work OpenAI"],
+        cleanup: ["OpenAI", "Work OpenAI"],
+      },
+      {
+        transcription: ["api", "gr"] as const,
+        postProcessing: ["api", "ge"] as const,
+        speech: ["Groq", "Personal Groq"],
+        cleanup: ["Gemini", "Team Gemini"],
+      },
+      {
+        transcription: ["local", "gr"] as const,
+        postProcessing: ["api", "gr"] as const,
+        speech: ["On this computer"],
+        cleanup: ["Groq", "Personal Groq"],
+      },
+      {
+        transcription: ["api", "dg"] as const,
+        postProcessing: ["none", "gr"] as const,
+        speech: ["Deepgram", "Personal Deepgram"],
+        cleanup: ["Off"],
+      },
+    ];
+
+    for (const entry of cases) {
+      const [transcriptionMode, transcriptionKey] = entry.transcription;
+      const [postProcessingMode, postProcessingKey] = entry.postProcessing;
+      act(() => {
+        setTranscription(transcriptionMode, transcriptionKey);
+        setPostProcessing(postProcessingMode, postProcessingKey);
+      });
+
+      const speech = rowOf("ai_transcription").textContent ?? "";
+      const cleanup = rowOf("ai_post_processing").textContent ?? "";
+      for (const fragment of entry.speech) {
+        expect(speech, `${entry.transcription} speech`).toContain(fragment);
+      }
+      for (const fragment of entry.cleanup) {
+        expect(cleanup, `${entry.postProcessing} cleanup`).toContain(fragment);
+      }
+    }
+  });
+
+  it("names an explicitly chosen key even when a personal default exists", () => {
+    // The personal-default rules may only fill in a selection the person has
+    // not made. A key someone picked themselves is what the row reports.
+    setKeys([
+      makeKey({
+        id: "personal-deepgram",
+        name: "Personal Deepgram",
+        provider: "deepgram",
+      }),
+      makeKey({
+        id: "chosen",
+        name: "Studio ElevenLabs",
+        provider: "elevenlabs",
+      }),
+    ]);
+    setTranscription("api", "chosen");
+    render();
+
+    const row = rowOf("ai_transcription");
+    expect(row.textContent).toContain("ElevenLabs");
+    expect(row.textContent).toContain("Studio ElevenLabs");
+    expect(row.textContent).not.toContain("Deepgram");
+  });
+
+  it("leaves dialog lifecycle to the root, so closing one cannot repaint a row", () => {
+    // The flash this fixes: the page used to mount its own credential dialog
+    // with `provider={keyDialog ?? "groq"}`, so the moment the dialog closed
+    // its provider fell back to Groq and the exit transition painted a Groq
+    // dialog over the page. The page now opens the root's task dialogs and
+    // renders none itself, so there is no page-owned exit transition left to
+    // paint. Asserting on the page's own markup rather than on a frame timing
+    // keeps the guarantee structural.
+    setKeys([
+      makeKey({ id: "dg", name: "Personal Deepgram", provider: "deepgram" }),
+      makeKey({ id: "gr", name: "Personal Groq", provider: "groq" }),
+    ]);
+    setTranscription("api", "dg");
+    setPostProcessing("api", "gr");
+    render();
+
+    const before = rowOf("ai_transcription").outerHTML;
+
+    act(() => rowOf("ai_transcription").click());
+    expect(document.querySelector(".MuiDialog-root")).toBeNull();
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.aiTranscriptionDialogOpen = false;
+      }),
+    );
+
+    expect(document.querySelector(".MuiDialog-root")).toBeNull();
+    expect(rowOf("ai_transcription").outerHTML).toBe(before);
+    // No second, page-local key form survives to flash in as the dialog exits.
+    expect(container.textContent).not.toContain("Current key ends with");
+  });
+
+  it("stays synchronized when a dialog switches the provider while the page is mounted", () => {
+    setKeys([
+      makeKey({
+        id: "key-deepgram",
+        name: "Personal Deepgram",
+        provider: "deepgram",
+      }),
+      makeKey({
+        id: "key-eleven",
+        name: "ElevenLabs live",
+        provider: "elevenlabs",
+      }),
+    ]);
+    setTranscription("api", "key-deepgram");
+    render();
+
+    expect(container.textContent).toContain("Personal Deepgram");
+
+    // What the dialog writes is the same store state the row reads.
+    act(() => setTranscription("api", "key-eleven"));
+
+    expect(container.textContent).toContain("ElevenLabs");
+    expect(container.textContent).toContain("ElevenLabs live");
+    expect(container.textContent).not.toContain("Deepgram");
   });
 });
