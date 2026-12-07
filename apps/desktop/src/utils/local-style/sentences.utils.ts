@@ -261,6 +261,34 @@ export const isAbbreviationDot = (text: string, index: number): boolean => {
   return ABBREVIATIONS.has(lower);
 };
 
+/** Marks that close a sentence without ending it on their own. */
+const SENTENCE_CLOSERS: ReadonlySet<string> = new Set([
+  '"',
+  "'",
+  "\u201d",
+  "\u2019",
+  ")",
+  "]",
+  "}",
+]);
+
+/**
+ * Whether the terminator at `index` ends a token rather than sitting inside one.
+ *
+ * A boundary needs a separator after it. Without this test `example.com` split
+ * into `example.` and `com`, so one-per-line paragraphs broke a domain in two
+ * and a question about a site was never read as one. `findChunkCut` already
+ * reads `www.example.com` the same way, and the mark a quotation leaves behind
+ * is stepped over so `he said "hi." Then` still ends a sentence.
+ */
+const endsToken = (text: string, index: number): boolean => {
+  let after = index + 1;
+  while (after < text.length && SENTENCE_CLOSERS.has(text[after] ?? "")) {
+    after += 1;
+  }
+  return after >= text.length || /\s/u.test(text[after] ?? "");
+};
+
 /**
  * Sentence spans over the terminators the passes restore.
  *
@@ -283,6 +311,7 @@ export const sentenceSpans = (
     ) {
       continue;
     }
+    if (!endsToken(text, match.index)) continue;
     const end = match.index + 1;
     spans.push({ start, end });
     start = end;

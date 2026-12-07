@@ -1267,12 +1267,12 @@ const toFormal = (
 /**
  * Politeness openers that add nothing once the ask has been extracted.
  *
- * Fillers are deliberately absent. `um` and `uh` are governed by the Fillers
- * setting, and the correction pass has already handled them when it is on. A
- * filler word listed here was deleted a second time with the setting off, so
- * the Prompt style ignored the user's cleanup choice.
+ * Fillers are deliberately absent. `um`, `uh`, `so` and `well` are governed by
+ * the Fillers setting, and the correction pass has already handled them when it
+ * is on. A filler word listed here was deleted a second time with the setting
+ * off, so the Prompt style ignored the user's cleanup choice.
  */
-const PROMPT_OPENER_RE = /^(?:hey|hi|hello|so|well)\b[,\s]*/i;
+const PROMPT_OPENER_RE = /^(?:hey|hi|hello)\b[,\s]*/i;
 const PROMPT_REQUEST_RE =
   /^(?:can you|could you|would you|please|I need you to|I want you to|I need|I want)\b\s*/i;
 

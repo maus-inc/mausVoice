@@ -22,6 +22,26 @@ describe("sentenceSpans", () => {
     ]);
   });
 
+  it("keeps a dot inside a bare domain out of the split", () => {
+    // A domain carries no separator after its dot, so it cannot end a sentence.
+    // Split there, one-per-line paragraphs broke the address in two.
+    expect(split("visit example.com for details")).toEqual([
+      "visit example.com for details",
+    ]);
+    expect(
+      split("we ship on friday. check example.com for the notes."),
+    ).toEqual(["we ship on friday.", "check example.com for the notes."]);
+  });
+
+  it("still splits at a terminator a closing bracket follows", () => {
+    // The bracket is stepped over before the separator is read, so the mark
+    // still ends the sentence it closed.
+    expect(sentenceSpans("we shipped (finally.) Then we rest.")).toEqual([
+      { start: 0, end: 20 },
+      { start: 20, end: 35 },
+    ]);
+  });
+
   it("keeps a dot inside a code span out of the split", () => {
     expect(split("run `npm run build.clean` first. then ship.")).toEqual([
       "run `npm run build.clean` first.",

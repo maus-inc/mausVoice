@@ -35,6 +35,23 @@ const hasLoneSurrogate = (text: string): boolean => {
   return false;
 };
 
+describe("the prompt style leaves a filler to the fillers setting", () => {
+  it("keeps a leading so when the correction pass has already decided", () => {
+    // The prepared path is the one the local engine calls, and the correction
+    // pass has applied the Fillers setting by then. A filler in this pattern
+    // was deleted a second time with the setting off.
+    expect(applyFastStyleFormatting("so build the report", "prompt")).toBe(
+      "So build the report",
+    );
+  });
+
+  it("still strips a greeting and the request framing", () => {
+    expect(
+      applyFastStyleFormatting("hey can you build the report", "prompt"),
+    ).toBe("Build the report");
+  });
+});
+
 describe("applyFastStyle fast local transforms", () => {
   it("verbatim returns raw exactly (contract)", () => {
     const raw = "um so like I went to the store";
