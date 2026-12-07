@@ -326,6 +326,15 @@ jobs:
           node --test scripts/ci/validate-release-inputs.test.mjs
           node --test scripts/ci/release-notes.test.mjs
           node --test scripts/ci/verify-sherpa-archives.test.mjs
+      - name: Test the review-coverage counter
+        # `review-coverage.mjs` is the tool this PR's finding count comes from,
+        # and nothing else imports it: it was a script with a test suite and no
+        # caller, which is why the audit gate reported both files as dead. The
+        # suite is a plain `node --test` with no workspace dependency, so it runs
+        # here rather than on a job that installs pnpm. It cannot call the API on
+        # this runner, so it covers the parsing and the classification against
+        # fixtures; the live count is run by hand.
+        run: node --test scripts/ci/review-coverage.test.mjs
       - name: Test workspace hygiene guards
         # This suite reads the repository rather than a build output. It rejects
         # captured transcripts, stale DeepSource exclusions, and a JavaScript

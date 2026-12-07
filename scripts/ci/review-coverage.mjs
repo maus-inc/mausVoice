@@ -38,11 +38,11 @@ function fail(code, message) {
   process.exit(code);
 }
 
-/** Run `gh api --paginate` and decode every page, because the output is concatenated JSON. */
-function apiPages(path) {
+/** Run one `gh api` request and decode its JSON body. */
+function ghJson(args) {
   let out;
   try {
-    out = execFileSync("gh", ["api", "--paginate", path], {
+    out = execFileSync("gh", ["api", ...args], {
       encoding: "utf8",
       maxBuffer: 256 * 1024 * 1024,
     });
@@ -56,64 +56,38 @@ function apiPages(path) {
     }
     fail(
       2,
-      `gh api ${path} failed: ${stderr.trim().split("\n")[0] || error.message}`,
+      `gh api ${args.join(" ")} failed: ${stderr.trim().split("\n")[0] || error.message}`,
     );
   }
-  const decoder = new JSONDecoder();
+  return JSON.parse(out);
+}
+
+/**
+ * Every item of a paginated collection, one request per page.
+ *
+ * `gh api --paginate` prints the pages concatenated with no separator, so decoding
+ * it needs a scanner for where one JSON value ends. This used to carry one, and the
+ * audit gate was right to call it out: a hand-written JSON scanner whose bugs would
+ * be silent - a page boundary inside a string, a `}` inside a comment body - was
+ * standing between the counter and its input. Asking for `page=N` explicitly makes
+ * each response a single array that `JSON.parse` can read, and the last page is the
+ * one that comes back short.
+ */
+function ghCollection(path) {
+  const perPage = 100;
+  const separator = path.includes("?") ? "&" : "?";
   const items = [];
-  let index = 0;
-  while (index < out.length) {
-    while (index < out.length && /\s/.test(out[index])) index += 1;
-    if (index >= out.length) break;
-    const [value, next] = decoder.decode(out, index);
-    items.push(...(Array.isArray(value) ? value : [value]));
-    index = next;
-  }
-  return items;
-}
-
-class JSONDecoder {
-  decode(text, start) {
-    // JSON.parse needs a complete value; find where this one ends by trying progressively.
-    // Pages are large, so scan structurally instead of guessing with slice-and-parse.
-    const end = scanValueEnd(text, start);
-    return [JSON.parse(text.slice(start, end)), end];
-  }
-}
-
-function scanValueEnd(text, start) {
-  const first = text[start];
-  if (first === '"') {
-    let index = start + 1;
-    while (index < text.length) {
-      if (text[index] === "\\") index += 2;
-      else if (text[index] === '"') return index + 1;
-      else index += 1;
+  for (let page = 1; page <= 500; page += 1) {
+    const batch = ghJson([
+      `${path}${separator}per_page=${perPage}&page=${page}`,
+    ]);
+    if (!Array.isArray(batch)) {
+      fail(2, `gh api ${path} page ${page} did not return a list`);
     }
-    return text.length;
+    items.push(...batch);
+    if (batch.length < perPage) return items;
   }
-  if (first !== "[" && first !== "{") {
-    let index = start;
-    while (index < text.length && !/[\s,\]}]/.test(text[index])) index += 1;
-    return index;
-  }
-  let depth = 0;
-  let inString = false;
-  for (let index = start; index < text.length; index += 1) {
-    const char = text[index];
-    if (inString) {
-      if (char === "\\") index += 1;
-      else if (char === '"') inString = false;
-      continue;
-    }
-    if (char === '"') inString = true;
-    else if (char === "[" || char === "{") depth += 1;
-    else if (char === "]" || char === "}") {
-      depth -= 1;
-      if (depth === 0) return index + 1;
-    }
-  }
-  return text.length;
+  fail(2, `gh api ${path} did not finish within 500 pages`);
 }
 
 /** Reply threads keyed by the comment they answer. */
@@ -277,61 +251,74 @@ function parseArgs(argv) {
   return options;
 }
 
+/**
+ * How many findings the run leaves open, and whether that should fail it.
+ *
+ * A disagreement is open even though it was answered, because the answer was
+ * rejected; everything the human answered without pushback is closed. This is the
+ * only part of the script that decides an exit code, so it is a named function with
+ * its own tests rather than an expression inside `main` - the counter runs against a
+ * PR that currently has nothing open, and a mutation that made it return zero
+ * everywhere would have gone unnoticed by the live run.
+ */
+export function openFindings(report) {
+  const disagreed = report.pushback.filter((item) => item.kind === "disagrees");
+  return report.unanswered.length + disagreed.length;
+}
+
+export function shouldFail(report, maxOpen) {
+  return openFindings(report) > maxOpen;
+}
+
+/** One `UNANSWERED` or pushback line per finding. */
+function printFinding(item) {
+  const label = {
+    unanswered: "UNANSWERED",
+    disagrees: "PUSHBACK  ",
+    agrees: "AGREED    ",
+    comment: "INCONCLUSIVE",
+  }[item.kind];
+  const place = `${item.author} ${item.path ?? "?"}:${item.line ?? "?"}`;
+  process.stdout.write(`\n  ${label} ${place}\n    ${item.excerpt}\n`);
+}
+
+function printReport(repo, pr, me, comments, reviews, report) {
+  const count = (kind) =>
+    report.pushback.filter((item) => item.kind === kind).length;
+  process.stdout.write(`review-coverage: ${repo} #${pr} as ${me}\n`);
+  process.stdout.write(
+    `  ${comments.length} inline comments, ${reviews.length} reviews\n`,
+  );
+  process.stdout.write(
+    `  ${report.unanswered.length} unanswered, ${count("disagrees")} answered back, ` +
+      `${count("agrees")} agreed, ${count("comment")} inconclusive\n`,
+  );
+  for (const item of report.unanswered) printFinding(item);
+  for (const item of report.pushback) printFinding(item);
+}
+
 function main() {
   const options = parseArgs(process.argv.slice(2));
   const repo = execFileSync(
     "gh",
     ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
-    {
-      encoding: "utf8",
-    },
+    { encoding: "utf8" },
   ).trim();
   const me = execFileSync("gh", ["api", "user", "-q", ".login"], {
     encoding: "utf8",
   }).trim();
-  const comments = apiPages(`repos/${repo}/pulls/${options.pr}/comments`);
-  const reviews = apiPages(`repos/${repo}/pulls/${options.pr}/reviews`);
+  const comments = ghCollection(`repos/${repo}/pulls/${options.pr}/comments`);
+  const reviews = ghCollection(`repos/${repo}/pulls/${options.pr}/reviews`);
   const report = coverage({ comments, reviews, me });
-  const disagreed = report.pushback.filter((item) => item.kind === "disagrees");
-  const open = report.unanswered.length + disagreed.length;
 
   if (options.json) {
     process.stdout.write(
       `${JSON.stringify({ pr: Number(options.pr), repo, me, ...report }, null, 2)}\n`,
     );
   } else {
-    process.stdout.write(`review-coverage: ${repo} #${options.pr} as ${me}\n`);
-    process.stdout.write(
-      `  ${comments.length} inline comments, ${reviews.length} reviews\n`,
-    );
-    const agreed = report.pushback.filter(
-      (item) => item.kind === "agrees",
-    ).length;
-    const neutral = report.pushback.filter(
-      (item) => item.kind === "comment",
-    ).length;
-    process.stdout.write(
-      `  ${report.unanswered.length} unanswered, ${disagreed.length} answered back, ` +
-        `${agreed} agreed, ${neutral} inconclusive\n`,
-    );
-    for (const item of report.unanswered) {
-      process.stdout.write(
-        `\n  UNANSWERED  ${item.author} ${item.path ?? "?"}:${item.line ?? "?"}\n    ${item.excerpt}\n`,
-      );
-    }
-    for (const item of report.pushback) {
-      const label =
-        item.kind === "disagrees"
-          ? "PUSHBACK   "
-          : item.kind === "agrees"
-            ? "AGREED     "
-            : "INCONCLUSIVE";
-      process.stdout.write(
-        `\n  ${label}  ${item.author} ${item.path ?? "?"}:${item.line ?? "?"}\n    ${item.excerpt}\n`,
-      );
-    }
+    printReport(repo, options.pr, me, comments, reviews, report);
   }
-  process.exit(open > options.maxOpen ? 1 : 0);
+  process.exit(shouldFail(report, options.maxOpen) ? 1 : 0);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) main();

@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it, test } from "node:test";
 
-import { coverage, verdictOf } from "./review-coverage.mjs";
+import {
+  coverage,
+  openFindings,
+  shouldFail,
+  verdictOf,
+} from "./review-coverage.mjs";
 
 const me = "a-human";
 
@@ -220,5 +225,40 @@ describe("verdictOf separates deference from disagreement", () => {
       verdictOf("I verified that the finding remains."),
       "disagrees",
     );
+  });
+});
+
+describe("the exit-code decision", () => {
+  // The live PR has nothing open, so a run against it cannot tell a working
+  // `shouldFail` from one that always says no. These fixtures are the gate's
+  // evidence; the live run is only its input.
+  const report = (unanswered, kinds) => ({
+    unanswered: Array.from({ length: unanswered }, () => ({})),
+    pushback: kinds.map((kind) => ({ kind })),
+  });
+
+  it("counts unanswered roots and rejected answers, and nothing else", () => {
+    assert.equal(openFindings(report(0, [])), 0);
+    assert.equal(openFindings(report(2, [])), 2);
+    // A disagreement is open even though it was answered: the answer was refused.
+    assert.equal(openFindings(report(0, ["disagrees"])), 1);
+    // Agreement and inconclusive are closed.
+    assert.equal(openFindings(report(0, ["agrees", "comment"])), 0);
+    assert.equal(
+      openFindings(report(1, ["agrees", "disagrees", "comment"])),
+      2,
+    );
+  });
+
+  it("fails when an open finding exceeds the allowance, including zero", () => {
+    assert.equal(shouldFail(report(0, []), 0), false, "nothing open must pass");
+    assert.equal(shouldFail(report(1, []), 0), true, "one open must fail");
+    assert.equal(shouldFail(report(0, ["disagrees"]), 0), true);
+    assert.equal(
+      shouldFail(report(3, []), 3),
+      false,
+      "equal to the cap passes",
+    );
+    assert.equal(shouldFail(report(4, []), 3), true);
   });
 });
