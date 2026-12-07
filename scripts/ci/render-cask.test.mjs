@@ -48,6 +48,14 @@ describe("Homebrew cask renderer", () => {
     assert.equal(render(), render());
   });
 
+  it("orders zap before caveats for brew style", () => {
+    const cask = render();
+    assert.ok(
+      cask.indexOf("  zap trash:") < cask.indexOf("  caveats"),
+      "Homebrew Cask/StanzaOrder requires zap before caveats",
+    );
+  });
+
   it("renders a stable version with build metadata", () => {
     const cask = render({
       version: "1.2.3+build.7",

@@ -23,12 +23,6 @@ cask "mausvoice-desktop" do
 
   app "mausVoice.app"
 
-  caveats <<~EOS
-    mausVoice is not notarized and requires macOS 13.3 or later. On first launch,
-    right-click the app in Applications and choose Open to bypass the Gatekeeper
-    "unidentified developer" warning.
-  EOS
-
   zap trash: [
     "~/Library/Application Support/com.mausinc.desktop",
     "~/Library/Caches/com.mausinc.desktop",
@@ -37,4 +31,10 @@ cask "mausvoice-desktop" do
     "~/Library/Saved Application State/com.mausinc.desktop.savedState",
     "~/Library/WebKit/com.mausinc.desktop",
   ]
+
+  caveats <<~EOS
+    mausVoice is not notarized and requires macOS 13.3 or later. On first launch,
+    right-click the app in Applications and choose Open to bypass the Gatekeeper
+    "unidentified developer" warning.
+  EOS
 end
