@@ -9,8 +9,13 @@ cask "mausvoice-desktop" do
   homepage "https://maus-inc.github.io/mausVoice/"
 
   livecheck do
-    url "https://github.com/maus-inc/mausVoice/releases.atom"
-    regex(%r{releases/tag/mausVoice-v(\d+(?:\.\d+)+)}i)
+    url :url
+    regex(/^mausVoice-v(\d+\.\d+\.\d+(?:\+[0-9A-Za-z.-]+)?)$/i)
+    strategy :github_latest do |json, regex|
+      match = json["tag_name"]&.match(regex)
+      next if match.blank?
+      match[1]
+    end
   end
 
   depends_on macos: ">= :ventura"
@@ -25,6 +30,10 @@ cask "mausvoice-desktop" do
 
   zap trash: [
     "~/Library/Application Support/com.mausinc.desktop",
+    "~/Library/Caches/com.mausinc.desktop",
+    "~/Library/Logs/com.mausinc.desktop",
+    "~/Library/Preferences/com.mausinc.desktop.plist",
     "~/Library/Saved Application State/com.mausinc.desktop.savedState",
+    "~/Library/WebKit/com.mausinc.desktop",
   ]
 end

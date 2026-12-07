@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 /**
@@ -18,29 +19,49 @@ const isPrereleaseIdentifier = (id) =>
   (isNumericIdentifier(id) ||
     (/^[0-9A-Za-z-]+$/.test(id) && /[A-Za-z-]/.test(id)));
 
+const splitBuild = (version) => {
+  const index = version.indexOf("+");
+  return {
+    withoutBuild: index === -1 ? version : version.slice(0, index),
+    build: index === -1 ? null : version.slice(index + 1),
+  };
+};
+
+const isValidBuild = (build) =>
+  build === null || build.split(".").every(isBuildIdentifier);
+
+const splitCore = (withoutBuild) => {
+  const index = withoutBuild.indexOf("-");
+  return {
+    core: index === -1 ? withoutBuild : withoutBuild.slice(0, index),
+    prerelease: index === -1 ? null : withoutBuild.slice(index + 1),
+  };
+};
+
+const parseCore = (core) => {
+  const parts = core.split(".");
+  if (parts.length !== 3 || !parts.every(isNumericIdentifier)) return null;
+  return {
+    major: Number(parts[0]),
+    minor: Number(parts[1]),
+    patch: Number(parts[2]),
+  };
+};
+
+const isValidPrerelease = (prerelease) =>
+  prerelease === null || prerelease.split(".").every(isPrereleaseIdentifier);
+
 const parseSemver = (version) => {
   if (typeof version !== "string") return null;
-  const buildIndex = version.indexOf("+");
-  const withoutBuild =
-    buildIndex === -1 ? version : version.slice(0, buildIndex);
-  const build = buildIndex === -1 ? null : version.slice(buildIndex + 1);
-  if (build !== null && !build.split(".").every(isBuildIdentifier)) {
-    return null;
-  }
-  const dashIndex = withoutBuild.indexOf("-");
-  const core = dashIndex === -1 ? withoutBuild : withoutBuild.slice(0, dashIndex);
-  const prerelease = dashIndex === -1 ? null : withoutBuild.slice(dashIndex + 1);
-  if (core.split(".").length !== 3 || !core.split(".").every(isNumericIdentifier)) {
-    return null;
-  }
-  if (
-    prerelease !== null &&
-    !prerelease.split(".").every(isPrereleaseIdentifier)
-  ) {
-    return null;
-  }
-  return { prerelease };
+  const { withoutBuild, build } = splitBuild(version);
+  if (!isValidBuild(build)) return null;
+  const { core, prerelease } = splitCore(withoutBuild);
+  const parsedCore = parseCore(core);
+  if (!parsedCore || !isValidPrerelease(prerelease)) return null;
+  return { ...parsedCore, prerelease, build };
 };
+
+export const parseReleaseVersion = (version) => parseSemver(version);
 
 export const isStrictSemver = (version) => parseSemver(version) !== null;
 
@@ -61,7 +82,97 @@ export const releaseVersionIsPrerelease = (version) => {
   return isPrereleaseVersion(version);
 };
 
-export const validateReleaseInputs = ({ version, prerelease }) => {
+const comparePrereleaseIdentifier = (left, right) => {
+  const leftNumeric = isNumericIdentifier(left);
+  const rightNumeric = isNumericIdentifier(right);
+  if (leftNumeric && rightNumeric) {
+    const difference = Number(left) - Number(right);
+    return difference === 0 ? 0 : difference < 0 ? -1 : 1;
+  }
+  // Numeric identifiers always have lower precedence than non-numeric ones.
+  if (leftNumeric) return -1;
+  if (rightNumeric) return 1;
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+};
+
+const comparePrerelease = (left, right) => {
+  if (left === null && right === null) return 0;
+  // A version without a prerelease component has higher precedence.
+  if (left === null) return 1;
+  if (right === null) return -1;
+
+  const leftParts = left.split(".");
+  const rightParts = right.split(".");
+  const length = Math.max(leftParts.length, rightParts.length);
+  for (let index = 0; index < length; index += 1) {
+    const a = leftParts[index];
+    const b = rightParts[index];
+    // A larger set of prerelease fields has higher precedence when all the
+    // preceding identifiers are equal.
+    if (a === undefined) return -1;
+    if (b === undefined) return 1;
+    const result = comparePrereleaseIdentifier(a, b);
+    if (result !== 0) return result;
+  }
+  return 0;
+};
+
+/**
+ * Compare two strict SemVer 2.0.0 versions by precedence. Build metadata is
+ * ignored, as the specification requires. Throws on an invalid version rather
+ * than returning a misleading order.
+ */
+export const compareReleaseVersions = (left, right) => {
+  const a = parseSemver(left);
+  const b = parseSemver(right);
+  if (!a || !b) {
+    throw new Error(
+      `Cannot compare '${left}' and '${right}': both must be strict SemVer 2.0.0 versions`,
+    );
+  }
+  for (const part of ["major", "minor", "patch"]) {
+    if (a[part] !== b[part]) return a[part] < b[part] ? -1 : 1;
+  }
+  return comparePrerelease(a.prerelease, b.prerelease);
+};
+
+export const releaseTagForVersion = (version) => {
+  if (!isStrictSemver(version)) {
+    throw new Error(
+      `Invalid version '${version}' (expected SemVer 2.0.0, e.g. 0.1.3 or 0.2.0-rc.1)`,
+    );
+  }
+  return `mausVoice-v${version}`;
+};
+
+export const releaseDmgName = (version) => {
+  if (!isStrictSemver(version)) {
+    throw new Error(
+      `Invalid version '${version}' (expected SemVer 2.0.0, e.g. 0.1.3 or 0.2.0-rc.1)`,
+    );
+  }
+  return `mausVoice_${version}_universal.dmg`;
+};
+
+/**
+ * Resolve the tag the release will be published under. An explicit tag is
+ * accepted only when it is exactly the tag the rest of the pipeline derives
+ * from the version, so the release title, asset URL, cask URL and livecheck
+ * cannot disagree about which tag holds this build.
+ */
+export const resolveReleaseTag = ({ version, tag = "" }) => {
+  const expected = releaseTagForVersion(version);
+  if (tag === "" || tag === undefined) return expected;
+  if (typeof tag !== "string" || tag !== expected) {
+    throw new Error(
+      `Invalid tag '${tag}': expected '${expected}'. The tag must match the version so the cask URL and livecheck point at the same release.`,
+    );
+  }
+  return tag;
+};
+
+export const validateReleaseInputs = ({ version, prerelease, tag = "" }) => {
   const versionIsPrerelease = releaseVersionIsPrerelease(version);
   if (prerelease !== "true" && prerelease !== "false") {
     throw new Error(
@@ -74,6 +185,13 @@ export const validateReleaseInputs = ({ version, prerelease }) => {
       `Version '${version}' is a ${versionIsPrerelease ? "prerelease" : "stable"} version, but the prerelease input is ${prerelease}. Set the prerelease checkbox to match the version, or the release will land in the wrong update channel.`,
     );
   }
+
+  return {
+    version,
+    tag: resolveReleaseTag({ version, tag }),
+    isPrerelease: versionIsPrerelease,
+    dmgName: releaseDmgName(version),
+  };
 };
 
 if (
@@ -83,17 +201,39 @@ if (
   try {
     const version = process.env.RELEASE_VERSION ?? "";
     const prerelease = process.env.INPUT_PRERELEASE ?? "";
-    validateReleaseInputs({ version, prerelease });
+    const tag = process.env.INPUT_TAG ?? "";
+    const result = validateReleaseInputs({ version, prerelease, tag });
+    const argument = process.argv[2];
 
-    if (process.argv[2] === "--print-prerelease") {
+    if (argument === undefined) {
+      // Validation only.
+    } else if (argument === "--print-prerelease") {
       // Workflow shell must consume this rather than guessing from a hyphen:
       // SemVer build metadata can legally contain hyphens while remaining
       // stable (for example, `1.2.3+build-foo`).
-      process.stdout.write(
-        releaseVersionIsPrerelease(version) ? "true" : "false",
+      process.stdout.write(result.isPrerelease ? "true" : "false");
+    } else if (argument === "--print-tag") {
+      process.stdout.write(result.tag);
+    } else if (argument === "--print-dmg-name") {
+      process.stdout.write(result.dmgName);
+    } else if (argument === "--github-output") {
+      const outputPath = process.env.GITHUB_OUTPUT;
+      if (!outputPath) {
+        throw new Error("GITHUB_OUTPUT is required for --github-output");
+      }
+      appendFileSync(
+        outputPath,
+        [
+          `version=${result.version}`,
+          `tag=${result.tag}`,
+          `release_name=mausVoice v${result.version}`,
+          `is_prerelease=${result.isPrerelease ? "true" : "false"}`,
+          `dmg_name=${result.dmgName}`,
+          "",
+        ].join("\n"),
       );
-    } else if (process.argv[2] !== undefined) {
-      throw new Error(`Unknown argument '${process.argv[2]}'`);
+    } else {
+      throw new Error(`Unknown argument '${argument}'`);
     }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

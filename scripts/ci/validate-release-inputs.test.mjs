@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { describe, it } from "node:test";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  compareReleaseVersions,
   isPrereleaseVersion,
   isStrictSemver,
+  releaseDmgName,
+  releaseTagForVersion,
   releaseVersionIsPrerelease,
+  resolveReleaseTag,
   validateReleaseInputs,
 } from "./validate-release-inputs.mjs";
 
@@ -99,5 +105,95 @@ describe("release dispatcher inputs", () => {
       () => validateReleaseInputs({ version: "0.2.0", prerelease: "yes" }),
       /literal true or false/,
     );
+  });
+
+  it("resolves the tag from the version and rejects a divergent tag", () => {
+    assert.equal(releaseTagForVersion("0.1.6"), "mausVoice-v0.1.6");
+    assert.equal(
+      releaseTagForVersion("1.2.3+build-foo"),
+      "mausVoice-v1.2.3+build-foo",
+    );
+    assert.equal(resolveReleaseTag({ version: "0.1.6" }), "mausVoice-v0.1.6");
+    assert.equal(
+      resolveReleaseTag({
+        version: "0.1.6",
+        tag: "mausVoice-v0.1.6",
+      }),
+      "mausVoice-v0.1.6",
+    );
+
+    for (const tag of [
+      "mausVoice-v0.1.7",
+      "v0.1.6",
+      "mausVoice-v0.1.6 ",
+      "mausVoice-v0.1.6\n",
+      'mausVoice-v0.1.6"\n',
+    ]) {
+      assert.throws(
+        () => resolveReleaseTag({ version: "0.1.6", tag }),
+        /Invalid tag/,
+        JSON.stringify(tag),
+      );
+    }
+  });
+
+  it("names the universal DMG from the version", () => {
+    assert.equal(releaseDmgName("0.1.6"), "mausVoice_0.1.6_universal.dmg");
+    assert.equal(
+      releaseDmgName("1.2.3-rc.1+build.7"),
+      "mausVoice_1.2.3-rc.1+build.7_universal.dmg",
+    );
+    assert.throws(() => releaseDmgName("../0.1.6"), /Invalid version/);
+  });
+
+  it("compares SemVer precedence, including prerelease and build metadata", () => {
+    assert.equal(compareReleaseVersions("0.1.6", "0.1.5"), 1);
+    assert.equal(compareReleaseVersions("0.1.5", "0.1.6"), -1);
+    assert.equal(compareReleaseVersions("0.1.6", "0.1.6+build"), 0);
+    assert.equal(compareReleaseVersions("0.2.0-rc.1", "0.2.0"), -1);
+    assert.equal(compareReleaseVersions("0.2.0", "0.2.0-rc.1"), 1);
+    assert.equal(compareReleaseVersions("0.2.0-rc.1", "0.2.0-rc.2"), -1);
+    assert.equal(compareReleaseVersions("0.2.0-rc.1", "0.2.0-rc.1.1"), -1);
+    assert.equal(compareReleaseVersions("0.2.0-alpha", "0.2.0-beta"), -1);
+    assert.equal(compareReleaseVersions("0.2.0-1", "0.2.0-alpha"), -1);
+    assert.throws(
+      () => compareReleaseVersions("not-a-version", "0.1.6"),
+      /Cannot compare/,
+    );
+  });
+
+  it("writes the validated release outputs the workflow consumes", () => {
+    const directory = mkdtempSync(join(tmpdir(), "release-inputs-"));
+    const outputPath = join(directory, "output");
+    try {
+      const result = spawnSync(
+        process.execPath,
+        [scriptPath, "--github-output"],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            RELEASE_VERSION: "0.1.6",
+            INPUT_PRERELEASE: "false",
+            INPUT_TAG: "",
+            GITHUB_OUTPUT: outputPath,
+          },
+        },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(
+        readFileSync(outputPath, "utf8"),
+        [
+          "version=0.1.6",
+          "tag=mausVoice-v0.1.6",
+          "release_name=mausVoice v0.1.6",
+          "is_prerelease=false",
+          "dmg_name=mausVoice_0.1.6_universal.dmg",
+          "",
+        ].join("\n"),
+      );
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
