@@ -13,6 +13,10 @@ const template = readFileSync(
   resolve(here, "../../homebrew-mausvoice/Casks/mausvoice-desktop.rb"),
   "utf8",
 );
+const readme = readFileSync(
+  resolve(here, "../../homebrew-mausvoice/README.md"),
+  "utf8",
+);
 
 const job = (name) => {
   const start = release.indexOf(`  ${name}:\n`);
@@ -147,5 +151,12 @@ describe("Homebrew release workflow contracts", () => {
     assert.match(validation, /if \[ -z "\$latest" \]/);
     assert.match(validation, /if \[ "\$latest" != "\$VERSION" \]/);
     assert.doesNotMatch(validation, /grep -Fq "\$VERSION"/);
+  });
+
+  it("seeds the tap without publishing a prerelease cask", () => {
+    assert.match(readme, /Do not publish a cask from a prerelease/);
+    assert.match(readme, /touch Casks\/\.gitkeep/);
+    assert.match(readme, /git add Casks\/\.gitkeep README\.md/);
+    assert.doesNotMatch(readme, /mausvoice-desktop\.rb\.seed/);
   });
 });

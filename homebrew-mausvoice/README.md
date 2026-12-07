@@ -44,20 +44,22 @@ The cask and this README live in `maus-inc/mausVoice` under `homebrew-mausvoice/
 
 ## First-time setup (one-off, manual)
 
-Create the tap repository and seed it with this README and a cask, then CI takes over:
+Create the tap repository and seed it with this README and an empty `Casks/` directory. Do not publish a cask from a prerelease. The first stable release creates it through `publish-cask.mjs`.
 
 ```bash
 git clone https://github.com/maus-inc/mausVoice.git && cd mausVoice
 git checkout <branch with homebrew-mausvoice/>
 cd homebrew-mausvoice
-sed -e 's/{{tag}}/mausVoice-v0.1.5/' Casks/mausvoice-desktop.rb > Casks/mausvoice-desktop.rb.seed
-mv Casks/mausvoice-desktop.rb.seed Casks/mausvoice-desktop.rb
 git init -b main
-git add Casks README.md
-git commit -m "Add mausvoice-desktop cask"
+mkdir -p Casks
+touch Casks/.gitkeep
+git add Casks/.gitkeep README.md
+git commit -m "Seed the mausvoice tap"
 git remote add origin https://github.com/maus-inc/homebrew-mausvoice.git
 git push -u origin main
 ```
+
+`prepareTap` accepts a tap with `README.md` and `Casks/`. The first stable release writes the cask, pins its checksum and replaces this README. Until then, `brew install --cask mausvoice-desktop` reports that the cask does not exist, which is the intended state for a tap that serves stable releases only.
 
 Verify after the first stable release has published the cask:
 
@@ -68,7 +70,7 @@ brew audit --cask mausvoice-desktop
 brew livecheck --cask mausvoice-desktop
 ```
 
-The seed command replaces the template's `{{tag}}` placeholder with the seed release tag. The publish script refuses an unresolved placeholder, so the seed must name a real tag. The seeded cask uses `sha256 :no_check` until the first automated publish pins the real digest. The renderer refuses to emit a cask that still contains `:no_check`, so a checksum-less cask is never published.
+The template in `homebrew-mausvoice/Casks/mausvoice-desktop.rb` is the source for the renderer. It is not published directly. The renderer replaces `{{tag}}`, requires a real `sha256`, and refuses `:no_check`, so a checksum-less cask is never published.
 
 ## Notes
 
