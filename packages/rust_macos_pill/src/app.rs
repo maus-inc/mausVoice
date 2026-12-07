@@ -750,11 +750,22 @@ extern "C" fn mouse_entered(this: &Object, _sel: Sel, event: id) {
 unsafe fn settle_cursor(ctx: &AppContext) {
     let mouse: NSPoint = msg_send![class!(NSEvent), mouseLocation];
     let window_frame: NSRect = msg_send![ctx.window, frame];
-    // `mouseLocation` is in screen space, bottom-left origin; the view is y-down from
-    // the window's top, and `convertPoint:fromView:nil` expects that same space.
+    // `mouseLocation` is in screen space, and a window's content coordinates are
+    // bottom-left origin too -- the same space `locationInWindow` reports, which every
+    // other cursor handler passes straight to `convertPoint:fromView:nil`. So this is
+    // a translation and nothing else: the flip belongs to the view (`isFlipped` is
+    // YES, so the view's own y is down from the window top) and
+    // `convertPoint:fromView:nil` performs it.
+    //
+    // Flipping here as well inverted the hand: the cursor was decided for a point the
+    // same distance above the window's *top* as the pointer really was above its
+    // bottom, so over a pill at either end of a tall window the arrow and the open
+    // hand were swapped. Only the no-event path was affected; `mouseEntered:`,
+    // `mouseMoved:` and the tracking-area update all use `locationInWindow`, which is
+    // why moving the pointer corrected the cursor and hiding it did not.
     let in_window = NSPoint::new(
         mouse.x - window_frame.origin.x,
-        window_frame.size.height - (mouse.y - window_frame.origin.y),
+        mouse.y - window_frame.origin.y,
     );
     let view_loc = convert_point_to_view(ctx.view, in_window);
     set_drag_cursor(&ctx.state, view_loc.x, view_loc.y);

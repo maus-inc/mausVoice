@@ -3499,10 +3499,18 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
     let now = drag_now();
     if state.boundary.borrow().is_due(now) {
         state.boundary.borrow().note_poll(now);
-        // The origin this measurement belongs to: `note_travel` below records the
-        // frame's origin, and pointing at it here is what lets the re-home test ask
-        // "has the pill left the place this was measured" rather than "did it move
-        // since the previous frame", which every drag frame would answer yes to.
+        // The origin this measurement belongs to: `note_origin` below records where
+        // the pill is on every frame, and pointing at it here is what lets the re-home
+        // test ask "has the pill left the place this was measured" rather than "did it
+        // move since the previous frame", which every drag frame would answer yes to.
+        //
+        // `note_origin` has to have run first -- here and every frame, which is why the
+        // call below is outside this gate as well. `stale_since_poll` compares `origin`
+        // against `measured_at`, and `measured_at` is a copy of `origin` taken at this
+        // line. Copying an unset (NaN) origin makes every later comparison answer
+        // "not stale", so the re-home is dead code that looks alive. `note_travel` does
+        // *not* set `origin`; it measures lean from `travel_from`. The first version of
+        // this fix relied on it and was therefore inert.
         state.boundary.borrow().note_measured_origin();
         // The probe is the pill widened by the approach band, not the centre point
         // it used to pass -- see `window_probe`. A point only ever returns a window
@@ -3564,6 +3572,16 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
     // The pill's own origin this frame, with the frame's dt, so the silhouette can lean
     // into the move. Outside the poll gate on purpose: travel changes every frame, and
     // a lean sampled at a quarter second would be a stutter rather than a response.
+    // `note_travel` measures lean and does *not* set `origin`, so the position is
+    // recorded here as well. Without this line `origin` stays at its NaN default,
+    // `note_measured_origin` inside the gate copies NaN into `measured_at`, and
+    // `stale_since_poll` answers false forever -- the re-home below would never run
+    // while every static check for it still passed. Windows had no `note_origin`
+    // call at all; GTK and macOS both make it every frame.
+    state
+        .boundary
+        .borrow()
+        .note_origin(pill_rect.x, pill_rect.y);
     state
         .boundary
         .borrow()
@@ -3575,8 +3593,9 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
     // frame's walk would refill it from the new place, so the reset would never
     // reach a paint.
     //
-    // `note_travel` records the frame's origin, and the gate seeded the origin that
-    // measurement belongs to, so this compares the two. A drag is excluded: the
+    // `note_origin` above records the frame's origin, and the gate pointed
+    // `measured_at` at the origin that measurement belongs to, so this compares the
+    // two. A drag is excluded: the
     // pointer's request is applied as the pill's origin before this runs, so every
     // drag frame moves the pill and the reset would fire on all of them -- and
     // `reset` invalidates the poll, which would mean a walk of the window stack per

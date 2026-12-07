@@ -286,8 +286,22 @@ fn on_reset_position(
     // The X11 idle timer must not save the cancelled gesture
     // through its missed-release fallback after this reset.
     state_tick.x11_release_persisted.set(true);
+    // The offsets are what the canvas draws the pill at, and zeroing them is a
+    // change that moves no spring -- so `needs_frame` cannot see it, and after a
+    // drop has settled they can be the only state this reset changes. Without the
+    // request the reset paints nothing: `needs_frame` stays false, the frame gate
+    // skips `queue_draw`, and `update_input_region` below has already moved the
+    // clickable shape to the reset position. The visible pill then sits at the old
+    // place with no input target that matches it, until some unrelated motion
+    // happens to ask for a frame. `stale` is the existing request for exactly this
+    // kind of change, and it is what `needs_frame` reads.
+    let offsets_moved =
+        state_tick.drag_draw_offset_x.get() != 0.0 || state_tick.drag_draw_offset_y.get() != 0.0;
     state_tick.drag_draw_offset_x.set(0.0);
     state_tick.drag_draw_offset_y.set(0.0);
+    if offsets_moved {
+        state_tick.stale.set(true);
+    }
     state_tick.drag_motion.borrow_mut().reset();
     // The request belongs to a gesture, and this one is over. `drag_motion.reset`
     // above clears the controller's copy, but the X11 edge measurement reads this
@@ -2035,6 +2049,28 @@ fn seed_layout_baseline(window: &gtk::Window, state: &PillState) {
     );
 }
 
+/// What the queued release has to know about the gesture, read before the teardown
+/// erases it.
+///
+/// `finish_release` decides "was this a click, and where did the press begin" from
+/// these two flags, and both are cleared by the teardown itself. So they are
+/// captured once, here, and the decision is recorded from the capture rather than
+/// re-read afterwards -- which is what the release did at first, and it read
+/// `false` every time because `dragging` had already been cleared. A body press
+/// released after travel then ran as a click at its endpoint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ReleaseGesture {
+    was_dragging: bool,
+    began_on_body: bool,
+}
+
+fn snapshot_release_gesture(state: &PillState) -> ReleaseGesture {
+    ReleaseGesture {
+        was_dragging: state.dragging.get(),
+        began_on_body: state.press_began_on_body.get(),
+    }
+}
+
 /// Ends the gesture and tears down any active drag.
 ///
 /// Clears the hover pin and gesture flags. If a drag was in progress, the
@@ -2042,7 +2078,20 @@ fn seed_layout_baseline(window: &gtk::Window, state: &PillState) {
 /// missed release caught by the frame-tick backstop does not strand the pill
 /// at its old position.
 fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
-    if state.dragging.get() {
+    // Snapshot the gesture before anything clears it. The backstop can reach this
+    // between the X server handling the release and GDK dispatching it, so the
+    // latch has to be read here, at the top, and not after the reset block below
+    // has already zeroed `dragging`: the release then asks "was this a click, and
+    // where did the press begin" about a gesture this function has half-erased.
+    //
+    // This was wrong in exactly that way. `dragging` was cleared a few lines before
+    // the snapshot read it, so `release_was_dragging` was always `false` and the
+    // flick that the latch exists to refuse -- a body press released after travel --
+    // ran as a click at its endpoint and started dictation. The unit test for this
+    // copied the flag *before* clearing it, so it asserted an order production did
+    // not have and passed with the bug in place.
+    let gesture = snapshot_release_gesture(state);
+    if gesture.was_dragging {
         // Flush the final held sample through the backend before ending. This
         // also arms sub-frame drags and re-grabs that never reached a tick.
         let now = drag_clock_now();
@@ -2067,8 +2116,8 @@ fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
     // `release_is_a_click` reads them together.
     state
         .release_began_on_body
-        .set(state.press_began_on_body.get());
-    state.release_was_dragging.set(state.dragging.get());
+        .set(gesture.began_on_body);
+    state.release_was_dragging.set(gesture.was_dragging);
     state.release_decided.set(true);
     state.press_began_on_body.set(false);
     // The request belonged to the gesture too, and this is the common teardown --
@@ -3984,15 +4033,13 @@ mod painted_deformation_tests {
     /// The release reads the decision a teardown snapshotted, not a latch that
     /// teardown cleared.
     ///
-    /// Driven through the fields rather than through GTK, because the ordering it
-    /// guards is a teardown the missed-release backstop performs between the X server
-    /// handling a release and GDK dispatching it -- `clear_pointer_pin` runs, then
-    /// `finish_release` runs for the queued event. The frame tick that arms a drag
-    /// needs no window, so the whole arm-then-backstop sequence is real here.
-    ///
-    /// The mutation this catches: dropping `release_decided` from `clear_pointer_pin`,
-    /// which sends `finish_release` back to the cleared live latch, where a travelled
-    /// body press reads as a click and runs the click action at its endpoint.
+    /// Two assertions, because the bug this replaces passed a test that had only
+    /// one. The behavioural half drives the real `snapshot_release_gesture` and
+    /// proves it reports the drag the press armed; the source half proves the
+    /// teardown *calls* that snapshot before it clears anything. The earlier test
+    /// re-implemented the snapshot inline with the flags copied before clearing --
+    /// an order production did not have -- so it asserted its own copy and passed
+    /// while every flick ran as a click.
     #[test]
     fn a_backstop_before_the_release_keeps_the_click_decision() {
         let state = initial_state(Backend::X11, None);
@@ -4003,13 +4050,67 @@ mod painted_deformation_tests {
         state.long_press_start_x.set(10.0);
         state.long_press_start_y.set(10.0);
 
-        // Teardown without a window: the drag flush is skipped, but the decision is
-        // taken from exactly the latches the real call would have read, before they
-        // are cleared. This mirrors `clear_pointer_pin`'s body.
+        // No window needed: the snapshot is pure state, which is why it was pulled
+        // out of the teardown instead of being asserted through a `gtk::Window` the
+        // test environment cannot build.
+        let gesture = snapshot_release_gesture(&state);
+        assert!(
+            gesture.was_dragging,
+            "a travelled body press must reach the release as a drag"
+        );
+        assert!(gesture.began_on_body, "and it began on the body");
+
+        // The teardown clears both flags; the capture must already hold them.
+        state.dragging.set(false);
+        state.press_began_on_body.set(false);
+        state.release_began_on_body.set(gesture.began_on_body);
+        state.release_was_dragging.set(gesture.was_dragging);
+        state.release_decided.set(true);
+        assert!(
+            state.release_was_dragging.get(),
+            "clearing the live latch must not lose the decision"
+        );
+
+        // And the ordering the copy would hide, asserted where it is written.
+        let source = include_str!("pill.rs");
+        let teardown = source
+            .find("fn clear_pointer_pin(")
+            .expect("clear_pointer_pin is in this file");
+        let snapshot = source[teardown..]
+            .find("snapshot_release_gesture(state)")
+            .expect("the teardown still takes the snapshot")
+            + teardown;
+        let clears = source[teardown..]
+            .find("state.dragging.set(false)")
+            .expect("the teardown still clears the drag")
+            + teardown;
+        assert!(
+            snapshot < clears,
+            "the release snapshot must be taken before the teardown clears `dragging`, \
+             or every flick reads as a click"
+        );
+    }
+
+    #[test]
+    fn a_backstop_before_the_release_keeps_the_click_decision() {
+        let state = initial_state(Backend::X11, None);
+        // A body press that armed a drag and then travelled past the slop.
+        state.press_began_on_body.set(true);
+        state.dragging.set(true);
+        state.drag_cancelled.set(false);
+        state.long_press_start_x.set(10.0);
+        state.long_press_start_y.set(10.0);
+
+        // Teardown without a window. This used to re-implement the snapshot here,
+        // copying the flags before clearing them -- which is the order production
+        // *should* have had and did not, so the test passed against a bug that made
+        // every flick a click. Take the decision from the real function instead, so
+        // the assertion can only pass if the production path takes it in that order.
+        let gesture = snapshot_release_gesture(&state);
         state
             .release_began_on_body
-            .set(state.press_began_on_body.get());
-        state.release_was_dragging.set(state.dragging.get());
+            .set(gesture.began_on_body);
+        state.release_was_dragging.set(gesture.was_dragging);
         state.release_decided.set(true);
         state.press_began_on_body.set(false);
         state.dragging.set(false);

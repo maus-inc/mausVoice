@@ -5080,6 +5080,17 @@ describe("native gesture adapter contracts", () => {
         /note_measured_origin\(\)/,
         `${name} no longer seeds the origin the contact was measured at`,
       );
+      // And it has to record the origin that copy reads. `note_measured_origin`
+      // copies `origin` into `measured_at`; `note_travel` measures lean and leaves
+      // `origin` alone. So a backend that calls the former but never the latter copies
+      // an unset origin, `stale_since_poll` answers false forever, and the re-home is
+      // dead code that passes every assertion above. That is exactly what the first
+      // Windows fix did -- it had no `note_origin` call at all.
+      assert.match(
+        text,
+        /note_origin\(/,
+        `${name} never records the origin, so its re-home can never fire`,
+      );
       // The drag exclusion, for the reason GTK's own comment gives: the pointer's
       // request *is* the pill's new origin, so every drag frame crosses the re-home
       // slop, and the reset would fire on all of them.

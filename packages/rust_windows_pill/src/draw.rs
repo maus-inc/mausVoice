@@ -940,9 +940,24 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         // shared crate so this cannot drift from the GTK and macOS pills on the
         // one number the painted pixels and the registered hit target have to
         // agree on.
+        // The token is stamped into the region, not read again at dispatch. A banner
+        // can be replaced between this paint and the click -- the regions survive
+        // until the next paint rebuilds them -- and then the handler would send the
+        // *new* banner's action from a click on the old banner's button, dismissing
+        // a banner the user never saw.
+        let token = if matches!(button, BannerButton::Action) {
+            state.flash_action.borrow().clone()
+        } else {
+            state.flash_reject_action.borrow().clone()
+        };
+        // No token, no action to send: a region with an empty token would only clear
+        // a banner nobody answered.
+        let Some(token) = token else {
+            continue;
+        };
         let action = match button {
-            BannerButton::Action => ClickAction::FlashAction,
-            BannerButton::Reject => ClickAction::FlashReject,
+            BannerButton::Action => ClickAction::FlashAction(token.clone()),
+            BannerButton::Reject => ClickAction::FlashReject(token),
         };
         let (sx, sy, sw, sh) = rust_pill_shared::scaled_click_rect(
             rect.x, rect.y, rect.w, rect.h, center_x, center_y, scale,

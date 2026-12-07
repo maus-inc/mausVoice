@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it, test } from "node:test";
 
 import {
@@ -93,6 +94,100 @@ test("a resolved thread whose last word is pushback is reported", () => {
   );
   assert.equal(report.pushback[0].id, 3);
   assert.equal(report.pushback[0].answers, 1);
+  // The verdict, not just the row. Without this the fixture passed while the
+  // object-free "not marking as addressed" classified as `comment`, because the
+  // rejection pattern required `this`, `the finding` or `it` between the two words.
+  assert.equal(
+    report.pushback[0].kind,
+    "disagrees",
+    "a rejection phrased without an object is still a rejection",
+  );
+});
+
+test("a resolution hand-off does not neutralise an explicit disagreement", () => {
+  // Both halves match: the writer disagrees *and* hands resolution off. Only the
+  // ambiguous "I did not make the fix" is disarmed by a hand-off.
+  const report = coverage({
+    comments: [
+      root(1, "bot[bot]", "2026-01-01T00:00:00Z"),
+      reply(2, 1, me, "2026-01-02T00:00:00Z", "fixed in abc123"),
+      reply(
+        3,
+        1,
+        "bot[bot]",
+        "2026-01-03T00:00:00Z",
+        "The finding remains. I will leave thread resolution to a maintainer.",
+      ),
+    ],
+    reviews: [],
+    me,
+  });
+  assert.equal(report.pushback.length, 1);
+  assert.equal(
+    report.pushback[0].kind,
+    "disagrees",
+    "handing off resolution is not agreeing with the fix",
+  );
+});
+
+test("a neutral follow-up does not bury the disagreement before it", () => {
+  // The rejection is not the last comment. Reading only `thread.at(-1)` returned
+  // `comment` for the neutral one and the gate passed with it unanswered.
+  const report = coverage({
+    comments: [
+      root(1, "bot[bot]", "2026-01-01T00:00:00Z"),
+      reply(2, 1, me, "2026-01-02T00:00:00Z", "fixed in abc123"),
+      reply(3, 1, "bot[bot]", "2026-01-03T00:00:00Z", "The finding remains."),
+      reply(
+        4,
+        1,
+        "other-bot[bot]",
+        "2026-01-04T00:00:00Z",
+        "Additional analysis attached.",
+      ),
+    ],
+    reviews: [],
+    me,
+  });
+  assert.equal(report.pushback.length, 1);
+  assert.equal(
+    report.pushback[0].kind,
+    "disagrees",
+    "the disagreement stands until a human answers it again",
+  );
+});
+
+test("the CLI runs when it is the entry point", () => {
+  // The guard used to build `file://${process.argv[1]}`, which is not the module URL
+  // on Windows (nor on POSIX for a path a URL encodes), so `main()` never ran: the
+  // script exited 0 without fetching anything and `--max-open` passed on a PR with
+  // every finding open. `node --test` imports this file, so a broken guard is silent
+  // here unless it is asserted directly.
+  const source = readFileSync(
+    new URL("./review-coverage.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    source,
+    /if \(import\.meta\.url === pathToFileURL\(process\.argv\[1\]\)\.href\) main\(\);/,
+  );
+  assert.doesNotMatch(source, /file:\/\/\$\{process\.argv\[1\]\}/);
+});
+
+test("a later human answer closes an earlier disagreement", () => {
+  // The other side of the slice: it starts *after* the latest human answer, so a
+  // human who answers the pushback ends it.
+  const report = coverage({
+    comments: [
+      root(1, "bot[bot]", "2026-01-01T00:00:00Z"),
+      reply(2, 1, me, "2026-01-02T00:00:00Z", "fixed in abc123"),
+      reply(3, 1, "bot[bot]", "2026-01-03T00:00:00Z", "The finding remains."),
+      reply(4, 1, me, "2026-01-04T00:00:00Z", "fixed properly in def456"),
+    ],
+    reviews: [],
+    me,
+  });
+  assert.equal(report.pushback.length, 0, "the latest word is the human's");
 });
 
 test("pushback before the answer is not pushback", () => {
@@ -318,8 +413,10 @@ describe("counting threads whose parent a force push discarded", () => {
     assert.equal(report.unanswered.length, 2);
   });
 
-  it("folds a finding whose text repeats another's opening, the accepted cost", () => {
-    // Same first forty characters, same line, but the second is its own report.
+  it("keeps a distinct finding that merely shares an opening", () => {
+    // Same first forty characters, same line -- different findings. These used to be
+    // folded by the prefix test, and the second one then had no answer while the
+    // report still said zero open findings.
     const comments = [
       {
         id: 5,
@@ -330,16 +427,43 @@ describe("counting threads whose parent a force push discarded", () => {
       },
       {
         id: 6,
-        body: "**WARNING:** the clip region leaks a reference here too, on the layer pop",
+        body: "**WARNING:** the clip region leaks a reference on the layer pop",
         user: { login: "cubic-dev-ai[bot]" },
         path: "src/b.rs",
         line: 30,
       },
     ];
     const report = coverage({ comments, reviews: [], me: "Owie6789" });
-    // This one *is* folded: its opening repeats the other's. Recorded as the
-    // accepted cost of the heuristic rather than left to surprise someone.
-    assert.equal(report.roots, 1);
+    assert.equal(report.roots, 2, "two findings, so two roots");
+    assert.equal(report.orphanReplies, 0, "neither is a reply");
+    assert.equal(
+      report.unanswered.length,
+      2,
+      "answering one must not close the other",
+    );
+  });
+
+  it("folds a finding repeated word for word", () => {
+    // The case the fold exists for: a re-post whose first line is the same report.
+    const comments = [
+      {
+        id: 5,
+        body: "**WARNING:** the clip region leaks a reference",
+        user: { login: "kilo-code-bot[bot]" },
+        path: "src/b.rs",
+        line: 30,
+      },
+      {
+        id: 6,
+        body: "**WARNING:** the clip region leaks a reference",
+        user: { login: "kilo-code-bot[bot]" },
+        path: "src/b.rs",
+        line: 30,
+      },
+    ];
+    const report = coverage({ comments, reviews: [], me: "Owie6789" });
+    assert.equal(report.roots, 1, "the repeat is the same finding");
+    assert.equal(report.orphanReplies, 1, "and the fold is reported");
   });
 
   it("takes the earliest comment as the head, not the first one listed", () => {

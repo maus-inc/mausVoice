@@ -211,13 +211,26 @@ pub(crate) fn pill_radius(pill_w: f64, pill_h: f64, inflate: f64) -> f64 {
     (pill_w.min(pill_h) * 0.5).min(cap)
 }
 
-/// Push the monitor-crossing transform around an outline that is still drawn from
-/// the laid-out rectangle. Register click regions in unscaled coordinates and
-/// preserve overlay order.
+/// Push the body's own deformation around an overlay that is still drawn from the
+/// laid-out rectangle. Register click regions in unscaled coordinates and preserve
+/// overlay order.
 ///
 /// The pill body is deliberately not a caller: it is drawn from
 /// [`rust_pill_shared::boundary::PillTransform::body_rect`], which has already
-/// applied the crossing scale, so wrapping it again scaled the seam twice.
+/// applied both deformation sources, so wrapping it again deformed it twice.
+///
+/// This used to push the seam alone -- a centred scale about the laid-out centre,
+/// which is exact for a crossing -- and left the *window* half unpushed on the
+/// argument that a centred transform cannot move one edge without the other. That
+/// argument was right about the transform and wrong about the conclusion: a dent is
+/// not a scale, so it needs a different transform rather than no transform, and the
+/// shared [`outline_follows_body`] is that transform. Leaving it out left the ring
+/// painted on the laid-out rectangle while the body moved inward on the pressed
+/// side, so at a full press the ring's near edge sat ~7px outside the body it is
+/// supposed to follow. macOS and Windows already mapped to the painted body; this is
+/// the same rule, not a second one.
+///
+/// [`outline_follows_body`]: rust_pill_shared::boundary::outline_follows_body
 fn paint_pill_attached(
     cr: &cairo::Context,
     state: &PillState,
@@ -225,30 +238,32 @@ fn paint_pill_attached(
     wh: f64,
     paint: impl FnOnce(&cairo::Context),
 ) {
-    // Overlays are drawn from the laid-out rectangle (`pill_position`), not from
-    // `body_rect`, so they do not carry either half of the influence yet. This
-    // pushes the half they can carry: a display seam is a whole-pill squish about
-    // the pill's centre, which a centred transform reproduces exactly, so the ring
-    // and the flash stay attached to a body that has been squished across a seam.
-    //
-    // The *window* half is not pushed, and cannot be: it has to leave the far edge
-    // where the layout put it, and a centred transform moves both edges. That
-    // asymmetry (`toward_x`/`toward_y`) is the whole point of `body_rect`, so an
-    // outline drawn here follows the seam but not the dent.
-    let transform = pill_paint_transform(state);
-    let scaled = (transform.crossing_x - 1.0).abs() > f64::EPSILON
-        || (transform.crossing_y - 1.0).abs() > f64::EPSILON;
-    if !scaled {
+    // No frame to follow -- nothing is deforming. The laid-out rectangle is the only
+    // honest answer left.
+    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
+    let Some((_, _, frame)) = rust_pill_shared::boundary::body_paint_for(
+        state,
+        (rx, ry, pill_w, pill_h),
+        state.expand_t.get(),
+    ) else {
+        paint(cr);
+        return;
+    };
+    let (sx, sy, centre_x, centre_y) =
+        rust_pill_shared::boundary::outline_follows_body((rx, ry, pill_w, pill_h), frame.body);
+    let (laid_cx, laid_cy) = (rx + pill_w / 2.0, ry + pill_h / 2.0);
+    let moved = (centre_x - laid_cx).abs() > f64::EPSILON
+        || (centre_y - laid_cy).abs() > f64::EPSILON
+        || (sx - 1.0).abs() > f64::EPSILON
+        || (sy - 1.0).abs() > f64::EPSILON;
+    if !moved {
         paint(cr);
         return;
     }
-    // Symmetric about the laid-out centre: that is what a seam does, and the body
-    // rect's own one-sided dent is painted inside this transform already.
-    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
     cr.save().ok();
-    cr.translate(rx + pill_w / 2.0, ry + pill_h / 2.0);
-    cr.scale(transform.crossing_x, transform.crossing_y);
-    cr.translate(-(rx + pill_w / 2.0), -(ry + pill_h / 2.0));
+    cr.translate(centre_x, centre_y);
+    cr.scale(sx, sy);
+    cr.translate(-laid_cx, -laid_cy);
     paint(cr);
     cr.restore().ok();
 }

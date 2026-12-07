@@ -51,8 +51,14 @@ pub(crate) enum ClickAction {
     ReviewCancel(String),
     SendButton,
     InputField,
-    FlashAction,
-    FlashReject,
+    /// A banner button, carrying the token of the banner that painted it. Same
+    /// reasoning as `ReviewInsert`: a click is resolved when it is dispatched, not
+    /// when the button was drawn, and a banner can be replaced between the two.
+    /// Without the token the handler reads whichever banner is current, so a click
+    /// on the button still visible from banner A dismisses banner B and sends B's
+    /// action -- or sends B's action for a banner B that was about to appear.
+    FlashAction(String),
+    FlashReject(String),
 }
 
 #[derive(Debug, Clone)]

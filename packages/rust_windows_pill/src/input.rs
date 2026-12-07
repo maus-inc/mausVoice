@@ -172,7 +172,24 @@ fn submit_send_button(state: &PillState) {
     }
 }
 
-fn dismiss_flash(state: &PillState, reject: bool) {
+/// Answer the banner the click was painted on.
+///
+/// `token` comes from the hit region, not from current state. A banner can be
+/// replaced between the paint that registered the region and the click that lands
+/// on it, and reading the token at dispatch time answered the *current* banner:
+/// a click on banner A's still-visible button sent banner B's action and dismissed
+/// B before the user had seen it. The token identifies the banner, so a region whose
+/// banner is no longer the one on screen does nothing at all -- clearing the current
+/// banner here would be the same mistake in the other direction.
+fn dismiss_flash(state: &PillState, token: String, reject: bool) {
+    let current = if reject {
+        state.flash_reject_action.borrow().clone()
+    } else {
+        state.flash_action.borrow().clone()
+    };
+    if current.as_deref() != Some(token.as_str()) {
+        return;
+    }
     rust_pill_shared::flash_banner::dismiss_flash(state, reject, |action| {
         ipc::send(&OutMessage::ToastAction {
             action: action.to_string(),
@@ -238,8 +255,8 @@ fn dispatch_click(state: &PillState, action: &ClickAction) {
         ClickAction::PermissionAlwaysAllow(id) => resolve_permission(id, "allowed", true),
         ClickAction::SendButton => submit_send_button(state),
         ClickAction::InputField => crate::pill::focus_edit_control(),
-        ClickAction::FlashAction => dismiss_flash(state, false),
-        ClickAction::FlashReject => dismiss_flash(state, true),
+        ClickAction::FlashAction(token) => dismiss_flash(state, token, false),
+        ClickAction::FlashReject(token) => dismiss_flash(state, token, true),
     }
 }
 

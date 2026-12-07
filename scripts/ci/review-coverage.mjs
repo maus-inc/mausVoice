@@ -30,6 +30,7 @@
  * with write scope, and the check never posts anything.
  */
 import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 
 const USAGE = `Usage: node scripts/ci/review-coverage.mjs [--json] [--max-open <n>] <pr>`;
 
@@ -108,9 +109,6 @@ function repliesByParent(comments) {
  * `me` is the login whose replies count as an answer. Root comments authored by that login
  * are not findings, because the author asking a question is not a review.
  */
-// Enough of a body to tell "same finding" from "second finding on this line".
-const REPLY_EXCERPT = 40;
-
 /**
  * The root of every thread, including the ones GitHub no longer links.
  *
@@ -157,7 +155,7 @@ function threadRoots(comments) {
     const [first, ...later] = [...group].sort((a, b) =>
       String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")),
     );
-    const head = firstLine(first.body).slice(0, REPLY_EXCERPT);
+    const head = firstLine(first.body);
     if (!head) continue;
     for (const comment of later) {
       if (looksLikeReply(comment, head)) replies.add(comment.id);
@@ -182,7 +180,17 @@ function looksLikeReply(comment, head) {
   // `<details>` block would displace the opening line, and the regex needs it or a
   // leading `<!-- marker -->` would stop the `^` anchor from matching.
   const opening = firstLine(comment.body);
-  if (opening.slice(0, REPLY_EXCERPT).startsWith(head)) return true;
+  // The whole first line has to match, not its first forty characters. A prefix is
+  // too loose in the other direction: two unrelated findings that begin alike
+  // ("**WARNING:** the clip region leaks a reference", and the same words for a leak
+  // on a different layer) share an excerpt *and* a line, so folding the second one
+  // made it invisible -- answer only the first and the report says zero open
+  // findings while the second has no answer. Equality is the honest test of "this is
+  // the same report", and it costs nothing here: on this PR's 644 comments the 11
+  // folds are all exact repeats of the root's first line, and no group that shares
+  // only a prefix gets merged.
+  //
+  if (opening.trim() === head.trim()) return true;
   // "I did" and "I have" answer a finding; "I did not" and "I have not" report one,
   // which is the form a reviewer uses to say a fix is still wrong. The earlier
   // alternation listed both verbs without that distinction, so a finding opening
@@ -229,8 +237,20 @@ export function coverage({ comments, reviews, me }) {
       .slice(0, -1)
       .some((comment) => comment.user?.login === me);
     if (!answeredBefore) continue;
+    // Everything the reviewers said *after* the human's latest answer, not just the
+    // final comment. Taking only the last one meant a neutral follow-up ("Additional
+    // analysis attached") hid the disagreement before it: the verdict came back
+    // `comment` and the gate passed with the rejection unanswered. A later human
+    // answer still closes it, because the slice starts after that answer.
+    const lastAnswer = thread
+      .map((comment) => comment.user?.login === me)
+      .lastIndexOf(true);
+    const since = thread.slice(lastAnswer + 1);
     pushback.push({
-      kind: verdictOf(last.body),
+      kind:
+        since
+          .map((comment) => verdictOf(comment.body))
+          .find((kind) => kind !== "comment") ?? "comment",
       id: last.id,
       answers: root.id,
       author: last.user?.login ?? "unknown",
@@ -290,11 +310,19 @@ export function verdictOf(body) {
   // which is not. Only the second is a disagreement, so the deference test is applied
   // first and the ambiguous phrase only counts once that has failed.
   const handedOff = deference.test(text);
+  // A hand-off only disarms the ambiguous "I did not make the fix", which reads as
+  // deference ("so I will leave resolution to a maintainer") on its own. An explicit
+  // "the finding remains" is disagreement whether or not the writer also handed off
+  // resolution, so it is tested apart from `disagree`: folding it in let "The finding
+  // remains. I will leave thread resolution to a maintainer." pass as a comment.
+  const explicitDisagreement =
+    /still not (fixed|addressed)|needs (one )?correction|one correction|does not verify|finding remains|finding therefore remains|still needs|not resolved|reopen/i;
   const disagree =
-    /not marking (this|the finding|it) as addressed|still not (fixed|addressed)|needs (one )?correction|one correction|still appears to|still return|does not verify|please make|i\u2019m not marking|i am not marking|finding remains|finding therefore remains|still needs|not resolved|reopen|i did not make the fix/;
+    /not marking (this|the finding|it)? ?as addressed|still not (fixed|addressed)|needs (one )?correction|one correction|still appears to|still return|does not verify|please make|i\u2019m not marking|i am not marking|finding remains|finding therefore remains|still needs|not resolved|reopen|i did not make the fix/;
   // Order matters: a reply can thank the author for one thing and report a correction
   // in the same breath ("Thanks. The report is present, but the finding remains"). The
   // disagreement wins, because an unresolved finding is the actionable half.
+  if (explicitDisagreement.test(text)) return "disagrees";
   if (!handedOff && disagree.test(text)) return "disagrees";
   if (agree.test(text)) return "agrees";
   return "comment";
@@ -404,4 +432,7 @@ function main() {
   process.exit(shouldFail(report, options.maxOpen) ? 1 : 0);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main();
+// `file://${path}` is not the module URL on Windows, and not on POSIX for any path
+// a URL percent-encodes. The CLI then never ran: it exited 0 without fetching
+// anything, so `--max-open N` passed on a PR with every finding still open.
+if (import.meta.url === pathToFileURL(process.argv[1]).href) main();
