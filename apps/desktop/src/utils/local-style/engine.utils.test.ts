@@ -1054,6 +1054,12 @@ describe("profile controls", () => {
     );
   });
 
+  it("ends a sentence before a pronoun that is a single capital", () => {
+    expect(
+      runTone("we chose plan B. It ships tomorrow.", BULLETS_TONE_ID),
+    ).toBe("- We chose plan B\n- It ships tomorrow");
+  });
+
   it("keeps consecutive initials with the name that follows", () => {
     expect(runTone("we met J. A. Smith yesterday.", BULLETS_TONE_ID)).toBe(
       "- We met J. A. Smith yesterday",

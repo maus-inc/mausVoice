@@ -1810,16 +1810,19 @@ export const applyDictionaryCasing = (
     )
     .sort((a, b) => a.start - b.start);
   let termIndex = 0;
+  let furthestEnd = -1;
   const spans = findProtectedSpans(text).filter((span) => {
     // Spans and term matches are both sorted, so one sweep answers every span.
+    // The furthest end is kept because a short term that starts earlier can
+    // end inside the span while a longer one still covers it.
     while (
       termIndex < termSpans.length &&
-      termSpans[termIndex].end < span.start
+      termSpans[termIndex].start <= span.start
     ) {
+      furthestEnd = Math.max(furthestEnd, termSpans[termIndex].end);
       termIndex += 1;
     }
-    const term = termSpans[termIndex];
-    return !(term && term.start <= span.start && span.end <= term.end);
+    return furthestEnd < span.end;
   });
   return rewriteOutsideSpans(text, spans, rewrite);
 };

@@ -228,7 +228,11 @@ export const isAbbreviationDot = (text: string, index: number): boolean => {
   if (word.length === 1 && word === word.toUpperCase()) {
     const next = wordAfter(text, index);
     if (!next || next !== capitalizeWord(next)) return false;
-    if (next.length === 1) return true;
+    // A single capital is a second initial only when its own dot follows:
+    // "J. A. Smith" is one name, while "plan B. I think" ends the sentence.
+    if (next.length === 1) {
+      return /^\s*\p{L}\./u.test(text.slice(index + 1));
+    }
     return !SENTENCE_OPENERS.has(next.toLowerCase());
   }
   const lower = word.toLowerCase();

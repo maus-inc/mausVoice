@@ -1125,6 +1125,12 @@ describe("dictionary casing stops at a protected span", () => {
     );
   });
 
+  it("recases a term that overlaps a shorter term", () => {
+    expect(
+      applyDictionaryCasing("GITHUB API is down", ["GitHub", "GitHub API"]),
+    ).toBe("GitHub API is down");
+  });
+
   it("keeps a term protected when it is only part of an identifier", () => {
     expect(applyDictionaryCasing("check GITHUB_API_KEY", ["GitHub"])).toBe(
       "check GITHUB_API_KEY",
