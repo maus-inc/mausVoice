@@ -253,19 +253,32 @@ describe("AiModelsSettingsPage", () => {
   const setPostProcessing = (
     mode: "api" | "none" | null,
     selectedApiKeyId: string | null,
+    postProcessingModel: string | null = null,
   ) => {
     act(() => {
-      setAppState((s) => ({
-        ...s,
-        settings: {
-          ...s.settings,
-          aiPostProcessing: {
-            ...s.settings.aiPostProcessing,
-            mode,
-            selectedApiKeyId,
+      setAppState((s) => {
+        const next: any = {
+          ...s,
+          settings: {
+            ...s.settings,
+            aiPostProcessing: {
+              ...s.settings.aiPostProcessing,
+              mode,
+              selectedApiKeyId,
+            },
           },
-        },
-      }));
+        };
+        if (mode === "api" && selectedApiKeyId) {
+          next.apiKeyById = {
+            ...s.apiKeyById,
+            [selectedApiKeyId]: {
+              ...s.apiKeyById[selectedApiKeyId],
+              postProcessingModel,
+            },
+          };
+        }
+        return next;
+      });
     });
   };
 
@@ -298,7 +311,7 @@ describe("AiModelsSettingsPage", () => {
       makeKey({ id: "key-gemini", name: "Gemini team", provider: "gemini" }),
       makeKey({ id: "key-groq", name: "Personal Groq", provider: "groq" }),
     ]);
-    setPostProcessing("api", "key-gemini");
+    setPostProcessing("api", "key-gemini", "gemini-2.5-flash");
     render();
 
     expect(rowOf("ai_post_processing").textContent).toContain("Gemini");
@@ -443,25 +456,25 @@ describe("AiModelsSettingsPage", () => {
     const cases = [
       {
         transcription: ["api", "dg"] as const,
-        postProcessing: ["api", "gr"] as const,
+        postProcessing: ["api", "gr", "qwen-2.5-coder"] as const,
         speech: ["Deepgram", "Personal Deepgram"],
         cleanup: ["Groq", "Personal Groq"],
       },
       {
         transcription: ["api", "oa"] as const,
-        postProcessing: ["api", "oa"] as const,
+        postProcessing: ["api", "oa", "gpt-4o"] as const,
         speech: ["OpenAI", "Work OpenAI"],
         cleanup: ["OpenAI", "Work OpenAI"],
       },
       {
         transcription: ["api", "gr"] as const,
-        postProcessing: ["api", "ge"] as const,
+        postProcessing: ["api", "ge", "gemini-2.5-flash"] as const,
         speech: ["Groq", "Personal Groq"],
         cleanup: ["Gemini", "Team Gemini"],
       },
       {
         transcription: ["local", "gr"] as const,
-        postProcessing: ["api", "gr"] as const,
+        postProcessing: ["api", "gr", "qwen-2.5-coder"] as const,
         speech: ["On this computer"],
         cleanup: ["Groq", "Personal Groq"],
       },
@@ -475,10 +488,15 @@ describe("AiModelsSettingsPage", () => {
 
     for (const entry of cases) {
       const [transcriptionMode, transcriptionKey] = entry.transcription;
-      const [postProcessingMode, postProcessingKey] = entry.postProcessing;
+      const [postProcessingMode, postProcessingKey, postProcessingModel] =
+        entry.postProcessing;
       act(() => {
         setTranscription(transcriptionMode, transcriptionKey);
-        setPostProcessing(postProcessingMode, postProcessingKey);
+        setPostProcessing(
+          postProcessingMode,
+          postProcessingKey,
+          postProcessingModel ?? null,
+        );
       });
 
       const speech = rowOf("ai_transcription").textContent ?? "";
@@ -511,7 +529,7 @@ describe("AiModelsSettingsPage", () => {
 
     // The same key is the correct choice for the other task, which is what
     // makes this a per-task judgement rather than a verdict on the provider.
-    act(() => setPostProcessing("api", "key-claude"));
+    act(() => setPostProcessing("api", "key-claude", "claude-3-opus"));
 
     const postProcessing = rowOf("ai_post_processing");
     expect(postProcessing.textContent).toContain("Claude");

@@ -69,6 +69,7 @@ const resolve = (
     apiKeyById: { "key-1": key() },
     providerNameOf,
     supportsTask: supportsTask("transcription"),
+    willRun: true,
     ...overrides,
   });
 
@@ -100,13 +101,17 @@ describe("resolveAiProviderSummary", () => {
   it("reports a local task even when a key is still selected", () => {
     // Switching to local leaves the last cloud selection in place, and the row
     // must describe what runs rather than what is remembered.
-    expect(resolve({ mode: "local", selectedApiKeyId: "key-1" })).toEqual({
+    expect(
+      resolve({ mode: "local", selectedApiKeyId: "key-1", willRun: false }),
+    ).toEqual({
       kind: "local",
     });
   });
 
   it("reports a switched-off task", () => {
-    expect(resolve({ mode: "none", selectedApiKeyId: "key-1" })).toEqual({
+    expect(
+      resolve({ mode: "none", selectedApiKeyId: "key-1", willRun: false }),
+    ).toEqual({
       kind: "off",
     });
   });
@@ -117,10 +122,14 @@ describe("resolveAiProviderSummary", () => {
     // and said nothing permanently if the load failed. Neither answer depends
     // on a key, so neither may wait for one.
     for (const apiKeysStatus of ["idle", "loading", "error"] as const) {
-      expect(resolve({ apiKeysStatus, mode: "local" })).toEqual({
-        kind: "local",
+      expect(resolve({ apiKeysStatus, mode: "local", willRun: false })).toEqual(
+        {
+          kind: "local",
+        },
+      );
+      expect(resolve({ apiKeysStatus, mode: "none", willRun: false })).toEqual({
+        kind: "off",
       });
-      expect(resolve({ apiKeysStatus, mode: "none" })).toEqual({ kind: "off" });
     }
 
     // And it is not merely a different label: the unresolved selection that is
@@ -130,6 +139,7 @@ describe("resolveAiProviderSummary", () => {
         apiKeysStatus: "error",
         mode: "local",
         selectedApiKeyId: "key-1",
+        willRun: false,
       }),
     ).toEqual({ kind: "local" });
   });
@@ -222,6 +232,23 @@ describe("resolveAiProviderSummary", () => {
 
     expect(summary).toEqual({ kind: "unknown-provider" });
     expect(asked).toBe(0);
+  });
+
+  it("reports needs-setup when a usable key will not dispatch", () => {
+    // CodeAnt P2: a usable Ollama or OpenAI Compatible key whose model has not
+    // been chosen builds no repo, so the row must not claim success while the
+    // task silently does nothing. `willRun` is the dispatcher's answer, asked
+    // here so the resolver never restates it.
+    expect(
+      resolve({
+        supportsTask: supportsTask("post-processing"),
+        willRun: false,
+      }),
+    ).toMatchObject({
+      kind: "needs-setup",
+      provider: "openai",
+      providerName: "OpenAI",
+    });
   });
 
   it("carries the record through so a row can name the key", () => {

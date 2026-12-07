@@ -9,7 +9,9 @@ import { produceAppState, useAppStore } from "../../../store";
 import {
   getEffectivePostProcessingMode,
   getEffectiveTranscriptionMode,
+  getGenerativePrefs,
   getMyUserPreferences,
+  getTranscriptionPrefs,
   TRANSCRIPTION_CAPABLE_PROVIDERS,
 } from "../../../utils/user.utils";
 import {
@@ -126,14 +128,15 @@ const AiModelsAttentionBanner = ({
 };
 
 /**
- * The providers each task can actually run through.
+ * The providers each task can actually run through, and whether it will run.
  *
  * These are the dispatcher's own tests, not a second list: `getTranscriptionPrefs`
  * refuses a provider outside `TRANSCRIPTION_CAPABLE_PROVIDERS` and falls back to
- * the local model, and the post-processing repo builders only exist for the
- * providers that serve generative text. Asking the same question here is what
- * stops the row from reporting a task as configured while the app runs it some
- * other way.
+ * the local model, the post-processing repo builders only exist for the
+ * providers that serve generative text, and `willRun` asks those same
+ * resolvers whether they would actually return an API task. Asking the same
+ * question here is what stops the row from reporting a task as configured
+ * while the app runs it some other way, or does not run it at all.
  */
 const canTranscribe = (provider: ApiKeyProvider): boolean =>
   TRANSCRIPTION_CAPABLE_PROVIDERS.has(provider);
@@ -154,10 +157,16 @@ const summariseTranscription = (state: AppState): AiProviderSummary =>
     providerNameOf: (provider) =>
       getProviderDisplayName(provider, "transcription"),
     supportsTask: canTranscribe,
+    willRun: getTranscriptionPrefs(state).mode === "api",
   });
 
-const summarisePostProcessing = (state: AppState): AiProviderSummary =>
-  resolveAiProviderSummary({
+const summarisePostProcessing = (state: AppState): AiProviderSummary => {
+  const generativePrefs = getGenerativePrefs(state);
+  // Ollama and OpenAI Compatible build no repo at all while
+  // `postProcessingModel` is unset, so a usable key still does nothing
+  // until a model is picked. `supportsTask` says the provider *can* do this
+  // task; `willRun` says whether it *will* with the current setup.
+  return resolveAiProviderSummary({
     apiKeysStatus: state.settings.apiKeysStatus,
     mode: getEffectivePostProcessingMode(state),
     selectedApiKeyId: state.settings.aiPostProcessing.selectedApiKeyId,
@@ -165,7 +174,11 @@ const summarisePostProcessing = (state: AppState): AiProviderSummary =>
     providerNameOf: (provider) =>
       getProviderDisplayName(provider, "post-processing"),
     supportsTask: canGenerateText,
+    willRun:
+      generativePrefs.mode === "api" &&
+      generativePrefs.postProcessingModel !== null,
   });
+};
 
 export default function AiModelsSettingsPage() {
   const intl = useIntl();

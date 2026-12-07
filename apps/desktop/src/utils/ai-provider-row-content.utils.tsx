@@ -85,6 +85,19 @@ export const providerRowContent = (
           />
         ),
       };
+    case "needs-setup":
+      // The title names the provider, because the provider is right; the
+      // description names the one thing still missing. It is not a credential
+      // problem, so it does not say "choose another key".
+      return {
+        title: summary.providerName ?? NOT_CONFIGURED_TITLE,
+        description: (
+          <FormattedMessage
+            defaultMessage="{provider} needs a model for this task before it can run. Choose one in the dialog."
+            values={{ provider: summary.providerName }}
+          />
+        ),
+      };
     case "unsupported-for-task":
       // The row names the provider, because the provider is what the person
       // picked and it is the thing they have to change. The description says

@@ -64,6 +64,22 @@ export type AiProviderSummary =
       apiKey: ApiKey;
     }
   | {
+      /**
+       * The provider can do this task and the key is fine, but the task still
+       * will not dispatch: the dispatcher itself says so.
+       *
+       * The only way to reach this after the capability and credential checks
+       * is a provider whose request is built from a model the person has not
+       * chosen yet — an Ollama or OpenAI-compatible endpoint with no
+       * post-processing model returns no repo at all — so the copy names the
+       * missing model rather than describing a generic fault.
+       */
+      kind: "needs-setup";
+      provider: ApiKeyProvider;
+      providerName: string | null;
+      apiKey: ApiKey;
+    }
+  | {
       /** The selected key exists and cannot be unlocked. */
       kind: "needs-reentry";
       provider: ApiKeyProvider;
@@ -110,6 +126,19 @@ type AiProviderSummaryArgs = {
    * caller cannot pair a transcription predicate with the post-processing row.
    */
   supportsTask: (provider: ApiKeyProvider) => boolean;
+  /**
+   * The dispatcher's own verdict on whether this task will dispatch as
+   * configured, asked with the same store it will read.
+   *
+   * A provider that can do the task and a key that decrypts are both
+   * necessary and neither is sufficient: a post-processing provider addressed
+   * by a chosen model builds no repo at all until that model is picked, so an
+   * Ollama or OpenAI-compatible key sat there looking configured while
+   * cleanup silently did nothing. Re-deriving that rule here would be a
+   * second copy of it, so the answer is taken from the code that runs the
+   * request.
+   */
+  willRun: boolean;
 };
 
 /**
@@ -130,6 +159,7 @@ export const resolveAiProviderSummary = ({
   apiKeyById,
   providerNameOf,
   supportsTask,
+  willRun,
 }: AiProviderSummaryArgs): AiProviderSummary => {
   // A mode that needs no credential is answered from the mode alone, so it is
   // read before the key list is. Local transcription and switched-off post
@@ -170,6 +200,13 @@ export const resolveAiProviderSummary = ({
     return { kind: "unsupported-for-task", provider, providerName, apiKey };
   }
   if (isApiKeyUsable(apiKey)) {
+    // Capability and a healthy credential are the two things this resolver can
+    // judge; whether the request can actually be built is the dispatcher's
+    // answer, and a row that claims success against a silent no-op is the
+    // defect this state exists to stop.
+    if (!willRun) {
+      return { kind: "needs-setup", provider, providerName, apiKey };
+    }
     return { kind: "configured", provider, providerName, apiKey };
   }
   if (apiKeyNeedsReentry(apiKey)) {
