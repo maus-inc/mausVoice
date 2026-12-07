@@ -3600,6 +3600,42 @@ mod tests {
         );
     }
 
+    /// A window that moves under a stationary pill changes the answer.
+    ///
+    /// Issue #428 lists "A window moving while the pill is being dragged" among the
+    /// cases that must be covered. The model is pure, so what has to be true is that
+    /// the *same* pill rectangle meeting the *same* window rectangle in a new place
+    /// gives a different contact - the renderer's job is then only to call it again
+    /// on the next poll, which `is_due` already schedules.
+    ///
+    /// The failure this guards against is a model that keyed off the window's
+    /// identity rather than its geometry, which would keep reporting the contact of
+    /// where the window used to be.
+    #[test]
+    fn a_window_that_moves_under_a_still_pill_changes_the_contact() {
+        // The fixture's pill straddles its window's left edge by 24px.
+        let (pill, covering) = crossing_left_edge(24.0);
+        let monitor = MONITOR;
+        let before = window_contact(pill, Some(WindowCover::of(covering)), monitor);
+        assert!(
+            before.depth_x > 0.0 || before.depth_y > 0.0,
+            "the fixture must start in contact: {before:?}"
+        );
+        // The window is dragged away from under the pill without the pill moving.
+        // Same size, moved clear of the probe rather than off the monitor, so the
+        // only thing that changed is where the window is.
+        let moved = rect(600.0, -1200.0, 800.0, 600.0);
+        let after = window_contact(pill, Some(WindowCover::of(moved)), monitor);
+        assert_eq!(
+            after,
+            WindowContact::NONE,
+            "a window that has moved away must stop deforming the pill"
+        );
+        // And back again: the answer follows the geometry, not a remembered cover.
+        let again = window_contact(pill, Some(WindowCover::of(covering)), monitor);
+        assert_eq!(again, before, "returning to the same geometry must agree");
+    }
+
     #[test]
     fn a_window_spanning_two_monitors_is_measured_against_the_pills_monitor() {
         // A maximised window across a two-display desk overlaps both. The pill sits
