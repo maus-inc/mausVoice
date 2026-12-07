@@ -219,6 +219,47 @@ const keepCutOutsideSpans = (
 };
 
 /**
+ * Whether the text at `end` opens a sentence, which the next chunk has to know.
+ *
+ * `findChunkCut` has two returns and they point at different things. A cut past
+ * a whitespace run leaves the next chunk's first letter at `end`, so a
+ * non-space means a sentence start. A cut that returns the separator itself
+ * points at a space, and the terminator before it decides. Reading a space as
+ * always mid-sentence left an opener behind at the seam, so the same words came
+ * back as "Alpha. so I went home." under the cap and "alpha alpha alpha. So I
+ * went home." over it.
+ */
+const opensSentenceAt = (text: string, end: number): boolean =>
+  end < text.length &&
+  (!isSpace(text[end] ?? "") || SENTENCE_TERMINATORS.has(text[end - 1] ?? ""));
+
+/**
+ * Where the chunk starting at `start` ends. A protected span that opens at the
+ * chunk start and runs past the window is one token with no place to cut, so it
+ * is emitted whole and kept opaque; moving the cut to its end instead would
+ * hand a transform a chunk over the cap, which it refuses.
+ */
+const nextChunkEnd = (
+  text: string,
+  start: number,
+  windowEnd: number,
+  spans: ReadonlyArray<{ start: number; end: number }>,
+): { end: number; indivisible: boolean } => {
+  const spanning = spans.find(
+    (span) => span.start <= start && span.end - start > MAX_INPUT_CHARS,
+  );
+  if (spanning) return { end: spanning.end, indivisible: true };
+  const cut = findChunkCut(text, start, windowEnd);
+  // `findChunkCut` returns an index above `start` for any window wider than one
+  // character, but a cut that fails to advance would spin forever, so the
+  // window end is the floor.
+  return {
+    end: keepCutOutsideSpans(cut > start ? cut : windowEnd, start, spans),
+    indivisible: false,
+  };
+};
+
+/**
  * Splits a dictation into chunks of at most `MAX_INPUT_CHARS`, each ending on a
  * boundary `findChunkCut` approves, so every transform can run over the whole
  * utterance instead of over a prefix of it.
@@ -252,65 +293,15 @@ export const splitIntoChunks = (
       chunks.push({ text: text.slice(start), startsSentence });
       break;
     }
-    const windowEnd = start + MAX_INPUT_CHARS;
-    // A protected span that opens at the chunk start and runs past the window is
-    // one token with no place to cut. Moving the cut to its end would hand a
-    // transform a chunk over the cap, which it refuses, so the span is emitted
-    // whole and kept opaque while the text around it is still styled.
-    const spanning = protectedSpans.find(
-      (span) => span.start <= start && span.end - start > MAX_INPUT_CHARS,
-    );
-    if (spanning) {
-      chunks.push({
-        text: text.slice(start, spanning.end),
-        startsSentence,
-        indivisible: true,
-      });
-      startsSentence =
-        spanning.end < text.length &&
-        (!isSpace(text[spanning.end] ?? "") ||
-          SENTENCE_TERMINATORS.has(text[spanning.end - 1] ?? ""));
-      start = spanning.end;
-      continue;
-    }
-    const cut = findChunkCut(text, start, windowEnd);
-    // `findChunkCut` returns an index above `start` for any window wider than
-    // one character, but a cut that fails to advance would spin forever, so the
-    // window end is the floor.
-    const nextStart = keepCutOutsideSpans(
-      cut > start ? cut : windowEnd,
+    const { end, indivisible } = nextChunkEnd(
+      text,
       start,
+      start + MAX_INPUT_CHARS,
       protectedSpans,
     );
-    chunks.push({ text: text.slice(start, nextStart), startsSentence });
-    // A cut at a real sentence boundary is the one case where the next chunk opens a
-    // sentence, and `findChunkCut` does not say which tier produced the cut -- so the
-    // text has to. Two characters decide it, because `findSentenceBoundary` has TWO
-    // returns and they point at different things:
-    //
-    //   `afterSpace > i + 1`  returns PAST the whitespace run, so the character at the
-    //                         cut is the next chunk's first letter;
-    //   `afterSpace >= end`   returns `afterSpace`, which equals `end`, so it points AT
-    //                         the separator -- the terminator was the last character of
-    //                         the window. That is still a real boundary, and the test
-    //                         "still takes a real boundary that falls on the window edge"
-    //                         pins that it is.
-    //
-    // So a non-space at the cut means a sentence start, and a space at the cut means one
-    // ONLY if the character before it terminates a sentence. Reading it the other way --
-    // a space always meaning mid-sentence -- left an opener behind the second return
-    // unremoved: the same words came back as "Alpha. so I went home." under the cap and
-    // "alpha alpha alpha. So I went home." over it.
-    //
-    // The terminator set is the one `findSentenceBoundary` itself tests, so the two agree
-    // on what counts; the whitespace vocabulary needs no separate case, because both
-    // functions use the same `isSpace`.
-    startsSentence =
-      nextStart < text.length &&
-      (!isSpace(text[nextStart] ?? "") ||
-        (nextStart > start &&
-          SENTENCE_TERMINATORS.has(text[nextStart - 1] ?? "")));
-    start = nextStart;
+    chunks.push({ text: text.slice(start, end), startsSentence, indivisible });
+    startsSentence = opensSentenceAt(text, end);
+    start = end;
   }
 
   return chunks.filter((chunk) => chunk.text.length > 0);
