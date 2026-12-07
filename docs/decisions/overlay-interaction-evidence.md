@@ -66,8 +66,36 @@ opened, dismissed with Escape and returned focus to their trigger. Transcription
 Details opened from the Options menu and dismissed with Escape. On Styles, both
 the Add Style and Polished options menus opened and restored focus on Escape;
 New style opened the create wizard, and View full prompt opened the prompt dialog.
-Both dialogs dismissed with Escape. No transcription, style save, download or
-destructive action was performed in those checks.
+Both dialogs dismissed with Escape. In the Create style wizard, Next was disabled
+until a name was entered, then disabled on Tune until a prompt was entered. The
+review step stated that preview could not run without a provider and offered to
+create without one. No transcription, style save, download or destructive action
+was performed in those checks.
+
+In AI post processing, Add another key exposed an inline provider form; Save was
+disabled with empty fields. The provider select listed ten providers, and choosing
+OpenAI Compatible exposed the base URL, optional key and `/v1` guidance. No real key
+was submitted. On Home, the theme menu exposed Light, Dark and System and returned
+focus after Escape. Keyboard Tab reached the speed metric and opened its tooltip;
+the heatmap's focusable region exposes a summary and the source also renders a
+visually hidden daily-count list. Individual heatmap cells were not keyboard
+navigated in this check.
+
+## Permission parameters
+
+The tool-parameter icon was hover-only. In a Chromium component harness using
+production theme and an 800-character unbroken command, the previous tooltip's
+513px-tall box started at y=-369 in a 360 × 380 viewport, hiding most of the
+parameters. This is high priority because the parameters inform an approval
+decision. The icon now opens a named, focusable, scrollable popover with a close
+button. In light and dark at 360 × 380 and 800 × 600, the new paper stayed within
+the viewport, had no horizontal overflow, scrolled to the end with the keyboard,
+and returned focus on Escape. The smaller viewport's paper measured 328 × 284px
+with 500px scroll height and 282px client height. Tests cover the parameter content,
+reason omission, close button, Escape and focus return. These are component-harness
+observations, not a native assistant-permission session. Before and after captures
+are `tool-params-{old,new}-{light,dark}.png` under `docs/assets/437/`; the old
+component was loaded from the previous PR head.
 
 ## Focusable checklist guidance
 

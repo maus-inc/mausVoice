@@ -166,7 +166,7 @@ The distinctions below are source findings, not proof of an interactive audit:
 | `common/MenuPopover.tsx` | yes, `Popover` | paper uses `chromeMenuPaperSx`; its modal stacking is provided by MUI rather than the context-menu z-index token |
 | `common/ContextMenuSurface.tsx` | yes, via `MenuPopover` | clean: radius, ring and z-index all from `chromeMenu.ts` |
 | `common/ConditionalTooltip.tsx` | yes, `Tooltip` | clean: a pass-through, so every tooltip wears the `MuiTooltip` override |
-| `common/ToolParamsTooltip.tsx` | yes, `Tooltip` | clean: same override; content is a read-only parameter list, not instructions, so nothing essential is hover-only |
+| `common/ToolParamsTooltip.tsx` | yes, `Popover` | fixed: parameters needed for a permission decision were hover-only and long content extended outside the viewport; the named button now opens a bounded, scrollable and dismissible surface |
 | `MuiTooltip` theme override | — | fixed: stock MUI grey in both schemes replaced by the scheme's own inverted ink, at `OVERLAY_RADIUS.tooltip` |
 | `Select` menus (12 call sites) | yes | clean: they resolve to the `MuiPopover.paper` override, which the radius ladder owns |
 | `settings/FreeSoloModelAutocomplete.tsx` | yes, `Autocomplete` | MUI builds its own `Paper` (`MuiAutocomplete-paper`), not `MuiPopover`. In a Chromium component harness with the production theme and three fixture models, the open paper measured 14px in light and dark; ArrowDown and Enter selected the first option. This does not verify the provider connection or full dialog path. |
@@ -183,7 +183,7 @@ usable.
 | Surface | Purpose / source finding |
 | --- | --- |
 | `common/OverflowTypography.tsx` | Reveals clipped text on hover; keyboard accessibility needs inspection. |
-| `common/Section.tsx` | Explains a blocked section; disabled and keyboard access need inspection. |
+| `common/Section.tsx` | Defines a blocked-section tooltip, but a source search found no consumers. |
 | `common/ToolPermissionPrompt.tsx` | Uses `ToolParamsTooltip` to disclose tool parameters. |
 | `dictionary/DictionaryRowActions.tsx` | Explains global dictionary entries. |
 | `home/ActivityHeatmap.tsx` | Per-day activity tooltip. |

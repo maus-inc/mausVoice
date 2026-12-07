@@ -40,7 +40,7 @@ it("makes checklist guidance available to keyboard and assistive technology", as
       ),
     );
     const info = host.querySelector<HTMLButtonElement>(
-      'button[aria-label^="Dictate text into"]',
+      'button[aria-label="More information about Use mausVoice in 3 different apps"]',
     )!;
     expect(info).not.toBeNull();
     expect(info.tabIndex).toBe(0);
@@ -50,9 +50,12 @@ it("makes checklist guidance available to keyboard and assistive technology", as
     await act(async () => {
       await vi.advanceTimersByTimeAsync(200);
     });
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(
+    const tooltip = document.querySelector('[role="tooltip"]');
+    expect(tooltip?.textContent).toContain(
       "Dictate text into 3 different applications",
     );
+    expect(info.getAttribute("aria-describedby")).toBe(tooltip?.id);
+    expect(info.getAttribute("aria-label")).not.toBe(tooltip?.textContent);
     act(() => info.blur());
     await act(async () => vi.advanceTimersByTimeAsync(300));
     act(() => info.click());

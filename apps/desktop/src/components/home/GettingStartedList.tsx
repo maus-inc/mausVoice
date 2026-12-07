@@ -17,6 +17,7 @@ type ChecklistItem = {
 };
 
 function ChecklistRow({ item }: { item: ChecklistItem }) {
+  const intl = useIntl();
   const [infoOpen, setInfoOpen] = useState(false);
   return (
     <Stack
@@ -66,7 +67,10 @@ function ChecklistRow({ item }: { item: ChecklistItem }) {
         <Box
           component="button"
           type="button"
-          aria-label={item.info}
+          aria-label={intl.formatMessage(
+            { defaultMessage: "More information about {item}" },
+            { item: item.label },
+          )}
           onClick={() => setInfoOpen(true)}
           sx={{
             display: "inline-flex",
