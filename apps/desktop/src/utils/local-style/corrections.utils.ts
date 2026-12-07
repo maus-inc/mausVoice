@@ -1232,6 +1232,7 @@ const questionMarkEditForSpan = (
   text: string,
   span: SentenceSpan,
   protectedSpans: readonly ProtectedSpan[],
+  closeEnd = true,
 ): LocalEdit | null => {
   const raw = text.slice(span.start, span.end).trim();
   if (!raw || raw.endsWith("?")) return null;
@@ -1243,6 +1244,10 @@ const questionMarkEditForSpan = (
   if (terminator) return null;
   const paused = pausedQuestionMark(text, span, protectedSpans);
   if (paused) return paused;
+  // The dictation carries on past this text, so a question with no dictated
+  // mark may still be mid-sentence. Only the text that closes the dictation can
+  // read an opener as a question it should mark.
+  if (!closeEnd && span.end >= text.trimEnd().length) return null;
   if (span.end <= span.start) return null;
   return appendedQuestionMark(text, span);
 };
@@ -1256,9 +1261,12 @@ const questionMarkEditForSpan = (
 const questionMarkEdits = (
   text: string,
   protectedSpans: readonly ProtectedSpan[] = [],
+  closeEnd = true,
 ): LocalEdit[] =>
   sentenceSpans(text, protectedSpans)
-    .map((span) => questionMarkEditForSpan(text, span, protectedSpans))
+    .map((span) =>
+      questionMarkEditForSpan(text, span, protectedSpans, closeEnd),
+    )
     .filter((edit): edit is LocalEdit => edit !== null);
 
 const CONCISION_RULES: ReadonlyArray<PatternRule> = [
@@ -1623,10 +1631,15 @@ const addQuestionMarks = (
   text: string,
   dictionaryTerms: readonly string[],
   trace: string[],
+  closeEnd = true,
 ): string => {
   const questions = applyLocalEdits(
     text,
-    questionMarkEdits(text, findProtectedSpans(text, dictionaryTerms)),
+    questionMarkEdits(
+      text,
+      findProtectedSpans(text, dictionaryTerms),
+      closeEnd,
+    ),
   );
   if (questions.applied.length > 0) {
     trace.push("punctuation.question-mark");
@@ -1639,6 +1652,7 @@ const applyPunctuationPasses = (
   dictionaryTerms: readonly string[],
   trace: string[],
   capitaliseFirst: boolean,
+  closeEnd: boolean,
 ): string => {
   const capitalized = capitalizeSentenceStarts(
     text,
@@ -1646,7 +1660,7 @@ const applyPunctuationPasses = (
     trace,
     capitaliseFirst,
   );
-  return addQuestionMarks(capitalized, dictionaryTerms, trace);
+  return addQuestionMarks(capitalized, dictionaryTerms, trace, closeEnd);
 };
 
 /** Facts about the dictation that the rules need but the profile cannot hold. */
@@ -1669,6 +1683,8 @@ const restoreBoundaries = (
   profile: LocalStyleProfile,
   dictionaryTerms: readonly string[],
   context: CorrectionContext,
+  startsSentence: boolean,
+  isFinal: boolean,
   trace: string[],
 ): string => {
   const structured = profile.format !== "prose";
@@ -1680,6 +1696,10 @@ const restoreBoundaries = (
     // off. Without that the bullets stay one run-on line, which is the defect
     // this pass exists to prevent. Prose keeps the speaker's case.
     capitalize: true,
+    // A chunk that continues a sentence must not open with a capital, and a
+    // chunk the dictation carries past must not close with an inferred mark.
+    capitalizeStart: startsSentence,
+    closeEnd: isFinal,
     language: context.language,
     inferQuestionMark: profile.grammar.punctuation,
   });
@@ -1693,6 +1713,7 @@ const applyGrammarRules = (
   dictionaryTerms: readonly string[],
   context: CorrectionContext,
   startsSentence: boolean,
+  isFinal: boolean,
   trace: string[],
 ): string => {
   let text = out;
@@ -1715,7 +1736,15 @@ const applyGrammarRules = (
   if (profile.grammar.articles) {
     text = applyRule(text, ARTICLE_RULE, dictionaryTerms, strictness, trace);
   }
-  text = restoreBoundaries(text, profile, dictionaryTerms, context, trace);
+  text = restoreBoundaries(
+    text,
+    profile,
+    dictionaryTerms,
+    context,
+    startsSentence,
+    isFinal,
+    trace,
+  );
   if (profile.grammar.punctuation) {
     text = runRules(
       text,
@@ -1724,7 +1753,13 @@ const applyGrammarRules = (
       strictness,
       trace,
     );
-    text = applyPunctuationPasses(text, dictionaryTerms, trace, startsSentence);
+    text = applyPunctuationPasses(
+      text,
+      dictionaryTerms,
+      trace,
+      startsSentence,
+      isFinal,
+    );
   } else if (profile.format !== "prose") {
     // The formatter finds a sentence by its capital, so a format with the
     // toggle off still capitalises the starts of the sentences the speaker
@@ -1846,6 +1881,7 @@ const applySpellingVariantRules = (
 const correctChunk = (
   text: string,
   startsSentence: boolean,
+  isFinal: boolean,
   profile: LocalStyleProfile,
   dictionaryTerms: readonly string[],
   context: CorrectionContext,
@@ -1864,6 +1900,7 @@ const correctChunk = (
     dictionaryTerms,
     context,
     startsSentence,
+    isFinal,
     trace,
   );
   out = applyConcisionRules(out, profile, dictionaryTerms, trace);
@@ -1924,6 +1961,7 @@ const correctChunks = (
       const corrected = correctChunk(
         core,
         chunk.startsSentence,
+        index === chunks.length - 1,
         profile,
         dictionaryTerms,
         context,

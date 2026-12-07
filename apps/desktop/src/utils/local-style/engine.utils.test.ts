@@ -606,6 +606,23 @@ describe("local style engine", () => {
     expect(run(input)).toContain("`um blue tail`");
   });
 
+  it("does not capitalise the chunk that continues a sentence", () => {
+    // One sentence over the 15,000 character cap, so the seam falls mid
+    // sentence. A capital there would read as a new sentence that the speaker
+    // never spoke.
+    const input = `${"we keep the release notes short and clear ".repeat(400).trim()}.`;
+    expect(run(input)).not.toMatch(/[a-z] [A-Z]/u);
+  });
+
+  it("keeps one question mark at the end of a long question", () => {
+    // The dictation is one question over the cap. Each chunk opens with the
+    // cue, and only the last one may close it.
+    const input = `${"can you tell me whether the release notes are short and clear ".repeat(300).trim()}?`;
+    const output = run(input);
+    expect((output.match(/\?/gu) ?? []).length).toBe(1);
+    expect(output.endsWith("?")).toBe(true);
+  });
+
   it("keeps a space after a sentence at a chunk seam", () => {
     // Over the 15,000 character cap, so the seam falls inside a run of
     // sentences rather than after the last one.

@@ -1228,6 +1228,16 @@ export const restorePunctuation = (
     /** The dictation language. Every cue in this pass is English. */
     language?: string;
     /**
+     * False leaves the first character alone, because the text continues a
+     * sentence that opened in an earlier chunk of the same dictation.
+     */
+    capitalizeStart?: boolean;
+    /**
+     * False keeps the last sentence from gaining an inferred mark, because the
+     * dictation carries on past this text.
+     */
+    closeEnd?: boolean;
+    /**
      * False keeps a question from gaining a mark it was not dictated with.
      * The structured formats still restore their boundaries, but the
      * punctuation toggle decides whether the last sentence is read as a
@@ -1242,6 +1252,8 @@ export const restorePunctuation = (
     return { text: trimmed, ruleIds: [] };
   }
   const capitalize = options.capitalize ?? true;
+  const capitalizeStart = options.capitalizeStart ?? true;
+  const closeEnd = options.closeEnd ?? true;
   const tokens = tokenize(trimmed);
   const spans = findProtectedSpans(trimmed, dictionaryTerms);
   const inferQuestionMark = options.inferQuestionMark ?? true;
@@ -1259,7 +1271,7 @@ export const restorePunctuation = (
   );
   const assembled = assemble(trimmed, tokens, boundaries, capitalize, spans);
   const capitalized =
-    capitalize && !isProtectedIndex(spans, 0)
+    capitalize && capitalizeStart && !isProtectedIndex(spans, 0)
       ? capitalizeAt(assembled, 0)
       : assembled;
   const sentences = withSentenceCommas(
@@ -1267,11 +1279,9 @@ export const restorePunctuation = (
     capitalize,
     findProtectedSpans(capitalized, dictionaryTerms),
   );
-  const finalText = closeWithQuestionMark(
-    sentences.text,
-    dictionaryTerms,
-    inferQuestionMark,
-  );
+  const finalText = closeEnd
+    ? closeWithQuestionMark(sentences.text, dictionaryTerms, inferQuestionMark)
+    : sentences.text;
   return {
     text: finalText,
     ruleIds: punctuationRuleIds(
