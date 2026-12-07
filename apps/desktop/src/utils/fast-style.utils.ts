@@ -1460,7 +1460,12 @@ const ACTION_SENTENCE_RE = new RegExp(
   "i",
 );
 /** What one chunk's sentences are: the ordinary ones, and the ones that name an action. */
-type NoteBuckets = { notes: string[]; actions: string[] };
+type NoteBuckets = {
+  notes: string[];
+  actions: string[];
+  /** A protected token longer than the chunk cap, kept exactly as dictated. */
+  verbatim: string[];
+};
 
 /**
  * Split ONE chunk's sentences into the two buckets, without emitting either.
@@ -1484,7 +1489,7 @@ const classifyForNotes = (
     if (ACTION_SENTENCE_RE.test(sentence)) actions.push(sentence);
     else notes.push(sentence);
   }
-  return { notes, actions };
+  return { notes, actions, verbatim: [] };
 };
 
 /** Fold one chunk's buckets into the running totals, preserving order. */
@@ -1494,6 +1499,7 @@ const mergeNoteBuckets = (
 ): NoteBuckets => ({
   notes: [...into.notes, ...from.notes],
   actions: [...into.actions, ...from.actions],
+  verbatim: [...into.verbatim, ...from.verbatim],
 });
 
 /**
@@ -1503,7 +1509,7 @@ const mergeNoteBuckets = (
  * see `applyFastStyle`.
  */
 const renderNotes = (buckets: NoteBuckets): string => {
-  const { notes, actions } = buckets;
+  const { notes, actions, verbatim } = buckets;
   const parts: string[] = [];
   if (notes.length > 0) {
     parts.push(
@@ -1517,6 +1523,11 @@ const renderNotes = (buckets: NoteBuckets): string => {
         .map((s) => `- [ ] ${capitalizeFirst(s.replace(/\.$/, ""))}`)
         .join("\n"),
     );
+  }
+
+  if (verbatim.length > 0) {
+    if (parts.length > 0) parts.push("");
+    parts.push(verbatim.join("\n"));
   }
 
   const rendered = parts.join("\n").trim();
@@ -1640,9 +1651,14 @@ const applyToneAcrossChunks = (
       (into, chunk) =>
         mergeNoteBuckets(
           into,
-          classifyForNotes(chunk.text, chunk.startsSentence, prepared),
+          // A token over the cap has nowhere to be classified without being
+          // resized, so it is carried through untouched instead of throwing and
+          // losing the formatting for the whole dictation.
+          chunk.indivisible
+            ? { notes: [], actions: [], verbatim: [chunk.text] }
+            : classifyForNotes(chunk.text, chunk.startsSentence, prepared),
         ),
-      { notes: [], actions: [] },
+      { notes: [], actions: [], verbatim: [] },
     );
     return renderNotes(buckets);
   }

@@ -35,6 +35,20 @@ const hasLoneSurrogate = (text: string): boolean => {
   return false;
 };
 
+describe("the notes style carries a token it cannot size", () => {
+  it("keeps an oversized link and still formats the rest", () => {
+    const url = `https://example.com/${"a".repeat(FAST_STYLE_MAX_INPUT_CHARS)}`;
+    const output = applyFastStyleFormatting(
+      `${url}. Then send the report.`,
+      "notes",
+    );
+    // The classifier asserts the chunk size, so this chunk threw and the whole
+    // dictation came back unformatted. It is now carried through untouched.
+    expect(output).toContain(url);
+    expect(output).toContain("- [ ] Then send the report");
+  });
+});
+
 describe("the prompt style leaves a filler to the fillers setting", () => {
   it("keeps a leading so when the correction pass has already decided", () => {
     // The prepared path is the one the local engine calls, and the correction
