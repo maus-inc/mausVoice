@@ -1108,3 +1108,20 @@ describe("profile controls", () => {
     expect(run("can you send the file comma")).toBe("Can you send the file?");
   });
 });
+
+describe("a spoken form that straddles a chunk seam", () => {
+  it("is converted once the chunks are joined", () => {
+    // The correction pass runs per chunk, so a phrase split across the seam is
+    // not a phrase to either call: "five" alone stays a word, and "dollars"
+    // alone has no amount. Constructed so the cut falls between them.
+    const unit = "alpha bravo charlie delta echo foxtrot golf hotel ";
+    const head = unit.repeat(300).slice(0, 14993).replace(/\s+$/, "");
+    const profile = resolveLocalStyleProfile(POLISHED_TONE_ID, {});
+    if (!profile) throw new Error("missing profile");
+    const output = applyLocalStyle(
+      `${head} five dollars for the licence.`,
+      profile,
+    );
+    expect(output.text.endsWith("$5 for the licence.")).toBe(true);
+  });
+});

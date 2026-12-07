@@ -1936,11 +1936,20 @@ const correctChunks = (
       return `${head}${corrected}${tail}`;
     })
     .join("");
+  // The pass runs per chunk, so a phrase that straddles a seam is not a phrase
+  // to either call: "twenty" ends one chunk and "three" opens the next, and
+  // neither chunk holds a number. Rewriting the join once more closes the seam,
+  // and it costs nothing on the rest because a converted form has no words left
+  // to read.
+  const seamFree = profile.cleanup.spokenForms
+    ? applySpokenFormsOutsideProtected(joined, dictionaryTerms)
+    : joined;
+  if (seamFree !== joined) ruleIds.push("spoken-forms.written");
   if (!profile.grammar.punctuation && profile.format === "prose") {
-    return { text: joined, ruleIds: [...new Set(ruleIds)] };
+    return { text: seamFree, ruleIds: [...new Set(ruleIds)] };
   }
-  const text = ensureSentencePunctuation(joined, true);
-  if (text !== joined) ruleIds.push("punctuation.final-stop");
+  const text = ensureSentencePunctuation(seamFree, true);
+  if (text !== seamFree) ruleIds.push("punctuation.final-stop");
   return { text, ruleIds: [...new Set(ruleIds)] };
 };
 
