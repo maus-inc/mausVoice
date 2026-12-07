@@ -49,13 +49,18 @@ only an original term, became enabled when the replacement was filled, and the
 submitted original appeared in the preview dictionary. These were mock-backend
 interactions, not native persistence verification.
 
+In Dictation language, ArrowDown opened the language list, and Add language added
+a second combobox. In Edit profile, clearing the name left Save disabled. Keyboard
+shortcuts was opened and its available rows inspected in the preview, but hotkey
+capture and native global shortcuts were not exercised.
+
 ## Focusable checklist guidance
 
 The getting-started information icons were source-inspected and found to be
-non-focusable. They now expose their localized guidance as their accessible name,
-receive keyboard focus, and show a focus ring. In the populated desktop preview,
+non-focusable. They are now named buttons that show the guidance on activation
+or focus and have a visible focus ring. In the populated desktop preview,
 programmatic focus opened the tooltip and produced a 2px focus outline. The
-regression test checks focusability, name and tooltip text; it does not test a
+regression test checks focus, activation and tooltip text; it does not test a
 complete keyboard traversal. The captured frame is
 `docs/assets/437/checklist-tooltip-keyboard.png`.
 

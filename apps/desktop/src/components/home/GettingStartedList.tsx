@@ -1,7 +1,7 @@
 import { Circle, CircleCheck, Info } from "lucide-react";
 import { Box, LinearProgress, Stack, Tooltip, Typography } from "@mui/material";
 import dayjs from "dayjs";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useLocalStorage } from "../../hooks/local-storage.hooks";
 import { useAppStore } from "../../store";
@@ -17,6 +17,7 @@ type ChecklistItem = {
 };
 
 function ChecklistRow({ item }: { item: ChecklistItem }) {
+  const [infoOpen, setInfoOpen] = useState(false);
   return (
     <Stack
       direction="row"
@@ -54,16 +55,26 @@ function ChecklistRow({ item }: { item: ChecklistItem }) {
       </Typography>
       {item.extra}
       <Box sx={{ flex: 1 }} />
-      <Tooltip title={item.info} arrow>
+      <Tooltip
+        title={item.info}
+        arrow
+        describeChild
+        open={infoOpen}
+        onOpen={() => setInfoOpen(true)}
+        onClose={() => setInfoOpen(false)}
+      >
         <Box
-          component="span"
-          role="img"
+          component="button"
+          type="button"
           aria-label={item.info}
-          tabIndex={0}
+          onClick={() => setInfoOpen(true)}
           sx={{
             display: "inline-flex",
             color: "text.disabled",
             cursor: "help",
+            background: "none",
+            border: 0,
+            p: 0,
             borderRadius: 0.5,
             "&:focus-visible": {
               outline: "2px solid",

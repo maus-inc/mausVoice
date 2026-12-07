@@ -17,6 +17,7 @@ vi.mock("react-intl", async (importOriginal) => {
 
 ensureUiHarness();
 afterEach(() => {
+  vi.useRealTimers();
   localStorage.clear();
   setAppState(structuredClone(INITIAL_APP_STATE), true);
 });
@@ -38,16 +39,23 @@ it("makes checklist guidance available to keyboard and assistive technology", as
         ),
       ),
     );
-    const info = host.querySelector<HTMLElement>(
-      '[role="img"][aria-label^="Dictate text into"]',
+    const info = host.querySelector<HTMLButtonElement>(
+      'button[aria-label^="Dictate text into"]',
     )!;
     expect(info).not.toBeNull();
     expect(info.tabIndex).toBe(0);
+    vi.useFakeTimers();
     act(() => info.focus());
     expect(document.activeElement).toBe(info);
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await vi.advanceTimersByTimeAsync(200);
     });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(
+      "Dictate text into 3 different applications",
+    );
+    act(() => info.blur());
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    act(() => info.click());
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(
       "Dictate text into 3 different applications",
     );

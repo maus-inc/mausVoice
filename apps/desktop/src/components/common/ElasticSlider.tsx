@@ -209,7 +209,7 @@ export const buildElasticSliderSx = (
       boxShadow: "none",
       backgroundColor: thumbFill,
       // The rail can be almost the same colour as the surrounding paper,
-      // especially in dark mode. Keep the accent ring, dimmed by opacity,
+      // especially in dark mode. Keep the accent border, dimmed by opacity,
       // so the disabled value's position remains visible.
       borderColor: fill,
       opacity: DISABLED_RAIL_OPACITY,
