@@ -79,6 +79,8 @@ describe("Homebrew release workflow contracts", () => {
   it("refuses to rebuild a release that already has assets", () => {
     const publish = job("publish");
     assert.match(publish, /gh release view "\$TAG"/);
+    assert.match(publish, /release not found/);
+    assert.match(publish, /Cannot read release/);
     assert.match(publish, /Refusing to rebuild/);
   });
 
@@ -141,8 +143,9 @@ describe("Homebrew release workflow contracts", () => {
     assert.match(template, /sha256 :no_check/);
     assert.match(template, /next if match\.nil\?\n\n\s*match\[1\]/);
     const validation = job("validate-cask");
-    assert.match(validation, /reported="\$\(sed -n/);
-    assert.match(validation, /if \[ "\$reported" != "\$VERSION" \]/);
+    assert.match(validation, /sed -n 's\/\.\* ==> /);
+    assert.match(validation, /if \[ -z "\$latest" \]/);
+    assert.match(validation, /if \[ "\$latest" != "\$VERSION" \]/);
     assert.doesNotMatch(validation, /grep -Fq "\$VERSION"/);
   });
 });

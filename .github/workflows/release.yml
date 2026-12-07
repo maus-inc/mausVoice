@@ -713,8 +713,15 @@ jobs:
           TAG: ${{ needs.validate.outputs.tag }}
         run: |
           set -euo pipefail
-          assets="$(gh release view "$TAG" --repo maus-inc/mausVoice --json assets --jq '.assets | length' 2>/dev/null || echo 0)"
-          if [ "${assets:-0}" -gt 0 ]; then
+          if ! assets="$(gh release view "$TAG" --repo maus-inc/mausVoice --json assets --jq '.assets | length' 2>&1)"; then
+            if printf '%s' "$assets" | grep -Eiq "release not found|HTTP 404"; then
+              assets=0
+            else
+              echo "::error::Cannot read release $TAG: $assets" >&2
+              exit 1
+            fi
+          fi
+          if [ "$assets" -gt 0 ]; then
             echo "::error::Release $TAG already has $assets assets. Refusing to rebuild it; bump the version and dispatch again." >&2
             exit 1
           fi
@@ -844,9 +851,12 @@ jobs:
 
           livecheck="$(brew livecheck --cask maus-inc/mausvoice-audit/mausvoice-desktop)"
           printf '%s\n' "$livecheck"
-          reported="$(sed -n 's/^[^:]*: \([0-9][^ ]*\).*/\1/p' <<< "$livecheck" | head -n 1)"
-          if [ "$reported" != "$VERSION" ]; then
-            echo "::error::livecheck reported '$reported', expected '$VERSION'" >&2
+          latest="$(sed -n 's/.* ==> \([0-9][^ ]*\).*/\1/p' <<< "$livecheck" | head -n 1)"
+          if [ -z "$latest" ]; then
+            latest="$(sed -n 's/^[^:]*: \([0-9][^ ]*\).*/\1/p' <<< "$livecheck" | head -n 1)"
+          fi
+          if [ "$latest" != "$VERSION" ]; then
+            echo "::error::livecheck reported '$latest', expected '$VERSION'" >&2
             exit 1
           fi
 
