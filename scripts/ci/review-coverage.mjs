@@ -133,13 +133,26 @@ const REPLY_EXCERPT = 40;
  * member keeps every comment as its own root, so a genuinely re-reported finding on
  * one line is not swallowed.
  */
+/**
+ * Where a comment sits, for grouping answered and answering comments together.
+ *
+ * A comment with no line at all has nothing to anchor to, so it anchors to itself.
+ * A shared sentinel - `path:no-line`, or the empty string it replaced - would put
+ * every file-level comment on that file in one group, where the later ones become
+ * candidates for the reply fold. That is the collision to avoid, not a fix for it.
+ */
+function anchorOf(comment) {
+  const line = comment.line ?? comment.original_line;
+  if (line === undefined || line === null)
+    return `${comment.path ?? ""}:id:${comment.id}`;
+  return `${comment.path ?? ""}:${line}`;
+}
+
 function threadRoots(comments) {
   const roots = comments.filter((comment) => !comment.in_reply_to_id);
   const byAnchor = new Map();
   for (const comment of roots) {
-    // A comment with no line at all (a file-level one) must not share an anchor
-    // with every other such comment on the same file.
-    const anchor = `${comment.path ?? ""}:${comment.line ?? comment.original_line ?? "no-line"}`;
+    const anchor = anchorOf(comment);
     if (!byAnchor.has(anchor)) byAnchor.set(anchor, []);
     byAnchor.get(anchor).push(comment);
   }

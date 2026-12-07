@@ -381,6 +381,37 @@ describe("counting threads whose parent a force push discarded", () => {
     );
   });
 
+  it("gives each file-level comment its own anchor", () => {
+    // Two comments with no line on the same file are not a thread. Sharing one
+    // anchor - however it is spelled - lets the second be folded as a reply to the
+    // first, which would hide it.
+    const comments = [
+      {
+        id: 11,
+        body: "**WARNING:** the module doc is stale",
+        user: { login: "kilo-code-bot[bot]" },
+        path: "src/e.rs",
+        line: null,
+        original_line: null,
+        created_at: "2026-12-05T08:00:00Z",
+      },
+      {
+        // Reply-shaped, and it is the case that matters: with one shared anchor
+        // this reads as an answer to `11` and disappears from the count.
+        id: 12,
+        body: "Thanks, that is fixed.",
+        user: { login: "Owie6789" },
+        path: "src/e.rs",
+        line: null,
+        original_line: null,
+        created_at: "2026-12-06T08:00:00Z",
+      },
+    ];
+    const report = coverage({ comments, reviews: [], me: "Owie6789" });
+    assert.equal(report.roots, 2, "neither is a reply to the other");
+    assert.equal(report.orphanReplies, 0);
+  });
+
   it("does not fold a finding that opens with a negation", () => {
     // "I did not" is how a reviewer says the fix is still wrong. Folding that as
     // an answer would close a finding on the strength of the word "I".

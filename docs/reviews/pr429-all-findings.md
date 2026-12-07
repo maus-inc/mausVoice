@@ -36,9 +36,15 @@ was read from that same earlier fetch.
 | CRITICAL | 6 |
 | NITPICK | 3 |
 
-**Coverage at `213e0c92`: every root inline comment has an answer -- 254 roots, 0
+**Coverage at `27ecb93e`: every root inline comment has an answer -- 259 roots, 0
 unanswered, counted by `scripts/ci/review-coverage.mjs` -- plus the findings posted after
 the threads closed and the body-only nitpicks that had no thread at all.**
+
+The count moved from 254 to 259 because the counter reviewed its own new code: five
+findings on `threadRoots`, all five fixed, and answering them added the replies that
+the fold then had to stop counting. That is the counter doing what it is for, and it
+is also why the number in this paragraph should be read as a snapshot rather than a
+claim -- run the script.
 
 The 319 this paragraph used to say was wrong twice over. It came from an earlier fetch,
 and it counted as findings 11 replies whose parent a force push had discarded: GitHub
