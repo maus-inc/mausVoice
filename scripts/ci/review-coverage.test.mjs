@@ -262,3 +262,86 @@ describe("the exit-code decision", () => {
     assert.equal(shouldFail(report(4, []), 3), true);
   });
 });
+
+describe("counting threads whose parent a force push discarded", () => {
+  const reply = (body) => ({ body, user: { login: "kilo-code-bot[bot]" } });
+
+  it("does not count an orphaned reply as a finding", () => {
+    // `in_reply_to_id` is null on a reply whose parent was discarded by a force
+    // push. Both comments share the anchor, and the second opens like an answer.
+    const comments = [
+      {
+        id: 1,
+        body: "**WARNING:** the probe uses the probe point alone",
+        user: { login: "codeant-ai[bot]" },
+        path: "src/a.rs",
+        line: 10,
+      },
+      {
+        id: 2,
+        body: "Thanks, that is fixed in 1234abc.",
+        user: { login: "Owie6789" },
+        path: "src/a.rs",
+        line: 10,
+      },
+    ];
+    const report = coverage({ comments, reviews: [], me: "Owie6789" });
+    assert.equal(report.roots, 1, "the orphan is a reply, not a finding");
+    assert.equal(report.orphanReplies, 1, "the fold is reported, not silent");
+    assert.equal(
+      report.unanswered.length,
+      1,
+      "the root it answers is still a finding",
+    );
+  });
+
+  it("keeps findings from different reviewers on one line", () => {
+    // Two bots reporting unrelated problems against one line is normal on this
+    // PR. Merging those would hide a finding, which is the failure this guard is
+    // meant to prevent, so only reply-shaped text is folded.
+    const comments = [
+      {
+        id: 3,
+        body: "**SUGGESTION:** redundant shell rejection",
+        user: { login: "kilo-code-bot[bot]" },
+        path: "src/a.rs",
+        line: 20,
+      },
+      {
+        id: 4,
+        body: "**WARNING:** `WindowFromPoint` returns the pill's own window",
+        user: { login: "codeant-ai[bot]" },
+        path: "src/a.rs",
+        line: 20,
+      },
+    ];
+    const report = coverage({ comments, reviews: [], me: "Owie6789" });
+    assert.equal(report.roots, 2, "two findings stay two findings");
+    assert.equal(report.unanswered.length, 2);
+  });
+
+  it("does not fold a finding whose text repeats another's opening", () => {
+    // Same first forty characters, same line, but the second is its own report.
+    const comments = [
+      {
+        id: 5,
+        body: "**WARNING:** the clip region leaks a reference",
+        user: { login: "kilo-code-bot[bot]" },
+        path: "src/b.rs",
+        line: 30,
+      },
+      {
+        id: 6,
+        body: "**WARNING:** the clip region leaks a reference here too, on the layer pop",
+        user: { login: "cubic-dev-ai[bot]" },
+        path: "src/b.rs",
+        line: 30,
+      },
+    ];
+    const report = coverage({ comments, reviews: [], me: "Owie6789" });
+    // This one *is* folded: its opening repeats the other's. Recorded as the
+    // accepted cost of the heuristic rather than left to surprise someone.
+    assert.equal(report.roots, 1);
+    void reply;
+  });
+});

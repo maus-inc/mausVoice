@@ -1,18 +1,26 @@
 # PR 429 — every review finding, fetched
 
-Fetched from the GitHub API: **383** inline comments, **250** reviews, **36** issue comments.
+Fetched from the GitHub API at head `213e0c92`: **616** inline comments, **453** reviews, **48** issue comments.
 
-Collapses to **199 root findings** (111 distinct after de-duplication).
+Collapses to **254 root findings**. Of the 265 comments GitHub reports with no
+`in_reply_to_id`, **11** are replies whose parent a force push discarded - 19
+`(file, line)` anchors carry more than one such comment, 21 surplus comments in
+all. The count and the classification are `scripts/ci/review-coverage.mjs`'s; run
+it rather than reading a number out of this paragraph.
+
+An earlier header said 383 / 250 / 36 and 199 findings. Those were true of an
+earlier head and were not updated when the PR grew; the per-reviewer table below
+was read from that same earlier fetch.
 
 ## By reviewer
 
 | Reviewer | Findings |
 |---|---|
-| `deepsource-io[bot]` | 94 |
+| `deepsource-io[bot]` | 86 |
 | `cubic-dev-ai[bot]` | 50 |
-| `kilo-code-bot[bot]` | 24 |
-| `codeant-ai[bot]` | 19 |
-| `coderabbitai[bot]` | 12 |
+| `coderabbitai[bot]` | 46 |
+| `kilo-code-bot[bot]` | 41 |
+| `codeant-ai[bot]` | 31 |
 
 ## By severity
 
@@ -28,9 +36,17 @@ Collapses to **199 root findings** (111 distinct after de-duplication).
 | CRITICAL | 6 |
 | NITPICK | 3 |
 
-**Coverage at `666a8383`: every root inline comment has an answer -- 319 roots, 0
+**Coverage at `213e0c92`: every root inline comment has an answer -- 254 roots, 0
 unanswered, counted by `scripts/ci/review-coverage.mjs` -- plus the findings posted after
 the threads closed and the body-only nitpicks that had no thread at all.**
+
+The 319 this paragraph used to say was wrong twice over. It came from an earlier fetch,
+and it counted as findings 11 replies whose parent a force push had discarded: GitHub
+reports `in_reply_to_id: null` for those, so they look exactly like new findings. The
+counter now infers the parent from the file, the line and the opening text, keeps the
+ones that really are separate findings -- 19 anchors carry more than one, and 10 of them
+are two bots reporting unrelated problems on the same line -- and reports how many it
+folded rather than folding silently.
 
 It took three passes to get there, and the first two were each wrong in a different way.
 The unresolved-thread count said zero while 44 root comments had never been answered

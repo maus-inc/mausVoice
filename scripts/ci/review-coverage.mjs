@@ -116,9 +116,65 @@ function newestReply(replies) {
  * `me` is the login whose replies count as an answer. Root comments authored by that login
  * are not findings, because the author asking a question is not a review.
  */
+// Enough of a body to tell "same finding" from "second finding on this line".
+const REPLY_EXCERPT = 40;
+
+/**
+ * The root of every thread, including the ones GitHub no longer links.
+ *
+ * `in_reply_to_id` is null on a reply when its parent was discarded by a force
+ * push. Those orphans look exactly like findings, and counting them as roots
+ * inflated this PR's finding count: 265 "roots" for 616 comments, where 21 of them
+ * are replies to 19 threads that each already had a root. Treating each as a
+ * finding both over-counts and reports as "unanswered" a reply that a bot wrote.
+ *
+ * The parent is inferred from what is left: same file, same line, and text that
+ * starts like the other comments sharing that anchor. A group with no reply-shaped
+ * member keeps every comment as its own root, so a genuinely re-reported finding on
+ * one line is not swallowed.
+ */
+function threadRoots(comments) {
+  const roots = comments.filter((comment) => !comment.in_reply_to_id);
+  const byAnchor = new Map();
+  for (const comment of roots) {
+    const anchor = `${comment.path ?? ""}:${comment.line ?? comment.original_line ?? ""}`;
+    if (!byAnchor.has(anchor)) byAnchor.set(anchor, []);
+    byAnchor.get(anchor).push(comment);
+  }
+  const replies = new Set();
+  for (const group of byAnchor.values()) {
+    if (group.length < 2) continue;
+    const head = firstLine(group[0].body).slice(0, REPLY_EXCERPT);
+    if (!head) continue;
+    for (const comment of group.slice(1)) {
+      if (looksLikeReply(comment, head)) replies.add(comment.id);
+    }
+  }
+  return {
+    roots: roots.filter((comment) => !replies.has(comment.id)),
+    orphanReplies: replies.size,
+  };
+}
+
+/**
+ * Whether an unlinked comment is an answer rather than a finding.
+ *
+ * Two shapes: its opening repeats the comment it answers, or it opens the way
+ * people open an answer. Anything else is a second finding on that line, which
+ * happens 10 times on this PR when two bots report unrelated problems against one
+ * line - folding those would hide a finding.
+ */
+function looksLikeReply(comment, head) {
+  if (firstLine(comment.body).slice(0, REPLY_EXCERPT).startsWith(head))
+    return true;
+  return /^(?:@|you(?:'re|’re| are)|thanks|thank you|fixed|agreed|i (?:checked|verified|did|have)|verified|confirmed)/i.test(
+    String(comment.body ?? "").trim(),
+  );
+}
+
 export function coverage({ comments, reviews, me }) {
   const replies = repliesByParent(comments);
-  const roots = comments.filter((comment) => !comment.in_reply_to_id);
+  const { roots, orphanReplies } = threadRoots(comments);
 
   // A root finding is answered when *the reviewer of this PR* replied to it. A bot adding a
   // note to its own finding is not an answer, and neither is a bot replying to another bot.
@@ -177,7 +233,14 @@ export function coverage({ comments, reviews, me }) {
       excerpt: firstLine(review.body),
     }));
 
-  return { unanswered, pushback, reviewBodies: bodies };
+  return {
+    roots: roots.length,
+    // Comments whose parent the force push took with it, now folded into a root.
+    orphanReplies,
+    unanswered,
+    pushback,
+    reviewBodies: bodies,
+  };
 }
 
 /**
