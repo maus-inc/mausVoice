@@ -25,6 +25,11 @@ How to cut a release. One workflow, manual dispatch, nothing else.
   and the updater trio
   `UPDATER_PRIVATE_KEY`, `UPDATER_PRIVATE_KEY_PASSWORD`, `UPDATER_PUBLIC_KEY`.
   Don't add Apple/Azure code-signing secrets. The workflow doesn't use them.
+- Android release signing uses `ANDROID_KEYSTORE_BASE64`,
+  `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
+  When they are absent the workflow builds an unsigned engineering APK, keeps
+  it in the Actions artifact, and removes it from the public release. An
+  unsigned APK is never presented as a user-installable release.
 
 ## Steps
 
@@ -109,15 +114,38 @@ Open `https://github.com/maus-inc/mausVoice/releases` and check:
 | Body looks wrong                                    | `scripts/ci/generate-release-body.mjs` builds the release description. You can run it locally with `ARTIFACTS_DIR=... RELEASE_TAG=...` etc. to preview.                               |
 | Publish fails: `UPDATER_*` "are not configured"     | Expected fail-closed gate, for either channel. The only way through is to set the `UPDATER_*` secrets and rerun -- releasing as a prerelease hits the same gate, because it runs before the channel is chosen. |
 
+## Android signing
+
+The Android job signs a release APK only when `ANDROID_KEYSTORE_BASE64` is set.
+The workflow decodes the keystore into `$RUNNER_TEMP`, writes a temporary
+`release-signing.properties`, builds `:app:assembleRelease`, verifies the result
+with `apksigner verify --print-certs`, and writes a SHA-256 checksum. The
+keystore and passwords stay in Actions secrets and the temporary runner path.
+They are never echoed and never committed.
+
+Use one keystore for every Android release. Losing it means existing installs
+cannot update in place. Back it up in a password manager or another protected
+store before the first public release. Rotating it requires a new application
+identity or a documented migration path.
+
+When the secrets are absent:
+
+- The job builds `:app:assembleDebug` and names the file
+  `mausVoice-<version>-android-unsigned.apk`.
+- The artifact is available to maintainers for engineering verification.
+- The publish job deletes the unsigned APK and checksum from `dist` before it
+  creates the release.
+
 ## How the pieces fit
 
 | Piece                                   | Role                                                                           |
 | --------------------------------------- | ------------------------------------------------------------------------------ |
-| `.github/workflows/release.yml`         | The whole pipeline: dispatch → 3-platform build → publish                      |
+| `.github/workflows/release.yml`         | The whole pipeline: dispatch → 3-platform desktop build + Android APK → publish |
 | `scripts/ci/generate-release-body.mjs`  | Produces the release description (title, What's new, Downloads, install steps) |
 | `scripts/ci/build-updater-manifest.mjs` | Builds the signed `latest.json` the app's updater reads                        |
 | `RELEASE_TOKEN` secret                  | Authorizes release creation as the maintainer                                  |
 | `UPDATER_*` secrets                     | Minisign keypair that signs updater bundles (the manifest references them)     |
+| `ANDROID_*` secrets                     | Stable Android signing keystore, password, alias and key password              |
 | `docs/RELEASE.md`                       | This file. Update it when the pipeline changes.                                |
 
 ## Rules that keep the pipeline healthy

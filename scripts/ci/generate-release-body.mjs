@@ -95,6 +95,8 @@ function classify(fileName) {
     return { platform: "Linux", kind: "deb", label: "Linux DEB (.deb)" };
   if (lower.endsWith(".rpm"))
     return { platform: "Linux", kind: "rpm", label: "Linux RPM (.rpm)" };
+  if (lower.endsWith(".apk"))
+    return { platform: "Android", kind: "apk", label: "Android APK (.apk)" };
   return null;
 }
 
@@ -179,6 +181,9 @@ const linAppImage = downloads.find(
 );
 const linRpm = downloads.find(
   (d) => d.platform === "Linux" && d.kind === "rpm",
+);
+const android = downloads.find(
+  (d) => d.platform === "Android" && d.kind === "apk",
 );
 
 let notes = normalizeReleaseNotes(customNotes);
@@ -270,6 +275,11 @@ const body = [
           .join(" · ")} |`,
       ]
     : []),
+  ...(android
+    ? [
+        `| Android | ${markdownLink(android.basename, assetUrl(android.basename))} |`,
+      ]
+    : []),
   "",
   ...(!mac || !win || !(linDeb || linAppImage)
     ? [
@@ -286,6 +296,7 @@ const body = [
   '- **macOS** — right-click the `.dmg`, choose **Open**, then confirm. The first launch bypasses the "unidentified developer" warning.',
   "- **Windows** — SmartScreen may warn about an unknown publisher. Click **More info → Run anyway**.",
   "- **Linux** — install the `.deb` with `sudo dpkg -i <file>.deb`, or mark the AppImage executable and run it.",
+  "- **Android** — allow installs from your file manager, open the APK, then follow the in-app permission steps. The Android app keeps your existing keyboard and does not ask to become the default input method.",
   "",
   "> You'll need your own transcription (Deepgram) and cleanup (Groq) API keys on first launch. Keys stay on your machine, encrypted.",
   "",

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">mausVoice</string>
+    <string name="accessibility_service_label">mausVoice field helper</string>
+    <string name="accessibility_service_description">Shows the mausVoice floating control above supported text fields and inserts your dictation into the field you are editing. It reads only the focused field, never your keystrokes or other screen content, and never replaces your keyboard.</string>
+    <string name="notification_channel_recording">Recording</string>
+    <string name="notification_recording_title">mausVoice is recording</string>
+    <string name="notification_recording_text">Tap to return to mausVoice. Stop from the app or the floating control.</string>
+</resources>

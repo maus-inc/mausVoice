@@ -5,6 +5,10 @@ sidebar:
   order: 10
 ---
 
+:::caution[Legacy transport]
+This page documents the older desktop-to-desktop remote output transport. It is not the Android Link protocol. Do not expose the receiver port beyond your LAN, and do not use this transport for settings, credentials, audio or remote-control commands. The Android companion uses a separate versioned Link design with pinned TLS and per-device credentials. The desktop Link host is not part of the current Android release.
+:::
+
 **Settings → Privacy and data → Multi-device** can make one mausVoice desktop receive text from another. This changes the delivery stage only: recording, transcription, replacements, and any post-processing still run on the sender. When remote output is enabled, normal dictation goes to the selected receiver instead of being inserted on the sender. Bulk dictation sends the completed result; Verbatim real-time output can send committed text segments as they arrive. Microphone audio is never routed to the receiver.
 
 ## Pair with an invite

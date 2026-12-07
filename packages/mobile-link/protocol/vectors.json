@@ -1,0 +1,806 @@
+{
+  "protocolVersion": 2,
+  "serviceType": "_mausvoice._tcp",
+  "canonicalRules": "object keys sorted ascending, no insignificant whitespace, UTF-8",
+  "limits": {
+    "maxFrameBytes": 1048576,
+    "maxSyncBatchRecords": 200,
+    "maxPairingAttemptsPerWindow": 5,
+    "pairingWindowMs": 120000,
+    "heartbeatIntervalMs": 15000,
+    "reconnectBaseMs": 500,
+    "reconnectMaxMs": 30000
+  },
+  "capabilities": [
+    "dictation.control",
+    "dictation.deliver",
+    "settings.read",
+    "settings.write",
+    "history.read",
+    "dictionary.manage",
+    "styles.manage",
+    "agent.control",
+    "devices.manage",
+    "sync"
+  ],
+  "errorCodes": [
+    "unauthorized",
+    "forbidden",
+    "not_found",
+    "invalid_request",
+    "unsupported_version",
+    "rate_limited",
+    "pairing_expired",
+    "pairing_rejected",
+    "certificate_mismatch",
+    "replay_detected",
+    "frame_too_large",
+    "conflict",
+    "internal"
+  ],
+  "syncGroups": [
+    "profile",
+    "preferences",
+    "providers",
+    "styles",
+    "dictionary",
+    "replacements",
+    "history",
+    "chat",
+    "usage",
+    "targets",
+    "agent"
+  ],
+  "messageVectors": [
+    {
+      "name": "pair.request",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "pair.request",
+        "messageId": "m-1",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "clientDeviceId": "android-7f3a",
+        "clientDeviceName": "Pixel 9",
+        "clientPlatform": "android",
+        "clientNonce": "5b1f0c9e2a",
+        "proof": "9f2c",
+        "capabilities": ["dictation.control", "sync"]
+      },
+      "canonical": "{\"capabilities\":[\"dictation.control\",\"sync\"],\"clientDeviceId\":\"android-7f3a\",\"clientDeviceName\":\"Pixel 9\",\"clientNonce\":\"5b1f0c9e2a\",\"clientPlatform\":\"android\",\"kind\":\"pair.request\",\"messageId\":\"m-1\",\"proof\":\"9f2c\",\"protocolVersion\":2,\"sentAt\":\"2026-12-07T10:00:00.000Z\"}"
+    },
+    {
+      "name": "pair.challenge-2",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "pair.challenge",
+        "messageId": "m-2",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "serverDeviceId": "desktop-1",
+        "serverDeviceName": "Studio Mac",
+        "serverPlatform": "macos",
+        "serverNonce": "c0ffee",
+        "tlsFingerprintSha256": "AB:CD:EF:01",
+        "expiresAt": "2026-12-07T10:02:00.000Z"
+      },
+      "canonical": "{\"expiresAt\":\"2026-12-07T10:02:00.000Z\",\"kind\":\"pair.challenge\",\"messageId\":\"m-2\",\"protocolVersion\":2,\"sentAt\":\"2026-12-07T10:00:00.000Z\",\"serverDeviceId\":\"desktop-1\",\"serverDeviceName\":\"Studio Mac\",\"serverNonce\":\"c0ffee\",\"serverPlatform\":\"macos\",\"tlsFingerprintSha256\":\"AB:CD:EF:01\"}"
+    },
+    {
+      "name": "pair.approve-3",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "pair.approve",
+        "messageId": "m-3",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "deviceId": "android-7f3a",
+        "credentialId": "cred-1",
+        "credentialSecret": "c2VjcmV0",
+        "scopes": ["dictation.control", "sync"],
+        "serverNonce": "c0ffee",
+        "proof": "1a2b",
+        "expiresAt": "2026-12-07T10:02:00.000Z"
+      },
+      "canonical": "{\"credentialId\":\"cred-1\",\"credentialSecret\":\"c2VjcmV0\",\"deviceId\":\"android-7f3a\",\"expiresAt\":\"2026-12-07T10:02:00.000Z\",\"kind\":\"pair.approve\",\"messageId\":\"m-3\",\"proof\":\"1a2b\",\"protocolVersion\":2,\"scopes\":[\"dictation.control\",\"sync\"],\"sentAt\":\"2026-12-07T10:00:00.000Z\",\"serverNonce\":\"c0ffee\"}"
+    },
+    {
+      "name": "pair.reject-4",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "pair.reject",
+        "messageId": "m-4",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "reason": "pairing_expired",
+        "retryAfterMs": 30000
+      },
+      "canonical": "{\"kind\":\"pair.reject\",\"messageId\":\"m-4\",\"protocolVersion\":2,\"reason\":\"pairing_expired\",\"retryAfterMs\":30000,\"sentAt\":\"2026-12-07T10:00:00.000Z\"}"
+    },
+    {
+      "name": "session.hello-5",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "session.hello",
+        "messageId": "m-5",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "sessionId": "s-1",
+        "deviceId": "android-7f3a",
+        "credentialId": "cred-1",
+        "clientNonce": "a1b2c3",
+        "proof": "deadbeef"
+      },
+      "canonical": "{\"clientNonce\":\"a1b2c3\",\"credentialId\":\"cred-1\",\"deviceId\":\"android-7f3a\",\"kind\":\"session.hello\",\"messageId\":\"m-5\",\"proof\":\"deadbeef\",\"protocolVersion\":2,\"sentAt\":\"2026-12-07T10:00:00.000Z\",\"sessionId\":\"s-1\"}"
+    },
+    {
+      "name": "session.welcome-6",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "session.welcome",
+        "messageId": "m-6",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "sessionId": "s-1",
+        "serverId": "desktop-1",
+        "scopes": ["dictation.control", "sync"],
+        "heartbeatIntervalMs": 15000
+      },
+      "canonical": "{\"heartbeatIntervalMs\":15000,\"kind\":\"session.welcome\",\"messageId\":\"m-6\",\"protocolVersion\":2,\"scopes\":[\"dictation.control\",\"sync\"],\"sentAt\":\"2026-12-07T10:00:00.000Z\",\"serverId\":\"desktop-1\",\"sessionId\":\"s-1\"}"
+    },
+    {
+      "name": "session.heartbeat-7",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "session.heartbeat",
+        "messageId": "m-7",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "sessionId": "s-1",
+        "sequence": 4
+      },
+      "canonical": "{\"kind\":\"session.heartbeat\",\"messageId\":\"m-7\",\"protocolVersion\":2,\"sentAt\":\"2026-12-07T10:00:00.000Z\",\"sequence\":4,\"sessionId\":\"s-1\"}"
+    },
+    {
+      "name": "dictation.start-8",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "dictation.start",
+        "messageId": "m-8",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "commandId": "cmd-1",
+        "idempotencyKey": "idem-1"
+      },
+      "canonical": "{\"commandId\":\"cmd-1\",\"idempotencyKey\":\"idem-1\",\"kind\":\"dictation.start\",\"messageId\":\"m-8\",\"protocolVersion\":2,\"sentAt\":\"2026-12-07T10:00:00.000Z\"}"
+    },
+    {
+      "name": "dictation.state-9",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "dictation.state",
+        "messageId": "m-9",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "commandId": "cmd-1",
+        "state": "transcribing",
+        "sequence": 2,
+        "interimText": "hello wor",
+        "finalText": null,
+        "errorCode": null
+      },
+      "canonical": "{\"commandId\":\"cmd-1\",\"errorCode\":null,\"finalText\":null,\"interimText\":\"hello wor\",\"kind\":\"dictation.state\",\"messageId\":\"m-9\",\"protocolVersion\":2,\"sentAt\":\"2026-12-07T10:00:00.000Z\",\"sequence\":2,\"state\":\"transcribing\"}"
+    },
+    {
+      "name": "dictation.cancel-10",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "dictation.cancel",
+        "messageId": "m-10",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "commandId": "cmd-2",
+        "idempotencyKey": "idem-2"
+      },
+      "canonical": "{\"commandId\":\"cmd-2\",\"idempotencyKey\":\"idem-2\",\"kind\":\"dictation.cancel\",\"messageId\":\"m-10\",\"protocolVersion\":2,\"sentAt\":\"2026-12-07T10:00:00.000Z\"}"
+    },
+    {
+      "name": "text.deliver-11",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "text.deliver",
+        "messageId": "m-11",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "eventId": "evt-1",
+        "idempotencyKey": "idem-3",
+        "text": "Ship it.",
+        "route": "focused",
+        "sequence": 1
+      },
+      "canonical": "{\"eventId\":\"evt-1\",\"idempotencyKey\":\"idem-3\",\"kind\":\"text.deliver\",\"messageId\":\"m-11\",\"protocolVersion\":2,\"route\":\"focused\",\"sentAt\":\"2026-12-07T10:00:00.000Z\",\"sequence\":1,\"text\":\"Ship it.\"}"
+    },
+    {
+      "name": "text.ack-12",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "text.ack",
+        "messageId": "m-12",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "eventId": "evt-1",
+        "sequence": 1,
+        "deliveredAt": "2026-12-07T10:00:01.000Z"
+      },
+      "canonical": "{\"deliveredAt\":\"2026-12-07T10:00:01.000Z\",\"eventId\":\"evt-1\",\"kind\":\"text.ack\",\"messageId\":\"m-12\",\"protocolVersion\":2,\"sentAt\":\"2026-12-07T10:00:00.000Z\",\"sequence\":1}"
+    },
+    {
+      "name": "settings.get-13",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "settings.get",
+        "messageId": "m-13",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "requestId": "req-1",
+        "keys": ["insertion_method", "language_switch_enabled"]
+      },
+      "canonical": "{\"keys\":[\"insertion_method\",\"language_switch_enabled\"],\"kind\":\"settings.get\",\"messageId\":\"m-13\",\"protocolVersion\":2,\"requestId\":\"req-1\",\"sentAt\":\"2026-12-07T10:00:00.000Z\"}"
+    },
+    {
+      "name": "settings.value-14",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "settings.value",
+        "messageId": "m-14",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "requestId": "req-1",
+        "values": {
+          "insertion_method": "type",
+          "language_switch_enabled": true
+        }
+      },
+      "canonical": "{\"kind\":\"settings.value\",\"messageId\":\"m-14\",\"protocolVersion\":2,\"requestId\":\"req-1\",\"sentAt\":\"2026-12-07T10:00:00.000Z\",\"values\":{\"insertion_method\":\"type\",\"language_switch_enabled\":true}}"
+    },
+    {
+      "name": "settings.update-15",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "settings.update",
+        "messageId": "m-15",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "commandId": "cmd-3",
+        "idempotencyKey": "idem-4",
+        "values": {
+          "insertion_method": "paste"
+        }
+      },
+      "canonical": "{\"commandId\":\"cmd-3\",\"idempotencyKey\":\"idem-4\",\"kind\":\"settings.update\",\"messageId\":\"m-15\",\"protocolVersion\":2,\"sentAt\":\"2026-12-07T10:00:00.000Z\",\"values\":{\"insertion_method\":\"paste\"}}"
+    },
+    {
+      "name": "sync.pull-16",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "sync.pull",
+        "messageId": "m-16",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "requestId": "req-2",
+        "groupId": "dictionary",
+        "cursor": null,
+        "limit": 200
+      },
+      "canonical": "{\"cursor\":null,\"groupId\":\"dictionary\",\"kind\":\"sync.pull\",\"limit\":200,\"messageId\":\"m-16\",\"protocolVersion\":2,\"requestId\":\"req-2\",\"sentAt\":\"2026-12-07T10:00:00.000Z\"}"
+    },
+    {
+      "name": "sync.push-17",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "sync.push",
+        "messageId": "m-17",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "batchId": "batch-1",
+        "idempotencyKey": "idem-5",
+        "groupId": "dictionary",
+        "records": [
+          {
+            "groupId": "dictionary",
+            "schemaVersion": 1,
+            "id": "term-1",
+            "originDeviceId": "android-7f3a",
+            "originSeq": 3,
+            "updatedAt": "2026-12-07T09:00:00.000Z",
+            "deleted": false,
+            "deletionSeq": null,
+            "payload": {
+              "source": "kubernetes",
+              "destination": "Kubernetes",
+              "isReplacement": false,
+              "sortOrder": 1
+            }
+          }
+        ]
+      },
+      "canonical": "{\"batchId\":\"batch-1\",\"groupId\":\"dictionary\",\"idempotencyKey\":\"idem-5\",\"kind\":\"sync.push\",\"messageId\":\"m-17\",\"protocolVersion\":2,\"records\":[{\"deleted\":false,\"deletionSeq\":null,\"groupId\":\"dictionary\",\"id\":\"term-1\",\"originDeviceId\":\"android-7f3a\",\"originSeq\":3,\"payload\":{\"destination\":\"Kubernetes\",\"isReplacement\":false,\"sortOrder\":1,\"source\":\"kubernetes\"},\"schemaVersion\":1,\"updatedAt\":\"2026-12-07T09:00:00.000Z\"}],\"sentAt\":\"2026-12-07T10:00:00.000Z\"}"
+    },
+    {
+      "name": "sync.ack-18",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "sync.ack",
+        "messageId": "m-18",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "batchId": "batch-1",
+        "applied": 1,
+        "rejected": 0,
+        "nextCursor": "cursor-2"
+      },
+      "canonical": "{\"applied\":1,\"batchId\":\"batch-1\",\"kind\":\"sync.ack\",\"messageId\":\"m-18\",\"nextCursor\":\"cursor-2\",\"protocolVersion\":2,\"rejected\":0,\"sentAt\":\"2026-12-07T10:00:00.000Z\"}"
+    },
+    {
+      "name": "device.revoke-19",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "device.revoke",
+        "messageId": "m-19",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "commandId": "cmd-4",
+        "deviceId": "android-7f3a"
+      },
+      "canonical": "{\"commandId\":\"cmd-4\",\"deviceId\":\"android-7f3a\",\"kind\":\"device.revoke\",\"messageId\":\"m-19\",\"protocolVersion\":2,\"sentAt\":\"2026-12-07T10:00:00.000Z\"}"
+    },
+    {
+      "name": "error-20",
+      "object": {
+        "protocolVersion": 2,
+        "kind": "error",
+        "messageId": "m-20",
+        "sentAt": "2026-12-07T10:00:00.000Z",
+        "code": "unauthorized",
+        "message": "Credential rejected.",
+        "retryable": false,
+        "requestId": "req-2"
+      },
+      "canonical": "{\"code\":\"unauthorized\",\"kind\":\"error\",\"message\":\"Credential rejected.\",\"messageId\":\"m-20\",\"protocolVersion\":2,\"requestId\":\"req-2\",\"retryable\":false,\"sentAt\":\"2026-12-07T10:00:00.000Z\"}"
+    }
+  ],
+  "pairingVectors": [
+    {
+      "name": "pair-request-proof",
+      "pin": "483920",
+      "message": "mausvoice-link-pair-v2|c0ffee|5b1f0c9e2a|android-7f3a|desktop-1",
+      "hmacSha256Hex": "3d43d3efe726b1702daa04b2f7a57d896cdbe7e82fcfbda189359a27d28b5f7e"
+    },
+    {
+      "name": "pair-approve-proof",
+      "pin": "483920",
+      "message": "mausvoice-link-approve-v2|c0ffee|5b1f0c9e2a|android-7f3a|cred-1",
+      "hmacSha256Hex": "576e4cfa83941363c34b620845d525ffdcd9772717c5a8001e452e11fbe04e20"
+    },
+    {
+      "name": "session-hello-proof",
+      "pin": "credential-secret-value",
+      "message": "mausvoice-link-session-v2|s-1|android-7f3a|a1b2c3",
+      "hmacSha256Hex": "52f59703e6995dceae06fc938a2568b586df80b587cdd4b002394f94be8562b8"
+    }
+  ],
+  "syncVectors": [
+    {
+      "name": "newer-timestamp-wins",
+      "policy": "lww",
+      "existing": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 1,
+        "updatedAt": "2026-12-07T09:00:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "source": "a",
+          "destination": "old",
+          "isReplacement": false,
+          "sortOrder": 1
+        }
+      },
+      "incoming": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 2,
+        "updatedAt": "2026-12-07T09:05:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "source": "a",
+          "destination": "new",
+          "isReplacement": false,
+          "sortOrder": 1
+        }
+      },
+      "expectedWinner": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 2,
+        "updatedAt": "2026-12-07T09:05:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "source": "a",
+          "destination": "new",
+          "isReplacement": false,
+          "sortOrder": 1
+        }
+      }
+    },
+    {
+      "name": "equal-timestamp-origin-tiebreak",
+      "policy": "lww",
+      "existing": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 1,
+        "updatedAt": "2026-12-07T09:00:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "source": "a",
+          "destination": "b",
+          "isReplacement": false,
+          "sortOrder": 1
+        }
+      },
+      "incoming": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "desktop-1",
+        "originSeq": 1,
+        "updatedAt": "2026-12-07T09:00:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "source": "a",
+          "destination": "desktop",
+          "isReplacement": false,
+          "sortOrder": 1
+        }
+      },
+      "expectedWinner": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "desktop-1",
+        "originSeq": 1,
+        "updatedAt": "2026-12-07T09:00:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "source": "a",
+          "destination": "desktop",
+          "isReplacement": false,
+          "sortOrder": 1
+        }
+      }
+    },
+    {
+      "name": "tombstone-beats-stale-update",
+      "policy": "lww",
+      "existing": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 1,
+        "updatedAt": "2026-12-07T09:10:00.000Z",
+        "deleted": true,
+        "deletionSeq": 5,
+        "payload": null
+      },
+      "incoming": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 2,
+        "updatedAt": "2026-12-07T09:05:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "source": "a",
+          "destination": "b",
+          "isReplacement": false,
+          "sortOrder": 1
+        }
+      },
+      "expectedWinner": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 1,
+        "updatedAt": "2026-12-07T09:10:00.000Z",
+        "deleted": true,
+        "deletionSeq": 5,
+        "payload": null
+      }
+    },
+    {
+      "name": "edit-after-delete-resurrects",
+      "policy": "lww",
+      "existing": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 1,
+        "updatedAt": "2026-12-07T09:10:00.000Z",
+        "deleted": true,
+        "deletionSeq": 5,
+        "payload": null
+      },
+      "incoming": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 6,
+        "updatedAt": "2026-12-07T09:20:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "source": "a",
+          "destination": "back",
+          "isReplacement": false,
+          "sortOrder": 1
+        }
+      },
+      "expectedWinner": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 6,
+        "updatedAt": "2026-12-07T09:20:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "source": "a",
+          "destination": "back",
+          "isReplacement": false,
+          "sortOrder": 1
+        }
+      }
+    },
+    {
+      "name": "equal-freshness-deletion-wins",
+      "policy": "lww",
+      "existing": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 1,
+        "updatedAt": "2026-12-07T09:00:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "source": "a",
+          "destination": "b",
+          "isReplacement": false,
+          "sortOrder": 1
+        }
+      },
+      "incoming": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 1,
+        "updatedAt": "2026-12-07T09:00:00.000Z",
+        "deleted": true,
+        "deletionSeq": 2,
+        "payload": null
+      },
+      "expectedWinner": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 1,
+        "updatedAt": "2026-12-07T09:00:00.000Z",
+        "deleted": true,
+        "deletionSeq": 2,
+        "payload": null
+      }
+    },
+    {
+      "name": "repeat-delivery-is-idempotent",
+      "policy": "lww",
+      "existing": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 7,
+        "updatedAt": "2026-12-07T09:00:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "source": "a",
+          "destination": "b",
+          "isReplacement": false,
+          "sortOrder": 1
+        }
+      },
+      "incoming": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 7,
+        "updatedAt": "2026-12-07T09:00:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "source": "a",
+          "destination": "b",
+          "isReplacement": false,
+          "sortOrder": 1
+        }
+      },
+      "expectedWinner": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 7,
+        "updatedAt": "2026-12-07T09:00:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "source": "a",
+          "destination": "b",
+          "isReplacement": false,
+          "sortOrder": 1
+        }
+      }
+    },
+    {
+      "name": "append-only-keeps-first-insert",
+      "policy": "append_only",
+      "existing": {
+        "groupId": "history",
+        "schemaVersion": 1,
+        "id": "hist-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 1,
+        "updatedAt": "2026-12-07T09:00:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "transcript": "first",
+          "timestamp": 1
+        }
+      },
+      "incoming": {
+        "groupId": "history",
+        "schemaVersion": 1,
+        "id": "hist-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 1,
+        "updatedAt": "2026-12-07T09:00:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "transcript": "second",
+          "timestamp": 2
+        }
+      },
+      "expectedWinner": {
+        "groupId": "history",
+        "schemaVersion": 1,
+        "id": "hist-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 1,
+        "updatedAt": "2026-12-07T09:00:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "transcript": "first",
+          "timestamp": 1
+        }
+      }
+    },
+    {
+      "name": "append-only-inserts-new-id",
+      "policy": "append_only",
+      "existing": {
+        "groupId": "history",
+        "schemaVersion": 1,
+        "id": "hist-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 1,
+        "updatedAt": "2026-12-07T09:00:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "transcript": "first",
+          "timestamp": 1
+        }
+      },
+      "incoming": {
+        "groupId": "history",
+        "schemaVersion": 1,
+        "id": "hist-2",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 1,
+        "updatedAt": "2026-12-07T09:00:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "transcript": "second",
+          "timestamp": 2
+        }
+      },
+      "expectedWinner": {
+        "groupId": "history",
+        "schemaVersion": 1,
+        "id": "hist-2",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 1,
+        "updatedAt": "2026-12-07T09:00:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "transcript": "second",
+          "timestamp": 2
+        }
+      }
+    },
+    {
+      "name": "older-timestamp-loses",
+      "policy": "lww",
+      "existing": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 3,
+        "updatedAt": "2026-12-07T09:05:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "source": "a",
+          "destination": "b",
+          "isReplacement": false,
+          "sortOrder": 1
+        }
+      },
+      "incoming": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 1,
+        "updatedAt": "2026-12-07T09:00:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "source": "a",
+          "destination": "b",
+          "isReplacement": false,
+          "sortOrder": 1
+        }
+      },
+      "expectedWinner": {
+        "groupId": "dictionary",
+        "schemaVersion": 1,
+        "id": "term-1",
+        "originDeviceId": "android-7f3a",
+        "originSeq": 3,
+        "updatedAt": "2026-12-07T09:05:00.000Z",
+        "deleted": false,
+        "deletionSeq": null,
+        "payload": {
+          "source": "a",
+          "destination": "b",
+          "isReplacement": false,
+          "sortOrder": 1
+        }
+      }
+    }
+  ]
+}

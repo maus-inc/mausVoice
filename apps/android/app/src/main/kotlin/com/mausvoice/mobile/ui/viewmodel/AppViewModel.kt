@@ -1,0 +1,256 @@
+package com.mausvoice.mobile.ui.viewmodel
+
+import android.app.Application
+import android.content.Context
+import android.os.PowerManager
+import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.mausvoice.mobile.container
+import com.mausvoice.mobile.data.ChatMessage
+import com.mausvoice.mobile.data.DictationPreferences
+import com.mausvoice.mobile.data.DictionaryEntry
+import com.mausvoice.mobile.data.OverlayPreferences
+import com.mausvoice.mobile.data.RemoteControlPreferences
+import com.mausvoice.mobile.data.TranscriptEntry
+import com.mausvoice.mobile.dictation.ChatTurn
+import com.mausvoice.mobile.dictation.DictationBus
+import com.mausvoice.mobile.dictation.TranscriptionResult
+import com.mausvoice.mobile.link.LinkStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class AppViewModel(application: Application) : AndroidViewModel(application) {
+    private val container = application.container()
+
+    val linkStatus: StateFlow<LinkStatus> = container.linkManager.status
+    val dictation = DictationBus.state
+    val discoveryHosts = container.linkManager.discovery.hosts
+
+    var dictationPrefs by mutableStateOf(container.preferences.dictation())
+        private set
+    var overlayPrefs by mutableStateOf(container.preferences.overlay())
+        private set
+    var history by mutableStateOf(container.history.all())
+        private set
+    var dictionary by mutableStateOf(container.dictionary.all())
+        private set
+    var replacements by mutableStateOf(container.replacements.all())
+        private set
+    var chatMessages by mutableStateOf(container.chat.all())
+        private set
+    var syncEnabled by mutableStateOf(container.preferences.syncEnabled)
+        private set
+    var remoteControlPrefs by mutableStateOf(container.preferences.remoteControl())
+        private set
+    var syncGroups by mutableStateOf(container.preferences.enabledSyncGroups())
+        private set
+    var onboardingDone by mutableStateOf(container.preferences.onboardingComplete)
+        private set
+    var pairingBusy by mutableStateOf(false)
+        private set
+    var pairingFingerprint by mutableStateOf<String?>(null)
+        private set
+    var pairingError by mutableStateOf<String?>(null)
+        private set
+    var pairingSucceeded by mutableStateOf(false)
+        private set
+    var chatBusy by mutableStateOf(false)
+        private set
+    var chatError by mutableStateOf<String?>(null)
+        private set
+
+    val deviceName: String get() = container.identity.deviceName
+    val deviceId: String get() = container.identity.deviceId
+
+    fun completeOnboarding() {
+        container.preferences.onboardingComplete = true
+        onboardingDone = true
+    }
+
+    fun saveDictation(prefs: DictationPreferences) {
+        container.preferences.updateDictation(prefs)
+        dictationPrefs = prefs
+    }
+
+    fun saveOverlay(prefs: OverlayPreferences) {
+        container.preferences.updateOverlay(prefs)
+        overlayPrefs = prefs
+    }
+
+    fun apiKey(providerId: String): String =
+        container.credentials.providerApiKey(providerId).orEmpty()
+
+    fun saveApiKey(providerId: String, key: String) {
+        if (key.isBlank()) {
+            container.credentials.removeProviderApiKey(providerId)
+        } else {
+            container.credentials.saveProviderApiKey(providerId, key.trim())
+        }
+    }
+
+    fun addDictionaryEntry(term: String, replacement: String) {
+        container.dictionary.add(term, replacement)
+        dictionary = container.dictionary.all()
+    }
+
+    fun removeDictionaryEntry(id: String) {
+        container.dictionary.remove(id)
+        dictionary = container.dictionary.all()
+    }
+
+    fun addReplacement(source: String, destination: String) {
+        container.replacements.add(source, destination)
+        replacements = container.replacements.all()
+    }
+
+    fun removeReplacement(id: String) {
+        container.replacements.remove(id)
+        replacements = container.replacements.all()
+    }
+
+    fun deleteHistoryEntry(id: String) {
+        container.history.delete(id)
+        history = container.history.all()
+    }
+
+    fun clearHistory() {
+        container.history.clear()
+        history = container.history.all()
+    }
+
+    fun updateSyncEnabled(enabled: Boolean) {
+        container.preferences.syncEnabled = enabled
+        syncEnabled = enabled
+        if (enabled) container.linkManager.start() else container.linkManager.stop()
+    }
+
+    fun saveRemoteControl(prefs: RemoteControlPreferences) {
+        container.preferences.updateRemoteControl(prefs)
+        remoteControlPrefs = prefs
+    }
+
+    fun setSyncGroup(group: String, enabled: Boolean) {
+        container.preferences.setSyncGroup(group, enabled)
+        syncGroups = container.preferences.enabledSyncGroups()
+    }
+
+    fun syncNow() = container.linkManager.syncNow()
+
+    fun unpair() {
+        container.linkManager.unpair()
+        pairingSucceeded = false
+        pairingFingerprint = null
+    }
+
+    fun pair(host: String, port: Int, pin: String) {
+        if (pairingBusy) return
+        pairingBusy = true
+        pairingError = null
+        pairingSucceeded = false
+        viewModelScope.launch {
+            val result = container.linkManager.pair(
+                host = host,
+                port = port,
+                secret = pin,
+                onFingerprint = { fingerprint ->
+                    viewModelScope.launch(Dispatchers.Main) {
+                        pairingFingerprint = fingerprint
+                    }
+                },
+            )
+            pairingBusy = false
+            result.onSuccess {
+                pairingSucceeded = true
+                pairingError = null
+            }.onFailure {
+                pairingError = it.message ?: "Pairing failed."
+            }
+        }
+    }
+
+    fun pairWithQr(code: String) {
+        if (pairingBusy) return
+        pairingBusy = true
+        pairingError = null
+        pairingSucceeded = false
+        viewModelScope.launch {
+            val result = container.linkManager.pairWithQr(code) { fingerprint ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    pairingFingerprint = fingerprint
+                }
+            }
+            pairingBusy = false
+            result.onSuccess {
+                pairingSucceeded = true
+                pairingError = null
+            }.onFailure {
+                pairingError = it.message ?: "Pairing failed."
+            }
+        }
+    }
+
+    fun startDiscovery() = container.linkManager.discovery.start()
+    fun stopDiscovery() = container.linkManager.discovery.stop()
+
+    fun sendChat(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty() || chatBusy) return
+        chatBusy = true
+        chatError = null
+        viewModelScope.launch {
+            container.chat.add("user", clean)
+            chatMessages = container.chat.all()
+            val prefs = container.preferences.dictation()
+            val key = container.credentials.providerApiKey(prefs.providerId).orEmpty()
+            val turns = chatMessages.takeLast(20).map { ChatTurn(it.role, it.text) }
+            val result = withContext(Dispatchers.IO) {
+                container.provider.chat(turns, prefs.postProcessingModel, prefs.baseUrl, key)
+            }
+            when (result) {
+                is TranscriptionResult.Success -> {
+                    container.chat.add("assistant", result.text)
+                    chatMessages = container.chat.all()
+                }
+                is TranscriptionResult.Failure -> chatError = result.message
+            }
+            chatBusy = false
+        }
+    }
+
+    fun clearChat() {
+        container.chat.clear()
+        chatMessages = container.chat.all()
+    }
+
+    fun accessibilityEnabled(): Boolean {
+        val manager = getApplication<Application>()
+            .getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+        val expected = "${getApplication<Application>().packageName}/" +
+            "com.mausvoice.mobile.service.MausVoiceAccessibilityService"
+        return manager.getEnabledAccessibilityServiceList(
+            android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK,
+        ).any { it.id == expected || it.id.contains("MausVoiceAccessibilityService") }
+    }
+
+    fun canDrawOverlays(): Boolean =
+        Settings.canDrawOverlays(getApplication<Application>())
+
+    fun ignoringBatteryOptimizations(): Boolean {
+        val power = getApplication<Application>().getSystemService(Context.POWER_SERVICE) as PowerManager
+        return power.isIgnoringBatteryOptimizations(getApplication<Application>().packageName)
+    }
+
+    fun historyCount(): Int = history.size
+    fun dictionaryCount(): Int = dictionary.size
+    fun replacementCount(): Int = replacements.size
+    fun chatCount(): Int = chatMessages.size
+    fun syncRecordCount(): Int =
+        com.mausvoice.mobile.core.SyncGroupId.entries.sumOf { container.syncStore.list(it).size }
+}

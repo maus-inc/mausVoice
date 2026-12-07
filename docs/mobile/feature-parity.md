@@ -1,0 +1,50 @@
+# Desktop feature parity for the Android companion
+
+This matrix records every user-facing desktop feature and persistent data domain that the Android work evaluated. It names the desktop source, the Android destination, the sync group, the test evidence and any limitation. A row marked `PORT` or `ADAPT` is backed by code in `apps/android`. A row marked `DEFERRED`, `DESKTOP_ONLY` or `EXCLUDED` states why the work is not in this branch.
+
+The desktop source is the `arena/0.1.6-consolidation` tree. The Android source is `apps/android/app/src/main/kotlin/com/mausvoice/mobile`.
+
+| Feature | Desktop source | Disposition | Android implementation | Sync group | Test evidence | Limitation |
+|---|---|---|---|---|---|---|
+| Push-to-talk dictation and recording lifecycle | `apps/desktop/src/actions/transcribe.actions.ts`, `apps/desktop/src-tauri/src/system/audio*`, `packages/rust_transcription` | ADAPT | `service/DictationService.kt`, `dictation/WavRecorder.kt`, `core/DictationStateMachine.kt` | none | `DictationStateMachineTest` | Android uses a foreground service and a visible activity start, not a desktop hotkey. |
+| OpenAI-compatible batch transcription | `packages/voice-ai/src/providers`, `apps/desktop/src/repos/transcribe-audio.repo.ts` | PORT | `dictation/TranscriptionProvider.kt` | none | `:app:testDebugUnitTest` | Only providers that expose `POST /audio/transcriptions` with a Bearer key are selectable. |
+| Groq and other OpenAI-compatible endpoints | `packages/voice-ai/src/providers` | PORT | `ProviderScreen.kt` presets and `OpenAiCompatibleProvider` | `providers` | `:app:testDebugUnitTest` | A preset appears only when the endpoint accepts the OpenAI multipart shape. |
+| Azure OpenAI transcription | `packages/voice-ai/src/providers/azure*` | DEFERRED | none | `providers` | not run | Azure uses an `api-key` header and deployment paths. Missing work: an Azure adapter. |
+| Deepgram, AssemblyAI, ElevenLabs, Gladia | `packages/voice-ai/src/providers` | DEFERRED | none | `providers` | not run | Each has a different streaming or batch contract. Missing work: per-provider adapters and protocol tests. |
+| Local Whisper, Parakeet, Canary, SenseVoice | `packages/rust_transcription`, `apps/desktop/src/actions/settings-local-transcription.actions.ts` | DEFERRED | none | none | not run | The sidecar cannot run as-is on Android. Missing work: NDK/JNI engine, model download, checksums and device benchmarks. |
+| Streaming partial transcripts | `apps/desktop/src/sessions`, `packages/voice-ai` | DEFERRED | batch only | none | not run | The adapter waits for the final response. Missing work: a streaming path and interim-text UI. |
+| Post-processing with a style prompt | `apps/desktop/src/actions/transcribe.actions.ts`, `packages/voice-ai` | PORT | `OpenAiCompatibleProvider.process`, `DictationService.transcribe` | `preferences`, `styles` | `:app:testDebugUnitTest` | A failed style pass inserts the raw transcript and shows a notice. |
+| Writing styles and tones | `apps/desktop/src/actions/tone.actions.ts`, `apps/desktop/src/repos/tone.repo.ts` | ADAPT | `ui/screens/StylesScreen.kt` | `styles` | `:app:compileDebugKotlin` | Android stores the selected prompt, not the full tone record with examples and ordering. |
+| Personal dictionary and glossary | `apps/desktop/src/actions/dictionary.actions.ts`, `apps/desktop/src/repos/term.repo.ts` | PORT | `data/DictionaryStore.kt`, `ui/screens/DictionaryScreen.kt` | `dictionary` | `:app:testDebugUnitTest` | Terms are stored locally and queued for sync. |
+| Text replacement rules | `apps/desktop/src/actions/dictionary.actions.ts`, `012_terms_is_replacement.sql` | PORT | `data/ReplacementStore.kt`, `ui/screens/DictionaryScreen.kt` | `replacements` | `:app:testDebugUnitTest` | Rules apply in insertion order and are case-sensitive. |
+| Spoken commands | `apps/desktop/src/actions/transcribe.actions.ts` | ADAPT | `core/SpokenCommands.kt` | none | `SpokenCommandsTest` | The set is small: `new line`, `new paragraph`, `insert comma`, `insert period`, `insert question mark`, `insert exclamation mark`. |
+| Review before insert | `apps/desktop/src/actions/pending-paste-review.actions.ts` | PORT | `DictationBus.awaitingReview`, `HomeScreen.kt`, `DictationService.notifyReviewReady` | none | `:app:testDebugUnitTest` | The review card and notification are Android-native. |
+| Transcription history | `apps/desktop/src/actions/transcriptions.actions.ts`, `002_transcriptions.sql` | PORT | `data/HistoryStore.kt`, `ui/screens/HistoryScreen.kt` | `history` (append-only) | `:app:testDebugUnitTest` | Stores text and metadata. Audio is deleted after transcription. |
+| Incognito mode | `apps/desktop/src/actions/transcribe.actions.ts`, `045_incognito_mode.sql` | PORT | `AppPreferences.incognito`, `DictationService.transcribe` | none | `:app:testDebugUnitTest` | Incognito skips history and sync, and deletes the temporary WAV. |
+| Re-transcription from history | `apps/desktop/src/actions/transcriptions.actions.ts` | DEFERRED | none | none | not run | Android deletes the WAV after transcription. Missing work: optional audio retention and a re-run action. |
+| AI assistant and chat | `apps/desktop/src/actions/chat.actions.ts`, `apps/desktop/src/repos/conversation.repo.ts`, `063_conversations_and_chat_messages.sql` | ADAPT | `data/ChatStore.kt`, `ui/screens/ChatScreen.kt` | `chat` (append-only) | `:app:compileDebugKotlin` | Text chat only. No tool execution, permission prompts or live agent state. |
+| Agent tools and approvals | `apps/desktop/src/tools`, `apps/desktop/src/agents` | EXCLUDED | none | `agent` preferences only | not run | Remote tool execution and local approval prompts are desktop-only in this branch. |
+| User preferences | `apps/desktop/src/actions/user-preferences.actions.ts`, `015_user_preferences.sql` | ADAPT | `data/AppPreferences.kt`, `ui/screens/SettingsScreen.kt` | `preferences` | `:app:testDebugUnitTest` | Covers language, provider, model, style, incognito, review, overlay and sync settings. |
+| Provider and model configuration | `apps/desktop/src/actions/settings.actions.ts`, `apps/desktop/src/repos/model-provider.repo.ts` | ADAPT | `ui/screens/ProviderScreen.kt`, `data/AppPreferences.kt` | `providers` | `:app:testDebugUnitTest` | Non-secret settings sync. API keys stay local. |
+| API key storage | `apps/desktop/src/actions/api-key.actions.ts`, `apps/desktop/src-tauri/src/system/crypto.rs`, `009_api_keys.sql` | ADAPT | `data/CredentialStore.kt` using `EncryptedSharedPreferences` | none | `:app:compileDebugKotlin` | Keys never enter the sync queue, logs or remote responses. |
+| Usage and statistics | `apps/desktop/src/actions/user-activity.actions.ts`, `014_user_word_stats.sql`, `091_daily_word_activity.sql` | DEFERRED | counts in `DiagnosticsScreen.kt` only | `usage` | not run | Missing work: derive counts from synced history and prevent double counting. |
+| App targets | `apps/desktop/src/actions/app-target.actions.ts`, `019_app_targets.sql` | DESKTOP_ONLY | none | `targets` | not run | Android package IDs do not map to desktop bundle or process IDs. |
+| Global hotkeys | `apps/desktop/src/actions/hotkey.actions.ts`, `004_hotkeys.sql` | DESKTOP_ONLY | none | none | not run | Android has no global keyboard hotkey surface. |
+| Desktop dictation pill | `packages/rust_gtk_pill`, `packages/rust_macos_pill`, `packages/rust_windows_pill` | DESKTOP_ONLY | Android floating control is the equivalent surface | none | `:app:compileDebugKotlin` | The Android control is an accessibility overlay. |
+| Diagnostics | `apps/desktop/src/actions/native.actions.ts`, `apps/desktop/src-tauri/src/system/diagnostics.rs` | ADAPT | `ui/screens/DiagnosticsScreen.kt` | none | `:app:compileDebugKotlin` | Shows permission state, counts and link state. No log upload. |
+| Text insertion into the focused field | `apps/desktop/src/actions/native.actions.ts`, `apps/desktop/src-tauri/src/system` | ADAPT | `service/MausVoiceAccessibilityService.kt`, `core/TextInsertionPlanner.kt` | none | `TextInsertionPlannerTest`, `FieldEligibilityTest` | Uses `ACTION_SET_TEXT` with a rebuilt string, then a clipboard fallback. |
+| Clipboard fallback | `apps/desktop/src/actions/clipboard-fallback.actions.ts` | PORT | `DictationService.copyToClipboard`, `DictationBus.deliverTranscript` | none | `:app:testDebugUnitTest` | The transcript is copied when insertion is unsafe or unavailable. |
+| Audio storage | `apps/desktop/src-tauri/src/system/audio_store.rs`, `008_transcription_audio.sql` | ADAPT | `dictation/WavRecorder.kt` writes a cache WAV and deletes it | none | `:app:testDebugUnitTest` | No long-term audio library. |
+| Multi-device output | `apps/desktop/src-tauri/src/system/remote_receiver.rs`, `remote_sender.rs`, `remote_channel.rs` | ADAPT | `link/*` implements a v2 client with TLS, pairing and scopes; incoming text and settings need local consent | `history`, `dictionary`, `preferences` | `:app:testDebugUnitTest`, `@maus-inc/mobile-link` tests | The desktop v2 host is not in this branch, so end-to-end delivery is blocked. The legacy plaintext transport is not used by Android. |
+| Model downloads | `apps/desktop/src/actions/settings-local-transcription.actions.ts` | DEFERRED | none | none | not run | No Android on-device engine is bundled. Missing work: download, checksum, resume and cleanup. |
+| Remote app control | `apps/desktop/src/actions/tool.actions.ts` | DEFERRED | typed protocol messages, `CommandAuthorization`, and local `RemoteControlPolicy` consent for text delivery and settings | none | `CommandAuthorizationTest`, `RemoteControlPolicyTest` | The Android client can send typed commands. The desktop host and capability execution are not in this branch. Remote dictation start is denied until the host exists. |
+
+## Summary
+
+- PORT: 9 rows.
+- ADAPT: 12 rows.
+- DESKTOP_ONLY: 3 rows.
+- EXCLUDED: 1 row.
+- DEFERRED: 8 rows.
+
+The deferred rows name the missing work and the reason. The largest gap is the desktop Link v2 host, which blocks the end-to-end companion flows in the acceptance criteria.

@@ -467,9 +467,106 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  build-android:
+    name: Build Android APK
+    needs: verify-ts
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      signed: ${{ steps.signing.outputs.signed }}
+    steps:
+      - name: Assert release ref is main
+        shell: bash
+        env:
+          RELEASE_REF: ${{ github.ref }}
+        run: |
+          if [ "$RELEASE_REF" != "refs/heads/main" ]; then
+            echo "::error::Release workflow may only run on refs/heads/main (got $RELEASE_REF)" >&2
+            exit 1
+          fi
+      - name: Checkout source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Cache Gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('apps/android/**/*.gradle*', 'apps/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+      - name: Resolve Android signing
+        id: signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/mausvoice.jks"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::ANDROID_KEYSTORE_BASE64 is not configured. Building an unsigned engineering APK; it will not be attached to the public release."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build APK
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          cd apps/android
+          chmod +x gradlew
+          if [ "$SIGNED" = "true" ]; then
+            export MAUSVOICE_ANDROID_SIGNING_PROPERTIES="$RUNNER_TEMP/release-signing.properties"
+            printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$RUNNER_TEMP/mausvoice.jks" \
+              "$ANDROID_KEYSTORE_PASSWORD" \
+              "$ANDROID_KEY_ALIAS" \
+              "$ANDROID_KEY_PASSWORD" > "$MAUSVOICE_ANDROID_SIGNING_PROPERTIES"
+            ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon \
+              -PmausvoiceVersionName="$RELEASE_VERSION" \
+              -PmausvoiceVersionCode="$ANDROID_VERSION_CODE"
+            APK="app/build/outputs/apk/release/app-release.apk"
+            NAME="mausVoice-$RELEASE_VERSION-android.apk"
+          else
+            ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon \
+              -PmausvoiceVersionName="$RELEASE_VERSION" \
+              -PmausvoiceVersionCode="$ANDROID_VERSION_CODE"
+            APK="app/build/outputs/apk/debug/app-debug.apk"
+            NAME="mausVoice-$RELEASE_VERSION-android-unsigned.apk"
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/dist/android"
+          cp "$APK" "$GITHUB_WORKSPACE/dist/android/$NAME"
+          sha256sum "$GITHUB_WORKSPACE/dist/android/$NAME" > "$GITHUB_WORKSPACE/dist/android/$NAME.sha256"
+      - name: Verify APK signature
+        if: steps.signing.outputs.signed == 'true'
+        shell: bash
+        run: |
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          "$APKSIGNER" verify --print-certs dist/android/*.apk | tee "$RUNNER_TEMP/apksigner.txt"
+          grep -q 'certificate SHA-256 digest' "$RUNNER_TEMP/apksigner.txt"
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: mausvoice-android
+          path: dist/android/**
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, build-android]
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -496,6 +593,12 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           path: dist
+
+      - name: Drop unsigned Android artifact
+        if: needs.build-android.outputs.signed != 'true'
+        shell: bash
+        run: |
+          find dist -type f \( -name '*android*.apk' -o -name '*android*.apk.sha256' \) -delete
 
       - name: Resolve tag name
         id: tag
@@ -678,6 +781,8 @@ jobs:
             dist/**/*.AppImage
             dist/**/*.AppImage.tar.gz
             dist/**/*.sig
+            dist/**/*android*.apk
+            dist/**/*android*.apk.sha256
             dist/latest.json
             dist/changelog.json
 
