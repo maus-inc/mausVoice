@@ -56,10 +56,20 @@ function ChecklistRow({ item }: { item: ChecklistItem }) {
       <Box sx={{ flex: 1 }} />
       <Tooltip title={item.info} arrow>
         <Box
+          component="span"
+          role="img"
+          aria-label={item.info}
+          tabIndex={0}
           sx={{
             display: "inline-flex",
             color: "text.disabled",
             cursor: "help",
+            borderRadius: 0.5,
+            "&:focus-visible": {
+              outline: "2px solid",
+              outlineColor: "primary.main",
+              outlineOffset: 2,
+            },
           }}
         >
           <Info size={16} strokeWidth={1.9} />

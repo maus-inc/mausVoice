@@ -157,9 +157,9 @@ issue asked for the popup and overlay class, not the dialog class, so the rest i
 recorded here with the same rule: each surface on its own line, with what was
 found rather than a total.
 
-The selector matters more here than it did for dialogs. Three of the names the
-issue lists are not overlays at all, and treating them as if they were would have
-produced invented work:
+The selector matters more here than it did for dialogs. Some named components
+own a layer directly while others delegate to another component or expand inline.
+The distinctions below are source findings, not proof of an interactive audit:
 
 | Surface | Opens a layer? | Finding |
 | --- | --- | --- |
@@ -169,23 +169,52 @@ produced invented work:
 | `common/ToolParamsTooltip.tsx` | yes, `Tooltip` | clean: same override; content is a read-only parameter list, not instructions, so nothing essential is hover-only |
 | `MuiTooltip` theme override | — | fixed: stock MUI grey in both schemes replaced by the scheme's own inverted ink, at `OVERLAY_RADIUS.tooltip` |
 | `Select` menus (12 call sites) | yes | clean: they resolve to the `MuiPopover.paper` override, which the radius ladder owns |
-| `settings/FreeSoloModelAutocomplete.tsx` | yes, `Autocomplete` | rendered radius **unchecked**: MUI builds its own `Paper` (`MuiAutocomplete-paper`), not `MuiPopover`; its default uses `theme.shape.borderRadius` (14px), but the model picker radius has not been measured in a browser |
+| `settings/FreeSoloModelAutocomplete.tsx` | yes, `Autocomplete` | MUI builds its own `Paper` (`MuiAutocomplete-paper`), not `MuiPopover`. In a Chromium component harness with the production theme and three fixture models, the open paper measured 14px in light and dark; ArrowDown and Enter selected the first option. This does not verify the provider connection or full dialog path. |
 | `settings/OllamaModelPicker.tsx` | no | not an overlay: it renders an `Autocomplete`, so the layer belongs to the row above |
-| `settings/OpenAICompatibleModelPicker.tsx` | no | not an overlay: same, through the shared autocomplete |
+| `settings/OpenAICompatibleModelPicker.tsx` | yes, `Autocomplete` | separate MUI `Autocomplete` instance; provider-dependent open and error states have not yet been visually verified |
 | `settings/OpenRouterModelPicker.tsx` | no | **not an overlay**: it expands inline (`const [expanded, setExpanded]`) and draws a `Paper` in the page flow, so it is page content rather than a layer |
 
-That last row is the one worth stating plainly. An expander that looks like a
+A further search for direct and wrapped tooltip, menu and autocomplete usage
+revealed additional instances that the first inventory missed. Their purpose is
+listed below; except where noted, interactive states still need individual visual
+verification. A shared theme override is not evidence that every instance is
+usable.
+
+| Surface | Purpose / source finding |
+| --- | --- |
+| `common/OverflowTypography.tsx` | Reveals clipped text on hover; keyboard accessibility needs inspection. |
+| `common/Section.tsx` | Explains a blocked section; disabled and keyboard access need inspection. |
+| `common/ToolPermissionPrompt.tsx` | Uses `ToolParamsTooltip` to disclose tool parameters. |
+| `dictionary/DictionaryRowActions.tsx` | Explains global dictionary entries. |
+| `home/ActivityHeatmap.tsx` | Per-day activity tooltip. |
+| `home/GettingStartedList.tsx` | Onboarding item information tooltip. Its icon was not keyboard-focusable; it now has a visible focus ring and an accessible name. Chromium focus opened the tooltip, and a regression test covers focus and text. |
+| `home/HomeAnalyticsGrid.tsx` | Speed metric tooltip. |
+| `root/SenderReceiverChip.tsx` | Sending and receiving status tooltips. |
+| `root/ThemeModeToggle.tsx` | Theme selection `Menu`. |
+| `settings/ApiKeyList.tsx` | Model `Autocomplete` and API-key action tooltips. |
+| `settings/ProviderFormFields.tsx` | Explains the optional `/v1` endpoint path. |
+| `settings/SettingSummaryRow.tsx` | Conditionally displays setting information. |
+| `styling/ManualAddStyle.tsx` | Style action and global-style tooltips. |
+| `styling/ManualStylingRow.tsx` | Global-style tooltip. |
+| `styling/StylingDialog.tsx` | Global-style and edit-style tooltips. |
+| `tones/ToneSelect.tsx` | Explains why a global style cannot be edited. |
+| `transcriptions/TranscriptionOptionsMenu.tsx` | Copy, retranscribe and options tooltips; also a menu. |
+| `preview/PreviewRoot.tsx` | Preview-only toolbar tooltip, not shipped desktop UI. |
+
+The `OpenRouterModelPicker` row is worth stating plainly. An expander that looks like a
 select is not a menu, and giving it menu chrome would have been the redesign the
 issue's scope boundaries rule out.
 
-`ToneEditorDialog` and `DialogTitleWithClose` are covered by the dialog table by
-their call sites: the first is `styling/ManualAddStyle.tsx`'s dialog, which is in
-the clean set; the second is the shared title primitive rather than a surface of
-its own.
+`ToneEditorDialog` dispatches to `ToneCreateWizard` or `ToneEditForm`, whose
+`Dialog` elements are listed above; `ManualAddStyle` opens the editor but does
+not itself render that dialog. `DialogTitleWithClose` is a shared title primitive,
+not a surface of its own.
 
-**Interactive states.** The audit matrix covers idle, hover, focus-visible,
-active, disabled, loading, error, empty, long-content and dismissed states per
-surface. One of those had no automated guard — focus restoration on dismissal —
-and it is now `apps/desktop/src/components/common/dialog-focus-restoration.test.tsx`,
-which fails if either dialog gains `disableRestoreFocus` (verified by making that
-change and watching both cases go red).
+**Interactive-state coverage.** The table above records source-level naming and
+icon findings, not an interactive-state audit. It does not establish that every
+surface has been opened and exercised through loading, error, empty, disabled,
+keyboard and dismissal states. Focus restoration for two dialogs is covered by
+`apps/desktop/src/components/common/dialog-focus-restoration.test.tsx` (verified
+by making each gain `disableRestoreFocus` and watching its case fail). The full
+per-surface interactive audit required by issue #437 remains to be documented;
+these source checks must not be treated as a substitute.

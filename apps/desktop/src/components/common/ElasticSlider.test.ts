@@ -243,6 +243,9 @@ describe("ElasticSlider state sizing", () => {
     const thumb = sx["& .MuiSlider-thumb"] as Record<string, any>;
     // No halo when inert, and the thumb itself dimmed rather than just the rail.
     expect(thumb["&.Mui-disabled"]?.boxShadow).toBe("none");
+    // The rail can blend into the paper, so the disabled ring keeps the
+    // accent rather than inheriting the nearly invisible rail colour.
+    expect(thumb["&.Mui-disabled"]?.borderColor).toBe("#166bbf");
     // The thumb dims, but only as far as the rail: it is the one element that
     // still has to be findable on an inert control. Asserting the exact
     // relationship (rather than "less than 1") is what makes this test

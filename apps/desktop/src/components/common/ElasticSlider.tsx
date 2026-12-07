@@ -208,7 +208,10 @@ export const buildElasticSliderSx = (
     "&.Mui-disabled": {
       boxShadow: "none",
       backgroundColor: thumbFill,
-      borderColor: rail,
+      // The rail can be almost the same colour as the surrounding paper,
+      // especially in dark mode. Keep the accent ring, dimmed by opacity,
+      // so the disabled value's position remains visible.
+      borderColor: fill,
       opacity: DISABLED_RAIL_OPACITY,
     },
   },
