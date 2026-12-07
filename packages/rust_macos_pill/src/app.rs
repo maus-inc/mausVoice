@@ -763,10 +763,7 @@ unsafe fn settle_cursor(ctx: &AppContext) {
     // hand were swapped. Only the no-event path was affected; `mouseEntered:`,
     // `mouseMoved:` and the tracking-area update all use `locationInWindow`, which is
     // why moving the pointer corrected the cursor and hiding it did not.
-    let in_window = NSPoint::new(
-        mouse.x - window_frame.origin.x,
-        mouse.y - window_frame.origin.y,
-    );
+    let in_window = NSPoint::new(mouse.x - window_frame.origin.x, mouse.y - window_frame.origin.y);
     let view_loc = convert_point_to_view(ctx.view, in_window);
     set_drag_cursor(&ctx.state, view_loc.x, view_loc.y);
 }

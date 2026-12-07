@@ -952,9 +952,7 @@ fn draw_flash_message(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
         };
         // No token, no action to send: a region with an empty token would only clear
         // a banner nobody answered.
-        let Some(token) = token else {
-            continue;
-        };
+        let Some(token) = token else { continue };
         let action = match button {
             BannerButton::Action => ClickAction::FlashAction(token.clone()),
             BannerButton::Reject => ClickAction::FlashReject(token),

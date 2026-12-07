@@ -295,8 +295,8 @@ fn on_reset_position(
     // place with no input target that matches it, until some unrelated motion
     // happens to ask for a frame. `stale` is the existing request for exactly this
     // kind of change, and it is what `needs_frame` reads.
-    let offsets_moved =
-        state_tick.drag_draw_offset_x.get() != 0.0 || state_tick.drag_draw_offset_y.get() != 0.0;
+    let offsets_moved = state_tick.drag_draw_offset_x.get() != 0.0
+        || state_tick.drag_draw_offset_y.get() != 0.0;
     state_tick.drag_draw_offset_x.set(0.0);
     state_tick.drag_draw_offset_y.set(0.0);
     if offsets_moved {
@@ -2114,9 +2114,7 @@ fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
     // release reading `false`, which skips the slop test and runs the click at the
     // endpoint of a body flick that travelled. Both halves are kept, because
     // `release_is_a_click` reads them together.
-    state
-        .release_began_on_body
-        .set(gesture.began_on_body);
+    state.release_began_on_body.set(gesture.began_on_body);
     state.release_was_dragging.set(gesture.was_dragging);
     state.release_decided.set(true);
     state.press_began_on_body.set(false);
