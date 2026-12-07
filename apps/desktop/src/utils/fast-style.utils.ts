@@ -90,6 +90,20 @@ const cleanDictation = (raw: string, startsSentence: boolean): string => {
  */
 const TERMINATOR_CHARS = [".", "!", "?", "…", "。", "！", "？"];
 
+/** Marks that close a token when they follow it without a space. */
+const CLOSING_MARKS: ReadonlySet<string> = new Set([
+  ...TERMINATOR_CHARS,
+  ",",
+  ";",
+  ":",
+  ")",
+  "]",
+  "}",
+  '"',
+  "'",
+  "\u2019",
+]);
+
 const SENTENCE_TERMINATORS: ReadonlySet<string> = new Set(TERMINATOR_CHARS);
 
 const TERMINATOR_CLASS_SOURCE = `[${TERMINATOR_CHARS.map((char) =>
@@ -262,10 +276,14 @@ const nextChunkEnd = (
     (span) => span.start <= start && span.end - start > MAX_INPUT_CHARS,
   );
   if (spanning) {
+    // A mark that closes the token ("…<link>.") belongs to it. Left to the next
+    // chunk, the join would put a space in front of the mark.
+    let end = spanning.end;
+    while (end < text.length && CLOSING_MARKS.has(text.charAt(end))) end += 1;
     return {
-      end: spanning.end,
+      end,
       indivisible: true,
-      opensSentence: opensSentenceAt(text, spanning.end),
+      opensSentence: opensSentenceAt(text, end),
     };
   }
   const cut = findChunkCutDetailed(text, start, windowEnd);

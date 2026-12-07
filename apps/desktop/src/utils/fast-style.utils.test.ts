@@ -3,6 +3,7 @@ import {
   FAST_STYLE_MAX_INPUT_CHARS,
   applyDictionaryCasing,
   applyFastStyle,
+  applyFastStyleFormatting,
   canApplyFastStyle,
   countFastStyleSentences,
   findChunkCut,
@@ -1167,6 +1168,15 @@ describe("a chunk boundary carries the kind of cut that made it", () => {
 
     expect(chunks.length).toBeGreaterThan(1);
     expect(chunks[1].startsSentence).toBe(true);
+  });
+});
+
+describe("an oversized link keeps the mark that follows it", () => {
+  it("does not put a space in front of the closing mark", () => {
+    const url = `https://example.com/${"a".repeat(FAST_STYLE_MAX_INPUT_CHARS)}`;
+    const output = applyFastStyleFormatting(`${url}. Then we ship.`, "default");
+
+    expect(output.endsWith("a. Then we ship.")).toBe(true);
   });
 });
 
