@@ -122,12 +122,20 @@ describe("resolveAiProviderSummary", () => {
     // and reporting either one early flashes a wrong answer at every launch.
     for (const apiKeysStatus of ["idle", "loading", "error"] as const) {
       expect(
-        resolve({ task: "transcription", apiKeysStatus, selectedApiKeyId: null }),
+        resolve({
+          task: "transcription",
+          apiKeysStatus,
+          selectedApiKeyId: null,
+        }),
       ).toEqual({
         kind: "loading",
       });
       expect(
-        resolve({ task: "transcription", apiKeysStatus, selectedApiKeyId: "key-1" }),
+        resolve({
+          task: "transcription",
+          apiKeysStatus,
+          selectedApiKeyId: "key-1",
+        }),
       ).toEqual({
         kind: "loading",
       });
@@ -204,17 +212,15 @@ describe("resolveAiProviderSummary", () => {
   });
 
   it("reports a provider task with nothing selected", () => {
-    expect(
-      resolve({ task: "transcription", selectedApiKeyId: null }),
-    ).toEqual({
+    expect(resolve({ task: "transcription", selectedApiKeyId: null })).toEqual({
       kind: "not-configured",
     });
   });
 
   it("reports a selection whose record is gone", () => {
-    expect(
-      resolve({ task: "transcription", apiKeyById: {} }),
-    ).toEqual({ kind: "missing-key" });
+    expect(resolve({ task: "transcription", apiKeyById: {} })).toEqual({
+      kind: "missing-key",
+    });
   });
 
   it("reports a provider this build cannot read", () => {
@@ -234,12 +240,13 @@ describe("resolveAiProviderSummary", () => {
       credentialStatus: "needs_reentry",
       credentialIssue: "legacy_encryption",
     });
-    expect(resolve({ task: "transcription", apiKeyById: { "key-1": locked } }))
-      .toMatchObject({
-        kind: "needs-reentry",
-        provider: "openai",
-        providerName: "OpenAI",
-      });
+    expect(
+      resolve({ task: "transcription", apiKeyById: { "key-1": locked } }),
+    ).toMatchObject({
+      kind: "needs-reentry",
+      provider: "openai",
+      providerName: "OpenAI",
+    });
 
     const incomplete = key({
       provider: "openai-compatible",
