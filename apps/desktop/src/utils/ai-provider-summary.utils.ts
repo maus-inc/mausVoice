@@ -102,11 +102,21 @@ export type AiProviderSummary =
       apiKey: ApiKey;
     };
 
-type AiProviderSummaryArgs = {
+/**
+ * Providers whose post-processing repo builder rejects a null model and
+ * therefore require an explicit `postProcessingModel`. Every other provider
+ * accepts `null` and falls back to its own default, so marking them
+ * `needs-setup` would report a false "Model needed" while the task actually
+ * runs.
+ */
+export const POST_PROCESSING_MODELS_REQUIRE_EXPLICIT = new Set<ApiKeyProvider>([
+  "ollama",
+  "openai-compatible",
+]);
+
+type BaseAiProviderSummaryArgs = {
   /** Whether the key list has settled. Idle, loading and error have not. */
   apiKeysStatus: ActionStatus;
-  /** The task's effective mode, with the store's null already resolved. */
-  mode: TranscriptionMode | PostProcessingMode;
   selectedApiKeyId: string | null;
   apiKeyById: Record<string, ApiKey>;
   /**
@@ -128,9 +138,8 @@ type AiProviderSummaryArgs = {
   supportsTask: (provider: ApiKeyProvider) => boolean;
   /**
    * The dispatcher's own verdict on whether this task will dispatch as
-   * configured, asked with the same store it will read.
-   *
-   * A provider that can do the task and a key that decrypts are both
+   * configured, asked with the selected provider and the same store it will
+   * read. A provider that can do the task and a key that decrypts are both
    * necessary and neither is sufficient: a post-processing provider addressed
    * by a chosen model builds no repo at all until that model is picked, so an
    * Ollama or OpenAI-compatible key sat there looking configured while
@@ -138,8 +147,27 @@ type AiProviderSummaryArgs = {
    * second copy of it, so the answer is taken from the code that runs the
    * request.
    */
-  willRun: boolean;
+  willRun: (provider: ApiKeyProvider) => boolean;
 };
+
+/**
+ * Discriminated by task so a caller cannot pair a task-incompatible mode with
+ * a summary — e.g. `mode: "none"` (post-processing only) passed to a
+ * transcription summary would otherwise render "off" for a transcription row.
+ */
+type AiProviderSummaryArgs =
+  | ({
+      /** The task this summary reports on. */
+      task: "transcription";
+      /** The transcription mode: local or api. */
+      mode: TranscriptionMode;
+    } & BaseAiProviderSummaryArgs)
+  | ({
+      /** The task this summary reports on. */
+      task: "post-processing";
+      /** The post-processing mode: api or none. */
+      mode: PostProcessingMode;
+    } & BaseAiProviderSummaryArgs);
 
 /**
  * The state one AI task's row reports.
@@ -155,6 +183,7 @@ type AiProviderSummaryArgs = {
 export const resolveAiProviderSummary = ({
   apiKeysStatus,
   mode,
+  task,
   selectedApiKeyId,
   apiKeyById,
   providerNameOf,
@@ -167,10 +196,10 @@ export const resolveAiProviderSummary = ({
   // failed to load or are still on their way; gating them on the key list made
   // the row say nothing at all for as long as that list was unsettled, and
   // permanently after a failed load.
-  if (mode === "local") {
+  if (task === "transcription" && mode === "local") {
     return { kind: "local" };
   }
-  if (mode === "none") {
+  if (task === "post-processing" && mode === "none") {
     return { kind: "off" };
   }
   // Everything below this line is a statement about a selected credential, and
@@ -204,7 +233,7 @@ export const resolveAiProviderSummary = ({
     // judge; whether the request can actually be built is the dispatcher's
     // answer, and a row that claims success against a silent no-op is the
     // defect this state exists to stop.
-    if (!willRun) {
+    if (!willRun(provider)) {
       return { kind: "needs-setup", provider, providerName, apiKey };
     }
     return { kind: "configured", provider, providerName, apiKey };

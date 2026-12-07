@@ -210,6 +210,7 @@ export const SETTING_ENTRIES: SettingEntry[] = [
       "speaches",
       "xai",
       "grok",
+      "groq",
       // Transcription-capable providers that had no alias, so their key row
       // was reachable only if the person knew the row was called "AI
       // transcription". "OpenAI compatible" covers both the words and the
@@ -221,6 +222,11 @@ export const SETTING_ENTRIES: SettingEntry[] = [
       // row's title is a provider: someone looking for where their AssemblyAI
       // key lives searches for AssemblyAI.
       "deepgram",
+      // People managing keys look for "api key"; the row is where keys are
+      // created and chosen, so it must be reachable that way too.
+      "api key",
+      "apikey",
+      "api-key",
     ],
   }),
   ...settingsForGroup("ai-models", "post_processing", {
@@ -243,6 +249,11 @@ export const SETTING_ENTRIES: SettingEntry[] = [
       "xai",
       // Groq is one of the providers this row can name.
       "groq",
+      // People managing keys look for "api key"; the row is where keys are
+      // created and chosen, so it must be reachable that way too.
+      "api key",
+      "apikey",
+      "api-key",
     ],
     fast_styling_for_short_dictations: [
       "short dictation",

@@ -11,7 +11,6 @@ import {
   getEffectiveTranscriptionMode,
   getGenerativePrefs,
   getMyUserPreferences,
-  getTranscriptionPrefs,
   TRANSCRIPTION_CAPABLE_PROVIDERS,
 } from "../../../utils/user.utils";
 import {
@@ -28,6 +27,7 @@ import {
 } from "../../../utils/api-key.utils";
 import type { AppState } from "../../../state/app.state";
 import {
+  POST_PROCESSING_MODELS_REQUIRE_EXPLICIT,
   resolveAiProviderSummary,
   type AiProviderSummary,
 } from "../../../utils/ai-provider-summary.utils";
@@ -157,7 +157,8 @@ const summariseTranscription = (state: AppState): AiProviderSummary =>
     providerNameOf: (provider) =>
       getProviderDisplayName(provider, "transcription"),
     supportsTask: canTranscribe,
-    willRun: getTranscriptionPrefs(state).mode === "api",
+    task: "transcription",
+    willRun: () => true,
   });
 
 const summarisePostProcessing = (state: AppState): AiProviderSummary => {
@@ -174,9 +175,17 @@ const summarisePostProcessing = (state: AppState): AiProviderSummary => {
     providerNameOf: (provider) =>
       getProviderDisplayName(provider, "post-processing"),
     supportsTask: canGenerateText,
-    willRun:
-      generativePrefs.mode === "api" &&
-      generativePrefs.postProcessingModel !== null,
+    task: "post-processing",
+    // Only Ollama and OpenAI Compatible build no repo at all while
+    // `postProcessingModel` is unset; every other provider has a default and
+    // runs without an explicit model. Marking them needs-setup would show a
+    // false "Model needed" while cleanup actually runs.
+    willRun: (provider) => {
+      if (generativePrefs.mode !== "api") return true;
+      return POST_PROCESSING_MODELS_REQUIRE_EXPLICIT.has(provider)
+        ? generativePrefs.postProcessingModel !== null
+        : true;
+    },
   });
 };
 

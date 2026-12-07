@@ -24,6 +24,7 @@ vi.mock("../../../actions/user.actions", () => ({
 import { ensureUiHarness } from "../../../../test/helpers/jsdom-ui-harness";
 import en from "../../../i18n/locales/en.json";
 import { INITIAL_APP_STATE } from "../../../state/app.state";
+import type { AppState } from "../../../state/app.state";
 import { getAppState, produceAppState, setAppState } from "../../../store";
 import { theme } from "../../../theme";
 import AiModelsSettingsPage from "./AiModelsSettingsPage";
@@ -257,7 +258,7 @@ describe("AiModelsSettingsPage", () => {
   ) => {
     act(() => {
       setAppState((s) => {
-        const next: any = {
+        const next: AppState = {
           ...s,
           settings: {
             ...s.settings,
@@ -361,6 +362,18 @@ describe("AiModelsSettingsPage", () => {
     );
 
     setKeys([], "success");
+    render();
+
+    // With the selection retained but no record for it, the row reports
+    // missing-key rather than not-configured.
+    expect(rowOf("ai_transcription").textContent).toContain("Missing key");
+    expect(rowOf("ai_post_processing").textContent).toContain("Missing key");
+
+    // Clearing the selection leaves nothing chosen, so the row reports
+    // not-configured.
+    setTranscription("api", null);
+    setPostProcessing("api", null);
+    render();
 
     expect(rowOf("ai_transcription").textContent).toContain("Not configured");
     expect(rowOf("ai_post_processing").textContent).toContain("Not configured");
@@ -685,5 +698,69 @@ describe("AiModelsSettingsPage", () => {
     expect(container.textContent).toContain("ElevenLabs");
     expect(container.textContent).toContain("ElevenLabs live");
     expect(container.textContent).not.toContain("Deepgram");
+  });
+
+  it("saves provider and credential changes through the dialog", () => {
+    setKeys([
+      makeKey({
+        id: "key-deepgram-1",
+        name: "First Deepgram",
+        provider: "deepgram",
+      }),
+      makeKey({
+        id: "key-deepgram-2",
+        name: "Second Deepgram",
+        provider: "deepgram",
+      }),
+    ]);
+    setTranscription("api", "key-deepgram-1");
+    render();
+
+    expect(rowOf("ai_transcription").textContent).toContain("First Deepgram");
+
+    // Opening the dialog reads the same store state the row displays.
+    act(() => rowOf("ai_transcription").click());
+    expect(useAppStoreState().settings.aiTranscriptionDialogOpen).toBe(true);
+
+    // The dialog saves a different key for the same provider.
+    act(() => setTranscription("api", "key-deepgram-2"));
+
+    // Closing the dialog does not revert the choice.
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.aiTranscriptionDialogOpen = false;
+      }),
+    );
+
+    expect(rowOf("ai_transcription").textContent).toContain("Second Deepgram");
+    expect(rowOf("ai_transcription").textContent).not.toContain(
+      "First Deepgram",
+    );
+
+    // Reopening Settings keeps the saved choice.
+    act(() => root.unmount());
+    container.remove();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root.render(
+        createElement(
+          ThemeProvider,
+          { theme },
+          createElement(
+            IntlProvider,
+            { locale: "en", messages: en },
+            createElement(
+              MemoryRouter,
+              null,
+              createElement(AiModelsSettingsPage),
+            ),
+          ),
+        ),
+      );
+    });
+
+    expect(rowOf("ai_transcription").textContent).toContain("Second Deepgram");
   });
 });

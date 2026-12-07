@@ -138,6 +138,7 @@ const HARNESS_API_KEYS: SettingsApiKey[] = [
     createdAt: "2026-01-01T00:00:00.000Z",
     keyFull: "gsk_harness_groq",
     keySuffix: "9f2a",
+    postProcessingModel: "llama-3.1-70b-versatile",
   },
   {
     id: "harness-openrouter",
@@ -146,6 +147,7 @@ const HARNESS_API_KEYS: SettingsApiKey[] = [
     createdAt: "2026-01-02T00:00:00.000Z",
     keyFull: "sk-or_harness_openrouter",
     keySuffix: "11be",
+    postProcessingModel: "meta-llama/llama-3.1-70b-instruct",
   },
   {
     id: "harness-deepgram",
@@ -194,6 +196,7 @@ const HARNESS_INCAPABLE_KEY: SettingsApiKey = {
   createdAt: "2026-01-04T00:00:00.000Z",
   keyFull: "sk-ant-harness-claude",
   keySuffix: "7e31",
+  postProcessingModel: "claude-3-opus",
 };
 
 /**

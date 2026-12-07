@@ -5,7 +5,11 @@ import { IntlProvider } from "react-intl";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AiProviderSummary } from "@desktop/utils/ai-provider-summary.utils";
-import { AI_PROVIDER_STATES, SettingsRowDemo } from "./settings";
+import {
+  AI_POST_PROCESSING_STATES,
+  AI_TRANSCRIPTION_STATES,
+  SettingsRowDemo,
+} from "./settings";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -141,49 +145,59 @@ const previewKey = {
 
 describe("AI provider row states", () => {
   it("shows a row for every state the resolver can report", () => {
-    const summaries: AiProviderSummary[] = [
-      {
+    // Compile-time exhaustive mapping: every `AiProviderSummary["kind"]` must
+    // appear as a key in this record, or TypeScript flags a missing kind.
+    const byKind: Record<AiProviderSummary["kind"], AiProviderSummary> = {
+      configured: {
         kind: "configured",
         provider: "openai",
         providerName: "OpenAI",
         apiKey: previewKey,
       },
-      {
+      "needs-reentry": {
         kind: "needs-reentry",
         provider: "groq",
         providerName: "Groq",
         apiKey: previewKey,
       },
-      {
+      "needs-attention": {
         kind: "needs-attention",
         provider: "openai-compatible",
         providerName: "OpenAI Compatible",
         apiKey: previewKey,
       },
-      { kind: "missing-key" },
-      { kind: "not-configured" },
-      { kind: "local" },
-      { kind: "off" },
-      { kind: "unknown-provider" },
-      {
+      "missing-key": { kind: "missing-key" },
+      "not-configured": { kind: "not-configured" },
+      local: { kind: "local" },
+      "unknown-provider": { kind: "unknown-provider" },
+      "unsupported-for-task": {
         kind: "unsupported-for-task",
         provider: "claude",
         providerName: "Claude",
         apiKey: previewKey,
       },
-      {
+      loading: { kind: "loading" },
+      "needs-setup": {
+        // Only Ollama and OpenAI Compatible require an explicit model; Groq
+        // has a default and runs without one, so it is the wrong example here.
         kind: "needs-setup",
-        provider: "groq",
-        providerName: "Groq",
+        provider: "ollama",
+        providerName: "Ollama",
         apiKey: previewKey,
       },
-      { kind: "loading" },
+      off: { kind: "off" },
+    };
+
+    // Every state in the mapping must be rendered somewhere in the matrix.
+    const allStates = [
+      ...AI_TRANSCRIPTION_STATES,
+      ...AI_POST_PROCESSING_STATES,
     ];
-    // Exhaustive by type: a new `kind` stops this compiling.
-    const covered: Record<AiProviderSummary["kind"], true> = Object.fromEntries(
-      summaries.map((summary) => [summary.kind, true]),
-    ) as Record<AiProviderSummary["kind"], true>;
-    expect(Object.keys(covered)).toHaveLength(summaries.length);
+    const allKinds = new Set(allStates.map((s) => s.summary.kind));
+    expect(allKinds.size).toBe(Object.keys(byKind).length);
+    for (const state of allStates) {
+      expect(byKind[state.summary.kind]).toBeDefined();
+    }
 
     act(() => {
       root.render(
@@ -197,9 +211,15 @@ describe("AI provider row states", () => {
 
     // Anchors are `setting-*` ids and a row's markup carries the state's own
     // label twice, so match the anchor element rather than every descendant.
-    const rendered = AI_PROVIDER_STATES.map(({ id }) =>
-      container.querySelector(`[id="setting-preview_ai_${id}"]`),
+    const allIds = [
+      ...AI_TRANSCRIPTION_STATES.map((s) => `preview_ai_transcription_${s.id}`),
+      ...AI_POST_PROCESSING_STATES.map(
+        (s) => `preview_ai_post_processing_${s.id}`,
+      ),
+    ];
+    const rendered = allIds.map((id) =>
+      container.querySelector(`[id="setting-${id}"]`),
     );
-    expect(rendered.filter(Boolean)).toHaveLength(summaries.length);
+    expect(rendered.filter(Boolean)).toHaveLength(allIds.length);
   });
 });

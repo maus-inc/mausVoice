@@ -59,19 +59,51 @@ const supportsTask =
   (task: "transcription" | "post-processing") => (provider: ApiKeyProvider) =>
     (task === "transcription" ? TRANSCRIBES : GENERATES_TEXT).has(provider);
 
+type TranscriptionOverrides = {
+  task: "transcription";
+  mode?: "local" | "api";
+  willRun?: (provider: ApiKeyProvider) => boolean;
+} & Partial<{
+  apiKeysStatus: "success" | "idle" | "loading" | "error";
+  selectedApiKeyId: string | null;
+  apiKeyById: Record<string, ApiKey>;
+  providerNameOf: (provider: ApiKeyProvider) => string | null;
+  supportsTask: (provider: ApiKeyProvider) => boolean;
+}>;
+
+type PostProcessingOverrides = {
+  task: "post-processing";
+  mode?: "api" | "none";
+  willRun?: (provider: ApiKeyProvider) => boolean;
+} & Partial<{
+  apiKeysStatus: "success" | "idle" | "loading" | "error";
+  selectedApiKeyId: string | null;
+  apiKeyById: Record<string, ApiKey>;
+  providerNameOf: (provider: ApiKeyProvider) => string | null;
+  supportsTask: (provider: ApiKeyProvider) => boolean;
+}>;
+
+type ResolveOverrides = TranscriptionOverrides | PostProcessingOverrides;
+
+const baseResolveArgs = {
+  apiKeysStatus: "success" as const,
+  mode: "api" as const,
+  task: "transcription" as const,
+  selectedApiKeyId: "key-1" as const,
+  apiKeyById: { "key-1": key() },
+  providerNameOf,
+  supportsTask: supportsTask("transcription"),
+  willRun: (() => true) as (provider: ApiKeyProvider) => boolean,
+};
+
 const resolve = (
-  overrides: Partial<Parameters<typeof resolveAiProviderSummary>[0]> = {},
-): AiProviderSummary =>
-  resolveAiProviderSummary({
-    apiKeysStatus: "success",
+  overrides: ResolveOverrides = {
+    task: "transcription",
     mode: "api",
-    selectedApiKeyId: "key-1",
-    apiKeyById: { "key-1": key() },
-    providerNameOf,
-    supportsTask: supportsTask("transcription"),
-    willRun: true,
-    ...overrides,
-  });
+    willRun: () => true,
+  },
+): AiProviderSummary =>
+  resolveAiProviderSummary({ ...baseResolveArgs, ...overrides });
 
 describe("resolveAiProviderSummary", () => {
   it("reports the usable key the task will dispatch with", () => {
@@ -89,10 +121,14 @@ describe("resolveAiProviderSummary", () => {
     // A selection the app has not read yet is not the same as no selection,
     // and reporting either one early flashes a wrong answer at every launch.
     for (const apiKeysStatus of ["idle", "loading", "error"] as const) {
-      expect(resolve({ apiKeysStatus, selectedApiKeyId: null })).toEqual({
+      expect(
+        resolve({ task: "transcription", apiKeysStatus, selectedApiKeyId: null }),
+      ).toEqual({
         kind: "loading",
       });
-      expect(resolve({ apiKeysStatus, selectedApiKeyId: "key-1" })).toEqual({
+      expect(
+        resolve({ task: "transcription", apiKeysStatus, selectedApiKeyId: "key-1" }),
+      ).toEqual({
         kind: "loading",
       });
     }
@@ -102,7 +138,12 @@ describe("resolveAiProviderSummary", () => {
     // Switching to local leaves the last cloud selection in place, and the row
     // must describe what runs rather than what is remembered.
     expect(
-      resolve({ mode: "local", selectedApiKeyId: "key-1", willRun: false }),
+      resolve({
+        task: "transcription",
+        mode: "local",
+        selectedApiKeyId: "key-1",
+        willRun: () => false,
+      }),
     ).toEqual({
       kind: "local",
     });
@@ -110,7 +151,12 @@ describe("resolveAiProviderSummary", () => {
 
   it("reports a switched-off task", () => {
     expect(
-      resolve({ mode: "none", selectedApiKeyId: "key-1", willRun: false }),
+      resolve({
+        task: "post-processing",
+        mode: "none",
+        selectedApiKeyId: "key-1",
+        willRun: () => false,
+      }),
     ).toEqual({
       kind: "off",
     });
@@ -122,12 +168,24 @@ describe("resolveAiProviderSummary", () => {
     // and said nothing permanently if the load failed. Neither answer depends
     // on a key, so neither may wait for one.
     for (const apiKeysStatus of ["idle", "loading", "error"] as const) {
-      expect(resolve({ apiKeysStatus, mode: "local", willRun: false })).toEqual(
-        {
-          kind: "local",
-        },
-      );
-      expect(resolve({ apiKeysStatus, mode: "none", willRun: false })).toEqual({
+      expect(
+        resolve({
+          task: "transcription",
+          apiKeysStatus,
+          mode: "local",
+          willRun: () => false,
+        }),
+      ).toEqual({
+        kind: "local",
+      });
+      expect(
+        resolve({
+          task: "post-processing",
+          apiKeysStatus,
+          mode: "none",
+          willRun: () => false,
+        }),
+      ).toEqual({
         kind: "off",
       });
     }
@@ -137,27 +195,33 @@ describe("resolveAiProviderSummary", () => {
     expect(
       resolve({
         apiKeysStatus: "error",
+        task: "transcription",
         mode: "local",
         selectedApiKeyId: "key-1",
-        willRun: false,
+        willRun: () => false,
       }),
     ).toEqual({ kind: "local" });
   });
 
   it("reports a provider task with nothing selected", () => {
-    expect(resolve({ selectedApiKeyId: null })).toEqual({
+    expect(
+      resolve({ task: "transcription", selectedApiKeyId: null }),
+    ).toEqual({
       kind: "not-configured",
     });
   });
 
   it("reports a selection whose record is gone", () => {
-    expect(resolve({ apiKeyById: {} })).toEqual({ kind: "missing-key" });
+    expect(
+      resolve({ task: "transcription", apiKeyById: {} }),
+    ).toEqual({ kind: "missing-key" });
   });
 
   it("reports a provider this build cannot read", () => {
     const unknown = key({ provider: "a-newer-build" as ApiKeyProvider });
     expect(
       resolve({
+        task: "transcription",
         apiKeyById: { "key-1": unknown },
         providerNameOf: () => null,
       }),
@@ -170,11 +234,12 @@ describe("resolveAiProviderSummary", () => {
       credentialStatus: "needs_reentry",
       credentialIssue: "legacy_encryption",
     });
-    expect(resolve({ apiKeyById: { "key-1": locked } })).toMatchObject({
-      kind: "needs-reentry",
-      provider: "openai",
-      providerName: "OpenAI",
-    });
+    expect(resolve({ task: "transcription", apiKeyById: { "key-1": locked } }))
+      .toMatchObject({
+        kind: "needs-reentry",
+        provider: "openai",
+        providerName: "OpenAI",
+      });
 
     const incomplete = key({
       provider: "openai-compatible",
@@ -183,7 +248,9 @@ describe("resolveAiProviderSummary", () => {
       credentialStatus: "invalid_format",
       credentialIssue: "missing_endpoint",
     });
-    expect(resolve({ apiKeyById: { "key-1": incomplete } })).toMatchObject({
+    expect(
+      resolve({ task: "transcription", apiKeyById: { "key-1": incomplete } }),
+    ).toMatchObject({
       kind: "needs-attention",
       provider: "openai-compatible",
     });
@@ -200,6 +267,7 @@ describe("resolveAiProviderSummary", () => {
     });
     expect(
       resolve({
+        task: "post-processing",
         apiKeyById: { "key-1": ollama },
         supportsTask: supportsTask("post-processing"),
       }),
@@ -218,6 +286,7 @@ describe("resolveAiProviderSummary", () => {
     // it is asserted rather than left implicit.
     let asked = 0;
     const summary = resolve({
+      task: "transcription",
       apiKeyById: {
         "key-1": key({ provider: "a-newer-build" as ApiKeyProvider }),
       },
@@ -241,8 +310,9 @@ describe("resolveAiProviderSummary", () => {
     // here so the resolver never restates it.
     expect(
       resolve({
+        task: "post-processing",
         supportsTask: supportsTask("post-processing"),
-        willRun: false,
+        willRun: () => false,
       }),
     ).toMatchObject({
       kind: "needs-setup",
@@ -253,6 +323,7 @@ describe("resolveAiProviderSummary", () => {
 
   it("carries the record through so a row can name the key", () => {
     const summary = resolve({
+      task: "transcription",
       apiKeyById: {
         "key-1": key({ name: "Personal Deepgram", provider: "deepgram" }),
       },
@@ -270,6 +341,7 @@ describe("resolveAiProviderSummary", () => {
     // Claude serves generative text and cannot transcribe, which is the real
     // shape of this case rather than an invented predicate.
     const summary = resolve({
+      task: "transcription",
       apiKeyById: { "key-1": claude },
       supportsTask: supportsTask("transcription"),
     });
@@ -295,6 +367,7 @@ describe("resolveAiProviderSummary", () => {
 
     expect(
       resolve({
+        task: "transcription",
         apiKeyById: { "key-1": lockedClaude },
         supportsTask: supportsTask("transcription"),
       }),
@@ -312,12 +385,14 @@ describe("resolveAiProviderSummary", () => {
 
     expect(
       resolve({
+        task: "transcription",
         ...common,
         supportsTask: supportsTask("transcription"),
       }),
     ).toMatchObject({ kind: "configured" });
     expect(
       resolve({
+        task: "post-processing",
         ...common,
         supportsTask: supportsTask("post-processing"),
       }),
@@ -326,12 +401,14 @@ describe("resolveAiProviderSummary", () => {
     const deepgram = key({ provider: "deepgram" });
     expect(
       resolve({
+        task: "transcription",
         apiKeyById: { "key-1": deepgram },
         supportsTask: supportsTask("transcription"),
       }),
     ).toMatchObject({ kind: "configured" });
     expect(
       resolve({
+        task: "transcription",
         apiKeyById: { "key-1": deepgram },
         supportsTask: supportsTask("post-processing"),
       }),
