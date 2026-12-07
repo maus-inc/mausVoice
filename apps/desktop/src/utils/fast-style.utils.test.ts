@@ -43,9 +43,13 @@ describe("the notes style carries a token it cannot size", () => {
       "notes",
     );
     // The classifier asserts the chunk size, so this chunk threw and the whole
-    // dictation came back unformatted. It is now carried through untouched.
+    // dictation came back unformatted. It is now carried through untouched, and
+    // it keeps its place before the request rather than moving below it.
     expect(output).toContain(url);
     expect(output).toContain("- [ ] Then send the report");
+    expect(output.indexOf(url)).toBeLessThan(
+      output.indexOf("- [ ] Then send the report"),
+    );
   });
 });
 

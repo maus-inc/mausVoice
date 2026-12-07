@@ -325,15 +325,26 @@ type NoteItem = { text: string; isAction: boolean };
  */
 const noteItems = (text: string): NoteItem[] => {
   const items: NoteItem[] = [];
+  const inInlineCode = inlineCodeLines(text);
+  let lineIndex = 0;
   splitCodeFences(text).forEach((segment, segmentIndex) => {
+    const lines = segment.split("\n");
     if (segmentIndex % 2 === 1) {
       items.push({ text: segment, isAction: false });
+      lineIndex += lines.length;
       return;
     }
-    for (const line of segment.split("\n")) {
+    for (const line of lines) {
       const item = line.trim();
-      if (!item) continue;
-      items.push({ text: item, isAction: isTaskItem(item) });
+      // A line that opens inside an inline span is the speaker's code, so a
+      // checkbox in it is part of the snippet rather than an item to sort.
+      if (item) {
+        items.push({
+          text: item,
+          isAction: !inInlineCode[lineIndex] && isTaskItem(item),
+        });
+      }
+      lineIndex += 1;
     }
   });
   return items;

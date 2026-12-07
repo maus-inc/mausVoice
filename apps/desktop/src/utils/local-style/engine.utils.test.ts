@@ -556,6 +556,21 @@ describe("local style engine", () => {
     expect(text.startsWith("Notes\n")).toBe(true);
   });
 
+  it("keeps a checkbox inside an inline span out of the actions", () => {
+    const profile = resolveLocalStyleProfile(NOTES_TONE_ID, {
+      [NOTES_TONE_ID]: { format: "notes", headings: true },
+    });
+    if (!profile) throw new Error("notes profile missing");
+    const text = applyLocalStyle(
+      "the build flag is `run this\n- [ ] not an action\nand stop` for the release",
+      profile,
+    ).text;
+    // The line opens inside the speaker's code, so it is part of the snippet
+    // rather than an item to sort into Actions.
+    expect(text).not.toContain("Actions");
+    expect(text).toContain("- [ ] not an action");
+  });
+
   it("keeps an inline span whole across a chunk cut", () => {
     // The span opens just inside the window and closes just past it, so the
     // last space before the cut is the one between "um" and "blue". The cut

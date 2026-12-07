@@ -1460,12 +1460,13 @@ const ACTION_SENTENCE_RE = new RegExp(
   "i",
 );
 /** What one chunk's sentences are: the ordinary ones, and the ones that name an action. */
-type NoteBuckets = {
-  notes: string[];
-  actions: string[];
-  /** A protected token longer than the chunk cap, kept exactly as dictated. */
-  verbatim: string[];
-};
+/**
+ * One note line. A protected token longer than the chunk cap arrives verbatim
+ * and keeps its place, because the note rendering would strip its final period
+ * and capitalise its first letter.
+ */
+type NoteLine = { text: string; verbatim: boolean };
+type NoteBuckets = { notes: NoteLine[]; actions: string[] };
 
 /**
  * Split ONE chunk's sentences into the two buckets, without emitting either.
@@ -1483,13 +1484,13 @@ const classifyForNotes = (
   const text = prepared
     ? assertWithinChunkSize(raw).trim()
     : cleanDictation(raw, startsSentence);
-  const notes: string[] = [];
+  const notes: NoteLine[] = [];
   const actions: string[] = [];
   for (const sentence of splitIntoSentences(text)) {
     if (ACTION_SENTENCE_RE.test(sentence)) actions.push(sentence);
-    else notes.push(sentence);
+    else notes.push({ text: sentence, verbatim: false });
   }
-  return { notes, actions, verbatim: [] };
+  return { notes, actions };
 };
 
 /** Fold one chunk's buckets into the running totals, preserving order. */
@@ -1499,7 +1500,6 @@ const mergeNoteBuckets = (
 ): NoteBuckets => ({
   notes: [...into.notes, ...from.notes],
   actions: [...into.actions, ...from.actions],
-  verbatim: [...into.verbatim, ...from.verbatim],
 });
 
 /**
@@ -1509,11 +1509,17 @@ const mergeNoteBuckets = (
  * see `applyFastStyle`.
  */
 const renderNotes = (buckets: NoteBuckets): string => {
-  const { notes, actions, verbatim } = buckets;
+  const { notes, actions } = buckets;
   const parts: string[] = [];
   if (notes.length > 0) {
     parts.push(
-      notes.map((s) => `- ${capitalizeFirst(s.replace(/\.$/, ""))}`).join("\n"),
+      notes
+        .map((note) =>
+          note.verbatim
+            ? note.text
+            : `- ${capitalizeFirst(note.text.replace(/\.$/, ""))}`,
+        )
+        .join("\n"),
     );
   }
   if (actions.length > 0) {
@@ -1523,11 +1529,6 @@ const renderNotes = (buckets: NoteBuckets): string => {
         .map((s) => `- [ ] ${capitalizeFirst(s.replace(/\.$/, ""))}`)
         .join("\n"),
     );
-  }
-
-  if (verbatim.length > 0) {
-    if (parts.length > 0) parts.push("");
-    parts.push(verbatim.join("\n"));
   }
 
   const rendered = parts.join("\n").trim();
@@ -1655,10 +1656,10 @@ const applyToneAcrossChunks = (
           // resized, so it is carried through untouched instead of throwing and
           // losing the formatting for the whole dictation.
           chunk.indivisible
-            ? { notes: [], actions: [], verbatim: [chunk.text] }
+            ? { notes: [{ text: chunk.text, verbatim: true }], actions: [] }
             : classifyForNotes(chunk.text, chunk.startsSentence, prepared),
         ),
-      { notes: [], actions: [], verbatim: [] },
+      { notes: [], actions: [] },
     );
     return renderNotes(buckets);
   }
