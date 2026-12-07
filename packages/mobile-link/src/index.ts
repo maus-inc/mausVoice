@@ -455,7 +455,203 @@ export const validateSyncRecord = (value: unknown): SyncRecord => {
   };
 };
 
-export const decodeMessage = (input: string | unknown): LinkMessage => {
+const requireStringArray = (
+  obj: Record<string, unknown>,
+  field: string,
+): string[] =>
+  requireArray(obj, field).map((value, index) => {
+    if (typeof value !== "string") {
+      throw new LinkProtocolError(
+        `Field '${field}[${index}]' must be a string.`,
+      );
+    }
+    return value;
+  });
+
+const requireSettingsValues = (
+  obj: Record<string, unknown>,
+): Record<string, JsonPrimitive> => {
+  const values = obj.values;
+  if (!isObject(values)) {
+    throw new LinkProtocolError("Field 'values' must be an object.");
+  }
+  return Object.fromEntries(
+    Object.entries(values).map(([key, value]) => [
+      key,
+      requireJsonPrimitive(value, `values.${key}`),
+    ]),
+  );
+};
+
+const requireNullableErrorCode = (
+  obj: Record<string, unknown>,
+  field: string,
+): LinkErrorCode | null =>
+  obj[field] === null ? null : requireErrorCode(obj[field], field);
+
+type Decoder = (parsed: Record<string, unknown>) => LinkMessage;
+
+const DECODERS: Record<string, Decoder> = {
+  "pair.request": (parsed) => ({
+    ...(parsed as PairRequest),
+    clientDeviceId: requireString(parsed, "clientDeviceId"),
+    clientDeviceName: requireString(parsed, "clientDeviceName"),
+    clientPlatform: requireOneOf(
+      parsed.clientPlatform,
+      LINK_DEVICE_PLATFORMS,
+      "clientPlatform",
+    ),
+    clientNonce: requireString(parsed, "clientNonce"),
+    proof: requireString(parsed, "proof"),
+    capabilities: requireCapabilities(parsed, "capabilities"),
+  }),
+  "pair.challenge": (parsed) => ({
+    ...(parsed as PairChallenge),
+    serverDeviceId: requireString(parsed, "serverDeviceId"),
+    serverDeviceName: requireString(parsed, "serverDeviceName"),
+    serverPlatform: requireOneOf(
+      parsed.serverPlatform,
+      LINK_DEVICE_PLATFORMS,
+      "serverPlatform",
+    ),
+    serverNonce: requireString(parsed, "serverNonce"),
+    tlsFingerprintSha256: requireString(parsed, "tlsFingerprintSha256"),
+    expiresAt: requireString(parsed, "expiresAt"),
+  }),
+  "pair.approve": (parsed) => ({
+    ...(parsed as PairApprove),
+    deviceId: requireString(parsed, "deviceId"),
+    credentialId: requireString(parsed, "credentialId"),
+    credentialSecret: requireString(parsed, "credentialSecret"),
+    scopes: requireCapabilities(parsed, "scopes"),
+    serverNonce: requireString(parsed, "serverNonce"),
+    proof: requireString(parsed, "proof"),
+    expiresAt: requireString(parsed, "expiresAt"),
+  }),
+  "pair.reject": (parsed) => ({
+    ...(parsed as PairReject),
+    reason: requireErrorCode(parsed.reason, "reason"),
+    retryAfterMs: requireNumber(parsed, "retryAfterMs"),
+  }),
+  "session.hello": (parsed) => ({
+    ...(parsed as SessionHello),
+    sessionId: requireString(parsed, "sessionId"),
+    deviceId: requireString(parsed, "deviceId"),
+    credentialId: requireString(parsed, "credentialId"),
+    clientNonce: requireString(parsed, "clientNonce"),
+    proof: requireString(parsed, "proof"),
+  }),
+  "session.welcome": (parsed) => ({
+    ...(parsed as SessionWelcome),
+    sessionId: requireString(parsed, "sessionId"),
+    serverId: requireString(parsed, "serverId"),
+    scopes: requireCapabilities(parsed, "scopes"),
+    heartbeatIntervalMs: requireNumber(parsed, "heartbeatIntervalMs"),
+  }),
+  "session.heartbeat": (parsed) => ({
+    ...(parsed as SessionHeartbeat),
+    sessionId: requireString(parsed, "sessionId"),
+    sequence: requireNumber(parsed, "sequence"),
+  }),
+  "session.bye": (parsed) => ({
+    ...(parsed as SessionBye),
+    sessionId: requireString(parsed, "sessionId"),
+    reason: requireString(parsed, "reason"),
+  }),
+  "dictation.start": (parsed) => ({
+    ...(parsed as DictationStart),
+    commandId: requireString(parsed, "commandId"),
+    idempotencyKey: requireString(parsed, "idempotencyKey"),
+  }),
+  "dictation.state": (parsed) => ({
+    ...(parsed as DictationState),
+    commandId: requireString(parsed, "commandId"),
+    state: requireOneOf(parsed.state, DICTATION_STATES, "state"),
+    sequence: requireNumber(parsed, "sequence"),
+    interimText: requireNullableString(parsed, "interimText"),
+    finalText: requireNullableString(parsed, "finalText"),
+    errorCode: requireNullableErrorCode(parsed, "errorCode"),
+  }),
+  "dictation.cancel": (parsed) => ({
+    ...(parsed as DictationCancel),
+    commandId: requireString(parsed, "commandId"),
+    idempotencyKey: requireString(parsed, "idempotencyKey"),
+  }),
+  "text.deliver": (parsed) => ({
+    ...(parsed as TextDeliver),
+    eventId: requireString(parsed, "eventId"),
+    idempotencyKey: requireString(parsed, "idempotencyKey"),
+    text: requireString(parsed, "text"),
+    route: requireOneOf(parsed.route, TEXT_ROUTES, "route"),
+    sequence: requireNumber(parsed, "sequence"),
+  }),
+  "text.ack": (parsed) => ({
+    ...(parsed as TextAck),
+    eventId: requireString(parsed, "eventId"),
+    sequence: requireNumber(parsed, "sequence"),
+    deliveredAt: requireString(parsed, "deliveredAt"),
+  }),
+  "settings.get": (parsed) => ({
+    ...(parsed as SettingsGet),
+    requestId: requireString(parsed, "requestId"),
+    keys: requireStringArray(parsed, "keys"),
+  }),
+  "settings.value": (parsed) => ({
+    ...(parsed as SettingsValue),
+    requestId: requireString(parsed, "requestId"),
+    values: requireSettingsValues(parsed),
+  }),
+  "settings.update": (parsed) => ({
+    ...(parsed as SettingsUpdate),
+    commandId: requireString(parsed, "commandId"),
+    idempotencyKey: requireString(parsed, "idempotencyKey"),
+    values: requireSettingsValues(parsed),
+  }),
+  "sync.pull": (parsed) => ({
+    ...(parsed as SyncPull),
+    requestId: requireString(parsed, "requestId"),
+    groupId: requireGroup(parsed.groupId),
+    cursor: requireNullableString(parsed, "cursor"),
+    limit: requireNumber(parsed, "limit"),
+  }),
+  "sync.push": (parsed) => {
+    const records = requireArray(parsed, "records");
+    if (records.length > LINK_MAX_SYNC_BATCH_RECORDS) {
+      throw new LinkProtocolError(
+        "Sync batch exceeds the record limit.",
+        "frame_too_large",
+      );
+    }
+    return {
+      ...(parsed as SyncPush),
+      batchId: requireString(parsed, "batchId"),
+      idempotencyKey: requireString(parsed, "idempotencyKey"),
+      groupId: requireGroup(parsed.groupId),
+      records: records.map(validateSyncRecord),
+    };
+  },
+  "sync.ack": (parsed) => ({
+    ...(parsed as SyncAck),
+    batchId: requireString(parsed, "batchId"),
+    applied: requireNumber(parsed, "applied"),
+    rejected: requireNumber(parsed, "rejected"),
+    nextCursor: requireNullableString(parsed, "nextCursor"),
+  }),
+  "device.revoke": (parsed) => ({
+    ...(parsed as DeviceRevoke),
+    commandId: requireString(parsed, "commandId"),
+    deviceId: requireString(parsed, "deviceId"),
+  }),
+  error: (parsed) => ({
+    ...(parsed as LinkError),
+    code: requireErrorCode(parsed.code, "code"),
+    message: requireString(parsed, "message"),
+    retryable: requireBoolean(parsed, "retryable"),
+    requestId: requireNullableString(parsed, "requestId"),
+  }),
+};
+
+const parseFrame = (input: string | unknown): Record<string, unknown> => {
   let parsed: unknown = input;
   if (typeof input === "string") {
     if (input.length > LINK_MAX_FRAME_BYTES) {
@@ -479,221 +675,20 @@ export const decodeMessage = (input: string | unknown): LinkMessage => {
       "unsupported_version",
     );
   }
-  const kind = requireString(parsed, "kind");
+  requireString(parsed, "kind");
   requireString(parsed, "messageId");
   requireString(parsed, "sentAt");
+  return parsed;
+};
 
-  switch (kind) {
-    case "pair.request":
-      return {
-        ...(parsed as PairRequest),
-        clientDeviceId: requireString(parsed, "clientDeviceId"),
-        clientDeviceName: requireString(parsed, "clientDeviceName"),
-        clientPlatform: requireOneOf(
-          parsed.clientPlatform,
-          LINK_DEVICE_PLATFORMS,
-          "clientPlatform",
-        ),
-        clientNonce: requireString(parsed, "clientNonce"),
-        proof: requireString(parsed, "proof"),
-        capabilities: requireCapabilities(parsed, "capabilities"),
-      };
-    case "pair.challenge":
-      return {
-        ...(parsed as PairChallenge),
-        serverDeviceId: requireString(parsed, "serverDeviceId"),
-        serverDeviceName: requireString(parsed, "serverDeviceName"),
-        serverPlatform: requireOneOf(
-          parsed.serverPlatform,
-          LINK_DEVICE_PLATFORMS,
-          "serverPlatform",
-        ),
-        serverNonce: requireString(parsed, "serverNonce"),
-        tlsFingerprintSha256: requireString(parsed, "tlsFingerprintSha256"),
-        expiresAt: requireString(parsed, "expiresAt"),
-      };
-    case "pair.approve":
-      return {
-        ...(parsed as PairApprove),
-        deviceId: requireString(parsed, "deviceId"),
-        credentialId: requireString(parsed, "credentialId"),
-        credentialSecret: requireString(parsed, "credentialSecret"),
-        scopes: requireCapabilities(parsed, "scopes"),
-        serverNonce: requireString(parsed, "serverNonce"),
-        proof: requireString(parsed, "proof"),
-        expiresAt: requireString(parsed, "expiresAt"),
-      };
-    case "pair.reject":
-      return {
-        ...(parsed as PairReject),
-        reason: requireErrorCode(parsed.reason, "reason"),
-        retryAfterMs: requireNumber(parsed, "retryAfterMs"),
-      };
-    case "session.hello":
-      return {
-        ...(parsed as SessionHello),
-        sessionId: requireString(parsed, "sessionId"),
-        deviceId: requireString(parsed, "deviceId"),
-        credentialId: requireString(parsed, "credentialId"),
-        clientNonce: requireString(parsed, "clientNonce"),
-        proof: requireString(parsed, "proof"),
-      };
-    case "session.welcome":
-      return {
-        ...(parsed as SessionWelcome),
-        sessionId: requireString(parsed, "sessionId"),
-        serverId: requireString(parsed, "serverId"),
-        scopes: requireCapabilities(parsed, "scopes"),
-        heartbeatIntervalMs: requireNumber(parsed, "heartbeatIntervalMs"),
-      };
-    case "session.heartbeat":
-      return {
-        ...(parsed as SessionHeartbeat),
-        sessionId: requireString(parsed, "sessionId"),
-        sequence: requireNumber(parsed, "sequence"),
-      };
-    case "session.bye":
-      return {
-        ...(parsed as SessionBye),
-        sessionId: requireString(parsed, "sessionId"),
-        reason: requireString(parsed, "reason"),
-      };
-    case "dictation.start":
-      return {
-        ...(parsed as DictationStart),
-        commandId: requireString(parsed, "commandId"),
-        idempotencyKey: requireString(parsed, "idempotencyKey"),
-      };
-    case "dictation.state":
-      return {
-        ...(parsed as DictationState),
-        commandId: requireString(parsed, "commandId"),
-        state: requireOneOf(parsed.state, DICTATION_STATES, "state"),
-        sequence: requireNumber(parsed, "sequence"),
-        interimText: requireNullableString(parsed, "interimText"),
-        finalText: requireNullableString(parsed, "finalText"),
-        errorCode:
-          parsed.errorCode === null
-            ? null
-            : requireErrorCode(parsed.errorCode, "errorCode"),
-      };
-    case "dictation.cancel":
-      return {
-        ...(parsed as DictationCancel),
-        commandId: requireString(parsed, "commandId"),
-        idempotencyKey: requireString(parsed, "idempotencyKey"),
-      };
-    case "text.deliver":
-      return {
-        ...(parsed as TextDeliver),
-        eventId: requireString(parsed, "eventId"),
-        idempotencyKey: requireString(parsed, "idempotencyKey"),
-        text: requireString(parsed, "text"),
-        route: requireOneOf(parsed.route, TEXT_ROUTES, "route"),
-        sequence: requireNumber(parsed, "sequence"),
-      };
-    case "text.ack":
-      return {
-        ...(parsed as TextAck),
-        eventId: requireString(parsed, "eventId"),
-        sequence: requireNumber(parsed, "sequence"),
-        deliveredAt: requireString(parsed, "deliveredAt"),
-      };
-    case "settings.get":
-      return {
-        ...(parsed as SettingsGet),
-        requestId: requireString(parsed, "requestId"),
-        keys: requireArray(parsed, "keys").map((key, index) => {
-          if (typeof key !== "string") {
-            throw new LinkProtocolError(
-              `Field 'keys[${index}]' must be a string.`,
-            );
-          }
-          return key;
-        }),
-      };
-    case "settings.value": {
-      const values = parsed.values;
-      if (!isObject(values)) {
-        throw new LinkProtocolError("Field 'values' must be an object.");
-      }
-      return {
-        ...(parsed as SettingsValue),
-        requestId: requireString(parsed, "requestId"),
-        values: Object.fromEntries(
-          Object.entries(values).map(([key, value]) => [
-            key,
-            requireJsonPrimitive(value, `values.${key}`),
-          ]),
-        ),
-      };
-    }
-    case "settings.update": {
-      const values = parsed.values;
-      if (!isObject(values)) {
-        throw new LinkProtocolError("Field 'values' must be an object.");
-      }
-      return {
-        ...(parsed as SettingsUpdate),
-        commandId: requireString(parsed, "commandId"),
-        idempotencyKey: requireString(parsed, "idempotencyKey"),
-        values: Object.fromEntries(
-          Object.entries(values).map(([key, value]) => [
-            key,
-            requireJsonPrimitive(value, `values.${key}`),
-          ]),
-        ),
-      };
-    }
-    case "sync.pull":
-      return {
-        ...(parsed as SyncPull),
-        requestId: requireString(parsed, "requestId"),
-        groupId: requireGroup(parsed.groupId),
-        cursor: requireNullableString(parsed, "cursor"),
-        limit: requireNumber(parsed, "limit"),
-      };
-    case "sync.push": {
-      const records = requireArray(parsed, "records");
-      if (records.length > LINK_MAX_SYNC_BATCH_RECORDS) {
-        throw new LinkProtocolError(
-          "Sync batch exceeds the record limit.",
-          "frame_too_large",
-        );
-      }
-      return {
-        ...(parsed as SyncPush),
-        batchId: requireString(parsed, "batchId"),
-        idempotencyKey: requireString(parsed, "idempotencyKey"),
-        groupId: requireGroup(parsed.groupId),
-        records: records.map(validateSyncRecord),
-      };
-    }
-    case "sync.ack":
-      return {
-        ...(parsed as SyncAck),
-        batchId: requireString(parsed, "batchId"),
-        applied: requireNumber(parsed, "applied"),
-        rejected: requireNumber(parsed, "rejected"),
-        nextCursor: requireNullableString(parsed, "nextCursor"),
-      };
-    case "device.revoke":
-      return {
-        ...(parsed as DeviceRevoke),
-        commandId: requireString(parsed, "commandId"),
-        deviceId: requireString(parsed, "deviceId"),
-      };
-    case "error":
-      return {
-        ...(parsed as LinkError),
-        code: requireErrorCode(parsed.code, "code"),
-        message: requireString(parsed, "message"),
-        retryable: requireBoolean(parsed, "retryable"),
-        requestId: requireNullableString(parsed, "requestId"),
-      };
-    default:
-      throw new LinkProtocolError(`Unknown message kind '${kind}'.`);
+export const decodeMessage = (input: string | unknown): LinkMessage => {
+  const parsed = parseFrame(input);
+  const kind = requireString(parsed, "kind");
+  const decoder = DECODERS[kind];
+  if (decoder === undefined) {
+    throw new LinkProtocolError(`Unknown message kind '${kind}'.`);
   }
+  return decoder(parsed);
 };
 
 export const encodeMessage = (message: LinkMessage): string => {
@@ -783,14 +778,20 @@ const resolveAppendOnly = (
   existing: SyncRecord,
   incoming: SyncRecord,
 ): SyncRecord => {
-  if (incoming.deleted && !existing.deleted) return incoming;
-  if (existing.deleted && !incoming.deleted) return existing;
-  if (existing.deleted && incoming.deleted) {
-    return (incoming.deletionSeq ?? 0) > (existing.deletionSeq ?? 0)
-      ? incoming
-      : existing;
+  if (!incoming.deleted) return existing;
+  if (!existing.deleted) return incoming;
+  return (incoming.deletionSeq ?? 0) > (existing.deletionSeq ?? 0)
+    ? incoming
+    : existing;
+};
+
+const resolveTie = (existing: SyncRecord, incoming: SyncRecord): SyncRecord => {
+  if (existing.deleted !== incoming.deleted) {
+    return existing.deleted ? existing : incoming;
   }
-  return existing;
+  return (incoming.originSeq ?? 0) > (existing.originSeq ?? 0)
+    ? incoming
+    : existing;
 };
 
 const resolveLastWriteWins = (
@@ -799,15 +800,7 @@ const resolveLastWriteWins = (
 ): SyncRecord => {
   const freshness = compareFreshness(existing, incoming);
   if (freshness !== 0) return freshness < 0 ? incoming : existing;
-  if (existing.deleted !== incoming.deleted) {
-    return existing.deleted ? existing : incoming;
-  }
-  if ((incoming.originSeq ?? 0) !== (existing.originSeq ?? 0)) {
-    return (incoming.originSeq ?? 0) > (existing.originSeq ?? 0)
-      ? incoming
-      : existing;
-  }
-  return existing;
+  return resolveTie(existing, incoming);
 };
 
 export const resolveSyncRecord = (

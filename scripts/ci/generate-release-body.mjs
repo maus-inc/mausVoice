@@ -71,33 +71,40 @@ async function collectFiles(dir) {
   return out;
 }
 
+const INSTALLER_KINDS = [
+  [
+    ".app.tar.gz",
+    { platform: "macOS", kind: "app", label: "macOS app archive" },
+  ],
+  [".dmg", { platform: "macOS", kind: "dmg", label: "macOS DMG (.dmg)" }],
+  [
+    ".exe",
+    {
+      platform: "Windows",
+      kind: "installer",
+      label: "Windows installer (.exe)",
+    },
+  ],
+  [".msi", { platform: "Windows", kind: "msi", label: "Windows MSI (.msi)" }],
+  [
+    ".appimage",
+    { platform: "Linux", kind: "appimage", label: "Linux AppImage" },
+  ],
+  [".deb", { platform: "Linux", kind: "deb", label: "Linux DEB (.deb)" }],
+  [".rpm", { platform: "Linux", kind: "rpm", label: "Linux RPM (.rpm)" }],
+  [".apk", { platform: "Android", kind: "apk", label: "Android APK (.apk)" }],
+];
+
 function classify(fileName) {
   const lower = fileName.toLowerCase();
   // Detached minisign signatures are never downloadable installers — skip
   // them so a `mausVoice_x.x.x_x64-setup.exe.sig` isn't offered as a Windows
   // installer download.
   if (lower.endsWith(".sig")) return null;
-  if (lower.endsWith(".app.tar.gz"))
-    return { platform: "macOS", kind: "app", label: "macOS app archive" };
-  if (lower.endsWith(".dmg"))
-    return { platform: "macOS", kind: "dmg", label: "macOS DMG (.dmg)" };
-  if (lower.endsWith(".exe"))
-    return {
-      platform: "Windows",
-      kind: "installer",
-      label: "Windows installer (.exe)",
-    };
-  if (lower.endsWith(".msi"))
-    return { platform: "Windows", kind: "msi", label: "Windows MSI (.msi)" };
-  if (lower.endsWith(".appimage"))
-    return { platform: "Linux", kind: "appimage", label: "Linux AppImage" };
-  if (lower.endsWith(".deb"))
-    return { platform: "Linux", kind: "deb", label: "Linux DEB (.deb)" };
-  if (lower.endsWith(".rpm"))
-    return { platform: "Linux", kind: "rpm", label: "Linux RPM (.rpm)" };
-  if (lower.endsWith(".apk"))
-    return { platform: "Android", kind: "apk", label: "Android APK (.apk)" };
-  return null;
+  return (
+    INSTALLER_KINDS.find(([extension]) => lower.endsWith(extension))?.[1] ??
+    null
+  );
 }
 
 function markdownLink(label, url) {

@@ -18,7 +18,7 @@
     "dev": "tsc --watch",
     "clean": "rm -rf dist",
     "test": "vitest run",
-    "gen:vectors": "node scripts/gen-vectors.mjs",
+    "gen:vectors": "node --experimental-transform-types scripts/gen-vectors.mjs",
     "check-types": "tsc --noEmit",
     "lint": "prettier --check src && oxlint src"
   },

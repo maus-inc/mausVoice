@@ -14,25 +14,7 @@ import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-const compareCodeUnits = (a, b) => (a < b ? -1 : a > b ? 1 : 0); // NOSONAR S2871: canonical JSON needs UTF-16 code unit order, not locale order.
-
-export const canonicalize = (value) => {
-  if (value === null) return "null";
-  if (typeof value === "string") return JSON.stringify(value);
-  if (typeof value === "boolean") return value ? "true" : "false";
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new Error("non-finite number");
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map(canonicalize).join(",")}]`;
-  }
-  const keys = Object.keys(value).sort(compareCodeUnits);
-  const entries = keys.map(
-    (key) => `${JSON.stringify(key)}:${canonicalize(value[key])}`,
-  );
-  return `{${entries.join(",")}}`;
-};
+import { canonicalize, resolveSyncRecord } from "../src/index.ts";
 
 const hmacHex = (key, message) =>
   createHmac("sha256", Buffer.from(key, "utf8"))
@@ -348,49 +330,11 @@ const syncVectors = [
   },
 ];
 
-// expectedWinner is computed by the reference implementation below so the
+// expectedWinner is computed by the TypeScript reference implementation so the
 // vectors describe intent (the named scenario) while the value stays exact.
-const compareFreshness = (a, b) => {
-  if (a.updatedAt !== b.updatedAt) return a.updatedAt < b.updatedAt ? -1 : 1;
-  if (a.originDeviceId !== b.originDeviceId)
-    return a.originDeviceId < b.originDeviceId ? -1 : 1;
-  return 0;
-};
-
-const resolveAppendOnly = (existing, incoming) => {
-  if (incoming.deleted && !existing.deleted) return incoming;
-  if (existing.deleted && !incoming.deleted) return existing;
-  if (existing.deleted && incoming.deleted) {
-    return (incoming.deletionSeq ?? 0) > (existing.deletionSeq ?? 0)
-      ? incoming
-      : existing;
-  }
-  return existing;
-};
-
-const resolveLastWriteWins = (existing, incoming) => {
-  const freshness = compareFreshness(existing, incoming);
-  if (freshness !== 0) return freshness < 0 ? incoming : existing;
-  if (existing.deleted !== incoming.deleted)
-    return existing.deleted ? existing : incoming;
-  if ((incoming.originSeq ?? 0) !== (existing.originSeq ?? 0)) {
-    return (incoming.originSeq ?? 0) > (existing.originSeq ?? 0)
-      ? incoming
-      : existing;
-  }
-  return existing;
-};
-
-export const resolveRecord = (existing, incoming, policy) => {
-  if (existing === null || existing === undefined) return incoming;
-  if (incoming.id !== existing.id) return incoming;
-  return policy === "append_only"
-    ? resolveAppendOnly(existing, incoming)
-    : resolveLastWriteWins(existing, incoming);
-};
 
 for (const vector of syncVectors) {
-  vector.expectedWinner = resolveRecord(
+  vector.expectedWinner = resolveSyncRecord(
     vector.existing,
     vector.incoming,
     vector.policy,

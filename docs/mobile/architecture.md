@@ -51,7 +51,7 @@ Android talks HTTP directly through OkHttp. Pulling a Node SDK or the Rust sidec
 
 The wire contract lives in `packages/mobile-link/src/index.ts` and `packages/mobile-link/protocol/vectors.json`. Kotlin mirrors it in `core/LinkProtocol.kt` and `core/CanonicalJson.kt`. Both sides are tested against the same canonical message vectors, HMAC vectors and sync merge vectors. A field rename on one side fails a test instead of failing between two devices.
 
-The TypeScript package is the source of truth for the vectors. `packages/mobile-link/scripts/gen-vectors.mjs` regenerates them.
+The TypeScript package is the source of truth for the vectors. `pnpm --filter @maus-inc/mobile-link gen:vectors` regenerates them from the same codec and merge functions the runtime uses.
 
 ### D8. Link client with pinned TLS and per-device credentials
 
