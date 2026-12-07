@@ -1777,6 +1777,9 @@ const rewriteOutsideSpans = (
   return parts.join("");
 };
 
+const REGEX_SPECIALS = /[.*+?^${}()|[\]\\]/g;
+const REGEX_SPECIAL_REPLACEMENT = String.raw`\$&`;
+
 export const applyDictionaryCasing = (
   text: string,
   terms: readonly string[] | undefined,
@@ -1803,7 +1806,7 @@ export const applyDictionaryCasing = (
   // silently skipped.
   const termPattern = (term: string): RegExp =>
     new RegExp(
-      String.raw`(?<![\p{L}\p{N}])${term.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}(?![\p{L}\p{N}])`,
+      String.raw`(?<![\p{L}\p{N}])${term.replace(REGEX_SPECIALS, REGEX_SPECIAL_REPLACEMENT)}(?![\p{L}\p{N}])`,
       "giu",
     );
   const rewrite = (prose: string): string => {
