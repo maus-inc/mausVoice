@@ -105,7 +105,7 @@ export const normalizePhrase = (input: string): string =>
     // `toLowerCase` expands a dotted capital İ into `i` plus U+0307, which no
     // longer matches a plain `i` in a transcript under the `iu` flags. Map it to
     // `i` first so a phrase that contains İ still matches.
-    .replace(/\u0130/g, "i")
+    .replaceAll("\u0130", "i")
     .trim()
     .toLowerCase();
 
@@ -197,7 +197,7 @@ export const trimVoiceActivationPhrases = (
   stopPhrase: string,
 ): VoiceActivationTrim => {
   const text = transcript.normalize("NFC");
-  const matchText = text.replace(APOSTROPHES, "'").replace(/\u0130/g, "i");
+  const matchText = text.replace(APOSTROPHES, "'").replaceAll("\u0130", "i");
   const spans: Array<[number, number]> = [];
   let stopped = false;
   const stopPattern = phrasePattern(stopPhrase);
