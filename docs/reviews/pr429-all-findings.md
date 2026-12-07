@@ -3805,3 +3805,87 @@ If no arguments are passed, the behaviour is identical to `default()`.
 
 > **Maintainer reply:** Fixed. These were `BoundaryRig::new()` calls in tests, where `Default` means the same thing. `BoundaryRig` now defines its resting state once in `Default`, `new()` delegates to it, and the test sites use `BoundaryRig::default()`.
 
+
+## Rounds after the triage index: `a747860b` → `a05efaeb`
+
+These four came after the 199-entry index above, so they are recorded here rather
+than renumbered into it. Each was checked against the source before being
+accepted; where the reviewer's mechanism was wrong, that is said.
+
+### A. 🐛 `P2` — `packages/rust_gtk_pill/src/x11.rs`, `window_types`
+
+*Found by recording the pill, not by a reviewer.*
+
+`window_types` treated a null `data` pointer from `XGetWindowProperty` as a
+failed read. Xlib answers `Success` + `None` type + no items + null `data` for a
+property that was simply never set, so every application that had not set
+`_NET_WM_WINDOW_TYPE` came back `types_read == false` and was skipped by
+`cover_at`. No plain application window could ever be a boundary.
+
+Found by pointing the real `application_window_at` at a real X11 window: it
+answered `None` while every individual predicate in the walk answered true.
+Instrumenting the property read showed `status=0, nitems=0, data=null`.
+
+**Fixed** in `a747860b`. The reply rule is the named `type_read_failed`, the
+absent property is the empty list it always claimed to be, and the null pointer
+is guarded before the slice build and the free. Verified live on Xvfb: an
+untyped window and a `_NET_WM_WINDOW_TYPE_NORMAL` window answer an application
+cover; a `_NET_WM_WINDOW_TYPE_DESKTOP` window still answers a shell cover.
+
+### B. ✅ `P2` — `packages/rust_pill_shared/src/boundary.rs:1911`
+
+*CodeAnt, comment 7469024573.*
+
+A contact that ends cleared `painted_toward` in the same frame the measurement
+went to zero, while the depth spring still carried most of its value.
+
+The report's mechanism ("the one-sided contour dent disappears") is right but
+understates it: a zero side is not a wrong dent, it is no dent, so `influence`
+spent the surviving depth on nothing and the whole edge deformation went in one
+frame. `directional_scales` is symmetric under `x -> -x`, so the silhouette
+jumps without ever drawing on the wrong end.
+
+**Fixed** in `c6a342cb`, using the release threshold the report proposed. The
+latch is held while depth remains and released at
+`SIDE_CROSSOVER_RELEASE`; `a_contact_that_ends_eases_out_instead_of_snapping_out`
+fails on the old clause with `left: 0, right: 1` and also fails if the latch is
+never released.
+
+### C. ✅ `P2` — `packages/rust_macos_pill/src/app.rs` (CodeAnt nitpick 2)
+
+macOS cleared the boundary only in `on_reset_position`. GTK had been fixed to
+re-home on `stale_since_poll` in `1cb2a59`; macOS never was, so a display
+removed under the pill — `reconcile_display_layout` sets a new window origin
+from the system callback — or an idle clamp left the cached `boundary_window`
+deforming the pill from the old place until the next poll, up to 0.5 s.
+
+**Fixed** in `a05efaeb`, mirroring GTK's frame including the drag exclusion.
+`a_contact_is_only_stale_once_the_pill_moves_away_from_where_it_was_measured`
+covers the shared predicate, which had no test; both forced-`true` and
+forced-`false` mutants fail it.
+
+### D. ✅ `P2` — `packages/rust_macos_pill/src/draw.rs` and `packages/rust_windows_pill/src/draw.rs`, `paint_pill_attached`
+
+CodeAnt nitpick 3. Attached outlines (the flash, the long-press ring) carried
+only the monitor-crossing scale, so against a window they stayed on the laid-out
+rectangle while the body moved. At a full press the pressed edge travels
+`WINDOW_SQUEEZE` (6% of the pill, 7.2 px of 120) against the ring's own 2 px
+inset, so the ring visibly detached.
+
+The finding is real, and the code's comment was arguing for the wrong answer
+while `PillTransform`'s documentation said the opposite.
+
+**Fixed** in `a05efaeb` with the shared `outline_follows_body`, which maps the
+laid-out rectangle onto the body rectangle — exact for both sources without a
+per-source case. `an_attached_outline_lands_exactly_on_the_body_it_follows`
+composes the map back onto the body rect for rest, a pressed edge and a seam,
+and fails when the map is reduced to the old centre-only scale.
+
+### E. ✅ `P3` — `packages/rust_macos_pill/src/app.rs` (CodeAnt nitpick 1)
+
+`ResetPosition` and `ForgetPosition` clear `pointer_down` but nothing re-settles
+the cursor, and a tracking area does not fire again while the pointer stays on
+the pill, so the closed hand outlived the cancelled gesture until the user
+moved. Bounded (the next move fixes it) but the cursor described a drag that had
+already ended. **Fixed** in `a05efaeb`: both handlers re-settle from the
+pointer's real position.
