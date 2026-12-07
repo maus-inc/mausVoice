@@ -4126,6 +4126,7 @@ mod painted_deformation_tests {
              or every flick reads as a click"
         );
     }
+
     /// The mutation this catches: `clear_press_latches(state);` moved below
     /// `if !input::is_on_pill_at(state, x, y) {`.
     #[test]
