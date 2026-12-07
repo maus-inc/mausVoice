@@ -1908,6 +1908,10 @@ const correctChunks = (
   const chunks = splitIntoChunks(raw, findProtectedSpans(raw, dictionaryTerms));
   const joined = chunks
     .map((chunk, index) => {
+      // A protected token wider than the window has no place to cut, so the
+      // chunker emits it whole. It stays opaque here as well: the rules would
+      // scan it, and the point of the window is that no rule sees more than it.
+      if (chunk.indivisible) return chunk.text;
       const leadingLength = chunk.text.length - chunk.text.trimStart().length;
       const coreEnd = chunk.text.trimEnd().length;
       const leading = chunk.text.slice(0, leadingLength);

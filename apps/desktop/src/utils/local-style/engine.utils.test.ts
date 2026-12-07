@@ -586,6 +586,16 @@ describe("local style engine", () => {
     expect(text).toContain("- [ ] not an action");
   });
 
+  it("leaves a protected token wider than the window exactly as dictated", () => {
+    // The chunker emits a span wider than the window whole, and the correction
+    // layer has to leave it opaque for the window to mean anything: the rules
+    // otherwise scan the whole token in one pass.
+    const token = "`" + "um the value is ".repeat(1100) + "`";
+    const output = run(`um so ${token} and then we ship it`);
+    expect(output).toContain(token);
+    expect(output).not.toContain("um so");
+  });
+
   it("keeps an inline span whole across a chunk cut", () => {
     // The span opens just inside the window and closes just past it, so the
     // last space before the cut is the one between "um" and "blue". The cut
