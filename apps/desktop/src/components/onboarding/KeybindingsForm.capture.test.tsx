@@ -84,7 +84,7 @@ beforeEach(() => {
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   mocks.save.mockReset().mockImplementation(() => Promise.resolve());
   mocks.delete.mockReset().mockImplementation(() => Promise.resolve());
-  mocks.sync.mockReset().mockImplementation(() => Promise.resolve());
+  mocks.sync.mockReset().mockResolvedValue(true);
   mocks.error.mockReset();
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -341,8 +341,8 @@ it("resynchronizes a rollback after an earlier native sync was already in flight
   let finishSync!: () => void;
   mocks.sync.mockImplementationOnce(
     () =>
-      new Promise<void>((resolve) => {
-        finishSync = resolve;
+      new Promise<boolean>((resolve) => {
+        finishSync = () => resolve(true);
       }),
   );
   mocks.save

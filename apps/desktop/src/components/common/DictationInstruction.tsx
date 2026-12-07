@@ -1,14 +1,13 @@
-import { Button, Typography } from "@mui/material";
+import { Typography } from "@mui/material";
 import { Stack } from "@mui/system";
 import { FormattedMessage } from "react-intl";
-import { loadHotkeys } from "../../actions/hotkey.actions";
 import { produceAppState, useAppStore } from "../../store";
 import {
   DICTATE_HOTKEY,
   getHotkeyCombosForAction,
 } from "../../utils/keyboard.utils";
 import { HotkeyBadge } from "./HotkeyBadge";
-import { shortcutRetryButtonSx } from "./shortcut-retry.styles";
+import { ShortcutLoadStatus } from "./ShortcutLoadStatus";
 
 const openShortcuts = () =>
   produceAppState((draft) => {
@@ -28,31 +27,7 @@ export const DictationInstruction = ({
   });
 
   if (hotkeysStatus !== "success") {
-    return (
-      <Stack
-        direction="row"
-        spacing={1}
-        useFlexGap
-        sx={{ alignItems: "center", flexWrap: "wrap" }}
-      >
-        <Typography variant="body2" color="text.secondary" role="status">
-          {hotkeysStatus === "error" ? (
-            <FormattedMessage defaultMessage="Could not load shortcuts" />
-          ) : (
-            <FormattedMessage defaultMessage="Loading shortcuts" />
-          )}
-        </Typography>
-        {hotkeysStatus === "error" && (
-          <Button
-            size="small"
-            onClick={() => void loadHotkeys()}
-            sx={shortcutRetryButtonSx}
-          >
-            <FormattedMessage defaultMessage="Try again" />
-          </Button>
-        )}
-      </Stack>
-    );
+    return <ShortcutLoadStatus status={hotkeysStatus} />;
   }
 
   if (!firstCombo) {

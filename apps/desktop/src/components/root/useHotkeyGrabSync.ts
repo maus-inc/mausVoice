@@ -4,10 +4,12 @@ import { getAppState, useAppStore } from "../../store";
 import { getEffectiveStylingMode } from "../../utils/feature.utils";
 import {
   canRemoveRecordingGrabs,
+  canRestoreRecordingGrabs,
   canSyncLoadedHotkeys,
 } from "../../utils/hotkey-sync-readiness";
 import {
   removeRecordingGrabsFromNative,
+  restoreRecordingGrabsFromNative,
   syncHotkeyCombosToNative,
 } from "../../utils/keyboard.utils";
 import { getLocalDataClearGeneration } from "../../utils/local-data-write-gate";
@@ -16,18 +18,19 @@ import { getIsDictationUnlocked } from "../../utils/user.utils";
 // All inputs that decide which combinations the native listener grabs can
 // arrive in a different order. A successful empty list also needs a push.
 const hotkeyGrabFingerprint = (state: AppState): string => {
-  const hotkeyKey = Object.values(state.hotkeyById)
-    .map((hotkey) => `${hotkey.actionName}:${hotkey.keys.join("+")}`)
-    .sort((a, b) => a.localeCompare(b))
-    .join(",");
-  return [
-    state.hotkeyStrategy ?? "",
+  // Binding order matters: the bridge uses the first non-modifier combo for
+  // each action. Sorting here would miss a change to that primary shortcut.
+  return JSON.stringify([
+    state.hotkeyStrategy,
     state.settings.hotkeysStatus,
-    state.activeRecordingMode ?? "",
-    getIsDictationUnlocked(state) ? "1" : "0",
+    state.activeRecordingMode,
+    getIsDictationUnlocked(state),
     getEffectiveStylingMode(state),
-    hotkeyKey,
-  ].join("|");
+    Object.values(state.hotkeyById).map((hotkey) => [
+      hotkey.actionName,
+      hotkey.keys,
+    ]),
+  ]);
 };
 
 export const useHotkeyGrabSync = (isMainWindow: boolean): void => {
@@ -43,6 +46,22 @@ export const useHotkeyGrabSync = (isMainWindow: boolean): void => {
           if (shouldSync())
             console.warn("[AppSideEffects] hotkey sync failed", error);
         });
+      } else {
+        const shouldRestore = () =>
+          active &&
+          canRestoreRecordingGrabs(generation) &&
+          getAppState().settings.hotkeysStatus !== "success";
+        if (shouldRestore()) {
+          void restoreRecordingGrabsFromNative(shouldRestore).catch(
+            (error: unknown) => {
+              if (shouldRestore())
+                console.warn(
+                  "[AppSideEffects] recording grab restore failed",
+                  error,
+                );
+            },
+          );
+        }
       }
     };
 

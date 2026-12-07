@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import type { Hotkey } from "@maus-inc/types";
 import { showErrorSnackbar } from "../../actions/app.actions";
@@ -19,7 +20,7 @@ import {
   shortcutBaseline,
 } from "../../utils/hotkey-write-queue";
 import { beginLocalDataWrite } from "../../utils/local-data-write-gate";
-import { createLoadedHotkeySyncGuard } from "../../utils/hotkey-sync-readiness";
+import { createLoadedHotkeySyncScope } from "../../utils/hotkey-sync-readiness";
 import { syncHotkeyCombosToNative } from "../../utils/keyboard.utils";
 
 /**
@@ -42,11 +43,23 @@ import { syncHotkeyCombosToNative } from "../../utils/keyboard.utils";
  */
 export const useHotkeyPersistence = (actionName: string) => {
   const intl = useIntl();
+  const [activationFailed, setActivationFailed] = useState(false);
+  const [isActivating, setIsActivating] = useState(false);
+  const activationInFlight = useRef(false);
 
   const synchronizeSavedHotkeys = async () => {
+    const scope = createLoadedHotkeySyncScope();
     try {
-      await syncHotkeyCombosToNative(createLoadedHotkeySyncGuard());
+      const activated = await syncHotkeyCombosToNative(scope.shouldSync);
+      if (!activated && scope.hasAuthority()) {
+        throw new Error(
+          "Shortcut activation was deferred while shortcuts reloaded.",
+        );
+      }
+      if (scope.hasAuthority()) setActivationFailed(false);
     } catch (error) {
+      if (!scope.hasAuthority()) return;
+      setActivationFailed(true);
       console.error("Failed to synchronize hotkey", error);
       showErrorSnackbar(
         intl.formatMessage({
@@ -185,5 +198,27 @@ export const useHotkeyPersistence = (actionName: string) => {
     }
   };
 
-  return { saveKey, deleteHotkey };
+  const retryActivation = async () => {
+    if (
+      activationInFlight.current ||
+      useAppStore.getState().settings.hotkeysStatus !== "success"
+    )
+      return;
+    activationInFlight.current = true;
+    setIsActivating(true);
+    try {
+      await synchronizeSavedHotkeys();
+    } finally {
+      activationInFlight.current = false;
+      setIsActivating(false);
+    }
+  };
+
+  return {
+    saveKey,
+    deleteHotkey,
+    activationFailed,
+    isActivating,
+    retryActivation,
+  };
 };

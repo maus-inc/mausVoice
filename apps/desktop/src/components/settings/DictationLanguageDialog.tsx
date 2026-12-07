@@ -297,7 +297,7 @@ const saveLanguageDraft = async (
     saveInFlight.current ||
     hasConflict ||
     !hasDraft ||
-    getAppState().settings.hotkeysStatus === "error" ||
+    getAppState().settings.hotkeysStatus !== "success" ||
     rows.length === 0
   )
     return;
@@ -405,7 +405,7 @@ const LanguageHotkeyStatus = ({
       </Stack>
     );
   }
-  if (hotkeysStatus !== "error" && !hasDraft) {
+  if (hotkeysStatus !== "error" && (hotkeysStatus !== "success" || !hasDraft)) {
     return (
       <Typography variant="body2" color="text.secondary" role="status">
         <FormattedMessage defaultMessage="Loading shortcuts" />
@@ -646,7 +646,7 @@ export const DictationLanguageDialog = () => {
           variant="contained"
           onClick={() => void handleSave()}
           disabled={
-            isSaving || hasConflict || !hasDraft || hotkeysStatus === "error"
+            isSaving || hasConflict || !hasDraft || hotkeysStatus !== "success"
           }
           aria-busy={isSaving}
         >

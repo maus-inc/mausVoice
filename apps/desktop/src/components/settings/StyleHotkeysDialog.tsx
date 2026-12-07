@@ -12,16 +12,25 @@ import {
   Typography,
 } from "@mui/material";
 import type { Hotkey } from "@maus-inc/types";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import { loadHotkeys } from "../../actions/hotkey.actions";
 import { loadTones } from "../../actions/tone.actions";
 import { getHotkeyRepo } from "../../repos";
+import type { AppState } from "../../state/app.state";
 import { produceAppState, useAppStore } from "../../store";
 import { applyReplacedStyleHotkeys } from "../../utils/style-hotkey";
 import { createId } from "../../utils/id.utils";
-import { createLoadedHotkeySyncGuard } from "../../utils/hotkey-sync-readiness";
+import { createLoadedHotkeySyncScope } from "../../utils/hotkey-sync-readiness";
+import { getIntl } from "../../i18n/intl";
 import { enqueueHotkeyWrite } from "../../utils/hotkey-write-queue";
 import { withLocalDataWrite } from "../../utils/local-data-write-gate";
 import {
@@ -55,6 +64,14 @@ const snapshotStyleHotkeys = (): Hotkey[] =>
       hotkey.actionName.startsWith(SWITCH_TO_STYLE_HOTKEY_PREFIX),
     )
     .map((hotkey) => ({ ...hotkey, keys: [...hotkey.keys] }));
+
+const stateWithStyleSnapshot = (
+  state: AppState,
+  snapshot: Hotkey[],
+): AppState => ({
+  ...state,
+  hotkeyById: Object.fromEntries(snapshot.map((hotkey) => [hotkey.id, hotkey])),
+});
 
 const styleRowKeys = (row: StyleHotkeyRow): string[] => row.keys;
 const styleRowLabel = (row: StyleHotkeyRow): ShortcutConflictLabel => ({
@@ -154,12 +171,17 @@ const useStyleHotkeysLoadState = (
   };
 };
 
+const sortedStyleTones = (toneById: AppState["toneById"]) =>
+  Object.values(toneById)
+    .filter((tone) => !tone.isDeprecated)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+
 const buildDraftRows = (
   tones: Array<{ id: string; name: string }>,
   currentRows: StyleHotkeyRow[],
   editedToneIds: ReadonlySet<string>,
+  state: AppState = useAppStore.getState(),
 ): StyleHotkeyRow[] => {
-  const state = useAppStore.getState();
   const currentByToneId = new Map(
     currentRows.map((row) => [row.toneId, row] as const),
   );
@@ -180,18 +202,18 @@ const buildDraftRows = (
 
 const useStyleHotkeyDraft = (open: boolean) => {
   const toneById = useAppStore((state) => state.toneById);
-  const tones = useMemo(
-    () =>
-      Object.values(toneById)
-        .filter((tone) => !tone.isDeprecated)
-        .sort((a, b) => a.sortOrder - b.sortOrder),
-    [toneById],
-  );
+  const isRecordingHotkey = useAppStore((state) => state.isRecordingHotkey);
+  const tones = useMemo(() => sortedStyleTones(toneById), [toneById]);
   const [rows, setRows] = useState<StyleHotkeyRow[]>([]);
   // The style group as it was read when the dialog opened. Native compares it
   // against the group it is about to replace, so a shortcut another dialog
   // saved meanwhile is reported instead of being deleted here.
-  const [snapshot, setSnapshot] = useState<Hotkey[]>([]);
+  const [snapshot, setSnapshotState] = useState<Hotkey[]>([]);
+  const snapshotRef = useRef<Hotkey[]>([]);
+  const setSnapshot = useCallback((next: Hotkey[]) => {
+    snapshotRef.current = next;
+    setSnapshotState(next);
+  }, []);
   const [isSaving, setIsSaving] = useState(false);
   const [hasHotkeySnapshot, setHasHotkeySnapshot] = useState(false);
   const recoveryPending = useRef(false);
@@ -211,17 +233,24 @@ const useStyleHotkeyDraft = (open: boolean) => {
     // newly opened dialog. Do not build a draft from it until loading succeeds.
     if (!hotkeysLoaded || recoveryPending.current) return;
     // A focused recorder is already an edit, even before its first key. Keep
-    // both the visible rows and their original compare-and-swap baseline.
-    if (hasHotkeySnapshot && useAppStore.getState().isRecordingHotkey) return;
-    if (editedToneIds.current.size === 0) {
-      setSnapshot(snapshotStyleHotkeys());
-    }
-    setRows((current) => buildDraftRows(tones, current, editedToneIds.current));
+    // its rows and baseline until recording ends, then apply deferred changes.
+    if (hasHotkeySnapshot && isRecordingHotkey) return;
+    const baseline =
+      editedToneIds.current.size === 0
+        ? snapshotStyleHotkeys()
+        : snapshotRef.current;
+    if (editedToneIds.current.size === 0) setSnapshot(baseline);
+    const baselineState = stateWithStyleSnapshot(
+      useAppStore.getState(),
+      baseline,
+    );
+    setRows((current) =>
+      buildDraftRows(tones, current, editedToneIds.current, baselineState),
+    );
     setHasHotkeySnapshot(true);
-    // Snapshot persisted shortcuts when the dialog opens, the tone list
-    // changes, or hotkeys finish loading. `editedToneIds` preserves both
-    // edited rows and the starting snapshot for conflict detection.
-  }, [open, tones, hotkeysLoaded]);
+    // Once edited, even newly arrived unedited rows must use the preserved CAS
+    // baseline, not a newer optimistic store value that may never reach disk.
+  }, [open, tones, hotkeysLoaded, isRecordingHotkey, setSnapshot]);
 
   const updateRow = (toneId: string, keys: string[]) => {
     editedToneIds.current.add(toneId);
@@ -235,9 +264,7 @@ const useStyleHotkeyDraft = (open: boolean) => {
   const resetDraft = () => {
     recoveryPending.current = false;
     editedToneIds.current.clear();
-    const currentTones = Object.values(useAppStore.getState().toneById)
-      .filter((tone) => !tone.isDeprecated)
-      .sort((a, b) => a.sortOrder - b.sortOrder);
+    const currentTones = sortedStyleTones(useAppStore.getState().toneById);
     setSnapshot(snapshotStyleHotkeys());
     setRows(buildDraftRows(currentTones, [], editedToneIds.current));
     setHasHotkeySnapshot(true);
@@ -255,6 +282,7 @@ const useStyleHotkeyDraft = (open: boolean) => {
     saveInFlight,
     hasLoadError,
     isInitialLoading,
+    hotkeysLoaded,
     retryLoad,
   };
 };
@@ -287,20 +315,29 @@ const saveStyleHotkeyDraft = async (
     hasConflict ||
     isInitialLoading ||
     hasLoadError ||
-    useAppStore.getState().settings.hotkeysStatus === "error"
+    useAppStore.getState().settings.hotkeysStatus !== "success"
   )
     return;
   saveInFlight.current = true;
   setIsSaving(true);
+  const syncScope = createLoadedHotkeySyncScope();
   try {
     const state = useAppStore.getState();
     const prefix = SWITCH_TO_STYLE_HOTKEY_PREFIX;
     const existingIdByActionName = new Map(
-      Object.values(state.hotkeyById)
-        .filter((hotkey) => hotkey.actionName.startsWith(prefix))
-        .map((hotkey) => [hotkey.actionName, hotkey.id]),
+      snapshot.map((hotkey) => [hotkey.actionName, hotkey.id]),
     );
-    const next = rows
+    // Save can be invoked while a recorder still owns focus, before its
+    // deferred tone refresh runs. Preserve the displayed draft and fill newly
+    // arrived styles from the same CAS baseline, not an optimistic live map.
+    const snapshotState = stateWithStyleSnapshot(state, snapshot);
+    const completeRows = buildDraftRows(
+      sortedStyleTones(state.toneById),
+      rows,
+      new Set(rows.map((row) => row.toneId)),
+      snapshotState,
+    );
+    const next = completeRows
       .filter((row) => row.keys.length > 0)
       .map((row): Hotkey => ({
         id: existingIdByActionName.get(row.actionName) ?? createId(),
@@ -327,9 +364,18 @@ const saveStyleHotkeyDraft = async (
     setSnapshot(saved.map((hotkey) => ({ ...hotkey, keys: [...hotkey.keys] })));
 
     try {
-      await syncHotkeyCombosToNative(createLoadedHotkeySyncGuard());
+      const activated = await syncHotkeyCombosToNative(syncScope.shouldSync);
+      if (!activated && syncScope.hasAuthority()) {
+        showErrorSnackbar(
+          getIntl().formatMessage({
+            defaultMessage:
+              "Could not activate the current hotkey. Please try again.",
+          }),
+        );
+        return;
+      }
     } catch (error) {
-      showErrorSnackbar(error);
+      if (syncScope.hasAuthority()) showErrorSnackbar(error);
       return;
     }
     dismissStyleHotkeys();
@@ -509,6 +555,7 @@ export const StyleHotkeysDialog = () => {
     saveInFlight,
     hasLoadError,
     isInitialLoading,
+    hotkeysLoaded,
     retryLoad,
   } = draft;
   const { hasConflict, reloading, reloadFailed, markConflict, reload } =
@@ -585,6 +632,11 @@ export const StyleHotkeysDialog = () => {
             hasLoadError={hasLoadError}
             retryLoad={retryLoad}
           />
+          {!hotkeysLoaded && !hasLoadError && !isInitialLoading && (
+            <Typography variant="body2" color="text.secondary" role="status">
+              <FormattedMessage defaultMessage="Loading shortcuts" />
+            </Typography>
+          )}
           <StyleHotkeyRows
             rows={rows}
             updateRow={updateRow}
@@ -603,7 +655,13 @@ export const StyleHotkeysDialog = () => {
         <Button
           variant="contained"
           onClick={() => void save()}
-          disabled={isSaving || hasConflict || isInitialLoading || hasLoadError}
+          disabled={
+            isSaving ||
+            hasConflict ||
+            isInitialLoading ||
+            hasLoadError ||
+            !hotkeysLoaded
+          }
           aria-busy={isSaving || undefined}
         >
           {isSaving ? (

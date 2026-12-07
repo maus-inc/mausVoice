@@ -102,7 +102,7 @@ beforeEach(() => {
   mocks.remove.mockReset().mockImplementation(() => Promise.resolve());
   mocks.list.mockReset().mockImplementation(() => Promise.resolve([]));
   mocks.replace.mockReset().mockImplementation(() => Promise.resolve());
-  mocks.sync.mockReset().mockImplementation(() => Promise.resolve());
+  mocks.sync.mockReset().mockResolvedValue(true);
   mocks.error.mockReset();
 });
 
@@ -495,3 +495,23 @@ it("does not replace an in-flight optimistic edit with an older read", async () 
     cleanup();
   }
 });
+
+it.each(["save", "delete"] as const)(
+  "reports a committed %s when native activation was skipped",
+  async (operation) => {
+    seed([{ id: "h1", keys: ["KeyA"] }]);
+    mocks.sync.mockResolvedValueOnce(false);
+    const { api, cleanup } = mountApi("dictate");
+    try {
+      await act(async () => {
+        if (operation === "save") await api.current?.saveKey("h1", ["KeyB"]);
+        else await api.current?.deleteHotkey("h1");
+      });
+      expect(mocks.error).toHaveBeenCalledWith(
+        "Could not activate the current hotkey. Please try again.",
+      );
+    } finally {
+      cleanup();
+    }
+  },
+);

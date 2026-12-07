@@ -62,8 +62,12 @@ snapshot, an outdated preference, or a keycap raster choosing the wrong label.
    own best-effort synchronization is detached and also main-window-only.
    Automatic requests and post-save syncs recheck readiness, main-window ownership
    and the clear generation when the native queue runs and between its two
-   commands. An already dispatched native command cannot be cancelled; a later
-   successful snapshot queues a fresh sync.
+   commands. They also compare the actual native payload and strategy after each
+   IPC, so a newer successful snapshot cannot make an old in-flight push look
+   current. Binding order is part of the subscription fingerprint because the
+   bridge selects the first eligible chord for each action. An already dispatched
+   native command cannot be cancelled; a later successful snapshot queues a fresh
+   sync.
    If recording stops while a read is pending or failed, a removal-only task
    uses the idle payloads saved with the last native pushes, not the incomplete
    store. Listener and compositor payloads are tracked separately because one
@@ -73,7 +77,13 @@ snapshot, an outdated preference, or a keycap raster choosing the wrong label.
    them. If a native push rejects, its outcome
    can be partial or unknown, so cleanup for that target conservatively removes
    all its grabs until a successful complete refresh restores the normal set.
-   A native activation failure is reported without discarding loaded bindings.
+   If a new take starts while an idle cleanup is already in flight, a queued
+   restoration can reapply the last *confirmed* recording payload from the same
+   clear generation and strategy, even if the refresh later fails. It never
+   constructs a recording payload from an incomplete map or revives one across
+   a clear. If no previously confirmed recording payload exists, restoration
+   cannot guarantee a grab until a complete snapshot is synchronized. A native
+   activation failure is reported without discarding loaded bindings.
 8. `RootSideEffects` starts dictionary, tones, application targets, tools and
    other background work after the router mounts. These are not added to the
    shortcut gate. Dashboard keycap prewarming schedules worker-only raster work
@@ -108,10 +118,24 @@ Both editors retain a rejected draft and disable saving until the user explicitl
 reloads the current shortcut group. A failed, superseded, or late reload cannot
 replace a draft from a different dialog session. Dictation language changes may
 already have committed before a shortcut conflict, and the warning says so. If
-native activation fails after a group transaction commits, retry compares
-against that committed group; a later change still produces a conflict. Starting
-a shortcut recorder also preserves its focus and original comparison baseline
-through a refresh, even before the first key is pressed.
+native activation fails or a readiness guard skips any required native command
+after a group transaction commits, retry compares against that committed group;
+a later change still produces a conflict. Saving is disabled while shortcuts
+are loading, without discarding the draft, and a refresh that starts after Save
+is reported without waiting for the refresh inside the write queue. The quick
+assistant shortcut editors hide their controls while shortcuts are unready and
+keep an activation warning and retry action if their own saved change could not
+be activated. An interrupted quick recorder releases its focus guard; an already
+committed edit remains available for activation retry. The feature-release
+practice page also hides its shortcut while a refresh is unresolved. Preview and
+local-clear ownership still suppress native pushes.
+
+Starting a shortcut recorder also preserves its focus and original comparison
+baseline through a refresh, even before the first key is pressed. Tone changes
+that arrive while recording are applied when recording ends; Save while still
+focused completes the rows from the current tone list and the same shortcut
+comparison snapshot. When the draft has been edited, newly visible rows also
+use that baseline rather than a newer optimistic shortcut that may not persist.
 
 ## Verification
 

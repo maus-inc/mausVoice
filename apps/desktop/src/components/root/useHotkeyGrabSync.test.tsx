@@ -159,6 +159,26 @@ describe("native hotkey grab synchronization", () => {
     expect(current?.()).toBe(false);
   });
 
+  it("resyncs when reordered bindings change a compositor action's primary chord", () => {
+    update((draft) => {
+      draft.hotkeyStrategy = "bridge";
+      draft.settings.hotkeysStatus = "success";
+      draft.hotkeyById = {
+        first: { id: "first", actionName: "dictate", keys: ["KeyA"] },
+        second: { id: "second", actionName: "dictate", keys: ["KeyB"] },
+      };
+    });
+    render();
+    expect(mocks.sync).toHaveBeenCalledOnce();
+    update((draft) => {
+      draft.hotkeyById = {
+        second: draft.hotkeyById.second,
+        first: draft.hotkeyById.first,
+      };
+    });
+    expect(mocks.sync).toHaveBeenCalledTimes(2);
+  });
+
   it("never pushes process-global grabs from another window", () => {
     update((draft) => {
       draft.hotkeyStrategy = "listener";

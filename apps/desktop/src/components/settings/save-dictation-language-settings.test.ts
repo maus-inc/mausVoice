@@ -67,7 +67,7 @@ beforeEach(() => {
   });
   mocks.list.mockResolvedValue([oldPrimary, secondDictation, oldAdditional]);
   mocks.replaceGroup.mockResolvedValue(undefined);
-  mocks.sync.mockResolvedValue(undefined);
+  mocks.sync.mockResolvedValue(true);
 });
 
 it("asserts the group the dialog opened with, not a reread taken at save", async () => {

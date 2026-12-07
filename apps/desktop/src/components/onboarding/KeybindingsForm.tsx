@@ -10,7 +10,7 @@ import { getAppState, produceAppState, useAppStore } from "../../store";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { upsertHotkey } from "../../utils/app.utils";
 import { createId } from "../../utils/id.utils";
-import { createLoadedHotkeySyncGuard } from "../../utils/hotkey-sync-readiness";
+import { createLoadedHotkeySyncScope } from "../../utils/hotkey-sync-readiness";
 import {
   beginOnboardingHotkeyWrite,
   enqueueHotkeyWrite,
@@ -66,6 +66,27 @@ const rollbackHotkey = (
     }
   }, lease);
   return rolledBack;
+};
+
+const syncOnboardingHotkeys = async (intl: ReturnType<typeof useIntl>) => {
+  const scope = createLoadedHotkeySyncScope();
+  try {
+    const activated = await syncHotkeyCombosToNative(scope.shouldSync);
+    if (!activated && scope.hasAuthority()) {
+      throw new Error(
+        "Shortcut activation was deferred while shortcuts reloaded.",
+      );
+    }
+  } catch (error) {
+    if (!scope.hasAuthority()) return;
+    console.error("Failed to synchronize hotkey", error);
+    showErrorSnackbar(
+      intl.formatMessage({
+        defaultMessage:
+          "Could not activate the current hotkey. Please try again.",
+      }),
+    );
+  }
 };
 
 export const KeybindingsForm = () => {
@@ -189,17 +210,7 @@ export const KeybindingsForm = () => {
           finishOnboardingHotkeyWrite(newValue.id);
         }
         if (takeOnboardingSyncNeeded()) {
-          try {
-            await syncHotkeyCombosToNative(createLoadedHotkeySyncGuard());
-          } catch (error) {
-            console.error("Failed to synchronize hotkey", error);
-            showErrorSnackbar(
-              intl.formatMessage({
-                defaultMessage:
-                  "Could not activate the current hotkey. Please try again.",
-              }),
-            );
-          }
+          await syncOnboardingHotkeys(intl);
         }
       } finally {
         releaseWrite();

@@ -4,7 +4,7 @@ import { setPreferredLanguage } from "../../actions/user.actions";
 import { getHotkeyRepo } from "../../repos";
 import { getAppState, produceAppState } from "../../store";
 import { createId } from "../../utils/id.utils";
-import { createLoadedHotkeySyncGuard } from "../../utils/hotkey-sync-readiness";
+import { createLoadedHotkeySyncScope } from "../../utils/hotkey-sync-readiness";
 import {
   enqueueHotkeyWrite,
   optimisticHotkeyRevision,
@@ -138,6 +138,7 @@ export const saveDictationLanguageSettings = async (
   const additionalRevision = optimisticHotkeyRevision(
     ADDITIONAL_LANGUAGE_HOTKEY_PREFIX,
   );
+  const syncScope = createLoadedHotkeySyncScope();
 
   await withLocalDataWrite((lease) =>
     enqueueHotkeyWrite(async () => {
@@ -227,9 +228,16 @@ export const saveDictationLanguageSettings = async (
         lease,
       );
       try {
-        await syncHotkeyCombosToNative(createLoadedHotkeySyncGuard());
+        const activated = await syncHotkeyCombosToNative(syncScope.shouldSync);
+        if (!activated && syncScope.hasAuthority()) {
+          throw new Error(
+            "Shortcut activation was deferred while shortcuts reloaded.",
+          );
+        }
       } catch (error) {
-        throw new DictationHotkeyActivationError(saved, error);
+        if (syncScope.hasAuthority()) {
+          throw new DictationHotkeyActivationError(saved, error);
+        }
       }
     }),
   );

@@ -64,7 +64,7 @@ beforeEach(() => {
   mocks.load.mockReset().mockResolvedValue(true);
   mocks.replace.mockReset().mockResolvedValue([]);
   mocks.saveLanguages.mockReset().mockResolvedValue(undefined);
-  mocks.sync.mockReset().mockResolvedValue(undefined);
+  mocks.sync.mockReset().mockResolvedValue(true);
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -183,6 +183,128 @@ it("keeps the active style recorder's baseline when a refresh succeeds", async (
     [expect.objectContaining({ keys: ["KeyC"] })],
     expect.any(Object),
     [original],
+  );
+});
+
+it("applies deferred style changes after recording without losing the captured shortcut", async () => {
+  const first = hotkey("switch-to-style:test", ["KeyA"]);
+  const second = {
+    id: "second",
+    actionName: "switch-to-style:new",
+    keys: ["KeyB"],
+  };
+  produceAppState((draft) => {
+    draft.settings.styleHotkeysDialogOpen = true;
+    draft.settings.hotkeysStatus = "success";
+    draft.tones.status = "success";
+    draft.hotkeyById.stored = first;
+    draft.hotkeyById.second = second;
+    draft.toneById.test = {
+      id: "test",
+      name: "Concise",
+      sortOrder: 1,
+      isDeprecated: false,
+    } as (typeof draft.toneById)[string];
+  });
+  render(<StyleHotkeysDialog />);
+  const recorder = document.querySelector<HTMLElement>(
+    '[aria-label="Shortcut for Concise"]',
+  );
+  if (!recorder) throw new Error("Missing style recorder");
+  act(() => recorder.focus());
+  act(() => {
+    produceAppState((draft) => {
+      draft.toneById.new = {
+        id: "new",
+        name: "Detailed",
+        sortOrder: 2,
+        isDeprecated: false,
+      } as (typeof draft.toneById)[string];
+    });
+  });
+  expect(document.activeElement).toBe(recorder);
+  expect(getAppState().isRecordingHotkey).toBe(true);
+  act(() => {
+    produceAppState((draft) => {
+      draft.keysHeld = ["KeyC"];
+    });
+  });
+  act(() => {
+    produceAppState((draft) => {
+      draft.keysHeld = [];
+    });
+  });
+  expect(getAppState().isRecordingHotkey).toBe(false);
+  expect(
+    document.querySelector('[aria-label="Shortcut for Detailed"]'),
+  ).not.toBeNull();
+  await act(async () => button("Save").click());
+  expect(mocks.replace).toHaveBeenCalledWith(
+    "switch-to-style:",
+    [
+      expect.objectContaining({ actionName: first.actionName, keys: ["KeyC"] }),
+      expect.objectContaining({
+        actionName: second.actionName,
+        keys: ["KeyB"],
+      }),
+    ],
+    expect.any(Object),
+    [first, second],
+  );
+});
+
+it("includes deferred style changes when Save is invoked while recording", async () => {
+  const first = hotkey("switch-to-style:test", ["KeyA"]);
+  const second = {
+    id: "second",
+    actionName: "switch-to-style:new",
+    keys: ["KeyB"],
+  };
+  produceAppState((draft) => {
+    draft.settings.styleHotkeysDialogOpen = true;
+    draft.settings.hotkeysStatus = "success";
+    draft.tones.status = "success";
+    draft.hotkeyById.stored = first;
+    draft.hotkeyById.second = second;
+    draft.toneById.test = {
+      id: "test",
+      name: "Concise",
+      sortOrder: 1,
+      isDeprecated: false,
+    } as (typeof draft.toneById)[string];
+  });
+  render(<StyleHotkeysDialog />);
+  const recorder = document.querySelector<HTMLElement>(
+    '[aria-label="Shortcut for Concise"]',
+  );
+  if (!recorder) throw new Error("Missing style recorder");
+  act(() => recorder.focus());
+  act(() => {
+    produceAppState((draft) => {
+      // A newer in-memory value is not part of the draft's CAS baseline.
+      draft.hotkeyById.second.keys = ["KeyN"];
+      draft.toneById.new = {
+        id: "new",
+        name: "Detailed",
+        sortOrder: 2,
+        isDeprecated: false,
+      } as (typeof draft.toneById)[string];
+    });
+  });
+  expect(getAppState().hotkeyById.second.keys).toEqual(["KeyN"]);
+  expect(getAppState().isRecordingHotkey).toBe(true);
+  await act(async () => button("Save").click());
+  expect(mocks.replace).toHaveBeenCalledWith(
+    "switch-to-style:",
+    [
+      expect.objectContaining({ actionName: first.actionName, keys: ["KeyA"] }),
+      expect.objectContaining({
+        actionName: second.actionName,
+        keys: ["KeyB"],
+      }),
+    ],
+    expect.any(Object),
+    [first, second],
   );
 });
 
@@ -553,24 +675,44 @@ it("retries a language activation failure against the group that already committ
   );
 });
 
-it("does not let a late conflict reload replace a newly opened language draft", async () => {
+it("does not let a closed dialog's reload interfere with a reopened dialog's reload", async () => {
   const original = hotkey("dictate", ["KeyA"]);
   const newer = hotkey("dictate", ["KeyC"]);
+  const fresh = hotkey("dictate", ["KeyD"]);
   let finishOldReload: () => void = () => {
-    throw new Error("Reload did not start");
+    throw new Error("Old reload did not start");
   };
-  mocks.saveLanguages.mockRejectedValueOnce(
-    new Error("DICTATION_HOTKEYS_CHANGED"),
-  );
-  mocks.load.mockImplementationOnce(
-    () =>
-      new Promise<boolean>((resolve) => {
-        produceAppState((draft) => {
-          draft.settings.hotkeysStatus = "loading";
-        });
-        finishOldReload = () => resolve(false);
-      }),
-  );
+  let finishNewReload: () => void = () => {
+    throw new Error("New reload did not start");
+  };
+  mocks.saveLanguages
+    .mockRejectedValueOnce(new Error("DICTATION_HOTKEYS_CHANGED"))
+    .mockRejectedValueOnce(new Error("DICTATION_HOTKEYS_CHANGED"));
+  mocks.load
+    .mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          produceAppState((draft) => {
+            draft.settings.hotkeysStatus = "loading";
+          });
+          finishOldReload = () => resolve(false);
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          produceAppState((draft) => {
+            draft.settings.hotkeysStatus = "loading";
+          });
+          finishNewReload = () => {
+            produceAppState((draft) => {
+              draft.hotkeyById.stored = fresh;
+              draft.settings.hotkeysStatus = "success";
+            });
+            resolve(true);
+          };
+        }),
+    );
   produceAppState((draft) => {
     draft.settings.dictationLanguageDialogOpen = true;
     draft.settings.hotkeysStatus = "success";
@@ -581,30 +723,42 @@ it("does not let a late conflict reload replace a newly opened language draft", 
   await act(async () => button("Save").click());
   act(() => button("Reload shortcuts").click());
   act(() => button("Cancel").click());
-  act(() => {
+  act(() =>
     produceAppState((draft) => {
       draft.hotkeyById.stored = newer;
       draft.settings.hotkeysStatus = "success";
       draft.settings.dictationLanguageDialogOpen = true;
-    });
-  });
+    }),
+  );
   act(() => button("Add language").click());
+  await act(async () => button("Save").click());
+  expect(document.body.textContent).toContain("Shortcuts changed elsewhere.");
+  act(() => button("Reload shortcuts").click());
+  expect(button("Reload shortcuts").disabled).toBe(true);
   await act(async () => finishOldReload());
+  expect(button("Reload shortcuts").disabled).toBe(true);
+  expect(button("Save").disabled).toBe(true);
+  expect(document.body.textContent).not.toContain("Could not load shortcuts");
   expect(
     document.querySelector('[aria-label="Hotkey for language 1"]')?.textContent,
   ).toContain("C");
   expect(
     document.querySelector('[aria-label="Hotkey for language 2"]'),
   ).not.toBeNull();
-  expect(document.body.textContent).not.toContain(
-    "Shortcuts changed elsewhere.",
-  );
+  await act(async () => finishNewReload());
+  expect(
+    document.querySelector('[aria-label="Hotkey for language 1"]')?.textContent,
+  ).toContain("D");
+  expect(
+    document.querySelector('[aria-label="Hotkey for language 2"]'),
+  ).toBeNull();
+  expect(button("Save").disabled).toBe(false);
   await act(async () => button("Save").click());
   expect(mocks.saveLanguages).toHaveBeenLastCalledWith(
-    [expect.objectContaining({ hotkeyKeys: ["KeyC"] }), expect.any(Object)],
+    [expect.objectContaining({ hotkeyKeys: ["KeyD"] })],
     expect.any(String),
     expect.any(String),
-    [newer],
+    [fresh],
   );
 });
 
@@ -779,4 +933,199 @@ it("refreshes an untouched language draft after the new snapshot arrives", () =>
   expect(
     document.querySelector('[aria-label="Hotkey for language 1"]')?.textContent,
   ).toContain("B");
+});
+
+it("fills styles arriving during a recording from the edited draft's baseline after blur", async () => {
+  const first = hotkey("switch-to-style:test", ["KeyA"]);
+  const second = {
+    id: "second",
+    actionName: "switch-to-style:new",
+    keys: ["KeyB"],
+  };
+  produceAppState((draft) => {
+    draft.settings.styleHotkeysDialogOpen = true;
+    draft.settings.hotkeysStatus = "success";
+    draft.tones.status = "success";
+    draft.hotkeyById.stored = first;
+    draft.hotkeyById.second = second;
+    draft.toneById.test = {
+      id: "test",
+      name: "Concise",
+      sortOrder: 1,
+      isDeprecated: false,
+    } as (typeof draft.toneById)[string];
+  });
+  render(<StyleHotkeysDialog />);
+  const recorder = document.querySelector<HTMLElement>(
+    '[aria-label="Shortcut for Concise"]',
+  );
+  if (!recorder) throw new Error("Missing style recorder");
+  act(() => recorder.focus());
+  act(() =>
+    produceAppState((draft) => {
+      draft.hotkeyById.second.keys = ["KeyN"];
+      draft.toneById.new = {
+        id: "new",
+        name: "Detailed",
+        sortOrder: 2,
+        isDeprecated: false,
+      } as (typeof draft.toneById)[string];
+      draft.keysHeld = ["KeyC"];
+    }),
+  );
+  act(() =>
+    produceAppState((draft) => {
+      draft.keysHeld = [];
+    }),
+  );
+  expect(
+    document.querySelector('[aria-label="Shortcut for Detailed"]')?.textContent,
+  ).toContain("B");
+  await act(async () => button("Save").click());
+  expect(mocks.replace).toHaveBeenCalledWith(
+    "switch-to-style:",
+    [
+      expect.objectContaining({ actionName: first.actionName, keys: ["KeyC"] }),
+      second,
+    ],
+    expect.any(Object),
+    [first, second],
+  );
+});
+
+it.each(["language", "style"] as const)(
+  "keeps an edited %s draft visible but prevents Save during a shortcut refresh",
+  async (kind) => {
+    produceAppState((draft) => {
+      draft.settings.hotkeysStatus = "success";
+      draft.tones.status = "success";
+      if (kind === "language") {
+        draft.settings.dictationLanguageDialogOpen = true;
+        draft.hotkeyById.stored = hotkey("dictate", ["KeyA"]);
+      } else {
+        draft.settings.styleHotkeysDialogOpen = true;
+        draft.hotkeyById.stored = hotkey("switch-to-style:test", ["KeyA"]);
+        draft.toneById.test = {
+          id: "test",
+          name: "Concise",
+          sortOrder: 1,
+          isDeprecated: false,
+        } as (typeof draft.toneById)[string];
+      }
+    });
+    render(
+      kind === "language" ? (
+        <DictationLanguageDialog />
+      ) : (
+        <StyleHotkeysDialog />
+      ),
+    );
+    if (kind === "language") act(() => button("Add language").click());
+    else
+      act(() =>
+        document
+          .querySelector<HTMLButtonElement>('[aria-label="Clear style hotkey"]')
+          ?.click(),
+      );
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "loading";
+      }),
+    );
+    expect(button("Save").disabled).toBe(true);
+    expect(document.body.textContent).toContain("Loading shortcuts");
+    if (kind === "language")
+      expect(
+        document.querySelector('[aria-label="Hotkey for language 2"]'),
+      ).not.toBeNull();
+    else
+      expect(
+        document.querySelector('[aria-label="Shortcut for Concise"]'),
+      ).not.toBeNull();
+    await act(async () => button("Save").click());
+    expect(
+      kind === "language" ? mocks.saveLanguages : mocks.replace,
+    ).not.toHaveBeenCalled();
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "success";
+      }),
+    );
+    expect(button("Save").disabled).toBe(false);
+    await act(async () => button("Save").click());
+    if (kind === "language")
+      expect(mocks.saveLanguages).toHaveBeenCalledWith(
+        expect.arrayContaining([expect.any(Object), expect.any(Object)]),
+        expect.any(String),
+        expect.any(String),
+        expect.any(Array),
+      );
+    else
+      expect(mocks.replace).toHaveBeenCalledWith(
+        "switch-to-style:",
+        [],
+        expect.any(Object),
+        expect.any(Array),
+      );
+  },
+);
+
+it("applies renamed and deleted tones after a recorder blurs without capturing a key", async () => {
+  const first = hotkey("switch-to-style:test", ["KeyA"]);
+  const second = {
+    id: "second",
+    actionName: "switch-to-style:gone",
+    keys: ["KeyB"],
+  };
+  produceAppState((draft) => {
+    draft.settings.styleHotkeysDialogOpen = true;
+    draft.settings.hotkeysStatus = "success";
+    draft.tones.status = "success";
+    draft.hotkeyById.stored = first;
+    draft.hotkeyById.second = second;
+    draft.toneById.test = {
+      id: "test",
+      name: "Concise",
+      sortOrder: 1,
+      isDeprecated: false,
+    } as (typeof draft.toneById)[string];
+    draft.toneById.gone = {
+      id: "gone",
+      name: "Removed",
+      sortOrder: 2,
+      isDeprecated: false,
+    } as (typeof draft.toneById)[string];
+  });
+  render(<StyleHotkeysDialog />);
+  const recorder = document.querySelector<HTMLElement>(
+    '[aria-label="Shortcut for Concise"]',
+  );
+  if (!recorder) throw new Error("Missing style recorder");
+  act(() => recorder.focus());
+  act(() =>
+    produceAppState((draft) => {
+      draft.toneById.test.name = "Renamed";
+      delete draft.toneById.gone;
+    }),
+  );
+  expect(
+    document.querySelector('[aria-label="Shortcut for Concise"]'),
+  ).not.toBeNull();
+  expect(
+    document.querySelector('[aria-label="Shortcut for Removed"]'),
+  ).not.toBeNull();
+  act(() => recorder.blur());
+  expect(
+    document.querySelector('[aria-label="Shortcut for Renamed"]')?.textContent,
+  ).toContain("A");
+  expect(
+    document.querySelector('[aria-label="Shortcut for Removed"]'),
+  ).toBeNull();
+  await act(async () => button("Save").click());
+  expect(mocks.replace).toHaveBeenCalledWith(
+    "switch-to-style:",
+    [first],
+    expect.any(Object),
+    [first, second],
+  );
 });

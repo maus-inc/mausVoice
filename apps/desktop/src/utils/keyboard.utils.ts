@@ -9,6 +9,7 @@ import { useAppStore } from "../store";
 import { getEffectiveStylingMode } from "./feature.utils";
 import { getPlatform } from "./platform.utils";
 import { getIsDictationUnlocked } from "./user.utils";
+import { getLocalDataClearGeneration } from "./local-data-write-gate";
 
 export const DICTATE_HOTKEY = "dictate";
 export const AGENT_DICTATE_HOTKEY = "agent-dictate";
@@ -527,11 +528,34 @@ type NativeHotkeySnapshot = {
   compositorBindings: CompositorBinding[];
 };
 
-// Each native target can finish independently: a guard may stop the bridge
-// push after listener IPC. Retain only the idle payloads for recording grabs,
-// not the current store (which may be stale) or unrelated user data.
-let lastListenerIdleCombos: string[][] | null = null;
-let lastCompositorIdleBindings: CompositorBinding[] | null = null;
+// Each target can finish independently. Retain the idle and recording payloads
+// derived from its last confirmed complete snapshot, never from a later
+// incomplete store. A generation tag prevents replay after a local-data clear.
+type RecordingPayload<T> = {
+  idle: T;
+  active: T | null;
+  activeApplied: boolean;
+  generation: number;
+  strategy: HotkeyStrategy | null;
+};
+let listenerPayload: RecordingPayload<string[][]> | null = null;
+let compositorPayload: RecordingPayload<CompositorBinding[]> | null = null;
+
+// An idle sync may retain a recording payload only if that exact payload was
+// already confirmed. Computing it from idle state alone could activate a stale
+// shortcut that had never actually been grabbed before a failed refresh.
+const confirmedRecordingPayload = <T>(
+  previous: RecordingPayload<T> | null,
+  candidate: T,
+  generation: number,
+  strategy: HotkeyStrategy | null,
+): T | null =>
+  previous?.generation === generation &&
+  previous.strategy === strategy &&
+  previous.active !== null &&
+  JSON.stringify(previous.active) === JSON.stringify(candidate)
+    ? previous.active
+    : null;
 
 const nativeHotkeySnapshot = (state: AppState): NativeHotkeySnapshot => {
   const combos: string[][] = [];
@@ -549,27 +573,98 @@ const nativeHotkeySnapshot = (state: AppState): NativeHotkeySnapshot => {
   return { combos, compositorBindings };
 };
 
+const isCurrentStrategy = (strategy: HotkeyStrategy | null): boolean =>
+  useAppStore.getState().hotkeyStrategy === strategy;
+
+// A successful IPC can finish after a newer complete snapshot has already
+// arrived. Do not call that stale push current or send its second target.
+const isNativeSnapshotCurrent = (
+  strategy: HotkeyStrategy | null,
+  snapshot: NativeHotkeySnapshot,
+): boolean =>
+  isCurrentStrategy(strategy) &&
+  JSON.stringify(nativeHotkeySnapshot(useAppStore.getState())) ===
+    JSON.stringify(snapshot);
+
 const syncHotkeyCombosToNativeNow = async (
   shouldSync?: () => boolean,
-): Promise<void> => {
-  if (shouldSync && !shouldSync()) return;
+): Promise<boolean> => {
+  if (shouldSync && !shouldSync()) return false;
   const state = useAppStore.getState();
-  const { combos, compositorBindings } = nativeHotkeySnapshot(state);
-  const idle = state.activeRecordingMode
+  const generation = getLocalDataClearGeneration();
+  const isRecording = state.activeRecordingMode !== null;
+  const current = nativeHotkeySnapshot(state);
+  const idle = isRecording
     ? nativeHotkeySnapshot({ ...state, activeRecordingMode: null })
-    : null;
+    : current;
+  const active = isRecording
+    ? current
+    : nativeHotkeySnapshot({ ...state, activeRecordingMode: "dictate" });
 
   // A rejected IPC can leave an unknown or partially applied configuration.
-  // Until it succeeds, the only cleanup known not to add a shortcut is empty.
-  lastListenerIdleCombos = [];
-  await invoke("sync_hotkey_combos", { combos });
-  lastListenerIdleCombos = idle?.combos ?? null;
+  // Until it succeeds, cleanup may only send empty and restoration is unsafe.
+  const listenerActive = isRecording
+    ? active.combos
+    : confirmedRecordingPayload(
+        listenerPayload,
+        active.combos,
+        generation,
+        state.hotkeyStrategy,
+      );
+  listenerPayload = {
+    idle: [],
+    active: null,
+    activeApplied: false,
+    generation,
+    strategy: state.hotkeyStrategy,
+  };
+  await invoke("sync_hotkey_combos", { combos: current.combos });
+  listenerPayload = {
+    idle: idle.combos,
+    active: listenerActive,
+    activeApplied: isRecording,
+    generation,
+    strategy: state.hotkeyStrategy,
+  };
 
-  if (state.hotkeyStrategy === "bridge" && (!shouldSync || shouldSync())) {
-    lastCompositorIdleBindings = [];
-    await invoke("sync_compositor_hotkeys", { bindings: compositorBindings });
-    lastCompositorIdleBindings = idle?.compositorBindings ?? null;
+  if (state.hotkeyStrategy === "bridge") {
+    if (
+      (shouldSync && !shouldSync()) ||
+      !isNativeSnapshotCurrent(state.hotkeyStrategy, current)
+    )
+      return false;
+    const compositorActive = isRecording
+      ? active.compositorBindings
+      : confirmedRecordingPayload(
+          compositorPayload,
+          active.compositorBindings,
+          generation,
+          state.hotkeyStrategy,
+        );
+    compositorPayload = {
+      idle: [],
+      active: null,
+      activeApplied: false,
+      generation,
+      strategy: state.hotkeyStrategy,
+    };
+    await invoke("sync_compositor_hotkeys", {
+      bindings: current.compositorBindings,
+    });
+    compositorPayload = {
+      idle: idle.compositorBindings,
+      active: compositorActive,
+      activeApplied: isRecording,
+      generation,
+      strategy: state.hotkeyStrategy,
+    };
   }
+  // Readiness may have changed while the final IPC was in flight. A caller
+  // saving a draft must not mistake that for activation of the current map.
+  return (
+    (!shouldSync || shouldSync()) &&
+    isNativeSnapshotCurrent(state.hotkeyStrategy, current)
+  );
 };
 
 // Serializes native combo syncs. The store subscription in AppSideEffects
@@ -588,11 +683,15 @@ let syncQueue: Promise<void> = Promise.resolve();
 
 // Automatic callers pass a guard that is checked at each native boundary,
 // after queued work drains and again between the two native commands.
+/** Returns false when a guard prevents a complete, current native push. */
 export const syncHotkeyCombosToNative = (
   shouldSync?: () => boolean,
-): Promise<void> => {
+): Promise<boolean> => {
   const run = syncQueue.then(() => syncHotkeyCombosToNativeNow(shouldSync));
-  syncQueue = run.catch(() => undefined);
+  syncQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
   return run;
 };
 
@@ -608,20 +707,30 @@ export const removeRecordingGrabsFromNative = (
   const run = syncQueue.then(async () => {
     if (!shouldRemove()) return;
     const errors: unknown[] = [];
-    if (lastListenerIdleCombos) {
+    const generation = getLocalDataClearGeneration();
+    const strategy = useAppStore.getState().hotkeyStrategy;
+    if (
+      listenerPayload?.generation === generation &&
+      listenerPayload.strategy === strategy
+    ) {
       try {
-        await invoke("sync_hotkey_combos", { combos: lastListenerIdleCombos });
-        if (shouldRemove()) lastListenerIdleCombos = null;
+        listenerPayload.activeApplied = false;
+        await invoke("sync_hotkey_combos", { combos: listenerPayload.idle });
       } catch (error) {
         errors.push(error);
       }
     }
-    if (shouldRemove() && lastCompositorIdleBindings) {
+    if (
+      shouldRemove() &&
+      isCurrentStrategy(strategy) &&
+      compositorPayload?.generation === generation &&
+      compositorPayload.strategy === strategy
+    ) {
       try {
+        compositorPayload.activeApplied = false;
         await invoke("sync_compositor_hotkeys", {
-          bindings: lastCompositorIdleBindings,
+          bindings: compositorPayload.idle,
         });
-        if (shouldRemove()) lastCompositorIdleBindings = null;
       } catch (error) {
         errors.push(error);
       }
@@ -629,6 +738,58 @@ export const removeRecordingGrabsFromNative = (
     if (errors.length === 1) throw errors[0];
     if (errors.length > 1)
       throw new AggregateError(errors, "Hotkey cleanup failed");
+  });
+  syncQueue = run.catch(() => undefined);
+  return run;
+};
+
+/**
+ * A stop cleanup may already be in flight when a new take starts. If a read
+ * then blocks normal synchronization, restore only the previously confirmed
+ * recording payload, never the incomplete live map. Both targets share the
+ * queue and recheck authority so a stop or local clear cannot revive grabs.
+ */
+export const restoreRecordingGrabsFromNative = (
+  shouldRestore: () => boolean,
+): Promise<void> => {
+  const run = syncQueue.then(async () => {
+    if (!shouldRestore()) return;
+    const generation = getLocalDataClearGeneration();
+    const strategy = useAppStore.getState().hotkeyStrategy;
+    const errors: unknown[] = [];
+    if (
+      listenerPayload?.generation === generation &&
+      listenerPayload.strategy === strategy &&
+      listenerPayload.active &&
+      !listenerPayload.activeApplied
+    ) {
+      try {
+        await invoke("sync_hotkey_combos", { combos: listenerPayload.active });
+        listenerPayload.activeApplied = true;
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    if (
+      shouldRestore() &&
+      isCurrentStrategy(strategy) &&
+      compositorPayload?.generation === generation &&
+      compositorPayload.strategy === strategy &&
+      compositorPayload.active &&
+      !compositorPayload.activeApplied
+    ) {
+      try {
+        await invoke("sync_compositor_hotkeys", {
+          bindings: compositorPayload.active,
+        });
+        compositorPayload.activeApplied = true;
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1)
+      throw new AggregateError(errors, "Hotkey restore failed");
   });
   syncQueue = run.catch(() => undefined);
   return run;

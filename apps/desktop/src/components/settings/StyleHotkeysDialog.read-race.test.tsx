@@ -12,7 +12,7 @@ import { getAppState, produceAppState, setAppState } from "../../store";
 const mocks = vi.hoisted(() => ({
   list: vi.fn<() => Promise<Hotkey[]>>(),
   replace: vi.fn(),
-  sync: vi.fn<() => Promise<void>>(),
+  sync: vi.fn<() => Promise<boolean>>(),
   error: vi.fn(),
 }));
 vi.mock("../../repos", () => ({
@@ -38,6 +38,8 @@ vi.mock("../common/Keycap3d", () => ({ Keycap3d: () => <span /> }));
 
 import { loadHotkeys } from "../../actions/hotkey.actions";
 import { StyleHotkeysDialog } from "./StyleHotkeysDialog";
+import { enqueueHotkeyWrite } from "../../utils/hotkey-write-queue";
+import { applyReplacedStyleHotkeys } from "../../utils/style-hotkey";
 
 ensureUiHarness();
 
@@ -55,20 +57,16 @@ const flush = async () => {
   for (let i = 0; i < 12; i += 1) await Promise.resolve();
 };
 
-it("does not let a read begun before a style-group replacement restore the removed shortcut", async () => {
+it("waits for an in-flight style-group replacement before loading shortcuts", async () => {
   const old: Hotkey = {
     id: "style",
     actionName: "switch-to-style:test",
     keys: ["KeyA"],
   };
-  const oldRead = deferred<Hotkey[]>();
   const replacement = deferred<Hotkey[]>();
-  mocks.list
-    .mockReset()
-    .mockReturnValueOnce(oldRead.promise)
-    .mockResolvedValue([]);
+  mocks.list.mockReset().mockResolvedValue([]);
   mocks.replace.mockReset().mockReturnValue(replacement.promise);
-  mocks.sync.mockReset().mockResolvedValue(undefined);
+  mocks.sync.mockReset().mockResolvedValue(true);
   mocks.error.mockReset();
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   produceAppState((draft) => {
@@ -108,23 +106,18 @@ it("does not let a read begun before a style-group replacement restore the remov
     });
     act(() => button("Clear style hotkey").click());
 
-    let loading: Promise<boolean> = Promise.resolve(false);
-    await act(async () => {
-      loading = loadHotkeys();
-      await flush();
-    });
-    expect(mocks.list).toHaveBeenCalledOnce();
     await act(async () => {
       button("Save").click();
       await flush();
     });
     expect(mocks.replace).toHaveBeenCalledOnce();
     expect(mocks.replace.mock.calls[0][1]).toEqual([]);
-
+    let loading: Promise<boolean> = Promise.resolve(false);
     await act(async () => {
-      oldRead.resolve([old]);
+      loading = loadHotkeys();
       await flush();
     });
+    expect(mocks.list).not.toHaveBeenCalled();
     expect(getAppState().settings.hotkeysStatus).toBe("loading");
     await act(async () => {
       replacement.resolve([]);
@@ -132,7 +125,7 @@ it("does not let a read begun before a style-group replacement restore the remov
       await flush();
     });
 
-    expect(mocks.list).toHaveBeenCalledTimes(2);
+    expect(mocks.list).toHaveBeenCalledTimes(1);
     expect(getAppState().settings.hotkeysStatus).toBe("success");
     expect(getAppState().hotkeyById.style).toBeUndefined();
     expect(getAppState().settings.hotkeyIds).not.toContain("style");
@@ -140,4 +133,41 @@ it("does not let a read begun before a style-group replacement restore the remov
     act(() => root.unmount());
     host.remove();
   }
+});
+
+it("retries a read that started before another editor committed a style-group replacement", async () => {
+  const old: Hotkey = {
+    id: "style",
+    actionName: "switch-to-style:test",
+    keys: ["KeyA"],
+  };
+  const oldRead = deferred<Hotkey[]>();
+  mocks.list
+    .mockReset()
+    .mockReturnValueOnce(oldRead.promise)
+    .mockResolvedValue([]);
+  mocks.sync.mockReset().mockResolvedValue(true);
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  produceAppState((draft) => {
+    draft.hotkeyStrategy = "listener";
+    draft.settings.hotkeysStatus = "success";
+    draft.settings.hotkeyIds = [old.id];
+    draft.hotkeyById[old.id] = old;
+  });
+  const loading = loadHotkeys();
+  await flush();
+  expect(mocks.list).toHaveBeenCalledOnce();
+  // A different editor can commit while the read is in flight. This is the
+  // same queue and publication used by the dialog, without bypassing its UI
+  // rule that prevents starting a new Save during a refresh.
+  await enqueueHotkeyWrite(async () => {
+    produceAppState((draft) =>
+      applyReplacedStyleHotkeys(draft, "switch-to-style:", []),
+    );
+  });
+  oldRead.resolve([old]);
+  expect(await loading).toBe(true);
+  expect(mocks.list).toHaveBeenCalledTimes(2);
+  expect(getAppState().hotkeyById.style).toBeUndefined();
+  expect(getAppState().settings.hotkeyIds).not.toContain("style");
 });

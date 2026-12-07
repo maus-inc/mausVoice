@@ -119,7 +119,8 @@ describe("syncHotkeyCombosToNative", () => {
     const queued = syncHotkeyCombosToNative(() => ready);
     ready = false;
     first.resolve();
-    await Promise.all([older, queued]);
+    expect(await older).toBe(true);
+    expect(await queued).toBe(false);
     expect(syncCalls()).toHaveLength(1);
 
     setHotkeyCombo(["ControlLeft", "KeyP"]);
@@ -140,7 +141,7 @@ describe("syncHotkeyCombosToNative", () => {
     expect(syncCalls()).toHaveLength(1);
     ready = false;
     first.resolve();
-    await syncing;
+    expect(await syncing).toBe(false);
 
     expect(invokeMock.mock.calls.map(([command]) => command)).toEqual([
       "sync_hotkey_combos",

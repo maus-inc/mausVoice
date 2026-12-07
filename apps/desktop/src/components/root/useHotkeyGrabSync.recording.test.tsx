@@ -37,7 +37,9 @@ const callsFor = (command: string) =>
 const drain = async () => {
   // This no-op shares the native queue, so everything the subscription already
   // requested has settled before assertions inspect the captured IPC payloads.
-  await act(async () => syncHotkeyCombosToNative(() => false));
+  await act(async () => {
+    await syncHotkeyCombosToNative(() => false);
+  });
 };
 
 let host: HTMLDivElement;
@@ -384,8 +386,151 @@ it("invalidates a saved-key sync when local clear starts", async () => {
   expect(guard()).toBe(false);
 });
 
-it("does not run queued cleanup after clear begins or the owning window unmounts", async () => {
+it.each(["clear", "teardown"] as const)(
+  "does not run queued cleanup after %s independently invalidates it",
+  async (reason) => {
+    act(() => root.render(<Hook />));
+    await drain();
+    let release!: () => void;
+    invoke.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const blocked = syncHotkeyCombosToNative();
+    await Promise.resolve();
+    const before = callsFor("sync_hotkey_combos").length;
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "loading";
+        draft.activeRecordingMode = null;
+      }),
+    );
+    let releaseClear: (() => void) | undefined;
+    if (reason === "clear") releaseClear = await beginLocalDataClear();
+    else act(() => root.render(<Hook main={false} />));
+    release();
+    await blocked;
+    await drain();
+    expect(callsFor("sync_hotkey_combos")).toHaveLength(before);
+    if (releaseClear) {
+      localStorage.removeItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY);
+      releaseClear();
+    }
+  },
+);
+
+it.each(["listener", "bridge"] as const)(
+  "restores the last confirmed %s recording grabs when a pending cleanup overlaps restart and a failed refresh",
+  async (strategy) => {
+    act(() => {
+      produceAppState((draft) => {
+        draft.hotkeyStrategy = strategy;
+      });
+      root.render(<Hook />);
+    });
+    await drain();
+    let release!: () => void;
+    invoke.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const before = callsFor("sync_hotkey_combos").length;
+    act(() =>
+      produceAppState((draft) => {
+        draft.activeRecordingMode = null;
+      }),
+    );
+    await act(async () => {
+      await vi.waitFor(() =>
+        expect(callsFor("sync_hotkey_combos")).toHaveLength(before + 1),
+      );
+    });
+    expect(callsFor("sync_hotkey_combos").at(-1)?.combos).not.toContainEqual([
+      "Escape",
+    ]);
+    act(() => {
+      produceAppState((draft) => {
+        draft.activeRecordingMode = "dictate";
+      });
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "loading";
+        draft.hotkeyById.primary.keys = ["KeyZ"];
+        draft.hotkeyById.cancel.keys = ["KeyX"];
+      });
+    });
+    release();
+    await drain();
+    let listener = callsFor("sync_hotkey_combos").at(-1)?.combos;
+    expect(listener).toContainEqual(["Escape"]);
+    expect(listener).toContainEqual(["KeyA"]);
+    expect(listener).not.toContainEqual(["KeyZ"]);
+    expect(listener).not.toContainEqual(["KeyX"]);
+    if (strategy === "bridge") {
+      expect(callsFor("sync_compositor_hotkeys").at(-1)?.bindings).toEqual(
+        expect.arrayContaining([
+          { actionName: "cancel-transcription", keys: ["Escape"] },
+        ]),
+      );
+    }
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "error";
+      }),
+    );
+    await drain();
+    expect(callsFor("sync_hotkey_combos").at(-1)?.combos).toContainEqual([
+      "Escape",
+    ]);
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "success";
+      }),
+    );
+    await drain();
+    listener = callsFor("sync_hotkey_combos").at(-1)?.combos;
+    expect(listener).toContainEqual(["KeyZ"]);
+    expect(listener).toContainEqual(["KeyX"]);
+    expect(listener).not.toContainEqual(["Escape"]);
+  },
+);
+
+it("never restores or cleans up a recording payload from an earlier clear generation", async () => {
   act(() => root.render(<Hook />));
+  await drain();
+  expect(callsFor("sync_hotkey_combos").at(-1)?.combos).toContainEqual([
+    "Escape",
+  ]);
+  const before = callsFor("sync_hotkey_combos").length;
+  const releaseClear = await beginLocalDataClear();
+  localStorage.removeItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY);
+  releaseClear();
+  act(() =>
+    produceAppState((draft) => {
+      draft.settings.hotkeysStatus = "error";
+      draft.activeRecordingMode = null;
+    }),
+  );
+  await drain();
+  act(() =>
+    produceAppState((draft) => {
+      draft.activeRecordingMode = "dictate";
+    }),
+  );
+  await drain();
+  expect(callsFor("sync_hotkey_combos")).toHaveLength(before);
+});
+
+it("does not send a bridge cleanup after the strategy changes during listener cleanup", async () => {
+  act(() => {
+    produceAppState((draft) => {
+      draft.hotkeyStrategy = "bridge";
+    });
+    root.render(<Hook />);
+  });
   await drain();
   let release!: () => void;
   invoke.mockImplementationOnce(
@@ -394,21 +539,123 @@ it("does not run queued cleanup after clear begins or the owning window unmounts
         release = resolve;
       }),
   );
-  const blocked = syncHotkeyCombosToNative();
-  await Promise.resolve();
-  const before = callsFor("sync_hotkey_combos").length;
-  act(() => {
+  const listeners = callsFor("sync_hotkey_combos").length;
+  const compositors = callsFor("sync_compositor_hotkeys").length;
+  act(() =>
     produceAppState((draft) => {
       draft.settings.hotkeysStatus = "loading";
       draft.activeRecordingMode = null;
-    });
+    }),
+  );
+  await act(async () => {
+    await vi.waitFor(() =>
+      expect(callsFor("sync_hotkey_combos")).toHaveLength(listeners + 1),
+    );
   });
-  const releaseClear = await beginLocalDataClear();
-  act(() => root.render(<Hook main={false} />));
+  act(() =>
+    produceAppState((draft) => {
+      draft.hotkeyStrategy = "listener";
+    }),
+  );
   release();
-  await blocked;
   await drain();
-  expect(callsFor("sync_hotkey_combos")).toHaveLength(before);
-  localStorage.removeItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY);
-  releaseClear();
+  expect(callsFor("sync_compositor_hotkeys")).toHaveLength(compositors);
 });
+
+it("does not restore a bridge payload after the strategy changes during listener restore", async () => {
+  act(() => {
+    produceAppState((draft) => {
+      draft.hotkeyStrategy = "bridge";
+    });
+    root.render(<Hook />);
+  });
+  await drain();
+  act(() =>
+    produceAppState((draft) => {
+      draft.settings.hotkeysStatus = "error";
+      draft.activeRecordingMode = null;
+    }),
+  );
+  await drain();
+  let release!: () => void;
+  invoke.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  const listeners = callsFor("sync_hotkey_combos").length;
+  const compositors = callsFor("sync_compositor_hotkeys").length;
+  act(() =>
+    produceAppState((draft) => {
+      draft.activeRecordingMode = "dictate";
+    }),
+  );
+  await act(async () => {
+    await vi.waitFor(() =>
+      expect(callsFor("sync_hotkey_combos")).toHaveLength(listeners + 1),
+    );
+  });
+  act(() =>
+    produceAppState((draft) => {
+      draft.hotkeyStrategy = "listener";
+    }),
+  );
+  release();
+  await drain();
+  expect(callsFor("sync_compositor_hotkeys")).toHaveLength(compositors);
+});
+
+it("reports a partial sync if the strategy changes between the native commands", async () => {
+  produceAppState((draft) => {
+    draft.hotkeyStrategy = "bridge";
+  });
+  let release!: () => void;
+  invoke.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  const before = callsFor("sync_compositor_hotkeys").length;
+  const syncing = syncHotkeyCombosToNative(createLoadedHotkeySyncGuard());
+  await vi.waitFor(() =>
+    expect(callsFor("sync_hotkey_combos")).toHaveLength(1),
+  );
+  produceAppState((draft) => {
+    draft.hotkeyStrategy = "listener";
+  });
+  release();
+  expect(await syncing).toBe(false);
+  expect(callsFor("sync_compositor_hotkeys")).toHaveLength(before);
+});
+
+it.each(["listener", "bridge"] as const)(
+  "reports a stale %s push when a newer snapshot becomes ready during listener IPC",
+  async (strategy) => {
+    produceAppState((draft) => {
+      draft.hotkeyStrategy = strategy;
+    });
+    let release!: () => void;
+    invoke.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const syncing = syncHotkeyCombosToNative(createLoadedHotkeySyncGuard());
+    await vi.waitFor(() =>
+      expect(callsFor("sync_hotkey_combos")).toHaveLength(1),
+    );
+    produceAppState((draft) => {
+      draft.settings.hotkeysStatus = "loading";
+    });
+    produceAppState((draft) => {
+      draft.hotkeyById.primary.keys = ["KeyZ"];
+      draft.settings.hotkeysStatus = "success";
+    });
+    release();
+    expect(await syncing).toBe(false);
+    expect(callsFor("sync_compositor_hotkeys")).toHaveLength(0);
+  },
+);

@@ -89,7 +89,7 @@ beforeEach(() => {
         database = structuredClone([nextPrimary, ...additional]);
       },
     );
-  mocks.sync.mockReset().mockResolvedValue(undefined);
+  mocks.sync.mockReset().mockResolvedValue(true);
   mocks.tones.mockReset().mockResolvedValue(undefined);
   mocks.error.mockReset();
   mocks.language.mockReset().mockImplementation(async (language: string) => {
@@ -238,20 +238,27 @@ it("keeps the committed language draft visible if a reload is superseded", async
   ).toContain("A");
 });
 
-it("retries a committed language group when native activation fails and no one else changed it", async () => {
-  mocks.sync.mockRejectedValueOnce(new Error("native activation failed"));
-  act(() => button("Add language").click());
-  await act(async () => button("Save").click());
-  const committed = structuredClone(database);
-  expect(committed).toHaveLength(2);
-  expect(document.body.textContent).toContain("Some changes may be saved");
+it.each(["rejected", "skipped"])(
+  "retries a committed language group when native activation is %s and no one else changed it",
+  async (failure) => {
+    if (failure === "rejected") {
+      mocks.sync.mockRejectedValueOnce(new Error("native activation failed"));
+    } else {
+      mocks.sync.mockResolvedValueOnce(false);
+    }
+    act(() => button("Add language").click());
+    await act(async () => button("Save").click());
+    const committed = structuredClone(database);
+    expect(committed).toHaveLength(2);
+    expect(document.body.textContent).toContain("Some changes may be saved");
 
-  await act(async () => button("Save").click());
-  expect(mocks.replace.mock.calls[1][2]).toEqual(orderById(committed));
-  expect(database).toEqual(committed);
-  expect(mocks.sync).toHaveBeenCalledTimes(2);
-  expect(getAppState().settings.dictationLanguageDialogOpen).toBe(false);
-});
+    await act(async () => button("Save").click());
+    expect(mocks.replace.mock.calls[1][2]).toEqual(orderById(committed));
+    expect(database).toEqual(committed);
+    expect(mocks.sync).toHaveBeenCalledTimes(2);
+    expect(getAppState().settings.dictationLanguageDialogOpen).toBe(false);
+  },
+);
 
 it("retries a committed language group after activation fails without overwriting a later edit", async () => {
   mocks.sync.mockRejectedValueOnce(new Error("native activation failed"));

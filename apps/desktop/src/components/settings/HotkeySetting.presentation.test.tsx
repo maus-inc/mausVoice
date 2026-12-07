@@ -44,11 +44,11 @@ ensureUiHarness();
 beforeEach(() => {
   mocks.save.mockReset().mockImplementation(() => Promise.resolve());
   mocks.remove.mockReset().mockImplementation(() => Promise.resolve());
-  mocks.sync.mockReset().mockImplementation(() => Promise.resolve());
+  mocks.sync.mockReset().mockResolvedValue(true);
   mocks.error.mockReset();
 });
 
-const renderSetting = (actionName: string) => {
+const renderSetting = (actionName: string, requireLoaded = false) => {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -61,6 +61,7 @@ const renderSetting = (actionName: string) => {
           title: "Hold to dictate",
           description: "Hold a key",
           actionName,
+          requireLoaded,
         }),
       ),
     ),
@@ -1001,6 +1002,177 @@ it("recovers when the first-row write rejects instead of reporting failure", asy
       defaults[0],
       ["KeyF"],
     ]);
+  } finally {
+    cleanup();
+  }
+});
+
+it("hides quick shortcut editors during loading and failure, and restores their drafts after retry", () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.settings.hotkeysStatus = "success";
+  state.hotkeyById.primary = {
+    id: "primary",
+    actionName: "dictate",
+    keys: ["KeyA"],
+  };
+  state.settings.hotkeyIds = ["primary"];
+  setAppState(state, true);
+  const { host, cleanup } = renderSetting("dictate", true);
+  try {
+    const add = [...host.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Add another",
+    );
+    if (!add) throw new Error("Missing add button");
+    act(() => add.click());
+    expect(host.textContent).toContain("Additional shortcut 1");
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "loading";
+      }),
+    );
+    expect(host.querySelector('[role="textbox"]')).toBeNull();
+    expect(host.textContent).toContain("Loading shortcuts");
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "error";
+      }),
+    );
+    expect(host.querySelector('[role="textbox"]')).toBeNull();
+    expect(host.textContent).toContain("Could not load shortcuts");
+    expect(
+      [...host.querySelectorAll("button")].some(
+        (button) => button.textContent?.trim() === "Try again",
+      ),
+    ).toBe(true);
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(mocks.remove).not.toHaveBeenCalled();
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "success";
+      }),
+    );
+    expect(host.querySelector('[role="textbox"]')).not.toBeNull();
+    expect(host.textContent).toContain("Additional shortcut 1");
+  } finally {
+    cleanup();
+  }
+});
+
+it("keeps an activation warning on a saved quick shortcut until an explicit retry succeeds", async () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.hotkeyStrategy = "listener";
+  state.settings.hotkeysStatus = "success";
+  state.hotkeyById.primary = {
+    id: "primary",
+    actionName: "dictate",
+    keys: ["KeyA"],
+  };
+  state.settings.hotkeyIds = ["primary"];
+  setAppState(state, true);
+  mocks.sync.mockResolvedValueOnce(false).mockResolvedValue(true);
+  const { host, cleanup } = renderSetting("dictate", true);
+  try {
+    const recorder = host.querySelector<HTMLElement>('[role="textbox"]');
+    if (!recorder) throw new Error("Missing recorder");
+    act(() => recorder.focus());
+    act(() =>
+      produceAppState((draft) => {
+        draft.keysHeld = ["KeyB"];
+      }),
+    );
+    await act(async () => {
+      produceAppState((draft) => {
+        draft.keysHeld = [];
+      });
+      for (let i = 0; i < 15; i += 1) await Promise.resolve();
+    });
+    expect(getAppState().hotkeyById.primary.keys).toEqual(["KeyB"]);
+    expect(host.textContent).toContain(
+      "Could not activate the current hotkey. Please try again.",
+    );
+    const retry = [...host.querySelectorAll("button")].find(
+      (item) => item.textContent?.trim() === "Try again",
+    );
+    if (!retry) throw new Error("Missing activation retry");
+    await act(async () => {
+      retry.click();
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    expect(mocks.sync).toHaveBeenCalledTimes(2);
+    expect(host.textContent).not.toContain(
+      "Could not activate the current hotkey. Please try again.",
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+it("releases an interrupted recorder and retains a failed activation for retry", async () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.hotkeyStrategy = "listener";
+  state.settings.hotkeysStatus = "success";
+  state.hotkeyById.primary = {
+    id: "primary",
+    actionName: "dictate",
+    keys: ["KeyA"],
+  };
+  state.settings.hotkeyIds = ["primary"];
+  setAppState(state, true);
+  let finishSave!: () => void;
+  mocks.save.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finishSave = resolve;
+      }),
+  );
+  // Exercise the same readiness guard as the real queued native call.
+  mocks.sync.mockImplementation(
+    async (guard?: () => boolean) => guard?.() ?? true,
+  );
+  const { host, cleanup } = renderSetting("dictate", true);
+  try {
+    const recorder = host.querySelector<HTMLElement>('[role="textbox"]');
+    if (!recorder) throw new Error("Missing recorder");
+    act(() => recorder.focus());
+    expect(getAppState().isRecordingHotkey).toBe(true);
+    await act(async () => {
+      produceAppState((draft) => {
+        draft.keysHeld = ["KeyB"];
+      });
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    });
+    expect(mocks.save).toHaveBeenCalledOnce();
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "loading";
+        draft.keysHeld = [];
+      }),
+    );
+    expect(getAppState().isRecordingHotkey).toBe(false);
+    expect(host.querySelector('[role="textbox"]')).toBeNull();
+    await act(async () => {
+      finishSave();
+      for (let i = 0; i < 15; i += 1) await Promise.resolve();
+    });
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "success";
+      }),
+    );
+    expect(getAppState().hotkeyById.primary.keys).toEqual(["KeyB"]);
+    expect(host.textContent).toContain("Could not activate the current hotkey");
+    const retry = [...host.querySelectorAll("button")].find(
+      (item) => item.textContent?.trim() === "Try again",
+    );
+    if (!retry) throw new Error("Missing activation retry");
+    await act(async () => {
+      retry.click();
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    expect(mocks.sync).toHaveBeenCalledTimes(2);
+    expect(host.textContent).not.toContain(
+      "Could not activate the current hotkey",
+    );
   } finally {
     cleanup();
   }
