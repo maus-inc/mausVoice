@@ -1131,6 +1131,17 @@ describe("dictionary casing stops at a protected span", () => {
     ).toBe("GitHub API is down");
   });
 
+  it("covers a span that starts inside an earlier term match", () => {
+    // "See HTTPS" ends inside the URL, so the sweep has to look past it to the
+    // longer term that covers the whole link.
+    expect(
+      applyDictionaryCasing("see https://example.com docs", [
+        "See HTTPS",
+        "https://Example.com Docs",
+      ]),
+    ).toBe("See HTTPS://Example.com Docs");
+  });
+
   it("keeps a term protected when it is only part of an identifier", () => {
     expect(applyDictionaryCasing("check GITHUB_API_KEY", ["GitHub"])).toBe(
       "check GITHUB_API_KEY",

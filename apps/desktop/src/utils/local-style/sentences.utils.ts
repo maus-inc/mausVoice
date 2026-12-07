@@ -75,6 +75,17 @@ const wordAfter = (text: string, index: number): string =>
 const capitalizeWord = (word: string): string =>
   word.charAt(0).toUpperCase() + word.slice(1);
 
+/** What follows the apostrophe in a contraction, never in an apostrophized name. */
+const CONTRACTION_SUFFIXES: ReadonlySet<string> = new Set([
+  "d",
+  "ll",
+  "m",
+  "re",
+  "s",
+  "t",
+  "ve",
+]);
+
 /**
  * Words a sentence opens on. A single capital letter ends a sentence when one
  * of these follows ("we chose plan B. Then we ship") and is an initial when a
@@ -228,10 +239,18 @@ export const isAbbreviationDot = (text: string, index: number): boolean => {
   if (word.length === 1 && word === word.toUpperCase()) {
     const next = wordAfter(text, index);
     if (!next || next !== capitalizeWord(next)) return false;
-    // A single capital is a second initial only when its own dot follows:
-    // "J. A. Smith" is one name, while "plan B. I think" ends the sentence.
+    // A single capital is a second initial when its own dot follows, as in
+    // "J. A. Smith", or when it opens an apostrophized name, as in
+    // "J. O'Connor". "plan B. I'm happy" ends the sentence: "m" is a
+    // contraction, not a surname.
     if (next.length === 1) {
-      return /^\s*\p{L}\./u.test(text.slice(index + 1));
+      const rest = text.slice(index + 1);
+      if (/^\s*\p{L}\./u.test(rest)) return true;
+      const afterApostrophe = /^\s*\p{L}['\u2019](\p{L}+)/u.exec(rest)?.[1];
+      return (
+        afterApostrophe !== undefined &&
+        !CONTRACTION_SUFFIXES.has(afterApostrophe.toLowerCase())
+      );
     }
     return !SENTENCE_OPENERS.has(next.toLowerCase());
   }
