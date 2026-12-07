@@ -283,6 +283,18 @@ fn cover_verdict(
     Some(WindowCover::of(cover))
 }
 
+/// Whether an `XGetWindowProperty` reply for a type list is a failed read.
+///
+/// `Success` is the whole success test. A property that was never set comes back as
+/// `Success` with a `None` type, no items, and a null `data` pointer, which is the
+/// ordinary case for an application that never set `_NET_WM_WINDOW_TYPE` at all.
+/// Reading that null pointer as a failure made the walk skip every such window, so a
+/// plain application was never a boundary at all. Only a non-zero reply status or a
+/// trapped X error means the property was not seen.
+fn type_read_failed(status: c_int, errors: c_int) -> bool {
+    status != 0 || errors != 0
+}
+
 /// The `_NET_WM_WINDOW_TYPE` atoms of a window, and whether the read succeeded.
 ///
 /// A window that never set the property answers an empty list and `true`: it is an
@@ -329,20 +341,31 @@ unsafe fn window_types(
             &mut data,
         );
         let errors = guard.finish();
-        if errors != 0 || status != 0 || data.is_null() {
+        // A property that was never set is not a failed read. Xlib answers that case
+        // with `Success`, a `None` type, no items, and a null `data` pointer, so the
+        // null pointer alone cannot mean failure: a window that simply never set
+        // `_NET_WM_WINDOW_TYPE` is the ordinary application this walk exists to find.
+        // `status` and `errors` are the whole failure test, and a reply with no type
+        // but no error is the empty list that `is_desktop_type` then answers "not the
+        // desktop" for.
+        if type_read_failed(status, errors) {
             if !data.is_null() {
                 XFree(data as *mut c_void);
             }
             return (Vec::new(), false);
         }
-        // The server answers 32-bit data as `long`, even where `long` is wider.
-        let atoms = if format == 32 {
+        // The server answers 32-bit data as `long`, even where `long` is wider. The
+        // slice is built from `nitems`, so a null `data` with no items must not be
+        // dereferenced; `nitems == 0` also covers the absent property.
+        let atoms = if format == 32 && !data.is_null() {
             let raw = std::slice::from_raw_parts(data as *const c_long, nitems as usize);
             raw.iter().map(|atom| *atom as XAtom).collect()
         } else {
             Vec::new()
         };
-        XFree(data as *mut c_void);
+        if !data.is_null() {
+            XFree(data as *mut c_void);
+        }
         (atoms, true)
     }
 }
@@ -2137,6 +2160,39 @@ mod press_scale_tests {
         });
         assert!((output.x - 420.0).abs() < 1e-6);
         assert!((output.y - 370.0).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod type_read_tests {
+    use super::type_read_failed;
+
+    /// The reply Xlib gives for a property that was never set: `Success`, no items.
+    /// Every other field of that reply is `None`/zero, which is why the `data`
+    /// pointer is the one value that cannot be mistaken for failure.
+    #[test]
+    fn an_absent_type_property_is_a_successful_read() {
+        assert!(!type_read_failed(0, 0));
+    }
+
+    /// A trapped X error -- the window closed between the atom lookup and the read.
+    #[test]
+    fn a_trapped_error_is_a_failed_read() {
+        assert!(type_read_failed(0, 1));
+    }
+
+    /// `XGetWindowProperty` reports a bad window or an out-of-range read by status.
+    #[test]
+    fn a_non_zero_reply_status_is_a_failed_read() {
+        assert!(type_read_failed(1, 0));
+        assert!(type_read_failed(2, 0));
+    }
+
+    /// Both at once is still just a failure, and the caller frees whatever `data` it
+    /// was handed, so the answer must not depend on the pair's ordering.
+    #[test]
+    fn a_failed_read_is_reported_whichever_way_it_failed() {
+        assert!(type_read_failed(1, 1));
     }
 }
 
