@@ -2739,6 +2739,21 @@ fn x11_centre(
 /// answers [`rust_pill_shared::boundary::WindowContact::NONE`]. That is the
 /// documented fallback rather than a gap: the pill keeps 1:1 tracking, its
 /// clamps and its reduced-motion behaviour, and only the elastic shape is absent.
+/// Whether this session can be asked where another application's window is.
+///
+/// Two conditions, and the second is not obvious: the X11 walk reaches Xlib
+/// through `gdk_x11_display_get_xdisplay`, which only exists on an X11 session, so
+/// a plain-Wayland or layer-shell session has no route to that geometry at all.
+/// And a scale that is not positive and finite would make the pill rectangle
+/// degenerate, which would answer a contact for a probe that does not exist.
+///
+/// Named and separated so the fallback the issue requires - "unsupported
+/// environments fall back cleanly" - can be asserted without a GDK display, which
+/// a unit test cannot construct here.
+fn window_introspection_available(backend: Backend, scale: f64) -> bool {
+    backend == Backend::X11 && scale.is_finite() && scale > 0.0
+}
+
 fn application_window_contact(
     window: &gtk::Window,
     state: &PillState,
@@ -2750,11 +2765,8 @@ fn application_window_contact(
     // still say the pill has met a window. Answering `NONE` under the preference
     // disabled window detection entirely on this platform, which meant a GTK user
     // who asked for less motion got no indication at all from a window edge.
-    if state.backend.get() != Backend::X11 {
-        return Some(rust_pill_shared::boundary::WindowContact::NONE);
-    }
     let scale = x11::x11_root_scale(window);
-    if !scale.is_finite() || scale <= 0.0 {
+    if !window_introspection_available(state.backend.get(), scale) {
         return Some(rust_pill_shared::boundary::WindowContact::NONE);
     }
     // Every rectangle below is in root pixels, the space the X server answers in
@@ -3835,6 +3847,48 @@ mod painted_deformation_tests {
         drop(handle);
         sent.expect("gtk owner is alive");
         rx.recv().expect("gtk owner answered")
+    }
+
+    /// A backend with no window introspection leaves the contact at rest.
+    ///
+    /// Issue #428 requires that an unsupported environment "falls back cleanly
+    /// without breaking dragging or monitor-edge behaviour". Two backends qualify,
+    /// and for different reasons: Wayland has no protocol for another client's
+    /// geometry, and the X11 walk reaches Xlib through
+    /// `gdk_x11_display_get_xdisplay`, which does not exist on a Wayland session.
+    ///
+    /// This is the test the issue lists and the branch did not have. It calls the
+    /// predicate `application_window_contact` branches on, not a copy of it, so
+    /// dropping the gate fails here rather than quietly reaching a display call that
+    /// has nothing behind it. A local copy would have passed whatever the renderer
+    /// did - the mistake `probe_meets_bounds` already documents.
+    #[test]
+    fn a_backend_without_window_introspection_leaves_the_contact_at_rest() {
+        for scale in [1.0, 2.0, 0.0, f64::NAN, f64::INFINITY] {
+            assert!(
+                !window_introspection_available(Backend::PlainWayland, scale),
+                "a Wayland session must not walk the X11 window list at scale {scale}"
+            );
+            assert!(
+                !window_introspection_available(Backend::LayerShell, scale),
+                "a layer-shell session must not walk the X11 window list at scale {scale}"
+            );
+        }
+        assert!(
+            window_introspection_available(Backend::X11, 1.0),
+            "an X11 session with a real scale must measure window geometry"
+        );
+        assert!(window_introspection_available(Backend::X11, 2.5));
+        // A scale that is not positive and finite would make the pill rectangle
+        // degenerate, so the contact would be measured against a probe that does not
+        // exist. `NONE` is the honest answer, and the pill keeps its screen-edge
+        // contact, which is worked out locally and never goes through this gate.
+        for scale in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(
+                !window_introspection_available(Backend::X11, scale),
+                "an X11 session at scale {scale} must not produce a contact"
+            );
+        }
     }
 
     fn recording_state() -> Rc<PillState> {
