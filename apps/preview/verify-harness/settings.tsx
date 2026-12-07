@@ -39,6 +39,8 @@ import { Box, Stack } from "@mui/material";
 import React, { useEffect, useState } from "react";
 import { MemoryRouter, Navigate, Route, Routes } from "react-router-dom";
 import { SettingsLayout } from "@desktop/components/settings/SettingsLayout";
+import { AIPostProcessingDialog } from "@desktop/components/settings/AIPostProcessingDialog";
+import { AITranscriptionDialog } from "@desktop/components/settings/AITranscriptionDialog";
 import {
   ADD_TO_DICTIONARY_HOTKEY,
   CANCEL_TRANSCRIPTION_HOTKEY,
@@ -263,10 +265,34 @@ const SettingsShell = () => (
   </Stack>
 );
 
+/**
+ * The two AI configuration dialogs, mounted where the app mounts them.
+ *
+ * A settings row does not render its own dialog: it sets a flag in the store
+ * and the app's root renders `AITranscriptionDialog` / `AIPostProcessingDialog`
+ * against that flag (see `components/root/RootDialogs.tsx`). The harness framed
+ * only the layout and the pages, so a capture could click a provider row, draw
+ * the press exactly on the row, and still show no dialog — the click was real
+ * and the dialog it opened lived outside the frame. Mounting the two real
+ * dialogs here, and only these two, makes the harness show what clicking the
+ * row actually does.
+ *
+ * The rest of `RootDialogs` stays out on purpose: those dialogs belong to
+ * surfaces this harness does not draw, and mounting them would put unrelated
+ * modal surfaces one seeded flag away from a settings still.
+ */
+const ProviderDialogs = () => (
+  <>
+    <AITranscriptionDialog />
+    <AIPostProcessingDialog />
+  </>
+);
+
 const App = () => (
   <HarnessGate seed={seedSettings}>
     <MemoryRouter initialEntries={[`/dashboard/settings/${page}`]}>
       <SettingsShell />
+      <ProviderDialogs />
     </MemoryRouter>
   </HarnessGate>
 );

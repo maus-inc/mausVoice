@@ -8,9 +8,7 @@
  */
 import { Box, Paper, Typography, Divider } from "@mui/material";
 import { useEffect } from "react";
-import { useLocation } from "react-router-dom";
 import { ApiKeyList } from "@desktop/components/settings/ApiKeyList";
-import { PersonalApiKeyDialog } from "@desktop/components/settings/PersonalApiKeyDialog";
 import {
   ModelJobBadge,
   type ModelJobBadgeScale,
@@ -173,18 +171,7 @@ const BADGE_SCALES: readonly {
   { scale: "crisp", label: "crisp · 26/13px" },
 ];
 
-const DIALOG_PROVIDERS = ["deepgram", "groq"] as const;
-type DialogProvider = (typeof DIALOG_PROVIDERS)[number];
-
-const readDialogProvider = (search: string): DialogProvider | null => {
-  const value = new URLSearchParams(search).get("dialog");
-  return DIALOG_PROVIDERS.find((provider) => provider === value) ?? null;
-};
-
 export const ProviderMarksPage = () => {
-  const { search } = useLocation();
-  const dialogProvider = readDialogProvider(search);
-
   useEffect(() => {
     seed();
   }, []);
@@ -299,16 +286,6 @@ export const ProviderMarksPage = () => {
         <Divider sx={{ my: 2 }} />
         <AudioTransmissionDisclosure variant="setting" />
       </Section>
-
-      {dialogProvider && (
-        <Section title={`PersonalApiKeyDialog · ${dialogProvider}`}>
-          <PersonalApiKeyDialog
-            provider={dialogProvider}
-            open
-            onClose={() => undefined}
-          />
-        </Section>
-      )}
 
       <Section title="Every mark at the sizes the surfaces use">
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 3 }}>

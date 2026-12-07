@@ -17,7 +17,97 @@ import {
   SettingToggleRow,
 } from "@desktop/components/settings/SettingRow";
 import { settingGlyphProps } from "@desktop/components/settings/setting-row-chassis";
+import { AiProviderRow } from "@desktop/components/settings/AiProviderRow";
+import type { AiProviderSummary } from "@desktop/utils/ai-provider-summary.utils";
 import { DemoSection, Matrix, State } from "../components/demo-ui";
+
+const providerKey = {
+  id: "preview-openai",
+  name: "Work OpenAI",
+  provider: "openai" as const,
+  keyFull: "sk-preview",
+  keySuffix: "9f2c",
+  credentialStatus: "usable" as const,
+  credentialIssue: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+};
+
+/**
+ * One AI task row per state the resolver can produce.
+ *
+ * Settings → AI and models states which provider does each task in the row
+ * title, so this is the one place the page's shape is legible in every
+ * condition at once: a provider with a healthy key, one that needs the key
+ * re-entered, one that is missing, local, off, and the not-configured and
+ * loading states that must not claim anything early.
+ */
+export const AI_PROVIDER_STATES: {
+  /** Stable anchor suffix, so a state keeps one row while it is edited. */
+  id: string;
+  label: string;
+  summary: AiProviderSummary;
+}[] = [
+  {
+    id: "configured",
+    label: "configured · provider + saved key",
+    summary: {
+      kind: "configured",
+      provider: "openai",
+      providerName: "OpenAI",
+      apiKey: providerKey,
+    },
+  },
+  {
+    id: "needs_reentry",
+    label: "needs-reentry · saved key cannot be unlocked",
+    summary: {
+      kind: "needs-reentry",
+      provider: "groq",
+      providerName: "Groq",
+      apiKey: providerKey,
+    },
+  },
+  {
+    id: "needs_attention",
+    label: "needs-attention · saved key is incomplete",
+    summary: {
+      kind: "needs-attention",
+      provider: "openai-compatible",
+      providerName: "OpenAI Compatible",
+      apiKey: providerKey,
+    },
+  },
+  {
+    id: "missing_key",
+    label: "missing-key · selection survived a deletion",
+    summary: { kind: "missing-key" },
+  },
+  {
+    id: "not_configured",
+    label: "not-configured · mode wants a provider, none chosen",
+    summary: { kind: "not-configured" },
+  },
+  {
+    id: "local",
+    label: "local · on this computer",
+    summary: { kind: "local" },
+  },
+  {
+    id: "off",
+    label: "off · post processing disabled",
+    summary: { kind: "off" },
+  },
+  {
+    id: "unknown_provider",
+    label: "unknown-provider · written by a newer build",
+    summary: { kind: "unknown-provider" },
+  },
+  {
+    id: "loading",
+    label: "loading · key list not read yet",
+    summary: { kind: "loading" },
+  },
+];
 
 /**
  * The settings row, in the shapes a page actually mixes.
@@ -139,6 +229,22 @@ export const SettingsRowDemo = () => {
                 checked={false}
                 onChange={() => undefined}
               />
+            </SettingGroup>
+          </Box>
+        </State>
+        <State label="provider rows · every state the resolver can report" wide>
+          <Box sx={{ width: "100%", maxWidth: 620 }}>
+            <SettingGroup title="Transcription">
+              {AI_PROVIDER_STATES.map(({ id, summary }) => (
+                <AiProviderRow
+                  key={id}
+                  settingKey={`preview_ai_${id}`}
+                  task="AI transcription"
+                  summary={summary}
+                  fallbackGlyph={<ChartColumn {...settingGlyphProps} />}
+                  onClick={() => undefined}
+                />
+              ))}
             </SettingGroup>
           </Box>
         </State>
