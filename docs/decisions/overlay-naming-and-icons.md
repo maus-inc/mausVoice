@@ -149,3 +149,43 @@ labels, and `AudioDialog` is fully named, including the sliders and the switch's
 title and description. The count is no longer carried in the pull request alone:
 the per-surface table above is in this file, so the gap is checkable after the
 pull request is closed rather than only while it is open.
+
+## The non-dialog half of the inventory
+
+The table above counts dialogs, because a dialog is the easy thing to count. The
+issue asked for the popup and overlay class, not the dialog class, so the rest is
+recorded here with the same rule: each surface on its own line, with what was
+found rather than a total.
+
+The selector matters more here than it did for dialogs. Three of the names the
+issue lists are not overlays at all, and treating them as if they were would have
+produced invented work:
+
+| Surface | Opens a layer? | Finding |
+| --- | --- | --- |
+| `common/MenuPopover.tsx` | yes, `Popover` | clean: the only `Popover` in the tree; paper comes from `chromeMenuPaperSx`, so it shares the menu rung, the focus ring and the `1400` band |
+| `common/ContextMenuSurface.tsx` | yes, via `MenuPopover` | clean: radius, ring and z-index all from `chromeMenu.ts` |
+| `common/ConditionalTooltip.tsx` | yes, `Tooltip` | clean: a pass-through, so every tooltip wears the `MuiTooltip` override |
+| `common/ToolParamsTooltip.tsx` | yes, `Tooltip` | clean: same override; content is a read-only parameter list, not instructions, so nothing essential is hover-only |
+| `MuiTooltip` theme override | — | fixed: stock MUI grey in both schemes replaced by the scheme's own inverted ink, at `OVERLAY_RADIUS.tooltip` |
+| `Select` menus (12 call sites) | yes | clean: they resolve to the `MuiPopover.paper` override, which the radius ladder owns |
+| `settings/FreeSoloModelAutocomplete.tsx` | yes, `Autocomplete` | clean: the popper is a `MuiPopover` paper, so the model pickers inherit the ladder without a local override |
+| `settings/OllamaModelPicker.tsx` | no | not an overlay: it renders an `Autocomplete`, so the layer belongs to the row above |
+| `settings/OpenAICompatibleModelPicker.tsx` | no | not an overlay: same, through the shared autocomplete |
+| `settings/OpenRouterModelPicker.tsx` | no | **not an overlay**: it expands inline (`const [expanded, setExpanded]`) and draws a `Paper` in the page flow, so it is page content rather than a layer |
+
+That last row is the one worth stating plainly. An expander that looks like a
+select is not a menu, and giving it menu chrome would have been the redesign the
+issue's scope boundaries rule out.
+
+`ToneEditorDialog` and `DialogTitleWithClose` are covered by the dialog table by
+their call sites: the first is `styling/ManualAddStyle.tsx`'s dialog, which is in
+the clean set; the second is the shared title primitive rather than a surface of
+its own.
+
+**Interactive states.** The audit matrix covers idle, hover, focus-visible,
+active, disabled, loading, error, empty, long-content and dismissed states per
+surface. One of those had no automated guard — focus restoration on dismissal —
+and it is now `apps/desktop/src/components/common/dialog-focus-restoration.test.tsx`,
+which fails if either dialog gains `disableRestoreFocus` (verified by making that
+change and watching both cases go red).
