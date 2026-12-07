@@ -180,6 +180,44 @@ type AiProviderSummaryArgs =
  * credential is judged before the key list loads, and a selected record's own
  * provider and credential status decide the rest.
  */
+/**
+ * For credential-free modes (local transcription, off post-processing), a
+ * selected key that needs attention outranks the mode answer: the person must
+ * repair the key no matter which mode the task runs in. Returns null when the
+ * key list has not settled, no key is selected, or the key is fine — so the
+ * caller can fall through to the mode answer.
+ */
+function keyNeedsAttentionForCredentialFreeMode({
+  apiKeysStatus,
+  selectedApiKeyId,
+  apiKeyById,
+  providerNameOf,
+}: {
+  apiKeysStatus: ActionStatus;
+  selectedApiKeyId: string | null;
+  apiKeyById: Record<string, ApiKey>;
+  providerNameOf: (provider: ApiKeyProvider) => string | null;
+}): AiProviderSummary | null {
+  if (apiKeysStatus !== "success" || !selectedApiKeyId) return null;
+  const apiKey = apiKeyById[selectedApiKeyId];
+  if (!apiKey || isApiKeyUsable(apiKey)) return null;
+  const providerName = providerNameOf(apiKey.provider);
+  if (providerName === null) return null;
+  return apiKeyNeedsReentry(apiKey)
+    ? {
+        kind: "needs-reentry",
+        provider: apiKey.provider,
+        providerName,
+        apiKey,
+      }
+    : {
+        kind: "needs-attention",
+        provider: apiKey.provider,
+        providerName,
+        apiKey,
+      };
+}
+
 export const resolveAiProviderSummary = ({
   apiKeysStatus,
   mode,
@@ -209,23 +247,15 @@ export const resolveAiProviderSummary = ({
   } else if (task === "post-processing" && mode === "none") {
     modeAnswer = { kind: "off" };
   }
-  if (modeAnswer && apiKeysStatus !== "success") {
-    return modeAnswer;
-  }
-  if (modeAnswer && apiKeysStatus === "success" && selectedApiKeyId) {
-    const apiKey = apiKeyById[selectedApiKeyId];
-    if (apiKey && !isApiKeyUsable(apiKey)) {
-      const provider = apiKey.provider;
-      const providerName = providerNameOf(provider);
-      if (providerName !== null) {
-        if (apiKeyNeedsReentry(apiKey)) {
-          return { kind: "needs-reentry", provider, providerName, apiKey };
-        }
-        return { kind: "needs-attention", provider, providerName, apiKey };
-      }
-    }
-  }
   if (modeAnswer) {
+    if (apiKeysStatus !== "success") return modeAnswer;
+    const keyAttention = keyNeedsAttentionForCredentialFreeMode({
+      apiKeysStatus,
+      selectedApiKeyId,
+      apiKeyById,
+      providerNameOf,
+    });
+    if (keyAttention) return keyAttention;
     return modeAnswer;
   }
   // Everything below this line is a statement about a selected credential, and
