@@ -86,11 +86,12 @@ rather than trusted: a file under `apps/desktop/src` containing `<Dialog` or
 and not ending in `.test.tsx`. That query returns thirty-three files, and
 `grep -l '@mui/icons-material'` over those files returns exactly the five below.
 
-Each surface is listed on its own line with its own finding, because an
-aggregate count is the same thing as a plan: it cannot be checked. A surface is
-named by a `DialogTitle` child, by an explicit `aria-labelledby`, or — where the
-heading is composed from several `Typography` children — by `aria-label` on the
-paper. All thirty-three meet one of those three; the column says which.
+Each file is listed below. The thirty-three files do not equal thirty-three
+dialogs: `MultiDeviceDialog.tsx` renders three, and `ApiKeyList.tsx` renders a
+delete confirmation. The scan checks a naming route at file level, not every
+conditional state. A dialog is named by a `DialogTitle` child, by an explicit
+`aria-labelledby`, or by `aria-label` on the paper. The interaction record
+separates observed nested dialogs from the remaining checks.
 
 | Surface | Named by | Icons | Finding |
 | --- | --- | --- | --- |
@@ -98,7 +99,7 @@ paper. All thirty-three meet one of those three; the column says which.
 | `common/PromptLeave.tsx` | `DialogTitle` | clean | clean |
 | `dashboard/FeatureReleaseDialog.tsx` | paper `aria-label` | MUI | MUI icons, low |
 | `dashboard/PermissionsDialog.tsx` | `DialogTitle` | MUI | MUI icons, low |
-| `dashboard/UpdateDialog.tsx` | `DialogTitle` | MUI | MUI icons, low |
+| `root/UpdateDialog.tsx` | `DialogTitle` | MUI | MUI icons, low |
 | `dictionary/AddTermDialog.tsx` | `DialogTitle` | clean | clean |
 | `onboarding/SignInAccountStep.tsx` | `DialogTitle` | clean | clean |
 | `root/ChangelogDialog.tsx` | `DialogTitle` | clean | clean |
@@ -116,7 +117,7 @@ paper. All thirty-three meet one of those three; the column says which.
 | `settings/DiagnosticsDialog.tsx` | `DialogTitle` | clean | clean |
 | `settings/DictationLanguageDialog.tsx` | `DialogTitle` | clean | clean |
 | `settings/MicrophoneDialog.tsx` | `DialogTitle` | clean | clean |
-| `settings/MultiDeviceDialog.tsx` | `DialogTitle` | clean | clean |
+| `settings/MultiDeviceDialog.tsx` | `DialogTitle` | clean | Main, Add trusted device and Import pairing invite dialogs. Their default and validation states were checked in Chromium; pairing and edit remain unverified. |
 | `settings/PersonalApiKeyDialog.tsx` | `DialogTitle` | clean | clean |
 | `settings/ProfileDialog.tsx` | `DialogTitle` | clean | clean |
 | `settings/ShortcutsDialog.tsx` | `DialogTitle` | clean | clean |
@@ -168,7 +169,7 @@ The distinctions below are source findings, not proof of an interactive audit:
 | `common/ConditionalTooltip.tsx` | yes, `Tooltip` | clean: a pass-through, so every tooltip wears the `MuiTooltip` override |
 | `common/ToolParamsTooltip.tsx` | yes, `Popover` | fixed: parameters needed for a permission decision were hover-only and long content extended outside the viewport; the named button now opens a bounded, scrollable and dismissible surface |
 | `MuiTooltip` theme override | — | fixed: stock MUI grey in both schemes replaced by the scheme's own inverted ink, at `OVERLAY_RADIUS.tooltip` |
-| `Select` menus (12 call sites) | yes | clean: they resolve to the `MuiPopover.paper` override, which the radius ladder owns |
+| `Select` menus (18 desktop call sites, excluding preview) | yes | clean: they resolve to the `MuiPopover.paper` override, which the radius ladder owns |
 | `settings/FreeSoloModelAutocomplete.tsx` | yes, `Autocomplete` | MUI builds its own `Paper` (`MuiAutocomplete-paper`), not `MuiPopover`. In a Chromium component harness with the production theme and three fixture models, the open paper measured 14px in light and dark; ArrowDown and Enter selected the first option. This does not verify the provider connection or full dialog path. |
 | `settings/OllamaModelPicker.tsx` | no | not an overlay: it renders an `Autocomplete`, so the layer belongs to the row above |
 | `settings/OpenAICompatibleModelPicker.tsx` | yes, `Autocomplete` | separate MUI `Autocomplete` instance; provider-dependent open and error states have not yet been visually verified |
@@ -182,6 +183,7 @@ usable.
 
 | Surface | Purpose / source finding |
 | --- | --- |
+| `chats/ConversationListItem.tsx` | Conversation options and context menus. In a Chromium component harness with a long title, Tab revealed the contextual options button, Enter opened Delete, and Escape returned focus. Right-click opened Delete conversation and Escape closed it. Both themes were checked at 360 × 380; deletion was not executed. |
 | `common/OverflowTypography.tsx` | Reveals clipped text on hover; keyboard accessibility needs inspection. |
 | `common/Section.tsx` | Defines a blocked-section tooltip, but a source search found no consumers. |
 | `common/ToolPermissionPrompt.tsx` | Uses `ToolParamsTooltip` to disclose tool parameters. |
@@ -189,15 +191,26 @@ usable.
 | `home/ActivityHeatmap.tsx` | Per-day activity tooltip. |
 | `home/GettingStartedList.tsx` | Onboarding item information tooltip. Its icon was not keyboard-focusable; it now has a visible focus ring and an accessible name. Chromium focus opened the tooltip, and a regression test covers focus and text. |
 | `home/HomeAnalyticsGrid.tsx` | Speed metric tooltip. |
+| `microphone/MicrophoneSelector.tsx` | Microphone select, labelled by its input label; device-dependent choices remain unverified. |
+| `onboarding/BouncyTooltip.tsx` and `TutorialForm.tsx` | Anchored tutorial coach marks shown according to focus and dictation state; interactive states remain unverified. |
+| `root/Header.tsx` | Account menu, with conditional GPU migration action. In the dark WebKitGTK preview, the account button opened the menu with My profile, and Escape closed it. In Chromium, Enter opened it and Escape returned focus to the trigger. The GPU-specific action was not checked. |
 | `root/SenderReceiverChip.tsx` | Sending and receiving status tooltips. |
 | `root/ThemeModeToggle.tsx` | Theme selection `Menu`. |
+| `settings/AITranscriptionConfiguration.tsx` | Processing-device and local-model selects; device-dependent choices remain unverified. |
 | `settings/ApiKeyList.tsx` | Model `Autocomplete` and API-key action tooltips. |
+| `settings/AppKeybindingsDialog.tsx` | Default and per-app insertion selects; their names and selected conditional typing controls were checked in Chromium. |
+| `settings/DictationLanguageDialog.tsx` | Language selects; the open paper was measured and adding a language was checked in Chromium. |
+| `settings/MultiDeviceDialog.tsx` | Device role, platform and target selects; conditional pairing states remain unverified. |
+| `settings/OpenRouterProviderRouting.tsx` | Add-provider select in provider routing; its provider-dependent states remain unverified. |
+| `settings/SettingRowControls.tsx` | Shared select wrapper used by setting rows; each caller still needs its own name and interaction check. |
 | `settings/ProviderFormFields.tsx` | Explains the optional `/v1` endpoint path. |
 | `settings/SettingSummaryRow.tsx` | Conditionally displays setting information. |
+| `styling/AppStylingRow.tsx` | Per-app paste keybind menu; its options trigger has a contextual name and expanded state, but interactive states remain unverified. |
 | `styling/ManualAddStyle.tsx` | Style action and global-style tooltips. |
 | `styling/ManualStylingRow.tsx` | Global-style tooltip. |
 | `styling/StylingDialog.tsx` | Global-style and edit-style tooltips. |
 | `tones/ToneSelect.tsx` | Explains why a global style cannot be edited. |
+| `transcriptions/RetranscribeDialog.tsx` and `TranscriptionsPage.tsx` | Style and language selects in Retranscribe and Import audio; Chromium keyboard, focus and paper geometry are recorded in `overlay-interaction-evidence.md`. |
 | `transcriptions/TranscriptionOptionsMenu.tsx` | Copy, retranscribe and options tooltips; also a menu. |
 | `preview/PreviewRoot.tsx` | Preview-only toolbar tooltip, not shipped desktop UI. |
 

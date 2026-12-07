@@ -51,6 +51,14 @@ disabled with an empty or incorrect confirmation phrase, enabled it for the
 matching phrase, and Cancel dismissed the dialog and returned focus. The
 operations themselves were not executed.
 
+In Multi-device, Import invite opened a named nested dialog with Pair disabled
+while the invite was empty. An invalid invite did not close the dialog; the
+error notification was not inspected. Add device opened a named nested dialog.
+Its Device role and Device platform selects exposed two options each and returned
+focus after Escape. Saving an empty form displayed the required-fields message.
+Escape closed each nested dialog and returned focus to its opening button. No
+pairing or network operation was completed.
+
 In the Audio dialog, keyboard arrows changed pill click volume from 35% to 40%
 and dictation dim from 100% to 95%. Both values were retained after closing and
 reopening the dialog in the preview session. Turning feedback off disabled only
@@ -79,12 +87,19 @@ In the three AI dialogs, selecting API from the initial local/off state exposed
 provider controls. The seeded OpenAI preview key reported that it could not be
 decrypted and offered re-entry; Assistant mode additionally showed its iteration
 and timeout controls. The transcription dialog initially showed device loading,
-then the preview reported no devices. No real provider key or model download was
-used, so successful connection, saving, and native device paths remain unchecked.
+then the preview reported no devices. In the local transcription configuration,
+ArrowDown opened both the empty processing-device list and the grouped model list;
+Escape returned focus to each select. The Microphone select opened with Automatic
+and the preview microphone and also returned focus after Escape. No physical device
+was tested. No real provider key or model download was used, so successful
+connection, saving, and native device paths remain unchecked.
 
 On the History preview, the first Retranscribe dialog and Options menu both
-opened, dismissed with Escape and returned focus to their trigger. Transcription
-Details opened from the Options menu and dismissed with Escape. Its inline final
+opened, dismissed with Escape and returned focus to their trigger. In
+Retranscribe, ArrowDown opened the named Style and Language lists (9 and 106
+options); both papers measured 12px radius, the long language list scrolled, and
+Escape closed each list with focus on its select. Transcription Details opened
+from the Options menu and dismissed with Escape. Its inline final
 transcript editor had an unnamed field, and Cancel removed the focused control,
 leaving focus on the document body so Escape no longer reached the dialog. The
 field now references its visible label; in Chromium it received focus on Edit,
@@ -102,6 +117,10 @@ Save changes disabled until the name changed. Escape on the dirty editor opened
 Discard changes; Cancel returned to the editor and Discard closed it. This was a
 mock-backend style creation, not native persistence verification. No
 transcription, model download or destructive action was performed in those checks.
+The History Import audio dialog was also opened at 720 × 620. Both named Style
+and Language selects opened with ArrowDown, with 9 and 106 options respectively
+and 12px papers. Escape returned focus to each select, then closed the dialog and
+returned focus to Import audio. The native file chooser was not opened.
 
 In AI post processing, Add another key exposed an inline provider form; Save was
 disabled with empty fields. The provider select listed ten providers, and choosing
@@ -111,7 +130,10 @@ name was hard-coded English. It is now named by the visible label; the help butt
 has a translated name, exposes the explanation as a description, and opens on
 activation as well as focus. In Chromium, Space toggled the named switch, Enter
 opened the help, and Escape closed it. A regression test covers the association,
-change callback and help text. No real key was submitted. On Home, the theme menu exposed Light, Dark and System and returned
+change callback and help text. No real key was submitted. In AI post processing,
+the seeded key's Delete key button opened a named confirmation dialog at 720 × 620. Escape closed the nested
+dialog and returned focus to Delete key; deletion was not executed. On Home, the
+theme menu exposed Light, Dark and System and returned
 focus after Escape. Keyboard Tab reached the speed metric and opened its tooltip;
 the heatmap's focusable region exposes a summary and the source also renders a
 visually hidden daily-count list. Individual heatmap cells were not keyboard
@@ -175,3 +197,38 @@ with the production theme and three fixture models. The popup paper measured
 14px in both schemes; ArrowDown and Enter selected the first model. This isolates
 the shared component and does not exercise network-backed provider state or
 its surrounding dialog.
+
+## Shared confirmation and GPU migration dialogs
+
+A temporary Chromium component harness rendered the production theme and the
+actual `ConfirmDialog` and `GpuMigrationDialog`. In light and dark at 360 × 380
+and 800 × 600, both papers stayed inside the viewport without horizontal paper
+overflow. Enter opened each from a focused button. Escape closed it and returned
+focus to that button. With the confirmation callback held busy, both actions were
+disabled, the Confirm label remained present with `aria-busy`, a progress bar was
+present, and Escape did not dismiss the dialog. This tests the shared component,
+not every caller or a real GPU migration. The external download link was not opened.
+
+## WebKitGTK preview of Audio
+
+A Debian WebKitGTK MiniBrowser rendered the desktop preview under Xvfb. This was
+not the Tauri application or a physical audio test. In light mode, the Audio
+slider's hover halo was visible in WebKitGTK. Clicking the pill slider changed
+its readout from 35% to 20%, and clicking the dim slider changed 100% to 50%.
+Turning interaction feedback off dimmed the pill slider while the dim slider
+remained enabled. Closing and reopening Audio retained both values and the off
+state in the preview session. Cropped captures are
+`audio-webkit-{hover,adjusted,disabled,reopened}.png` in `docs/assets/437/`.
+In dark mode the disabled pill thumb and enabled hover halo remained visible.
+After clicking each thumb to focus it, Right changed pill volume from 20% to
+25%, and Left changed dim from 50% to 45%; the focused dim thumb showed its
+ring. Captures are `audio-webkit-dark-{disabled,hover,keys}.png`. This did not
+check native audio output. The sysroot archive passed its manifest checksum.
+The full vendor manifest had four failures for font-configuration symlinks that resolve to host
+files, so the complete vendor payload was not verified.
+
+The same WebKitGTK preview opened Add term in dark mode. The empty glossary
+form showed a disabled Add action. Switching to replacement displayed the two
+fields and kept Add disabled; Escape closed the dialog. The frames are
+`add-term-webkit-dark-{glossary,replacement}.png` in `docs/assets/437/`. This
+check did not submit a term or measure the accessibility tree.
