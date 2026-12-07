@@ -157,16 +157,19 @@ export const setVoiceActivationStartPhrase = async (
     // Reject an invalid pair while enabled. The worker reads the phrases at
     // start, so persisting one that fails validation would leave the toggle on
     // with nothing listening on the next launch.
-    if (
-      preferences.voiceActivationEnabled &&
-      validateVoiceActivationPhrases(
+    if (preferences.voiceActivationEnabled) {
+      const validationError = validateVoiceActivationPhrases(
         effectiveVoiceActivationStartPhrase(next),
         effectiveVoiceActivationStopPhrase(
           preferences.voiceActivationStopPhrase,
         ),
-      )
-    ) {
-      return false;
+      );
+      if (validationError) {
+        getLogger().warning(
+          `Voice activation start phrase rejected: ${validationError}`,
+        );
+        return false;
+      }
     }
     preferences.voiceActivationStartPhrase = next;
   }, saveError());
@@ -178,16 +181,19 @@ export const setVoiceActivationStopPhrase = async (
 ): Promise<void> => {
   await updateUserPreferences((preferences) => {
     const next = phrase.trim() || null;
-    if (
-      preferences.voiceActivationEnabled &&
-      validateVoiceActivationPhrases(
+    if (preferences.voiceActivationEnabled) {
+      const validationError = validateVoiceActivationPhrases(
         effectiveVoiceActivationStartPhrase(
           preferences.voiceActivationStartPhrase,
         ),
         effectiveVoiceActivationStopPhrase(next),
-      )
-    ) {
-      return false;
+      );
+      if (validationError) {
+        getLogger().warning(
+          `Voice activation stop phrase rejected: ${validationError}`,
+        );
+        return false;
+      }
     }
     preferences.voiceActivationStopPhrase = next;
   }, saveError());
@@ -332,7 +338,12 @@ export const restoreVoiceActivation = async (): Promise<void> => {
   // A model already present restores silently. A missing one must not be
   // downloaded behind the user's back at startup: ask them to start it from
   // Settings instead, where the download is visible.
-  const modelStatus = await getVoiceActivationModelStatus().catch(() => null);
+  const modelStatus = await getVoiceActivationModelStatus().catch((error) => {
+    getLogger().warning(
+      `Voice activation model status check failed: ${String(error)}`,
+    );
+    return null;
+  });
   if (modelStatus && (!modelStatus.downloaded || !modelStatus.valid)) {
     runToast(
       showToast({
