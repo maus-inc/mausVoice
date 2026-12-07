@@ -4110,9 +4110,12 @@ mod painted_deformation_tests {
         let teardown = source
             .find("fn clear_pointer_pin(")
             .expect("clear_pointer_pin is in this file");
+        // Searched as a whole statement, anchored by the code just below it. The
+        // call's own spelling appears in this test too, so searching for the call
+        // alone would find this test's literal and pass after the call was deleted.
         let snapshot = source[teardown..]
-            .find("snapshot_release_gesture(state)")
-            .expect("the teardown still takes the snapshot")
+            .find("let gesture = snapshot_release_gesture(state);\n    if gesture.was_dragging {")
+            .expect("the teardown still takes the snapshot before the flush")
             + teardown;
         let clears = source[teardown..]
             .find("state.dragging.set(false)")
