@@ -66,6 +66,37 @@ fn should_recover(
         && reason == Some(UnavailableReason::Worker)
 }
 
+/// Whether a capture block belongs to a manual recording rather than voice
+/// activation. Audio captured while a recording was subscribed is that
+/// recording's, so sending it to the sidecar would let a queued manual block
+/// trigger a wake after the manual take ends. The voice take is the exception:
+/// while the machine is Dictating, its own blocks must reach the sidecar so the
+/// stop phrase is detected.
+fn capture_is_excluded(recording: bool, dictating: bool) -> bool {
+    recording && !dictating
+}
+
+/// What to do with a gap between the expected next capture offset and the block
+/// that arrived. A short gap is filled with silence so the recognizer cannot
+/// match speech across it. A gap longer than the cap is a capture outage, and
+/// the recognition stream is reset rather than padded with a long silence.
+#[derive(Debug, PartialEq, Eq)]
+enum GapPlan {
+    None,
+    Silence(u64),
+    Reset,
+}
+
+fn plan_gap(gap: u64, sample_rate: u32) -> GapPlan {
+    if gap == 0 {
+        GapPlan::None
+    } else if gap > u64::from(sample_rate) * MAX_GAP_SECONDS {
+        GapPlan::Reset
+    } else {
+        GapPlan::Silence(gap)
+    }
+}
+
 /// 100 ms at 16 kHz. Batching keeps the loopback request rate low without
 /// adding a perceptible delay to a segment that already waits for VAD silence.
 const APPEND_BATCH_SAMPLES: usize = 1_600;
@@ -409,7 +440,7 @@ impl Worker {
         // after the manual take ends. A voice take is the exception: its blocks
         // must still reach the sidecar so the stop phrase is detected.
         let dictating = self.machine.state() == VaState::Dictating;
-        let excluded = recording && !dictating;
+        let excluded = capture_is_excluded(recording, dictating);
         if excluded != self.was_excluded {
             if excluded {
                 self.reset_stream();
@@ -471,17 +502,17 @@ impl Worker {
     /// is a capture outage, and the stream is reset instead of padding it.
     fn fill_gap(&mut self, next: u64, offset: u64) {
         let gap = offset.saturating_sub(next);
-        if gap == 0 {
-            return;
+        match plan_gap(gap, self.timeline.sample_rate) {
+            GapPlan::None => {}
+            GapPlan::Reset => {
+                log::warn!("capture gap of {gap} samples; restarting recognition");
+                self.reset_stream();
+            }
+            GapPlan::Silence(gap) => {
+                let silence = vec![0.0f32; gap as usize];
+                self.push_sidecar(&silence, next);
+            }
         }
-        let max_gap = u64::from(self.timeline.sample_rate) * MAX_GAP_SECONDS;
-        if gap > max_gap {
-            log::warn!("capture gap of {gap} samples; restarting recognition");
-            self.reset_stream();
-            return;
-        }
-        let silence = vec![0.0f32; gap as usize];
-        self.push_sidecar(&silence, next);
     }
 
     fn reset_stream(&mut self) {
@@ -1127,8 +1158,9 @@ fn publish(
 #[cfg(test)]
 mod tests {
     use super::{
-        map_device, phrase_span_seconds, prune_maps, should_recover, CaptureTimeline, ChunkMap,
-        FailureCounter, UnavailableReason, VaState, VoiceActivationSegment,
+        capture_is_excluded, map_device, phrase_span_seconds, plan_gap, prune_maps, should_recover,
+        CaptureTimeline, ChunkMap, FailureCounter, GapPlan, UnavailableReason, VaState,
+        VoiceActivationSegment,
     };
     use std::time::Duration;
 
@@ -1193,6 +1225,32 @@ mod tests {
         assert!(!timeline.observe(0, 480, 0, 1, guard()));
         assert_eq!(timeline.sample_rate, 48_000);
         assert!(!timeline.observe(480, 480, 48_000, 1, guard()));
+    }
+
+    #[test]
+    fn manual_recording_audio_is_excluded_but_a_voice_take_is_not() {
+        // A manual take (the machine is not dictating) owns its blocks, so they
+        // must not reach the sidecar and trigger a wake after it ends.
+        assert!(capture_is_excluded(true, false));
+        // While dictating, the voice take's blocks must reach the sidecar so the
+        // stop phrase is detected.
+        assert!(!capture_is_excluded(true, true));
+        // Audio captured with no recording subscribed is activation audio.
+        assert!(!capture_is_excluded(false, false));
+        assert!(!capture_is_excluded(false, true));
+    }
+
+    #[test]
+    fn a_short_gap_is_padded_and_a_long_gap_resets() {
+        // No gap: nothing to do.
+        assert_eq!(plan_gap(0, 48_000), GapPlan::None);
+        // A dropped block within the cap is padded with silence so speech cannot
+        // match across it.
+        assert_eq!(plan_gap(1_000, 48_000), GapPlan::Silence(1_000));
+        // Exactly the cap is still padded.
+        assert_eq!(plan_gap(96_000, 48_000), GapPlan::Silence(96_000));
+        // One sample past the cap is an outage: reset rather than pad.
+        assert_eq!(plan_gap(96_001, 48_000), GapPlan::Reset);
     }
 
     #[test]

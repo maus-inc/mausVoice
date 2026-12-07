@@ -13303,6 +13303,13 @@ pub struct VoiceActivationTestResult {
 /// clip mid-capture.
 static CAPTURE_LEASE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// A clip tap keeps only audio captured with no recording subscribed. A
+/// recording that starts during the clip owns the microphone, so its blocks are
+/// dropped and the clip cannot retain dictation audio.
+fn clip_accepts_block(recording: bool) -> bool {
+    !recording
+}
+
 /// Opens the warm microphone for `duration`, collects the audio, and returns it
 /// resampled to 16 kHz. It closes the microphone again unless it was already
 /// held, so a one-off capture never leaves the mic running.
@@ -13347,7 +13354,7 @@ fn capture_clip(
             // A recording that started during the clip owns the microphone. Drop
             // its blocks so the clip cannot retain dictation audio, while a clip
             // with no competing recording still collects normally.
-            if block.recording {
+            if !clip_accepts_block(block.recording) {
                 return;
             }
             if let Ok(mut buffer) = sink.lock() {
@@ -13560,4 +13567,28 @@ pub fn voice_activation_sample_audio(app: AppHandle, id: String) -> Result<Vec<u
 #[specta::specta]
 pub fn voice_activation_delete_sample(app: AppHandle, id: String) -> Result<(), String> {
     delete_sample_file(&app, &id)
+}
+
+#[cfg(test)]
+mod clip_lease_tests {
+    use super::{clip_accepts_block, CAPTURE_LEASE};
+
+    #[test]
+    fn a_clip_drops_audio_from_a_competing_recording() {
+        // The clip collects only audio captured with no recording subscribed.
+        assert!(clip_accepts_block(false));
+        // A recording that starts during the clip owns its blocks.
+        assert!(!clip_accepts_block(true));
+    }
+
+    #[test]
+    fn the_capture_lease_serialises_a_clip_with_a_start() {
+        // The clip, start and stop share one lease, so a clip cannot open or
+        // close the stream an activation owns. Holding it must block a second
+        // acquirer, and releasing it must free the lease again.
+        let guard = CAPTURE_LEASE.lock().unwrap();
+        assert!(CAPTURE_LEASE.try_lock().is_err());
+        drop(guard);
+        assert!(CAPTURE_LEASE.try_lock().is_ok());
+    }
 }

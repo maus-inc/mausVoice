@@ -56,6 +56,13 @@ const isVoiceActivationEnabled = (): boolean =>
  */
 let activationLease: (() => void) | null = null;
 
+/**
+ * The sidecar URL the running worker was started with. The worker holds this
+ * URL for its lifetime, so a sidecar replaced on a new port needs a restart to
+ * pick up the new one.
+ */
+let activeSidecarUrl: string | null = null;
+
 const releaseActivationLease = (): void => {
   activationLease?.();
   activationLease = null;
@@ -116,6 +123,31 @@ export const restartVoiceActivationIfEnabled = async (): Promise<void> => {
       "Voice activation could not restart after a settings change.",
     );
   }
+};
+
+/**
+ * Restarts the worker with the sidecar's current URL when the sidecar was
+ * replaced on a new port. The worker holds the URL it started with, so after a
+ * sidecar crash and restart it keeps posting to a dead port until it reports
+ * unavailable. Resolving the URL first also forces a crashed sidecar to start
+ * again, so the restart targets a live port. Only a changed URL restarts the
+ * worker, so a microphone failure on a healthy sidecar is left alone.
+ */
+export const recoverVoiceActivationSidecar = async (): Promise<void> => {
+  if (!isVoiceActivationEnabled()) return;
+  const baseUrl = await getLocalTranscriptionSidecarManager()
+    .getBaseUrl()
+    .catch((error) => {
+      getLogger().warning(
+        `Voice activation could not reach the sidecar to recover: ${error}`,
+      );
+      return null;
+    });
+  if (!baseUrl || baseUrl === activeSidecarUrl) return;
+  getLogger().warning(
+    `Voice activation sidecar moved from ${activeSidecarUrl ?? "none"} to ${baseUrl}; restarting the worker`,
+  );
+  await restartVoiceActivationIfEnabled();
 };
 
 export const setVoiceActivationEnabled = async (
@@ -283,6 +315,7 @@ const startVoiceActivationInner = async (): Promise<boolean> => {
       stopPhrase: config.stopPhrase,
       sensitivity: config.sensitivity,
     });
+    activeSidecarUrl = prepared.sidecarUrl;
     return true;
   } catch (error) {
     releaseActivationLease();
@@ -655,6 +688,7 @@ export const loadVoiceActivationSampleAudio = async (
 
 export const stopVoiceActivation = async (): Promise<void> => {
   releaseActivationLease();
+  activeSidecarUrl = null;
   await getVoiceActivationRepo().stop();
 };
 

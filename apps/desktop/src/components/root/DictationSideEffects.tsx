@@ -17,7 +17,10 @@ import {
   sendChatMessage,
 } from "../../actions/chat.actions";
 import { refreshMember } from "../../actions/member.actions";
-import { declineVoiceActivationWake } from "../../actions/voice-activation.actions";
+import {
+  declineVoiceActivationWake,
+  recoverVoiceActivationSidecar,
+} from "../../actions/voice-activation.actions";
 import { withAssistantMode } from "../../actions/assistant-mode.actions";
 import {
   getFastStyleTruncationMessage,
@@ -310,6 +313,7 @@ type VoiceTakeRefs = {
 
 type VoiceActivationPayload = {
   kind: string;
+  state?: string;
   cue?: string | null;
   phraseEndSample?: number;
   /** True only for a recognized start or stop command, never for a safety halt. */
@@ -374,6 +378,15 @@ const handleVoiceActivationEvent = (
     beginVoiceTake(payload, cueRef, controllerRef, voiceRefs);
   } else if (payload.kind === "stop") {
     endVoiceTake(payload, cueRef, controllerRef, voiceRefs);
+  } else if (payload.kind === "status" && payload.state === "Unavailable") {
+    // The worker reports unavailable when its sidecar stops answering. If the
+    // sidecar was replaced on a new port, restart the worker with the new URL
+    // instead of leaving it posting to a dead port until the user toggles.
+    void recoverVoiceActivationSidecar().catch((error: unknown) => {
+      getLogger().warning(
+        `Voice activation sidecar recovery failed: ${String(error)}`,
+      );
+    });
   }
 };
 

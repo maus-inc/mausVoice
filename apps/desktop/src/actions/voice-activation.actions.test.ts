@@ -74,8 +74,10 @@ import {
   deleteVoiceActivationSample,
   getVoiceActivationStatus,
   recordVoiceActivationSample,
+  recoverVoiceActivationSidecar,
   replaceVoiceActivationSample,
   restoreVoiceActivation,
+  stopVoiceActivation,
 } from "./voice-activation.actions";
 
 const enabledPrefs = {
@@ -90,6 +92,12 @@ beforeEach(() => {
   mocks.invoke.mockReset();
   mocks.invoke.mockImplementation(() => Promise.resolve());
   mocks.acquireLease.mockClear();
+  mocks.getBaseUrl.mockReset();
+  mocks.getBaseUrl.mockImplementation(() => Promise.resolve("http://sidecar"));
+  mocks.getModelStatus.mockReset();
+  mocks.getModelStatus.mockImplementation(() =>
+    Promise.resolve({ downloaded: true, valid: true }),
+  );
   mocks.warning.mockClear();
   vi.mocked(updateUserPreferences).mockReset();
   vi.mocked(runToast).mockClear();
@@ -160,6 +168,47 @@ describe("restoreVoiceActivation", () => {
       "voice_activation_start",
       expect.anything(),
     );
+  });
+});
+
+describe("recoverVoiceActivationSidecar", () => {
+  it("restarts the worker with the new URL when the sidecar moved ports", async () => {
+    await stopVoiceActivation();
+    mocks.invoke.mockClear();
+    mocks.state.userPrefs = enabledPrefs;
+    // Start so the worker records the URL it is using.
+    await restoreVoiceActivation();
+    mocks.invoke.mockClear();
+    // The sidecar crashed and came back on a new port.
+    mocks.getBaseUrl.mockResolvedValue("http://sidecar-2");
+
+    await recoverVoiceActivationSidecar();
+
+    expect(mocks.invoke).toHaveBeenCalledWith("voice_activation_stop");
+    expect(mocks.invoke).toHaveBeenCalledWith("voice_activation_start", {
+      args: expect.objectContaining({ sidecarUrl: "http://sidecar-2" }),
+    });
+  });
+
+  it("leaves the worker alone when the sidecar URL is unchanged", async () => {
+    await stopVoiceActivation();
+    mocks.invoke.mockClear();
+    mocks.state.userPrefs = enabledPrefs;
+    await restoreVoiceActivation();
+    mocks.invoke.mockClear();
+
+    await recoverVoiceActivationSidecar();
+
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+
+  it("does nothing when activation is off", async () => {
+    mocks.state.userPrefs = { ...enabledPrefs, voiceActivationEnabled: false };
+    mocks.getBaseUrl.mockResolvedValue("http://sidecar-2");
+
+    await recoverVoiceActivationSidecar();
+
+    expect(mocks.invoke).not.toHaveBeenCalled();
   });
 });
 

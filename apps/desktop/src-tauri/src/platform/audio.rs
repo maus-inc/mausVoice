@@ -1808,19 +1808,27 @@ mod cpal_impl {
                 .map(|seed| (seed.origin, seed.sample_rate, seed.samples))
         }
 
-        /// Takes the seed only when it was captured at the rate the cold device
-        /// opened at and on the same capture stream. Either mismatch would read
-        /// the seed against a timeline it does not belong to.
-        fn take_wake_seed_for(&self, sample_rate: u32, generation: u64) -> Option<(u64, Vec<f32>)> {
+        /// Takes the wake seed for a cold reopen. A cold reopen builds a new
+        /// sink with a new generation, so a generation guard would drop the seed
+        /// and lose the speech between the wake phrase and the device open. The
+        /// seed was captured on the same preferred device, so it is carried as
+        /// pre-roll, resampled to the rate the new sink opened at. The warm path
+        /// keeps the stricter `take_wake_seed`, because it reuses the very stream
+        /// the seed was captured on and a different generation there means the
+        /// stream was replaced under it.
+        fn take_cold_wake_seed(&self, sample_rate: u32) -> Option<(u64, Vec<f32>)> {
             let mut slot = self.wake_seed.lock().ok()?;
-            if slot.as_ref().is_some_and(|seed| {
-                seed.sample_rate != sample_rate || seed.generation != generation
-            }) {
-                log::warn!("dropping a wake seed captured on a different capture stream or rate");
-                *slot = None;
-                return None;
-            }
-            slot.take().map(|seed| (seed.origin, seed.samples))
+            let seed = slot.take()?;
+            let samples = if seed.sample_rate == sample_rate || seed.sample_rate == 0 {
+                seed.samples
+            } else {
+                crate::voice_activation::resample::resample_linear(
+                    &seed.samples,
+                    seed.sample_rate,
+                    sample_rate,
+                )
+            };
+            Some((seed.origin, samples))
         }
 
         /// Remembers the host and disambiguated label of a device that just
@@ -4596,14 +4604,14 @@ mod cpal_impl {
             hold.manager,
         )?;
 
-        // A cold start only carries the seed when it reopens the same capture
-        // stream at the seed's rate. A cold reopen is a new stream with a new
-        // generation, so the seed is normally dropped here rather than joined
-        // onto a different timeline; the warm path, which keeps the stream,
-        // carries it.
-        let seed_override = hold
-            .manager
-            .take_wake_seed_for(sample_rate, sink.generation());
+        // A cold reopen is a new sink with a new generation, so the wake seed
+        // captured on the earlier warm stream is carried across as pre-roll
+        // rather than dropped. It is the speech after the wake phrase on the
+        // same preferred device, so it belongs in front of this recording. The
+        // cold-seed rebase in `seal_capture_audio` maps the stop boundary past
+        // the seed. The wake boundary equals the seed origin, so the trim is a
+        // no-op that keeps a matching pair for a seed captured mid-phrase.
+        let seed_override = hold.manager.take_cold_wake_seed(sample_rate);
         let keep_from_sample = if seed_override.is_some() {
             hold.keep_from_sample
         } else {
@@ -6702,33 +6710,53 @@ mod cpal_impl {
         }
 
         #[test]
-        fn a_wake_seed_is_only_taken_at_its_own_rate() {
+        fn a_cold_seed_carries_across_a_generation_change_and_resamples() {
             let manager = LocalRecordingManager::default();
-            manager.set_wake_seed(1_000, 48_000, 0, vec![0.25; 4]);
+            // The seed was captured on the warm stream (generation 7) at 48 kHz.
+            // A cold reopen builds a new generation at 16 kHz, so the seed must
+            // still be taken, resampled to the new rate, or the speech between
+            // the wake phrase and the device open is lost.
+            manager.set_wake_seed(1_000, 48_000, 7, vec![0.25; 4]);
 
-            assert!(manager.take_wake_seed_for(16_000, 0).is_none());
-            // A mismatched seed is dropped, not left for the next press.
-            assert!(manager.take_wake_seed(0).is_none());
-
-            manager.set_wake_seed(2_000, 48_000, 0, vec![0.5; 4]);
             let (origin, samples) = manager
-                .take_wake_seed_for(48_000, 0)
-                .expect("a matching seed is taken");
-            assert_eq!(origin, 2_000);
-            assert_eq!(samples, vec![0.5; 4]);
-            assert!(manager.take_wake_seed(0).is_none());
+                .take_cold_wake_seed(16_000)
+                .expect("a cold reopen carries the seed");
+            assert_eq!(origin, 1_000);
+            assert_eq!(samples.len(), 1);
+            // Taken and cleared, so the next press cannot inherit it.
+            assert!(manager.take_cold_wake_seed(16_000).is_none());
         }
 
         #[test]
-        fn a_wake_seed_from_another_stream_is_dropped_at_the_same_rate() {
+        fn a_cold_seed_at_the_same_rate_is_returned_unchanged() {
             let manager = LocalRecordingManager::default();
-            // Same rate, different sink: the seed addresses the old stream's
-            // timeline, so it must not join this one.
-            manager.set_wake_seed(1_000, 48_000, 7, vec![0.25; 4]);
+            manager.set_wake_seed(2_000, 48_000, 7, vec![0.5; 4]);
 
-            assert!(manager.take_wake_seed_for(48_000, 8).is_none());
-            // Dropped, not left for the next press.
-            assert!(manager.take_wake_seed(8).is_none());
+            let (origin, samples) = manager
+                .take_cold_wake_seed(48_000)
+                .expect("a same-rate cold seed is taken");
+            assert_eq!(origin, 2_000);
+            assert_eq!(samples, vec![0.5; 4]);
+            assert!(manager.take_cold_wake_seed(48_000).is_none());
+        }
+
+        #[test]
+        fn a_stop_boundary_from_another_stream_is_dropped() {
+            // A stop boundary is taken only for the generation it was set on. A
+            // replacement stream must not apply the old stream's boundary to its
+            // pre-roll. The static is process-wide, so clear it first and rely on
+            // no other test touching it.
+            super::super::clear_pending_stop_boundary();
+            super::super::set_pending_stop_boundary(1_600, 7);
+            assert_eq!(super::super::take_pending_stop_boundary(7), Some(1_600));
+            // Taken, so a second read finds nothing.
+            assert_eq!(super::super::take_pending_stop_boundary(7), None);
+
+            super::super::set_pending_stop_boundary(2_400, 7);
+            // A different generation drops it rather than applying it.
+            assert_eq!(super::super::take_pending_stop_boundary(8), None);
+            // Dropped, so a later read on the original generation finds nothing.
+            assert_eq!(super::super::take_pending_stop_boundary(7), None);
         }
 
         #[test]
