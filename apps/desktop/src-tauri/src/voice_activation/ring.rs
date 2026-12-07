@@ -72,6 +72,32 @@ impl DetectionRing {
         }
         out
     }
+
+    /// Whether every sample in `[start, end)` is present in a retained block.
+    /// A block dropped by the bounded tap queue leaves a hole that `slice` fills
+    /// with silence. That padding keeps the timeline aligned but is not evidence
+    /// that the user was silent, so silence detection must reject it.
+    pub fn covered(&self, start: u64, end: u64) -> bool {
+        if start >= end {
+            return true;
+        }
+        let mut next = start;
+        for (block_start, block) in &self.blocks {
+            let block_end = block_start.saturating_add(block.len() as u64);
+            if block_end <= next {
+                continue;
+            }
+            if *block_start > next {
+                // A hole sits before this block.
+                return false;
+            }
+            next = next.max(block_end);
+            if next >= end {
+                return true;
+            }
+        }
+        next >= end
+    }
 }
 
 #[cfg(test)]
@@ -94,6 +120,20 @@ mod tests {
         // The block covering samples 2..4 was dropped by the bounded tap queue.
         ring.push(&[5.0, 6.0], 4);
         assert_eq!(ring.slice(0, 6), vec![1.0, 2.0, 0.0, 0.0, 5.0, 6.0]);
+    }
+
+    #[test]
+    fn covered_rejects_a_padded_hole() {
+        let mut ring = DetectionRing::new(1_000, 0.010);
+        ring.push(&[1.0, 2.0], 0);
+        ring.push(&[5.0, 6.0], 4);
+        // 0..2 and 4..6 are real, 2..4 is padding.
+        assert!(ring.covered(0, 2));
+        assert!(ring.covered(4, 6));
+        assert!(!ring.covered(0, 6));
+        assert!(!ring.covered(1, 5));
+        // An empty range is trivially covered.
+        assert!(ring.covered(3, 3));
     }
 
     #[test]

@@ -149,53 +149,34 @@ export const setVoiceActivationEnabled = async (
   return true;
 };
 
-export const setVoiceActivationStartPhrase = async (
-  phrase: string,
+/**
+ * Persists both phrases in one preference write and restarts the worker once.
+ * While enabled the pair must validate, so a half-edited pair cannot be saved
+ * and then fail to restore on the next launch. The settings dialog saves the
+ * whole draft pair through this so an edited stop phrase is never left behind a
+ * start edit that happened to make the pair valid first.
+ */
+export const setVoiceActivationPhrases = async (
+  startPhrase: string,
+  stopPhrase: string,
 ): Promise<void> => {
   await updateUserPreferences((preferences) => {
-    const next = phrase.trim() || null;
-    // Reject an invalid pair while enabled. The worker reads the phrases at
-    // start, so persisting one that fails validation would leave the toggle on
-    // with nothing listening on the next launch.
+    const nextStart = startPhrase.trim() || null;
+    const nextStop = stopPhrase.trim() || null;
     if (preferences.voiceActivationEnabled) {
       const validationError = validateVoiceActivationPhrases(
-        effectiveVoiceActivationStartPhrase(next),
-        effectiveVoiceActivationStopPhrase(
-          preferences.voiceActivationStopPhrase,
-        ),
+        effectiveVoiceActivationStartPhrase(nextStart),
+        effectiveVoiceActivationStopPhrase(nextStop),
       );
       if (validationError) {
         getLogger().warning(
-          `Voice activation start phrase rejected: ${validationError}`,
+          `Voice activation phrase pair rejected: ${validationError}`,
         );
         return false;
       }
     }
-    preferences.voiceActivationStartPhrase = next;
-  }, saveError());
-  await restartVoiceActivationIfEnabled();
-};
-
-export const setVoiceActivationStopPhrase = async (
-  phrase: string,
-): Promise<void> => {
-  await updateUserPreferences((preferences) => {
-    const next = phrase.trim() || null;
-    if (preferences.voiceActivationEnabled) {
-      const validationError = validateVoiceActivationPhrases(
-        effectiveVoiceActivationStartPhrase(
-          preferences.voiceActivationStartPhrase,
-        ),
-        effectiveVoiceActivationStopPhrase(next),
-      );
-      if (validationError) {
-        getLogger().warning(
-          `Voice activation stop phrase rejected: ${validationError}`,
-        );
-        return false;
-      }
-    }
-    preferences.voiceActivationStopPhrase = next;
+    preferences.voiceActivationStartPhrase = nextStart;
+    preferences.voiceActivationStopPhrase = nextStop;
   }, saveError());
   await restartVoiceActivationIfEnabled();
 };
@@ -628,9 +609,14 @@ export const clearVoiceActivationSamples = async (): Promise<void> => {
   );
   if (samples.length === 0) return;
   const snapshotIds = new Set(samples.map((sample) => sample.id));
-  // Delete the files first and keep the descriptor of any clip that failed, so
-  // a failed delete leaves a visible clip the user can retry instead of an
-  // orphan WAV that no descriptor points at.
+  // Two stores hold this data, the WAV files and the descriptors in
+  // preferences, and no transaction spans them. Delete the files first so a
+  // failed preference save can never leave audio on disk with no descriptor
+  // pointing at it. A file that fails to delete keeps its descriptor, so the
+  // clip stays visible and a retry removes it. If the preference save itself
+  // fails, the descriptors remain but their files are gone; that save error is
+  // surfaced to the user and a retry drops the descriptors, which is the
+  // smaller, self-healing cost compared with leaving orphan audio behind.
   const results = await Promise.allSettled(
     samples.map((sample) => getVoiceActivationRepo().deleteSample(sample.id)),
   );

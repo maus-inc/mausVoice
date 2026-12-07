@@ -86,6 +86,10 @@ pub struct ActivationEvent {
     pub phrase_start_sample: u64,
     pub phrase_end_sample: u64,
     pub cue: Option<String>,
+    /// True only for a recognized start or stop command. A halt that stops a
+    /// take because the worker is retiring is false, so the renderer closes the
+    /// recording without trimming a stop phrase the user did not say.
+    pub accepted: bool,
 }
 
 #[derive(Clone)]
@@ -101,6 +105,10 @@ pub struct WorkerHandle {
     stop_tx: watch::Sender<bool>,
     join: Option<JoinHandle<()>>,
     state: Arc<Mutex<VaState>>,
+    /// The state the worker held just before `shutdown` reset it to Disabled.
+    /// `stop` returns this so a disable during a take still reports the take it
+    /// owned, instead of the post-reset Disabled.
+    retired: Arc<Mutex<Option<VaState>>>,
 }
 
 impl WorkerHandle {
@@ -121,14 +129,20 @@ impl WorkerHandle {
     /// completes only after the worker has published its final transition and
     /// can no longer write a wake seed or emit a start.
     /// Stops the worker and returns its final state, read after the join so a
-    /// wake published during shutdown is reflected.
+    /// wake published during shutdown is reflected. `shutdown` captures the
+    /// state it held before resetting to Disabled, so a disable during a take
+    /// still reports the take it owned.
     pub fn stop(mut self) -> VaState {
         self.stop.store(true, Ordering::SeqCst);
         let _ = self.stop_tx.send(true);
         if let Some(join) = self.join.take() {
             let _ = join.join();
         }
-        *self.state.lock().unwrap()
+        self.retired
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap_or_else(|| *self.state.lock().unwrap())
     }
 }
 
@@ -164,10 +178,12 @@ pub fn spawn(
     let decline = Arc::new(AtomicBool::new(false));
     let stop_tx = client.stop_handle();
     let state = Arc::new(Mutex::new(VaState::Initialising));
+    let retired = Arc::new(Mutex::new(None));
     let (start_tx, start_rx) = sync_channel(1);
     let thread_state = Arc::clone(&state);
     let thread_stop = Arc::clone(&stop);
     let thread_decline = Arc::clone(&decline);
+    let thread_retired = Arc::clone(&retired);
     let join = thread::Builder::new()
         .name("voice-activation".to_owned())
         .spawn(move || {
@@ -194,6 +210,7 @@ pub fn spawn(
                 thread_stop,
                 thread_decline,
                 thread_state,
+                thread_retired,
                 recorder,
             );
         })
@@ -206,6 +223,7 @@ pub fn spawn(
                 stop_tx,
                 join: Some(join),
                 state,
+                retired,
             },
             tap,
         )),
@@ -336,6 +354,7 @@ struct Worker {
     stop: Arc<AtomicBool>,
     decline: Arc<AtomicBool>,
     state: Arc<Mutex<VaState>>,
+    retired: Arc<Mutex<Option<VaState>>>,
     recorder: Arc<dyn crate::platform::Recorder>,
     start_phrase: String,
     stop_phrase: String,
@@ -346,6 +365,12 @@ struct Worker {
     failures: FailureCounter,
     wake_since: Option<Instant>,
     was_excluded: bool,
+    /// The device sample just past the last captured block. The wake seed is
+    /// extended to here so speech said during recognition is not lost.
+    live_head: u64,
+    /// A stop boundary found in the same segment as the wake, applied once the
+    /// take is recording so a one-breath "start ... stop" still stops.
+    pending_stop_after_wake: Option<u64>,
 }
 
 impl Worker {
@@ -363,6 +388,7 @@ impl Worker {
         ) {
             self.recorder.clear_wake_seed();
             self.wake_since = None;
+            self.pending_stop_after_wake = None;
             self.publish(VaEvent::Decline);
         }
     }
@@ -416,6 +442,7 @@ impl Worker {
         }
 
         self.timeline.ring.push(samples, offset);
+        self.live_head = offset.saturating_add(samples.len() as u64);
         if !excluded {
             self.push_sidecar(samples, offset);
         }
@@ -534,7 +561,7 @@ impl Worker {
             if self.stop.load(Ordering::SeqCst) {
                 break;
             }
-            process_segment(
+            let pending = process_segment(
                 &self.app,
                 &self.state,
                 &mut self.machine,
@@ -547,7 +574,11 @@ impl Worker {
                 &self.start_phrase,
                 &self.stop_phrase,
                 self.timeline.guard_samples,
+                self.live_head,
             );
+            if pending.is_some() {
+                self.pending_stop_after_wake = pending;
+            }
         }
     }
 
@@ -569,6 +600,24 @@ impl Worker {
             self.recorder.as_ref(),
             &mut self.wake_since,
         );
+        // A stop phrase that shared the wake's segment is applied once the take
+        // is actually recording and the machine is Dictating. If the take never
+        // starts, drop it so a later manual take cannot inherit the boundary.
+        match self.machine.state() {
+            VaState::Dictating => {
+                if let Some(boundary) = self.pending_stop_after_wake.take() {
+                    crate::platform::audio::set_pending_stop_boundary(
+                        boundary,
+                        self.timeline.generation,
+                    );
+                    self.publish(VaEvent::StopDetected {
+                        phrase_start_sample: boundary,
+                    });
+                }
+            }
+            VaState::WakeDetected | VaState::Starting => {}
+            _ => self.pending_stop_after_wake = None,
+        }
     }
 
     fn shutdown(&mut self) {
@@ -580,6 +629,10 @@ impl Worker {
             let _ = self.client.finalize(&self.session_id);
         }
         self.client.delete(&self.session_id);
+        // Capture the ownership before `Disable` resets the machine, so a
+        // disable during a take reports the take it owned and the caller still
+        // closes it.
+        *self.retired.lock().unwrap() = Some(self.machine.state());
         self.publish(VaEvent::Disable);
     }
 }
@@ -597,6 +650,7 @@ fn run(
     stop: Arc<AtomicBool>,
     decline: Arc<AtomicBool>,
     state: Arc<Mutex<VaState>>,
+    retired: Arc<Mutex<Option<VaState>>>,
     recorder: Arc<dyn crate::platform::Recorder>,
 ) {
     let mut worker = Worker {
@@ -608,6 +662,7 @@ fn run(
         stop,
         decline,
         state,
+        retired,
         recorder,
         start_phrase,
         stop_phrase,
@@ -618,6 +673,8 @@ fn run(
         failures: FailureCounter::default(),
         wake_since: None,
         was_excluded: false,
+        live_head: 0,
+        pending_stop_after_wake: None,
     };
     worker.publish(VaEvent::Enable);
     worker.publish(VaEvent::Ready);
@@ -656,27 +713,29 @@ fn process_segment(
     start_phrase: &str,
     stop_phrase: &str,
     guard_samples: u64,
-) {
+    live_head: u64,
+) -> Option<u64> {
     let normalized = normalize_phrase(&segment.text);
     if normalized.is_empty() {
-        return;
+        return None;
     }
     match machine.state() {
-        VaState::Armed if phrase_detected(&normalized, start_phrase) => {
-            handle_wake(
-                app,
-                state,
-                machine,
-                recorder,
-                sample_rate,
-                generation,
-                segment,
-                maps,
-                ring,
-                &normalized,
-                start_phrase,
-            );
-        }
+        VaState::Armed if phrase_detected(&normalized, start_phrase) => handle_wake(
+            app,
+            state,
+            machine,
+            recorder,
+            sample_rate,
+            generation,
+            segment,
+            maps,
+            ring,
+            &normalized,
+            start_phrase,
+            stop_phrase,
+            guard_samples,
+            live_head,
+        ),
         VaState::Dictating if phrase_detected(&normalized, stop_phrase) => {
             handle_stop(
                 app,
@@ -690,8 +749,9 @@ fn process_segment(
                 guard_samples,
                 generation,
             );
+            None
         }
-        _ => {}
+        _ => None,
     }
 }
 
@@ -738,22 +798,26 @@ fn handle_wake(
     ring: &DetectionRing,
     normalized: &str,
     start_phrase: &str,
-) {
+    stop_phrase: &str,
+    guard_samples: u64,
+    live_head: u64,
+) -> Option<u64> {
     // A manual take that started while this request was in flight owns the
     // microphone. Acting on the stale wake would toggle the user's own take.
     if recorder.is_recording() {
-        return;
+        return None;
     }
-    let Some((_, end)) = phrase_span_seconds(segment, normalized, start_phrase) else {
-        return;
-    };
+    let (_, end) = phrase_span_seconds(segment, normalized, start_phrase)?;
     let phrase_end_16k = span_to_sample(segment, end);
     let Some(phrase_end_device) = map_device(phrase_end_16k, maps) else {
         log::warn!("voice activation could not map the wake boundary to the capture timeline");
-        return;
+        return None;
     };
     let segment_end_device = map_device(segment.end_sample, maps).unwrap_or(phrase_end_device);
-    let seed = ring.slice(phrase_end_device, segment_end_device);
+    // Extend the seed to the live head, not only the recognized segment, so
+    // speech said while the recognizer finished is not lost at the handoff.
+    let seed_end = live_head.max(segment_end_device);
+    let seed = ring.slice(phrase_end_device, seed_end);
     let effects = reduce_event(
         state,
         machine,
@@ -761,14 +825,14 @@ fn handle_wake(
             phrase_end_sample: phrase_end_device,
         },
     );
+    let accepted = effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::StartDictation { .. }));
     // Only an accepted wake installs the seed. A wake the reducer rejects (a
     // cooldown, or a state that is no longer armed) must not leave a boundary
     // the next take inherits, and an accepted wake with no post-phrase audio
     // clears any seed left from an earlier take.
-    if effects
-        .iter()
-        .any(|effect| matches!(effect, Effect::StartDictation { .. }))
-    {
+    if accepted {
         if seed.is_empty() {
             recorder.clear_wake_seed();
         } else {
@@ -778,6 +842,48 @@ fn handle_wake(
     emit_effects(app, machine, &effects);
     // The machine enters Dictating only once the recorder reports a real
     // recording (see reconcile_recording), not on this emit.
+    if !accepted {
+        return None;
+    }
+    pending_stop_in_segment(
+        segment,
+        normalized,
+        stop_phrase,
+        phrase_end_device,
+        maps,
+        ring,
+        guard_samples,
+    )
+}
+
+/// The stop boundary for a stop phrase that shares the wake's segment, or `None`
+/// when the segment has no stop phrase after the wake. Applied once the take is
+/// recording, so a one-breath "start ... stop" still stops. The boundary moves
+/// back over a silent guard the same way `handle_stop` does.
+fn pending_stop_in_segment(
+    segment: &VoiceActivationSegment,
+    normalized: &str,
+    stop_phrase: &str,
+    wake_end_device: u64,
+    maps: &[ChunkMap],
+    ring: &DetectionRing,
+    guard_samples: u64,
+) -> Option<u64> {
+    if !phrase_detected(normalized, stop_phrase) {
+        return None;
+    }
+    let (start, _) = phrase_span_seconds(segment, normalized, stop_phrase)?;
+    let phrase_start_device = map_device(span_to_sample(segment, start), maps)?;
+    if phrase_start_device <= wake_end_device {
+        return None;
+    }
+    Some(
+        if guard_window_is_silent(ring, phrase_start_device, guard_samples) {
+            keep_before(phrase_start_device, guard_samples, 0, u64::MAX)
+        } else {
+            phrase_start_device
+        },
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -837,12 +943,18 @@ const SILENCE_RMS: f32 = 0.01;
 
 /// Whether the guard window before the stop phrase is silent enough that
 /// trimming it cannot remove dictated speech. A window that is not fully
-/// retained answers false, so the phrase start is used instead.
+/// retained answers false, so the phrase start is used instead. Padding for a
+/// dropped tap block is not recorded silence, so coverage is checked before the
+/// energy is measured.
 fn guard_window_is_silent(ring: &DetectionRing, phrase_start: u64, guard: u64) -> bool {
     if guard == 0 || phrase_start < guard {
         return false;
     }
-    let window = ring.slice(phrase_start - guard, phrase_start);
+    let start = phrase_start - guard;
+    if !ring.covered(start, phrase_start) {
+        return false;
+    }
+    let window = ring.slice(start, phrase_start);
     if window.len() as u64 != guard {
         return false;
     }
@@ -931,6 +1043,7 @@ pub fn emit_stop(app: &AppHandle) {
         phrase_start_sample: 0,
         phrase_end_sample: 0,
         cue: Some("stop".to_owned()),
+        accepted: false,
     };
     if let Err(error) = app.emit(ACTIVATION_EVENT, payload) {
         log::error!("failed to emit voice activation stop: {error}");
@@ -960,6 +1073,7 @@ fn emit_effects(app: &AppHandle, machine: &VoiceActivationMachine, effects: &[Ef
                 phrase_start_sample: keep_from_sample,
                 phrase_end_sample: keep_from_sample,
                 cue: Some("start".to_owned()),
+                accepted: true,
             },
             Effect::StopDictation { keep_to_sample } => ActivationEvent {
                 kind: "stop".to_owned(),
@@ -967,6 +1081,15 @@ fn emit_effects(app: &AppHandle, machine: &VoiceActivationMachine, effects: &[Ef
                 phrase_start_sample: keep_to_sample,
                 phrase_end_sample: keep_to_sample,
                 cue: Some("stop".to_owned()),
+                accepted: true,
+            },
+            Effect::HaltDictation { keep_to_sample } => ActivationEvent {
+                kind: "stop".to_owned(),
+                state: format!("{:?}", machine.state()),
+                phrase_start_sample: keep_to_sample,
+                phrase_end_sample: keep_to_sample,
+                cue: None,
+                accepted: false,
             },
             Effect::StatusChanged => ActivationEvent {
                 kind: "status".to_owned(),
@@ -974,6 +1097,7 @@ fn emit_effects(app: &AppHandle, machine: &VoiceActivationMachine, effects: &[Ef
                 phrase_start_sample: 0,
                 phrase_end_sample: 0,
                 cue: None,
+                accepted: false,
             },
             Effect::Recover => ActivationEvent {
                 kind: "recover".to_owned(),
@@ -981,6 +1105,7 @@ fn emit_effects(app: &AppHandle, machine: &VoiceActivationMachine, effects: &[Ef
                 phrase_start_sample: 0,
                 phrase_end_sample: 0,
                 cue: None,
+                accepted: false,
             },
         };
         if let Err(error) = app.emit(ACTIVATION_EVENT, payload) {

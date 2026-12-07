@@ -48,10 +48,9 @@ import {
   retagVoiceActivationSamples,
   setVoiceActivationAudibleFeedback,
   setVoiceActivationEnabled,
+  setVoiceActivationPhrases,
   setVoiceActivationRetainSamples,
   setVoiceActivationSensitivity,
-  setVoiceActivationStartPhrase,
-  setVoiceActivationStopPhrase,
   setVoiceActivationVisualFeedback,
   testVoiceActivationPhrase,
 } from "../../actions/voice-activation.actions";
@@ -147,15 +146,23 @@ const useVoiceActivationModelMissing = (
   useEffect(() => {
     if (!enabled || enabling) return;
     let active = true;
-    void getVoiceActivationModelStatus()
-      .then((status) => {
-        if (active) setMissing(!status.downloaded || !status.valid);
-      })
-      .catch(() => {
-        if (active) setMissing(false);
-      });
+    const check = () => {
+      void getVoiceActivationModelStatus()
+        .then((status) => {
+          if (active) setMissing(!status.downloaded || !status.valid);
+        })
+        .catch(() => {
+          if (active) setMissing(false);
+        });
+    };
+    check();
+    // Re-check while the card is open so a model removed outside the app
+    // surfaces as a download prompt instead of an enabled switch that never
+    // listens. A download completion already re-runs this through `enabling`.
+    const timer = setInterval(check, 5000);
     return () => {
       active = false;
+      clearInterval(timer);
     };
   }, [enabled, enabling]);
   return missing;
@@ -1479,17 +1486,6 @@ const persistPhrase = (
   });
 };
 
-const persistDraft = (
-  draft: string,
-  saved: string,
-  save: (value: string) => Promise<void>,
-  persist: (run: () => Promise<void>) => void,
-) => {
-  if (draft !== saved) {
-    persist(() => save(draft));
-  }
-};
-
 const applyEnableChange = (
   next: boolean,
   setEnableError: (value: boolean) => void,
@@ -2196,25 +2192,16 @@ const useVoiceActivationDrafts = (startPhrase: string, stopPhrase: string) => {
   const pairValid =
     validateVoiceActivationPhrases(startDraft, stopDraft) === null;
 
-  const saveStart = () => {
+  // Save the whole valid draft pair in one write, so an edited stop phrase is
+  // not left unsaved behind a start edit that made the pair valid first.
+  const savePair = () => {
     if (!pairValid) return;
-    persistDraft(
-      startDraft,
-      startPhrase,
-      setVoiceActivationStartPhrase,
-      savePhrase,
-    );
+    if (startDraft === startPhrase && stopDraft === stopPhrase) return;
+    savePhrase(() => setVoiceActivationPhrases(startDraft, stopDraft));
   };
 
-  const saveStop = () => {
-    if (!pairValid) return;
-    persistDraft(
-      stopDraft,
-      stopPhrase,
-      setVoiceActivationStopPhrase,
-      savePhrase,
-    );
-  };
+  const saveStart = savePair;
+  const saveStop = savePair;
 
   const resetPhrases = () =>
     resetPhrasesToDefault(savePhrase, setStartDraft, setStopDraft);
@@ -2222,14 +2209,14 @@ const useVoiceActivationDrafts = (startPhrase: string, stopPhrase: string) => {
   const editStart = (phrase: string) => {
     setStartDraft(phrase);
     if (validateVoiceActivationPhrases(phrase, stopDraft) === null) {
-      savePhrase(() => setVoiceActivationStartPhrase(phrase));
+      savePhrase(() => setVoiceActivationPhrases(phrase, stopDraft));
     }
   };
 
   const editStop = (phrase: string) => {
     setStopDraft(phrase);
     if (validateVoiceActivationPhrases(startDraft, phrase) === null) {
-      savePhrase(() => setVoiceActivationStopPhrase(phrase));
+      savePhrase(() => setVoiceActivationPhrases(startDraft, phrase));
     }
   };
 

@@ -4596,10 +4596,11 @@ mod cpal_impl {
             hold.manager,
         )?;
 
-        // A cold start can still carry the audio captured between the wake
-        // phrase and the device open. It is used only when the device opened at
-        // the rate the seed was captured at; the boundary is dropped with the
-        // seed, because it addresses the seed's timeline.
+        // A cold start only carries the seed when it reopens the same capture
+        // stream at the seed's rate. A cold reopen is a new stream with a new
+        // generation, so the seed is normally dropped here rather than joined
+        // onto a different timeline; the warm path, which keeps the stream,
+        // carries it.
         let seed_override = hold
             .manager
             .take_wake_seed_for(sample_rate, sink.generation());

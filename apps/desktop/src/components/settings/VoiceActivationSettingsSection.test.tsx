@@ -24,10 +24,9 @@ vi.mock("../../actions/voice-activation.actions", () => ({
   retagVoiceActivationSamples: vi.fn(async () => {}),
   setVoiceActivationAudibleFeedback: vi.fn(async () => {}),
   setVoiceActivationEnabled: vi.fn(async () => true),
+  setVoiceActivationPhrases: vi.fn(async () => {}),
   setVoiceActivationRetainSamples: vi.fn(async () => {}),
   setVoiceActivationSensitivity: vi.fn(async () => {}),
-  setVoiceActivationStartPhrase: vi.fn(async () => {}),
-  setVoiceActivationStopPhrase: vi.fn(async () => {}),
   setVoiceActivationVisualFeedback: vi.fn(async () => {}),
   testVoiceActivationPhrase: vi.fn(async () => ({
     detected: true,

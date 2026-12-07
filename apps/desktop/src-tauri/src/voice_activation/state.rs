@@ -77,6 +77,12 @@ pub enum Effect {
     StopDictation {
         keep_to_sample: u64,
     },
+    /// Stop dictation because the worker is retiring, not because a stop phrase
+    /// was recognized. The recorder must stop, but the take is not an accepted
+    /// voice stop, so its transcript must not have the stop phrase trimmed.
+    HaltDictation {
+        keep_to_sample: u64,
+    },
     StatusChanged,
     Recover,
 }
@@ -255,16 +261,17 @@ impl VoiceActivationMachine {
             return;
         }
         // A take that is recording, or still starting, must stop, or the
-        // microphone keeps recording with no worker left to stop it.
+        // microphone keeps recording with no worker left to stop it. This is a
+        // halt, not an accepted stop phrase, so the transcript keeps its words.
         if matches!(
             self.state,
             VaState::WakeDetected | VaState::Starting | VaState::Dictating
         ) {
-            effects.push(Effect::StopDictation {
+            effects.push(Effect::HaltDictation {
                 keep_to_sample: u64::MAX,
             });
         } else if self.state == VaState::StopDetected {
-            effects.push(Effect::StopDictation {
+            effects.push(Effect::HaltDictation {
                 keep_to_sample: self.stop_boundary.unwrap_or(u64::MAX),
             });
         }
@@ -282,9 +289,14 @@ impl VoiceActivationMachine {
 
 /// The states in which the worker still owns a dictation take. Disabling from
 /// one of these must close the take, because no stop-phrase detector survives
-/// the worker.
+/// the worker. `StopDetected` is owned until the recorder confirms the stop:
+/// a stop phrase detected but not yet sealed still needs closing if the worker
+/// retires first.
 pub fn status_owns_take(status: &str) -> bool {
-    matches!(status, "Dictating" | "Starting" | "WakeDetected")
+    matches!(
+        status,
+        "Dictating" | "Starting" | "WakeDetected" | "StopDetected"
+    )
 }
 
 fn cooldown_elapsed(last: Option<Instant>, now: Instant, cooldown: Duration) -> bool {
@@ -543,7 +555,7 @@ mod tests {
         machine.reduce(VaEvent::Started, now);
         assert_eq!(machine.state(), VaState::Dictating);
         let effects = machine.reduce(VaEvent::Failed(UnavailableReason::Worker), now);
-        assert!(effects.contains(&Effect::StopDictation {
+        assert!(effects.contains(&Effect::HaltDictation {
             keep_to_sample: u64::MAX
         }));
         assert_eq!(machine.state(), VaState::Unavailable);
@@ -561,7 +573,7 @@ mod tests {
         );
         assert_eq!(machine.state(), VaState::WakeDetected);
         let effects = machine.reduce(VaEvent::Failed(UnavailableReason::Worker), now);
-        assert!(effects.contains(&Effect::StopDictation {
+        assert!(effects.contains(&Effect::HaltDictation {
             keep_to_sample: u64::MAX
         }));
         assert_eq!(machine.state(), VaState::Unavailable);
@@ -585,7 +597,7 @@ mod tests {
             now,
         );
         let effects = machine.reduce(VaEvent::Failed(UnavailableReason::Worker), now);
-        assert!(effects.contains(&Effect::StopDictation {
+        assert!(effects.contains(&Effect::HaltDictation {
             keep_to_sample: 8_000
         }));
         assert_eq!(machine.state(), VaState::Unavailable);
@@ -636,14 +648,15 @@ mod tests {
 
     #[test]
     fn a_take_owner_status_needs_a_stop() {
-        for status in ["Dictating", "Starting", "WakeDetected"] {
+        // StopDetected is owned too: a stop phrase detected but not yet sealed
+        // must still be closed if the worker retires first.
+        for status in ["Dictating", "Starting", "WakeDetected", "StopDetected"] {
             assert!(status_owns_take(status), "{status} owns a take");
         }
         for status in [
             "Disabled",
             "Initialising",
             "Armed",
-            "StopDetected",
             "Finalising",
             "Unavailable",
             "Recovering",

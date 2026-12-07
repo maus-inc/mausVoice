@@ -312,6 +312,8 @@ type VoiceActivationPayload = {
   kind: string;
   cue?: string | null;
   phraseEndSample?: number;
+  /** True only for a recognized start or stop command, never for a safety halt. */
+  accepted?: boolean;
 };
 
 const beginVoiceTake = (
@@ -355,9 +357,10 @@ const endVoiceTake = (
   voiceRefs: VoiceTakeRefs,
 ): void => {
   cueRef.current = payload.cue === "stop" ? "stop" : null;
-  // An accepted voice stop closed this take, so finalization trims the stop
-  // phrase. A manual stop leaves the phrase as spoken words.
-  voiceRefs.stopCommand.current = true;
+  // Only a recognized stop command marks the take so finalization trims the
+  // stop phrase. A safety halt that stops the take because the worker is
+  // retiring leaves the phrase as spoken words.
+  voiceRefs.stopCommand.current = payload.accepted === true;
   if (controllerRef.current?.isActive) controllerRef.current?.toggle();
 };
 
@@ -392,6 +395,7 @@ const subscribeVoiceActivation = (
       phraseStartSample: number;
       phraseEndSample: number;
       cue: string | null;
+      accepted: boolean;
     }>("voice-activation://event", (event) => {
       handleVoiceActivationEvent(
         event.payload,
@@ -542,19 +546,21 @@ const trimVoiceActivatedResult = (
   result: TranscriptionSessionResult | undefined,
   phrases: VoiceActivationPhrases | null,
   stopCommandAccepted: boolean,
+  nativeTrimmedWake: boolean,
 ): TranscriptionSessionResult | undefined => {
   const transcript = result?.rawTranscript;
   if (!transcript || !phrases) return result;
-  // The local sidecar seeds the recording after the start phrase, so the
-  // transcript no longer contains it and only the stop phrase is trimmed. An
-  // api take keeps the start phrase, so both edges are trimmed. The stop phrase
-  // is trimmed only when an accepted voice stop closed the take; a manual stop
-  // leaves it as spoken words.
-  const nativeSeeded = result?.metadata?.transcriptionMode === "local";
+  // Native capture drops the wake phrase audio before any provider sees it, so
+  // the transcript no longer contains the start phrase, and trimming it again
+  // would cut a dictated repeat. The stop phrase is different: a local
+  // transcription already sealed it out of the audio, but a cloud or streaming
+  // provider received it live, so its text fallback applies only when the
+  // transcript was not produced from the sealed local audio.
+  const nativeSealed = result?.metadata?.transcriptionMode === "local";
   const trimmed = trimVoiceActivationPhrases(
     transcript,
-    nativeSeeded ? "" : phrases.startPhrase,
-    stopCommandAccepted ? phrases.stopPhrase : "",
+    nativeTrimmedWake ? "" : phrases.startPhrase,
+    stopCommandAccepted && !nativeSealed ? phrases.stopPhrase : "",
   ).text;
   return trimmed === transcript
     ? result
@@ -1705,6 +1711,12 @@ type DictationTake = CancellableDictationTake & {
   /** True when an accepted voice stop closed this take, so its phrase is trimmed. */
   stopCommandAccepted: boolean;
   /**
+   * True when native capture dropped the wake phrase audio before the provider
+   * saw it, so the transcript does not contain the start phrase and the text
+   * fallback must not trim it. A snapshot taken at start.
+   */
+  nativeTrimmedWake: boolean;
+  /**
    * Set when the user cancels while this take is still finalizing. The take
    * keeps its session and its slot, but it must not deliver or persist.
    */
@@ -1977,6 +1989,7 @@ export const DictationSideEffects = () => {
   const voiceOriginRef = useRef(false);
   const takeVoiceActivatedRef = useRef(false);
   const takeActivationPhrasesRef = useRef<VoiceActivationPhrases | null>(null);
+  const takeNativeTrimmedWakeRef = useRef(false);
   const voiceKeepFromSampleRef = useRef<number | null>(null);
   const voiceStopCommandRef = useRef(false);
   const voiceTakeRefs = useMemo(
@@ -2853,6 +2866,7 @@ export const DictationSideEffects = () => {
             transcribeResult,
             take.activationPhrases,
             take.stopCommandAccepted,
+            take.nativeTrimmedWake,
           )
         : transcribeResult;
       const rawTranscript = trimmedResult?.rawTranscript;
@@ -3259,6 +3273,7 @@ export const DictationSideEffects = () => {
       const voiceActivated = takeVoiceActivatedRef.current;
       const activationPhrases = takeActivationPhrasesRef.current;
       const stopCommandAccepted = voiceStopCommandRef.current;
+      const nativeTrimmedWake = takeNativeTrimmedWakeRef.current;
       const pendingProviderStartup = providerStartupRef.current;
       const audioIntakeSubscriptionFailed =
         audioIntakeSubscriptionFailedRef.current;
@@ -3342,6 +3357,7 @@ export const DictationSideEffects = () => {
         voiceActivated,
         activationPhrases,
         stopCommandAccepted,
+        nativeTrimmedWake,
         utterance,
         cancelled: false,
         deliveryClosed: false,
@@ -3737,6 +3753,9 @@ export const DictationSideEffects = () => {
       // phrase trim would be skipped and the stop command kept in the transcript.
       takeVoiceActivatedRef.current = voiceActivated;
       takeActivationPhrasesRef.current = activationPhrases;
+      // Native capture drops the wake phrase audio for every provider, not only
+      // local, so the start-phrase text fallback keys off this, not the mode.
+      takeNativeTrimmedWakeRef.current = keepFromSample != null;
       // A new take starts with no voice stop yet.
       voiceStopCommandRef.current = false;
       const clearGeneration = getLocalDataClearGeneration();

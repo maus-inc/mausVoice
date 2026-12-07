@@ -3599,6 +3599,7 @@ async fn clear_local_data_from_database(
     Ok(audio_ids)
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 #[specta::specta]
 pub async fn clear_local_data(
@@ -3608,6 +3609,8 @@ pub async fn clear_local_data(
     recorder: State<'_, Arc<dyn crate::platform::Recorder>>,
     ownership: State<'_, RecordingOwnerState>,
     floating_window_state: State<'_, crate::state::FloatingWindowState>,
+    voice_activation: State<'_, crate::voice_activation::service::VoiceActivationState>,
+    warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
 ) -> Result<(), String> {
     // Audio storage and transcription insertion are separate IPC calls. Keep
     // their reservation lock through the wipe so pre-clear inserts cannot run
@@ -3626,6 +3629,21 @@ pub async fn clear_local_data(
     let native_clear_guard = crate::db::local_data_write_gate::begin_local_data_clear()
         .await
         .map_err(|err| err.to_string())?;
+    // Stop any activation worker and detach its tap so no microphone stream
+    // survives the wipe. `begin_local_data_clear` drained in-flight starts and
+    // blocks new ones; this closes a worker that was already running, and one
+    // whose start resumed after the JS stop but before this gate closed. A
+    // take it owned is still closed, then the warm stream is released.
+    voice_activation.bump_generation();
+    warm.set_audio_tap(None);
+    let activation_final = voice_activation.stop();
+    warm.clear_wake_seed();
+    if activation_final.is_some_and(|state| {
+        crate::voice_activation::state::status_owns_take(&format!("{state:?}"))
+    }) {
+        crate::voice_activation::worker::emit_stop(&app);
+    }
+    warm.warm_close();
     // Read the database pool only after acquiring the write gate so an active
     // Voquill migration retry cannot swap out and close the captured pool
     // before the clear query executes. If a prior failed migration retry left
