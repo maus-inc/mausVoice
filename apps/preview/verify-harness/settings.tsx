@@ -30,10 +30,12 @@
  *
  * The models card leads each row either with a provider's own mark or, when
  * nothing is configured, with the generic glyph for the job. Which of the two a
- * capture shows is the whole difference `?models=glyphs|providers` exists for,
- * and it defaults to `glyphs`, the state an unconfigured machine is in and the
- * one issue #370 changed: three job glyphs, one vocabulary. `providers` seeds a
- * usable key for each row so the marks can be checked against the artwork.
+ * capture shows is the whole difference `?models=glyphs|providers|incapable`
+ * exists for, and it defaults to `glyphs`, the state an unconfigured machine is
+ * in and the one issue #370 changed: three job glyphs, one vocabulary.
+ * `providers` seeds a usable key for each row so the marks can be checked
+ * against the artwork; `incapable` seeds one usable key on the task it cannot
+ * perform, so the row's refusal can be looked at rather than only asserted.
  */
 import { Box, Stack } from "@mui/material";
 import React, { useEffect, useState } from "react";
@@ -169,6 +171,32 @@ const MODELS_STATE = (() => {
 })();
 
 /**
+ * A key whose provider cannot perform the task it is selected for, from
+ * `?models=incapable`.
+ *
+ * This is a real configuration rather than an invented one: a saved Claude key
+ * is a legitimate post-processing credential, and setting it as the
+ * transcription key is the mistake the row has to survive. `getTranscriptionPrefs`
+ * refuses that provider and runs the dictation locally, so the row that shows
+ * "Configured" here would be describing something the app does not do. The
+ * harness seeds the mistake so the row's answer to it can be looked at, which a
+ * unit test can assert but not show.
+ */
+const INCAPABLE_STATE = (() => {
+  const requested = new URLSearchParams(window.location.search).get("models");
+  return requested === "incapable";
+})();
+
+const HARNESS_INCAPABLE_KEY: SettingsApiKey = {
+  id: "harness-claude",
+  name: "Work Claude",
+  provider: "claude",
+  createdAt: "2026-01-04T00:00:00.000Z",
+  keyFull: "sk-ant-harness-claude",
+  keySuffix: "7e31",
+};
+
+/**
  * The settings-surface seed, applied by the shared gate before first paint.
  * The gate has already cloned the initial state and set default preferences
  * and a resolved API-key status; this adds the records the surface reads.
@@ -182,6 +210,20 @@ const seedSettings = (state: AppState): void => {
   // app's own records, not a card-specific stub: the API-key page reads the
   // same table, and `keyFull` is what makes a row count as configured rather
   // than as a key awaiting re-entry.
+  if (INCAPABLE_STATE) {
+    // One usable key, chosen for the task it cannot do. The post-processing row
+    // gets it too, where it is the correct choice, so one capture shows the
+    // same record being right for one task and wrong for the other.
+    state.settings.apiKeys = [HARNESS_INCAPABLE_KEY];
+    state.apiKeyById = Object.fromEntries(
+      [HARNESS_INCAPABLE_KEY].map((key) => [key.id, { ...key, userId: "u1" }]),
+    ) as AppState["apiKeyById"];
+    state.settings.apiKeysStatus = "success";
+    state.settings.aiTranscription.mode = "api";
+    state.settings.aiTranscription.selectedApiKeyId = HARNESS_INCAPABLE_KEY.id;
+    state.settings.aiPostProcessing.mode = "api";
+    state.settings.aiPostProcessing.selectedApiKeyId = HARNESS_INCAPABLE_KEY.id;
+  }
   if (MODELS_STATE === "providers") {
     state.settings.apiKeys = HARNESS_API_KEYS;
     state.apiKeyById = Object.fromEntries(

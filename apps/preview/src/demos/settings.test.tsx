@@ -165,6 +165,12 @@ describe("AI provider row states", () => {
       { kind: "local" },
       { kind: "off" },
       { kind: "unknown-provider" },
+      {
+        kind: "unsupported-for-task",
+        provider: "claude",
+        providerName: "Claude",
+        apiKey: previewKey,
+      },
       { kind: "loading" },
     ];
     // Exhaustive by type: a new `kind` stops this compiling.

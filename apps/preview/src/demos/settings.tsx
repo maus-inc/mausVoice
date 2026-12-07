@@ -103,6 +103,16 @@ export const AI_PROVIDER_STATES: {
     summary: { kind: "unknown-provider" },
   },
   {
+    id: "unsupported_for_task",
+    label: "unsupported-for-task · key is fine, provider cannot do this job",
+    summary: {
+      kind: "unsupported-for-task",
+      provider: "claude",
+      providerName: "Claude",
+      apiKey: providerKey,
+    },
+  },
+  {
     id: "loading",
     label: "loading · key list not read yet",
     summary: { kind: "loading" },

@@ -1,0 +1,68 @@
+{
+  "name": "desktop-provider-rows-incapable",
+  "description": "The two AI and models rows on a machine where one saved, usable Claude key is selected for both tasks, rendered through the settings verification harness (the real SettingsLayout and the real page, with seeded keys). Transcription cannot dispatch through Claude, so that row names Claude and reports that it cannot do the task; post processing runs on it happily, so the second row reports it as configured. The same record is right for one task and wrong for the other, which is the distinction the rows used to lose by reporting both as Configured.",
+  "url": "http://127.0.0.1:5193/verify-harness/settings.html?page=ai-models&theme=light&models=incapable",
+  "viewport": {
+    "width": 1152,
+    "height": 720
+  },
+  "fps": 30,
+  "captureFps": 60,
+  "settleMs": 1200,
+  "tailMs": 900,
+  "steps": [
+    {
+      "action": "badge",
+      "text": "one-key-two-tasks"
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "subtitle",
+      "text": "One saved key, selected for both tasks"
+    },
+    {
+      "action": "wait",
+      "ms": 900
+    },
+    {
+      "action": "screenshot",
+      "label": "both-rows"
+    },
+    {
+      "action": "subtitle",
+      "text": "Transcription names Claude and refuses it"
+    },
+    {
+      "action": "move",
+      "selector": "#setting-ai_transcription",
+      "ms": 500
+    },
+    {
+      "action": "wait",
+      "ms": 900
+    },
+    {
+      "action": "screenshot",
+      "label": "transcription-refused"
+    },
+    {
+      "action": "subtitle",
+      "text": "Post processing accepts the same key"
+    },
+    {
+      "action": "move",
+      "selector": "#setting-ai_post_processing",
+      "ms": 500
+    },
+    {
+      "action": "wait",
+      "ms": 900
+    },
+    {
+      "action": "screenshot",
+      "label": "post-processing-configured"
+    }
+  ]
+}
