@@ -96,4 +96,4 @@ Not run in this sandbox:
 - The macOS `validate-cask` steps (`brew audit`, `brew style`, `brew fetch`, `hdiutil verify`, install, uninstall, livecheck). This host is Linux and has no Homebrew cask support. The release workflow runs them on `macos-15`.
 - A real release dispatch. The workflow only runs on `refs/heads/main` and is manual, so this branch cannot dispatch it. The workflow text, scripts and tests are the evidence available before the first stable release.
 
-The first stable release is the end-to-end verification. If `validate-cask` or `publish-cask` fails, it fails before the tap changes, and the job log names the step and the mismatch.
+The first stable release is the end-to-end verification. A `validate-cask` failure, or a `publish-cask` failure before the tap push, leaves the tap unchanged. A failure after the push, including a `verifyRemote` mismatch, means the tap may already have changed. Inspect the remote tip before deciding how to recover. The job log names the step and the mismatch.

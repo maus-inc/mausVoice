@@ -703,6 +703,22 @@ jobs:
       # Both channels use the same signing gate, signature verification, and
       # manifest builder above. Only the validated output filename differs.
 
+      # A rerun must not mix a new build with assets from the previous build.
+      # The tap pins one checksum per version, and the beta manifest carries
+      # signatures for the bytes this run built.
+      - name: Refuse to rebuild a published release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          assets="$(gh release view "$TAG" --repo maus-inc/mausVoice --json assets --jq '.assets | length' 2>/dev/null || echo 0)"
+          if [ "${assets:-0}" -gt 0 ]; then
+            echo "::error::Release $TAG already has $assets assets. Refusing to rebuild it; bump the version and dispatch again." >&2
+            exit 1
+          fi
+
       - name: Publish release
         uses: softprops/action-gh-release@e598afbe1493e6b1bafb1f389cabb956eab91231 # v3.0.3
         # 'token' input (default: github.token) overrides GITHUB_TOKEN, so pass the
@@ -828,7 +844,11 @@ jobs:
 
           livecheck="$(brew livecheck --cask maus-inc/mausvoice-audit/mausvoice-desktop)"
           printf '%s\n' "$livecheck"
-          grep -Fq "$VERSION" <<< "$livecheck"
+          reported="$(sed -n 's/^[^:]*: \([0-9][^ ]*\).*/\1/p' <<< "$livecheck" | head -n 1)"
+          if [ "$reported" != "$VERSION" ]; then
+            echo "::error::livecheck reported '$reported', expected '$VERSION'" >&2
+            exit 1
+          fi
 
   publish-cask:
     name: Publish Homebrew cask

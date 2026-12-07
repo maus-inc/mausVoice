@@ -27,7 +27,7 @@ There is no separate beta cask. A beta cask would need a second bundle identifie
 
 ## Version tracking
 
-The cask uses `strategy :github_latest`, which reads GitHub's latest non-prerelease release. `brew livecheck` and `brew outdated --cask` therefore report the newest stable release, never a prerelease. The download URL is templated on the release tag and the version.
+The cask uses `strategy :github_latest`, which reads GitHub's latest non-prerelease release. `brew livecheck` discovers the newest stable upstream release. `brew outdated --cask` compares the installed version with the version in the published tap cask, so it reports an update only after the tap has moved. The download URL is templated on the release tag and the version.
 
 ## How the tap is published
 
@@ -50,6 +50,8 @@ Create the tap repository and seed it with this README and a cask, then CI takes
 git clone https://github.com/maus-inc/mausVoice.git && cd mausVoice
 git checkout <branch with homebrew-mausvoice/>
 cd homebrew-mausvoice
+sed -e 's/{{tag}}/mausVoice-v0.1.5/' Casks/mausvoice-desktop.rb > Casks/mausvoice-desktop.rb.seed
+mv Casks/mausvoice-desktop.rb.seed Casks/mausvoice-desktop.rb
 git init -b main
 git add Casks README.md
 git commit -m "Add mausvoice-desktop cask"
@@ -66,7 +68,7 @@ brew audit --cask mausvoice-desktop
 brew livecheck --cask mausvoice-desktop
 ```
 
-The seeded cask uses `sha256 :no_check` until the first automated publish pins the real digest. The renderer refuses to emit a cask that still contains `:no_check`, so a checksum-less cask is never published.
+The seed command replaces the template's `{{tag}}` placeholder with the seed release tag. The publish script refuses an unresolved placeholder, so the seed must name a real tag. The seeded cask uses `sha256 :no_check` until the first automated publish pins the real digest. The renderer refuses to emit a cask that still contains `:no_check`, so a checksum-less cask is never published.
 
 ## Notes
 

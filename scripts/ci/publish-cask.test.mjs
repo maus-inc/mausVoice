@@ -119,6 +119,24 @@ describe("Homebrew tap publishing", () => {
     );
   });
 
+  it("parses a seeded cask after the documented tag substitution", () => {
+    const seeded = template.replace("{{tag}}", "mausVoice-v0.1.5");
+    assert.equal(parseCaskTag(seeded, "0.1.5"), "mausVoice-v0.1.5");
+    assert.equal(
+      assertRemoteCaskSafe({
+        remoteCask: seeded,
+        version: "0.1.5",
+        sha256: digest,
+        tag: "mausVoice-v0.1.5",
+      }),
+      "publish",
+    );
+    assert.throws(
+      () => parseCaskTag(template, "0.1.5"),
+      /unresolved template placeholder/,
+    );
+  });
+
   it("publishes a newer cask and verifies the remote tip", () => {
     const tap = createTap();
     try {

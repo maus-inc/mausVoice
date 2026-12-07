@@ -14,6 +14,7 @@ cask "mausvoice-desktop" do
     strategy :github_latest do |json, regex|
       match = json["tag_name"]&.match(regex)
       next if match.nil?
+
       match[1]
     end
   end

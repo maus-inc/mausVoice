@@ -76,6 +76,12 @@ describe("Homebrew release workflow contracts", () => {
     assert.match(job("publish"), /overwrite_files: false/);
   });
 
+  it("refuses to rebuild a release that already has assets", () => {
+    const publish = job("publish");
+    assert.match(publish, /gh release view "\$TAG"/);
+    assert.match(publish, /Refusing to rebuild/);
+  });
+
   it("delegates tap synchronization to the retrying, verifying script", () => {
     const cask = job("publish-cask");
     assert.match(cask, /node scripts\/ci\/publish-cask\.mjs/);
@@ -133,5 +139,10 @@ describe("Homebrew release workflow contracts", () => {
     assert.doesNotMatch(template, /releases\.atom/);
     assert.match(template, /com\.mausinc\.desktop/);
     assert.match(template, /sha256 :no_check/);
+    assert.match(template, /next if match\.nil\?\n\n\s*match\[1\]/);
+    const validation = job("validate-cask");
+    assert.match(validation, /reported="\$\(sed -n/);
+    assert.match(validation, /if \[ "\$reported" != "\$VERSION" \]/);
+    assert.doesNotMatch(validation, /grep -Fq "\$VERSION"/);
   });
 });
