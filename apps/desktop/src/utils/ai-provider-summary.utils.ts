@@ -118,9 +118,10 @@ type AiProviderSummaryArgs = {
  * Every surface that says which provider does a task reads this, so the
  * settings page, the overview card and any future surface agree on what each
  * combination of mode, selection and credential means. The order of the checks
- * is the precedence: nothing is judged before the key list loads, a local or
- * off mode outranks a stale selection, and a selected record's own credential
- * status decides the rest.
+ * is the precedence: a mode that needs no credential is answered from the mode
+ * alone, a local or off mode outranks a stale selection, nothing about a
+ * credential is judged before the key list loads, and a selected record's own
+ * provider and credential status decide the rest.
  */
 export const resolveAiProviderSummary = ({
   apiKeysStatus,
@@ -130,14 +131,22 @@ export const resolveAiProviderSummary = ({
   providerNameOf,
   supportsTask,
 }: AiProviderSummaryArgs): AiProviderSummary => {
-  if (apiKeysStatus !== "success") {
-    return { kind: "loading" };
-  }
+  // A mode that needs no credential is answered from the mode alone, so it is
+  // read before the key list is. Local transcription and switched-off post
+  // processing are true facts about the task whether the keys have loaded,
+  // failed to load or are still on their way; gating them on the key list made
+  // the row say nothing at all for as long as that list was unsettled, and
+  // permanently after a failed load.
   if (mode === "local") {
     return { kind: "local" };
   }
   if (mode === "none") {
     return { kind: "off" };
+  }
+  // Everything below this line is a statement about a selected credential, and
+  // that selection cannot be judged before the records carrying it arrive.
+  if (apiKeysStatus !== "success") {
+    return { kind: "loading" };
   }
   if (!selectedApiKeyId) {
     return { kind: "not-configured" };

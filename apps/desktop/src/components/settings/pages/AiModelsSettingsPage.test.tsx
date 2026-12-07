@@ -564,6 +564,29 @@ describe("AiModelsSettingsPage", () => {
     );
   });
 
+  it("still reports local and off when the key list fails to load", () => {
+    // The failure mode CodeAnt found: with the key list in `error`, a local
+    // transcription and a switched-off post processing both went blank, and
+    // stayed blank, even though neither answer needs a key. On the page this is
+    // the difference between "running on this computer" and an empty row.
+    setKeys([], "error");
+    setTranscription("local", null);
+    setPostProcessing("none", null);
+    render();
+
+    const transcription = rowOf("ai_transcription");
+    expect(transcription.textContent).toContain("On this computer");
+    expect(transcription.textContent).toContain(
+      "runs on this computer, with no API key",
+    );
+
+    const postProcessing = rowOf("ai_post_processing");
+    expect(postProcessing.textContent).toContain("Off");
+    expect(postProcessing.textContent).toContain(
+      "text is inserted as you dictated it",
+    );
+  });
+
   it("names an explicitly chosen key even when a personal default exists", () => {
     // The personal-default rules may only fill in a selection the person has
     // not made. A key someone picked themselves is what the row reports.

@@ -111,6 +111,29 @@ describe("resolveAiProviderSummary", () => {
     });
   });
 
+  it("answers a credential-free mode from the mode alone, whatever the key list is doing", () => {
+    // CodeAnt's finding: the key-list gate used to run first, so a local task
+    // or a switched-off task said nothing at all while the keys were loading,
+    // and said nothing permanently if the load failed. Neither answer depends
+    // on a key, so neither may wait for one.
+    for (const apiKeysStatus of ["idle", "loading", "error"] as const) {
+      expect(resolve({ apiKeysStatus, mode: "local" })).toEqual({
+        kind: "local",
+      });
+      expect(resolve({ apiKeysStatus, mode: "none" })).toEqual({ kind: "off" });
+    }
+
+    // And it is not merely a different label: the unresolved selection that is
+    // still sitting in the store does not leak into either answer.
+    expect(
+      resolve({
+        apiKeysStatus: "error",
+        mode: "local",
+        selectedApiKeyId: "key-1",
+      }),
+    ).toEqual({ kind: "local" });
+  });
+
   it("reports a provider task with nothing selected", () => {
     expect(resolve({ selectedApiKeyId: null })).toEqual({
       kind: "not-configured",
