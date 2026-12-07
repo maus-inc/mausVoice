@@ -292,7 +292,7 @@ impl Drop for TypingSession {
 
 /// User-data tables wiped by `clear_local_data`. Extend this list when
 /// adding a table that stores user content — a missed table is a privacy leak.
-const USER_DATA_TABLES_TO_CLEAR: [&str; 15] = [
+const USER_DATA_TABLES_TO_CLEAR: [&str; 20] = [
     "daily_word_activity_events",
     "daily_word_activity",
     "chat_messages",
@@ -314,6 +314,14 @@ const USER_DATA_TABLES_TO_CLEAR: [&str; 15] = [
     // dialog promises to delete preferences, so leaving it behind would put the
     // pill back where the user had it before the wipe.
     "pill_position",
+    // The phone link stores paired devices, credentials, synced content,
+    // delivery receipts and local host settings. The clear dialog promises to
+    // delete paired devices and preferences, so all of it goes.
+    "link_devices",
+    "link_host_identity",
+    "link_sync_records",
+    "link_delivery_receipts",
+    "link_settings",
 ];
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 use tauri_plugin_updater::UpdaterExt;
