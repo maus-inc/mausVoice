@@ -99,6 +99,28 @@ it.each(["sync_hotkey_combos", "sync_compositor_hotkeys"] as const)(
   },
 );
 
+it("reports the first failure when grab cleanup and listener stop both fail", async () => {
+  await startRecording();
+  const grabFailure = new Error("grab cleanup failed");
+  const listenerFailure = new Error("listener failed");
+  invoke.mockImplementation((command: string) => {
+    if (command === "sync_hotkey_combos") return Promise.reject(grabFailure);
+    if (command === "stop_key_listener") return Promise.reject(listenerFailure);
+    return Promise.resolve(new ArrayBuffer(4));
+  });
+
+  await expect(stopLocalDataSubsystems()).rejects.toBe(grabFailure);
+  expect(invoke.mock.calls.map(([command]) => command)).toEqual([
+    "recording_generation",
+    "start_recording",
+    "sync_hotkey_combos",
+    "sync_compositor_hotkeys",
+    "stop_key_listener",
+    "stop_recording",
+    "acknowledge_recording",
+  ]);
+});
+
 it("discards the failed stop's admission and reports the original error", async () => {
   await startRecording();
   const ownerId = currentNativeRecording()!.ownerId;

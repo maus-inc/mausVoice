@@ -6,17 +6,18 @@ import { stopNativeRecordingForTeardown } from "./native-recording-session";
 export const stopLocalDataSubsystems = async (): Promise<void> => {
   let failure: unknown;
   let failed = false;
-  for (const stop of [
-    clearNativeHotkeyGrabs,
-    () => invoke("stop_key_listener"),
-    stopNativeRecordingForTeardown,
-  ]) {
+  const attemptStop = async (stop: () => Promise<unknown>) => {
     try {
       await stop();
     } catch (error) {
       if (!failed) failure = error;
       failed = true;
     }
-  }
+  };
+
+  // Empty queued grabs first; stop both subsystems even when an earlier step fails.
+  await attemptStop(clearNativeHotkeyGrabs);
+  await attemptStop(() => invoke("stop_key_listener"));
+  await attemptStop(stopNativeRecordingForTeardown);
   if (failed) throw failure;
 };

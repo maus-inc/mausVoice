@@ -784,8 +784,7 @@ const restoreRecordingTarget = async <T>(
   apply: (active: T) => Promise<unknown>,
 ): Promise<void> => {
   if (
-    !payload ||
-    payload.generation !== generation ||
+    payload?.generation !== generation ||
     payload.strategy !== strategy ||
     payload.activeApplied
   )
