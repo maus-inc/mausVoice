@@ -2,10 +2,10 @@
  * mausVoice Link v2 protocol contracts.
  *
  * This module is the TypeScript side of a cross-tested contract. The Kotlin
- * implementation in `apps/android` and the Rust host in
- * `apps/desktop/src-tauri/src/system/link` are tested against the same
+ * implementation in `apps/android` is tested against the same
  * `protocol/vectors.json`, so a field renamed on one side fails a test instead
- * of failing between two real devices.
+ * of failing between two real devices. The desktop host that will consume this
+ * contract is not implemented yet; `docs/mobile/architecture.md` tracks it.
  *
  * Canonical JSON: object keys sorted ascending, no insignificant whitespace,
  * UTF-8. `encodeMessage` emits canonical JSON and `decodeMessage` accepts it.
