@@ -46,8 +46,6 @@ vi.mock("react-intl", async (importOriginal) => {
   };
 });
 
-vi.mock("../../repo", () => ({}));
-
 const resetState = () => setAppState(structuredClone(INITIAL_APP_STATE), true);
 
 const flush = async () => {
