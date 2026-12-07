@@ -19,6 +19,9 @@ screenshot cannot establish an unobscured visual inspection.
 | Microphone settings | 600 × 663 | Named, Escape and focus return observed |
 | Audio | 444 × 530 | Named, Escape and focus return observed |
 | Dictation language | 480 × 324 | Named, Escape and focus return observed; its open select paper and rows both measured 12px |
+| Text insertion options | 600 × 655 | Named, Escape and focus return observed |
+| Keyboard shortcuts | 600 × 663 | Named, Escape and focus return observed |
+| Edit profile | 444 × 445 | Named, Escape and focus return observed |
 | AI transcription | 600 × 663 | Named, Escape and focus return observed; visual view partly obscured by preview error |
 | AI post processing | 600 × 339 | Named, Escape and focus return observed |
 | Assistant mode | 600 × 663 | Named, Escape and focus return observed |
@@ -28,10 +31,23 @@ screenshot cannot establish an unobscured visual inspection.
 | Diagnostics | 444 × 428 | Named, Escape and focus return observed |
 | Multi-device | 600 × 663 | Named, Escape and focus return observed |
 
-The first attempt to find app keybindings, shortcuts, profile and change-password
-triggers by their presumed labels did not find them. It does not count as an
-inspection of those dialogs. Other overlays and non-default states also remain
+The first attempt to find app keybindings, shortcuts and profile by their presumed
+labels failed; the actual labels on the settings page led to the observations
+above. Change password was not exposed by this preview account, so it was not
+inspected in this run. Other overlays and non-default states also remain
 unverified; the source inventory is in `overlay-naming-and-icons.md`.
+
+In the Audio dialog, keyboard arrows changed pill click volume from 35% to 40%
+and dictation dim from 100% to 95%. Both values were retained after closing and
+reopening the dialog in the preview session. Turning feedback off disabled only
+the pill slider; turning it back on re-enabled it. This checks preview persistence,
+not native audio output. The Add term dialog was opened in glossary and replacement
+modes; Add was disabled while empty, and Escape dismissed it and restored focus.
+A two-line glossary entry produced an “Add 2 terms” action and both values
+appeared in dictionary inputs. In replacement mode, Add stayed disabled with
+only an original term, became enabled when the replacement was filled, and the
+submitted original appeared in the preview dictionary. These were mock-backend
+interactions, not native persistence verification.
 
 ## Focusable checklist guidance
 
@@ -53,7 +69,16 @@ accent ring at 0.7 opacity; Chromium reported `rgb(107, 103, 96)` in light and
 same preview and viewport, immediately before and after this change, are
 `audio-disabled-before-ring-{light,dark}.png` and
 `audio-disabled-current-{light,dark}.png` in `docs/assets/437/`.
-`menu-current-light.png` shows the current open dictation-language menu.
+`menu-current-{light,dark}.png` show the current open dictation-language menu;
+in both schemes Chromium reported 12px for the paper and the first option.
+
+A reduced-motion dark recording shows opening Audio, dragging pill volume from
+35% to 30%, and switching feedback off. The 12-frame inspection sheet showed
+the cursor on each intended control and the disabled value at the end; captions
+matched the three actions. The capture validator passed its motion, length,
+caption-presence and three click-position checks, with OCR skipped because
+Tesseract was unavailable. The preview-only eye control remains in the
+background, outside the dialog; the clip does not demonstrate native audio.
 
 ## Model picker component harness
 
