@@ -41,4 +41,61 @@ Verify a drag by hand on a display: pull toward each edge and into each corner a
 
 A locate request (`{"type":"locate"}`) replays the same outline without touching pointer, hover or drag state. `rust_pill_shared::locate_progress`, `locate_held`, `locate_active` and `advance_locate` own the timeline, and each platform feeds those values into `advance_ring` with a zero hold delay. The request arrives through the existing `sync_native_pill_assistant` channel, so the message does not need a command of its own. `LocateGestureSideEffects` watches the held-key snapshots the listener already publishes, detects two taps of one modifier family with explicit tap and window limits, and calls that channel. The shared visibility policy takes the locate state as a fourth argument, which lets a hidden pill appear for the animation and return to its saved preference afterwards.
 
+## Application-window boundaries
+
+The pill used to respond to the display it sat on and to the seam it crossed, and to nothing else: dragging it across an application window's edge produced no reaction, because no renderer ever asked where that window was. `rust_pill_shared::boundary` is that model now, and the three renderers feed it rather than each answering the question their own way.
+
+The distinction the model keeps is the one issue #428 draws. A **monitor** edge is hard: the pill cannot be dragged through it, and `edge::EDGE_REST_GAP` holds a resting line 12px inside it. An **application window** edge is soft: it never moves the window, never takes the pointer out of the user's hand, and never blocks a drag. What it does is shape and shade the paint. Everything below is paint-only, which is why none of it can run into the hit region or the saved position.
+
+### What a boundary query is
+
+A renderer asks one question per poll, not per frame: *what is at this probe, and how much has the pill crossed it?* `window_probe` widens the pill by the approach band on both axes, and the platform adapter returns the single nearest covering window as a `WindowCover`, or `None`. `window_contact` turns that into a `WindowContact`: a depth and a side per axis, where the depth is how far the pill has crossed the line and zero before it touches.
+
+The band is `WINDOW_BAND_FRACTION`, 5% of the window's shorter side, floored at `WINDOW_MIN_BAND` 24px so a small utility window still has a usable range. It is measured against the *window* rather than in the edge system's fixed pixels, because a window is usually much smaller than a display.
+
+A window that only reaches the probe is not a boundary. `reaches_pill` asks whether the window actually overlaps the pill, so a window sitting in one of the probe's corner squares - which are outside the pill on both axes - answers zero and the walk keeps looking at the windows behind it.
+
+### Approach before contact
+
+The depth a contact reports is by construction zero until the pill touches the line, so on its own it could not make a boundary "subtle at a distance". `WINDOW_PROXIMITY_FRACTION` is the half of the band in front of the line over which the far edge starts to feel the pill, worth at most `WINDOW_PROXIMITY_CEIL`, 6% of a full press, at the moment of contact. At first touch that is below the threshold where the silhouette changes shape: the border and ring brighten and the shape only gives way as the pill crosses. That is the line between "aware of the window" and "behaving like a hard edge".
+
+`WINDOW_BORDER_LIFT` (0.6) and `WINDOW_CONTACT_RING_PX` (1.5 px at `CONTACT_RING_ALPHA` 0.62) are the two channels that carry the approach, and they are exactly the channels reduced motion keeps - see below.
+
+### One interaction, not two
+
+A pill near a monitor edge and inside a window is subject to both, so `compose_contact` resolves them per axis rather than blending them: **deeper wins, and an exact tie keeps the window** because it is the boundary the user is looking at and the one that moves when they do. Per-axis rather than whole-contact, so a window edge on x and a screen edge on y both survive instead of one overwriting the other. There is deliberately no second spring and no second influence system; two effects fighting over one silhouette is the incoherence the issue asks to avoid.
+
+### The spring, and why the sides are held
+
+`BoundaryRig` integrates the pure contact toward the shape actually painted, with the same critically damped spring the pill's other transitions use. Without it a drag across an edge would step between two silhouettes on consecutive frames. It also owns a **lean**: movement along a boundary shears the silhouette in the direction of travel, sprung like a depth so it recovers on its own when the hand stops.
+
+A side is a choice rather than a distance, so it is not sprung - but it cannot be read straight off the target either. When a contact switches ends, the depth spring has barely moved while the sign flipped, and pairing the current depth with the new sign throws almost the whole dent across the pill in one frame. The painted side is therefore held until its depth decays to `SIDE_CROSSOVER_RELEASE` (0.02, just under the shape threshold) and only then does the new side take over. The shape crosses; it does not step.
+
+### Polling, and what is not polled
+
+`BoundaryRig::is_due` gates the query because it is the expensive half - a window-server round trip that would be discarded 29 frames out of 30. `WINDOW_POLL_SECONDS` is the slow interval for a parked pill; `WINDOW_POLL_SECONDS_ANIMATING`, 0.1s, is used while the shape is still moving, because answering from a measurement half a second old is exactly the lag that reads as a dropped frame. A gesture start calls `invalidate` so the first frame of a drag queries immediately, and `stale_for` catches the case the interval cannot: the renderer re-homed the pill without asking (a display change, a clamp after a drag), so a plausibly fresh measurement describes a window the pill has left.
+
+The screen edge is read every frame and never gated. It is local arithmetic with no round trip behind it, and during a drag the pill moves at frame rate, so a shape that updated only on the poll would freeze while the pill slid along the edge and then jump.
+
+### Platform capability, and falling back
+
+| Platform | Query | What it cannot tell you |
+|---|---|---|
+| Windows | `EnumWindows` + `GetWindowRect`, walked front to back so the first cover wins | Occlusion is not certain below the topmost cover |
+| macOS | `CGWindowListCopyWindowInfo`, on-screen only, `kCGWindowListExcludeDesktopElements`, layer 0 | A window wholly outside the pill's monitor is not a boundary, so a geometry snapshot in another coordinate space contributes nothing |
+| X11 | root-children walk with `_NET_CLIENT_LIST` stacking and read-back verification | A failed property read is treated as "not a boundary", never as "an application" |
+| Wayland | none | No protocol exposes another client's geometry |
+
+The fallback is a `NONE` contact, not an error: dragging, monitor-edge behaviour and every other animation carry on unchanged. Two backends take it for different reasons - Wayland has no such protocol, and the X11 walk reaches Xlib through `gdk_x11_display_get_xdisplay`, which does not exist on a Wayland session - so `window_introspection_available` checks the backend, and also rejects a scale that is not positive and finite, which would otherwise measure a contact against a degenerate probe.
+
+Nothing here reads a window's title, owner name or contents, and nothing captures the screen. Geometry and visibility are the whole input.
+
+### Reduced motion
+
+`BoundaryInfluence::calm()` drops the deformation and keeps the approach channels. That split is the point: the earlier code returned `NONE` outright, which disabled window detection entirely for anyone who had asked for less motion, so a GTK user with the preference got no indication at all from a window edge. Reduced motion is a preference about elasticity, not a reason to stop measuring. Direct pointer tracking and the monitor-edge constraints are untouched either way.
+
+### Verifying it
+
+`rust_pill_shared` holds the model and its tests; run those first after any change here. The three adapters are checked by building for their own targets, and the window-walk fixtures on GTK and macOS are unit tests that run without a display. What a recording cannot prove, and what the displayed-only list below this section covers, applies to window boundaries as well: a headless display has one scale, one monitor and no other application's windows, so the arrangement cases and the cross-platform comparison still want a real desktop.
+
 After changing shared geometry, run its Cargo tests and all platform crates that compile on the host/CI. After changing a message, update the Tauri adapter plus all three consumers. Animation regressions often come from event-loop repaint behavior, so verify that held alpha stays pinned, release fades monotonically, and the zero-alpha transition forces a final clean frame. The arm-confirmation pulse outlives the ring's own alpha, so on Windows it needs its own liveness check in `needs_redraw()` and its own dirty flag when it retires, or it is culled mid-flight.
