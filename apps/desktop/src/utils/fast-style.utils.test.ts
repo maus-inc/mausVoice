@@ -1116,6 +1116,20 @@ describe("dictionary casing stops at a protected span", () => {
       "ship it on iOS today",
     );
   });
+
+  it("recases every word of a term written in capitals", () => {
+    // Each word of "GitHub API" is an identifier on its own, so protecting
+    // either one blocked the term from being applied at all.
+    expect(applyDictionaryCasing("GITHUB API is down", ["GitHub API"])).toBe(
+      "GitHub API is down",
+    );
+  });
+
+  it("keeps a term protected when it is only part of an identifier", () => {
+    expect(applyDictionaryCasing("check GITHUB_API_KEY", ["GitHub"])).toBe(
+      "check GITHUB_API_KEY",
+    );
+  });
 });
 
 describe("a chunk boundary carries the kind of cut that made it", () => {

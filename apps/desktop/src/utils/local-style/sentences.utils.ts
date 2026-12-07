@@ -69,6 +69,128 @@ const wordBefore = (text: string, index: number): string => {
   return text.slice(start, index);
 };
 
+const wordAfter = (text: string, index: number): string =>
+  /^\s*(\p{L}+)/u.exec(text.slice(index + 1))?.[1] ?? "";
+
+/**
+ * Words a sentence opens on. A single capital letter ends a sentence when one
+ * of these follows ("we chose plan B. Then we ship") and is an initial when a
+ * name follows ("we met J. Smith"), which is the only signal that separates the
+ * two: "B. Then" and "J. Smith" have the same shape.
+ */
+const SENTENCE_OPENERS: ReadonlySet<string> = new Set([
+  "a",
+  "after",
+  "all",
+  "also",
+  "an",
+  "and",
+  "any",
+  "are",
+  "as",
+  "at",
+  "be",
+  "because",
+  "before",
+  "but",
+  "by",
+  "can",
+  "could",
+  "did",
+  "do",
+  "does",
+  "each",
+  "even",
+  "every",
+  "finally",
+  "first",
+  "for",
+  "from",
+  "had",
+  "has",
+  "have",
+  "he",
+  "her",
+  "here",
+  "his",
+  "how",
+  "however",
+  "i",
+  "if",
+  "in",
+  "is",
+  "it",
+  "its",
+  "just",
+  "let",
+  "may",
+  "might",
+  "more",
+  "most",
+  "much",
+  "must",
+  "my",
+  "never",
+  "next",
+  "no",
+  "not",
+  "now",
+  "of",
+  "okay",
+  "on",
+  "once",
+  "only",
+  "or",
+  "other",
+  "our",
+  "out",
+  "over",
+  "please",
+  "she",
+  "should",
+  "since",
+  "so",
+  "some",
+  "still",
+  "than",
+  "thanks",
+  "that",
+  "the",
+  "their",
+  "them",
+  "then",
+  "there",
+  "these",
+  "they",
+  "this",
+  "those",
+  "to",
+  "today",
+  "too",
+  "under",
+  "until",
+  "up",
+  "us",
+  "was",
+  "we",
+  "were",
+  "what",
+  "when",
+  "where",
+  "whether",
+  "which",
+  "while",
+  "who",
+  "why",
+  "will",
+  "with",
+  "would",
+  "yes",
+  "yesterday",
+  "you",
+  "your",
+]);
+
 /** Shortenings whose own dots would each look like the end of a sentence. */
 const MULTI_DOT_ABBREVIATIONS = ["a.k.a.", "e.g.", "i.e.", "u.k.", "u.s."];
 
@@ -97,10 +219,11 @@ export const isAbbreviationDot = (text: string, index: number): boolean => {
   const word = wordBefore(text, index);
   if (!word) return false;
   // A single capital is an initial only when a name follows it, as in
-  // "J. Smith". At the end of a sentence, as in "we chose plan B. then we
-  // ship", it is an ordinary word.
+  // "J. Smith". When a sentence opener follows, as in "we chose plan B. Then we
+  // ship", the letter is an ordinary word and the dot ends the sentence.
   if (word.length === 1 && word === word.toUpperCase()) {
-    return /^\s*\p{Lu}/u.test(text.slice(index + 1));
+    const next = wordAfter(text, index);
+    return next !== "" && !SENTENCE_OPENERS.has(next.toLowerCase());
   }
   const lower = word.toLowerCase();
   if (NUMBERED_ABBREVIATIONS.has(lower)) {

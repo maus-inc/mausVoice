@@ -1780,26 +1780,38 @@ export const applyDictionaryCasing = (
         !COMMON_WORD_TERMS.has(term.toLowerCase()),
     )
     .sort((a, b) => b.length - a.length);
+  // Lookarounds rather than `\b`: the ASCII word boundary never matched a term
+  // that starts or ends in a non-ASCII letter ("Beyoncé"), so those terms were
+  // silently skipped.
+  const termPattern = (term: string): RegExp =>
+    new RegExp(
+      String.raw`(?<![\p{L}\p{N}])${term.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}(?![\p{L}\p{N}])`,
+      "giu",
+    );
   const rewrite = (prose: string): string => {
     let out = prose;
     for (const term of candidates) {
-      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
-      // Lookarounds rather than `\b`: the ASCII word boundary never matched a
-      // term that starts or ends in a non-ASCII letter ("Beyoncé"), so those
-      // terms were silently skipped.
-      const pattern = String.raw`(?<![\p{L}\p{N}])${escaped}(?![\p{L}\p{N}])`;
-      out = out.replace(new RegExp(pattern, "giu"), (match) =>
+      out = out.replace(termPattern(term), (match) =>
         match === term ? match : term,
       );
     }
     return out;
   };
   // A path, a URL or an identifier is spelled the way it is on disk, so a term
-  // that matches part of one must not recase it. A span that IS the term is not
-  // protected here, or "IOS" could never become "iOS".
-  const canonical = new Set(candidates.map((term) => term.toLowerCase()));
+  // that matches part of one must not recase it. A span inside a match of the
+  // term is the term itself and stays editable, or "IOS" could never become
+  // "iOS" and "GITHUB API" could never become "GitHub API".
+  const termSpans = candidates.flatMap((term) =>
+    [...text.matchAll(termPattern(term))].map((match) => ({
+      start: match.index ?? 0,
+      end: (match.index ?? 0) + match[0].length,
+    })),
+  );
   const spans = findProtectedSpans(text).filter(
-    (span) => !canonical.has(text.slice(span.start, span.end).toLowerCase()),
+    (span) =>
+      !termSpans.some(
+        (term) => term.start <= span.start && span.end <= term.end,
+      ),
   );
   return rewriteOutsideSpans(text, spans, rewrite);
 };

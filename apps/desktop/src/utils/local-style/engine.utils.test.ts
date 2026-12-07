@@ -1045,6 +1045,15 @@ describe("profile controls", () => {
     );
   });
 
+  it("splits after a single-letter label and keeps an initial with its name", () => {
+    expect(runTone("we chose plan B. Then we ship.", BULLETS_TONE_ID)).toBe(
+      "- We chose plan B\n- Then we ship",
+    );
+    expect(runTone("we met J. Smith yesterday.", BULLETS_TONE_ID)).toBe(
+      "- We met J. Smith yesterday",
+    );
+  });
+
   it("capitalizes the sentence after a protected opening span", () => {
     expect(run("https://example.com. the retry failed")).toContain(
       "The retry failed",
