@@ -109,20 +109,14 @@ pub fn surface_main_window(window: &WebviewWindow) -> Result<(), String> {
                     let _ = BringWindowToTop(hwnd);
                 }
 
-                let restored = match window_for_handle.unminimize() {
-                    Ok(()) => true,
-                    Err(err) => {
-                        log::error!("Failed to unminimize window: {err}");
-                        false
-                    }
-                };
-                let shown = match window_for_handle.show() {
-                    Ok(()) => true,
-                    Err(err) => {
-                        log::error!("Failed to show window: {err}");
-                        false
-                    }
-                };
+                let restored = crate::platform::window_surface::best_effort(
+                    "unminimize window",
+                    window_for_handle.unminimize(),
+                );
+                let shown = crate::platform::window_surface::best_effort(
+                    "show window",
+                    window_for_handle.show(),
+                );
                 if let Err(err) = window_for_handle.set_focus() {
                     // Focus is best-effort: `SetForegroundWindow` is refused
                     // whenever this process is not the foreground one, and a
@@ -159,14 +153,10 @@ pub fn surface_main_window(window: &WebviewWindow) -> Result<(), String> {
                 // the elevation decline dialog both recover from a failed one,
                 // and neither can if a logged and swallowed error reports
                 // success.
-                if !crate::platform::window_surface::surface_reached_screen(
+                crate::platform::window_surface::confirm_on_screen(
+                    &window_for_handle,
                     restored && shown,
-                    visible,
-                ) {
-                    return Err("window is not on screen after surfacing".to_string());
-                }
-
-                Ok(())
+                )
             })();
 
             let _ = tx.send(result);
