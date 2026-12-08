@@ -1133,3 +1133,30 @@ test("the numbered round heading is not part of the finding", () => {
     );
   }
 });
+
+test("the status templates are listed once each", () => {
+  // A duplicate pattern changes nothing about the result, which is exactly why it is
+  // worth a test: it is invisible to every behavioural fixture, and it tells the next
+  // reader that one of the two entries is load-bearing in a way it is not. Two were
+  // introduced by an edit that re-listed patterns already present above, and the only
+  // thing that noticed was a reviewer reading the array.
+  const source = readFileSync(
+    new URL("./review-coverage.mjs", import.meta.url),
+    "utf8",
+  );
+  const start = source.indexOf("const templates = [");
+  const end = source.indexOf("];", start);
+  assert.ok(start >= 0 && end > start, "the templates array is findable");
+  const patterns = [
+    ...source.slice(start, end).matchAll(/^\s*(\/.*\/[gimsuy]*),\s*$/gm),
+  ].map((match) => match[1]);
+  assert.ok(
+    patterns.length > 10,
+    `the array was parsed, not skipped: ${patterns.length}`,
+  );
+  assert.deepEqual(
+    patterns,
+    [...new Set(patterns)],
+    "no pattern appears twice",
+  );
+});

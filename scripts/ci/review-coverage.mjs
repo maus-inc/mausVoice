@@ -582,8 +582,10 @@ function looksLikeStatusPost(body) {
     // be discarded whole, and the gate passed with the finding unread. `STATUS_PREFIXES`
     // strips just the announcement and re-tests what is left, so a body that is only the
     // announcement still classifies as status and one with a finding under it does not.
-    /^Action (not )?(performed|completed)\b/i,
-    /^Summar(?:y|ies) (?:by|of) CodeRabbit/i,
+    // `Action performed` and `Summary by CodeRabbit` are still whole-body templates.
+    // An edit that re-listed them here left two identical patterns in the array, which
+    // changes nothing about the result and everything about the next reader's confidence
+    // that each entry is there for a reason. Restored to one each.
     /^Summar(?:y|ies) (?:by|of) CodeRabbit/i,
     // CodeAnt: quality gates, coverage, review-status and "thanks for using" footers.
     /^CodeAnt (Quality Gate|Coverage|Review Status|Quality)\b/i,
