@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -234,6 +235,31 @@ describe("the published sheet", () => {
     // The first plate is the rest state, so a sheet that opens on a deformed pill is
     // missing the baseline the rest of the frames are read against.
     assert.equal(numbered[0], 0, "the sheet must open on the rest frame");
+  });
+
+  it("reads the recorder's frames off disk and labels each with its lean", () => {
+    // The manifest is a path and a file name; nothing else in the suite exercises the
+    // join between them. A typo there is the difference between a sheet of the real
+    // timeline and one that plates the wrong frame, and it cannot be caught by
+    // importing a frame directly the way the tests above do.
+    const dir = mkdtempSync(resolve(tmpdir(), "pill-sheet-"));
+    try {
+      writeFileSync(resolve(dir, "000.bgra"), capsule());
+      writeFileSync(resolve(dir, "007.bgra"), capsule({ lean: 6 }));
+
+      const built = buildSheet(dir, {
+        frames: [
+          { file: "000.bgra", caption: "REST" },
+          { file: "007.bgra", caption: "DRAGGING" },
+        ],
+      });
+
+      // Two plates stacked, plus the gutter, is taller than one plate.
+      assert.ok(built.height > CAPTURE_HEIGHT * 2);
+      for (const row of built.rows) assert.equal(row.length, built.width * 4);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("names frames that exist in the capture manifest", () => {

@@ -292,24 +292,34 @@ const GLYPHS = {
 
 const UNKNOWN = ["11111", "10001", "10001", "10001", "10001", "10001", "11111"];
 
-function drawText(rows, x0, y0, text, width) {
+/**
+ * Stamp one glyph's lit pixels into the sheet.
+ *
+ * Extracted from `drawText` because the two nested loops plus the two bounds checks
+ * put that function at cognitive 16, which is over the project's threshold. The split
+ * is along the natural seam: this walks a glyph, the caller walks the string.
+ */
+function drawGlyph(rows, glyph, x0, y0, width) {
   const ink = [235, 235, 240];
+  glyph.forEach((line, gy) => {
+    for (let gx = 0; gx < line.length; gx += 1) {
+      if (line[gx] !== "1") continue;
+      const x = x0 + gx;
+      const y = y0 + gy;
+      if (x >= width || y >= rows.length) continue;
+      const at = x * 4;
+      rows[y][at] = ink[0];
+      rows[y][at + 1] = ink[1];
+      rows[y][at + 2] = ink[2];
+      rows[y][at + 3] = 255;
+    }
+  });
+}
+
+function drawText(rows, x0, y0, text, width) {
   let cursor = x0;
   for (const raw of String(text).toUpperCase()) {
-    const glyph = GLYPHS[raw] ?? UNKNOWN;
-    for (let gy = 0; gy < glyph.length; gy += 1) {
-      for (let gx = 0; gx < glyph[gy].length; gx += 1) {
-        if (glyph[gy][gx] !== "1") continue;
-        const x = cursor + gx;
-        const y = y0 + gy;
-        if (x >= width || y >= rows.length) continue;
-        const at = x * 4;
-        rows[y][at] = ink[0];
-        rows[y][at + 1] = ink[1];
-        rows[y][at + 2] = ink[2];
-        rows[y][at + 3] = 255;
-      }
-    }
+    drawGlyph(rows, GLYPHS[raw] ?? UNKNOWN, cursor, y0, width);
     cursor += 6;
   }
 }
