@@ -92,6 +92,7 @@ fn main() {
         link_host_start,
         link_host_stop,
         link_host_status,
+        link_publish_dictation_state,
         link_host_start_pairing,
         link_host_cancel_pairing,
         link_host_approve_pairing,
