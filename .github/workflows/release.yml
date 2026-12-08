@@ -67,8 +67,52 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate:
+    name: Validate release inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Only reads the repo. Derive the canonical version, tag and channel once
+    # here so every later job uses the same values and cannot disagree.
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.inputs.outputs.version }}
+      tag: ${{ steps.inputs.outputs.tag }}
+      release_name: ${{ steps.inputs.outputs.release_name }}
+      is_prerelease: ${{ steps.inputs.outputs.is_prerelease }}
+      dmg_name: ${{ steps.inputs.outputs.dmg_name }}
+    steps:
+      - name: Assert release ref is main
+        shell: bash
+        env:
+          RELEASE_REF: ${{ github.ref }}
+        run: |
+          if [ "$RELEASE_REF" != "refs/heads/main" ]; then
+            echo "::error::Release workflow may only run on refs/heads/main (got $RELEASE_REF)" >&2
+            exit 1
+          fi
+      - name: Checkout source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.sha }}
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Validate version, tag and channel
+        id: inputs
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          node scripts/ci/validate-release-inputs.mjs --github-output
+
   verify-ts:
     name: Verify (lint + TS unit tests)
+    needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Only reads the repo: keep the write scope on the publishing jobs.
@@ -86,6 +130,8 @@ jobs:
           fi
       - name: Checkout source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.sha }}
       - name: Setup pnpm
         uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288 # v5
       - name: Setup Node
@@ -107,6 +153,7 @@ jobs:
 
   verify-rust:
     name: Verify (Rust unit tests)
+    needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 25
     # Only reads the repo: keep the write scope on the publishing jobs.
@@ -182,7 +229,7 @@ jobs:
 
   build:
     name: Build ${{ matrix.label }}
-    needs: [verify-ts, verify-rust]
+    needs: [validate, verify-ts, verify-rust]
     runs-on: ${{ matrix.os }}
     environment: release
     timeout-minutes: 60
@@ -220,17 +267,8 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-
-      - name: Validate version input
-        shell: bash
-        env:
-          RELEASE_VERSION: ${{ inputs.version }}
-          INPUT_PRERELEASE: ${{ inputs.prerelease }}
-        run: |
-          # Validate the exact SemVer grammar before mutating any build
-          # configuration. The script also requires the channel checkbox to
-          # match the version's prerelease component.
-          node scripts/ci/validate-release-inputs.mjs
+        with:
+          ref: ${{ github.sha }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288 # v5
@@ -307,7 +345,7 @@ jobs:
 
       - name: Sync release version
         env:
-          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
         run: |
           node -e "
             const fs = require('fs');
@@ -383,7 +421,7 @@ jobs:
           # Dispatcher prereleases opt into the compile-time DevTools surface
           # (`debug-assist`); stable releases omit it so DevTools is removed at
           # compile time and cannot be toggled by an environment variable.
-          MAUSVOICE_PRERELEASE: ${{ inputs.prerelease }}
+          MAUSVOICE_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
         working-directory: apps/desktop
         run: |
           if [ "$MAUSVOICE_PRERELEASE" = "true" ]; then
@@ -469,11 +507,13 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: build
+    needs: [validate, build]
     runs-on: ubuntu-latest
     environment: release
     permissions:
       contents: write
+    outputs:
+      dmg_sha256: ${{ steps.dmg.outputs.sha256 }}
     steps:
       - name: Assert release ref is main
         shell: bash
@@ -497,29 +537,37 @@ jobs:
         with:
           path: dist
 
-      - name: Resolve tag name
-        id: tag
+      # The cask job points at the same DMG this job publishes. Require exactly
+      # one file with the expected name and hash it here, before the release
+      # exists, so the tap can later prove that the asset users download is the
+      # artifact this run built.
+      - name: Verify the expected macOS DMG and compute its checksum
+        id: dmg
         shell: bash
         env:
-          INPUT_TAG: ${{ inputs.tag }}
-          INPUT_VERSION: ${{ inputs.version }}
+          DMG_NAME: ${{ needs.validate.outputs.dmg_name }}
         run: |
-          if [ -n "$INPUT_TAG" ]; then
-            echo "tag_name=$INPUT_TAG" >> "$GITHUB_OUTPUT"
-            echo "release_name=mausVoice $INPUT_TAG" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag_name=mausVoice-v$INPUT_VERSION" >> "$GITHUB_OUTPUT"
-            echo "release_name=mausVoice v$INPUT_VERSION" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          mapfile -t matches < <(find dist -type f -name "$DMG_NAME" -print)
+          if [ "${#matches[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one $DMG_NAME under dist, found ${#matches[@]}" >&2
+            exit 1
           fi
+          dmg="${matches[0]}"
+          if [ ! -s "$dmg" ]; then
+            echo "::error::$DMG_NAME is empty" >&2
+            exit 1
+          fi
+          echo "sha256=$(shasum -a 256 "$dmg" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Generate release body
         id: body
         env:
           ARTIFACTS_DIR: dist
-          RELEASE_VERSION: ${{ inputs.version }}
-          RELEASE_TAG: ${{ steps.tag.outputs.tag_name }}
-          RELEASE_NAME: ${{ steps.tag.outputs.release_name }}
-          RELEASE_PRERELEASE: ${{ inputs.prerelease }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          RELEASE_NAME: ${{ needs.validate.outputs.release_name }}
+          RELEASE_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
           RELEASE_NOTES: ${{ inputs.notes }}
           RELEASE_NOTES_FILE: ${{ runner.temp }}/release-notes.md
         run: |
@@ -548,8 +596,8 @@ jobs:
         env:
           UPDATER_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
           UPDATER_PUBLIC_KEY: ${{ secrets.UPDATER_PUBLIC_KEY }}
-          RELEASE_VERSION: ${{ inputs.version }}
-          RELEASE_PRERELEASE: ${{ inputs.prerelease }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          RELEASE_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
         run: |
           # Use the strict SemVer parser that validates dispatcher input. A
           # shell hyphen check is wrong: `1.2.3+build-foo` is stable build
@@ -625,9 +673,9 @@ jobs:
         if: steps.manifest.outputs.eligible == 'true'
         env:
           ARTIFACTS_DIR: dist
-          RELEASE_VERSION: ${{ inputs.version }}
-          RELEASE_TAG: ${{ steps.tag.outputs.tag_name }}
-          RELEASE_PRERELEASE: ${{ inputs.prerelease }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          RELEASE_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
           RELEASE_NOTES_FILE: ${{ steps.body.outputs.notes_file }}
           OUTPUT_PATH: ${{ steps.manifest.outputs.output_path }}
         run: |
@@ -642,10 +690,10 @@ jobs:
       # this asset describes only the one being published.
       - name: Build changelog artifact
         env:
-          RELEASE_VERSION: ${{ inputs.version }}
-          RELEASE_TAG: ${{ steps.tag.outputs.tag_name }}
-          RELEASE_NAME: ${{ steps.tag.outputs.release_name }}
-          RELEASE_PRERELEASE: ${{ inputs.prerelease }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          RELEASE_NAME: ${{ needs.validate.outputs.release_name }}
+          RELEASE_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
           RELEASE_NOTES_FILE: ${{ steps.body.outputs.notes_file }}
           CHANGELOG_OUT: dist/changelog.json
         run: |
@@ -655,6 +703,29 @@ jobs:
       # Both channels use the same signing gate, signature verification, and
       # manifest builder above. Only the validated output filename differs.
 
+      # A rerun must not mix a new build with assets from the previous build.
+      # The tap pins one checksum per version, and the beta manifest carries
+      # signatures for the bytes this run built.
+      - name: Refuse to rebuild a published release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! assets="$(gh release view "$TAG" --repo maus-inc/mausVoice --json assets --jq '.assets | length' 2>&1)"; then
+            if printf '%s' "$assets" | grep -Eiq "release not found|HTTP 404"; then
+              assets=0
+            else
+              echo "::error::Cannot read release $TAG: $assets" >&2
+              exit 1
+            fi
+          fi
+          if [ "$assets" -gt 0 ]; then
+            echo "::error::Release $TAG already has $assets assets. Refusing to rebuild it; bump the version and dispatch again." >&2
+            exit 1
+          fi
+
       - name: Publish release
         uses: softprops/action-gh-release@e598afbe1493e6b1bafb1f389cabb956eab91231 # v3.0.3
         # 'token' input (default: github.token) overrides GITHUB_TOKEN, so pass the
@@ -662,11 +733,14 @@ jobs:
         # github-actions[bot]. Falls back to GITHUB_TOKEN when RELEASE_TOKEN is unset.
         with:
           token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
-          tag_name: ${{ steps.tag.outputs.tag_name }}
-          name: ${{ steps.tag.outputs.release_name }}
+          tag_name: ${{ needs.validate.outputs.tag }}
+          name: ${{ needs.validate.outputs.release_name }}
           body_path: ${{ steps.body.outputs.body_file }}
           draft: false
-          prerelease: ${{ inputs.prerelease }}
+          prerelease: ${{ needs.validate.outputs.is_prerelease == 'true' }}
+          # The tap pins one checksum per version. A rerun that rebuilds
+          # different bytes must bump the version instead of replacing assets.
+          overwrite_files: false
           files: |
             dist/**/*.dmg
             dist/**/*.app.tar.gz
@@ -686,7 +760,7 @@ jobs:
       # then updated in place).
       - name: Update beta-channel rolling manifest
         shell: bash
-        if: inputs.prerelease == true
+        if: needs.validate.outputs.is_prerelease == 'true'
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
@@ -699,22 +773,126 @@ jobs:
           fi
           gh release upload beta-channel dist/latest-beta.json --repo maus-inc/mausVoice --clobber
 
+  validate-cask:
+    name: Validate Homebrew cask (macOS)
+    needs: [validate, publish]
+    # The stable tap must never be pointed at a pre-release build.
+    if: needs.validate.outputs.is_prerelease == 'false'
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - name: Assert release ref is main
+        shell: bash
+        env:
+          RELEASE_REF: ${{ github.ref }}
+        run: |
+          if [ "$RELEASE_REF" != "refs/heads/main" ]; then
+            echo "::error::Release workflow may only run on refs/heads/main (got $RELEASE_REF)" >&2
+            exit 1
+          fi
+      - name: Checkout source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.sha }}
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Render and syntax-check the cask
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          SHA256: ${{ needs.publish.outputs.dmg_sha256 }}
+          TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          node scripts/ci/render-cask.mjs > "$RUNNER_TEMP/mausvoice-desktop.rb"
+          ruby -c "$RUNNER_TEMP/mausvoice-desktop.rb"
+
+      # The Linux job cannot run Homebrew. This job proves the cask Homebrew
+      # will actually read: audit it online, fetch and verify the checksum,
+      # verify the disk image, install and remove the app from a throwaway
+      # app directory, and confirm livecheck sees this release.
+      - name: Audit and exercise the cask in a throwaway tap
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          CASK: ${{ runner.temp }}/mausvoice-desktop.rb
+          HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          brew tap-new maus-inc/mausvoice-audit
+          if brew help trust >/dev/null 2>&1; then
+            brew trust maus-inc/mausvoice-audit
+          fi
+          tap_dir="$(brew --repository)/Library/Taps/maus-inc/homebrew-mausvoice-audit"
+          mkdir -p "$tap_dir/Casks"
+          cp "$CASK" "$tap_dir/Casks/mausvoice-desktop.rb"
+
+          brew audit --cask --online maus-inc/mausvoice-audit/mausvoice-desktop
+          brew style "$tap_dir/Casks/mausvoice-desktop.rb"
+          brew fetch --cask maus-inc/mausvoice-audit/mausvoice-desktop
+          cached="$(brew --cache --cask maus-inc/mausvoice-audit/mausvoice-desktop)"
+          hdiutil verify "$cached"
+
+          mkdir -p "$RUNNER_TEMP/Applications"
+          brew install --cask --appdir="$RUNNER_TEMP/Applications" maus-inc/mausvoice-audit/mausvoice-desktop
+          test -d "$RUNNER_TEMP/Applications/mausVoice.app"
+          brew uninstall --cask maus-inc/mausvoice-audit/mausvoice-desktop
+          test ! -e "$RUNNER_TEMP/Applications/mausVoice.app"
+
+          livecheck="$(brew livecheck --cask maus-inc/mausvoice-audit/mausvoice-desktop)"
+          printf '%s\n' "$livecheck"
+          latest="$(sed -n 's/.* ==> \([0-9][^ ]*\).*/\1/p' <<< "$livecheck" | head -n 1)"
+          if [ -z "$latest" ]; then
+            latest="$(sed -n 's/^[^:]*: \([0-9][^ ]*\).*/\1/p' <<< "$livecheck" | head -n 1)"
+          fi
+          if [ "$latest" != "$VERSION" ]; then
+            echo "::error::livecheck reported '$latest', expected '$VERSION'" >&2
+            exit 1
+          fi
+
   publish-cask:
     name: Publish Homebrew cask
-    needs: publish
-    # Homebrew's stable tap must never be pointed at a pre-release build.
-    if: inputs.prerelease != true
+    needs: [validate, publish, validate-cask]
+    # The stable tap must never be pointed at a pre-release build.
+    if: needs.validate.outputs.is_prerelease == 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
+      - name: Assert release ref is main
+        shell: bash
+        env:
+          RELEASE_REF: ${{ github.ref }}
+        run: |
+          if [ "$RELEASE_REF" != "refs/heads/main" ]; then
+            echo "::error::Release workflow may only run on refs/heads/main (got $RELEASE_REF)" >&2
+            exit 1
+          fi
       - name: Checkout source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.sha }}
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
 
       # The cask lives in a different repository (maus-inc/homebrew-mausvoice),
       # which the workflow-scoped GITHUB_TOKEN can never push to. Fail here,
-      # before downloading/rendering anything, instead of 403-ing on the final
-      # `git push` with an opaque error.
+      # before downloading or rendering anything, instead of 403-ing on the
+      # final push with an opaque error.
       - name: Require RELEASE_TOKEN
         shell: bash
         env:
@@ -725,54 +903,87 @@ jobs:
             exit 1
           fi
 
-      - name: Resolve tag
-        id: tag
+      - name: Verify the token can write the tap
+        shell: bash
         env:
-          INPUT_TAG: ${{ inputs.tag }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          echo "tag_name=${INPUT_TAG:-mausVoice-v${VERSION}}" >> "$GITHUB_OUTPUT"
-
-      - name: Download macOS DMG
-        env:
-          VERSION: ${{ inputs.version }}
-          TAG: ${{ steps.tag.outputs.tag_name }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           set -euo pipefail
-          URL="https://github.com/maus-inc/mausVoice/releases/download/${TAG}/mausVoice_${VERSION}_universal.dmg"
-          curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/mausVoice.dmg "$URL"
+          can_push="$(gh api repos/maus-inc/homebrew-mausvoice --jq '.permissions.push')"
+          if [ "$can_push" != "true" ]; then
+            echo "::error::RELEASE_TOKEN cannot push to maus-inc/homebrew-mausvoice" >&2
+            exit 1
+          fi
 
-      - name: Compute checksum
-        id: checksum
-        run: |
-          echo "sha256=$(shasum -a 256 /tmp/mausVoice.dmg | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-
-      - name: Render cask
+      # The cask must describe the published release, not merely the version
+      # the dispatcher asked for. Re-read the release and its assets from
+      # GitHub before touching the tap.
+      - name: Verify the published release is stable and latest
+        shell: bash
         env:
-          VERSION: ${{ inputs.version }}
-          SHA256: ${{ steps.checksum.outputs.sha256 }}
-          TAG: ${{ steps.tag.outputs.tag_name }}
-        run: |
-          node scripts/ci/render-cask.mjs > /tmp/mausvoice-desktop.rb
-          cat /tmp/mausvoice-desktop.rb
-
-      - name: Publish cask to tap
-        env:
-          VERSION: ${{ inputs.version }}
-          # No GITHUB_TOKEN fallback: it cannot push to the tap repo, and the
-          # guard step above already failed fast if RELEASE_TOKEN is missing.
-          TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          DMG_NAME: ${{ needs.validate.outputs.dmg_name }}
         run: |
           set -euo pipefail
-          REPO_URL="https://x-access-token:${TOKEN}@github.com/maus-inc/homebrew-mausvoice.git"
-          rm -rf /tmp/tap && mkdir -p /tmp/tap && cd /tmp/tap
-          git init -b main
-          git remote add origin "$REPO_URL"
-          git fetch --depth 1 origin main 2>/dev/null && git reset --hard FETCH_HEAD || true
-          mkdir -p Casks
-          cp /tmp/mausvoice-desktop.rb Casks/mausvoice-desktop.rb
-          git config user.name "mausVoice release"
-          git config user.email "release@maus-inc.local"
-          git add Casks/mausvoice-desktop.rb
-          git commit -m "mausvoice-desktop ${VERSION}" || echo "Cask unchanged"
-          git push origin main
+          release="$(gh release view "$TAG" --repo maus-inc/mausVoice --json isPrerelease,tagName,assets)"
+          if [ "$(jq -r '.isPrerelease' <<< "$release")" != "false" ]; then
+            echo "::error::Release $TAG is a pre-release; refusing to publish it to the stable tap" >&2
+            exit 1
+          fi
+          if [ "$(jq -r '.tagName' <<< "$release")" != "$TAG" ]; then
+            echo "::error::Release lookup returned a different tag than $TAG" >&2
+            exit 1
+          fi
+          latest="$(gh api repos/maus-inc/mausVoice/releases/latest --jq '.tag_name')"
+          if [ "$latest" != "$TAG" ]; then
+            echo "::error::$TAG is not the latest stable release (latest is $latest); refusing to publish an older cask" >&2
+            exit 1
+          fi
+          count="$(jq --arg name "$DMG_NAME" '[.assets[] | select(.name == $name)] | length' <<< "$release")"
+          if [ "$count" -ne 1 ]; then
+            echo "::error::Expected exactly one $DMG_NAME asset on $TAG, found $count" >&2
+            exit 1
+          fi
+
+      - name: Download the published DMG
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          DMG_NAME: ${{ needs.validate.outputs.dmg_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dmg"
+          gh release download "$TAG" --repo maus-inc/mausVoice --pattern "$DMG_NAME" --dir "$RUNNER_TEMP/dmg"
+          test -s "$RUNNER_TEMP/dmg/$DMG_NAME"
+
+      - name: Verify the published DMG matches the built artifact
+        shell: bash
+        env:
+          DMG_NAME: ${{ needs.validate.outputs.dmg_name }}
+          EXPECTED_SHA256: ${{ needs.publish.outputs.dmg_sha256 }}
+        run: |
+          set -euo pipefail
+          actual="$(shasum -a 256 "$RUNNER_TEMP/dmg/$DMG_NAME" | cut -d' ' -f1)"
+          if [ "$actual" != "$EXPECTED_SHA256" ]; then
+            echo "::error::Published DMG checksum $actual does not match the built artifact $EXPECTED_SHA256" >&2
+            exit 1
+          fi
+
+      - name: Render and publish the cask
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          SHA256: ${{ needs.publish.outputs.dmg_sha256 }}
+          TAP_REPO: maus-inc/homebrew-mausvoice
+          TAP_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          CASK_FILE: ${{ runner.temp }}/mausvoice-desktop.rb
+          README_FILE: homebrew-mausvoice/README.md
+          MAX_ATTEMPTS: "3"
+        run: |
+          set -euo pipefail
+          node scripts/ci/render-cask.mjs > "$CASK_FILE"
+          ruby -c "$CASK_FILE"
+          node scripts/ci/publish-cask.mjs

@@ -18,7 +18,7 @@ A warning by itself does not establish whether a file is safe. Verify that the d
 
 ## Homebrew cask
 
-The release workflow also updates a Homebrew cask after publishing a normal release:
+The release workflow updates a Homebrew cask only after a stable release. It validates the cask with Homebrew on macOS and verifies the published DMG checksum before it pushes to `maus-inc/homebrew-mausvoice`. Prereleases never reach the tap.
 
 ```bash
 brew tap maus-inc/mausvoice
@@ -29,6 +29,12 @@ Upgrade it later with:
 
 ```bash
 brew upgrade --cask mausvoice-desktop
+```
+
+Check the stable version the tap can see with:
+
+```bash
+brew livecheck --cask mausvoice-desktop
 ```
 
 If macOS permissions were denied, open **System Settings → Privacy & Security** and review Microphone and Accessibility/Input Monitoring access for mausVoice. Permission labels can differ between macOS versions. Restart mausVoice after changing them so the native event tap and recorder are recreated.
