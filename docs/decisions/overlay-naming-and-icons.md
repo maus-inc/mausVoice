@@ -205,7 +205,7 @@ usable.
 | `settings/SettingRowControls.tsx` | Shared select wrapper used by setting rows; each caller still needs its own name and interaction check. |
 | `settings/ProviderFormFields.tsx` | Explains the optional `/v1` endpoint path. |
 | `settings/SettingSummaryRow.tsx` | Conditionally displays setting information. |
-| `styling/AppStylingRow.tsx` | Per-app paste keybind menu; its options trigger has a contextual name and expanded state, but interactive states remain unverified. |
+| `styling/AppStylingRow.tsx` | Per-app paste keybind menu; a Chromium component harness verified keyboard opening, geometry and Escape/focus return in both themes at 360 × 380. Selection and native persistence remain unverified. |
 | `styling/ManualAddStyle.tsx` | Style action and global-style tooltips. |
 | `styling/ManualStylingRow.tsx` | Global-style tooltip. |
 | `styling/StylingDialog.tsx` | Global-style and edit-style tooltips. |

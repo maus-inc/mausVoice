@@ -21,7 +21,14 @@ import {
   useTheme,
 } from "@mui/material";
 import { API_KEY_PROVIDERS, type ApiKeyProvider } from "@maus-inc/types";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   defineMessages,
   FormattedMessage,
@@ -220,6 +227,7 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
 
   return (
     <Paper
+      data-api-key-form
       variant="outlined"
       sx={{
         p: 2,
@@ -229,6 +237,7 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
       }}
     >
       <TextField
+        autoFocus
         label={<FormattedMessage defaultMessage="Key name" />}
         value={name}
         onChange={(event) => setName(event.target.value)}
@@ -471,6 +480,7 @@ const EditApiKeyCard = ({
 
   return (
     <Paper
+      data-api-key-form
       variant="outlined"
       sx={(theme) => ({
         p: 2,
@@ -505,6 +515,7 @@ const EditApiKeyCard = ({
         disabled={saving || testing}
       />
       <TextField
+        autoFocus
         label={<FormattedMessage defaultMessage="Key name" />}
         value={name}
         onChange={(e) => setName(e.target.value)}
@@ -794,17 +805,20 @@ const ApiKeyCardAction = ({
   disabled,
   color,
   icon,
+  isEdit,
 }: {
   title: string;
   onClick: () => void;
   disabled: boolean;
   color?: "error";
   icon: React.ReactNode;
+  isEdit?: boolean;
 }) => (
   <Tooltip title={title}>
     <span>
       <IconButton
         size="small"
+        data-api-key-edit={isEdit || undefined}
         aria-label={title}
         color={color}
         onClick={onClick}
@@ -864,6 +878,7 @@ const ApiKeyCardAttentionAlert = ({
       <Button
         size="small"
         color="inherit"
+        data-api-key-attention
         onClick={onEdit}
         disabled={disabled}
         sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
@@ -896,7 +911,7 @@ const ApiKeyCard = ({
   selected: boolean;
   onSelect: () => void;
   onTest: () => void;
-  onEdit: () => void;
+  onEdit: (source: "edit" | "attention") => void;
   testing: boolean;
   onDelete: () => void;
   deleting: boolean;
@@ -915,6 +930,7 @@ const ApiKeyCard = ({
 
   return (
     <Paper
+      data-api-key-id={apiKey.id}
       variant="outlined"
       sx={[
         {
@@ -1088,8 +1104,9 @@ const ApiKeyCard = ({
           </Button>
           <ApiKeyCardAction
             title={intl.formatMessage({ defaultMessage: "Edit key" })}
-            onClick={onEdit}
+            onClick={() => onEdit("edit")}
             disabled={deleting || testing}
+            isEdit
             icon={<Pencil size={16} strokeWidth={1.9} />}
           />
           <ApiKeyCardAction
@@ -1106,7 +1123,7 @@ const ApiKeyCard = ({
           apiKey={apiKey}
           needsReentry={needsReentry}
           disabled={deleting || testing}
-          onEdit={onEdit}
+          onEdit={() => onEdit("attention")}
         />
       )}
       <ModelPickerForProvider
@@ -1144,6 +1161,24 @@ const generateApiKeyId = () =>
 const isPendingApiKeysStatus = (status: string): boolean =>
   status === "idle" || status === "loading";
 
+// Saving disables the focused button, so focus may fall back to the dialog or
+// body. Do not reclaim it if the user has since moved to another control.
+const captureFormFocus = () => {
+  const active = document.activeElement;
+  const form = active?.closest("[data-api-key-form]");
+  if (!form) return () => false;
+  const dialog = form.closest('[role="dialog"]');
+  return () => {
+    const current = document.activeElement;
+    return (
+      current === document.body ||
+      current === dialog ||
+      current === dialog?.parentElement ||
+      form.contains(current)
+    );
+  };
+};
+
 export const ApiKeyList = ({
   selectedApiKeyId,
   onChange,
@@ -1157,12 +1192,48 @@ export const ApiKeyList = ({
 
   const status = useAppStore((state) => state.settings.apiKeysStatus);
   const [showAddCard, setShowAddCard] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const editOrigin = useRef<"edit" | "attention">("edit");
+  const editGeneration = useRef(0);
+  const pendingFocus = useRef<
+    | { kind: "add" }
+    | { kind: "edit"; id: string; source: "edit" | "attention" }
+    | null
+  >(null);
+
   const [editingApiKeyId, setEditingApiKeyId] = useState<string | null>(null);
+  const editingApiKeyIdRef = useRef(editingApiKeyId);
+  useLayoutEffect(() => {
+    editingApiKeyIdRef.current = editingApiKeyId;
+  }, [editingApiKeyId]);
   const [testingApiKeyId, setTestingApiKeyId] = useState<string | null>(null);
   const [apiKeyToDelete, setApiKeyToDelete] = useState<SettingsApiKey | null>(
     null,
   );
   const [deletingApiKeyId, setDeletingApiKeyId] = useState<string | null>(null);
+
+  useLayoutEffect(() => {
+    const pending = pendingFocus.current;
+    if (!pending) return;
+    pendingFocus.current = null;
+    const root = listRef.current;
+    if (!root) return;
+    if (pending.kind === "add") {
+      root.querySelector<HTMLButtonElement>("[data-api-key-add]")?.focus();
+      return;
+    }
+    const card = Array.from(
+      root.querySelectorAll<HTMLElement>("[data-api-key-id]"),
+    ).find((element) => element.dataset.apiKeyId === pending.id);
+    const selector =
+      pending.source === "attention"
+        ? "[data-api-key-attention]"
+        : "[data-api-key-edit]";
+    (
+      card?.querySelector<HTMLButtonElement>(selector) ??
+      card?.querySelector<HTMLButtonElement>("[data-api-key-edit]")
+    )?.focus();
+  }, [showAddCard, editingApiKeyId]);
 
   useEffect(() => {
     if (apiKeys.length === 0) {
@@ -1194,6 +1265,7 @@ export const ApiKeyList = ({
       includeV1Path,
       transcriptionPath,
     }: AddApiKeyPayload) => {
+      const shouldRestoreFocus = captureFormFocus();
       const created = await createApiKey({
         id: generateApiKeyId(),
         name,
@@ -1210,6 +1282,7 @@ export const ApiKeyList = ({
       }
 
       onChange(created.id);
+      if (shouldRestoreFocus()) pendingFocus.current = { kind: "add" };
       setShowAddCard(false);
     },
     [onChange],
@@ -1298,6 +1371,9 @@ export const ApiKeyList = ({
         transcriptionPath?: string | null;
       },
     ) => {
+      const shouldRestoreFocus = captureFormFocus();
+      const generation = editGeneration.current;
+      const source = editOrigin.current;
       await updateApiKey({
         id: apiKeyId,
         name: payload.name,
@@ -1315,6 +1391,18 @@ export const ApiKeyList = ({
             : undefined,
         clearTranscriptionPath: payload.transcriptionPath === null,
       });
+      if (
+        editingApiKeyIdRef.current !== apiKeyId ||
+        editGeneration.current !== generation
+      )
+        return;
+      if (shouldRestoreFocus()) {
+        pendingFocus.current = {
+          kind: "edit",
+          id: apiKeyId,
+          source,
+        };
+      }
       setEditingApiKeyId(null);
     },
     [],
@@ -1434,6 +1522,7 @@ export const ApiKeyList = ({
       <Button
         variant="contained"
         startIcon={<Plus size={16} strokeWidth={1.9} />}
+        data-api-key-add
         onClick={() => setShowAddCard(true)}
       >
         <FormattedMessage defaultMessage="Add API key" />
@@ -1451,7 +1540,7 @@ export const ApiKeyList = ({
     !shouldShowError;
 
   return (
-    <Stack spacing={1} sx={{ width: "100%" }}>
+    <Stack ref={listRef} spacing={1} sx={{ width: "100%" }}>
       {shouldShowLoading && loadingState}
       {shouldShowError && errorState}
       {shouldShowEmpty && emptyState}
@@ -1473,7 +1562,14 @@ export const ApiKeyList = ({
                 key={apiKey.id}
                 apiKey={apiKey}
                 onSave={(payload) => handleEditApiKey(apiKey.id, payload)}
-                onCancel={() => setEditingApiKeyId(null)}
+                onCancel={() => {
+                  pendingFocus.current = {
+                    kind: "edit",
+                    id: apiKey.id,
+                    source: editOrigin.current,
+                  };
+                  setEditingApiKeyId(null);
+                }}
                 onTest={(overrides) =>
                   handleTestEditingApiKey(apiKey, overrides)
                 }
@@ -1487,7 +1583,11 @@ export const ApiKeyList = ({
                 selected={selectedApiKeyId === apiKey.id}
                 onSelect={() => onChange(apiKey.id)}
                 onTest={() => handleTestApiKey(apiKey)}
-                onEdit={() => setEditingApiKeyId(apiKey.id)}
+                onEdit={(source) => {
+                  editOrigin.current = source;
+                  editGeneration.current += 1;
+                  setEditingApiKeyId(apiKey.id);
+                }}
                 testing={testingApiKeyId === apiKey.id}
                 onDelete={() => handleRequestDelete(apiKey)}
                 deleting={deletingApiKeyId === apiKey.id}
@@ -1501,13 +1601,17 @@ export const ApiKeyList = ({
       {showAddCard ? (
         <AddApiKeyCard
           onSave={handleAddApiKey}
-          onCancel={() => setShowAddCard(false)}
+          onCancel={() => {
+            pendingFocus.current = { kind: "add" };
+            setShowAddCard(false);
+          }}
           context={context}
         />
       ) : apiKeys.length > 0 || shouldShowError ? (
         <Button
           variant="outlined"
           startIcon={<Plus size={16} strokeWidth={1.9} />}
+          data-api-key-add
           onClick={() => setShowAddCard(true)}
           sx={{ alignSelf: "flex-start" }}
         >

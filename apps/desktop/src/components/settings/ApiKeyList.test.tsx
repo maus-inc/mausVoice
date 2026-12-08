@@ -9,7 +9,7 @@ import {
 } from "../../../test/helpers/jsdom-ui-harness";
 
 const mocks = vi.hoisted(() => ({
-  createApiKey: vi.fn(() => Promise.resolve()),
+  createApiKey: vi.fn(() => Promise.resolve({ id: "new-key" })),
   deleteApiKey: vi.fn(() => Promise.resolve()),
   loadApiKeys: vi.fn(() => Promise.resolve()),
   updateApiKey: vi.fn(() => Promise.resolve()),
@@ -199,6 +199,269 @@ describe("ApiKeyList", () => {
     });
     await flush();
   };
+
+  it.each(["edit", "attention"] as const)(
+    "returns focus to the %s trigger after cancelling key editing",
+    async (source) => {
+      seedApiKeys([
+        {
+          ...groqKey,
+          credentialStatus: "needs_reentry",
+          credentialIssue: "legacy_encryption",
+        },
+      ]);
+      await renderList();
+      const trigger =
+        source === "edit"
+          ? container.querySelector<HTMLButtonElement>(
+              'button[aria-label="Edit key"]',
+            )!
+          : [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+              (button) => button.textContent?.trim() === "Re-enter key",
+            )!;
+      expect(trigger).toBeTruthy();
+      await act(async () => {
+        trigger.focus();
+        trigger.click();
+      });
+      const name = container.querySelector<HTMLInputElement>("input")!;
+      expect(document.activeElement).toBe(name);
+      const cancel = [
+        ...container.querySelectorAll<HTMLButtonElement>("button"),
+      ].find((button) => button.textContent?.trim() === "Cancel")!;
+      await act(async () => {
+        cancel.focus();
+        cancel.click();
+      });
+      const returned =
+        source === "edit"
+          ? container.querySelector<HTMLButtonElement>(
+              'button[aria-label="Edit key"]',
+            )!
+          : [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+              (button) => button.textContent?.trim() === "Re-enter key",
+            )!;
+      expect(document.activeElement).toBe(returned);
+    },
+  );
+
+  it.each([false, true])(
+    "returns focus after cancelling an add form, existing keys: %s",
+    async (hasKeys) => {
+      seedApiKeys(hasKeys ? [groqKey] : []);
+      await renderList("post-processing", hasKeys ? "key-groq" : null);
+      const label = hasKeys ? "Add another key" : "Add API key";
+      const findButton = (text: string) =>
+        [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+          (button) => button.textContent?.trim() === text,
+        )!;
+      const trigger = findButton(label);
+      await act(async () => {
+        trigger.focus();
+        trigger.click();
+      });
+      expect(document.activeElement).toBe(container.querySelector("input"));
+      await act(async () => {
+        const cancel = findButton("Cancel");
+        cancel.focus();
+        cancel.click();
+      });
+      expect(document.activeElement).toBe(findButton(label));
+    },
+  );
+
+  it.each([false, true])(
+    "does not steal focus moved elsewhere while saving: %s",
+    async (moveFocus) => {
+      seedApiKeys([groqKey, openRouterKey]);
+      let finish!: () => void;
+      mocks.updateApiKey.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      await renderList();
+      const edit = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Edit key"]',
+      )!;
+      await act(async () => {
+        edit.focus();
+        edit.click();
+      });
+      const save = [
+        ...container.querySelectorAll<HTMLButtonElement>("button"),
+      ].find((button) => button.textContent?.trim() === "Save")!;
+      await act(async () => {
+        save.focus();
+        save.click();
+      });
+      const other = container.querySelector<HTMLButtonElement>(
+        '[data-api-key-id="key-openrouter"] button[aria-label="Edit key"]',
+      )!;
+      if (moveFocus)
+        await act(async () => {
+          other.focus();
+        });
+      await act(async () => {
+        finish();
+        await Promise.resolve();
+      });
+      if (moveFocus) {
+        expect(document.activeElement).toBe(other);
+      } else {
+        const restored = container.querySelector<HTMLButtonElement>(
+          '[data-api-key-id="key-groq"] button[aria-label="Edit key"]',
+        );
+        expect(document.activeElement).toBe(restored);
+      }
+    },
+  );
+
+  it("does not close a newer key editor when an earlier save finishes", async () => {
+    seedApiKeys([groqKey, openRouterKey]);
+    let finish!: () => void;
+    mocks.updateApiKey.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await renderList();
+    const first = container.querySelector<HTMLButtonElement>(
+      '[data-api-key-id="key-groq"] button[aria-label="Edit key"]',
+    )!;
+    await act(async () => {
+      first.focus();
+      first.click();
+    });
+    const save = [
+      ...container.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Save")!;
+    await act(async () => {
+      save.focus();
+      save.click();
+    });
+    const second = container.querySelector<HTMLButtonElement>(
+      '[data-api-key-id="key-openrouter"] button[aria-label="Edit key"]',
+    )!;
+    await act(async () => {
+      second.focus();
+      second.click();
+    });
+    expect(
+      container.querySelector<HTMLInputElement>("[data-api-key-form] input")
+        ?.value,
+    ).toBe("OpenRouter key");
+    await act(async () => {
+      finish();
+      await Promise.resolve();
+    });
+    expect(
+      container.querySelector<HTMLInputElement>("[data-api-key-form] input")
+        ?.value,
+    ).toBe("OpenRouter key");
+  });
+
+  it("does not close a reopened editor for the same key when its older save finishes", async () => {
+    seedApiKeys([groqKey, openRouterKey]);
+    let finish!: () => void;
+    mocks.updateApiKey.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await renderList();
+    const editFor = (id: string) =>
+      container.querySelector<HTMLButtonElement>(
+        `[data-api-key-id="${id}"] button[aria-label="Edit key"]`,
+      )!;
+    await act(async () => {
+      editFor("key-groq").click();
+    });
+    const save = [
+      ...container.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Save")!;
+    await act(async () => {
+      save.focus();
+      save.click();
+    });
+    await act(async () => {
+      editFor("key-openrouter").click();
+    });
+    await act(async () => {
+      editFor("key-groq").click();
+    });
+    const reopened = container.querySelector<HTMLInputElement>(
+      "[data-api-key-form] input",
+    )!;
+    expect(reopened.value).toBe("Groq key");
+    await act(async () => {
+      finish();
+      await Promise.resolve();
+    });
+    expect(
+      container.querySelector<HTMLInputElement>("[data-api-key-form] input"),
+    ).toBe(reopened);
+  });
+
+  it.each([false, true])(
+    "respects focus during an asynchronous add save, moved: %s",
+    async (moveFocus) => {
+      seedApiKeys([groqKey]);
+      let finish!: (value: { id: string }) => void;
+      mocks.createApiKey.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      await renderList();
+      const byText = (text: string) =>
+        [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+          (button) => button.textContent?.trim() === text,
+        )!;
+      await act(async () => {
+        byText("Add another key").click();
+      });
+      const name =
+        container.querySelector<HTMLInputElement>('input[type="text"]')!;
+      const key = container.querySelector<HTMLInputElement>(
+        'input[type="password"]',
+      )!;
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!;
+      await act(async () => {
+        setter.call(name, "Fixture key");
+        name.dispatchEvent(new Event("input", { bubbles: true }));
+        setter.call(key, "synthetic-value");
+        key.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const save = byText("Save");
+      expect(save.disabled).toBe(false);
+      await act(async () => {
+        save.focus();
+        save.click();
+      });
+      const other = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Edit key"]',
+      )!;
+      if (moveFocus)
+        await act(async () => {
+          other.focus();
+        });
+      await act(async () => {
+        finish({ id: "new-key" });
+        await Promise.resolve();
+      });
+      expect(document.activeElement).toBe(
+        moveFocus ? other : byText("Add another key"),
+      );
+    },
+  );
 
   it("keeps the card header a flat accessibility tree: selection region has no interactive descendants", async () => {
     seedApiKeys([groqKey, openRouterKey]);

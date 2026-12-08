@@ -265,3 +265,38 @@ After the wrapping change, the Chromium settings matrix was repeated serially:
 viewport/zoom cases (52 combinations). The profile case used a separate corrected
 locator and passed all four combinations. CSS zoom does not establish native OS
 scaling behavior.
+
+## API key card keyboard follow-up
+
+At 720 × 620 in both Chromium colour schemes, keyboard modality followed by
+focus on the seeded key's Edit and Delete buttons showed the respective
+tooltips. The earlier programmatic-focus-only check did not enable keyboard
+modality, and does not establish a keyboard tooltip failure. Likewise, History's
+Retranscribe tooltip appeared on keyboard-modality focus, Escape dismissed it,
+and focus remained on the button in both schemes.
+
+Enter on Edit key opened the inline form; its warning and name/key fields were
+visible, Test was disabled for the unreadable fixture, and Cancel returned the
+card. Add another key opened an empty form with Save disabled, and Cancel
+returned the add button. Neither operation submitted a key or contacted a real
+provider. However, after Cancel removed either inline form, Chromium left focus
+on the dialog container or document body rather than the control that opened
+it. The forms now focus their first field when opened and return focus to the
+specific Edit, Re-enter, Add API key or Add another key trigger on Cancel.
+Chromium confirmed the Edit and Add another key paths in both schemes; component
+tests cover both edit entry points and the empty and populated add paths.
+Saving a renamed preview key also left focus on the dialog container. After the
+fix, the mock preview returned focus to Edit key in both schemes. Deferred-save
+tests cover focus restoration for edit and add, and verify that a user who moves
+to another control is not pulled back. They also verify that a late save cannot
+close a newer editor, including a reopened editor for the same key. Real provider
+persistence and native Tauri focus remain unverified.
+
+## Per-app paste keybind menu
+
+A temporary Chromium harness rendered the real `AppStylingRow` with a long
+fixture application name and the production theme. In both schemes at 360 × 380,
+keyboard Enter opened its named options menu. The help and all three choices
+were visible; the menu measured 280px wide with no horizontal content overflow
+and stayed within the viewport. Escape closed it and returned focus to the
+options button. No shortcut was changed, and native persistence was not tested.
