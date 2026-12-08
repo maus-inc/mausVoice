@@ -17,7 +17,205 @@ import {
   SettingToggleRow,
 } from "@desktop/components/settings/SettingRow";
 import { settingGlyphProps } from "@desktop/components/settings/setting-row-chassis";
+import { AiProviderRow } from "@desktop/components/settings/AiProviderRow";
+import type { AiProviderSummary } from "@desktop/utils/ai-provider-summary.utils";
 import { DemoSection, Matrix, State } from "../components/demo-ui";
+
+const providerKey = {
+  id: "preview-openai",
+  name: "Work OpenAI",
+  provider: "openai" as const,
+  keyFull: "sk-preview",
+  keySuffix: "9f2c",
+  credentialStatus: "usable" as const,
+  credentialIssue: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+};
+
+const groqKey = {
+  id: "preview-groq",
+  name: "Personal Groq",
+  provider: "groq" as const,
+  keyFull: "sk-preview",
+  keySuffix: "9f2c",
+  credentialStatus: "usable" as const,
+  credentialIssue: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+};
+
+const ollamaKey = {
+  id: "preview-ollama",
+  name: "Local Ollama",
+  provider: "ollama" as const,
+  keyFull: null,
+  keySuffix: "n/a",
+  credentialStatus: "usable" as const,
+  credentialIssue: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+};
+
+/**
+ * One AI task row per state the resolver can produce, split by task so the
+ * preview never shows a state under the wrong task (e.g. "off" under
+ * transcription, where it cannot occur).
+ */
+export const AI_TRANSCRIPTION_STATES: {
+  /** Stable anchor suffix, so a state keeps one row while it is edited. */
+  id: string;
+  label: string;
+  summary: AiProviderSummary;
+}[] = [
+  {
+    id: "configured",
+    label: "configured · provider + saved key",
+    summary: {
+      kind: "configured",
+      provider: "openai",
+      providerName: "OpenAI",
+      apiKey: providerKey,
+    },
+  },
+  {
+    id: "needs_reentry",
+    label: "needs-reentry · saved key cannot be unlocked",
+    summary: {
+      kind: "needs-reentry",
+      provider: "groq",
+      providerName: "Groq",
+      apiKey: groqKey,
+    },
+  },
+  {
+    id: "needs_attention",
+    label: "needs-attention · saved key is incomplete",
+    summary: {
+      kind: "needs-attention",
+      provider: "openai-compatible",
+      providerName: "OpenAI Compatible",
+      apiKey: providerKey,
+    },
+  },
+  {
+    id: "missing_key",
+    label: "missing-key · selection survived a deletion",
+    summary: { kind: "missing-key" },
+  },
+  {
+    id: "not_configured",
+    label: "not-configured · mode wants a provider, none chosen",
+    summary: { kind: "not-configured" },
+  },
+  {
+    id: "local",
+    label: "local · on this computer",
+    summary: { kind: "local" },
+  },
+  {
+    id: "unknown_provider",
+    label: "unknown-provider · written by a newer build",
+    summary: { kind: "unknown-provider" },
+  },
+  {
+    id: "unsupported_for_task",
+    label: "unsupported-for-task · key is fine, provider cannot do this job",
+    summary: {
+      kind: "unsupported-for-task",
+      provider: "claude",
+      providerName: "Claude",
+      apiKey: providerKey,
+    },
+  },
+  {
+    id: "loading",
+    label: "loading · key list not read yet",
+    summary: { kind: "loading" },
+  },
+];
+
+export const AI_POST_PROCESSING_STATES: {
+  /** Stable anchor suffix, so a state keeps one row while it is edited. */
+  id: string;
+  label: string;
+  summary: AiProviderSummary;
+}[] = [
+  {
+    id: "configured",
+    label: "configured · provider + saved key",
+    summary: {
+      kind: "configured",
+      provider: "openai",
+      providerName: "OpenAI",
+      apiKey: providerKey,
+    },
+  },
+  {
+    id: "needs_reentry",
+    label: "needs-reentry · saved key cannot be unlocked",
+    summary: {
+      kind: "needs-reentry",
+      provider: "groq",
+      providerName: "Groq",
+      apiKey: groqKey,
+    },
+  },
+  {
+    id: "needs_attention",
+    label: "needs-attention · saved key is incomplete",
+    summary: {
+      kind: "needs-attention",
+      provider: "openai-compatible",
+      providerName: "OpenAI Compatible",
+      apiKey: providerKey,
+    },
+  },
+  {
+    id: "missing_key",
+    label: "missing-key · selection survived a deletion",
+    summary: { kind: "missing-key" },
+  },
+  {
+    id: "not_configured",
+    label: "not-configured · mode wants a provider, none chosen",
+    summary: { kind: "not-configured" },
+  },
+  {
+    id: "off",
+    label: "off · post processing disabled",
+    summary: { kind: "off" },
+  },
+  {
+    id: "needs_setup",
+    label: "needs-setup · provider + saved key but no model for the task",
+    summary: {
+      // Only Ollama and OpenAI Compatible require an explicit model; Groq
+      // has a default and runs without one, so it is the wrong example here.
+      kind: "needs-setup",
+      provider: "ollama",
+      providerName: "Ollama",
+      apiKey: ollamaKey,
+    },
+  },
+  {
+    id: "unknown_provider",
+    label: "unknown-provider · written by a newer build",
+    summary: { kind: "unknown-provider" },
+  },
+  {
+    id: "unsupported_for_task",
+    label: "unsupported-for-task · key is fine, provider cannot do this job",
+    summary: {
+      kind: "unsupported-for-task",
+      provider: "deepgram",
+      providerName: "Deepgram",
+      apiKey: providerKey,
+    },
+  },
+  {
+    id: "loading",
+    label: "loading · key list not read yet",
+    summary: { kind: "loading" },
+  },
+];
 
 /**
  * The settings row, in the shapes a page actually mixes.
@@ -139,6 +337,34 @@ export const SettingsRowDemo = () => {
                 checked={false}
                 onChange={() => undefined}
               />
+            </SettingGroup>
+          </Box>
+        </State>
+        <State label="provider rows · every state the resolver can report" wide>
+          <Box sx={{ width: "100%", maxWidth: 620 }}>
+            <SettingGroup title="Transcription">
+              {AI_TRANSCRIPTION_STATES.map(({ id, summary }) => (
+                <AiProviderRow
+                  key={id}
+                  settingKey={`preview_ai_transcription_${id}`}
+                  task="AI transcription"
+                  summary={summary}
+                  fallbackGlyph={<ChartColumn {...settingGlyphProps} />}
+                  onClick={() => undefined}
+                />
+              ))}
+            </SettingGroup>
+            <SettingGroup title="Post-processing">
+              {AI_POST_PROCESSING_STATES.map(({ id, summary }) => (
+                <AiProviderRow
+                  key={id}
+                  settingKey={`preview_ai_post_processing_${id}`}
+                  task="AI post processing"
+                  summary={summary}
+                  fallbackGlyph={<ChartColumn {...settingGlyphProps} />}
+                  onClick={() => undefined}
+                />
+              ))}
             </SettingGroup>
           </Box>
         </State>
