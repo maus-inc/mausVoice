@@ -137,6 +137,15 @@ mod tests {
     }
 
     #[test]
+    fn coverage_rejects_missing_leading_and_trailing_samples() {
+        let mut ring = DetectionRing::new(1_000, 0.010);
+        ring.push(&[1.0, 2.0], 2);
+        assert!(!ring.covered(0, 4));
+        assert!(!ring.covered(2, 6));
+        assert!(ring.covered(2, 4));
+    }
+
+    #[test]
     fn keeps_the_most_recent_audio() {
         let mut ring = DetectionRing::new(1_000, 0.004);
         ring.push(&[1.0, 2.0], 0);

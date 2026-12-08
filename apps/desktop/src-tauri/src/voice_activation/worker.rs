@@ -637,13 +637,13 @@ impl Worker {
         match self.machine.state() {
             VaState::Dictating => {
                 if let Some(boundary) = self.pending_stop_after_wake.take() {
-                    crate::platform::audio::set_pending_stop_boundary(
+                    publish_stop_boundary(
+                        &self.app,
+                        &self.state,
+                        &mut self.machine,
                         boundary,
                         self.timeline.generation,
                     );
-                    self.publish(VaEvent::StopDetected {
-                        phrase_start_sample: boundary,
-                    });
                 }
             }
             VaState::WakeDetected | VaState::Starting => {}
@@ -848,7 +848,12 @@ fn handle_wake(
     // Extend the seed to the live head, not only the recognized segment, so
     // speech said while the recognizer finished is not lost at the handoff.
     let seed_end = live_head.max(segment_end_device);
-    let seed = ring.slice(phrase_end_device, seed_end);
+    let Some(seed) = complete_wake_seed(ring, phrase_end_device, seed_end) else {
+        log::warn!(
+            "voice activation could not recover a complete wake seed from the capture timeline"
+        );
+        return None;
+    };
     let effects = reduce_event(
         state,
         machine,
@@ -885,6 +890,10 @@ fn handle_wake(
         ring,
         guard_samples,
     )
+}
+
+fn complete_wake_seed(ring: &DetectionRing, start: u64, end: u64) -> Option<Vec<f32>> {
+    ring.covered(start, end).then(|| ring.slice(start, end))
 }
 
 /// The stop boundary for a stop phrase that shares the wake's segment, or `None`
@@ -947,23 +956,7 @@ fn handle_stop(
     } else {
         phrase_start_device
     };
-    let effects = reduce_event(
-        state,
-        machine,
-        VaEvent::StopDetected {
-            phrase_start_sample: stop_boundary,
-        },
-    );
-    // Install the native trim only when the reducer accepts this stop. A stop
-    // rejected by the cooldown must not leave a boundary that a later manual
-    // stop would consume and cut speech with.
-    if effects
-        .iter()
-        .any(|effect| matches!(effect, Effect::StopDictation { .. }))
-    {
-        crate::platform::audio::set_pending_stop_boundary(stop_boundary, generation);
-    }
-    emit_effects(app, machine, &effects);
+    publish_stop_boundary(app, state, machine, stop_boundary, generation);
     // Finalised is published by reconcile_recording once the recorder has
     // actually stopped, so the lifecycle and status do not advance on the emit.
 }
@@ -1155,14 +1148,51 @@ fn publish(
     emit_effects(app, machine, &effects);
 }
 
+fn publish_stop_boundary(
+    app: &AppHandle,
+    state: &Arc<Mutex<VaState>>,
+    machine: &mut VoiceActivationMachine,
+    boundary: u64,
+    generation: u64,
+) {
+    let (effects, accepted) = reduce_stop_boundary_at(state, machine, boundary, Instant::now());
+    if accepted {
+        crate::platform::audio::set_pending_stop_boundary(boundary, generation);
+    }
+    emit_effects(app, machine, &effects);
+}
+
+fn reduce_stop_boundary_at(
+    state: &Arc<Mutex<VaState>>,
+    machine: &mut VoiceActivationMachine,
+    boundary: u64,
+    now: Instant,
+) -> (Vec<Effect>, bool) {
+    let effects = machine.reduce(
+        VaEvent::StopDetected {
+            phrase_start_sample: boundary,
+        },
+        now,
+    );
+    *state.lock().unwrap() = machine.state();
+    let accepted = effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::StopDictation { .. }));
+    (effects, accepted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        capture_is_excluded, map_device, phrase_span_seconds, plan_gap, prune_maps, should_recover,
-        CaptureTimeline, ChunkMap, FailureCounter, GapPlan, UnavailableReason, VaState,
-        VoiceActivationSegment,
+        capture_is_excluded, complete_wake_seed, map_device, phrase_span_seconds, plan_gap,
+        prune_maps, reduce_stop_boundary_at, should_recover, CaptureTimeline, ChunkMap,
+        FailureCounter, GapPlan, UnavailableReason, VaState, VoiceActivationSegment,
     };
-    use std::time::Duration;
+    use crate::voice_activation::phrase::Sensitivity;
+    use crate::voice_activation::ring::DetectionRing;
+    use crate::voice_activation::state::{VaEvent, VoiceActivationMachine};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
 
     fn guard() -> Duration {
         Duration::from_millis(400)
@@ -1254,6 +1284,14 @@ mod tests {
     }
 
     #[test]
+    fn an_incomplete_wake_seed_is_not_relabelled_as_a_complete_timeline() {
+        let mut ring = DetectionRing::new(1_000, 0.010);
+        ring.push(&[1.0, 2.0], 2);
+        assert_eq!(complete_wake_seed(&ring, 0, 4), None);
+        assert_eq!(complete_wake_seed(&ring, 2, 4), Some(vec![1.0, 2.0]));
+    }
+
+    #[test]
     fn phrase_span_seconds_refuses_a_fraction_when_timed_tokens_do_not_match() {
         use crate::voice_activation::client::VoiceActivationToken;
         let segment = VoiceActivationSegment {
@@ -1334,6 +1372,68 @@ mod tests {
             VaState::Unavailable,
             Some(UnavailableReason::Microphone)
         ));
+    }
+
+    fn reduce_at(
+        state: &Arc<Mutex<VaState>>,
+        machine: &mut VoiceActivationMachine,
+        event: VaEvent,
+        now: Instant,
+    ) {
+        machine.reduce(event, now);
+        *state.lock().unwrap() = machine.state();
+    }
+
+    #[test]
+    fn a_cooldown_rejected_same_segment_stop_does_not_accept_a_boundary() {
+        let mut machine = VoiceActivationMachine::new(Sensitivity::Low);
+        let state = Arc::new(Mutex::new(VaState::Disabled));
+        let started = Instant::now();
+        let after_previous_stop = started + Duration::from_secs(4);
+        reduce_at(&state, &mut machine, VaEvent::Enable, started);
+        reduce_at(&state, &mut machine, VaEvent::Ready, started);
+        reduce_at(
+            &state,
+            &mut machine,
+            VaEvent::WakeDetected {
+                phrase_end_sample: 100,
+            },
+            started,
+        );
+        reduce_at(&state, &mut machine, VaEvent::Started, started);
+        reduce_at(
+            &state,
+            &mut machine,
+            VaEvent::StopDetected {
+                phrase_start_sample: 200,
+            },
+            after_previous_stop,
+        );
+        reduce_at(
+            &state,
+            &mut machine,
+            VaEvent::Finalised,
+            after_previous_stop,
+        );
+        // Wake cooldown elapsed, but the preceding take's stop cooldown has just
+        // begun. A stop phrase in this wake segment must not install a trim.
+        reduce_at(
+            &state,
+            &mut machine,
+            VaEvent::WakeDetected {
+                phrase_end_sample: 300,
+            },
+            after_previous_stop,
+        );
+        reduce_at(&state, &mut machine, VaEvent::Started, after_previous_stop);
+        let (effects, accepted) =
+            reduce_stop_boundary_at(&state, &mut machine, 400, after_previous_stop);
+        assert!(!accepted);
+        assert!(!effects.iter().any(|effect| matches!(
+            effect,
+            crate::voice_activation::state::Effect::StopDictation { .. }
+        )));
+        assert_eq!(machine.state(), VaState::Dictating);
     }
 
     #[test]

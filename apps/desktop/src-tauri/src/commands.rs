@@ -3634,16 +3634,25 @@ pub async fn clear_local_data(
     // blocks new ones; this closes a worker that was already running, and one
     // whose start resumed after the JS stop but before this gate closed. A
     // take it owned is still closed, then the warm stream is released.
-    voice_activation.bump_generation();
-    warm.set_audio_tap(None);
-    let activation_final = voice_activation.stop();
-    warm.clear_wake_seed();
-    if activation_final.is_some_and(|state| {
-        crate::voice_activation::state::status_owns_take(&format!("{state:?}"))
-    }) {
-        crate::voice_activation::worker::emit_stop(&app);
+    {
+        // Serialize the clear teardown with activation start/stop and sample
+        // capture. A start that began before the gate closed must finish before
+        // this close; a start waiting on the lease re-checks the closed gate
+        // before it can reopen the microphone.
+        let _capture_lease = CAPTURE_LEASE
+            .lock()
+            .map_err(|_| "the microphone is busy".to_owned())?;
+        voice_activation.bump_generation();
+        warm.set_audio_tap(None);
+        let activation_final = voice_activation.stop();
+        warm.clear_wake_seed();
+        if activation_final.is_some_and(|state| {
+            crate::voice_activation::state::status_owns_take(&format!("{state:?}"))
+        }) {
+            crate::voice_activation::worker::emit_stop(&app);
+        }
+        warm.warm_close();
     }
-    warm.warm_close();
     // Read the database pool only after acquiring the write gate so an active
     // Voquill migration retry cannot swap out and close the captured pool
     // before the clear query executes. If a prior failed migration retry left
@@ -13172,6 +13181,12 @@ pub fn voice_activation_start(
     let _lease = CAPTURE_LEASE
         .lock()
         .map_err(|_| "the microphone is busy".to_owned())?;
+    // A start can capture the generation above, then wait behind clear or stop
+    // for the shared capture lease. Re-check before touching the microphone so
+    // a stale waiter cannot reopen a stream after either transition wins.
+    if !crate::db::local_data_write_gate::is_write_generation_current(write_generation) {
+        return Err("local data is being cleared".to_owned());
+    }
     // Whether this attempt opened the stream, so a later failure does not close
     // a hold that "Keep microphone ready" already owned.
     let was_ready = warm.is_ready();
@@ -13302,6 +13317,8 @@ pub struct VoiceActivationTestResult {
 /// or close the stream an activation owns, and an activation cannot replace a
 /// clip mid-capture.
 static CAPTURE_LEASE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+#[cfg(test)]
+static CAPTURE_LEASE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// A clip tap keeps only audio captured with no recording subscribed. A
 /// recording that starts during the clip owns the microphone, so its blocks are
@@ -13571,7 +13588,7 @@ pub fn voice_activation_delete_sample(app: AppHandle, id: String) -> Result<(), 
 
 #[cfg(test)]
 mod clip_lease_tests {
-    use super::{clip_accepts_block, CAPTURE_LEASE};
+    use super::{clip_accepts_block, CAPTURE_LEASE, CAPTURE_LEASE_TEST_LOCK};
 
     #[test]
     fn a_clip_drops_audio_from_a_competing_recording() {
@@ -13583,6 +13600,7 @@ mod clip_lease_tests {
 
     #[test]
     fn the_capture_lease_serialises_a_clip_with_a_start() {
+        let _test_guard = CAPTURE_LEASE_TEST_LOCK.lock().unwrap();
         // The clip, start and stop share one lease, so a clip cannot open or
         // close the stream an activation owns. Holding it must block a second
         // acquirer, and releasing it must free the lease again.
@@ -13590,5 +13608,46 @@ mod clip_lease_tests {
         assert!(CAPTURE_LEASE.try_lock().is_err());
         drop(guard);
         assert!(CAPTURE_LEASE.try_lock().is_ok());
+    }
+
+    #[test]
+    fn local_clear_closes_after_an_in_flight_start_releases_the_capture_lease() {
+        let _test_guard = CAPTURE_LEASE_TEST_LOCK.lock().unwrap();
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::mpsc;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let microphone_open = Arc::new(AtomicBool::new(false));
+        let (start_opened_tx, start_opened_rx) = mpsc::channel();
+        let (finish_start_tx, finish_start_rx) = mpsc::channel();
+        let start_microphone = Arc::clone(&microphone_open);
+        let start = std::thread::spawn(move || {
+            let _lease = CAPTURE_LEASE.lock().unwrap();
+            start_microphone.store(true, Ordering::SeqCst);
+            start_opened_tx.send(()).unwrap();
+            finish_start_rx.recv().unwrap();
+        });
+        start_opened_rx.recv().unwrap();
+
+        let (clear_started_tx, clear_started_rx) = mpsc::channel();
+        let (clear_closed_tx, clear_closed_rx) = mpsc::channel();
+        let clear_microphone = Arc::clone(&microphone_open);
+        let clear = std::thread::spawn(move || {
+            clear_started_tx.send(()).unwrap();
+            let _lease = CAPTURE_LEASE.lock().unwrap();
+            clear_microphone.store(false, Ordering::SeqCst);
+            clear_closed_tx.send(()).unwrap();
+        });
+        clear_started_rx.recv().unwrap();
+        assert!(clear_closed_rx
+            .recv_timeout(Duration::from_millis(10))
+            .is_err());
+
+        finish_start_tx.send(()).unwrap();
+        start.join().unwrap();
+        clear_closed_rx.recv().unwrap();
+        clear.join().unwrap();
+        assert!(!microphone_open.load(Ordering::SeqCst));
     }
 }

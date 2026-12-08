@@ -14,6 +14,11 @@ vi.mock("react-intl", async (importOriginal) => {
 vi.mock("../../actions/voice-activation.actions", () => ({
   clearVoiceActivationSamples: vi.fn(async () => {}),
   deleteVoiceActivationSample: vi.fn(async () => {}),
+  getVoiceActivationModelStatus: vi.fn(async () => ({
+    downloaded: true,
+    valid: true,
+  })),
+  getVoiceActivationStatus: vi.fn(async () => "Armed"),
   loadVoiceActivationSampleAudio: vi.fn(async () => ""),
   recordVoiceActivationSample: vi.fn(async () => ({
     id: null,
@@ -34,6 +39,7 @@ vi.mock("../../actions/voice-activation.actions", () => ({
   })),
 }));
 
+import { setVoiceActivationPhrases } from "../../actions/voice-activation.actions";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { setAppState } from "../../store";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
@@ -91,6 +97,7 @@ describe("VoiceActivationSettingsSection", () => {
   };
 
   beforeEach(() => {
+    vi.clearAllMocks();
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -171,6 +178,63 @@ describe("VoiceActivationSettingsSection", () => {
     expect(stop?.getAttribute("aria-invalid")).not.toBe("true");
   });
 
+  it("keeps the turn-on switch disabled until valid phrase drafts are saved", () => {
+    openDialog();
+    const summary = Array.from(
+      document.querySelectorAll<HTMLElement>("[aria-expanded]"),
+    ).find((node) => node.textContent?.includes("Start phrase"));
+    act(() => summary?.click());
+    const start = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Start phrase"]',
+    );
+    expect(start).not.toBeNull();
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      setter?.call(start, "Wake up");
+      start?.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    const dialog = document.querySelector('[role="dialog"]');
+    const toggle = dialog?.querySelector<HTMLInputElement>(
+      'input[type="checkbox"]',
+    );
+    expect(setVoiceActivationPhrases).not.toHaveBeenCalled();
+    expect(toggle?.disabled).toBe(true);
+    expect(dialog?.textContent).toContain(
+      "Set and save both phrases before turning this on.",
+    );
+  });
+
+  it("keeps the disable action available while an enabled phrase draft is invalid", async () => {
+    setPrefs({ voiceActivationEnabled: true });
+    openDialog();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const summary = Array.from(
+      document.querySelectorAll<HTMLElement>("[aria-expanded]"),
+    ).find((node) => node.textContent?.includes("Start phrase"));
+    act(() => summary?.click());
+    const start = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Start phrase"]',
+    );
+    expect(start).not.toBeNull();
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      setter?.call(start, "a");
+      start?.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    const toggle = document
+      .querySelector('[role="dialog"]')
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(toggle?.disabled).toBe(false);
+  });
+
   it("disables the turn-on switch while a phrase is unusable", () => {
     setPrefs({ voiceActivationStartPhrase: "a" });
     openDialog();
@@ -181,7 +245,7 @@ describe("VoiceActivationSettingsSection", () => {
     expect(toggle).not.toBeNull();
     expect(toggle?.disabled).toBe(true);
     expect(dialog?.textContent).toContain(
-      "Set both phrases before turning this on.",
+      "Set and save both phrases before turning this on.",
     );
   });
 });

@@ -1432,19 +1432,24 @@ const SavedRecordingsSection = ({
 
 const PhraseFooter = ({
   canEnable,
+  needsSave,
   showError,
   saveError,
   usingDefaults,
   onReset,
 }: {
   canEnable: boolean;
+  needsSave: boolean;
   showError: boolean;
   saveError: string | null;
   usingDefaults: boolean;
   onReset: () => void;
 }) => {
   const hasContent =
-    (!canEnable && !showError) || saveError !== null || !usingDefaults;
+    (!canEnable && !showError) ||
+    needsSave ||
+    saveError !== null ||
+    !usingDefaults;
   if (!hasContent) {
     return null;
   }
@@ -1456,7 +1461,7 @@ const PhraseFooter = ({
           color="text.secondary"
           sx={{ display: "block", mb: 1 }}
         >
-          <FormattedMessage defaultMessage="Set both phrases to turn voice activation on." />
+          <FormattedMessage defaultMessage="Set and save both phrases before turning this on." />
         </Typography>
       ) : null}
       {saveError ? (
@@ -1633,6 +1638,7 @@ type VoiceActivationDialogState = {
   showError: boolean;
   saveError: string | null;
   canEnable: boolean;
+  needsSave: boolean;
   usingDefaults: boolean;
   enabled: boolean;
   samples: VoiceActivationSample[];
@@ -1703,6 +1709,7 @@ const PhrasesTab = ({ state }: { state: VoiceActivationDialogState }) => (
     <PhraseErrorCaption error={state.showError ? state.error : null} />
     <PhraseFooter
       canEnable={state.canEnable}
+      needsSave={state.needsSave}
       showError={state.showError}
       saveError={state.saveError}
       usingDefaults={state.usingDefaults}
@@ -1792,7 +1799,7 @@ const SetupChecklist = ({
   const enableHint = canEnable ? (
     <FormattedMessage defaultMessage="The microphone stays active while this is on." />
   ) : (
-    <FormattedMessage defaultMessage="Set both phrases before turning this on." />
+    <FormattedMessage defaultMessage="Set and save both phrases before turning this on." />
   );
   const enableDetail = enabling ? (
     <FormattedMessage defaultMessage="Preparing the local speech model. The first run downloads about 226 MB." />
@@ -1855,7 +1862,7 @@ const SetupChecklist = ({
           <Switch
             checked={enabled}
             onChange={(event) => onEnableChange(event.target.checked)}
-            disabled={!canEnable || enabling}
+            disabled={(!canEnable && !enabled) || enabling}
             slotProps={{
               input: {
                 "aria-label": intl.formatMessage({
@@ -2254,9 +2261,10 @@ const useVoiceActivationDialogValues = ({
     drafts.startDraft,
     drafts.stopDraft,
   );
-  const canEnable = error === null;
   const dirty =
     drafts.startDraft !== startPhrase || drafts.stopDraft !== stopPhrase;
+  const needsSave = error === null && (dirty || drafts.saveError !== null);
+  const canEnable = error === null && !dirty && drafts.saveError === null;
   const showError = shouldShowPhraseError(
     error,
     dirty,
@@ -2270,7 +2278,7 @@ const useVoiceActivationDialogValues = ({
   const usingDefaults =
     drafts.startDraft === DEFAULT_VOICE_ACTIVATION_START_PHRASE &&
     drafts.stopDraft === DEFAULT_VOICE_ACTIVATION_STOP_PHRASE;
-  return { error, canEnable, showError, activeTab, usingDefaults };
+  return { error, canEnable, needsSave, showError, activeTab, usingDefaults };
 };
 
 const useVoiceActivationDialogState = ({
@@ -2306,6 +2314,7 @@ const useVoiceActivationDialogState = ({
   showError: values.showError,
   saveError: drafts.saveError,
   canEnable: values.canEnable,
+  needsSave: values.needsSave,
   usingDefaults: values.usingDefaults,
   enabled,
   samples,
@@ -2369,6 +2378,7 @@ export const VoiceActivationSettingsSection = () => {
   });
 
   const onEnableChange = (next: boolean) => {
+    if (next && !values.canEnable) return;
     if (next) setEnabling(true);
     void applyEnableChange(next, setEnableError).finally(() =>
       setEnabling(false),

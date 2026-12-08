@@ -1775,6 +1775,10 @@ mod cpal_impl {
         }
 
         fn set_wake_seed(&self, origin: u64, sample_rate: u32, generation: u64, samples: Vec<f32>) {
+            if sample_rate == 0 {
+                log::warn!("dropping a wake seed with an invalid capture sample rate");
+                return;
+            }
             if let Ok(mut slot) = self.wake_seed.lock() {
                 *slot = Some(WakeSeed {
                     origin,
@@ -1819,7 +1823,8 @@ mod cpal_impl {
         fn take_cold_wake_seed(&self, sample_rate: u32) -> Option<(u64, Vec<f32>)> {
             let mut slot = self.wake_seed.lock().ok()?;
             let seed = slot.take()?;
-            let samples = if seed.sample_rate == sample_rate || seed.sample_rate == 0 {
+            debug_assert_ne!(seed.sample_rate, 0, "wake seeds need a valid capture rate");
+            let samples = if seed.sample_rate == sample_rate {
                 seed.samples
             } else {
                 crate::voice_activation::resample::resample_linear(
@@ -6738,6 +6743,14 @@ mod cpal_impl {
             assert_eq!(origin, 2_000);
             assert_eq!(samples, vec![0.5; 4]);
             assert!(manager.take_cold_wake_seed(48_000).is_none());
+        }
+
+        #[test]
+        fn a_wake_seed_rejects_a_zero_capture_rate() {
+            let manager = LocalRecordingManager::default();
+            manager.set_wake_seed(0, 0, 1, vec![0.5]);
+
+            assert!(manager.take_cold_wake_seed(16_000).is_none());
         }
 
         #[test]
