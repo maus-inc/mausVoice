@@ -224,6 +224,13 @@ jobs:
           # leaves the target triple, which is the only flag this leg needs.
           Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_C_FLAGS=--target=aarch64-pc-windows-msvc"
           Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_CXX_FLAGS=--target=aarch64-pc-windows-msvc"
+          # bindgen reads whisper.h through the runner's libclang, and on this
+          # image it hands back whisper_full_params as an opaque byte, so the
+          # crate's own size assertion fails to compile. whisper-rs-sys ships
+          # bindings generated for the whisper.cpp it vendors, and those
+          # bindings assert every struct size and offset at compile time, so
+          # the ABI is still checked here rather than assumed.
+          Add-Content -Path $env:GITHUB_ENV -Value "WHISPER_DONT_GENERATE_BINDINGS=1"
           # The Visual Studio generator ignores CC and CXX, so the compiler
           # choice only reaches CMake through Ninja.
           Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_GENERATOR=Ninja"
