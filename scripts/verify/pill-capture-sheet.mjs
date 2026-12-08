@@ -164,9 +164,11 @@ function crc32(buffer) {
       table[n] = c;
     }
   }
-  let c = -1;
-  for (const byte of buffer) c = table[(c ^ byte) & 0xff] ^ (c >>> 8);
-  return c ^ -1;
+  let crc = -1;
+  for (let index = 0; index < buffer.length; index += 1) {
+    crc = table[(crc ^ buffer[index]) & 0xff] ^ (crc >>> 8);
+  }
+  return crc ^ -1;
 }
 
 /** Write RGBA rows as a PNG. No dependency: this is the whole encoder. */
@@ -206,9 +208,13 @@ export function sheet(plates, options = {}) {
   const rowHeight = CAPTURE_HEIGHT * factor + labelHeight + pad;
   const height = rowHeight * plates.length + pad;
   const rows = [];
-  const blank = Buffer.alloc(width * 4);
   for (let y = 0; y < height; y += 1) {
-    const row = Buffer.from(blank);
+    const row = Buffer.alloc(width * 4);
+    // Opaque from the start: a PNG with a transparent gutter renders the plated pill
+    // against whatever the viewer's background is, which is not the plate the sheet
+    // specifies. Only the alpha byte needs setting; RGB stays black and the plates
+    // paint over it.
+    row.fill(0);
     for (let x = 0; x < width; x += 1) row[x * 4 + 3] = 255;
     rows.push(row);
   }
