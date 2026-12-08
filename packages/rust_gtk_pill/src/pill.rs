@@ -2083,6 +2083,15 @@ struct ReleaseGesture {
     began_on_body: bool,
 }
 
+/// Reads the gesture flags. Must be called before anything clears them.
+///
+/// This cannot be enforced by the type system at a function boundary. What can be
+/// said is narrower than "nothing else clears it": `end_gesture_latches` is the
+/// only function that clears these latches *as part of ending a gesture*, and it
+/// takes the snapshot as an argument, so introducing a second write above the
+/// snapshot in `clear_pointer_pin` is a change in two places. The two writes at
+/// the top of this file end a gesture on a handler that never reaches
+/// `clear_pointer_pin` at all, so they cannot interleave with this call.
 fn snapshot_release_gesture(state: &PillState) -> ReleaseGesture {
     ReleaseGesture {
         was_dragging: state.dragging.get(),
@@ -2109,6 +2118,11 @@ fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
     // ran as a click at its endpoint and started dictation. The unit test for this
     // copied the flag *before* clearing it, so it asserted an order production did
     // not have and passed with the bug in place.
+    // Everything from here to `release_drag_cursor` needs a real toplevel
+    // (`tick_drag_frame` takes a `gtk::Window`, and so does the cursor reset), which is
+    // why the *decision* half below is a function of the state alone. A test can build
+    // a `PillState`; it cannot build a window. Splitting here keeps the assertion on the
+    // half that decides, instead of on a search of this function's source text.
     let gesture = snapshot_release_gesture(state);
     if gesture.was_dragging {
         // Flush the final held sample through the backend before ending. This
@@ -4301,6 +4315,15 @@ mod painted_deformation_tests {
         // called here (`release_drag_cursor` needs a real toplevel), so the ordering
         // lives in `end_gesture_latches`, which everything the teardown does to the
         // latches goes through.
+        //
+        // What is *not* covered: a `dragging.set(false)` inserted into
+        // `clear_pointer_pin` above its own snapshot call. The function needs a
+        // `gtk::Window`, so nothing in this suite can reach it, and I am not going to
+        // claim a source search covers it -- the search this test replaced is exactly
+        // why. The honest position is that the split makes the mistake harder (the
+        // clearing half is a function of the state, the window-dependent half is four
+        // lines in one place) and that the gap stays open until there is a harness that
+        // can build a toplevel.
         //
         // The snapshot is taken while the flags are still live, then the transition
         // runs for real.
