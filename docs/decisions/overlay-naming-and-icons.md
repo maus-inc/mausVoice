@@ -204,7 +204,7 @@ usable.
 | `settings/OpenRouterProviderRouting.tsx` | Add-provider select in provider routing; its provider-dependent states remain unverified. |
 | `settings/SettingRowControls.tsx` | Shared select wrapper used by setting rows; each caller still needs its own name and interaction check. |
 | `settings/ProviderFormFields.tsx` | Explains the optional `/v1` endpoint path. |
-| `settings/SettingSummaryRow.tsx` | Conditionally displays setting information. |
+| `settings/SettingSummaryRow.tsx` | In the Chromium settings overview, keyboard focus on Hold to dictate showed its explanation with a 2px outline and an `aria-describedby` link; Escape dismissed it and Enter navigated to Shortcuts in both themes. Other conditional rows remain unverified. |
 | `styling/AppStylingRow.tsx` | Per-app paste keybind menu; a Chromium component harness verified keyboard opening, geometry and Escape/focus return in both themes at 360 × 380. Selection and native persistence remain unverified. |
 | `styling/ManualAddStyle.tsx` | Managed and last-selected explanations are visible in the menu item, not only on its pointer-only icons. Chromium component checks covered keyboard navigation and geometry in both themes. |
 | `styling/ManualStylingRow.tsx` | The managed-style explanation is now a named status button; Chromium component checks covered focus, click and Escape in both themes. |
