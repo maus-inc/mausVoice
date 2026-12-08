@@ -873,8 +873,13 @@ const buildFastLocalStyle = ({
   // local path has to resolve the same one or the dictation comes back raw.
   const effectiveToneId = resolveEffectiveToneId(toneId);
   const tone = getToneById(state, effectiveToneId);
+  // Only a missing tone leaves the id as the record. A cloud tone can hold a
+  // `local:` id, and its own `localProfileId` is absent, so the prefix alone
+  // would read it as a profile.
   const customProfileId =
-    tone?.localProfileId ?? parseLocalProfileToneId(effectiveToneId);
+    tone === null
+      ? parseLocalProfileToneId(effectiveToneId)
+      : (tone.localProfileId ?? null);
 
   const startedAt = performance.now();
   const { styled, failed } = resolveStyledText({
@@ -1305,11 +1310,14 @@ const applyPreProviderRoute = (
   // while the take is still in flight. The tone then resolves to nothing, so
   // the id itself is the proof that this dictation was promised on-device
   // styling and must not be sent to a provider.
+  // The id is the record only while the tone it names is missing, which is the
+  // deleted-profile case. A cloud tone that holds a `local:` id is a style the
+  // person made, so it goes to the provider like any other.
   const localRequested =
     state.settings.aiPostProcessing.mode === "local" ||
-    parseLocalProfileToneId(input.toneId) !== null ||
     Boolean(tone?.localProfileId) ||
-    tone?.isLocalStyle === true;
+    tone?.isLocalStyle === true ||
+    (tone === null && parseLocalProfileToneId(input.toneId) !== null);
   if (!localRequested) return null;
   return applyLocalModePostProcessing(input, state, metadata, warnings);
 };

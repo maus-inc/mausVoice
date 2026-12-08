@@ -319,6 +319,29 @@ describe("local-only post-processing", () => {
     expect(result.warnings.join(" ")).toMatch(/no longer available/i);
   });
 
+  it("sends a cloud style that holds a local id to the provider", async () => {
+    // A cloud tone id is an unrestricted string, so one can start with the
+    // local prefix. It has a prompt, and the person picked it in API mode, so
+    // the prefix must not route it to the engine.
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "api";
+      draft.toneById["local:mine"] = tone({ id: "local:mine" });
+    });
+    generateTextMock.mockResolvedValue({
+      text: JSON.stringify({ result: "Styled by the provider." }),
+    });
+
+    const result = await postProcessTranscript({
+      rawTranscript: LONG_DICTATION,
+      toneId: "local:mine",
+      dictationLanguage: "en",
+    });
+
+    expect(generateTextMock).toHaveBeenCalledTimes(1);
+    expect(result.transcript).toBe("Styled by the provider.");
+    expect(result.metadata.postProcessMode).toBe("api");
+  });
+
   it("reports a style that no longer exists instead of styling with another one", async () => {
     seed((draft) => {
       draft.settings.aiPostProcessing.mode = "api";
