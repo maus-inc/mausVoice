@@ -20,7 +20,7 @@ load on 13.0 to 13.3 whatever the app itself declares. `tauri.conf.json` carries
 and `scripts/ci/verify-macos-deployment-target.mjs` reads the packaged Mach-O
 load commands, so the declared value cannot drift from the built one.
 
-## Why no Windows on Intel, no 32-bit, no musl
+## Why no 32-bit Windows and no Linux musl
 
 `runtime_asset()` in `packages/rust_transcription/build.rs` resolves a
 prebuilt ONNX Runtime archive per target. There is no `windows-x86` or

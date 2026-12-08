@@ -174,4 +174,28 @@ describe("macOS bundle verification", () => {
     });
     assert.match(problems[0], /does not exist/);
   });
+
+  it("fails an empty directory instead of inspecting nothing", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mausvoice-empty-"));
+    tempDirs.push(dir);
+    const problems = await verifyPaths([dir], { minOs: "13.4" });
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /no Mach-O binaries found/);
+  });
+
+  it("fails a resources-only directory instead of inspecting nothing", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mausvoice-resources-"));
+    tempDirs.push(dir);
+    writeFileSync(join(dir, "Info.plist"), Buffer.from("<plist></plist>"));
+    writeFileSync(
+      join(dir, "icon.icns"),
+      Buffer.from([0x69, 0x63, 0x6e, 0x73]),
+    );
+    const problems = await verifyPaths([dir], {
+      minOs: "13.4",
+      requireArchs: ["arm64", "x86_64"],
+    });
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /no Mach-O binaries found/);
+  });
 });

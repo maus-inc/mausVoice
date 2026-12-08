@@ -129,7 +129,11 @@ const minOsProblems = (file, slices, minOs) =>
     );
 
 /**
- * Inspects one file and returns a list of problem descriptions.
+ * Inspects one file and returns its problem descriptions, or `null` when the
+ * file is not a Mach-O image. The two are distinct on purpose: a resource in
+ * the bundle is not a problem, but a bundle with no Mach-O image at all is,
+ * and the caller can only tell those apart if this returns nothing at all for
+ * the resource.
  *
  * @param {string} file
  * @param {{minOs?: string, requireArchs?: string[]}} options
@@ -142,7 +146,7 @@ export async function inspectFile(file, options) {
     return [`${file}: cannot read (${error.code ?? error.message})`];
   }
   const slices = readMachOSlices(buffer);
-  if (!slices) return [];
+  if (!slices) return null;
 
   const archs = new Set(slices.map((slice) => slice.arch));
   return [
@@ -154,12 +158,22 @@ export async function inspectFile(file, options) {
 /** Runs the check over a set of files and directories. */
 export async function verifyPaths(targets, options) {
   const problems = [];
+  let inspected = 0;
   for (const entry of await walkFiles(targets)) {
     if (entry.missing) {
       problems.push(`${entry.missing}: does not exist`);
       continue;
     }
-    problems.push(...(await inspectFile(entry.file, options)));
+    const found = await inspectFile(entry.file, options);
+    if (!found) continue;
+    inspected += 1;
+    problems.push(...found);
+  }
+  if (inspected === 0) {
+    problems.push(
+      `no Mach-O binaries found under ${targets.join(", ")}; ` +
+        "an empty check must not pass",
+    );
   }
   return problems;
 }

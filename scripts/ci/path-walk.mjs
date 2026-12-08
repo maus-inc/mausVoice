@@ -13,8 +13,11 @@ import path from "node:path";
  * A path that does not exist comes back as `{ missing }` so the caller decides
  * whether that is a failure. A directory that disappears mid-walk reads as
  * empty, because a matrix leg that produced nothing leaves nothing to walk;
- * any other read error is rethrown, since treating an unreadable bundle
- * directory as empty is how a release ships without that platform.
+ * any other filesystem error is rethrown, since treating an unreadable bundle
+ * directory as missing or empty is how a release ships without that platform.
+ * That applies to `stat` as well as `readdir`: a directory can allow listing
+ * and deny search on its children, and a caller that read that as absent would
+ * drop the architecture those children belong to.
  *
  * @param {string[]} targets
  * @returns {Promise<Array<{file?: string, missing?: string}>>}
@@ -24,7 +27,10 @@ export async function walkFiles(targets) {
   const queue = [...targets];
   while (queue.length) {
     const current = queue.pop();
-    const stats = await fs.stat(current).catch(() => null);
+    const stats = await fs.stat(current).catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
     if (!stats) {
       found.push({ missing: current });
       continue;

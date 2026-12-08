@@ -11,7 +11,7 @@ Download the Windows installer from the latest [GitHub release](https://github.c
 
 Releases publish an x64 installer and an ARM64 installer. Open **Settings → System → About** and read **System type**. A machine that reports an ARM-based processor needs the ARM64 installer, and everything else needs the x64 installer. The local transcription sidecar is a native binary, so a package built for the other processor type is not a supported configuration even where emulation lets it start.
 
-Both installers contain the same application. The `.exe` installer embeds the WebView2 bootstrapper. The `.msi` expects the WebView2 runtime to be present already, which Windows 11 and an updated Windows 10 both provide.
+Both installers contain the same application. Both embed the WebView2 bootstrapper, which installs the runtime when it is missing. That step needs an internet connection, so install on a connected machine unless WebView2 is already present.
 
 ## SmartScreen flow
 
