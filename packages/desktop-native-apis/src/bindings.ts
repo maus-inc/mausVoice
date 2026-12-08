@@ -1847,7 +1847,7 @@ export type VoquillMigrationStatus = "not_needed" | "completed" | "partial" | "f
 
 import {
 	invoke as TAURI_INVOKE,
-	Channel as TAURI_CHANNEL,
+	Channel as TAURI_CHANNEL, // deepscan-disable-line UNUSED_IMPORT
 } from "@tauri-apps/api/core";
 import * as TAURI_API_EVENT from "@tauri-apps/api/event";
 import { type WebviewWindow as __WebviewWindow__ } from "@tauri-apps/api/webviewWindow";

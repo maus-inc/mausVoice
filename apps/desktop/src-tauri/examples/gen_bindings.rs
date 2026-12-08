@@ -183,5 +183,13 @@ fn main() {
         )
         .expect("failed to export bindings");
 
+    // tauri-specta always emits the Channel import even with no events, so DeepScan flags it.
+    let bindings = std::fs::read_to_string(&output_path).expect("failed to read bindings");
+    let bindings = bindings.replace(
+        "\tChannel as TAURI_CHANNEL,\n",
+        "\tChannel as TAURI_CHANNEL, // deepscan-disable-line UNUSED_IMPORT\n",
+    );
+    std::fs::write(&output_path, bindings).expect("failed to annotate bindings");
+
     println!("Bindings written to {}", output_path.display());
 }
