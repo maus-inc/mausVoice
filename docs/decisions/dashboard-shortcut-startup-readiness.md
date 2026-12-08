@@ -196,19 +196,30 @@ use that baseline rather than a newer optimistic shortcut that may not persist.
 ## Local clear and native limitations
 
 The main-window clear gate sets its marker and generation before waiting for
-writes. Teardown then queues empty listener and compositor payloads behind any
-already-dispatched native sync, clears retained payloads, and attempts listener
-and recorder stops even if a cleanup fails. A failed teardown leaves clear
-recovery pending rather than reporting success. Empty Wayland cleanup does not
-require the trigger script that nonempty bindings need.
+writes. Once the existing write leases have drained, teardown stops the listener
+and owned recorder before waiting for the hotkey queue, so a stalled compositor
+command at this step cannot delay those stops. It then queues empty listener and
+compositor payloads behind any already-dispatched native sync. If that queue does not settle within ten seconds, the waiter
+reports failure but does not cancel the IPC or release its queue position. A
+retry joins the same pending cleanup; it cannot finish the clear ahead of a
+late result. The dialogs still attempt the data wipe, but keep the browser and
+native recovery markers and report incomplete cleanup until a retry succeeds.
+Empty Wayland cleanup does not require the trigger script that nonempty
+bindings need.
 
-This ordering is per renderer: the app's other webviews cannot own the guarded
-native sync, but the native IPC commands themselves do not implement a cross-
-window generation barrier. A renderer destroyed while IPC is in flight is not
-covered by this queue. Platform cleanup also has pre-existing limitations: the
-keyboard child can log stdin failures without propagating them, and some Wayland
-compositors can skip configuration or ignore reload failures. A resolved IPC is
-therefore not proof that physical grabs were removed or activated.
+Compositor IPC runs off the UI thread. A native lock stays with the worker
+until its actual OS operation finishes, even if the renderer stops waiting or
+reloads. Nonempty work queued before a native clear checks its captured clear
+generation again after acquiring that lock; empty recovery work remains allowed
+while the native gate is closed. A helper that never finishes can still require
+external intervention: retries remain incomplete rather than claiming it was
+cancelled. The listener-combo queue is still per renderer, and no general native
+cross-window ordering is claimed for it. Platform cleanup also has pre-existing
+limitations: a write lease held by a stalled edit can prevent teardown from
+starting, a listener or recording stop can itself hang, the keyboard child can
+log stdin failures without propagating them, and some Wayland compositors can
+skip configuration or ignore reload failures. A resolved IPC is therefore not
+proof that physical grabs were removed or activated.
 
 ## Verification
 
@@ -232,5 +243,9 @@ and notification recovery. Migration tests cover interrupted reads, queued and
 partial native pushes, asset-only retries, and recording payloads confirmed or
 in flight before a database replacement.
 The dialog transaction tests cover a cleared primary row and simultaneous edits
-to different dictate rows. The clear-ordering test holds each IPC in turn.
-The keycap raster itself and its existing fallback remain unchanged.
+to different dictate rows. The clear-ordering tests hold each IPC in turn,
+exercise a timed-out cleanup and retry in both destructive dialogs, and check
+that listener/recorder stops are not held behind it. A native worker test drops
+an IPC waiter, begins a clear and confirms that queued stale work is rejected
+before empty cleanup runs. The keycap raster itself and its existing fallback
+remain unchanged.

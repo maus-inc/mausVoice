@@ -68,7 +68,7 @@ const describeClearCleanupError = (
   if (stoppingSubsystems) {
     return intl.formatMessage({
       defaultMessage:
-        "Local data was cleared, but mausVoice could not confirm that recording or keyboard monitoring stopped. Try again to finish resetting this device.",
+        "Local data was cleared, but mausVoice could not confirm that recording, keyboard monitoring, or shortcuts stopped. Try again to finish resetting this device.",
     });
   }
   const message =

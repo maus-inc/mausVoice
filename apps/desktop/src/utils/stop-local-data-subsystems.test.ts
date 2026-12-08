@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", async (original) => ({
@@ -18,6 +18,10 @@ beforeEach(() => {
   resetNativeRecordingSession();
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 /** Open a recording so the stop below has an admission to present. */
 const startRecording = async (): Promise<void> => {
   invoke.mockImplementation((command: string) => {
@@ -29,6 +33,84 @@ const startRecording = async (): Promise<void> => {
   });
   await beginNativeRecording(null);
 };
+
+it("stops the listener and recording before waiting on compositor cleanup", async () => {
+  await startRecording();
+  let release!: () => void;
+  invoke.mockImplementation((command: string) =>
+    command === "sync_compositor_hotkeys"
+      ? new Promise<void>((resolve) => {
+          release = resolve;
+        })
+      : Promise.resolve(new ArrayBuffer(4)),
+  );
+  const stopping = stopLocalDataSubsystems();
+  try {
+    await vi.waitFor(() => expect(release).toBeDefined());
+    expect(invoke.mock.calls.map(([command]) => command)).toEqual([
+      "recording_generation",
+      "start_recording",
+      "stop_key_listener",
+      "stop_recording",
+      "acknowledge_recording",
+      "sync_hotkey_combos",
+      "sync_compositor_hotkeys",
+    ]);
+  } finally {
+    release?.();
+    await stopping;
+  }
+});
+
+it("times out a stalled grab cleanup without starting overlapping retries", async () => {
+  await startRecording();
+  vi.useFakeTimers();
+  let release!: () => void;
+  invoke.mockImplementation((command: string) =>
+    command === "sync_compositor_hotkeys"
+      ? new Promise<void>((resolve) => {
+          release = resolve;
+        })
+      : Promise.resolve(new ArrayBuffer(4)),
+  );
+  const first = stopLocalDataSubsystems();
+  let firstError: unknown;
+  void first.catch((error) => {
+    firstError = error;
+  });
+  let retry: Promise<void> | undefined;
+  let retryError: unknown;
+  try {
+    // Let the listener, recorder and cleanup reach their deferred IPC.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(release).toBeDefined();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(firstError).toBeInstanceOf(Error);
+    expect(invoke.mock.calls.map(([command]) => command)).toContain(
+      "stop_recording",
+    );
+
+    retry = stopLocalDataSubsystems();
+    void retry.catch((error) => {
+      retryError = error;
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(retryError).toBeInstanceOf(Error);
+    // The timed-out waiter did not cancel the underlying IPC. Retry must join
+    // it, not race another cleanup or pretend the wipe is safe to finish.
+    expect(
+      invoke.mock.calls.filter(([name]) => name === "sync_compositor_hotkeys"),
+    ).toHaveLength(1);
+  } finally {
+    release?.();
+    await Promise.allSettled([first, ...(retry ? [retry] : [])]);
+  }
+  invoke.mockResolvedValue(undefined);
+  await stopLocalDataSubsystems();
+  expect(
+    invoke.mock.calls.filter(([name]) => name === "sync_compositor_hotkeys"),
+  ).toHaveLength(2);
+});
 
 it("waits for the keyboard listener before stopping recording", async () => {
   await startRecording();
@@ -45,8 +127,6 @@ it("waits for the keyboard listener before stopping recording", async () => {
   expect(invoke.mock.calls.map(([command]) => command)).toEqual([
     "recording_generation",
     "start_recording",
-    "sync_hotkey_combos",
-    "sync_compositor_hotkeys",
     "stop_key_listener",
   ]);
   release();
@@ -54,11 +134,11 @@ it("waits for the keyboard listener before stopping recording", async () => {
   expect(invoke.mock.calls.map(([command]) => command)).toEqual([
     "recording_generation",
     "start_recording",
-    "sync_hotkey_combos",
-    "sync_compositor_hotkeys",
     "stop_key_listener",
     "stop_recording",
     "acknowledge_recording",
+    "sync_hotkey_combos",
+    "sync_compositor_hotkeys",
   ]);
 });
 
@@ -74,11 +154,11 @@ it("attempts recording stop even when the listener fails and reports failure", a
   expect(invoke.mock.calls.map(([command]) => command)).toEqual([
     "recording_generation",
     "start_recording",
-    "sync_hotkey_combos",
-    "sync_compositor_hotkeys",
     "stop_key_listener",
     "stop_recording",
     "acknowledge_recording",
+    "sync_hotkey_combos",
+    "sync_compositor_hotkeys",
   ]);
 });
 
@@ -109,15 +189,15 @@ it("reports the first failure when grab cleanup and listener stop both fail", as
     return Promise.resolve(new ArrayBuffer(4));
   });
 
-  await expect(stopLocalDataSubsystems()).rejects.toBe(grabFailure);
+  await expect(stopLocalDataSubsystems()).rejects.toBe(listenerFailure);
   expect(invoke.mock.calls.map(([command]) => command)).toEqual([
     "recording_generation",
     "start_recording",
-    "sync_hotkey_combos",
-    "sync_compositor_hotkeys",
     "stop_key_listener",
     "stop_recording",
     "acknowledge_recording",
+    "sync_hotkey_combos",
+    "sync_compositor_hotkeys",
   ]);
 });
 

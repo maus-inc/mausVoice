@@ -52,7 +52,7 @@ afterEach(() => {
 });
 
 it.each(["sync_hotkey_combos", "sync_compositor_hotkeys"] as const)(
-  "drains an in-flight %s before clearing native grabs and stopping the listener",
+  "stops the listener while an in-flight %s drains, then clears native grabs",
   async (blockedCommand) => {
     let release!: () => void;
     const blocked = new Promise<void>((resolve) => {
@@ -86,12 +86,16 @@ it.each(["sync_hotkey_combos", "sync_compositor_hotkeys"] as const)(
       stopped = true;
     });
     try {
-      await Promise.resolve();
-      await Promise.resolve();
+      await vi.waitFor(() =>
+        expect(
+          invoke.mock.calls.some(
+            ([command]) => command === "stop_key_listener",
+          ),
+        ).toBe(true),
+      );
+      // A dispatched push still has to drain before the destructive caller can
+      // proceed, but it must not delay stopping the listener.
       expect(stopped).toBe(false);
-      expect(
-        invoke.mock.calls.some(([command]) => command === "stop_key_listener"),
-      ).toBe(false);
       release();
       await syncing;
       await stopping;
@@ -107,7 +111,7 @@ it.each(["sync_hotkey_combos", "sync_compositor_hotkeys"] as const)(
         ).toEqual([{ bindings: [] }]);
       }
       const names = invoke.mock.calls.map(([command]) => command);
-      expect(names.lastIndexOf("stop_key_listener")).toBeGreaterThan(
+      expect(names.lastIndexOf("stop_key_listener")).toBeLessThan(
         names.lastIndexOf("sync_compositor_hotkeys"),
       );
     } finally {

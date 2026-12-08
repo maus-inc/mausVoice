@@ -5762,13 +5762,49 @@ pub fn restart_key_listener(app: AppHandle) -> Result<(), String> {
     retry_key_listener(app)
 }
 
+// A compositor sync can wait on external desktop helpers. Keep it off the UI
+// thread, and serialize even across WebView reloads. The worker owns the guard
+// until the actual OS operation finishes, not merely until an IPC waiter drops.
+static COMPOSITOR_HOTKEY_SYNC_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn run_compositor_hotkey_sync(
+    generation: Option<u64>,
+    work: impl FnOnce() -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
+    let guard = COMPOSITOR_HOTKEY_SYNC_LOCK.lock().await;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        if generation.is_some_and(|value| {
+            !crate::db::local_data_write_gate::is_write_generation_current(value)
+        }) {
+            return Err("Local data was cleared before shortcuts could be synchronized".into());
+        }
+        work()
+    })
+    .await
+    .map_err(|error| format!("Compositor shortcut worker failed: {error}"))?
+}
+
 #[tauri::command]
 #[specta::specta]
-pub fn sync_compositor_hotkeys(
+pub async fn sync_compositor_hotkeys(
     app: AppHandle,
     bindings: Vec<crate::domain::CompositorBinding>,
 ) -> Result<(), String> {
-    crate::platform::compositor::sync_compositor_hotkeys(&app, &bindings)
+    // Empty teardown must remain possible while the clear gate is closed.
+    // A nonempty request queued before a clear must not run after that clear.
+    let generation = if bindings.is_empty() {
+        None
+    } else {
+        Some(
+            crate::db::local_data_write_gate::current_write_generation()
+                .ok_or_else(|| "Local data is being cleared".to_string())?,
+        )
+    };
+    run_compositor_hotkey_sync(generation, move || {
+        crate::platform::compositor::sync_compositor_hotkeys(&app, &bindings)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -8057,6 +8093,80 @@ mod tests {
 
     static PRIVATE_HTTP_CANCELLATION_TEST_LOCK: once_cell::sync::Lazy<tokio::sync::Mutex<()>> =
         once_cell::sync::Lazy::new(|| tokio::sync::Mutex::new(()));
+
+    #[tokio::test]
+    async fn compositor_worker_keeps_order_after_waiter_cancellation_and_clear() {
+        use crate::db::local_data_write_gate::{
+            begin_local_data_clear, complete_local_data_clear, current_write_generation, TEST_LOCK,
+        };
+        use std::sync::atomic::AtomicBool;
+        use tokio::sync::oneshot;
+
+        let _test_guard = TEST_LOCK.lock().await;
+        let generation = current_write_generation().expect("write gate starts open");
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let first = tokio::spawn(run_compositor_hotkey_sync(None, move || {
+            let _ = entered_tx.send(());
+            release_rx
+                .recv_timeout(Duration::from_secs(10))
+                .map_err(|error| error.to_string())?;
+            Ok(())
+        }));
+        tokio::time::timeout(Duration::from_secs(2), entered_rx)
+            .await
+            .expect("first worker starts")
+            .expect("first worker reports entry");
+        // A renderer timing out or disappearing does not cancel the OS work.
+        first.abort();
+
+        let applied_stale = Arc::new(AtomicBool::new(false));
+        let stale_flag = Arc::clone(&applied_stale);
+        let (queued_tx, queued_rx) = oneshot::channel();
+        let stale = tokio::spawn(async move {
+            let _ = queued_tx.send(());
+            run_compositor_hotkey_sync(Some(generation), move || {
+                stale_flag.store(true, Ordering::SeqCst);
+                Ok(())
+            })
+            .await
+        });
+        queued_rx.await.expect("stale request is queued");
+        tokio::task::yield_now().await;
+        let clear = begin_local_data_clear().await.expect("begin clear");
+
+        let (cleanup_tx, mut cleanup_rx) = oneshot::channel();
+        let cleanup = tokio::spawn(run_compositor_hotkey_sync(None, move || {
+            let _ = cleanup_tx.send(());
+            Ok(())
+        }));
+        let overtook = tokio::time::timeout(Duration::from_millis(100), &mut cleanup_rx)
+            .await
+            .is_ok();
+        release_tx.send(()).expect("release old worker");
+        let stale_result = tokio::time::timeout(Duration::from_secs(2), stale)
+            .await
+            .expect("stale request settles")
+            .expect("stale task does not panic");
+        let cleanup_result = tokio::time::timeout(Duration::from_secs(2), cleanup)
+            .await
+            .expect("cleanup settles")
+            .expect("cleanup task does not panic");
+        clear.mark_ready_for_frontend_completion();
+        drop(clear);
+        complete_local_data_clear()
+            .await
+            .expect("reopen write gate");
+
+        assert!(
+            !overtook,
+            "cleanup cannot overtake the still-running worker"
+        );
+        assert!(stale_result.is_err(), "a queued old generation is rejected");
+        assert!(!applied_stale.load(Ordering::SeqCst));
+        assert!(cleanup_result.is_ok(), "empty cleanup remains allowed");
+        cleanup_rx.await.expect("cleanup ran after the old worker");
+    }
 
     /// The pre-roll the command layer hands the recorder.
     ///

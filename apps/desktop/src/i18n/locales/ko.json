@@ -658,7 +658,7 @@
   "loading_transcriptions": "받아쓰기 기록 불러오는 중",
   "loads_the_manual_style_configured_for_the_app_you_were_in_wh": "받아쓰기를 시작한 앱에 구성된 매뉴얼 스타일을 불러옵니다.",
   "local": "로컬",
-  "local_data_was_cleared_but_mausvoice_could_not_confirm_that": "로컬 데이터는 삭제되었지만 mausVoice에서 녹음 또는 키보드 감지가 중지되었는지 확인하지 못했습니다. 다시 시도해 이 기기 초기화를 마쳐 주세요.",
+  "local_data_was_cleared_but_mausvoice_could_not_confirm_that": "로컬 데이터는 삭제되었지만 mausVoice에서 녹음과 키보드 감지가 중지되고 단축키가 비활성화되었는지 확인하지 못했습니다. 다시 시도해 이 기기 초기화를 마쳐 주세요.",
   "local_models_use_more_system_resources_and_run_slower_than_a": "로컬 모델은 더 많은 시스템 리소스를 사용하며 API 모델보다 느리게 실행됩니다. 나중에 설정에서 키를 추가할 수 있습니다.",
   "local_set_up": "로컬 설정",
   "local_set_up_is_complicated_and_requires_a_strong_technical": "로컬 설정은 복잡하고 강력한 기술적 배경이 필요합니다. 대부분의 사용자에게는 무료 요금제를 권장합니다.",

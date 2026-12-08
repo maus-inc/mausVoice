@@ -32,6 +32,7 @@ import {
 } from "../../utils/local-storage.utils";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import en from "../../i18n/locales/en.json";
+import { LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY } from "../../utils/local-data-write-gate";
 import { ClearLocalDataDialog } from "./ClearLocalDataDialog";
 
 ensureUiHarness();
@@ -181,7 +182,7 @@ describe("ClearLocalDataDialog", () => {
     act(() => confirmButton()?.click());
     await vi.waitFor(() => {
       expect(document.body.textContent).toContain(
-        "Local data was cleared, but mausVoice could not confirm that recording or keyboard monitoring stopped.",
+        "Local data was cleared, but mausVoice could not confirm that recording, keyboard monitoring, or shortcuts stopped.",
       );
     });
     expect(document.body.textContent).not.toContain(
@@ -211,7 +212,7 @@ describe("ClearLocalDataDialog", () => {
       act(() => confirmButton()?.click());
       await vi.waitFor(() => {
         expect(document.body.textContent).toContain(
-          "Local data was cleared, but mausVoice could not confirm that recording or keyboard monitoring stopped.",
+          "Local data was cleared, but mausVoice could not confirm that recording, keyboard monitoring, or shortcuts stopped.",
         );
       });
       expect(mocks.invoke).toHaveBeenCalledWith("sync_hotkey_combos", {
@@ -228,6 +229,72 @@ describe("ClearLocalDataDialog", () => {
       expect(window.location.reload).not.toHaveBeenCalled();
     },
   );
+
+  it("keeps recovery pending while a timed-out shortcut cleanup still owns its IPC", async () => {
+    let release!: () => void;
+    mocks.invoke.mockImplementation((command: string) =>
+      command === "sync_compositor_hotkeys"
+        ? new Promise<void>((resolve) => {
+            release = resolve;
+          })
+        : Promise.resolve(),
+    );
+    openDialog();
+    render();
+    typeConfirmation("clear");
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        confirmButton()?.click();
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(release).toBeDefined();
+      expect(mocks.invoke).toHaveBeenCalledWith("clear_local_data");
+      expect(mocks.invoke).not.toHaveBeenCalledWith(
+        "complete_local_data_clear",
+      );
+      expect(
+        window.localStorage.getItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY),
+      ).toBe("1");
+      expect(confirmButton()?.hasAttribute("disabled")).toBe(false);
+      expect(document.body.textContent).toContain(
+        "Try again to finish resetting this device.",
+      );
+
+      // Retrying cannot overtake or duplicate the still-running native call.
+      await act(async () => {
+        confirmButton()?.click();
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(
+        mocks.invoke.mock.calls.filter(
+          ([command]) => command === "sync_compositor_hotkeys",
+        ),
+      ).toHaveLength(1);
+      expect(mocks.invoke).not.toHaveBeenCalledWith(
+        "complete_local_data_clear",
+      );
+      expect(window.location.reload).not.toHaveBeenCalled();
+
+      await act(async () => {
+        release();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      mocks.invoke.mockResolvedValue(undefined);
+      await act(async () => {
+        confirmButton()?.click();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(mocks.invoke).toHaveBeenCalledWith("complete_local_data_clear");
+      expect(
+        window.localStorage.getItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY),
+      ).toBeNull();
+      expect(window.location.reload).toHaveBeenCalledOnce();
+    } finally {
+      release?.();
+      vi.useRealTimers();
+    }
+  });
 
   it("waits for discard, then completes the clear without retrying a failed capture", async () => {
     await startLiveRecording();
@@ -329,16 +396,13 @@ describe("ClearLocalDataDialog", () => {
     expect(commands).toContain("sync_compositor_hotkeys");
     expect(commands).toContain("stop_key_listener");
     expect(commands).toContain("stop_recording");
-    expect(commands.indexOf("sync_hotkey_combos")).toBeLessThan(
-      commands.indexOf("stop_key_listener"),
-    );
-    expect(commands.indexOf("sync_compositor_hotkeys")).toBeLessThan(
-      commands.indexOf("stop_key_listener"),
-    );
     expect(commands.indexOf("stop_key_listener")).toBeLessThan(
-      commands.indexOf("clear_local_data"),
+      commands.indexOf("stop_recording"),
     );
     expect(commands.indexOf("stop_recording")).toBeLessThan(
+      commands.indexOf("sync_hotkey_combos"),
+    );
+    expect(commands.indexOf("sync_compositor_hotkeys")).toBeLessThan(
       commands.indexOf("clear_local_data"),
     );
   });

@@ -42,6 +42,7 @@ import { getAppState, produceAppState, setAppState } from "../../store";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import { requireElement } from "../../../test/helpers/dom";
 import en from "../../i18n/locales/en.json";
+import { LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY } from "../../utils/local-data-write-gate";
 import { DeleteAccountDialog } from "./DeleteAccountDialog";
 
 ensureUiHarness();
@@ -218,6 +219,72 @@ describe("DeleteAccountDialog", () => {
     // The clear gate stays closed and the dialog permits retry before sign-out.
     expect(mocks.signOut).not.toHaveBeenCalled();
     expect(getAppState().settings.deleteAccountDialog).toBe(true);
+  });
+
+  it("retries incomplete device cleanup without repeating account deletion or overtaking a held shortcut IPC", async () => {
+    let release!: () => void;
+    mocks.invoke.mockImplementation((command: string) =>
+      command === "sync_compositor_hotkeys"
+        ? new Promise<void>((resolve) => {
+            release = resolve;
+          })
+        : Promise.resolve(),
+    );
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, reload: vi.fn() },
+    });
+    render();
+    typeConfirmation(CONFIRMATION_PHRASE);
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        confirmButton()?.click();
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(release).toBeDefined();
+      expect(snackbarMessages()).toContain(DELETED_BUT_LEFT_BEHIND);
+      expect(mocks.invoke).not.toHaveBeenCalledWith(
+        "complete_local_data_clear",
+      );
+      expect(
+        window.localStorage.getItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY),
+      ).toBe("1");
+
+      await act(async () => {
+        confirmButton()?.click();
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(mocks.deleteMyAccount).toHaveBeenCalledTimes(1);
+      expect(
+        mocks.invoke.mock.calls.filter(
+          ([command]) => command === "sync_compositor_hotkeys",
+        ),
+      ).toHaveLength(1);
+      expect(mocks.invoke).not.toHaveBeenCalledWith(
+        "complete_local_data_clear",
+      );
+      expect(window.location.reload).not.toHaveBeenCalled();
+
+      await act(async () => {
+        release();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      mocks.invoke.mockResolvedValue(undefined);
+      await act(async () => {
+        confirmButton()?.click();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(mocks.deleteMyAccount).toHaveBeenCalledTimes(1);
+      expect(mocks.invoke).toHaveBeenCalledWith("complete_local_data_clear");
+      expect(
+        window.localStorage.getItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY),
+      ).toBeNull();
+      expect(window.location.reload).toHaveBeenCalledOnce();
+    } finally {
+      release?.();
+      vi.useRealTimers();
+    }
   });
 
   it("says the deletion failed when the deletion is what failed", async () => {

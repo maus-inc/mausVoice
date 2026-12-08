@@ -658,7 +658,7 @@
   "loading_transcriptions": "Loading transcriptions",
   "loads_the_manual_style_configured_for_the_app_you_were_in_wh": "Loads the manual style configured for the app you were in when dictation started.",
   "local": "Local",
-  "local_data_was_cleared_but_mausvoice_could_not_confirm_that": "Local data was cleared, but mausVoice could not confirm that recording or keyboard monitoring stopped. Try again to finish resetting this device.",
+  "local_data_was_cleared_but_mausvoice_could_not_confirm_that": "Local data was cleared, but mausVoice could not confirm that recording, keyboard monitoring, or shortcuts stopped. Try again to finish resetting this device.",
   "local_models_use_more_system_resources_and_run_slower_than_a": "Local models use more system resources and run slower than API-based models. You can add your keys later in Settings.",
   "local_set_up": "Local set up",
   "local_set_up_is_complicated_and_requires_a_strong_technical": "Local set up is complicated and requires a strong technical background. We recommend the free plan for most users.",
