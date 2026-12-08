@@ -8,6 +8,20 @@ const spanAt = (text: string, start: number, end: number, terms: string[]) =>
   );
 
 describe("findProtectedSpans", () => {
+  it("protects a filename with an uppercase extension", () => {
+    const text = "fix recieve.TS before the push";
+
+    expect(spanAt(text, 4, 14, [])?.kinds).toContain("file-path");
+  });
+
+  it("protects a quotation longer than the old length cap", () => {
+    const quoted = `he said "${"word ".repeat(140)}"`;
+    const spans = findProtectedSpans(quoted, []);
+
+    expect(spans).toHaveLength(1);
+    expect(spans[0]?.end).toBe(quoted.length);
+  });
+
   it("keeps a dictionary kind when the term sits inside an identifier", () => {
     const text = "ship it to API_v2 today";
 

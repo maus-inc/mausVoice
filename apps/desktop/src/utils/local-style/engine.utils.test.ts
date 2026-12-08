@@ -50,6 +50,37 @@ describe("local style profile resolution", () => {
 });
 
 describe("local style engine", () => {
+  it("keeps a possessive before a noun", () => {
+    // "It is time has come" does not parse, so "its" here is the possessive and
+    // the correction must not fire. "its time to leave" still reads as "it is".
+    expect(run("its time has come")).toBe("Its time has come.");
+    expect(run("its time to leave")).toBe("It's time to leave.");
+  });
+
+  it("keeps a dictated emoji between a conjunction and a cue", () => {
+    // The tokenizer skips the emoji, so absorbing "and" into the cue dropped it
+    // from the rebuilt sentence.
+    expect(
+      run("we shipped the build and \u{1F44D} then we checked the logs"),
+    ).toBe("We shipped the build and \u{1F44D}. Then we checked the logs.");
+  });
+
+  it("keeps the words around a removed mid-sentence filler", () => {
+    // The filler rule consumed the commas on both sides, which joined the two
+    // words it sat between.
+    expect(run("send, you know, the file")).toBe("Send the file.");
+  });
+
+  it("marks a question with no auxiliary verb", () => {
+    expect(run("what happened yesterday")).toBe("What happened yesterday?");
+  });
+
+  it("keeps a comparison that reads as sequencing", () => {
+    expect(run("I worked harder then a year later I retired")).toBe(
+      "I worked harder then a year later I retired.",
+    );
+  });
+
   it("keeps the object when a self-correction replaces the time", () => {
     // The correction is "today", a time, so it replaces "yesterday" and not
     // the object of "to". Cutting back to the preposition gave "I went to
