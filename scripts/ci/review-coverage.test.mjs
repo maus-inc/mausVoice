@@ -381,10 +381,13 @@ describe("counting threads whose parent a force push discarded", () => {
     const report = coverage({ comments, reviews: [], me: "Owie6789" });
     assert.equal(report.roots, 1, "the orphan is a reply, not a finding");
     assert.equal(report.orphanReplies, 1, "the fold is reported, not silent");
+    // The fold no longer loses the answer. It used to: the orphan was correctly not a
+    // finding, and the link that showed it *answered* the root went with it, so the
+    // root was reported unanswered while the reply that answered it was invisible.
     assert.equal(
       report.unanswered.length,
-      1,
-      "the root it answers is still a finding",
+      0,
+      "the orphan answered the root, so the root is not open",
     );
   });
 
@@ -494,11 +497,21 @@ describe("counting threads whose parent a force push discarded", () => {
       1,
       "the finding is the root, the thanks is folded",
     );
-    assert.equal(report.unanswered.length, 1, "and it still needs an answer");
+    // The thanks answers it, and now the fold keeps that association instead of
+    // dropping it along with the orphan.
     assert.equal(
-      report.unanswered[0].id,
-      8,
-      "the root is the earlier comment, not the first in the list",
+      report.unanswered.length,
+      0,
+      "the thanks answered the finding",
+    );
+    // The head is still the earlier comment -- id 8, the finding, not id 7, the thanks
+    // that happened to be listed first. That is what makes the thanks a reply to it.
+    // Asserted through `inferred`, which is where the fold now records the pairing.
+    const folded = [...report.replyPairs].map(([rootId]) => rootId);
+    assert.deepEqual(
+      folded,
+      [8],
+      "the finding is the head and the thanks is its reply",
     );
   });
 
@@ -578,7 +591,10 @@ test("coverage counts a finding posted as an issue comment", () => {
   assert.equal(openFindings(report), 1);
 });
 
-test("a later comment from me marks the issue comment followed up", () => {
+test("a later comment that names the note marks it followed up", () => {
+  // The association has to be explicit. This fixture used to answer with "Checked all
+  // three.", which names nothing -- and under the old "any later comment from me"
+  // rule that was enough to close it.
   const report = coverage({
     comments: [],
     reviews: [],
@@ -587,13 +603,13 @@ test("a later comment from me marks the issue comment followed up", () => {
         id: 1,
         user: { login: "codeant-ai" },
         created_at: "2026-12-01T00:00:00Z",
-        body: "CodeAnt PR Risk: 3 items",
+        body: "CodeAnt PR Risk: the settle loop has no bound",
       },
       {
         id: 2,
         user: { login: "Owie6789" },
         created_at: "2026-12-01T01:00:00Z",
-        body: "Checked all three.",
+        body: "Answered at #1: the settle loop is bounded at 12 frames now.",
       },
     ],
     me: "Owie6789",
@@ -601,6 +617,77 @@ test("a later comment from me marks the issue comment followed up", () => {
   assert.equal(report.issueComments.length, 1);
   assert.equal(report.unaddressedIssueComments.length, 0);
   assert.equal(openFindings(report), 0);
+});
+
+test("one answer does not close every note that preceded it", () => {
+  // Two findings arrive, one human comment answers the first. "Any later comment
+  // from me" marked both answered and `unaddressedIssueComments` came back empty
+  // while the second had no answer at all.
+  const report = coverage({
+    comments: [],
+    reviews: [],
+    issueComments: [
+      {
+        id: 10,
+        user: { login: "codeant-ai" },
+        created_at: "2026-12-01T00:00:00Z",
+        body: "Finding: the probe uses the point alone",
+      },
+      {
+        id: 11,
+        user: { login: "kilo-code-bot" },
+        created_at: "2026-12-01T00:05:00Z",
+        body: "Finding: the clip region leaks on the pop layer",
+      },
+      {
+        id: 12,
+        user: { login: "Owie6789" },
+        created_at: "2026-12-01T01:00:00Z",
+        body: "Fixed the probe at #10.",
+      },
+    ],
+    me: "Owie6789",
+  });
+  assert.equal(report.issueComments.length, 2, "both are findings");
+  assert.equal(
+    report.unaddressedIssueComments.length,
+    1,
+    "the note nobody named is still open",
+  );
+  assert.match(
+    report.unaddressedIssueComments[0].excerpt,
+    /clip region leaks/,
+    "the open one is the unanswered one",
+  );
+  assert.equal(openFindings(report), 1);
+});
+
+test("a bare acknowledgement does not close a note", () => {
+  // The old rule's failure in one fixture: a comment that answers nothing specific.
+  const report = coverage({
+    comments: [],
+    reviews: [],
+    issueComments: [
+      {
+        id: 20,
+        user: { login: "codeant-ai" },
+        created_at: "2026-12-01T00:00:00Z",
+        body: "Finding: the settle loop has no bound",
+      },
+      {
+        id: 21,
+        user: { login: "Owie6789" },
+        created_at: "2026-12-01T01:00:00Z",
+        body: "Thanks, noted.",
+      },
+    ],
+    me: "Owie6789",
+  });
+  assert.equal(
+    report.unaddressedIssueComments.length,
+    1,
+    "a thank-you is not an answer to a specific finding",
+  );
 });
 
 test("status posts and rate-limit notices are not findings", () => {
@@ -742,5 +829,168 @@ test("a repair reply is not counted as disagreement", () => {
     me: "Owie6789",
   });
   assert.equal(report.pushback[0].kind, "comment");
+  assert.equal(openFindings(report), 0);
+});
+
+test("a finding collapsed into a details block is still a finding", () => {
+  // The status-post filter used to strip every `<details>` block, not just the
+  // analysis ones. Bots collapse finding text into a `<details>`, so a comment whose
+  // whole body was one reduced to the empty string, was classified as a status post,
+  // was discarded -- and the CLI exited 0 with the finding never read.
+  const report = coverage({
+    comments: [],
+    reviews: [],
+    issueComments: [
+      {
+        id: 30,
+        user: { login: "coderabbitai[bot]" },
+        created_at: "2026-12-01T00:00:00Z",
+        body: "<details><summary>Finding</summary>The clip leaks past the pop layer.</details>",
+      },
+    ],
+    me: "Owie6789",
+  });
+  assert.equal(
+    report.issueComments.length,
+    1,
+    "a collapsed finding is a finding, not a status post",
+  );
+  assert.match(report.issueComments[0].excerpt, /clip leaks/);
+});
+
+test("the analysis section is still stripped from a status post", () => {
+  // The other half: narrowing the strip must not stop the analysis fold from being
+  // removed, or the opening becomes the analysis chain and the template misses.
+  const report = coverage({
+    comments: [],
+    reviews: [],
+    issueComments: [
+      {
+        id: 31,
+        user: { login: "coderabbitai[bot]" },
+        created_at: "2026-12-01T00:00:00Z",
+        body: "<details><summary>Analysis chain</summary>git rev-parse HEAD ...</details>\n\n## Reviews paused\n\nBudget exhausted.",
+      },
+    ],
+    me: "Owie6789",
+  });
+  assert.equal(
+    report.issueComments.length,
+    0,
+    "the analysis block must not keep a status post visible",
+  );
+});
+
+test("a rejection followed by an offer of help is still a rejection", () => {
+  // The offer of help matched `deflecting`, which returned "comment" before the
+  // rejection check ran, so the finding counted as closed.
+  const report = coverage({
+    comments: [
+      {
+        id: 40,
+        user: { login: "bot" },
+        created_at: "1",
+        path: "a.rs",
+        line: 10,
+        body: "The clip leaks.",
+      },
+      {
+        id: 41,
+        user: { login: "Owie6789" },
+        created_at: "2",
+        in_reply_to_id: 40,
+        body: "Fixed in abc123.",
+      },
+      {
+        id: 42,
+        user: { login: "bot" },
+        created_at: "3",
+        in_reply_to_id: 40,
+        body: "Still not fixed. Let me know if you want more detail.",
+      },
+    ],
+    reviews: [],
+    me: "Owie6789",
+  });
+  assert.equal(
+    openFindings(report),
+    1,
+    "an offer of help must not swallow the rejection that precedes it",
+  );
+});
+
+test("a finding written into a review body counts and is reported", () => {
+  // `coverage` collected review bodies from the start and nothing read the collection:
+  // they were left out of `openFindings` and out of `printReport`, so the gate exited 0
+  // with the finding unread. This is the fixture from the review at lines 207-246,
+  // which asserted the collection and never asserted the count.
+  const report = coverage({
+    comments: [],
+    reviews: [
+      {
+        id: 9,
+        user: { login: "sourcery-ai[bot]" },
+        submitted_at: "2026-12-01T00:00:00Z",
+        body: "Bound the settle loop so a dropped frame cannot run it forever.",
+      },
+    ],
+    me: "Owie6789",
+  });
+  assert.equal(report.reviewBodies.length, 1);
+  assert.equal(
+    report.unaddressedReviewBodies.length,
+    1,
+    "nobody answered it, so it is open",
+  );
+  assert.equal(
+    openFindings(report),
+    1,
+    "an unanswered review-body finding must fail the gate",
+  );
+});
+
+test("an answer that names the review body closes it", () => {
+  const report = coverage({
+    comments: [
+      {
+        id: 50,
+        user: { login: "Owie6789" },
+        created_at: "2026-12-02T00:00:00Z",
+        body: "Bounded at #9 -- the settle loop now stops at twelve frames.",
+      },
+    ],
+    reviews: [
+      {
+        id: 9,
+        user: { login: "sourcery-ai[bot]" },
+        submitted_at: "2026-12-01T00:00:00Z",
+        body: "Bound the settle loop so a dropped frame cannot run it forever.",
+      },
+    ],
+    me: "Owie6789",
+  });
+  assert.equal(report.unaddressedReviewBodies.length, 0);
+});
+
+test("an approval body is not a finding", () => {
+  // The other direction: counting every review body would report "Reviews completed"
+  // as an open finding and make the list unreadable.
+  const report = coverage({
+    comments: [],
+    reviews: [
+      {
+        id: 11,
+        user: { login: "coderabbitai[bot]" },
+        submitted_at: "2026-12-01T00:00:00Z",
+        body: "**Action performed**: reviewed 12 files.",
+      },
+    ],
+    me: "Owie6789",
+  });
+  assert.equal(
+    report.reviewBodies.length,
+    0,
+    "a status template is not a review-body finding",
+  );
   assert.equal(openFindings(report), 0);
 });

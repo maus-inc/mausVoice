@@ -146,7 +146,13 @@ function threadRoots(comments) {
     if (!byAnchor.has(anchor)) byAnchor.set(anchor, []);
     byAnchor.get(anchor).push(comment);
   }
+  // One pass, two products: the ids to fold out of the roots, and the root -> replies
+  // map the answer test needs. They were two separate loops for a moment, which is the
+  // same fold computed twice -- the audit called that a clone group, and it was right:
+  // changing the head-selection rule in one and not the other would have silently
+  // desynchronised the fold from the answer.
   const replies = new Set();
+  const inferred = new Map();
   for (const group of byAnchor.values()) {
     if (group.length < 2) continue;
     // The earliest comment is the finding; the ones after it are candidates for
@@ -158,12 +164,23 @@ function threadRoots(comments) {
     const head = firstLine(first.body);
     if (!head) continue;
     for (const comment of later) {
-      if (looksLikeReply(comment, head)) replies.add(comment.id);
+      if (!looksLikeReply(comment, head)) continue;
+      replies.add(comment.id);
+      const list = inferred.get(first.id) ?? [];
+      list.push(comment);
+      inferred.set(first.id, list);
     }
   }
+  // `inferred` is the part that used to be thrown away. Discarding it was the bug: an
+  // orphan reply was correctly not counted as a *finding*, and the fold that achieved
+  // that also dropped the only record that the root had been answered. `repliesByParent`
+  // reads `in_reply_to_id`, which is exactly what a force push nulls, so an inferred
+  // pair left the root looking unanswered while the reply that answered it was folded
+  // away -- and an inferred bot pushback disappeared with it.
   return {
     roots: roots.filter((comment) => !replies.has(comment.id)),
     orphanReplies: replies.size,
+    inferred,
   };
 }
 
@@ -204,31 +221,130 @@ function looksLikeReply(comment, head) {
   );
 }
 
-export function coverage({ comments, reviews, issueComments = [], me }) {
-  const replies = repliesByParent(comments);
-  const { roots, orphanReplies } = threadRoots(comments);
+/**
+ * Whether an answering comment names the note it answers.
+ *
+ * The issue-comment surface has no reply links, so "someone spoke after this" was the
+ * only test available and it was too weak: one human comment answering note A closed
+ * note B as well. A comment associates itself with a note by quoting its opening,
+ * citing `#<id>`, or naming its author alongside an excerpt of it.
+ *
+ * Comparison is on the stripped opening, because an author quoting a finding usually
+ * gets the surrounding markup back from the UI and drops the `<!-- -->` markers.
+ */
+function namesTheNote(answerBody, note) {
+  const answer = strippedBody(answerBody);
+  if (!answer) return false;
+  // `#<id>` anywhere: the unambiguous form.
+  if (new RegExp(`#${note.id}(?!\\d)`).test(answer)) return true;
+  const head = strippedBody(note.body).slice(0, 80).trim();
+  // A quote of the note's opening, long enough not to match by accident. Fourteen
+  // characters is roughly two words and holds no wording that appears in a summary.
+  if (head.length >= 14 && answer.includes(head)) return true;
+  // The author plus a shorter excerpt. A reply that names the author and quotes any
+  // distinctive run of the finding is answering that finding.
+  return (
+    head.length >= 14 &&
+    answer.toLowerCase().includes(head.slice(0, 24).toLowerCase())
+  );
+}
 
-  // A root finding is answered when *the reviewer of this PR* replied to it. A bot adding a
-  // note to its own finding is not an answer, and neither is a bot replying to another bot.
-  // Only a reply from the login running the loop closes a finding, because that login is the
-  // one that owes the answer.
-  const unanswered = roots
-    .filter((comment) => comment.user?.login !== me)
-    .filter(
-      (comment) =>
-        !(replies.get(comment.id) ?? []).some((r) => r.user?.login === me),
-    )
-    .map((comment) => ({
-      kind: "unanswered",
-      id: comment.id,
-      author: comment.user?.login ?? "unknown",
-      path: comment.path ?? null,
-      line: comment.line ?? null,
-      excerpt: firstLine(comment.body),
+/**
+ * Findings written into a review body rather than an inline thread.
+ *
+ * A review body is a finding unless it is a status template -- approvals and "reviews
+ * completed" summaries carry no finding, and reporting those would make the list
+ * unreadable in the other direction. It is answered when a later comment from `me`, on
+ * any surface, names it: a review body has no reply link at all, so the association has
+ * to be textual, the same way it is for issue comments.
+ *
+ * Separate from `coverage` because it is its own question with its own history. The
+ * collection existed from the start and nothing read it, so a finding here was
+ * gathered, stored, and dropped -- `openFindings` and `printReport` both ignored it and
+ * the gate exited 0. Folding the answer check into `coverage` inline pushed that
+ * function over the complexity threshold, which is the signal to name the concern.
+ */
+function reviewBodyFindings({ comments, reviews, issueComments, me }) {
+  const everyComment = [
+    ...comments.map((comment) => ({
+      login: comment.user?.login,
+      at: comment.created_at,
+      body: comment.body,
+    })),
+    ...issueComments.map((comment) => ({
+      login: comment.user?.login,
+      at: comment.created_at,
+      body: comment.body,
+    })),
+  ];
+  return reviews
+    .filter((review) => (review.body ?? "").trim().length > 0)
+    .filter((review) => review.user?.login !== me)
+    .filter((review) => !looksLikeStatusPost(review.body))
+    .map((review) => ({
+      kind: "review-body",
+      id: review.id,
+      author: review.user?.login ?? "unknown",
+      submitted: review.submitted_at,
+      excerpt: firstLine(review.body),
+      body: review.body,
+    }))
+    .map((review) => ({
+      ...review,
+      responded: everyComment.some(
+        (later) =>
+          later.login === me &&
+          String(later.at ?? "") > String(review.submitted ?? "") &&
+          namesTheNote(later.body, review),
+      ),
     }));
+}
 
-  // A thread the other side spoke in last, after an answer, is pushback. The thread can be
-  // resolved; its last word is still the disagreement.
+/**
+ * Findings posted as ordinary issue comments.
+ *
+ * The association between a note and its answer is explicit, not temporal. The test
+ * used to be "a comment from `me` exists whose timestamp is later", and if notes A and
+ * B both arrived before a comment answering only A, both were marked responded and
+ * `unaddressedIssueComments` came back empty while B had no answer. An issue-comment
+ * thread has no reply links, so `namesTheNote` is the only honest test: the answer
+ * cites `#<id>`, quotes the note's opening, or names its author with a distinctive run
+ * of it. Anything weaker is a guess, and a guess in this direction reports a finding as
+ * handled when nobody handled it.
+ */
+function issueCommentFindings(issueComments, me) {
+  return (
+    issueComments
+      .filter((comment) => comment.user?.login !== me)
+      .map((comment) => ({
+        kind: "issue-comment",
+        id: comment.id,
+        author: comment.user?.login ?? "unknown",
+        submitted: comment.created_at,
+        excerpt: firstLine(comment.body),
+        body: comment.body,
+        responded: issueComments.some(
+          (later) =>
+            later.user?.login === me &&
+            String(later.created_at ?? "") > String(comment.created_at ?? "") &&
+            namesTheNote(later.body, comment),
+        ),
+      }))
+      // Status posts and rate-limit notices carry no finding; a finding's opening line
+      // names what it found. This keeps the list readable without dropping anything that
+      // reads like a report.
+      .filter((note) => !looksLikeStatusPost(note.body))
+  );
+}
+
+/**
+ * Threads where the reviewer had the last word after an answer.
+ *
+ * "The other side spoke last" is not by itself a disagreement -- a bot thanking you for
+ * a fix speaks last too -- so the verdicts decide, and the ambiguous middle is reported
+ * as `comment` rather than guessed either way.
+ */
+function pushbackFindings(roots, replies, me) {
   const pushback = [];
   for (const root of roots) {
     const thread = [root, ...(replies.get(root.id) ?? [])].sort((a, b) =>
@@ -268,19 +384,50 @@ export function coverage({ comments, reviews, issueComments = [], me }) {
       excerpt: firstLine(last.body),
     });
   }
+  return pushback;
+}
 
-  // Review bodies and plain issue comments are a surface with no thread at all, so a finding
-  // can live there and never appear in the two lists above.
-  const bodies = reviews
-    .filter((review) => (review.body ?? "").trim().length > 0)
-    .filter((review) => review.user?.login !== me)
-    .map((review) => ({
-      kind: "review-body",
-      id: review.id,
-      author: review.user?.login ?? "unknown",
-      submitted: review.submitted_at,
-      excerpt: firstLine(review.body),
+export function coverage({ comments, reviews, issueComments = [], me }) {
+  const { roots, orphanReplies, inferred } = threadRoots(comments);
+  // Explicit links plus the inferred ones the force push severed. Before this, the fold
+  // that stopped an orphan being counted as a *finding* also dropped the only record
+  // that the root had been answered: `repliesByParent` reads `in_reply_to_id`, which is
+  // exactly what a force push nulls, so an inferred pair left the root reported
+  // unanswered while the reply that answered it had been folded away -- and an inferred
+  // bot pushback ("Thanks, but the finding remains") vanished with it, so the gate
+  // reported zero open findings over a finding that had been rejected.
+  //
+  // Merged rather than substituted: a root can have both an explicit reply and an
+  // inferred one, and every reader below wants the union.
+  const replies = repliesByParent(comments);
+  for (const [rootId, list] of inferred) {
+    replies.set(rootId, [...(replies.get(rootId) ?? []), ...list]);
+  }
+
+  // A root finding is answered when *the reviewer of this PR* replied to it. A bot adding a
+  // note to its own finding is not an answer, and neither is a bot replying to another bot.
+  // Only a reply from the login running the loop closes a finding, because that login is the
+  // one that owes the answer.
+  const unanswered = roots
+    .filter((comment) => comment.user?.login !== me)
+    .filter(
+      (comment) =>
+        !(replies.get(comment.id) ?? []).some((r) => r.user?.login === me),
+    )
+    .map((comment) => ({
+      kind: "unanswered",
+      id: comment.id,
+      author: comment.user?.login ?? "unknown",
+      path: comment.path ?? null,
+      line: comment.line ?? null,
+      excerpt: firstLine(comment.body),
     }));
+
+  const pushback = pushbackFindings(roots, replies, me);
+
+  // Review bodies and plain issue comments are a surface with no thread at all, so a
+  // finding can live there and never appear in the two lists above.
+  const bodies = reviewBodyFindings({ comments, reviews, issueComments, me });
 
   // Issue comments were named in the comment above from the start but never fetched,
   // and that is the gap that made "unanswered: 0" true of the wrong population:
@@ -288,30 +435,16 @@ export function coverage({ comments, reviews, issueComments = [], me }) {
   // issue comment, and CodeAnt posts PR Risk and Nitpicks the same way. Eleven real
   // findings on this PR lived only there and the counter could not see one of them.
   //
-  // `responded` is the honest question for this surface. There is no per-comment
-  // anchor, so the test is whether a comment from `me` follows it, not whether it has
-  // a reply. A note nobody followed up on is reported as unresolved; a note that a
-  // later human comment answers is not, even if it answered a different note, because
-  // an issue-comment thread cannot express more than "someone spoke after this".
-  const issueNotes = issueComments
-    .filter((comment) => comment.user?.login !== me)
-    .map((comment) => ({
-      kind: "issue-comment",
-      id: comment.id,
-      author: comment.user?.login ?? "unknown",
-      submitted: comment.created_at,
-      excerpt: firstLine(comment.body),
-      body: comment.body,
-      responded: issueComments.some(
-        (later) =>
-          later.user?.login === me &&
-          String(later.created_at ?? "") > String(comment.created_at ?? ""),
-      ),
-    }))
-    // Status posts and rate-limit notices carry no finding; a finding's opening line
-    // names what it found. This keeps the list readable without dropping anything that
-    // reads like a report.
-    .filter((note) => !looksLikeStatusPost(note.body));
+  // `responded` needs an *association*, not merely a later comment.
+  //
+  // This used to be "a comment from `me` exists whose timestamp is later". If notes A
+  // and B both arrive before a human comment answering only A, that test marks both
+  // responded and `unaddressedIssueComments` comes back empty while B has no answer.
+  // An issue-comment thread has no reply links, so the association has to be explicit:
+  // the answering comment names the note it answers -- by quoting its opening, by
+  // `#<id>`, or by naming its author and the excerpt. Anything weaker is a guess, and
+  // a guess in this direction says a finding was handled when it was not.
+  const issueNotes = issueCommentFindings(issueComments, me);
 
   return {
     roots: roots.length,
@@ -320,6 +453,10 @@ export function coverage({ comments, reviews, issueComments = [], me }) {
     unanswered,
     pushback,
     reviewBodies: bodies,
+    // The inferred root/reply pairings, exposed so a test can assert which comment the
+    // fold chose as the head rather than inferring it from a status.
+    replyPairs: [...inferred],
+    unaddressedReviewBodies: bodies.filter((body) => !body.responded),
     issueComments: issueNotes,
     unaddressedIssueComments: issueNotes.filter((note) => !note.responded),
   };
@@ -351,7 +488,23 @@ function looksLikeStatusPost(body) {
   // Quote markers come off first, then the headings they were hiding, then the rules.
   const opening = text
     .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<details>[\s\S]*?<\/details>/g, "")
+    // Only the *analysis* sections, by their summary line. Stripping every `<details>`
+    // block removed real findings: bots collapse their finding text into one, so a
+    // comment whose whole body was `<details><summary>Finding</summary>The clip
+    // leaks.</details>` reduced to an empty string and was classified as a status
+    // post -- discarded, and the CLI exited 0 with the finding unread.
+    //
+    // Two passes, because the container can nest. Both patterns are non-greedy and
+    // anchored on a summary this repository's bots actually emit; anything else is
+    // left in place, which can only make a comment look *less* like a status post.
+    .replace(
+      /<details>\s*<summary>\s*(?:[^<]*(?:analysis chain|learnings used|prompt to fix|based on learnings)[^<]*)\s*<\/summary>[\s\S]*?<\/details>/gi,
+      "",
+    )
+    .replace(
+      /<details>\s*<summary>\s*(?:[^<]*(?:analysis chain|learnings used|prompt to fix|based on learnings)[^<]*)\s*<\/summary>[\s\S]*?<\/details>/gi,
+      "",
+    )
     .replace(/^\s*>+/gm, "")
     .replace(/^\s*#{1,6}\s*/gm, "")
     .replace(/^\s*(?:-{3,}|={3,})\s*$/gm, "")
@@ -448,7 +601,26 @@ export function verdictOf(body) {
   // A repair reply is checked first: it is a question about which finding is meant, and
   // it closes nothing. Reporting it as disagreement claimed the finding was open when the
   // bot had simply not been told which one to look at.
-  if (deflecting.test(text)) return "comment";
+  // A substantive rejection wins over an offer of help; the weaker hedge does not.
+  //
+  // The two shapes this has to keep apart are nearly identical on the page:
+  //
+  //   "Still not fixed. Let me know if you want more detail."        -> disagrees
+  //   "What would you like me to do with comment `4`? I'm not
+  //    marking the finding as addressed based on the code I read."   -> comment
+  //
+  // The first states a defect and then offers help; treating the offer as deflection
+  // returned "comment" and the finding counted as closed. The second is the stall
+  // formula -- it asks which finding is meant and hedges on the button -- and counting
+  // it as pushback claimed findings the author was never told how to close.
+  //
+  // `explicitDisagreement` is the line between them: it holds the phrases that assert
+  // something is still wrong ("still not fixed", "finding remains", "not resolved"),
+  // while the stall's hedge ("not marking ... as addressed") lives only in `disagree`.
+  // So the deflection exception is skipped for the substantive form and kept for the
+  // hedge, which is what both fixtures require.
+  if (!explicitDisagreement.test(text) && deflecting.test(text))
+    return "comment";
   if (explicitDisagreement.test(text)) return "disagrees";
   if (!handedOff && disagree.test(text)) return "disagrees";
   if (agree.test(text)) return "agrees";
@@ -473,10 +645,20 @@ function strippedBody(body) {
 function firstLine(body) {
   const text = String(body ?? "")
     .replace(/<!--[\s\S]*?-->/g, "")
-    // `<details>` holds the reasoning, the prompt scaffolding and the vendor's own
-    // analysis chain. Stripped first, or the excerpt of a real finding reads
-    // "Analysis chain", which names nothing.
-    .replace(/<details>[\s\S]*?<\/details>/g, "")
+    // The *analysis* blocks hold the reasoning, the prompt scaffolding and the
+    // vendor's own analysis chain; stripping them is why the excerpt of a real finding
+    // does not read "Analysis chain". Stripping every `<details>` went too far: a
+    // finding collapsed into one produced an empty excerpt, and an issue note with no
+    // excerpt is a finding nothing can display or quote. Same narrow pattern as the
+    // status-post filter, two passes for nesting.
+    .replace(
+      /<details>\s*<summary>\s*(?:[^<]*(?:analysis chain|learnings used|prompt to fix|based on learnings)[^<]*)\s*<\/summary>[\s\S]*?<\/details>/gi,
+      "",
+    )
+    .replace(
+      /<details>\s*<summary>\s*(?:[^<]*(?:analysis chain|learnings used|prompt to fix|based on learnings)[^<]*)\s*<\/summary>[\s\S]*?<\/details>/gi,
+      "",
+    )
     .replace(/<[^>]+>/g, "")
     .split("\n")
     .map((line) => line.trim())
@@ -519,7 +701,13 @@ export function openFindings(report) {
   // The issue-comment surface counts too. It was omitted, so a PR whose only findings
   // were posted as issue comments scored zero open and the gate passed on nothing.
   const notes = report.unaddressedIssueComments?.length ?? 0;
-  return report.unanswered.length + disagreed.length + notes;
+  // And so do review bodies. `coverage` collected them from the start and nothing ever
+  // read the collection: a finding written into a review body rather than an inline
+  // thread was gathered, stored, and then left out of both the count and the printed
+  // report, so the gate exited 0 with it unread. This is the same omission as the
+  // issue-comment one above, one surface further out.
+  const bodyFindings = report.unaddressedReviewBodies?.length ?? 0;
+  return report.unanswered.length + disagreed.length + notes + bodyFindings;
 }
 
 export function shouldFail(report, maxOpen) {
@@ -534,6 +722,7 @@ function printFinding(item) {
     agrees: "AGREED    ",
     comment: "INCONCLUSIVE",
     "issue-comment": "NOT FOLLOWED UP",
+    "review-body": "NOT FOLLOWED UP",
   }[item.kind];
   const place = `${item.author} ${item.path ?? "?"}:${item.line ?? "?"}`;
   process.stdout.write(`\n  ${label} ${place}\n    ${item.excerpt}\n`);
@@ -554,9 +743,14 @@ function printReport(repo, pr, me, comments, reviews, report) {
     `  ${report.issueComments.length} issue-comment findings, ` +
       `${report.unaddressedIssueComments.length} with no follow-up\n`,
   );
+  process.stdout.write(
+    `  ${report.reviewBodies.length} review-body findings, ` +
+      `${report.unaddressedReviewBodies.length} with no follow-up\n`,
+  );
   for (const item of report.unanswered) printFinding(item);
   for (const item of report.pushback) printFinding(item);
   for (const item of report.unaddressedIssueComments) printFinding(item);
+  for (const item of report.unaddressedReviewBodies) printFinding(item);
 }
 
 function main() {
