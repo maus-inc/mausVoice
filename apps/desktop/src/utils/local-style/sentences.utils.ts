@@ -63,6 +63,9 @@ const isClockTime = (text: string, index: number): boolean =>
   /^[ap]\.m\.$/iu.test(text.slice(Math.max(0, index - 1), index + 3)) ||
   /^[ap]\.m\.$/iu.test(text.slice(Math.max(0, index - 3), index + 1));
 
+export const escapeRegExp = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+
 const wordBefore = (text: string, index: number): string => {
   let start = index;
   while (start > 0 && /\p{L}/u.test(text.charAt(start - 1))) start -= 1;
@@ -72,8 +75,8 @@ const wordBefore = (text: string, index: number): string => {
 const wordAfter = (text: string, index: number): string =>
   /^\s*(\p{L}+)/u.exec(text.slice(index + 1))?.[1] ?? "";
 
-const capitalizeWord = (word: string): string =>
-  word.charAt(0).toUpperCase() + word.slice(1);
+export const capitalizeWord = (word: string): string =>
+  word.length === 0 ? word : word[0].toUpperCase() + word.slice(1);
 
 /** What follows the apostrophe in a contraction, never in an apostrophized name. */
 const CONTRACTION_SUFFIXES: ReadonlySet<string> = new Set([

@@ -10,6 +10,8 @@
  */
 import { stripTrailingCharacters } from "@maus-inc/utilities";
 
+import { escapeRegExp } from "./sentences.utils";
+
 export type ProtectedSpanKind =
   | "url"
   | "email"
@@ -209,9 +211,6 @@ const TRAILING_PUNCTUATION = ".,;:!?";
 
 const TRIM_TRAILING_PUNCTUATION_KINDS: ReadonlySet<ProtectedSpanKind> =
   new Set<ProtectedSpanKind>(["url", "file-path"]);
-
-const escapeRegExp = (value: string): string =>
-  value.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 
 const dictionaryTermSpans = (
   text: string,

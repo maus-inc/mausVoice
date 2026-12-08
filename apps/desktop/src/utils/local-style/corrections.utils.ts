@@ -32,6 +32,7 @@ import { applyLocalEdits } from "./edits.utils";
 import { localStyleConfidenceFloor } from "./profiles.utils";
 import { opensQuestionText, restorePunctuation } from "./punctuation.utils";
 import {
+  escapeRegExp,
   isAbbreviationDot,
   isProtectedIndex,
   sentenceSpans,
@@ -55,9 +56,6 @@ type PatternRule = {
   /** Widen the edit backwards, for a rule that also removes the separator before it. */
   extendStart?: (text: string, start: number) => number;
 };
-
-const escapeRegExp = (value: string): string =>
-  value.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 
 const matchCase = (source: string, replacement: string): string => {
   if (!source) return replacement;
@@ -570,7 +568,7 @@ const AMBIGUOUS_PUNCTUATION_AFTER: ReadonlySet<string> = new Set([
   "spliced",
 ]);
 
-const wordBefore = (text: string, index: number): string => {
+const lowercaseWordBefore = (text: string, index: number): string => {
   let end = index;
   while (end > 0 && /\s/u.test(text[end - 1] ?? "")) end -= 1;
   let start = end;
@@ -580,7 +578,7 @@ const wordBefore = (text: string, index: number): string => {
   return text.slice(start, end).toLowerCase();
 };
 
-const wordAfter = (text: string, end: number): string => {
+const lowercaseWordAfter = (text: string, end: number): string => {
   let start = end;
   while (start < text.length && /\s/u.test(text[start] ?? "")) start += 1;
   let stop = start;
@@ -601,8 +599,11 @@ const SPOKEN_PUNCTUATION_RULE: PatternRule = {
     const entry = SPOKEN_PUNCTUATION_BY_PHRASE.get(key);
     if (!entry) return null;
     if (!entry.ambiguous) return entry.replacement;
-    const before = wordBefore(match.input, match.index);
-    const after = wordAfter(match.input, match.index + match[0].length);
+    const before = lowercaseWordBefore(match.input, match.index);
+    const after = lowercaseWordAfter(
+      match.input,
+      match.index + match[0].length,
+    );
     if (AMBIGUOUS_PUNCTUATION_BEFORE.has(before)) return null;
     if (AMBIGUOUS_PUNCTUATION_AFTER.has(after)) return null;
     return entry.replacement;

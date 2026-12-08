@@ -5,6 +5,7 @@ import {
   overlapsProtectedSpan,
 } from "./protected-spans.utils";
 import {
+  capitalizeWord,
   endsSentenceAt,
   isProtectedIndex,
   sentenceSpans,
@@ -1119,9 +1120,6 @@ const withTrailingMark = (sentence: string, mark: string): string => {
   if (/[.,;:]$/u.test(bare)) return `${bare.slice(0, -1)}${mark}${closers}`;
   return `${bare}${mark}${closers}`;
 };
-
-const capitalizeWord = (word: string): string =>
-  word.length === 0 ? word : word[0].toUpperCase() + word.slice(1);
 
 type Protected = (start: number, end: number) => boolean;
 
