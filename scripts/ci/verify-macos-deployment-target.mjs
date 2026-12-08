@@ -19,7 +19,6 @@
 //     --min-os 13.4 --require-archs arm64,x86_64 <path> [<path>...]
 
 import { promises as fs } from "node:fs";
-import path from "node:path";
 
 import { isDirectInvocation, runIfDirect } from "./direct-invocation.mjs";
 import { reportProblems, walkFiles } from "./path-walk.mjs";

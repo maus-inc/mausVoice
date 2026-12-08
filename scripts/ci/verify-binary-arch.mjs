@@ -15,7 +15,6 @@
 //   node scripts/ci/verify-binary-arch.mjs --format elf --arch aarch64 <paths...>
 
 import { promises as fs } from "node:fs";
-import path from "node:path";
 
 import { isDirectInvocation, runIfDirect } from "./direct-invocation.mjs";
 import { reportProblems, walkFiles } from "./path-walk.mjs";
