@@ -558,6 +558,10 @@ export const theme = createTheme({
           }),
         }),
         switchBase: ({ theme }) => ({
+          // DESIGN.md: grey track with a black thumb in light mode. MUI's default
+          // unchecked thumb is white, which reads as a blank control on the pale
+          // track. Dark mode keeps MUI's own unchecked default.
+          color: inkSolid.base,
           "&.Mui-checked:not(.Mui-disabled)": {
             // The thumb must contrast with the checked track so the on state
             // retains a visible position indicator in both color schemes.
@@ -568,6 +572,7 @@ export const theme = createTheme({
             },
           },
           ...theme.applyStyles("dark", {
+            color: "var(--app-palette-Switch-defaultColor)",
             "&.Mui-checked:not(.Mui-disabled)": {
               color: inkSolid.base,
               "& + .MuiSwitch-track": {
