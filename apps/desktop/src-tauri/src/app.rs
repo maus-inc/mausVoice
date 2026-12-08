@@ -32,10 +32,21 @@ enum StartupVisibility {
 /// [`AUTOSTART_HIDDEN_ARG`] so signing in does not open the dashboard, and the
 /// "Start minimized" preference asks for the same on every launch, including a
 /// manual one. Either input hides the dashboard; a launch with neither shows
-/// it. A hidden launch is reached by the tray, which owns the existing "Open
-/// Dashboard" action.
-fn startup_visibility(launched_by_autostart: bool, start_minimized: bool) -> StartupVisibility {
-    if launched_by_autostart || start_minimized {
+/// it.
+///
+/// A hidden launch is reached by the tray, which owns the existing "Open
+/// Dashboard" action, so a third input overrides both: when the person hid the
+/// tray icon in Appearance, the dashboard is the only entrance left and is
+/// shown whatever the other two asked for. Hiding it there would leave a
+/// process with no window and no tray item to open.
+fn startup_visibility(
+    launched_by_autostart: bool,
+    start_minimized: bool,
+    tray_icon_hidden: bool,
+) -> StartupVisibility {
+    if tray_icon_hidden {
+        StartupVisibility::Dashboard
+    } else if launched_by_autostart || start_minimized {
         StartupVisibility::TrayOnly
     } else {
         StartupVisibility::Dashboard
@@ -699,19 +710,23 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     {
         if let Some(main_window) = app.get_webview_window("main") {
             sanitize_restored_main_window(&main_window);
-            // The preference is read here rather than from the renderer because
-            // the first show happens before the frontend has loaded. A launch
-            // that needs the dashboard shown keeps exactly the behaviour it had
-            // before the preference existed.
-            let start_minimized = tauri::async_runtime::block_on(
-                crate::db::preferences_queries::fetch_start_minimized(pool.clone()),
+            // The preferences are read here rather than from the renderer
+            // because the first show happens before the frontend has loaded. A
+            // launch that needs the dashboard shown keeps exactly the behaviour
+            // it had before either preference existed.
+            let startup = tauri::async_runtime::block_on(
+                crate::db::preferences_queries::fetch_startup_surface_preferences(pool.clone()),
             )
             .unwrap_or_else(|err| {
-                log::error!("Failed to read the start-minimized preference: {err}");
-                false
+                log::error!("Failed to read the startup surface preferences: {err}");
+                crate::db::preferences_queries::StartupSurfacePreferences::default()
             });
             let launched_by_autostart = std::env::args().any(|arg| arg == AUTOSTART_HIDDEN_ARG);
-            let visibility = startup_visibility(launched_by_autostart, start_minimized);
+            let visibility = startup_visibility(
+                launched_by_autostart,
+                startup.start_minimized,
+                startup.tray_icon_hidden,
+            );
             let applied = match visibility {
                 StartupVisibility::Dashboard => {
                     crate::platform::window::surface_main_window(&main_window)
@@ -1193,7 +1208,7 @@ mod tests {
     #[test]
     fn a_default_launch_shows_the_dashboard() {
         assert_eq!(
-            startup_visibility(false, false),
+            startup_visibility(false, false, false),
             StartupVisibility::Dashboard
         );
     }
@@ -1202,17 +1217,46 @@ mod tests {
     fn start_minimized_hides_the_dashboard_without_autostart() {
         // The preference is a launch mode of its own, so it cannot depend on
         // operating-system auto-launch being enabled.
-        assert_eq!(startup_visibility(false, true), StartupVisibility::TrayOnly);
+        assert_eq!(
+            startup_visibility(false, true, false),
+            StartupVisibility::TrayOnly
+        );
     }
 
     #[test]
     fn autostart_still_hides_the_dashboard_with_the_preference_off() {
-        assert_eq!(startup_visibility(true, false), StartupVisibility::TrayOnly);
+        assert_eq!(
+            startup_visibility(true, false, false),
+            StartupVisibility::TrayOnly
+        );
     }
 
     #[test]
     fn both_reasons_agree_on_a_hidden_launch() {
-        assert_eq!(startup_visibility(true, true), StartupVisibility::TrayOnly);
+        assert_eq!(
+            startup_visibility(true, true, false),
+            StartupVisibility::TrayOnly
+        );
+    }
+
+    #[test]
+    fn a_hidden_tray_icon_shows_the_dashboard_even_when_start_minimized() {
+        // With the tray icon hidden there is no "Open Dashboard" item, so
+        // honouring the preference would leave nothing on screen to open.
+        assert_eq!(
+            startup_visibility(false, true, true),
+            StartupVisibility::Dashboard
+        );
+    }
+
+    #[test]
+    fn a_hidden_tray_icon_shows_the_dashboard_on_an_autostart_launch() {
+        // The same rule applies to the auto-launch argument: neither reason to
+        // hide may act when the tray is the only entrance and it is gone.
+        assert_eq!(
+            startup_visibility(true, true, true),
+            StartupVisibility::Dashboard
+        );
     }
 
     #[test]

@@ -93,8 +93,10 @@ pub struct UserPreferences {
     /// Start with the dashboard hidden and the tray icon as the way back in.
     ///
     /// Independent of operating-system auto-launch: this decides whether the
-    /// dashboard is shown when the process launches, whoever launched it. Off
-    /// by default, which is how the app launched before the preference existed.
+    /// dashboard is shown when the process launches, whoever launched it. The
+    /// startup path ignores it while `menu_bar_icon_hidden` is on, because the
+    /// tray is then the only way back into a hidden dashboard. Off by default,
+    /// which is how the app launched before the preference existed.
     #[serde(default)]
     pub start_minimized: bool,
     /// JSON object of expansion feature-name -> boolean flag. Stored as a

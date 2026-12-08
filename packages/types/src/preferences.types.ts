@@ -57,7 +57,9 @@ export type UserPreferences = {
    *
    * Independent of operating-system auto-launch: this decides whether the
    * dashboard appears when mausVoice launches, whoever launched it. The native
-   * startup path reads it before the renderer loads.
+   * startup path reads it before the renderer loads, and shows the dashboard
+   * anyway while `menuBarIconHidden` is on, because the tray is the only way
+   * back in then.
    */
   startMinimized: boolean;
   handsFreeDelayMs: Nullable<number>;

@@ -81,7 +81,7 @@ Everywhere a provider is named (the provider menu on a key form, the key cards, 
 ## System
 
 - **Start on system startup** toggles operating-system auto-launch.
-- **Start minimized** opens mausVoice without the dashboard and leaves the tray or menu-bar icon as the way back in. It is separate from **Start on system startup**: that one decides whether the operating system launches mausVoice, this one decides whether the dashboard appears when it launches, so either can be on without the other. It applies to the next launch.
+- **Start minimized** opens mausVoice without the dashboard and leaves the tray or menu-bar icon as the way back in. It is separate from **Start on system startup**: that one decides whether the operating system launches mausVoice, this one decides whether the dashboard appears when it launches, so either can be on without the other. It applies to the next launch, and it is refused while **Show menu bar icon** in Appearance is off: the tray is the only way back into a hidden dashboard, so mausVoice opens the dashboard instead.
 - **Always run as administrator** on Windows makes the app ask for elevation at the next launch. If you decline, a dialog offers to continue without elevation or to close the app.
 - **Input permissions** runs a platform-specific helper: uinput or udev setup on Linux, administrator-assisted input capture on Windows, and Accessibility plus Microphone requests on macOS.
 - **Configure input permissions** re-runs that helper. The app may ask you to restart, or Windows may relaunch it after elevation. Only one setup prompt runs at a time, even if you leave and return to System.

@@ -1029,6 +1029,7 @@
   "show_pill": "알약 표시",
   "show_pill_position_with_modifier_double_tap": "보조 키를 두 번 눌러 알약 위치 표시",
   "show_preview_popup": "미리보기 패널 표시",
+  "show_the_menu_bar_icon_in_appearance_first_while_it_is_hidde": "먼저 모양에서 메뉴 막대 아이콘을 표시하세요. 아이콘이 숨겨져 있는 동안 mausVoice는 앱에 접근할 수 있도록 대시보드를 엽니다.",
   "shows_a_quiet_tip_after_sustained_typing_to_remind_you_that": "계속 타이핑할 때 음성으로 대신 받아쓸 수 있음을 조용히 알려줍니다.",
   "sign_in": "로그인",
   "sign_out": "로그아웃",

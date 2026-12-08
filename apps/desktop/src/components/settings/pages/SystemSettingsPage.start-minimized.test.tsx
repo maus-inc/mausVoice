@@ -136,4 +136,27 @@ describe("SystemSettingsPage start minimized", () => {
     expect(autoLaunch.checked).toBe(false);
     expect(minimized.checked).toBe(true);
   });
+
+  it("refuses the setting when the tray icon is hidden", () => {
+    // The tray icon is the only way back in, so the native startup path shows
+    // the dashboard instead. The row has to say that rather than accept a
+    // switch position that will not be honoured.
+    setAppState({
+      ...INITIAL_APP_STATE,
+      userPrefs: {
+        ...createDefaultPreferences(),
+        startMinimized: false,
+        menuBarIconHidden: true,
+      },
+    });
+    render();
+    const toggle = rowSwitch("Start minimized");
+    expect(toggle.disabled).toBe(true);
+    expect(container.textContent).toContain(
+      "Show the menu bar icon in Appearance",
+    );
+    expect(container.textContent).not.toContain(
+      "Start mausVoice with the dashboard hidden",
+    );
+  });
 });

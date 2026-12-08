@@ -26,6 +26,13 @@ The preference is read from SQLite before the renderer loads, because the first
 show happens first. A read failure logs and shows the dashboard, which is what
 every install did before the preference existed.
 
+A hidden launch is only reachable through the tray, so the same function reads
+`menu_bar_icon_hidden` and shows the dashboard when the person hid the tray
+icon in Appearance. That rule outranks both reasons to hide: an unreachable
+process with no window and no tray item is worse than a launch that ignored a
+preference the person cannot use. The settings row is disabled in that state and
+says why, so nobody sets a switch that will not be honoured.
+
 The updater's relaunch flag is untouched. A user who restarts into an update
 did so from the dashboard, and the existing behaviour of showing it again on
 the next launch is what "resume where you were" means there. The preference

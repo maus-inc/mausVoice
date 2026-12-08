@@ -1029,6 +1029,7 @@
   "show_pill": "显示悬浮条",
   "show_pill_position_with_modifier_double_tap": "连按两下修饰键以显示悬浮条位置",
   "show_preview_popup": "显示预览面板",
+  "show_the_menu_bar_icon_in_appearance_first_while_it_is_hidde": "请先在“外观”中显示菜单栏图标。图标隐藏期间，mausVoice 会打开仪表板，以便仍能进入应用。",
   "shows_a_quiet_tip_after_sustained_typing_to_remind_you_that": "在持续打字后显示轻柔提示，提醒你可以改用语音听写。",
   "sign_in": "登录",
   "sign_out": "退出登录",

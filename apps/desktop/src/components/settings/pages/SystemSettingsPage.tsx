@@ -43,13 +43,20 @@ export default function SystemSettingsPage() {
     state.settings.autoLaunchEnabled,
     state.settings.autoLaunchStatus,
   ]);
-  const [ignoreUpdateDialog, alwaysRequestAdmin, startMinimized] = useAppStore(
-    (state) => [
-      getMyUserPreferences(state)?.ignoreUpdateDialog ?? false,
-      state.userPrefs?.alwaysRequestAdminOnStartup ?? false,
-      getMyUserPreferences(state)?.startMinimized ?? false,
-    ],
-  );
+  const [
+    ignoreUpdateDialog,
+    alwaysRequestAdmin,
+    startMinimized,
+    menuBarIconHidden,
+  ] = useAppStore((state) => [
+    getMyUserPreferences(state)?.ignoreUpdateDialog ?? false,
+    state.userPrefs?.alwaysRequestAdminOnStartup ?? false,
+    getMyUserPreferences(state)?.startMinimized ?? false,
+    // The tray icon is the only way back in, so the startup decision shows
+    // the dashboard instead when it is hidden. The row says so rather than
+    // letting the person believe the setting took effect.
+    getMyUserPreferences(state)?.menuBarIconHidden ?? false,
+  ]);
 
   const [setupConfirmOpen, setSetupConfirmOpen] = useState(false);
   const setupRunning = useInputPermissionSetupRunning();
@@ -173,11 +180,16 @@ export default function SystemSettingsPage() {
           settingKey="start_minimized"
           title={<FormattedMessage defaultMessage="Start minimized" />}
           description={
-            <FormattedMessage defaultMessage="Start mausVoice with the dashboard hidden. Open it from the tray menu when needed." />
+            menuBarIconHidden ? (
+              <FormattedMessage defaultMessage="Show the menu bar icon in Appearance first. While it is hidden, mausVoice opens the dashboard so the app stays reachable." />
+            ) : (
+              <FormattedMessage defaultMessage="Start mausVoice with the dashboard hidden. Open it from the tray menu when needed." />
+            )
           }
           icon={<Minimize2 {...settingGlyphProps} />}
           checked={startMinimized}
           onChange={handleToggleStartMinimized}
+          disabled={menuBarIconHidden}
         />
         {availability.always_run_as_administrator && (
           <SettingToggleRow
