@@ -146,19 +146,20 @@ export const OpenAICompatibleModelPicker = ({
         );
         const available = await repo.checkAvailability(controller.signal);
         if (!isCurrent()) return;
-        clearDeadline();
-
-        setIsAvailable(available);
         if (available) {
           const fetchedModels = await repo.getAvailableModels(
             controller.signal,
           );
           if (!isCurrent()) return;
+          clearDeadline();
+          setIsAvailable(true);
           setModels(fetchedModels);
           setUseManualInput(false);
           // Endpoint answered: stop polling until the next config change.
           return;
         }
+        clearDeadline();
+        setIsAvailable(false);
         setModels([]);
         setUseManualInput(true);
         // Endpoint down: probe again shortly (runs are non-overlapping by

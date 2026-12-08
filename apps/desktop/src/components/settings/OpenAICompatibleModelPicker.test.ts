@@ -14,7 +14,7 @@ const {
 } = vi.hoisted(() => {
   return {
     checkAvailabilityMock: vi.fn(() => Promise.resolve(true)),
-    getAvailableModelsMock: vi.fn(() =>
+    getAvailableModelsMock: vi.fn((_signal?: AbortSignal) =>
       Promise.resolve(["model-a", "model-b"]),
     ),
     openAICompatibleRepoCalls: [] as string[],
@@ -252,6 +252,50 @@ describe("OpenAICompatibleModelPicker polling", () => {
         await vi.advanceTimersByTimeAsync(3000);
       });
       expect(checkAvailabilityMock.mock.calls.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("times out a stalled model listing and ignores its late response", async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveListing: ((models: string[]) => void) | undefined;
+      getAvailableModelsMock.mockImplementationOnce(
+        () =>
+          new Promise<string[]>((resolve) => {
+            resolveListing = resolve;
+          }),
+      );
+      checkAvailabilityMock
+        .mockResolvedValueOnce(true)
+        .mockResolvedValue(false);
+      renderPicker("http://127.0.0.1:8080");
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const signal = getAvailableModelsMock.mock.calls[0]?.[0] as AbortSignal;
+      expect(signal.aborted).toBe(false);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(PROBE_TIMEOUT_MS);
+      });
+      expect(signal.aborted).toBe(true);
+      expect(document.body.textContent).toContain(
+        "doesn't support model listing",
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(checkAvailabilityMock).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        resolveListing?.(["stale-model"]);
+        await Promise.resolve();
+      });
+      expect(document.body.textContent).toContain(
+        "doesn't support model listing",
+      );
+      expect(document.body.textContent).not.toContain("stale-model");
     } finally {
       vi.useRealTimers();
     }

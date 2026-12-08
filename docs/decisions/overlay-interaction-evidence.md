@@ -424,3 +424,14 @@ released after success or failure. Tests cover the concurrent attempts, focus,
 and retry after rejection. A localized inline alert reports failures, including
 write-gate failures that can occur before the API-key action reports an error.
 Real provider failures remain unverified.
+
+## OpenAI-compatible model picker timeout
+
+A code inspection of the picker found that its probe deadline was cleared after
+availability succeeded, before the separate model-list request finished. A
+stalled second request therefore left an enabled, empty picker and prevented
+retries indefinitely. The deadline now covers both requests; availability is
+shown only after the list arrives. A fake-timer regression test failed before
+the change and now verifies that a stalled listing is aborted, manual entry is
+shown, retry starts, and a late listing cannot replace the newer state. This is
+component-test evidence, not a visual inspection or live server verification.
