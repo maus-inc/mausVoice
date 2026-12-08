@@ -1295,6 +1295,7 @@
   "updates": "업데이트",
   "upgrade": "업그레이드",
   "url_of_your_local_speaches_docker_instance": "로컬 Speaches Docker 인스턴스의 URL",
+  "use_arrow_keys_to_explore_daily_counts_home_for_the_first_da": "방향키로 일별 수치를 살펴보고 Home 키로 첫날로, End 키로 오늘로 이동하세요.",
   "use_backwardhotkey_or_forwardhotkey_while_dictating_to_switc": "받아쓰기 중 {backwardHotkey} 또는 {forwardHotkey}를 눌러 글쓰기 스타일과 어조를 바꾸세요.",
   "use_copy_invite_on_the_receiver_machine_then_import_invite_o": "수신 기기에서 복사 초대를 사용하고, 발신 기기에서 초대 가져오기를 사용하십시오. 수동 신뢰 장치 입력은 여전히 대체 수단으로 작동합니다.",
   "use_default_keybind": "기본값 사용 ({keybind})",

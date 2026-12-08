@@ -1295,6 +1295,7 @@
   "updates": "Aktualisierungen",
   "upgrade": "Upgrade",
   "url_of_your_local_speaches_docker_instance": "URL Ihrer lokalen Speaches Docker-Instanz",
+  "use_arrow_keys_to_explore_daily_counts_home_for_the_first_da": "Mit den Pfeiltasten Tageswerte erkunden, mit Pos1 zum ersten Tag und mit Ende zu heute.",
   "use_backwardhotkey_or_forwardhotkey_while_dictating_to_switc": "Drücke während des Diktierens {backwardHotkey} oder {forwardHotkey}, um den Schreibstil und damit deinen Ton zu ändern.",
   "use_copy_invite_on_the_receiver_machine_then_import_invite_o": "Verwenden Sie Copy invite auf dem Empfängergerät, dann Import invite auf dem Sendergerät. Die manuelle Eingabe eines vertrauenswürdigen Geräts funktioniert weiterhin als Ausweichlösung.",
   "use_default_keybind": "Standard verwenden ({keybind})",

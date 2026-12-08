@@ -188,7 +188,7 @@ usable.
 | `common/Section.tsx` | Defines a blocked-section tooltip, but a source search found no consumers. |
 | `common/ToolPermissionPrompt.tsx` | Uses `ToolParamsTooltip` to disclose tool parameters. |
 | `dictionary/DictionaryRowActions.tsx` | The organization-managed explanation was hover-only on a disabled icon. It is now a named, keyboard- and click-operable status button; Chromium component checks covered both themes. |
-| `home/ActivityHeatmap.tsx` | Per-day activity tooltip. Chromium preview hover revealed a date and count in both themes; a screen-reader-only list contained 366 daily counts. Individual cells have no keyboard focus, and the list is visually hidden; sighted keyboard access to individual values is not provided. |
+| `home/ActivityHeatmap.tsx` | Per-day activity tooltip. The single focusable viewport now supports arrow-key exploration, Home and End, with a visible tooltip and live announcement; it does not add hundreds of tab stops. Chromium preview checked navigation, scrolling and Escape in both themes. |
 | `home/GettingStartedList.tsx` | Onboarding item information tooltip. Its icon was not keyboard-focusable; it now has a visible focus ring and an accessible name. Chromium focus opened the tooltip, and a regression test covers focus and text. |
 | `home/HomeAnalyticsGrid.tsx` | Chromium preview focus revealed the speed explanation with a 2px outline; Escape dismissed it in both themes. |
 | `microphone/MicrophoneSelector.tsx` | Microphone select, labelled by its input label; device-dependent choices remain unverified. |

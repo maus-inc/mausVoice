@@ -12,6 +12,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent,
   type ReactNode,
   type UIEvent,
 } from "react";
@@ -248,13 +249,38 @@ const ActivityHeatmapFrame = ({
   endDate,
   interactive,
   children,
+  onFocus,
+  onBlur,
+  onKeyDown,
+  activeDate,
 }: {
   weekdayRows: WeekdayRow[];
   endDate: string;
   interactive: boolean;
   children: ReactNode;
+  onFocus?: () => void;
+  onBlur?: () => void;
+  onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
+  activeDate?: string;
 }) => {
   const { viewportRef, handleScroll } = useLatestWeekScroll(endDate);
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport || !activeDate) return;
+    const cell = viewport.querySelector<HTMLElement>(
+      `[data-date="${activeDate}"]`,
+    );
+    if (!cell) return;
+    const bounds = viewport.getBoundingClientRect();
+    const target = cell.getBoundingClientRect();
+    const inset = activityHeatmapGeometry.cellHoverReach;
+    if (target.left < bounds.left + inset) {
+      viewport.scrollLeft += target.left - bounds.left - inset;
+    } else if (target.right > bounds.right - inset) {
+      viewport.scrollLeft += target.right - bounds.right + inset;
+    }
+  }, [activeDate, viewportRef]);
 
   return (
     <Box
@@ -274,6 +300,12 @@ const ActivityHeatmapFrame = ({
         tabIndex={interactive ? 0 : undefined}
         data-testid="activity-heatmap-viewport"
         onScroll={handleScroll}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        onKeyDown={onKeyDown}
+        aria-describedby={
+          interactive && onKeyDown ? "home-activity-keyboard-help" : undefined
+        }
         sx={{
           flex: "1 1 auto",
           minWidth: 0,
@@ -399,6 +431,36 @@ const ActivityHeatmapGrid = ({
   prefersReducedMotion: boolean;
 }) => {
   const theme = useTheme();
+  const cells = useMemo(
+    () => grid.weeks.flat().filter((cell) => !cell.isFuture),
+    [grid],
+  );
+  const [keyboardDate, setKeyboardDate] = useState<string | null>(null);
+  const selectedCell = cells.find((cell) => cell.localDate === keyboardDate);
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const step = { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 }[
+      event.key
+    ];
+    if (event.key === "Escape") {
+      setKeyboardDate(null);
+      return;
+    }
+    if (step === undefined && event.key !== "Home" && event.key !== "End")
+      return;
+    event.preventDefault();
+    const current = cells.findIndex((cell) => cell.localDate === keyboardDate);
+    const index =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? cells.length - 1
+          : Math.min(
+              cells.length - 1,
+              Math.max(0, (current < 0 ? cells.length - 1 : current) + step!),
+            );
+    setKeyboardDate(cells[index]?.localDate ?? null);
+  };
 
   // Heatmap cells are 10px squares, so the tooltip sits over neighboring rows.
   // Non-interactive poppers with instant exit keep pointer sweeps unobstructed.
@@ -416,80 +478,107 @@ const ActivityHeatmapGrid = ({
   );
 
   return (
-    <ActivityHeatmapFrame
-      weekdayRows={weekdayRows}
-      endDate={grid.endDate}
-      interactive
-    >
-      <Box
-        role="img"
-        aria-label={accessibleSummary}
-        sx={heatmapGridSx(grid.weeks.length)}
+    <>
+      <ActivityHeatmapFrame
+        weekdayRows={weekdayRows}
+        endDate={grid.endDate}
+        interactive
+        activeDate={keyboardDate ?? undefined}
+        onFocus={() => setKeyboardDate(cells.at(-1)?.localDate ?? null)}
+        onBlur={() => setKeyboardDate(null)}
+        onKeyDown={handleKeyDown}
       >
-        {grid.weeks.flatMap((week, weekIndex) =>
-          week.map((cell, dayIndex) => (
-            <Tooltip
-              key={cell.localDate}
-              title={
-                cell.isFuture
-                  ? ""
-                  : describeCell(cell.localDate, cell.wordCount)
-              }
-              arrow
-              placement="top"
-              disableInteractive
-              disableHoverListener={cell.isFuture}
-              enterDelay={0}
-              enterNextDelay={0}
-              leaveDelay={0}
-              slotProps={tooltipSlotProps}
-            >
-              <Box
-                aria-hidden="true"
-                data-date={cell.localDate}
-                data-word-count={cell.wordCount}
-                data-intensity={cell.intensity}
-                data-testid="activity-day"
-                sx={{
-                  gridColumn: weekIndex + 1,
-                  gridRow: dayIndex + 1,
-                  width: activityHeatmapGeometry.cellSize,
-                  height: activityHeatmapGeometry.cellSize,
-                  borderRadius: CELL_BORDER_RADIUS,
-                  bgcolor: cell.isFuture
-                    ? "transparent"
-                    : colors[compactIntensity(cell.intensity)],
-                  outline: cell.isToday
-                    ? `1px solid ${theme.palette.text.secondary}`
-                    : "none",
-                  outlineOffset: 1,
-                  pointerEvents: cell.isFuture ? "none" : "auto",
-                  transformOrigin: "center",
-                  transition: cssTransition(
-                    "transform",
-                    duration.fast,
-                    easeOutQuint,
-                  ),
-                  "@media (hover: hover) and (pointer: fine)": cell.isFuture
-                    ? {}
-                    : {
-                        "&:hover": {
-                          transform: `scale(${activityHeatmapGeometry.cellHoverScale})`,
-                          outline: `1px solid ${theme.palette.text.primary}`,
-                          zIndex: 1,
+        <Box
+          role="img"
+          aria-label={accessibleSummary}
+          sx={heatmapGridSx(grid.weeks.length)}
+        >
+          {grid.weeks.flatMap((week, weekIndex) =>
+            week.map((cell, dayIndex) => (
+              <Tooltip
+                key={`${cell.localDate}-${cell.localDate === keyboardDate}`}
+                title={
+                  cell.isFuture
+                    ? ""
+                    : describeCell(cell.localDate, cell.wordCount)
+                }
+                arrow
+                placement="top"
+                disableInteractive
+                open={cell.localDate === keyboardDate ? true : undefined}
+                disableHoverListener={cell.isFuture}
+                enterDelay={0}
+                enterNextDelay={0}
+                leaveDelay={0}
+                slotProps={tooltipSlotProps}
+              >
+                <Box
+                  aria-hidden="true"
+                  data-date={cell.localDate}
+                  data-word-count={cell.wordCount}
+                  data-intensity={cell.intensity}
+                  data-testid="activity-day"
+                  onMouseEnter={() => {
+                    if (keyboardDate && keyboardDate !== cell.localDate) {
+                      setKeyboardDate(null);
+                    }
+                  }}
+                  sx={{
+                    gridColumn: weekIndex + 1,
+                    gridRow: dayIndex + 1,
+                    width: activityHeatmapGeometry.cellSize,
+                    height: activityHeatmapGeometry.cellSize,
+                    borderRadius: CELL_BORDER_RADIUS,
+                    bgcolor: cell.isFuture
+                      ? "transparent"
+                      : colors[compactIntensity(cell.intensity)],
+                    outline:
+                      cell.localDate === keyboardDate
+                        ? `2px solid ${theme.palette.text.primary}`
+                        : cell.isToday
+                          ? `1px solid ${theme.palette.text.secondary}`
+                          : "none",
+                    outlineOffset: 1,
+                    pointerEvents: cell.isFuture ? "none" : "auto",
+                    transformOrigin: "center",
+                    transition: cssTransition(
+                      "transform",
+                      duration.fast,
+                      easeOutQuint,
+                    ),
+                    "@media (hover: hover) and (pointer: fine)": cell.isFuture
+                      ? {}
+                      : {
+                          "&:hover": {
+                            transform: `scale(${activityHeatmapGeometry.cellHoverScale})`,
+                            outline: `1px solid ${theme.palette.text.primary}`,
+                            zIndex: 1,
+                          },
                         },
-                      },
-                  "@media (prefers-reduced-motion: reduce)": {
-                    transition: "none",
-                    "&:hover": { transform: "none" },
-                  },
-                }}
-              />
-            </Tooltip>
-          )),
-        )}
+                    "@media (prefers-reduced-motion: reduce)": {
+                      transition: "none",
+                      "&:hover": { transform: "none" },
+                    },
+                  }}
+                />
+              </Tooltip>
+            )),
+          )}
+        </Box>
+      </ActivityHeatmapFrame>
+      <Typography
+        id="home-activity-keyboard-help"
+        variant="caption"
+        sx={keyboardDate ? { color: "text.secondary" } : visuallyHidden}
+      >
+        <FormattedMessage defaultMessage="Use arrow keys to explore daily counts, Home for the first day, and End for today." />
+      </Typography>
+      <Box sx={visuallyHidden} role="status" aria-live="polite">
+        {selectedCell
+          ? describeCell(selectedCell.localDate, selectedCell.wordCount)
+          : null}
       </Box>
-    </ActivityHeatmapFrame>
+    </>
   );
 };
 

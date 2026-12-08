@@ -484,6 +484,57 @@ describe("ActivityHeatmap", () => {
     expect(openTooltipTexts()).toEqual([]);
   });
 
+  it("lets keyboard users inspect daily values without hundreds of tab stops", () => {
+    renderActivity([
+      { localDate: "2026-10-08", wordCount: 120 },
+      { localDate: "2026-10-07", wordCount: 45 },
+    ]);
+    const viewport = container.querySelector<HTMLElement>(
+      '[data-testid="activity-heatmap-viewport"]',
+    )!;
+    const press = (key: string) =>
+      act(() => {
+        viewport.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+    act(() => viewport.focus());
+    expect(openTooltipTexts()).toEqual(["Oct 8, 2026: 120 words"]);
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      "Oct 8, 2026: 120 words",
+    );
+    expect(
+      container.querySelectorAll('[data-testid="activity-day"][tabindex]'),
+    ).toHaveLength(0);
+    press("ArrowUp");
+    expect(openTooltipTexts()).toEqual(["Oct 7, 2026: 45 words"]);
+    press("ArrowRight");
+    expect(openTooltipTexts()).toEqual(["Oct 8, 2026: 120 words"]);
+    press("End");
+    expect(openTooltipTexts()).toEqual(["Oct 8, 2026: 120 words"]);
+    const previousDay = getActivityCell("2026-10-07")!;
+    act(() =>
+      previousDay.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })),
+    );
+    expect(openTooltipTexts()).toEqual(["Oct 7, 2026: 45 words"]);
+    act(() =>
+      previousDay.dispatchEvent(new MouseEvent("mouseout", { bubbles: true })),
+    );
+    press("Home");
+    expect(container.querySelector('[role="status"]')?.textContent).toContain(
+      "2025",
+    );
+    press("Escape");
+    expect(openTooltipTexts()).toEqual([]);
+    expect(document.activeElement).toBe(viewport);
+    act(() => viewport.blur());
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("");
+  });
+
   it("preserves Escape dismissal, touch long-press, future-cell suppression, keyboard focus, and reduced motion", () => {
     vi.useFakeTimers();
     setMatchMedia((query) => query === reducedMotionQuery);

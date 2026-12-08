@@ -1295,6 +1295,7 @@
   "updates": "Atualizações",
   "upgrade": "Atualizar",
   "url_of_your_local_speaches_docker_instance": "URL da sua instância local do Docker Speaches",
+  "use_arrow_keys_to_explore_daily_counts_home_for_the_first_da": "Use as setas para explorar os totais diários, Home para o primeiro dia e End para hoje.",
   "use_backwardhotkey_or_forwardhotkey_while_dictating_to_switc": "Durante o ditado, prima {backwardHotkey} ou {forwardHotkey} para mudar o estilo de escrita e o tom.",
   "use_copy_invite_on_the_receiver_machine_then_import_invite_o": "Utilize Copiar convite na máquina do recetor, depois Importar convite na máquina do remetente. A inserção manual de dispositivo de confiança ainda funciona como recurso.",
   "use_default_keybind": "Usar o predefinido ({keybind})",

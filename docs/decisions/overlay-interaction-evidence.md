@@ -373,3 +373,23 @@ its containing dialog together. In both schemes it now closes the tooltip first
 and leaves focus on the help button; a second Escape closes the dialog. A
 component test checks the two distinct close events. The actual provider and
 native Tauri flow remain unverified.
+
+## Activity heatmap keyboard access
+
+The home preview's per-day tooltip previously required a pointer. A visually
+hidden list exposed daily counts to screen readers but did not let a sighted
+keyboard user inspect an individual day. The existing focusable heatmap viewport
+now starts on today and exposes its count in the tooltip and a live region.
+Arrow keys move by day or week, Home and End go to the boundaries, and Escape
+closes the tooltip without moving focus. The viewport scrolls horizontally to
+keep the selected cell visible. The keyboard instruction is visible while a
+keyboard selection is active and is available as the viewport's accessible
+description; individual cells remain out of the tab order. Moving the pointer
+to another cell returns control to the original hover tooltips.
+
+In the Chromium home preview, both schemes at 360 × 380 and 800 × 600 showed
+today's value on focus, moved to the preceding day and week, scrolled from the
+last week to the first and back with Home and End, and dismissed with Escape.
+The component tests cover keyboard values, boundaries, pointer handoff, touch,
+reduced motion and future-day suppression. This is browser-preview evidence,
+not native Tauri or physical screen-reader verification.

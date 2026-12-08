@@ -1295,6 +1295,7 @@
   "updates": "更新",
   "upgrade": "升级",
   "url_of_your_local_speaches_docker_instance": "本地 Speaches Docker 实例的 URL",
+  "use_arrow_keys_to_explore_daily_counts_home_for_the_first_da": "使用方向键查看每日字数，按 Home 键跳至第一天，按 End 键跳至今天。",
   "use_backwardhotkey_or_forwardhotkey_while_dictating_to_switc": "听写时，按 {backwardHotkey} 或 {forwardHotkey} 切换写作风格，调整表达语气。",
   "use_copy_invite_on_the_receiver_machine_then_import_invite_o": "在接收方机器上使用“复制邀请”，然后在发送方机器上使用“导入邀请”。手动受信设备条目仍可作为后备方案使用。",
   "use_default_keybind": "使用默认值 ({keybind})",
