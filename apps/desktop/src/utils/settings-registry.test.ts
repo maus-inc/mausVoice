@@ -79,10 +79,6 @@ const SETTINGS_SOURCES = [
       "../components/settings/VoquillMigrationSettingsSection.tsx",
     ),
   },
-  {
-    page: "ai-models" as SettingsPageId,
-    source: readSource("../components/settings/pages/PostProcessingGroup.tsx"),
-  },
 ];
 
 function pageFileOf(page: SettingsPageId): string {

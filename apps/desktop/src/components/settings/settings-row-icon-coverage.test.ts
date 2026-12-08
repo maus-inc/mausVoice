@@ -225,7 +225,7 @@ const leadsWithGlyphProps = (block: string): boolean => {
  * decision the row makes, and `leadsWithGlyphProps` reads the helper itself, so
  * the row is not skipped for not spelling the element out.
  */
-const LEADING_MARK_HELPERS = ["leadingGlyph("];
+const LEADING_MARK_HELPERS = ["leadingGlyph(", "leadingMark("];
 
 /** The element a row passes as its leading mark, when it passes one. */
 const glyphOf = (block: string): string | null =>
@@ -334,6 +334,7 @@ describe("settings row icon coverage", () => {
     // the audit is known to cover, and a surface that renders rows without
     // appearing here means the walk broke, not that the surface is fine.
     expect(sources.map(({ path }) => path).sort()).toEqual([
+      "apps/desktop/src/components/settings/AiProviderRow.tsx",
       "apps/desktop/src/components/settings/LocalStyleProfilesSettings.tsx",
       "apps/desktop/src/components/settings/PillLoadingIndicatorSetting.tsx",
       "apps/desktop/src/components/settings/PillPlacementSetting.tsx",
@@ -345,7 +346,6 @@ describe("settings row icon coverage", () => {
       "apps/desktop/src/components/settings/pages/AiModelsSettingsPage.tsx",
       "apps/desktop/src/components/settings/pages/AppearanceSettingsPage.tsx",
       "apps/desktop/src/components/settings/pages/DictationSettingsPage.tsx",
-      "apps/desktop/src/components/settings/pages/PostProcessingGroup.tsx",
       "apps/desktop/src/components/settings/pages/PrivacyDataSettingsPage.tsx",
       "apps/desktop/src/components/settings/pages/ShortcutsSettingsPage.tsx",
       "apps/desktop/src/components/settings/pages/SystemSettingsPage.tsx",
