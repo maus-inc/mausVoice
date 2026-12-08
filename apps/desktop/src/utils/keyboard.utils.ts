@@ -549,7 +549,7 @@ let listenerPayload: RecordingPayload<string[][]> | null = null;
 let compositorPayload: RecordingPayload<CompositorBinding[]> | null = null;
 let recordingDatabaseRevision = 0;
 
-/** A database swap invalidates restore candidates, including in-flight IPCs. */
+/** A possible database replacement invalidates retained and in-flight payloads. */
 export const invalidateRetainedRecordingGrabs = (): void => {
   recordingDatabaseRevision += 1;
 };
@@ -842,8 +842,9 @@ export const clearNativeHotkeyGrabs = (): Promise<void> => {
 /**
  * A stop during a failed or pending read must release recording-only grabs.
  * Use the idle sets computed with the last native pushes, never the incomplete
- * current store. Shared combos remain if another action owns them. This shares
- * the regular queue and rechecks ownership at each IPC.
+ * current store. Shared combos remain if another action owns them. A database
+ * replacement invalidates those idle sets, so only an empty cleanup is safe.
+ * This shares the regular queue and rechecks ownership at each IPC.
  */
 export const removeRecordingGrabsFromNative = (
   shouldRemove: () => boolean,
@@ -853,31 +854,54 @@ export const removeRecordingGrabsFromNative = (
     const errors: unknown[] = [];
     const generation = getLocalDataClearGeneration();
     const strategy = useAppStore.getState().hotkeyStrategy;
-    if (
-      listenerPayload?.generation === generation &&
-      listenerPayload.strategy === strategy
-    ) {
+    const databaseRevision = recordingDatabaseRevision;
+    const removeTarget = async <T>(
+      payload: RecordingPayload<T> | null,
+      empty: T,
+      apply: (value: T) => Promise<unknown>,
+      forceEmpty = false,
+    ): Promise<void> => {
+      if (
+        !shouldRemove() ||
+        !isCurrentStrategy(strategy) ||
+        payload?.generation !== generation ||
+        payload.strategy !== strategy
+      )
+        return;
+      payload.activeApplied = false;
       try {
-        listenerPayload.activeApplied = false;
-        await invoke("sync_hotkey_combos", { combos: listenerPayload.idle });
+        await apply(
+          !forceEmpty && payload.databaseRevision === recordingDatabaseRevision
+            ? payload.idle
+            : empty,
+        );
       } catch (error) {
         errors.push(error);
       }
-    }
-    if (
-      shouldRemove() &&
-      isCurrentStrategy(strategy) &&
-      compositorPayload?.generation === generation &&
-      compositorPayload.strategy === strategy
-    ) {
-      try {
-        compositorPayload.activeApplied = false;
-        await invoke("sync_compositor_hotkeys", {
-          bindings: compositorPayload.idle,
-        });
-      } catch (error) {
-        errors.push(error);
-      }
+    };
+    const removeListener = (forceEmpty = false) =>
+      removeTarget(
+        listenerPayload,
+        [],
+        (combos) => invoke("sync_hotkey_combos", { combos }),
+        forceEmpty,
+      );
+    const removeCompositor = (forceEmpty = false) =>
+      removeTarget(
+        compositorPayload,
+        [],
+        (bindings) => invoke("sync_compositor_hotkeys", { bindings }),
+        forceEmpty,
+      );
+
+    await removeListener();
+    await removeCompositor();
+    // An already-dispatched idle payload cannot be cancelled. If a database
+    // retry invalidated it while either target was in flight, follow it with
+    // empty payloads before later queued syncs can install the new snapshot.
+    if (databaseRevision !== recordingDatabaseRevision) {
+      await removeListener(true);
+      await removeCompositor(true);
     }
     if (errors.length === 1) throw errors[0];
     if (errors.length > 1)

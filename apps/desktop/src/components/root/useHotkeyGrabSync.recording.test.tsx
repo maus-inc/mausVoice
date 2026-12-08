@@ -42,7 +42,13 @@ const Hook = ({ main = true }: { main?: boolean }) => {
 const callsFor = (command: string) =>
   invoke.mock.calls
     .filter(([name]) => name === command)
-    .map(([, args]) => args as { combos?: string[][]; bindings?: unknown[] });
+    .map(
+      ([, args]) =>
+        args as {
+          combos?: string[][];
+          bindings?: { actionName: string; keys: string[] }[];
+        },
+    );
 
 const drain = async () => {
   // This no-op shares the native queue, so everything the subscription already
@@ -548,6 +554,261 @@ it.each(["during", "after"] as const)(
     expect(callsFor("sync_hotkey_combos")).toHaveLength(before);
   },
 );
+
+it.each([
+  ["listener", "during"],
+  ["listener", "after"],
+  ["bridge", "during"],
+  ["bridge", "after"],
+] as const)(
+  "removes old %s grabs without reapplying an invalidated snapshot %s a database retry",
+  async (strategy, when) => {
+    act(() => {
+      produceAppState((draft) => {
+        draft.hotkeyStrategy = strategy;
+        draft.settings.hotkeysLoadedGeneration = getLocalDataClearGeneration();
+      });
+      root.render(<Hook />);
+    });
+    await drain();
+    expect(callsFor("sync_hotkey_combos").at(-1)?.combos).toContainEqual([
+      "KeyA",
+    ]);
+    expect(callsFor("sync_hotkey_combos").at(-1)?.combos).toContainEqual([
+      "Escape",
+    ]);
+
+    // The database may have been replaced. Stopping a take must release its
+    // grabs without publishing the old database's idle bindings again.
+    invalidateRetainedRecordingGrabs();
+    act(() => {
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "error";
+        draft.settings.hotkeysLoadedGeneration = null;
+        draft.voquillMigration.retrying = when === "during";
+        draft.activeRecordingMode = null;
+      });
+    });
+    await drain();
+    expect(callsFor("sync_hotkey_combos").at(-1)?.combos).toEqual([]);
+    if (strategy === "bridge") {
+      expect(callsFor("sync_compositor_hotkeys").at(-1)?.bindings).toEqual([]);
+    }
+  },
+);
+
+it.each(["sync_hotkey_combos", "sync_compositor_hotkeys"] as const)(
+  "empties both old targets when the database is invalidated during %s cleanup",
+  async (blockedCommand) => {
+    act(() => {
+      produceAppState((draft) => {
+        draft.hotkeyStrategy = "bridge";
+        draft.settings.hotkeysLoadedGeneration = getLocalDataClearGeneration();
+      });
+      root.render(<Hook />);
+    });
+    await drain();
+    let release!: () => void;
+    let blocked = false;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    invoke.mockImplementation(async (command: string) => {
+      if (!blocked && command === blockedCommand) {
+        blocked = true;
+        await held;
+      }
+    });
+    try {
+      act(() => {
+        produceAppState((draft) => {
+          draft.activeRecordingMode = null;
+        });
+      });
+      await vi.waitFor(() => expect(blocked).toBe(true));
+      invalidateRetainedRecordingGrabs();
+      act(() => {
+        produceAppState((draft) => {
+          draft.settings.hotkeysStatus = "error";
+          draft.settings.hotkeysLoadedGeneration = null;
+          draft.voquillMigration.retrying = true;
+        });
+      });
+      release();
+      await drain();
+      expect(callsFor("sync_hotkey_combos").at(-1)?.combos).toEqual([]);
+      expect(callsFor("sync_compositor_hotkeys").at(-1)?.bindings).toEqual([]);
+    } finally {
+      release();
+    }
+  },
+);
+
+it("still clears both invalidated targets if the in-flight cleanup rejects", async () => {
+  act(() => {
+    produceAppState((draft) => {
+      draft.hotkeyStrategy = "bridge";
+      draft.settings.hotkeysLoadedGeneration = getLocalDataClearGeneration();
+    });
+    root.render(<Hook />);
+  });
+  await drain();
+  let rejectFirst!: (error: Error) => void;
+  invoke.mockImplementationOnce(
+    () => new Promise<void>((_, reject) => (rejectFirst = reject)),
+  );
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    act(() => {
+      produceAppState((draft) => {
+        draft.activeRecordingMode = null;
+      });
+    });
+    await vi.waitFor(() => expect(rejectFirst).toBeDefined());
+    invalidateRetainedRecordingGrabs();
+    act(() => {
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "error";
+        draft.settings.hotkeysLoadedGeneration = null;
+        draft.voquillMigration.retrying = true;
+      });
+    });
+    rejectFirst(new Error("listener cleanup failed"));
+    await drain();
+    expect(callsFor("sync_hotkey_combos").at(-1)?.combos).toEqual([]);
+    expect(callsFor("sync_compositor_hotkeys").at(-1)?.bindings).toEqual([]);
+    expect(warn).toHaveBeenCalledWith(
+      "[AppSideEffects] recording grab cleanup failed",
+      expect.any(Error),
+    );
+  } finally {
+    rejectFirst?.(new Error("test finished"));
+    warn.mockRestore();
+  }
+});
+
+it("applies a newly loaded database snapshot after invalidated cleanup finishes", async () => {
+  act(() => {
+    produceAppState((draft) => {
+      draft.hotkeyStrategy = "bridge";
+      draft.settings.hotkeysLoadedGeneration = getLocalDataClearGeneration();
+    });
+    root.render(<Hook />);
+  });
+  await drain();
+  let release!: () => void;
+  let blocked = false;
+  invoke.mockImplementation(async (command: string) => {
+    if (!blocked && command === "sync_compositor_hotkeys") {
+      blocked = true;
+      await new Promise<void>((resolve) => (release = resolve));
+    }
+  });
+  try {
+    act(() => {
+      produceAppState((draft) => {
+        draft.activeRecordingMode = null;
+      });
+    });
+    await vi.waitFor(() => expect(blocked).toBe(true));
+    invalidateRetainedRecordingGrabs();
+    act(() => {
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "loading";
+        draft.settings.hotkeysLoadedGeneration = null;
+        draft.voquillMigration.retrying = true;
+      });
+      produceAppState((draft) => {
+        draft.hotkeyById.primary.keys = ["KeyB"];
+        draft.settings.hotkeysStatus = "success";
+        draft.settings.hotkeysLoadedGeneration = getLocalDataClearGeneration();
+        draft.voquillMigration.retrying = false;
+      });
+    });
+    release();
+    await drain();
+    const listeners = callsFor("sync_hotkey_combos");
+    const compositors = callsFor("sync_compositor_hotkeys");
+    const emptyListener = listeners.findIndex(
+      ({ combos }) => combos?.length === 0,
+    );
+    const newListener = listeners.findIndex(({ combos }) =>
+      combos?.some((combo) => combo.includes("KeyB")),
+    );
+    const emptyCompositor = compositors.findIndex(
+      ({ bindings }) => bindings?.length === 0,
+    );
+    const newCompositor = compositors.findIndex(({ bindings }) =>
+      bindings?.some(
+        (binding) =>
+          binding.actionName === "dictate" && binding.keys.includes("KeyB"),
+      ),
+    );
+    expect(emptyListener).toBeGreaterThan(0);
+    expect(emptyListener).toBeLessThan(newListener);
+    expect(emptyCompositor).toBeGreaterThan(0);
+    expect(emptyCompositor).toBeLessThan(newCompositor);
+    expect(listeners.at(-1)?.combos).toContainEqual(["KeyB"]);
+    expect(listeners.at(-1)?.combos).not.toContainEqual(["KeyA"]);
+    expect(compositors.at(-1)?.bindings).toEqual([
+      { actionName: "dictate", keys: ["KeyB"] },
+    ]);
+  } finally {
+    release?.();
+  }
+});
+
+it("rechecks recording ownership between corrective cleanup commands", async () => {
+  act(() => {
+    produceAppState((draft) => {
+      draft.hotkeyStrategy = "bridge";
+      draft.settings.hotkeysLoadedGeneration = getLocalDataClearGeneration();
+    });
+    root.render(<Hook />);
+  });
+  await drain();
+  let releaseFirst!: () => void;
+  let releaseCorrection!: () => void;
+  let listenerCalls = 0;
+  invoke.mockImplementation(async (command: string) => {
+    if (command !== "sync_hotkey_combos") return;
+    listenerCalls += 1;
+    if (listenerCalls === 1) {
+      await new Promise<void>((resolve) => (releaseFirst = resolve));
+    } else if (listenerCalls === 2) {
+      await new Promise<void>((resolve) => (releaseCorrection = resolve));
+    }
+  });
+  try {
+    act(() => {
+      produceAppState((draft) => {
+        draft.activeRecordingMode = null;
+      });
+    });
+    await vi.waitFor(() => expect(releaseFirst).toBeDefined());
+    invalidateRetainedRecordingGrabs();
+    act(() => {
+      produceAppState((draft) => {
+        draft.settings.hotkeysStatus = "error";
+        draft.settings.hotkeysLoadedGeneration = null;
+        draft.voquillMigration.retrying = true;
+      });
+    });
+    releaseFirst();
+    await vi.waitFor(() => expect(releaseCorrection).toBeDefined());
+    expect(callsFor("sync_hotkey_combos").at(-1)?.combos).toEqual([]);
+    const before = callsFor("sync_compositor_hotkeys").length;
+    act(() => {
+      produceAppState((draft) => {
+        draft.activeRecordingMode = "dictate";
+      });
+    });
+    releaseCorrection();
+    await drain();
+    expect(callsFor("sync_compositor_hotkeys")).toHaveLength(before);
+  } finally {
+    releaseFirst?.();
+    releaseCorrection?.();
+  }
+});
 
 it.each(["confirmed", "in-flight"] as const)(
   "never restores a %s recording payload from before database replacement, even after a new read",

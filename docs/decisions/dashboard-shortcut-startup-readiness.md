@@ -111,9 +111,12 @@ snapshot, an outdated preference, or a keycap raster choosing the wrong label.
    command may have completed while the other was skipped. Each cleanup is
    attempted even if the other fails, unless recording resumes or ownership
    changes between them. Shared combinations remain when another action owns
-   them. If a native push rejects, its outcome
-   can be partial or unknown, so cleanup for that target conservatively removes
-   all its grabs until a successful complete refresh restores the normal set.
+   them. If a database-replacing retry invalidates those idle payloads, cleanup
+   sends empty sets instead; an in-flight old idle push is followed by empty sets
+   on both still-owned targets before any later queued complete snapshot. If a
+   native push rejects, its outcome can be partial or unknown, so cleanup for
+   that target conservatively removes all its grabs until a successful complete
+   refresh restores the normal set.
    If a new take starts while an idle cleanup is already in flight, a queued
    restoration can reapply the last *confirmed* recording payload from the same
    clear generation, database revision and strategy, even if the refresh later
