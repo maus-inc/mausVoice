@@ -1247,14 +1247,26 @@ mod tests {
             startup_visibility(false, true, true),
             StartupVisibility::Dashboard
         );
+        // Nothing asked for a hidden launch, so the tray only removes a reason
+        // to hide, it does not create one.
+        assert_eq!(
+            startup_visibility(false, false, true),
+            StartupVisibility::Dashboard
+        );
     }
 
     #[test]
     fn a_hidden_tray_icon_shows_the_dashboard_on_an_autostart_launch() {
         // The same rule applies to the auto-launch argument: neither reason to
-        // hide may act when the tray is the only entrance and it is gone.
+        // hide may act when the tray is the only entrance and it is gone. With
+        // this case and the three in the tests above, all eight input
+        // combinations have an expected result.
         assert_eq!(
             startup_visibility(true, true, true),
+            StartupVisibility::Dashboard
+        );
+        assert_eq!(
+            startup_visibility(true, false, true),
             StartupVisibility::Dashboard
         );
     }
