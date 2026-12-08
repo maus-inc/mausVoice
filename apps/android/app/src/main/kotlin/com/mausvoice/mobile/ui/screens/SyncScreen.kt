@@ -26,21 +26,16 @@ import com.mausvoice.mobile.ui.components.MvToggleRow
 import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
 import com.mausvoice.mobile.ui.viewmodel.AppViewModel
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 private data class SyncGroupInfo(val id: String, val label: String, val detail: String)
 
 private val syncGroups = listOf(
-    SyncGroupInfo("profile", "Profile", "Portable profile metadata only, never machine state."),
-    SyncGroupInfo("preferences", "Preferences", "Language, style selection and review settings."),
-    SyncGroupInfo("providers", "Provider metadata", "Base URL and model names. API keys never sync."),
-    SyncGroupInfo("styles", "Styles", "Writing prompts and preset names."),
     SyncGroupInfo("dictionary", "Dictionary", "Spoken terms and preferred spellings."),
     SyncGroupInfo("replacements", "Replacements", "Text replacements applied after transcription."),
-    SyncGroupInfo("history", "History", "Durable transcript records, not in-flight audio."),
-    SyncGroupInfo("chat", "Chat", "Durable chat messages and agent turns."),
-    SyncGroupInfo("usage", "Usage", "Derived counts keyed by record id, so imports cannot double count."),
-    SyncGroupInfo("targets", "App targets", "Android package IDs mapped to desktop bundle and process IDs."),
-    SyncGroupInfo("agent", "Agent", "Agent settings and durable conversation records."),
+    SyncGroupInfo("chat", "Chat", "Assistant messages. This group stays off until you enable it."),
 )
 
 @Composable
@@ -51,7 +46,7 @@ fun SyncScreen(viewModel: AppViewModel, onBack: () -> Unit) {
 
     MvScreen(
         title = "Sync",
-        subtitle = "Bidirectional, offline first and idempotent",
+        subtitle = "Offline first for the groups below",
         onBack = onBack,
     ) {
         MvGroup {
@@ -60,7 +55,7 @@ fun SyncScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                 subtitle = if (viewModel.syncEnabled) {
                     "Changes queue locally and flush when the link is live."
                 } else {
-                    "Everything stays on this phone."
+                    "Data sync is off. The desktop link stays connected for remote control."
                 },
                 checked = viewModel.syncEnabled,
                 onCheckedChange = { viewModel.updateSyncEnabled(it) },
@@ -104,11 +99,28 @@ fun SyncScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                     )
                 }
             }
-            if (status.lastSyncAt != null) {
+            val lastSyncAt = status.lastSyncAt
+            if (lastSyncAt != null) {
                 Text(
-                    text = "Last sync ${status.lastSyncAt}",
+                    text = "Last sync ${syncTime(lastSyncAt)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textSecondary,
+                    modifier = Modifier.padding(top = MvSpacing.sm),
+                )
+            }
+            if (status.lastRejected > 0) {
+                Text(
+                    text = "${status.lastRejected} records were rejected. They stay queued on this phone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.destructive,
+                    modifier = Modifier.padding(top = MvSpacing.sm),
+                )
+            }
+            status.lastError?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.destructive,
                     modifier = Modifier.padding(top = MvSpacing.sm),
                 )
             }
@@ -134,7 +146,14 @@ fun SyncScreen(viewModel: AppViewModel, onBack: () -> Unit) {
             onClick = { viewModel.syncNow() },
         )
 
-        MvInlineNote("Live dictation grants, in-flight audio and machine state never sync. A phone and desktop can both edit the same record; the newer edit wins by stored timestamp and device id, and a deletion wins an exact tie.")
-        MvInlineNote("Usage is derived from synced history rather than added twice. Every record carries an origin id and sequence, so replaying a batch is a no-op.")
+        MvInlineNote("Dictionary and replacements work in both directions. Chat is opt-in and reaches the desktop sync store, but desktop chat does not open it yet. Profile, providers, styles, history, usage, targets and agent records stay on the desktop.")
+        MvInlineNote("A phone and desktop can both edit the same record. The newer edit wins by stored timestamp and device id, and a deletion wins an exact tie. Every record carries an origin id and sequence, so replaying a batch is a no-op.")
     }
 }
+
+private val syncTimeFormatter = DateTimeFormatter.ofPattern("MMM d, HH:mm")
+    .withZone(ZoneId.systemDefault())
+
+private fun syncTime(value: String): String = runCatching {
+    syncTimeFormatter.format(Instant.parse(value))
+}.getOrDefault(value)

@@ -6,8 +6,15 @@ package com.mausvoice.mobile.core
  * records through [OfflineQueueStore]; this class owns ordering and
  * deduplication by `(groupId, id)`.
  */
-class OfflineChangeQueue(private val maxEntries: Int = 5_000) {
+class OfflineChangeQueue(
+    private val maxEntries: Int = 5_000,
+    private val store: OfflineQueueStore? = null,
+) {
     private val entries = LinkedHashMap<Pair<SyncGroupId, String>, SyncRecord>()
+
+    init {
+        store?.load()?.forEach { record -> entries[record.groupId to record.id] = record }
+    }
 
     @Synchronized
     fun enqueue(record: SyncRecord): Boolean {
@@ -18,11 +25,16 @@ class OfflineChangeQueue(private val maxEntries: Int = 5_000) {
             val oldest = entries.keys.firstOrNull() ?: break
             entries.remove(oldest)
         }
+        persist()
         return true
     }
 
     @Synchronized
     fun peek(limit: Int): List<SyncRecord> = entries.values.take(limit)
+
+    @Synchronized
+    fun peekGroup(group: SyncGroupId, limit: Int): List<SyncRecord> =
+        entries.values.filter { it.groupId == group }.take(limit)
 
     @Synchronized
     fun acknowledge(records: List<SyncRecord>) {
@@ -33,13 +45,21 @@ class OfflineChangeQueue(private val maxEntries: Int = 5_000) {
                 entries.remove(key)
             }
         }
+        persist()
     }
 
     @Synchronized
     fun size(): Int = entries.size
 
     @Synchronized
-    fun clear() = entries.clear()
+    fun clear() {
+        entries.clear()
+        store?.save(emptyList())
+    }
+
+    private fun persist() {
+        store?.save(entries.values.toList())
+    }
 }
 
 interface OfflineQueueStore {

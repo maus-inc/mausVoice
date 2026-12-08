@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{oneshot, watch, Mutex, RwLock};
+use tokio::sync::{mpsc, oneshot, watch, Mutex, RwLock};
 use tokio_rustls::TlsAcceptor;
 
 use super::pairing;
@@ -219,6 +219,7 @@ struct PairingState {
 struct SessionControl {
     device_id: String,
     shutdown: watch::Sender<bool>,
+    outbound: mpsc::UnboundedSender<String>,
 }
 
 pub struct LinkHost {
@@ -232,8 +233,9 @@ pub struct LinkHost {
     events: EventSink,
     text_sink: TextSink,
     dictation_sink: DictationSink,
-    dictation_commands: Arc<Mutex<std::collections::HashSet<String>>>,
+    dictation_commands: Arc<Mutex<HashMap<String, std::time::Instant>>>,
     dictation_sequence: Arc<std::sync::atomic::AtomicU64>,
+    active_dictation: Arc<Mutex<Option<(String, String)>>>,
     auto_approve: bool,
 }
 
@@ -246,6 +248,8 @@ pub struct HostHandle {
     shutdown: watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
     mdns: Option<super::mdns::Handle>,
+    dictation_sequence: Arc<std::sync::atomic::AtomicU64>,
+    active_dictation: Arc<Mutex<Option<(String, String)>>>,
 }
 
 impl HostHandle {
@@ -321,6 +325,55 @@ impl HostHandle {
     }
 }
 
+impl HostHandle {
+    pub async fn publish_dictation_state(
+        &self,
+        command_id: &str,
+        state: &'static str,
+    ) -> Result<(), String> {
+        let active = self.active_dictation.lock().await.clone();
+        let Some((device_id, active_command)) = active else {
+            return Err("No desktop dictation is active".to_string());
+        };
+        if active_command != command_id {
+            return Err("The command does not match the active desktop take".to_string());
+        }
+        let message = DictationStateMessage {
+            message_type: "dictation.state",
+            protocol_version: PROTOCOL_VERSION,
+            message_id: new_id(),
+            sent_at: now_iso(),
+            command_id: command_id.to_string(),
+            state,
+            sequence: self
+                .dictation_sequence
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1,
+            interim_text: None,
+            final_text: None,
+            error_code: None,
+        };
+        if matches!(state, "done" | "cancelled" | "error") {
+            *self.active_dictation.lock().await = None;
+        }
+        let encoded = serde_json::to_string(&message).map_err(|err| err.to_string())?;
+        let sessions = self.sessions.lock().await;
+        let mut sent = false;
+        for session in sessions
+            .iter()
+            .filter(|session| session.device_id == device_id)
+        {
+            if session.outbound.send(encoded.clone()).is_ok() {
+                sent = true;
+            }
+        }
+        if !sent {
+            return Err("The paired phone is not connected".to_string());
+        }
+        Ok(())
+    }
+}
+
 impl LinkHost {
     pub async fn revoke(&self, device_id: &str) -> Result<bool, String> {
         let revoked = self.store.revoke_device(device_id).await?;
@@ -390,10 +443,13 @@ pub async fn start(
         events,
         text_sink,
         dictation_sink,
-        dictation_commands: Arc::new(Mutex::new(std::collections::HashSet::new())),
+        dictation_commands: Arc::new(Mutex::new(HashMap::new())),
         dictation_sequence: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        active_dictation: Arc::new(Mutex::new(None)),
         auto_approve: config.auto_approve,
     });
+    let dictation_sequence = host.dictation_sequence.clone();
+    let active_dictation = host.active_dictation.clone();
     let host_for_task = host.clone();
     let task = tokio::spawn(async move {
         loop {
@@ -443,7 +499,26 @@ pub async fn start(
         shutdown: shutdown_tx,
         task,
         mdns,
+        dictation_sequence,
+        active_dictation,
     })
+}
+
+async fn remember_command(cache: &Mutex<HashMap<String, std::time::Instant>>, key: String) -> bool {
+    let mut cache = cache.lock().await;
+    cache.retain(|_, at| at.elapsed() < Duration::from_secs(600));
+    let first = !cache.contains_key(&key);
+    cache.insert(key, std::time::Instant::now());
+    if cache.len() > 512 {
+        if let Some(oldest) = cache
+            .iter()
+            .min_by_key(|(_, at)| *at)
+            .map(|(key, _)| key.clone())
+        {
+            cache.remove(&oldest);
+        }
+    }
+    first
 }
 
 async fn handle_connection(
@@ -767,11 +842,13 @@ async fn session(
     )
     .await?;
     let (session_shutdown_tx, mut session_shutdown_rx) = watch::channel(false);
+    let (outbound_tx, mut outbound_rx) = mpsc::unbounded_channel::<String>();
     {
         let mut sessions = host.sessions.lock().await;
         sessions.push(SessionControl {
             device_id: device.device_id.clone(),
             shutdown: session_shutdown_tx,
+            outbound: outbound_tx,
         });
     }
     host.store.mark_seen(&device.device_id).await?;
@@ -790,6 +867,9 @@ async fn session(
     let result = loop {
         tokio::select! {
             _ = session_shutdown_rx.changed() => break Ok(()),
+            Some(text) = outbound_rx.recv() => {
+                ws::write_text(&mut stream, &text).await?;
+            }
             frame = ws::read_frame(&mut stream) => {
                 match frame {
                     Ok(ws::Frame::Text(text)) => {
@@ -803,6 +883,22 @@ async fn session(
             }
         }
     };
+    let interrupted = {
+        let mut active = host.active_dictation.lock().await;
+        match active.as_ref() {
+            Some((device_id, command_id)) if device_id == &device.device_id => {
+                let command_id = command_id.clone();
+                *active = None;
+                Some(command_id)
+            }
+            _ => None,
+        }
+    };
+    if let Some(command_id) = interrupted {
+        host.dictation_sink
+            .command(EVT_LINK_DICTATION_CANCEL, &command_id)
+            .await;
+    }
     {
         let mut sessions = host.sessions.lock().await;
         sessions.retain(|session| session.device_id != device.device_id);
@@ -916,14 +1012,15 @@ async fn handle_sync_push(
         .await?;
         return Ok(());
     }
-    let (applied, rejected) = host.store.apply_push(push.group_id, &push.records).await?;
+    let (applied, rejected_ids) = host.store.apply_push(push.group_id, &push.records).await?;
     let ack = SyncAck {
         protocol_version: PROTOCOL_VERSION,
         message_id: new_id(),
         sent_at: now_iso(),
         batch_id: push.batch_id,
         applied,
-        rejected,
+        rejected: rejected_ids.len() as u32,
+        rejected_ids,
         next_cursor: None,
     };
     ws::write_text(
@@ -1073,12 +1170,26 @@ async fn handle_message(
                 .await?;
                 return Ok(());
             }
-            let first = host
-                .dictation_commands
-                .lock()
-                .await
-                .insert(format!("start:{}", start.idempotency_key));
+            let first = remember_command(
+                &host.dictation_commands,
+                format!("start:{}", start.idempotency_key),
+            )
+            .await;
             if first {
+                let mut active = host.active_dictation.lock().await;
+                if active.is_some() {
+                    drop(active);
+                    send_error(
+                        stream,
+                        Some(session_id),
+                        LinkErrorCode::Conflict,
+                        "A desktop dictation is already active",
+                    )
+                    .await?;
+                    return Ok(());
+                }
+                *active = Some((device.device_id.clone(), start.command_id.clone()));
+                drop(active);
                 host.dictation_sink
                     .command(EVT_LINK_DICTATION_START, &start.command_id)
                     .await;
@@ -1093,7 +1204,7 @@ async fn handle_message(
                 message_id: new_id(),
                 sent_at: now_iso(),
                 command_id: start.command_id,
-                state: "recording",
+                state: "pending",
                 sequence,
                 interim_text: None,
                 final_text: None,
@@ -1116,11 +1227,11 @@ async fn handle_message(
                 .await?;
                 return Ok(());
             }
-            let first = host
-                .dictation_commands
-                .lock()
-                .await
-                .insert(format!("cancel:{}", cancel.idempotency_key));
+            let first = remember_command(
+                &host.dictation_commands,
+                format!("cancel:{}", cancel.idempotency_key),
+            )
+            .await;
             if first {
                 host.dictation_sink
                     .command(EVT_LINK_DICTATION_CANCEL, &cancel.command_id)
@@ -1142,6 +1253,14 @@ async fn handle_message(
                 final_text: None,
                 error_code: None,
             };
+            let mut active = host.active_dictation.lock().await;
+            if active
+                .as_ref()
+                .is_some_and(|(_, id)| id == &state.command_id)
+            {
+                *active = None;
+            }
+            drop(active);
             ws::write_text(
                 stream,
                 &serde_json::to_string(&state).map_err(|err| err.to_string())?,
@@ -1323,6 +1442,17 @@ mod tests {
         assert_eq!(records[0].device_id, "phone-1");
         assert_eq!(records[0].text, "hello");
         assert_eq!(records[0].route, "focused");
+    }
+
+    #[tokio::test]
+    async fn dictation_command_cache_deduplicates_and_stays_bounded() {
+        let cache = Mutex::new(HashMap::new());
+        assert!(remember_command(&cache, "start:a".to_string()).await);
+        assert!(!remember_command(&cache, "start:a".to_string()).await);
+        for index in 0..600 {
+            remember_command(&cache, format!("start:{index}")).await;
+        }
+        assert!(cache.lock().await.len() <= 512);
     }
 
     #[test]

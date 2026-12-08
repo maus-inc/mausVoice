@@ -4,10 +4,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -47,10 +45,8 @@ private data class TopDestination(
 )
 
 private val topDestinations = listOf(
-    TopDestination("home", "Home", Icons.Outlined.Home),
+    TopDestination("home", "Dictate", Icons.Outlined.Mic),
     TopDestination("history", "History", Icons.Outlined.History),
-    TopDestination("link", "Link", Icons.Outlined.Link),
-    TopDestination("sync", "Sync", Icons.Outlined.Sync),
     TopDestination("settings", "Settings", Icons.Outlined.Settings),
 )
 
@@ -59,8 +55,10 @@ fun MausVoiceApp(
     onStartDictation: () -> Unit,
     onStopDictation: () -> Unit,
     viewModel: AppViewModel = viewModel(),
+    startDestination: String = "home",
+    skipOnboarding: Boolean = false,
 ) {
-    if (!viewModel.onboardingDone) {
+    if (!viewModel.onboardingDone && !skipOnboarding) {
         OnboardingScreen(viewModel = viewModel, onFinished = { })
         return
     }
@@ -87,7 +85,7 @@ fun MausVoiceApp(
     ) { padding ->
         NavHost(
             navController = navController,
-            startDestination = "home",
+            startDestination = startDestination,
             modifier = Modifier.padding(padding),
         ) {
             composable("home") {
@@ -102,7 +100,7 @@ fun MausVoiceApp(
                 )
             }
             composable("history") {
-                HistoryScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
+                HistoryScreen(viewModel = viewModel)
             }
             composable("link") {
                 LinkScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
@@ -146,7 +144,10 @@ private fun MvBottomBar(
     val colors = mvColors()
     Column {
         HorizontalDivider(color = colors.hairline, thickness = 1.dp)
-        NavigationBar(containerColor = colors.level1, tonalElevation = 0.dp) {
+        NavigationBar(
+            containerColor = colors.level1,
+            tonalElevation = 0.dp,
+        ) {
             topDestinations.forEach { destination ->
                 val selected = currentRoute == destination.route
                 NavigationBarItem(
@@ -162,7 +163,7 @@ private fun MvBottomBar(
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = colors.textPrimary,
                         selectedTextColor = colors.textPrimary,
-                        indicatorColor = colors.level2,
+                        indicatorColor = colors.level1,
                         unselectedIconColor = colors.textSecondary,
                         unselectedTextColor = colors.textSecondary,
                     ),

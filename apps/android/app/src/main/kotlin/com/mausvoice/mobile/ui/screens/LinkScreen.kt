@@ -39,6 +39,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import com.mausvoice.mobile.core.DictationStateName
+import com.mausvoice.mobile.data.PairedDesktop
+import com.mausvoice.mobile.link.DiscoveredHost
 import com.mausvoice.mobile.link.LinkConnection
 import com.mausvoice.mobile.ui.components.MvCard
 import com.mausvoice.mobile.ui.components.MvDivider
@@ -58,6 +61,7 @@ import com.mausvoice.mobile.ui.viewmodel.AppViewModel
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.serialization.json.JsonPrimitive
 
 private val pairedFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy HH:mm")
     .withZone(ZoneId.systemDefault())
@@ -163,8 +167,8 @@ fun LinkScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                     MvTextButton(text = "Sync now", onClick = { viewModel.syncNow() })
                 }
                 MvToggleRow(
-                    title = "Desktop can insert text",
-                    subtitle = "Lets the paired desktop deliver a transcript into the focused field.",
+                    title = "Desktop can send text to this phone",
+                    subtitle = "Desktop-to-phone: insert a transcript into the focused field.",
                     checked = viewModel.remoteControlPrefs.allowTextDelivery,
                     onCheckedChange = {
                         viewModel.saveRemoteControl(
@@ -173,8 +177,8 @@ fun LinkScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                     },
                 )
                 MvToggleRow(
-                    title = "Desktop can read and change settings",
-                    subtitle = "Covers provider, language, style and overlay preferences.",
+                    title = "Desktop can change this phone's settings",
+                    subtitle = "Desktop-to-phone: language, style and overlay preferences.",
                     checked = viewModel.remoteControlPrefs.allowSettings,
                     onCheckedChange = {
                         viewModel.saveRemoteControl(
@@ -182,7 +186,56 @@ fun LinkScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                         )
                     },
                 )
-                MvTextButton(text = "Revoke this desktop", onClick = { showRevoke = true })
+                MvSectionLabel("Control the desktop")
+                Text(
+                    text = "Phone-to-desktop. These actions need the desktop's dictation.control and settings scopes. The desktop confirms every state change before this screen shows it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+                val remote = status.remoteDictation
+                val remoteActive = remote.state == DictationStateName.RECORDING ||
+                    remote.state == DictationStateName.TRANSCRIBING ||
+                    remote.state == DictationStateName.POST_PROCESSING ||
+                    remote.state == DictationStateName.INSERTING
+                val remoteBusy = remoteActive || remote.state == DictationStateName.PENDING
+                DetailRow("Desktop state", remoteStateLabel(remote.state))
+                remote.finalText?.takeIf { it.isNotBlank() }?.let {
+                    MvInlineNote("Desktop transcript: $it")
+                }
+                remote.error?.let { MvInlineNote(it) }
+                Row(horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
+                    MvTextButton(
+                        text = "Start dictation",
+                        enabled = status.connection is LinkConnection.Connected && !remoteBusy,
+                        onClick = { viewModel.startDesktopDictation() },
+                    )
+                    MvTextButton(
+                        text = "Stop",
+                        enabled = status.connection is LinkConnection.Connected && remoteActive,
+                        onClick = { viewModel.cancelDesktopDictation() },
+                    )
+                    MvTextButton(
+                        text = "Read settings",
+                        enabled = status.connection is LinkConnection.Connected &&
+                            !status.remoteSettingsPending,
+                        onClick = { viewModel.requestDesktopSettings() },
+                    )
+                }
+                val desktopIncognito = status.remoteSettings["dictation.incognito"] == "true"
+                MvToggleRow(
+                    title = "Desktop incognito",
+                    subtitle = "Changes the paired desktop setting. Read it first.",
+                    checked = desktopIncognito,
+                    enabled = status.connection is LinkConnection.Connected &&
+                        !status.remoteSettingsPending,
+                    onCheckedChange = { checked ->
+                        viewModel.updateDesktopSettings(
+                            mapOf("dictation.incognito" to JsonPrimitive(checked)),
+                        )
+                    },
+                )
+                status.remoteSettingsError?.let { MvInlineNote(it) }
+                MvTextButton(text = "Forget this pairing", onClick = { showRevoke = true })
             }
         }
 
@@ -234,7 +287,7 @@ fun LinkScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                     )
                     if (viewModel.pairingFingerprint != null) {
                         MvInlineNote(
-                            "Certificate ${viewModel.pairingFingerprint}. Check it matches the desktop before you approve.",
+                            "Certificate ${viewModel.pairingFingerprint}. Compare it with the fingerprint on the desktop Link screen. If they differ, forget the pairing.",
                         )
                     }
                     if (viewModel.pairingError != null) {
@@ -325,7 +378,7 @@ fun LinkScreen(viewModel: AppViewModel, onBack: () -> Unit) {
         MvCard {
             MvInlineNote("Pairing derives a proof from the PIN, so the PIN never crosses the network. The desktop certificate is pinned after pairing, and every later session must present the same fingerprint.")
             MvInlineNote("The desktop can ask this phone to start dictating. Android requires the phone to be visible for a microphone foreground service, so mausVoice posts a notification and starts only when you tap it.")
-            MvInlineNote("Revoking here forgets the credential on this phone. Revoke on the desktop too if you want to invalidate it for every client.")
+            MvInlineNote("Forgetting a pairing deletes the credential on this phone. It does not revoke the phone on the desktop. Open the desktop's Link settings to revoke this device there.")
         }
 
         if (status.lastError != null) {
@@ -348,14 +401,14 @@ fun LinkScreen(viewModel: AppViewModel, onBack: () -> Unit) {
     if (showRevoke) {
         AlertDialog(
             onDismissRequest = { showRevoke = false },
-            title = { Text("Revoke this desktop?") },
-            text = { Text("The pairing credential is deleted from this phone. You will need the PIN or QR code to pair again.") },
+            title = { Text("Forget this pairing?") },
+            text = { Text("This deletes the credential from this phone. It does not revoke the phone on the desktop. To do that, open the desktop's Link settings and revoke this device there.") },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.unpair()
                     showRevoke = false
                 }) {
-                    Text("Revoke", color = colors.destructive)
+                    Text("Forget", color = colors.destructive)
                 }
             },
             dismissButton = {
@@ -386,7 +439,19 @@ private fun DetailRow(label: String, value: String) {
 }
 
 private fun formatFingerprint(fingerprint: String): String =
-    fingerprint.uppercase().chunked(4).take(6).joinToString(" ")
+    fingerprint.uppercase().chunked(4).joinToString(" ")
+
+private fun remoteStateLabel(state: DictationStateName): String = when (state) {
+    DictationStateName.PENDING -> "Starting"
+    DictationStateName.IDLE -> "Idle"
+    DictationStateName.RECORDING -> "Recording"
+    DictationStateName.TRANSCRIBING -> "Transcribing"
+    DictationStateName.POST_PROCESSING -> "Polishing"
+    DictationStateName.INSERTING -> "Inserting"
+    DictationStateName.DONE -> "Done"
+    DictationStateName.CANCELLED -> "Cancelled"
+    DictationStateName.ERROR -> "Failed"
+}
 
 private fun formatInstant(value: String): String = runCatching {
     pairedFormatter.format(Instant.parse(value))

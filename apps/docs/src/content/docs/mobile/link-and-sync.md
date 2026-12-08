@@ -16,8 +16,8 @@ These flows are implemented on both sides:
 - Discovery over `_mausvoice._tcp` when port 5353 is free. Manual address entry still works when another responder owns that port.
 - Pinned TLS pairing with a one-time PIN and an HMAC-SHA256 proof.
 - Phone-to-desktop text delivery with idempotent event ids.
-- Sync record exchange for the groups listed below, using last-writer-wins or append-only merge per group. The host stores the records in `link_sync_records`. Projecting those records into the desktop dictionary, history and other application tables is not implemented, so treat desktop-side sync as incomplete.
-- Remote dictation start and cancel. The desktop runs the same recording path a hotkey uses.
+- Bidirectional sync for dictionary terms and replacement rules. The phone queues edits durably, the desktop projects them into `terms`, and desktop term edits flow back to the phone.
+- Remote dictation start and cancel. The desktop runs the same visible recording path a hotkey uses, and publishes `pending`, `recording`, `transcribing`, `inserting`, `done` or `error` for the command, or `cancelled` for a cancel. `post_processing` is reserved and unused in this build.
 - Settings reads and writes through the capability-scoped session.
 - Device rename and revocation from the desktop settings page.
 
@@ -33,13 +33,14 @@ The older desktop-to-desktop remote output feature still exists for compatibilit
 - Each paired device gets its own random credential and its own scope list.
 - Live sessions use WSS. Heartbeats, reconnect backoff and revocation are part of the protocol.
 - The desktop host is the authority for capabilities the phone asks for. The phone cannot grant itself a scope.
-- Incoming desktop actions are separate. Text delivery and settings stay off until the phone owner enables them on the Link screen. Remote dictation start stays denied until the desktop host exists.
+- Incoming desktop actions are separate. Text delivery and settings stay off until the phone owner enables them on the Link screen. Remote dictation start stays denied until the phone owner enables it there.
+- A PIN pairing shows the full certificate fingerprint on the phone. Compare it with the desktop Link screen after the desktop approves. A PIN cannot prove the host before the challenge, so a mismatch means you should forget the pairing. QR pairing also checks the fingerprint carried by the code.
 
 ## Sync groups
 
-The groups are `profile`, `preferences`, `providers`, `styles`, `dictionary`, `replacements`, `history`, `chat`, `usage`, `targets` and `agent`.
+The protocol defines eleven groups: `profile`, `preferences`, `providers`, `styles`, `dictionary`, `replacements`, `history`, `chat`, `usage`, `targets` and `agent`. Only `dictionary` and `replacements` have both a phone capture path and a desktop projection path in this build. `chat` has a phone capture path and an explicit opt-in toggle, and its records reach the desktop sync store but are not projected into desktop conversations. Every other group is deferred. The phone UI offers these three groups and leaves chat off until you enable it.
 
-`history`, `chat` and `usage` are append-only. The other groups use last-writer-wins with `(updatedAt, originDeviceId)`, and a deletion wins an exact tie. Every record carries a schema version, an origin sequence and a tombstone flag.
+`history`, `chat` and `usage` are append-only. The other groups use last-writer-wins with `(updatedAt, originDeviceId)`, and a deletion wins an exact tie. Every record carries a schema version, an origin sequence and a tombstone flag. The phone queue survives a restart, and its cursor is keyed by paired desktop and group.
 
 These stay local and never sync:
 

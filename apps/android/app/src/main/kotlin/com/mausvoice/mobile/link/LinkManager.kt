@@ -11,6 +11,10 @@ import android.net.Uri
 import androidx.core.app.NotificationCompat
 import com.mausvoice.mobile.R
 import com.mausvoice.mobile.core.DeviceRevoke
+import com.mausvoice.mobile.core.DictationCancel
+import com.mausvoice.mobile.core.DictationStart
+import com.mausvoice.mobile.core.DictationStateMessage
+import com.mausvoice.mobile.core.DictationStateName
 import com.mausvoice.mobile.core.LinkCapability
 import com.mausvoice.mobile.core.LinkCodec
 import com.mausvoice.mobile.core.LinkDevicePlatform
@@ -69,12 +73,25 @@ sealed interface LinkConnection {
     data class Failed(val message: String) : LinkConnection
 }
 
+data class RemoteCommandStatus(
+    val commandId: String? = null,
+    val state: DictationStateName = DictationStateName.IDLE,
+    val interimText: String? = null,
+    val finalText: String? = null,
+    val error: String? = null,
+)
+
 data class LinkStatus(
     val pairing: PairedDesktop? = null,
     val connection: LinkConnection = LinkConnection.Disconnected,
     val lastError: String? = null,
     val lastSyncAt: String? = null,
     val pendingChanges: Int = 0,
+    val remoteDictation: RemoteCommandStatus = RemoteCommandStatus(),
+    val remoteSettings: Map<String, String> = emptyMap(),
+    val remoteSettingsPending: Boolean = false,
+    val remoteSettingsError: String? = null,
+    val lastRejected: Int = 0,
 )
 
 class PairingRejectedException(
@@ -111,11 +128,14 @@ class LinkManager(
     @Volatile
     var remoteTextSink: ((String) -> Boolean)? = null
 
+    @Volatile
+    var recordProjector: ((SyncRecord) -> Unit)? = null
+
     fun start() {
         started = true
         suppressReconnect = false
         refresh()
-        if (credentials.currentPairing() != null && preferences.syncEnabled) connect()
+        if (credentials.currentPairing() != null) connect()
     }
 
     fun stop() {
@@ -170,6 +190,126 @@ class LinkManager(
         )
     }
 
+    fun startRemoteDictation(): Result<String> {
+        val active = connectedSession()
+            ?: return Result.failure(IllegalStateException("Connect to the desktop first."))
+        val commandId = UUID.randomUUID().toString()
+        active.send(
+            DictationStart(
+                messageId = UUID.randomUUID().toString(),
+                sentAt = Instant.now().toString(),
+                commandId = commandId,
+                idempotencyKey = UUID.randomUUID().toString(),
+            ),
+        )
+        mutableStatus.update {
+            it.copy(remoteDictation = RemoteCommandStatus(commandId = commandId))
+        }
+        awaitRemoteState(commandId)
+        return Result.success(commandId)
+    }
+
+    fun cancelRemoteDictation(): Result<Unit> {
+        val active = connectedSession()
+            ?: return Result.failure(IllegalStateException("Connect to the desktop first."))
+        val commandId = mutableStatus.value.remoteDictation.commandId
+            ?: return Result.failure(IllegalStateException("No desktop dictation is running."))
+        active.send(
+            DictationCancel(
+                messageId = UUID.randomUUID().toString(),
+                sentAt = Instant.now().toString(),
+                commandId = commandId,
+                idempotencyKey = UUID.randomUUID().toString(),
+            ),
+        )
+        return Result.success(Unit)
+    }
+
+    fun requestDesktopSettings(keys: List<String> = DESKTOP_SETTING_KEYS): Result<String> {
+        val active = connectedSession()
+            ?: return Result.failure(IllegalStateException("Connect to the desktop first."))
+        val requestId = UUID.randomUUID().toString()
+        active.send(
+            SettingsGet(
+                messageId = UUID.randomUUID().toString(),
+                sentAt = Instant.now().toString(),
+                requestId = requestId,
+                keys = keys,
+            ),
+        )
+        mutableStatus.update { it.copy(remoteSettingsPending = true, remoteSettingsError = null) }
+        awaitRemoteSettings()
+        return Result.success(requestId)
+    }
+
+    fun updateDesktopSettings(values: Map<String, JsonPrimitive>): Result<String> {
+        val active = connectedSession()
+            ?: return Result.failure(IllegalStateException("Connect to the desktop first."))
+        if (values.isEmpty()) return Result.failure(IllegalArgumentException("Nothing to update."))
+        val commandId = UUID.randomUUID().toString()
+        active.send(
+            SettingsUpdate(
+                messageId = UUID.randomUUID().toString(),
+                sentAt = Instant.now().toString(),
+                commandId = commandId,
+                idempotencyKey = UUID.randomUUID().toString(),
+                values = values,
+            ),
+        )
+        mutableStatus.update { it.copy(remoteSettingsPending = true, remoteSettingsError = null) }
+        awaitRemoteSettings()
+        return Result.success(commandId)
+    }
+
+    private fun awaitRemoteState(commandId: String) {
+        scope.launch {
+            delay(REMOTE_COMMAND_TIMEOUT_MS)
+            mutableStatus.update { status ->
+                val remote = status.remoteDictation
+                if (remote.commandId == commandId &&
+                    remote.state == DictationStateName.PENDING &&
+                    remote.error == null
+                ) {
+                    status.copy(
+                        remoteDictation = remote.copy(
+                            state = DictationStateName.ERROR,
+                            error = "The desktop did not confirm the command.",
+                        ),
+                    )
+                } else {
+                    status
+                }
+            }
+        }
+    }
+
+    private fun awaitRemoteSettings() {
+        scope.launch {
+            delay(REMOTE_COMMAND_TIMEOUT_MS)
+            mutableStatus.update {
+                if (it.remoteSettingsPending) {
+                    it.copy(
+                        remoteSettingsPending = false,
+                        remoteSettingsError = "The desktop did not answer the settings request.",
+                    )
+                } else {
+                    it
+                }
+            }
+        }
+    }
+
+    private fun cursorKey(group: SyncGroupId): String =
+        "${credentials.currentPairing()?.deviceId ?: "unpaired"}:${group.name.lowercase()}"
+
+    private fun isGroupEnabled(group: SyncGroupId): Boolean {
+        if (!preferences.syncEnabled) return false
+        return group.name.lowercase() in preferences.enabledSyncGroups()
+    }
+
+    private fun connectedSession(): LinkSession? =
+        session?.takeIf { mutableStatus.value.connection is LinkConnection.Connected }
+
     fun unpair() {
         suppressReconnect = true
         session?.close("unpaired")
@@ -179,12 +319,16 @@ class LinkManager(
         mutableStatus.value = LinkStatus(connection = LinkConnection.Disconnected)
     }
 
+    fun syncNowIfConnected() {
+        if (mutableStatus.value.connection is LinkConnection.Connected) syncNow()
+    }
+
     fun syncNow() {
         val current = session ?: return
         if (!preferences.syncEnabled) return
         val groups = preferences.enabledSyncGroups()
         scope.launch {
-            SyncGroupId.entries.forEach { group ->
+            SUPPORTED_SYNC_GROUPS.forEach { group ->
                 if (group.name.lowercase() !in groups) return@forEach
                 val pending = syncEngine.pending(group, 200)
                 if (pending.isNotEmpty()) {
@@ -207,7 +351,7 @@ class LinkManager(
                         sentAt = Instant.now().toString(),
                         requestId = UUID.randomUUID().toString(),
                         groupId = group,
-                        cursor = preferences.syncCursor(group.name.lowercase()),
+                        cursor = preferences.syncCursor(cursorKey(group)),
                         limit = 200,
                     ),
                 )
@@ -412,17 +556,21 @@ class LinkManager(
         when (message) {
             is SyncAck -> {
                 val batch = pendingBatches.remove(message.batchId) ?: return
-                syncEngine.acknowledge(batch)
+                val rejectedIds = message.rejectedIds.toSet()
+                syncEngine.acknowledge(batch.filterNot { it.id in rejectedIds })
                 mutableStatus.update {
                     it.copy(
                         lastSyncAt = Instant.now().toString(),
                         pendingChanges = offlineQueue.size(),
+                        lastRejected = message.rejected,
                     )
                 }
             }
             is SyncPage -> {
-                val result = syncEngine.applyIncoming(message.records)
-                preferences.setSyncCursor(message.groupId.name.lowercase(), message.nextCursor)
+                if (!isGroupEnabled(message.groupId)) return
+                val result = syncEngine.applyIncoming(message.records, message.groupId)
+                result.records.forEach { recordProjector?.invoke(it) }
+                preferences.setSyncCursor(cursorKey(message.groupId), message.nextCursor)
                 mutableStatus.update {
                     it.copy(
                         lastSyncAt = Instant.now().toString(),
@@ -441,14 +589,14 @@ class LinkManager(
                         ),
                     )
                 }
-                if (result.rejected > 0) {
-                    mutableStatus.update {
-                        it.copy(lastError = "${result.rejected} sync records were rejected by this phone.")
-                    }
+                mutableStatus.update {
+                    it.copy(lastRejected = result.rejected)
                 }
             }
             is SyncPush -> {
-                val result = syncEngine.applyIncoming(message.records)
+                if (!isGroupEnabled(message.groupId)) return
+                val result = syncEngine.applyIncoming(message.records, message.groupId)
+                result.records.forEach { recordProjector?.invoke(it) }
                 session?.send(
                     SyncAck(
                         messageId = UUID.randomUUID().toString(),
@@ -456,11 +604,35 @@ class LinkManager(
                         batchId = message.batchId,
                         applied = result.applied,
                         rejected = result.rejected,
+                        rejectedIds = message.records
+                            .filterNot { record ->
+                                record.groupId == message.groupId &&
+                                    result.records.any { it.id == record.id }
+                            }
+                            .map { it.id },
                         nextCursor = result.nextCursor,
                     ),
                 )
             }
             is TextDeliver -> handleRemoteText(message)
+            is DictationStateMessage -> mutableStatus.update {
+                it.copy(
+                    remoteDictation = RemoteCommandStatus(
+                        commandId = message.commandId,
+                        state = message.state,
+                        interimText = message.interimText,
+                        finalText = message.finalText,
+                        error = message.errorCode?.let { code -> "Desktop reported $code." },
+                    ),
+                )
+            }
+            is SettingsValue -> mutableStatus.update {
+                it.copy(
+                    remoteSettings = message.values.mapValues { (_, value) -> value.content },
+                    remoteSettingsPending = false,
+                    remoteSettingsError = null,
+                )
+            }
             is SettingsGet -> session?.send(settingsValue(message.requestId))
             is SettingsUpdate -> {
                 applySettings(message)
@@ -473,7 +645,16 @@ class LinkManager(
                 session = null
                 mutableStatus.update { it.copy(connection = LinkConnection.Disconnected) }
             }
-            is LinkError -> mutableStatus.update { it.copy(lastError = message.message) }
+            is LinkError -> mutableStatus.update {
+                val remote = it.remoteDictation
+                if (message.requestId == remote.commandId) {
+                    it.copy(remoteDictation = remote.copy(error = message.message))
+                } else if (it.remoteSettingsPending) {
+                    it.copy(remoteSettingsPending = false, remoteSettingsError = message.message)
+                } else {
+                    it.copy(lastError = message.message)
+                }
+            }
             else -> Unit
         }
     }
@@ -550,6 +731,21 @@ class LinkManager(
         val token = uri.getQueryParameter("token") ?: return null
         if (token.length < 32) return null
         return PairingPayload(host = host, port = port, fingerprint = fingerprint, token = token)
+    }
+
+    private companion object {
+        const val REMOTE_COMMAND_TIMEOUT_MS = 15_000L
+        val SUPPORTED_SYNC_GROUPS = setOf(
+            SyncGroupId.DICTIONARY,
+            SyncGroupId.REPLACEMENTS,
+            SyncGroupId.CHAT,
+        )
+        val DESKTOP_SETTING_KEYS = listOf(
+            "dictation.incognito",
+            "dictation.language",
+            "dictation.stylePrompt",
+            "overlay.enabled",
+        )
     }
 
     private data class PairingPayload(

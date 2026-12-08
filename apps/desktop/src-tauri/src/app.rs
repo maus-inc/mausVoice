@@ -983,6 +983,7 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
             crate::commands::link_host_start,
             crate::commands::link_host_stop,
             crate::commands::link_host_status,
+            crate::commands::link_publish_dictation_state,
             crate::commands::link_host_start_pairing,
             crate::commands::link_host_cancel_pairing,
             crate::commands::link_host_approve_pairing,

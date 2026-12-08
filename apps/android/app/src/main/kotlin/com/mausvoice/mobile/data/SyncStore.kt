@@ -10,15 +10,16 @@ interface SyncStore {
     fun list(group: SyncGroupId): List<SyncRecord>
     fun get(group: SyncGroupId, id: String): SyncRecord?
     fun put(record: SyncRecord)
+    fun putAll(records: List<SyncRecord>)
     fun lastOriginSeq(): Long
     fun setLastOriginSeq(seq: Long)
 }
 
 /**
  * Persists sync records as JSON in private preferences. A write is a single
- * preference commit, so a partial batch cannot leave a group half applied.
- * The store is intentionally a whole-document write for this initial release;
- * the record count is bounded by [MAX_RECORDS].
+ * document commit, so a partial batch cannot leave a group half applied.
+ * Records are never evicted, because dropping an unacknowledged record or a
+ * tombstone lets deleted data reappear on a peer.
  */
 class LocalSyncStore(context: Context) : SyncStore {
     private val prefs = context.getSharedPreferences("mausvoice_sync", Context.MODE_PRIVATE)
@@ -31,18 +32,13 @@ class LocalSyncStore(context: Context) : SyncStore {
     override fun get(group: SyncGroupId, id: String): SyncRecord? = load()[key(group, id)]
 
     @Synchronized
-    override fun put(record: SyncRecord) {
-        val records = load().toMutableMap()
-        records[key(record.groupId, record.id)] = record
-        val bounded = if (records.size <= MAX_RECORDS) {
-            records
-        } else {
-            records.entries
-                .sortedByDescending { it.value.updatedAt }
-                .take(MAX_RECORDS)
-                .associate { it.key to it.value }
-        }
-        persist(bounded)
+    override fun put(record: SyncRecord) = putAll(listOf(record))
+
+    @Synchronized
+    override fun putAll(records: List<SyncRecord>) {
+        val stored = load().toMutableMap()
+        records.forEach { stored[key(it.groupId, it.id)] = it }
+        persist(stored)
     }
 
     @Synchronized
@@ -50,7 +46,7 @@ class LocalSyncStore(context: Context) : SyncStore {
 
     @Synchronized
     override fun setLastOriginSeq(seq: Long) {
-        prefs.edit().putLong(KEY_LAST_SEQ, seq).apply()
+        prefs.edit().putLong(KEY_LAST_SEQ, seq).commit()
     }
 
     private fun load(): Map<Pair<SyncGroupId, String>, SyncRecord> {
@@ -66,7 +62,7 @@ class LocalSyncStore(context: Context) : SyncStore {
             ListSerializer(SyncRecord.serializer()),
             records.values.toList(),
         )
-        prefs.edit().putString(KEY_RECORDS, encoded).apply()
+        prefs.edit().putString(KEY_RECORDS, encoded).commit()
     }
 
     private fun key(group: SyncGroupId, id: String): Pair<SyncGroupId, String> = group to id
@@ -74,7 +70,6 @@ class LocalSyncStore(context: Context) : SyncStore {
     private companion object {
         const val KEY_RECORDS = "records"
         const val KEY_LAST_SEQ = "last_origin_seq"
-        const val MAX_RECORDS = 5_000
     }
 }
 
@@ -92,6 +87,11 @@ class InMemorySyncStore : SyncStore {
     @Synchronized
     override fun put(record: SyncRecord) {
         records[record.groupId to record.id] = record
+    }
+
+    @Synchronized
+    override fun putAll(records: List<SyncRecord>) {
+        records.forEach { this.records[it.groupId to it.id] = it }
     }
 
     @Synchronized

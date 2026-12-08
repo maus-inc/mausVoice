@@ -138,12 +138,19 @@ private val MvTypography = Typography(
         lineHeight = 18.sp,
         letterSpacing = 0.1.sp,
     ),
+    labelMedium = TextStyle(
+        fontFamily = Satoshi,
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.1.sp,
+    ),
     labelSmall = TextStyle(
         fontFamily = Satoshi,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 15.sp,
-        letterSpacing = 0.3.sp,
+        letterSpacing = 0.1.sp,
     ),
 )
 

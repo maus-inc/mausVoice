@@ -3,6 +3,9 @@ package com.mausvoice.mobile.data
 import android.content.Context
 import com.mausvoice.mobile.core.SyncGroupId
 import com.mausvoice.mobile.sync.SyncEngine
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -24,6 +27,8 @@ class DictionaryStore(
 ) {
     private val prefs = context.getSharedPreferences("mausvoice_dictionary", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
+    private val _entries = MutableStateFlow(all())
+    val entries: StateFlow<List<DictionaryEntry>> = _entries.asStateFlow()
 
     @Synchronized
     fun all(): List<DictionaryEntry> {
@@ -69,11 +74,22 @@ class DictionaryStore(
         prefs.edit().remove(KEY_ENTRIES).apply()
     }
 
+    @Synchronized
+    fun upsertFromSync(entry: DictionaryEntry) {
+        persist(all().filterNot { it.id == entry.id } + entry)
+    }
+
+    @Synchronized
+    fun removeFromSync(id: String) {
+        persist(all().filterNot { it.id == id })
+    }
+
     private fun persist(entries: List<DictionaryEntry>) {
         prefs.edit().putString(
             KEY_ENTRIES,
             json.encodeToString(ListSerializer(DictionaryEntry.serializer()), entries),
         ).apply()
+        _entries.value = entries
     }
 
     private companion object {

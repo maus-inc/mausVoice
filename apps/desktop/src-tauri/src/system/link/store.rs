@@ -266,21 +266,21 @@ impl LinkStore {
         &self,
         group_id: SyncGroupId,
         records: &[SyncRecord],
-    ) -> Result<(u32, u32), String> {
+    ) -> Result<(u32, Vec<String>), String> {
         let _write_guard = crate::db::local_data_write_gate::lock_local_data_write(None)
             .await
             .map_err(|error| error.to_string())?;
         let mut applied = 0;
-        let mut rejected = 0;
+        let mut rejected = Vec::new();
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         for record in records {
             if record.group_id != group_id || !is_valid_record(record) {
-                rejected += 1;
+                rejected.push(record.id.clone());
                 continue;
             }
             let projection = term_projection(group_id, record);
             if matches!(projection, TermProjection::Invalid) {
-                rejected += 1;
+                rejected.push(record.id.clone());
                 continue;
             }
             let existing = sqlx::query(
@@ -849,7 +849,7 @@ mod tests {
                 .apply_push(SyncGroupId::Dictionary, &[first.clone()])
                 .await
                 .unwrap(),
-            (1, 0)
+            (1, vec![])
         );
         let stale = record("one", "2025-01-01T00:00:00Z", true);
         store
@@ -883,7 +883,8 @@ mod tests {
             .apply_push(SyncGroupId::Dictionary, &[oversized, bad_schema, valid])
             .await
             .expect("push");
-        assert_eq!((applied, rejected), (1, 2));
+        assert_eq!(applied, 1);
+        assert_eq!(rejected, vec!["oversized", "bad-schema"]);
         let (records, _, _) = store
             .pull(SyncGroupId::Dictionary, None, 10)
             .await
@@ -945,14 +946,14 @@ mod tests {
                 .apply_push(SyncGroupId::Dictionary, &[dictionary])
                 .await
                 .unwrap(),
-            (1, 0)
+            (1, vec![])
         );
         assert_eq!(
             store
                 .apply_push(SyncGroupId::Replacements, &[replacement])
                 .await
                 .unwrap(),
-            (1, 0)
+            (1, vec![])
         );
         let terms = term_queries::fetch_terms(store.pool().clone())
             .await
@@ -1007,7 +1008,7 @@ mod tests {
                 .apply_push(SyncGroupId::Dictionary, &[invalid])
                 .await
                 .unwrap(),
-            (0, 1)
+            (0, vec!["invalid".to_string()])
         );
         let (records, _, _) = store.pull(SyncGroupId::Dictionary, None, 10).await.unwrap();
         assert!(records.is_empty());

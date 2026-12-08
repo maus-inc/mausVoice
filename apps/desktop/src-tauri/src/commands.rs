@@ -2778,6 +2778,31 @@ pub async fn link_host_status(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn link_publish_dictation_state(
+    command_id: String,
+    state: String,
+    link_state: State<'_, crate::state::LinkHostState>,
+) -> Result<(), String> {
+    let state = match state.as_str() {
+        "pending" => "pending",
+        "recording" => "recording",
+        "transcribing" => "transcribing",
+        "post_processing" => "post_processing",
+        "inserting" => "inserting",
+        "done" => "done",
+        "cancelled" => "cancelled",
+        "error" => "error",
+        other => return Err(format!("Unknown desktop dictation state: {other}")),
+    };
+    let guard = link_state.inner.lock().await;
+    let handle = guard
+        .as_ref()
+        .ok_or_else(|| "The Link host is not running".to_string())?;
+    handle.publish_dictation_state(&command_id, state).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn link_host_start_pairing(
     pin: Option<String>,
     state: State<'_, crate::state::LinkHostState>,

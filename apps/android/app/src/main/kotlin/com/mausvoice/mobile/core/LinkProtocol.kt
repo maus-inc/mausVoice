@@ -60,6 +60,7 @@ enum class LinkDevicePlatform {
 
 @Serializable
 enum class DictationStateName {
+    @SerialName("pending") PENDING,
     @SerialName("idle") IDLE,
     @SerialName("recording") RECORDING,
     @SerialName("transcribing") TRANSCRIBING,
@@ -331,6 +332,7 @@ data class SyncAck(
     val batchId: String,
     val applied: Int,
     val rejected: Int,
+    val rejectedIds: List<String> = emptyList(),
     val nextCursor: String?,
 ) : LinkMessage
 

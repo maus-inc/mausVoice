@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
+import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
 import com.mausvoice.mobile.core.DictationState
@@ -73,10 +74,21 @@ class OverlayController(
         layoutParams.x = target.first
         layoutParams.y = target.second
         if (params == null) {
-            runCatching { windowManager.addView(control, layoutParams) }
+            val attached = runCatching { windowManager.addView(control, layoutParams) }
+            if (attached.isFailure) {
+                Log.w(TAG, "Unable to attach the floating control", attached.exceptionOrNull())
+                view = null
+                return
+            }
             params = layoutParams
         } else {
-            runCatching { windowManager.updateViewLayout(control, layoutParams) }
+            val updated = runCatching { windowManager.updateViewLayout(control, layoutParams) }
+            if (updated.isFailure) {
+                Log.w(TAG, "Unable to move the floating control, reattaching", updated.exceptionOrNull())
+                runCatching { windowManager.removeView(control) }
+                view = null
+                params = null
+            }
         }
     }
 
@@ -163,6 +175,7 @@ class OverlayController(
     }
 
     private companion object {
+        const val TAG = "MausVoiceOverlay"
         const val KEY_CUSTOM = "custom"
         const val KEY_X = "x"
         const val KEY_Y = "y"

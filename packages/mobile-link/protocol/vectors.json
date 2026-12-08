@@ -331,9 +331,10 @@
         "batchId": "batch-1",
         "applied": 1,
         "rejected": 0,
+        "rejectedIds": [],
         "nextCursor": "cursor-2"
       },
-      "canonical": "{\"applied\":1,\"batchId\":\"batch-1\",\"kind\":\"sync.ack\",\"messageId\":\"m-18\",\"nextCursor\":\"cursor-2\",\"protocolVersion\":2,\"rejected\":0,\"sentAt\":\"2026-12-07T10:00:00.000Z\"}"
+      "canonical": "{\"applied\":1,\"batchId\":\"batch-1\",\"kind\":\"sync.ack\",\"messageId\":\"m-18\",\"nextCursor\":\"cursor-2\",\"protocolVersion\":2,\"rejected\":0,\"rejectedIds\":[],\"sentAt\":\"2026-12-07T10:00:00.000Z\"}"
     },
     {
       "name": "device.revoke-19",

@@ -22,6 +22,7 @@ data class ApplyResult(
     val applied: Int,
     val rejected: Int,
     val nextCursor: String?,
+    val records: List<SyncRecord> = emptyList(),
 )
 
 /**
@@ -36,6 +37,9 @@ class SyncEngine(
     private val deviceId: String,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    var onLocalChange: (() -> Unit)? = null
+
+    @Synchronized
     fun recordLocal(
         group: SyncGroupId,
         id: String,
@@ -58,36 +62,55 @@ class SyncEngine(
         val merged = SyncMerge.resolve(store.get(group, id), record, SyncGroupPolicies.policyFor(group))
         store.put(merged)
         queue.enqueue(merged)
+        onLocalChange?.invoke()
         return merged
     }
 
     fun deleteLocal(group: SyncGroupId, id: String): SyncRecord =
         recordLocal(group, id, JsonNull, deleted = true)
 
-    fun applyIncoming(records: List<SyncRecord>): ApplyResult {
+    @Synchronized
+    fun applyIncoming(
+        records: List<SyncRecord>,
+        expectedGroup: SyncGroupId? = null,
+    ): ApplyResult {
         var applied = 0
         var rejected = 0
         var cursor: String? = null
+        val appliedRecords = mutableListOf<SyncRecord>()
+        val pending = mutableMapOf<Pair<SyncGroupId, String>, SyncRecord>()
         records.forEach { record ->
+            if (expectedGroup != null && record.groupId != expectedGroup) {
+                rejected += 1
+                return@forEach
+            }
             val validation = validate(record)
             if (validation != null) {
                 rejected += 1
                 return@forEach
             }
+            val key = record.groupId to record.id
             val merged = SyncMerge.resolve(
-                store.get(record.groupId, record.id),
+                pending[key] ?: store.get(record.groupId, record.id),
                 record,
                 SyncGroupPolicies.policyFor(record.groupId),
             )
-            store.put(merged)
+            pending[key] = merged
+            appliedRecords += merged
             applied += 1
             if (cursor == null || merged.updatedAt > cursor) cursor = merged.updatedAt
         }
-        return ApplyResult(applied = applied, rejected = rejected, nextCursor = cursor)
+        store.putAll(pending.values.toList())
+        return ApplyResult(
+            applied = applied,
+            rejected = rejected,
+            nextCursor = cursor,
+            records = appliedRecords,
+        )
     }
 
     fun pending(group: SyncGroupId, limit: Int): List<SyncRecord> =
-        queue.peek(limit).filter { it.groupId == group }
+        queue.peekGroup(group, limit)
 
     fun acknowledge(records: List<SyncRecord>) = queue.acknowledge(records)
 

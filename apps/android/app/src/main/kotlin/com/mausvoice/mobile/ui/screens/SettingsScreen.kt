@@ -6,10 +6,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Adjust
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
@@ -18,10 +19,9 @@ import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,11 +38,11 @@ import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvScreen
 import com.mausvoice.mobile.ui.components.MvSectionLabel
 import com.mausvoice.mobile.ui.components.MvSettingsRow
+import com.mausvoice.mobile.ui.components.MvSliderRow
 import com.mausvoice.mobile.ui.components.MvToggleRow
 import com.mausvoice.mobile.ui.theme.MvSpacing
 import com.mausvoice.mobile.ui.theme.mvColors
 import com.mausvoice.mobile.ui.viewmodel.AppViewModel
-import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
@@ -77,8 +77,8 @@ fun SettingsScreen(
                 )
                 MvDivider()
                 MvSettingsRow(
-                    title = "Personal dictionary",
-                    subtitle = "${viewModel.dictionaryCount()} entries",
+                    title = "Dictionary and replacements",
+                    subtitle = "${viewModel.dictionaryCount()} words · ${viewModel.replacementCount()} rules",
                     icon = Icons.Outlined.Book,
                     onClick = { onNavigate("dictionary") },
                 )
@@ -105,58 +105,26 @@ fun SettingsScreen(
                     icon = Icons.Outlined.Tune,
                 )
                 MvDivider()
-                Column(modifier = Modifier.padding(horizontal = MvSpacing.lg, vertical = MvSpacing.sm)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("Size", style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary)
-                        Text(
-                            "${overlay.sizeDp} dp",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
-                        )
-                    }
-                    Slider(
-                        value = overlay.sizeDp.toFloat(),
-                        onValueChange = {
-                            viewModel.saveOverlay(overlay.copy(sizeDp = it.roundToInt()))
-                        },
-                        valueRange = 44f..72f,
-                        steps = 6,
-                        colors = SliderDefaults.colors(
-                            thumbColor = colors.textPrimary,
-                            activeTrackColor = colors.accent,
-                            inactiveTrackColor = colors.level3,
-                        ),
-                    )
-                }
+                MvSliderRow(
+                    title = "Size",
+                    valueText = "${overlay.sizeDp} dp",
+                    value = overlay.sizeDp.toFloat(),
+                    onValueChange = {
+                        viewModel.saveOverlay(overlay.copy(sizeDp = it.toInt()))
+                    },
+                    valueRange = 44f..72f,
+                    steps = 6,
+                )
                 MvDivider()
-                Column(modifier = Modifier.padding(horizontal = MvSpacing.lg, vertical = MvSpacing.sm)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("Opacity", style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary)
-                        Text(
-                            "${(overlay.opacity * 100).roundToInt()}%",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
-                        )
-                    }
-                    Slider(
-                        value = overlay.opacity,
-                        onValueChange = {
-                            viewModel.saveOverlay(overlay.copy(opacity = it))
-                        },
-                        valueRange = 0.4f..1f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = colors.textPrimary,
-                            activeTrackColor = colors.accent,
-                            inactiveTrackColor = colors.level3,
-                        ),
-                    )
-                }
+                MvSliderRow(
+                    title = "Opacity",
+                    valueText = "${(overlay.opacity * 100).toInt()}%",
+                    value = overlay.opacity,
+                    onValueChange = {
+                        viewModel.saveOverlay(overlay.copy(opacity = it))
+                    },
+                    valueRange = 0.4f..1f,
+                )
                 MvDivider()
                 MvToggleRow(
                     title = "Idle dot",
@@ -165,7 +133,9 @@ fun SettingsScreen(
                     onCheckedChange = {
                         viewModel.saveOverlay(overlay.copy(idleDotEnabled = it))
                     },
+                    icon = Icons.Outlined.Adjust,
                 )
+                MvDivider()
                 MvToggleRow(
                     title = "Hide when the keyboard closes",
                     subtitle = "Keeps the control out of the way for hardware keyboards",
@@ -173,6 +143,7 @@ fun SettingsScreen(
                     onCheckedChange = {
                         viewModel.saveOverlay(overlay.copy(hideWhenKeyboardClosed = it))
                     },
+                    icon = Icons.Outlined.KeyboardHide,
                 )
             }
         }
@@ -216,6 +187,7 @@ fun SettingsScreen(
                     onCheckedChange = {
                         viewModel.saveDictation(dictation.copy(reviewBeforeInsert = it))
                     },
+                    icon = Icons.Outlined.Visibility,
                 )
                 MvDivider()
                 MvSettingsRow(
@@ -247,19 +219,20 @@ fun SettingsScreen(
             }
         }
 
-        MvCard {
-            Row(horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-                Text(
-                    "mausVoice for Android",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.textPrimary,
-                )
-            }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             Text(
-                "Version 0.1.0. Your keyboard stays yours: this app never becomes a system keyboard.",
-                style = MaterialTheme.typography.bodySmall,
+                "mausVoice for Android",
+                style = MaterialTheme.typography.labelMedium,
                 color = colors.textSecondary,
+            )
+            Text(
+                "Version 0.1.0. Your keyboard stays yours.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textDisabled,
             )
         }
     }

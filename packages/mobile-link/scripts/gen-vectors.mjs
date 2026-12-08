@@ -147,6 +147,7 @@ const messages = [
     batchId: "batch-1",
     applied: 1,
     rejected: 0,
+    rejectedIds: [],
     nextCursor: "cursor-2",
   }),
   envelope("device.revoke", "m-19", {

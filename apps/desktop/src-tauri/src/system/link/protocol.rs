@@ -368,6 +368,8 @@ pub struct SyncAck {
     pub batch_id: String,
     pub applied: u32,
     pub rejected: u32,
+    #[serde(default)]
+    pub rejected_ids: Vec<String>,
     pub next_cursor: Option<String>,
 }
 

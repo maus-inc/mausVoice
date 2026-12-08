@@ -3,7 +3,6 @@ package com.mausvoice.mobile.ui.viewmodel
 import android.app.Application
 import android.content.Context
 import android.os.PowerManager
-import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +64,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var chatError by mutableStateOf<String?>(null)
         private set
+
+    init {
+        viewModelScope.launch {
+            container.history.entries.collect { history = it }
+        }
+        viewModelScope.launch {
+            container.dictionary.entries.collect { dictionary = it }
+        }
+        viewModelScope.launch {
+            container.replacements.rules.collect { replacements = it }
+        }
+        viewModelScope.launch {
+            container.chat.messages.collect { chatMessages = it }
+        }
+    }
 
     val deviceName: String get() = container.identity.deviceName
     val deviceId: String get() = container.identity.deviceId
@@ -128,13 +142,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun updateSyncEnabled(enabled: Boolean) {
         container.preferences.syncEnabled = enabled
         syncEnabled = enabled
-        if (enabled) container.linkManager.start() else container.linkManager.stop()
+        if (enabled) container.linkManager.start() else container.linkManager.refresh()
     }
 
     fun saveRemoteControl(prefs: RemoteControlPreferences) {
         container.preferences.updateRemoteControl(prefs)
         remoteControlPrefs = prefs
     }
+
+    fun startDesktopDictation(): Result<String> = container.linkManager.startRemoteDictation()
+
+    fun cancelDesktopDictation(): Result<Unit> = container.linkManager.cancelRemoteDictation()
+
+    fun requestDesktopSettings(): Result<String> = container.linkManager.requestDesktopSettings()
+
+    fun updateDesktopSettings(values: Map<String, kotlinx.serialization.json.JsonPrimitive>): Result<String> =
+        container.linkManager.updateDesktopSettings(values)
 
     fun setSyncGroup(group: String, enabled: Boolean) {
         container.preferences.setSyncGroup(group, enabled)
@@ -238,9 +261,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK,
         ).any { it.id == expected || it.id.contains("MausVoiceAccessibilityService") }
     }
-
-    fun canDrawOverlays(): Boolean =
-        Settings.canDrawOverlays(getApplication<Application>())
 
     fun ignoringBatteryOptimizations(): Boolean {
         val power = getApplication<Application>().getSystemService(Context.POWER_SERVICE) as PowerManager

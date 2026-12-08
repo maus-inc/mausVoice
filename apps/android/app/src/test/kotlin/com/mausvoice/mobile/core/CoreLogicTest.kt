@@ -563,3 +563,133 @@ class RemoteControlPolicyTest {
         assertFalse(RemoteControlPolicy.allows(unknown, RemoteControlConsent(), syncEnabled = true))
     }
 }
+
+class OfflineQueuePersistenceTest {
+    private class MemoryStore : OfflineQueueStore {
+        var records: List<SyncRecord> = emptyList()
+        override fun load(): List<SyncRecord> = records
+        override fun save(records: List<SyncRecord>) {
+            this.records = records
+        }
+    }
+
+    private fun record(id: String) = SyncRecord(
+        groupId = SyncGroupId.DICTIONARY,
+        schemaVersion = 1,
+        id = id,
+        originDeviceId = "phone",
+        originSeq = 1,
+        updatedAt = "2026-01-01T00:00:00.000Z",
+        deleted = false,
+        deletionSeq = null,
+        payload = JsonPrimitive("term"),
+    )
+
+    @Test
+    fun queuedChangesSurviveARestart() {
+        val store = MemoryStore()
+        val queue = OfflineChangeQueue(store = store)
+        queue.enqueue(record("term-1"))
+        val reloaded = OfflineChangeQueue(store = store)
+        assertEquals(1, reloaded.size())
+        assertEquals("term-1", reloaded.peek(10).single().id)
+    }
+
+    @Test
+    fun acknowledgedChangesDoNotReturnAfterARestart() {
+        val store = MemoryStore()
+        val queue = OfflineChangeQueue(store = store)
+        val record = record("term-2")
+        queue.enqueue(record)
+        queue.acknowledge(listOf(record))
+        val reloaded = OfflineChangeQueue(store = store)
+        assertEquals(0, reloaded.size())
+    }
+
+    @Test
+    fun oneGroupCannotStarveAnother() {
+        val queue = OfflineChangeQueue()
+        repeat(10) { queue.enqueue(record("dictionary-$it")) }
+        val replacement = SyncMergeTestRecord.replacement("replacement-1")
+        queue.enqueue(replacement)
+        assertEquals(1, queue.peekGroup(SyncGroupId.REPLACEMENTS, 5).size)
+    }
+}
+
+private object SyncMergeTestRecord {
+    fun replacement(id: String) = SyncRecord(
+        groupId = SyncGroupId.REPLACEMENTS,
+        schemaVersion = 1,
+        id = id,
+        originDeviceId = "phone",
+        originSeq = 1,
+        updatedAt = "2026-01-01T00:00:00.000Z",
+        deleted = false,
+        deletionSeq = null,
+        payload = JsonPrimitive("rule"),
+    )
+}
+
+class SyncSequenceTest {
+    @Test
+    fun localChangesGetDistinctIncreasingSequences() {
+        val engine = com.mausvoice.mobile.sync.SyncEngine(
+            com.mausvoice.mobile.data.InMemorySyncStore(),
+            OfflineChangeQueue(),
+            "phone",
+        )
+        val first = engine.recordLocal(SyncGroupId.DICTIONARY, "a", JsonPrimitive("a"))
+        val second = engine.recordLocal(SyncGroupId.DICTIONARY, "b", JsonPrimitive("b"))
+        assertEquals(1, first.originSeq)
+        assertEquals(2, second.originSeq)
+    }
+}
+
+class SyncIncomingValidationTest {
+    private fun record(group: SyncGroupId, id: String) = SyncRecord(
+        groupId = group,
+        schemaVersion = 1,
+        id = id,
+        originDeviceId = "desktop",
+        originSeq = 1,
+        updatedAt = "2026-01-01T00:00:00.000Z",
+        deleted = false,
+        deletionSeq = null,
+        payload = JsonPrimitive("value"),
+    )
+
+    @Test
+    fun recordsFromAnotherGroupAreRejected() {
+        val store = com.mausvoice.mobile.data.InMemorySyncStore()
+        val engine = com.mausvoice.mobile.sync.SyncEngine(
+            store,
+            OfflineChangeQueue(),
+            "phone",
+        )
+        val result = engine.applyIncoming(
+            listOf(record(SyncGroupId.HISTORY, "history-1")),
+            SyncGroupId.DICTIONARY,
+        )
+        assertEquals(0, result.applied)
+        assertEquals(1, result.rejected)
+        assertEquals(null, store.get(SyncGroupId.HISTORY, "history-1"))
+    }
+
+    @Test
+    fun aBatchAppliesEveryRecordInOneCommit() {
+        val store = com.mausvoice.mobile.data.InMemorySyncStore()
+        val engine = com.mausvoice.mobile.sync.SyncEngine(
+            store,
+            OfflineChangeQueue(),
+            "phone",
+        )
+        val records = listOf(
+            record(SyncGroupId.DICTIONARY, "one"),
+            record(SyncGroupId.DICTIONARY, "two"),
+        )
+        val result = engine.applyIncoming(records, SyncGroupId.DICTIONARY)
+        assertEquals(2, result.applied)
+        assertEquals(0, result.rejected)
+        assertEquals(2, store.list(SyncGroupId.DICTIONARY).size)
+    }
+}

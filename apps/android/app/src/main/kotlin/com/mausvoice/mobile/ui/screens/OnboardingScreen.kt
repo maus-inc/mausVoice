@@ -1,20 +1,39 @@
 package com.mausvoice.mobile.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Accessibility
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,8 +46,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.mausvoice.mobile.ui.components.MvAccessibilityDisclosureDialog
+import com.mausvoice.mobile.ui.components.MvGroup
 import com.mausvoice.mobile.ui.components.MvPrimaryButton
 import com.mausvoice.mobile.ui.components.MvTextButton
 import com.mausvoice.mobile.ui.theme.MvSpacing
@@ -44,90 +67,80 @@ fun OnboardingScreen(
     val context = LocalContext.current
     var step by remember { mutableIntStateOf(0) }
     var showAccessibilityDisclosure by remember { mutableStateOf(false) }
-
-    val title = when (step) {
-        0 -> "Your keyboard stays yours"
-        1 -> "Two permissions, both explained"
-        else -> "Bring your desktop along"
+    var microphoneGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
     }
-    val body = when (step) {
-        0 -> "mausVoice never becomes or replaces your keyboard. When you focus a text field, a small floating control appears beside it. Your keyboard keeps working exactly as it does today."
-        1 -> "The microphone is used only while you record, and a visible notification shows when it is on. The accessibility service is used only to show the floating control and to insert text into the field you are editing. It does not read your keystrokes or other screen content."
-        else -> "Pair with the mausVoice desktop app to sync history, dictionary, styles and chat, and to let the desktop ask this phone to start dictating. Pairing uses a PIN or QR code and pins the desktop certificate."
-    }
+    val microphoneRequest = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> microphoneGranted = granted }
+    val accessibilityGranted = viewModel.accessibilityEnabled()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.level0)
-            .padding(horizontal = MvSpacing.xl, vertical = MvSpacing.xxl),
+            .safeDrawingPadding()
+            .padding(horizontal = MvSpacing.xl, vertical = MvSpacing.xl),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.xl)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-                repeat(3) { index ->
-                    Box(
-                        modifier = Modifier
-                            .size(if (index == step) 22.dp else 7.dp)
-                            .height(7.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (index <= step) colors.textPrimary else colors.level3,
-                            ),
-                    )
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "mausVoice",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary,
+                )
+                StepProgress(step = step)
             }
-            Text(
-                text = "mausVoice",
-                style = MaterialTheme.typography.labelLarge,
-                color = colors.textSecondary,
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.displayLarge,
-                color = colors.textPrimary,
-            )
-            Text(
-                text = body,
-                style = MaterialTheme.typography.bodyLarge,
-                color = colors.textSecondary,
-            )
-            if (step == 1) {
-                Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
-                    PermissionLine(
-                        title = "Microphone",
-                        granted = viewModel.dictationPrefs.providerId.isNotBlank(),
-                        body = "Only while recording",
-                    )
-                    PermissionLine(
-                        title = "Accessibility service",
-                        granted = viewModel.accessibilityEnabled(),
-                        body = "Only for the floating control and insertion",
-                    )
-                }
-            }
-            if (step == 2) {
-                Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
+            Crossfade(
+                targetState = step,
+                animationSpec = tween(durationMillis = 180),
+                label = "onboarding-step",
+            ) { current ->
+                Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.xl)) {
                     Text(
-                        "This step is optional. You can dictate without a desktop and pair later from Settings.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
+                        text = titleFor(current),
+                        style = MaterialTheme.typography.displayLarge,
+                        color = colors.textPrimary,
                     )
                     Text(
-                        "Device name: ${viewModel.deviceName}",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = bodyFor(current),
+                        style = MaterialTheme.typography.bodyLarge,
                         color = colors.textSecondary,
                     )
+                    when (current) {
+                        0 -> KeyboardDiagram()
+                        1 -> PermissionsPanel(
+                            microphoneGranted = microphoneGranted,
+                            accessibilityGranted = accessibilityGranted,
+                        )
+                        else -> DesktopDiagram(deviceName = viewModel.deviceName)
+                    }
                 }
             }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(MvSpacing.sm)) {
             if (step == 1) {
-                MvTextButton(
-                    text = "Open accessibility settings",
-                    onClick = { showAccessibilityDisclosure = true },
-                )
+                if (!microphoneGranted) {
+                    MvTextButton(
+                        text = "Allow microphone",
+                        onClick = { microphoneRequest.launch(Manifest.permission.RECORD_AUDIO) },
+                    )
+                }
+                if (!accessibilityGranted) {
+                    MvTextButton(
+                        text = "Open accessibility settings",
+                        onClick = { showAccessibilityDisclosure = true },
+                    )
+                }
             }
             MvPrimaryButton(
                 text = if (step == 2) "Start using mausVoice" else "Continue",
@@ -142,14 +155,13 @@ fun OnboardingScreen(
             )
             if (step < 2) {
                 MvTextButton(
-                    text = "Skip setup",
+                    text = "Set up later",
                     onClick = {
                         viewModel.completeOnboarding()
                         onFinished()
                     },
                 )
             }
-            Spacer(modifier = Modifier.height(MvSpacing.xs))
         }
     }
 
@@ -168,20 +180,216 @@ fun OnboardingScreen(
 }
 
 @Composable
-private fun PermissionLine(title: String, granted: Boolean, body: String) {
+private fun StepProgress(step: Int) {
+    val colors = mvColors()
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        repeat(3) { index ->
+            Box(
+                modifier = Modifier
+                    .width(if (index == step) 22.dp else 8.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(if (index <= step) colors.textPrimary else colors.level3),
+            )
+        }
+    }
+}
+
+@Composable
+private fun KeyboardDiagram() {
+    val colors = mvColors()
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = colors.level1,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, colors.hairline),
+    ) {
+        Column(
+            modifier = Modifier.padding(MvSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MvSpacing.md),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    color = colors.level2,
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.72f)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(colors.textDisabled),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.48f)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(colors.textDisabled),
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier.size(44.dp),
+                    color = colors.textPrimary,
+                    shape = CircleShape,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Mic,
+                            contentDescription = null,
+                            tint = colors.onAccent,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                repeat(2) { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        repeat(8) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(22.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(colors.level2),
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                text = "Your installed keyboard",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PermissionsPanel(microphoneGranted: Boolean, accessibilityGranted: Boolean) {
+    MvGroup {
+        PermissionLine(
+            title = "Microphone",
+            body = "Only while you record",
+            granted = microphoneGranted,
+            icon = Icons.Outlined.Mic,
+        )
+        PermissionLine(
+            title = "Accessibility service",
+            body = "Only for the floating control and insertion",
+            granted = accessibilityGranted,
+            icon = Icons.Outlined.Accessibility,
+        )
+    }
+}
+
+@Composable
+private fun DesktopDiagram(deviceName: String) {
+    val colors = mvColors()
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = colors.level1,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, colors.hairline),
+    ) {
+        Column(
+            modifier = Modifier.padding(MvSpacing.xl),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(MvSpacing.md),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(MvSpacing.lg),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DeviceMark(icon = Icons.Outlined.PhoneAndroid, label = "This phone")
+                Icon(
+                    imageVector = Icons.Outlined.Link,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+                DeviceMark(icon = Icons.Outlined.DesktopWindows, label = "Desktop")
+            }
+            Text(
+                text = "Device name: $deviceName",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "Pinned certificate, per-device credential, local network only.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeviceMark(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String) {
+    val colors = mvColors()
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(MvSpacing.xs),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = colors.textPrimary,
+            modifier = Modifier.size(28.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun PermissionLine(
+    title: String,
+    granted: Boolean,
+    body: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+) {
     val colors = mvColors()
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(MvSpacing.sm),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = MvSpacing.lg, vertical = MvSpacing.md),
+        horizontalArrangement = Arrangement.spacedBy(MvSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(if (granted) colors.textPrimary else colors.textDisabled),
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = colors.textSecondary,
+            modifier = Modifier.size(22.dp),
         )
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
@@ -194,5 +402,27 @@ private fun PermissionLine(title: String, granted: Boolean, body: String) {
                 color = colors.textSecondary,
             )
         }
+        Icon(
+            imageVector = if (granted) {
+                Icons.Outlined.CheckCircle
+            } else {
+                Icons.Outlined.RadioButtonUnchecked
+            },
+            contentDescription = if (granted) "Allowed" else "Not allowed",
+            tint = if (granted) colors.textPrimary else colors.textDisabled,
+            modifier = Modifier.size(20.dp),
+        )
     }
+}
+
+private fun titleFor(step: Int): String = when (step) {
+    0 -> "Your keyboard stays yours."
+    1 -> "Two permissions, one purpose each."
+    else -> "Bring your desktop along."
+}
+
+private fun bodyFor(step: Int): String = when (step) {
+    0 -> "mausVoice adds a floating control beside the field you are editing. It never becomes your keyboard or changes your input method."
+    1 -> "The microphone runs only while you record. The accessibility service only finds the focused field and inserts the text you approve."
+    else -> "Pair once to sync history, dictionary and styles, and to let the desktop ask this phone to dictate."
 }

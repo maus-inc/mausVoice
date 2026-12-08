@@ -135,6 +135,5 @@ fun DiagnosticsScreen(viewModel: AppViewModel, onBack: () -> Unit) {
             )
         }
 
-        MvInlineNote("If a gate or capture cannot run on a device, report the exact command and the reason rather than claiming it passed.")
     }
 }

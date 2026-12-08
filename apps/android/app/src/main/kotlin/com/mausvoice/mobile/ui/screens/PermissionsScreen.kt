@@ -17,7 +17,6 @@ import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -74,7 +73,6 @@ fun PermissionsScreen(viewModel: AppViewModel, onBack: () -> Unit) {
         }
     }
     val accessibility = remember(refresh) { viewModel.accessibilityEnabled() }
-    val overlays = remember(refresh) { viewModel.canDrawOverlays() }
     val battery = remember(refresh) { viewModel.ignoringBatteryOptimizations() }
 
     val microphoneRequest = rememberLauncherForActivityResult(
@@ -139,36 +137,24 @@ fun PermissionsScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                     }
                 },
             )
-            MvSettingsRow(
-                title = "Display over other apps",
-                subtitle = "Fallback overlay for diagnostics and manual placement",
-                icon = Icons.Outlined.Tune,
-                trailing = { MvStatusPill(if (overlays) "On" else "Off", overlays) },
-                onClick = {
-                    context.startActivity(
-                        Intent(
-                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:${context.packageName}"),
-                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
-                },
-            )
         }
 
         MvSectionLabel("Reliability")
         MvGroup {
             MvSettingsRow(
-                title = "Battery optimisation",
-                subtitle = "Keep the link alive while the phone is idle",
+                title = "Unrestricted background",
+                subtitle = "Optional. Keeps the desktop link alive when the phone is idle.",
                 icon = Icons.Outlined.BatteryChargingFull,
-                trailing = { MvStatusPill(if (battery) "Off" else "On", battery) },
+                trailing = { MvStatusPill(if (battery) "On" else "Off", battery) },
                 onClick = {
-                    context.startActivity(
-                        Intent(
-                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                            Uri.parse("package:${context.packageName}"),
-                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
+                    if (!battery) {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:${context.packageName}"),
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
                 },
             )
             MvSettingsRow(
@@ -179,7 +165,7 @@ fun PermissionsScreen(viewModel: AppViewModel, onBack: () -> Unit) {
             )
         }
 
-        MvInlineNote("mausVoice does not request contacts, location, camera or broad storage access. The accessibility service is limited to focus and selection events, and it reads only the focused field.")
+        MvInlineNote("mausVoice does not request contacts, location or broad storage access. Camera access is used only when you scan a pairing code. The accessibility service watches focus, selection and window changes, and it reads the focused field only when you finish a take.")
         MvInlineNote("The floating control uses an accessibility overlay, not a replacement keyboard. Your installed keyboard stays the input method.")
         Column(modifier = Modifier.padding(top = MvSpacing.sm)) {
             Text(

@@ -77,7 +77,14 @@ class DictationService : Service() {
     }
 
     private fun startDictation() {
-        if (machine.state is DictationState.Recording) return
+        val state = machine.state
+        if (state !is DictationState.Idle &&
+            state !is DictationState.Done &&
+            state !is DictationState.Cancelled &&
+            state !is DictationState.Error
+        ) {
+            return
+        }
         getSystemService(NotificationManager::class.java)?.cancel(REVIEW_NOTIFICATION_ID)
         val permissionGranted = ContextCompat.checkSelfPermission(
             this,
@@ -146,7 +153,7 @@ class DictationService : Service() {
             audioFile = file,
             model = prefs.transcriptionModel,
             language = prefs.language,
-            prompt = prefs.stylePrompt,
+            prompt = dictionaryPrompt(),
         )
         val transcription = container().provider.transcribe(request, prefs.baseUrl, apiKey)
         if (transcription is TranscriptionResult.Failure) {
@@ -218,6 +225,16 @@ class DictationService : Service() {
             ),
         )
         finish(file)
+    }
+
+    private fun dictionaryPrompt(): String {
+        val terms = container().dictionary.all()
+            .flatMap { entry -> listOf(entry.term, entry.replacement) }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(50)
+        return terms.joinToString(", ")
     }
 
     private fun cancel() {

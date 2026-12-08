@@ -225,3 +225,37 @@ describe("reconnect backoff", () => {
     }
   });
 });
+
+describe("sync acknowledgement", () => {
+  it("carries the rejected record ids", () => {
+    const decoded = decodeMessage({
+      kind: "sync.ack",
+      protocolVersion: LINK_PROTOCOL_VERSION,
+      messageId: "m-ack",
+      sentAt: "2026-01-01T00:00:00.000Z",
+      batchId: "batch-1",
+      applied: 2,
+      rejected: 1,
+      rejectedIds: ["bad-1"],
+      nextCursor: null,
+    });
+    expect(decoded.kind).toBe("sync.ack");
+    if (decoded.kind !== "sync.ack") throw new Error("wrong kind");
+    expect(decoded.rejectedIds).toEqual(["bad-1"]);
+  });
+
+  it("defaults to an empty list when an older peer omits the field", () => {
+    const decoded = decodeMessage({
+      kind: "sync.ack",
+      protocolVersion: LINK_PROTOCOL_VERSION,
+      messageId: "m-ack",
+      sentAt: "2026-01-01T00:00:00.000Z",
+      batchId: "batch-1",
+      applied: 2,
+      rejected: 0,
+      nextCursor: null,
+    });
+    if (decoded.kind !== "sync.ack") throw new Error("wrong kind");
+    expect(decoded.rejectedIds).toEqual([]);
+  });
+});

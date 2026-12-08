@@ -3,6 +3,9 @@ package com.mausvoice.mobile.data
 import android.content.Context
 import com.mausvoice.mobile.core.SyncGroupId
 import com.mausvoice.mobile.sync.SyncEngine
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -24,6 +27,8 @@ class ChatStore(
 ) {
     private val prefs = context.getSharedPreferences("mausvoice_chat", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
+    private val _messages = MutableStateFlow(all())
+    val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
 
     @Synchronized
     fun all(): List<ChatMessage> {
@@ -42,10 +47,7 @@ class ChatStore(
             createdAtEpochMs = System.currentTimeMillis(),
         )
         val messages = (all() + message).takeLast(MAX_MESSAGES)
-        prefs.edit().putString(
-            KEY_MESSAGES,
-            json.encodeToString(ListSerializer(ChatMessage.serializer()), messages),
-        ).apply()
+        persist(messages)
         syncEngine?.recordLocal(
             group = SyncGroupId.CHAT,
             id = message.id,
@@ -62,7 +64,27 @@ class ChatStore(
 
     @Synchronized
     fun clear() {
+        all().forEach { syncEngine?.deleteLocal(SyncGroupId.CHAT, it.id) }
         prefs.edit().remove(KEY_MESSAGES).apply()
+        _messages.value = emptyList()
+    }
+
+    @Synchronized
+    fun upsertFromSync(message: ChatMessage) {
+        persist((all().filterNot { it.id == message.id } + message).takeLast(MAX_MESSAGES))
+    }
+
+    @Synchronized
+    fun removeFromSync(id: String) {
+        persist(all().filterNot { it.id == id })
+    }
+
+    private fun persist(messages: List<ChatMessage>) {
+        prefs.edit().putString(
+            KEY_MESSAGES,
+            json.encodeToString(ListSerializer(ChatMessage.serializer()), messages),
+        ).apply()
+        _messages.value = messages
     }
 
     private companion object {

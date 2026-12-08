@@ -3,6 +3,9 @@ package com.mausvoice.mobile.data
 import android.content.Context
 import com.mausvoice.mobile.core.SyncGroupId
 import com.mausvoice.mobile.sync.SyncEngine
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -25,6 +28,8 @@ class ReplacementStore(
 ) {
     private val prefs = context.getSharedPreferences("mausvoice_replacements", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
+    private val _rules = MutableStateFlow(all())
+    val rules: StateFlow<List<ReplacementRule>> = _rules.asStateFlow()
 
     @Synchronized
     fun all(): List<ReplacementRule> {
@@ -44,7 +49,7 @@ class ReplacementStore(
             destination = destination,
             createdAtEpochMs = System.currentTimeMillis(),
         )
-        persist((all() + rule).takeLast(MAX_RULES))
+        persist(all() + rule)
         syncEngine?.recordLocal(
             group = SyncGroupId.REPLACEMENTS,
             id = rule.id,
@@ -74,16 +79,26 @@ class ReplacementStore(
         return result
     }
 
+    @Synchronized
+    fun upsertFromSync(rule: ReplacementRule) {
+        persist(all().filterNot { it.id == rule.id } + rule)
+    }
+
+    @Synchronized
+    fun removeFromSync(id: String) {
+        persist(all().filterNot { it.id == id })
+    }
+
     private fun persist(rules: List<ReplacementRule>) {
         prefs.edit().putString(
             KEY_RULES,
             json.encodeToString(ListSerializer(ReplacementRule.serializer()), rules),
         ).apply()
+        _rules.value = rules
     }
 
     private companion object {
         const val KEY_RULES = "rules"
-        const val MAX_RULES = 500
         const val MAX_SOURCE_LENGTH = 200
     }
 }

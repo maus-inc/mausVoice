@@ -5,6 +5,7 @@ import com.mausvoice.mobile.core.OfflineChangeQueue
 import com.mausvoice.mobile.dictation.OpenAiCompatibleProvider
 import com.mausvoice.mobile.link.LinkManager
 import com.mausvoice.mobile.sync.SyncEngine
+import com.mausvoice.mobile.sync.SyncProjector
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -15,11 +16,11 @@ class AppContainer(context: Context) {
     val credentials = CredentialStore(secrets)
     val history = HistoryStore(appContext)
     val syncStore = LocalSyncStore(appContext)
-    val offlineQueue = OfflineChangeQueue()
+    val offlineQueue = OfflineChangeQueue(store = SharedPreferencesOfflineQueueStore(appContext))
     val syncEngine = SyncEngine(syncStore, offlineQueue, identity.deviceId)
     val dictionary = DictionaryStore(appContext, syncEngine)
     val replacements = ReplacementStore(appContext, syncEngine)
-    val chat = ChatStore(appContext, syncEngine)
+    val chat = ChatStore(appContext)
     val provider = OpenAiCompatibleProvider()
     val linkManager = LinkManager(
         appContext,
@@ -28,5 +29,9 @@ class AppContainer(context: Context) {
         preferences,
         syncEngine,
         offlineQueue,
-    )
+    ).also { manager ->
+        val projector = SyncProjector(dictionary, replacements, chat)
+        manager.recordProjector = projector::project
+        syncEngine.onLocalChange = manager::syncNowIfConnected
+    }
 }

@@ -179,6 +179,7 @@ export type DictationStart = Envelope<"dictation.start"> & {
 };
 
 export type DictationStateName =
+  | "pending"
   | "idle"
   | "recording"
   | "transcribing"
@@ -250,6 +251,7 @@ export type SyncAck = Envelope<"sync.ack"> & {
   batchId: string;
   applied: number;
   rejected: number;
+  rejectedIds: string[];
   nextCursor: string | null;
 };
 
@@ -635,6 +637,9 @@ const DECODERS: Record<string, Decoder> = {
     batchId: requireString(parsed, "batchId"),
     applied: requireNumber(parsed, "applied"),
     rejected: requireNumber(parsed, "rejected"),
+    rejectedIds: Array.isArray(parsed.rejectedIds)
+      ? requireStringArray(parsed, "rejectedIds")
+      : [],
     nextCursor: requireNullableString(parsed, "nextCursor"),
   }),
   "device.revoke": (parsed) => ({

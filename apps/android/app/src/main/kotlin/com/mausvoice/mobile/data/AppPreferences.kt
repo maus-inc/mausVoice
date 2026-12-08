@@ -138,9 +138,6 @@ class AppPreferences(context: Context) {
         const val KEY_REMOTE_TEXT = "remote_text_delivery"
         const val KEY_REMOTE_SETTINGS = "remote_settings"
 
-        val DEFAULT_SYNC_GROUPS = setOf(
-            "profile", "preferences", "providers", "styles", "dictionary",
-            "replacements", "history", "chat", "usage", "targets", "agent",
-        )
+        val DEFAULT_SYNC_GROUPS = setOf("dictionary", "replacements")
     }
 }

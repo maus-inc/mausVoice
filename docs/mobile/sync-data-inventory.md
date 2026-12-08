@@ -22,19 +22,19 @@ Every synced record uses the shared `SyncRecord` contract in `packages/mobile-li
 
 ## Groups
 
-| Group | Desktop entity and source | Direction | Policy | Android store | Sensitive |
+| Group | Desktop entity and source | Direction | Policy | Android store | Status |
 |---|---|---|---|---|---|
-| `profile` | `user_profiles` (`001_user_profiles.sql`, `089_user_profile_timestamps.sql`) | both | LWW | `AppPreferences` | no |
-| `preferences` | `user_preferences` (`015_user_preferences.sql` and later columns) | both | LWW | `AppPreferences` | no |
-| `providers` | `api_keys` non-secret columns (`009`, `026`, `034`, `035`, `036`) | both | LWW | `AppPreferences` | no, secrets excluded |
-| `styles` | `tones` (`018`, `022`, `049`, `050`) | both | LWW | `AppPreferences.stylePrompt` | no |
-| `dictionary` | `terms` (`003_terms.sql`, `012_terms_is_replacement.sql`) | both | LWW | `DictionaryStore` | no |
-| `replacements` | `terms.is_replacement` rows | both | LWW | `ReplacementStore` | no |
-| `history` | `transcriptions` (`002`, `047`, `057`, `062`) | both | append-only | `HistoryStore` | yes, text content |
-| `chat` | `conversations`, `chat_messages` (`063`) | both | append-only | `ChatStore` | yes, text content |
-| `usage` | `daily_word_activity`, `daily_word_activity_events`, `user_word_stats` (`014`, `091`) | both | append-only | none, derived later | no |
-| `targets` | `app_targets` (`019`, `020`, `023`, `032`, `068`) | desktop to Android | LWW | none | no, portable metadata only |
-| `agent` | agent preferences inside `user_preferences` (`037`, `053`) | both | LWW | `AppPreferences` | no |
+| `profile` | `user_profiles` (`001_user_profiles.sql`, `089_user_profile_timestamps.sql`) | both | LWW | `AppPreferences` | DEFERRED. No desktop projection or phone capture. |
+| `preferences` | `user_preferences` (`015_user_preferences.sql` and later columns) | both | LWW | `AppPreferences` | DEFERRED. Settings sync through `settings.get` and `settings.update` only, not record sync. |
+| `providers` | `api_keys` non-secret columns (`009`, `026`, `034`, `035`, `036`) | both | LWW | `AppPreferences` | DEFERRED. Secrets stay local. |
+| `styles` | `tones` (`018`, `022`, `049`, `050`) | both | LWW | `AppPreferences.stylePrompt` | DEFERRED. Only one selected prompt is stored on the phone. |
+| `dictionary` | `terms` (`003_terms.sql`, `012_terms_is_replacement.sql`) | both | LWW | `DictionaryStore` | IMPLEMENTED. Durable queue, projection into `terms`, desktop capture and backfill. |
+| `replacements` | `terms.is_replacement` rows | both | LWW | `ReplacementStore` | IMPLEMENTED. Same path as dictionary. |
+| `history` | `transcriptions` (`002`, `047`, `057`, `062`) | both | append-only | `HistoryStore` | DEFERRED. The phone does not queue or project history records. |
+| `chat` | `conversations`, `chat_messages` (`063`) | both | append-only | `ChatStore` | PARTIAL. The phone queues, projects and explicitly opts in. The desktop stores the records in `link_sync_records` but does not yet project them into `conversations` or `chat_messages`. |
+| `usage` | `daily_word_activity`, `daily_word_activity_events`, `user_word_stats` (`014`, `091`) | both | append-only | none | DEFERRED. Nothing is derived or synced. |
+| `targets` | `app_targets` (`019`, `020`, `023`, `032`, `068`) | desktop to Android | LWW | none | NOT IMPLEMENTED. No portable target mapping. |
+| `agent` | agent preferences inside `user_preferences` (`037`, `053`) | both | LWW | `AppPreferences` | DEFERRED. No agent control or record capture. |
 
 ## Local-only domains
 
@@ -67,7 +67,7 @@ No credential transfer is implemented. The policy is:
 - LWW groups resolve by `(updatedAt, originDeviceId)` and deletion wins an exact tie.
 - Append-only groups insert a stable ID once and never overwrite it. A tombstone is accepted.
 - Tombstones stay in the queue until the peer acknowledges the batch. `OfflineChangeQueue` keeps them durable across restarts.
-- A batch is applied in one SQLite transaction. A partial batch cannot leave a group half-applied.
+- A batch is applied in one store commit. A partial batch cannot leave a group half-applied. The Android store keeps every record and tombstone; it does not evict by count.
 - A missing or unreadable local store returns an empty result, not a deletion. The sync runner must not send a full snapshot when the local store reports a load failure.
 - Pagination is bounded by `LINK_MAX_SYNC_BATCH_RECORDS` (200). The frame limit is 1 MiB.
 - Schema versions are carried per record. An unknown newer version is rejected rather than coerced.
@@ -77,9 +77,13 @@ No credential transfer is implemented. The policy is:
 Implemented and unit tested:
 
 - `SyncMerge`, `SyncEngine`, `OfflineChangeQueue`, `SyncStore`.
-- Local edits from dictionary, replacements, history and chat are queued.
-- Incoming records are validated, merged and acknowledged.
-- The Link client sends `SyncPush` and applies `SyncPull`.
+- The queue persists to `SharedPreferences` and reloads after a restart.
+- Local dictionary and replacement edits allocate a distinct origin sequence and queue.
+- Incoming records are validated against their enclosing group, merged and acknowledged. A disabled group is dropped before persistence and its cursor does not advance. The acknowledgement carries the rejected record ids, and the phone keeps those records queued.
+- Incoming dictionary, replacement and chat records project into the phone stores and update the UI flows.
+- The Link client sends `SyncPush` and applies `SyncPull` for the enabled dictionary, replacement and chat groups. Chat is opt-in and off by default.
+- The sync cursor is keyed by paired desktop device ID and group.
+- A local edit triggers a sync when the session is already connected.
 
 Implemented on the desktop host:
 
@@ -91,6 +95,7 @@ Implemented on the desktop host:
 
 Not implemented in this branch:
 
-- Projecting the other sync groups into desktop application tables, and capturing desktop edits for them.
+- Projecting profile, preferences, providers, styles, history, chat, usage, targets or agent groups into desktop application tables. Chat records reach `link_sync_records` only.
+- Capturing desktop edits for those groups.
 - End-to-end pagination and acknowledgement against a real desktop.
-- Derived usage counts and full chat conversation reconciliation.
+- Derived usage counts and chat conversation reconciliation.
