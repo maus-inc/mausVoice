@@ -463,6 +463,116 @@ describe("ApiKeyList", () => {
     },
   );
 
+  it.each([false, true])(
+    "keeps failed edit retry usable without stealing moved focus: %s",
+    async (moveFocus) => {
+      seedApiKeys([groqKey, openRouterKey]);
+      let fail!: (error: Error) => void;
+      mocks.updateApiKey.mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            fail = reject;
+          }),
+      );
+      const consoleError = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => {});
+      try {
+        await renderList();
+        const edit = container.querySelector<HTMLButtonElement>(
+          'button[aria-label="Edit key"]',
+        )!;
+        await act(async () => {
+          edit.click();
+        });
+        const save = [
+          ...container.querySelectorAll<HTMLButtonElement>("button"),
+        ].find((button) => button.textContent?.trim() === "Save")!;
+        await act(async () => {
+          save.focus();
+          save.click();
+        });
+        const other = container.querySelector<HTMLButtonElement>(
+          '[data-api-key-id="key-openrouter"] button[aria-label="Edit key"]',
+        )!;
+        if (moveFocus)
+          await act(async () => {
+            other.focus();
+          });
+        await act(async () => {
+          fail(new Error("synthetic failure"));
+          await Promise.resolve();
+        });
+        expect(save.disabled).toBe(false);
+        expect(document.activeElement).toBe(moveFocus ? other : save);
+      } finally {
+        consoleError.mockRestore();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "keeps failed add retry usable without stealing moved focus: %s",
+    async (moveFocus) => {
+      seedApiKeys([groqKey]);
+      let fail!: (error: Error) => void;
+      mocks.createApiKey.mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          }),
+      );
+      const consoleError = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => {});
+      try {
+        await renderList();
+        const byText = (text: string) =>
+          [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+            (button) => button.textContent?.trim() === text,
+          )!;
+        await act(async () => {
+          byText("Add another key").click();
+        });
+        const name =
+          container.querySelector<HTMLInputElement>('input[type="text"]')!;
+        const key = container.querySelector<HTMLInputElement>(
+          'input[type="password"]',
+        )!;
+        const setter = Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!;
+        await act(async () => {
+          setter.call(name, "Fixture key");
+          name.dispatchEvent(new Event("input", { bubbles: true }));
+          setter.call(key, "synthetic-value");
+          key.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        const save = byText("Save");
+        await act(async () => {
+          save.focus();
+          save.click();
+        });
+        const other = container.querySelector<HTMLButtonElement>(
+          'button[aria-label="Edit key"]',
+        )!;
+        if (moveFocus)
+          await act(async () => {
+            other.focus();
+          });
+        await act(async () => {
+          fail(new Error("synthetic failure"));
+          await Promise.resolve();
+        });
+        expect(save.disabled).toBe(false);
+        expect(document.activeElement).toBe(moveFocus ? other : save);
+      } finally {
+        consoleError.mockRestore();
+      }
+    },
+  );
+
   it("keeps the card header a flat accessibility tree: selection region has no interactive descendants", async () => {
     seedApiKeys([groqKey, openRouterKey]);
     await renderList("post-processing");

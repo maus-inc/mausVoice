@@ -289,8 +289,10 @@ Saving a renamed preview key also left focus on the dialog container. After the
 fix, the mock preview returned focus to Edit key in both schemes. Deferred-save
 tests cover focus restoration for edit and add, and verify that a user who moves
 to another control is not pulled back. They also verify that a late save cannot
-close a newer editor, including a reopened editor for the same key. Real provider
-persistence and native Tauri focus remain unverified.
+close a newer editor, including a reopened editor for the same key. Rejected
+mock saves in both forms leave Save enabled for retry and return focus to it,
+unless the user has moved focus elsewhere. Real provider failure, persistence
+and native Tauri focus remain unverified.
 
 ## Per-app paste keybind menu
 

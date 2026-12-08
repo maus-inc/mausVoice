@@ -92,6 +92,7 @@ const ApiKeyFormActions = ({
   onTest,
   testing,
   testDisabled,
+  saveRef,
 }: {
   onCancel: () => void;
   onSave: () => void;
@@ -100,6 +101,7 @@ const ApiKeyFormActions = ({
   onTest?: () => void;
   testing?: boolean;
   testDisabled?: boolean;
+  saveRef: React.Ref<HTMLButtonElement>;
 }) => {
   return (
     <Box sx={{ display: "flex", gap: 1, justifyContent: "flex-end" }}>
@@ -128,6 +130,7 @@ const ApiKeyFormActions = ({
       <Button
         variant="contained"
         size="small"
+        ref={saveRef}
         onClick={onSave}
         disabled={!canSave || saving}
       >
@@ -158,12 +161,28 @@ type AddApiKeyCardProps = {
   context: ApiKeyListContext;
 };
 
+// A failed save leaves the form mounted. When disabling its focused Save
+// button moved focus to the dialog, return focus only if the user did not
+// move to another control while the request was in flight.
+const useFailedSaveFocus = (saving: boolean) => {
+  const saveRef = useRef<HTMLButtonElement>(null);
+  const [restore, setRestore] = useState(false);
+  useLayoutEffect(() => {
+    if (!saving && restore) {
+      saveRef.current?.focus();
+      setRestore(false);
+    }
+  }, [saving, restore]);
+  return { saveRef, setRestore };
+};
+
 const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
   const [name, setName] = useState("");
   const [provider, setProvider] = useState<SettingsApiKeyProvider>("groq");
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [includeV1Path, setIncludeV1Path] = useState(true);
   const [saving, setSaving] = useState(false);
+  const { saveRef, setRestore } = useFailedSaveFocus(saving);
 
   const config = useMemo(
     () => getProviderFormConfig(provider, context),
@@ -183,6 +202,7 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
   const handleSave = useCallback(async () => {
     if (!canSave || saving) return;
 
+    const shouldRestoreFocus = captureFormFocus();
     setSaving(true);
     try {
       const apiKeyValue = fieldValues.apiKey || "";
@@ -210,6 +230,7 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
       setFieldValues({});
       setIncludeV1Path(true);
     } catch (error) {
+      if (shouldRestoreFocus()) setRestore(true);
       console.error("Failed to save API key", error);
     } finally {
       setSaving(false);
@@ -223,6 +244,7 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
     includeV1Path,
     config,
     onSave,
+    setRestore,
   ]);
 
   return (
@@ -277,6 +299,7 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
       <ApiKeyFormActions
         onCancel={onCancel}
         onSave={() => void handleSave()}
+        saveRef={saveRef}
         saving={saving}
         canSave={canSave}
       />
@@ -414,6 +437,7 @@ const EditApiKeyCard = ({
     apiKey.includeV1Path ?? true,
   );
   const [saving, setSaving] = useState(false);
+  const { saveRef, setRestore } = useFailedSaveFocus(saving);
 
   const config = useMemo(
     () => getProviderFormConfig(apiKey.provider, context),
@@ -440,6 +464,7 @@ const EditApiKeyCard = ({
   const handleSave = useCallback(
     async (clearKey = false) => {
       if (!canSave || saving) return;
+      const shouldRestoreFocus = captureFormFocus();
       setSaving(true);
       try {
         await onSave(
@@ -453,12 +478,23 @@ const EditApiKeyCard = ({
           }),
         );
       } catch (error) {
+        if (shouldRestoreFocus()) setRestore(true);
         console.error("Failed to save API key", error);
       } finally {
         setSaving(false);
       }
     },
-    [canSave, saving, name, fieldValues, includeV1Path, config, apiKey, onSave],
+    [
+      canSave,
+      saving,
+      name,
+      fieldValues,
+      includeV1Path,
+      config,
+      apiKey,
+      onSave,
+      setRestore,
+    ],
   );
 
   const handleTest = useCallback(() => {
@@ -535,6 +571,7 @@ const EditApiKeyCard = ({
       <ApiKeyFormActions
         onCancel={onCancel}
         onSave={() => void handleSave()}
+        saveRef={saveRef}
         saving={saving}
         canSave={canSave}
         onTest={handleTest}
