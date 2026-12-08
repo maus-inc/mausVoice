@@ -606,6 +606,27 @@ describe("local style engine", () => {
     expect(run(input)).toContain("`um blue tail`");
   });
 
+  it("does not add a mark after a quotation that already closed the sentence", () => {
+    expect(run('He said "Ship it." Then call Sam.')).toBe(
+      'He said "Ship it." Then call Sam.',
+    );
+    expect(run("we shipped (finally.) Then we rest.")).toBe(
+      "We shipped (finally.) Then we rest.",
+    );
+  });
+
+  it("keeps a quotation whole when a bullet follows it", () => {
+    // The split used to stop at the mark, so the closing quote fell between the
+    // two pieces and was lost from the output.
+    const output = runTone(
+      'He said "Ship it." Then call Sam.',
+      BULLETS_TONE_ID,
+    );
+    expect(output).toContain('He said "Ship it."');
+    expect(output).toContain("Then call Sam");
+    expect(output.match(/"/gu) ?? []).toHaveLength(2);
+  });
+
   it("does not capitalise the chunk that continues a sentence", () => {
     // One sentence over the 15,000 character cap, so the seam falls mid
     // sentence. A capital there would read as a new sentence that the speaker

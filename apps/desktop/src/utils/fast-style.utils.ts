@@ -115,7 +115,7 @@ const TERMINATOR_CLASS_SOURCE = `[${TERMINATOR_CHARS.map((char) =>
 
 /** A sentence boundary is whitespace after a terminator and before a capital. */
 const SENTENCE_SPLIT_RE = new RegExp(
-  String.raw`${TERMINATOR_CLASS_SOURCE}${SENTENCE_CLOSERS_SOURCE}\s+(?=[A-Z0-9])`,
+  String.raw`${TERMINATOR_CLASS_SOURCE}${SENTENCE_CLOSERS_SOURCE}(?<space>\s+)(?=[A-Z0-9])`,
   "gu",
 );
 
@@ -779,9 +779,11 @@ const splitIntoSentences = (text: string): string[] => {
     ) {
       continue;
     }
-    // The split ends at the mark, so a closer that follows it opens the next
-    // sentence, which is the convention the sentence spans already use.
-    sentences.push(normalized.slice(start, match.index + 1).trim());
+    // The closers belong to the sentence their mark ended, so the slice stops
+    // after them and before the space that follows.
+    const space = match.groups?.space.length ?? 1;
+    const end = match.index + match[0].length - space;
+    sentences.push(normalized.slice(start, end).trim());
     start = match.index + match[0].length;
   }
   sentences.push(normalized.slice(start).trim());

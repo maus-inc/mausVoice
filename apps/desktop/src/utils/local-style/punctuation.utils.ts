@@ -5,6 +5,7 @@ import {
   overlapsProtectedSpan,
 } from "./protected-spans.utils";
 import {
+  endsSentenceAt,
   isAbbreviationDot,
   isProtectedIndex,
   sentenceSpans,
@@ -888,19 +889,31 @@ const boundaryAt = (
  * that closes an abbreviation ("Dr. Smith") is part of the word, not a
  * boundary, and counting it as one delays the next sentence break.
  */
-const closesSentence = (
-  text: string,
-  gap: string,
-  gapStart: number,
-): boolean => {
+/** The index of the mark in the gap that closes a sentence, or -1. */
+const gapCloseIndex = (text: string, gap: string, gapStart: number): number => {
   for (let offset = 0; offset < gap.length; offset += 1) {
     const mark = gap[offset];
-    if (mark === "!" || mark === "?") return true;
+    if (mark === "!" || mark === "?") return offset + gapStart;
     if (mark === "." && !isAbbreviationDot(text, offset + gapStart)) {
-      return true;
+      return offset + gapStart;
     }
   }
-  return false;
+  return -1;
+};
+
+/**
+ * The index of the mark that closes the sentence ending at `end`, or -1.
+ *
+ * The mark can sit inside the last token rather than the gap, as in `it."` or
+ * `(finally.)`, and a boundary that misses it inserts a second mark after the
+ * closer.
+ */
+const tailCloseIndex = (text: string, end: number): number => {
+  let index = end - 1;
+  while (index >= 0 && /["'\u201d\u2019)\]}]/u.test(text[index] ?? "")) {
+    index -= 1;
+  }
+  return index >= 0 && /[.!?…。！？]/u.test(text[index] ?? "") ? index : -1;
 };
 
 const findBoundaries = (
@@ -928,10 +941,9 @@ const findBoundaries = (
   ) {
     const gapStart = tokens[index - 1].end;
     const gap = text.slice(gapStart, tokens[index].start);
-    if (
-      closesSentence(text, gap, gapStart) &&
-      !overlapsProtectedSpan(gapStart, tokens[index].start, spans)
-    ) {
+    const gapMark = gapCloseIndex(text, gap, gapStart);
+    const mark = gapMark >= 0 ? gapMark : tailCloseIndex(text, gapStart);
+    if (mark >= 0 && endsSentenceAt(text, mark, spans)) {
       lastBoundary = index;
       sinceBoundary = 0;
       continue;
