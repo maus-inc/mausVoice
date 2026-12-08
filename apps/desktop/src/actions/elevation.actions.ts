@@ -5,7 +5,7 @@ import { produceAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
 import type { Platform } from "../utils/platform.utils";
 import { setUserPreferences } from "../utils/user.utils";
-import { surfaceMainWindowDetached } from "../utils/window.utils";
+import { surfaceMainWindow } from "../utils/window.utils";
 import { quitApp, requestAdminRelaunch } from "./native.actions";
 
 /** Single write-site for releasing the startup elevation gate. */
@@ -39,11 +39,21 @@ export const launchNormallyAfterElevationDecline = (): void => {
  * user in a dialog about a prompt they answered long ago. `requestAdminRelaunch`
  * therefore reports the outcome and leaves the UI to whoever can still act.
  */
-const openElevationDeclinedDialog = (): void => {
+const openElevationDeclinedDialog = async (): Promise<void> => {
   // The prompt has to be seen. A launch that begins with the dashboard hidden,
   // an auto-launch or the start-minimized preference, would otherwise open this
   // dialog behind an invisible window while startup stays gated on it.
-  surfaceMainWindowDetached();
+  const surfaced = await surfaceMainWindow();
+  if (!surfaced) {
+    // The window cannot be shown, so the dialog would be unanswerable and the
+    // gate would never release. Continue unelevated instead, which is what the
+    // dialog's own default button does.
+    getLogger().error(
+      "Could not show the main window, so the elevation decline dialog would be invisible; continuing without elevation",
+    );
+    launchNormallyAfterElevationDecline();
+    return;
+  }
   produceAppState((draft) => {
     draft.settings.elevationDeclinedDialogOpen = true;
   });
@@ -177,7 +187,13 @@ export const runStartupElevationPreflight = async (opts: {
       return null;
     }
     if (result === "cancelled") {
-      openElevationDeclinedDialog();
+      // Detached on purpose: the relaunch result must settle for the watchdog
+      // either way, and the dialog reports its own failures.
+      void openElevationDeclinedDialog().catch((error) => {
+        getLogger().error(
+          `Failed to open the elevation decline dialog: ${error}`,
+        );
+      });
     }
     return result;
   });
