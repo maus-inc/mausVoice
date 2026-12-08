@@ -37,7 +37,59 @@ export type ProtectedSpan = {
 
 type ProtectedPattern = {
   kind: ProtectedSpanKind;
-  pattern: RegExp;
+  pattern?: RegExp;
+  /** A finder for a rule whose shape a single pass can decide, but a regex cannot. */
+  find?: (text: string) => ReadonlyArray<{ start: number; end: number }>;
+};
+
+/** A quote opens a phrase only after whitespace or an opening bracket. */
+const QUOTE_OPENS_AFTER = /[\s([{"“‘]/u;
+/** A quote closes a phrase only before whitespace, punctuation or the end. */
+const QUOTE_CLOSES_BEFORE = /[\s.,!?;:)\]}”’]/u;
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+
+/**
+ * Single-quoted phrases, found with one forward scan.
+ *
+ * A quote opens a phrase only at a word start, so a possessive or a contraction
+ * is left to the grammar rules. A quote inside the phrase is an apostrophe when
+ * a letter follows it, and the phrase closes at a quote that whitespace,
+ * punctuation or the end of the text follows. As one regex, the body and the
+ * closing quote could match the same characters, so the engine retried every
+ * apostrophe it later rejected, which is super-linear on a run of quotes. The
+ * scan decides each quote once.
+ */
+const opensPhrase = (text: string, index: number): boolean =>
+  index === 0 || QUOTE_OPENS_AFTER.test(text.charAt(index - 1));
+
+const closesPhrase = (next: string): boolean =>
+  next === "" || QUOTE_CLOSES_BEFORE.test(next);
+
+const singleQuotedSpans = (
+  text: string,
+): ReadonlyArray<{ start: number; end: number }> => {
+  const spans: Array<{ start: number; end: number }> = [];
+  let open = -1;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text.charAt(index);
+    const next = text.charAt(index + 1);
+    if (char === "\n") {
+      open = -1;
+      continue;
+    }
+    if (char !== "'") continue;
+    if (open === -1) {
+      if (opensPhrase(text, index)) open = index;
+      continue;
+    }
+    // A quote with a letter or digit after it is an apostrophe inside the
+    // phrase, as in "don't", so the phrase carries on.
+    if (LETTER_OR_DIGIT.test(next) === false) {
+      if (closesPhrase(next)) spans.push({ start: open, end: index + 1 });
+      open = -1;
+    }
+  }
+  return spans;
 };
 
 /** Longest first, so a short extension never shadows a longer one. */
@@ -158,11 +210,7 @@ const PROTECTED_PATTERNS: ReadonlyArray<ProtectedPattern> = [
   // inside the phrase is an apostrophe when a letter follows it, as in
   // "don't", so the phrase still closes at a quote that a space or the end of
   // the text follows.
-  {
-    kind: "quoted",
-    pattern:
-      /(?:^|(?<=[\s([{"“‘]))'(?:[^'\n]|'(?=[\p{L}\p{N}]))+'(?=[\s.,!?;:)\]}”’]|$)/gu,
-  },
+  { kind: "quoted", find: singleQuotedSpans },
   {
     kind: "file-path",
     // A segment may carry a space before a capitalised word, which is how a
@@ -259,6 +307,31 @@ const mergeSpans = (spans: ProtectedSpan[]): ProtectedSpan[] => {
   return merged;
 };
 
+/** The spans one pattern or finder contributes to `text`. */
+const patternSpans = (
+  text: string,
+  { kind, pattern, find }: ProtectedPattern,
+): ProtectedSpan[] => {
+  if (find) {
+    return find(text).map((range) => ({ ...range, kinds: [kind] }));
+  }
+  if (!pattern) return [];
+  const spans: ProtectedSpan[] = [];
+  for (const match of text.matchAll(pattern)) {
+    if (match.index === undefined) continue;
+    const matched = TRIM_TRAILING_PUNCTUATION_KINDS.has(kind)
+      ? stripTrailingCharacters(match[0], TRAILING_PUNCTUATION)
+      : match[0];
+    if (!matched) continue;
+    spans.push({
+      start: match.index,
+      end: match.index + matched.length,
+      kinds: [kind],
+    });
+  }
+  return spans;
+};
+
 /**
  * Every span in `text` that a generic correction must leave alone.
  *
@@ -272,19 +345,8 @@ export const findProtectedSpans = (
 ): ProtectedSpan[] => {
   if (!text) return [];
   const spans: ProtectedSpan[] = [];
-  for (const { kind, pattern } of PROTECTED_PATTERNS) {
-    for (const match of text.matchAll(pattern)) {
-      if (match.index === undefined) continue;
-      const matched = TRIM_TRAILING_PUNCTUATION_KINDS.has(kind)
-        ? stripTrailingCharacters(match[0], TRAILING_PUNCTUATION)
-        : match[0];
-      if (!matched) continue;
-      spans.push({
-        start: match.index,
-        end: match.index + matched.length,
-        kinds: [kind],
-      });
-    }
+  for (const entry of PROTECTED_PATTERNS) {
+    spans.push(...patternSpans(text, entry));
   }
   spans.push(...dictionaryTermSpans(text, dictionaryTerms));
   return mergeSpans(spans);

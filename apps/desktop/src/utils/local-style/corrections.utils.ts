@@ -153,8 +153,14 @@ const eatSeparatorsBefore = (text: string, start: number): number => {
  * keeps nothing joins them: "send, you know, the file" became "sendthe file".
  * The separator that replaces the filler is one space, or the mark it ended on.
  */
-const fillerGap = (match: RegExpExecArray): string =>
-  /[.!?]+$/u.exec(match[0])?.[0] ?? " ";
+const fillerGap = (match: RegExpExecArray): string => {
+  // A trailing-mark scan rather than /[.!?]+$/, whose backtracking over a long
+  // run of marks is super-linear.
+  const text = match[0];
+  let end = text.length;
+  while (end > 0 && ".!?".includes(text.charAt(end - 1))) end -= 1;
+  return end === text.length ? " " : text.slice(end);
+};
 
 const FILLER_RULES: ReadonlyArray<{
   ruleId: string;
@@ -1748,10 +1754,7 @@ const restoreBoundaries = (
   profile: LocalStyleProfile,
   dictionaryTerms: readonly string[],
   context: CorrectionContext,
-  startsSentence: boolean,
-  isFinal: boolean,
-  opensQuestionCarried: boolean,
-  trace: string[],
+  edge: ChunkEdge,
 ): string => {
   const structured = profile.format !== "prose";
   if (!profile.grammar.punctuation && !structured) return text;
@@ -1764,13 +1767,13 @@ const restoreBoundaries = (
     capitalize: true,
     // A chunk that continues a sentence must not open with a capital, and a
     // chunk the dictation carries past must not close with an inferred mark.
-    capitalizeStart: startsSentence,
-    closeEnd: isFinal,
+    capitalizeStart: edge.startsSentence,
+    closeEnd: edge.isFinal,
     language: context.language,
     inferQuestionMark: profile.grammar.punctuation,
-    opensQuestionCarried,
+    opensQuestionCarried: edge.opensQuestionCarried,
   });
-  trace.push(...restored.ruleIds);
+  edge.trace.push(...restored.ruleIds);
   return restored.text;
 };
 
@@ -1779,12 +1782,10 @@ const applyGrammarRules = (
   profile: LocalStyleProfile,
   dictionaryTerms: readonly string[],
   context: CorrectionContext,
-  startsSentence: boolean,
-  isFinal: boolean,
-  opensQuestionCarried: boolean,
-  trace: string[],
+  edge: ChunkEdge,
 ): string => {
   let text = out;
+  const { startsSentence, isFinal, trace } = edge;
   const { strictness } = profile;
   if (profile.grammar.spelling) {
     text = applyRule(text, SPELLING_RULE, dictionaryTerms, strictness, trace);
@@ -1804,16 +1805,7 @@ const applyGrammarRules = (
   if (profile.grammar.articles) {
     text = applyRule(text, ARTICLE_RULE, dictionaryTerms, strictness, trace);
   }
-  text = restoreBoundaries(
-    text,
-    profile,
-    dictionaryTerms,
-    context,
-    startsSentence,
-    isFinal,
-    opensQuestionCarried,
-    trace,
-  );
+  text = restoreBoundaries(text, profile, dictionaryTerms, context, edge);
   if (profile.grammar.punctuation) {
     text = runRules(
       text,
@@ -1947,16 +1939,26 @@ const applySpellingVariantRules = (
   return out;
 };
 
+/**
+ * Where a chunk sits inside the dictation, together with the rule trace of the
+ * pass. A chunk that continues a sentence must not open with a capital, and only
+ * the chunk that closes the dictation may infer a closing mark.
+ */
+type ChunkEdge = {
+  startsSentence: boolean;
+  isFinal: boolean;
+  opensQuestionCarried: boolean;
+  trace: string[];
+};
+
 const correctChunk = (
   text: string,
-  startsSentence: boolean,
-  isFinal: boolean,
-  opensQuestionCarried: boolean,
+  edge: ChunkEdge,
   profile: LocalStyleProfile,
   dictionaryTerms: readonly string[],
   context: CorrectionContext,
-  trace: string[],
 ): string => {
+  const { startsSentence, trace } = edge;
   let out = applyCleanupRules(
     text,
     profile,
@@ -1964,16 +1966,7 @@ const correctChunk = (
     startsSentence,
     trace,
   );
-  out = applyGrammarRules(
-    out,
-    profile,
-    dictionaryTerms,
-    context,
-    startsSentence,
-    isFinal,
-    opensQuestionCarried,
-    trace,
-  );
+  out = applyGrammarRules(out, profile, dictionaryTerms, context, edge);
   out = applyConcisionRules(out, profile, dictionaryTerms, trace);
   out = applyRegisterAndContractionRules(out, profile, dictionaryTerms, trace);
   out = applySpellingVariantRules(out, profile, dictionaryTerms, trace);
@@ -2057,13 +2050,15 @@ const correctChunks = (
       const carriedQuestion = opensQuestion;
       const corrected = correctChunk(
         core,
-        chunk.startsSentence,
-        index === chunks.length - 1,
-        carriedQuestion,
+        {
+          startsSentence: chunk.startsSentence,
+          isFinal: index === chunks.length - 1,
+          opensQuestionCarried: carriedQuestion,
+          trace,
+        },
         profile,
         dictionaryTerms,
         context,
-        trace,
       );
       // The corrected chunk is the one to read: a boundary the pass inserted
       // ("... the summary. Then ...") closes the sentence even though the raw
