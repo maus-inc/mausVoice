@@ -288,9 +288,9 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
     // the painted region meant a press on a squeezed-away strip armed a drag the user
     // could not see, and a press on the body's pressed side did nothing at all.
     let regions = state.click_regions.borrow();
-    let on_body = regions.iter().any(|region| {
-        matches!(region.action, ClickAction::Pill) && region.contains(x, y)
-    });
+    let on_body = regions
+        .iter()
+        .any(|region| matches!(region.action, ClickAction::Pill) && region.contains(x, y));
     if !on_body {
         return false;
     }
