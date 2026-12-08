@@ -2738,6 +2738,9 @@ pub async fn link_host_start(
         .join("link");
     let config = crate::system::link::HostConfig::new(data_dir);
     let store = crate::system::link::LinkStore::new(database.pool());
+    if let Err(error) = store.backfill_terms().await {
+        log::warn!("Could not export existing terms for Link sync: {error}");
+    }
     let handle = crate::system::link::start(
         config,
         store,
@@ -3273,9 +3276,11 @@ pub async fn term_create(
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<crate::domain::Term, String> {
     let _write_guard = acquire_local_data_write_guard().await?;
-    crate::db::term_queries::insert_term(database.pool(), &term)
+    let saved = crate::db::term_queries::insert_term(database.pool(), &term)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string())?;
+    capture_term_for_link(database.pool(), &saved, false).await;
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -3285,9 +3290,11 @@ pub async fn term_update(
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<crate::domain::Term, String> {
     let _write_guard = acquire_local_data_write_guard().await?;
-    crate::db::term_queries::update_term(database.pool(), &term)
+    let saved = crate::db::term_queries::update_term(database.pool(), &term)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string())?;
+    capture_term_for_link(database.pool(), &saved, false).await;
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -3307,9 +3314,25 @@ pub async fn term_delete(
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<(), String> {
     let _write_guard = acquire_local_data_write_guard().await?;
+    let existing = crate::db::term_queries::fetch_term(database.pool(), &id)
+        .await
+        .map_err(|err| err.to_string())?;
     crate::db::term_queries::delete_term(database.pool(), &id)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string())?;
+    if let Some(term) = existing {
+        capture_term_for_link(database.pool(), &term, true).await;
+    }
+    Ok(())
+}
+
+async fn capture_term_for_link(pool: sqlx::SqlitePool, term: &crate::domain::Term, deleted: bool) {
+    if let Err(error) = crate::system::link::LinkStore::new(pool)
+        .capture_term_change(term, deleted)
+        .await
+    {
+        log::warn!("Could not record the term for Link sync: {error}");
+    }
 }
 
 #[tauri::command]

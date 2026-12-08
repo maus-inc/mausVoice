@@ -4,9 +4,11 @@
 //! storage used for provider API keys. The plaintext secret exists only in the
 //! pairing response and in memory while a session proof is verified.
 
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqlitePool, Transaction};
 
 use super::protocol::{LinkCapability, SyncGroupId, SyncRecord};
+use crate::db::term_queries;
+use crate::domain::Term;
 use crate::system::crypto::{protect_api_key, reveal_api_key};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
@@ -68,6 +70,14 @@ impl LinkStore {
             .await
             .map_err(db_error)?;
         Ok(row.get("device_id"))
+    }
+
+    pub async fn has_host_identity(&self) -> Result<bool, String> {
+        let row = sqlx::query("SELECT 1 FROM link_host_identity WHERE id = 1 LIMIT 1")
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_error)?;
+        Ok(row.is_some())
     }
 
     pub async fn create_device(
@@ -257,11 +267,19 @@ impl LinkStore {
         group_id: SyncGroupId,
         records: &[SyncRecord],
     ) -> Result<(u32, u32), String> {
+        let _write_guard = crate::db::local_data_write_gate::lock_local_data_write(None)
+            .await
+            .map_err(|error| error.to_string())?;
         let mut applied = 0;
         let mut rejected = 0;
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         for record in records {
             if record.group_id != group_id || !is_valid_record(record) {
+                rejected += 1;
+                continue;
+            }
+            let projection = term_projection(group_id, record);
+            if matches!(projection, TermProjection::Invalid) {
                 rejected += 1;
                 continue;
             }
@@ -283,6 +301,7 @@ impl LinkStore {
                 applied += 1;
                 continue;
             }
+            apply_term_projection(&mut tx, &record.id, &projection).await?;
             let payload = record
                 .payload
                 .as_ref()
@@ -320,6 +339,105 @@ impl LinkStore {
         }
         tx.commit().await.map_err(db_error)?;
         Ok((applied, rejected))
+    }
+
+    /// Caller holds the local data write guard.
+    pub async fn capture_term_change(&self, term: &Term, deleted: bool) -> Result<(), String> {
+        if !self.has_host_identity().await? {
+            return Ok(());
+        }
+        let deleted = deleted || term.is_deleted;
+        let origin_device_id = self.ensure_host_identity().await?;
+        let group_id = if term.is_replacement {
+            SyncGroupId::Replacements
+        } else {
+            SyncGroupId::Dictionary
+        };
+        let payload = if deleted {
+            None
+        } else if term.is_replacement {
+            Some(serde_json::json!({
+                "source": term.source_value,
+                "destination": term.destination_value,
+            }))
+        } else {
+            Some(serde_json::json!({
+                "term": term.source_value,
+                "replacement": term.destination_value,
+            }))
+        };
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let origin_seq = next_origin_seq(&mut tx, &origin_device_id).await?;
+        upsert_sync_record(
+            &mut tx,
+            group_id,
+            &term.id,
+            &origin_device_id,
+            origin_seq,
+            deleted,
+            payload,
+        )
+        .await?;
+        tx.commit().await.map_err(db_error)
+    }
+
+    /// Exports terms that predate Link so a first pairing sees the existing dictionary.
+    pub async fn backfill_terms(&self) -> Result<u32, String> {
+        let _write_guard = crate::db::local_data_write_gate::lock_local_data_write(None)
+            .await
+            .map_err(|error| error.to_string())?;
+        let terms = term_queries::fetch_terms(self.pool.clone())
+            .await
+            .map_err(|error| error.to_string())?;
+        if terms.is_empty() {
+            return Ok(0);
+        }
+        let origin_device_id = self.ensure_host_identity().await?;
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let mut written = 0;
+        for term in terms {
+            let group_id = if term.is_replacement {
+                SyncGroupId::Replacements
+            } else {
+                SyncGroupId::Dictionary
+            };
+            let exists = sqlx::query(
+                "SELECT 1 FROM link_sync_records WHERE group_id = ?1 AND id = ?2 LIMIT 1",
+            )
+            .bind(group_id.as_str())
+            .bind(&term.id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db_error)?;
+            if exists.is_some() {
+                continue;
+            }
+            let origin_seq = next_origin_seq(&mut tx, &origin_device_id).await?;
+            let payload = if term.is_replacement {
+                serde_json::json!({
+                    "source": term.source_value,
+                    "destination": term.destination_value,
+                })
+            } else {
+                serde_json::json!({
+                    "term": term.source_value,
+                    "replacement": term.destination_value,
+                })
+            };
+            upsert_sync_record(
+                &mut tx,
+                group_id,
+                &term.id,
+                &origin_device_id,
+                origin_seq,
+                false,
+                Some(payload),
+            )
+            .await?;
+            written += 1;
+        }
+        tx.commit().await.map_err(db_error)?;
+        Ok(written)
     }
 
     pub async fn pull(
@@ -370,6 +488,169 @@ impl LinkStore {
             });
         }
         Ok((records, next_cursor, has_more))
+    }
+}
+
+async fn next_origin_seq(
+    tx: &mut Transaction<'_, sqlx::Sqlite>,
+    origin_device_id: &str,
+) -> Result<u64, String> {
+    let row = sqlx::query(
+        "SELECT COALESCE(MAX(origin_seq), 0) + 1 AS next_seq
+         FROM link_sync_records WHERE origin_device_id = ?1",
+    )
+    .bind(origin_device_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    Ok(row.get::<i64, _>("next_seq") as u64)
+}
+
+async fn upsert_sync_record(
+    tx: &mut Transaction<'_, sqlx::Sqlite>,
+    group_id: SyncGroupId,
+    id: &str,
+    origin_device_id: &str,
+    origin_seq: u64,
+    deleted: bool,
+    payload: Option<serde_json::Value>,
+) -> Result<(), String> {
+    let payload = payload
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    sqlx::query(
+        "INSERT INTO link_sync_records (
+            group_id, id, schema_version, origin_device_id, origin_seq,
+            updated_at, deleted, deletion_seq, payload
+         ) VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT(group_id, id) DO UPDATE SET
+            revision = (SELECT COALESCE(MAX(revision), 0) + 1 FROM link_sync_records),
+            schema_version = excluded.schema_version,
+            origin_device_id = excluded.origin_device_id,
+            origin_seq = excluded.origin_seq,
+            updated_at = excluded.updated_at,
+            deleted = excluded.deleted,
+            deletion_seq = excluded.deletion_seq,
+            payload = excluded.payload",
+    )
+    .bind(group_id.as_str())
+    .bind(id)
+    .bind(origin_device_id)
+    .bind(origin_seq as i64)
+    .bind(super::protocol::now_iso())
+    .bind(deleted as i64)
+    .bind(if deleted {
+        Some(origin_seq as i64)
+    } else {
+        None
+    })
+    .bind(payload)
+    .execute(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    Ok(())
+}
+
+enum TermProjection {
+    NotTerm,
+    Deleted,
+    Upsert {
+        is_replacement: bool,
+        source: String,
+        destination: String,
+    },
+    Invalid,
+}
+
+fn term_projection(group_id: SyncGroupId, record: &SyncRecord) -> TermProjection {
+    if !matches!(
+        group_id,
+        SyncGroupId::Dictionary | SyncGroupId::Replacements
+    ) {
+        return TermProjection::NotTerm;
+    }
+    if record.deleted {
+        return TermProjection::Deleted;
+    }
+    let Some(payload) = record.payload.as_ref() else {
+        return TermProjection::Invalid;
+    };
+    let is_replacement = group_id == SyncGroupId::Replacements;
+    let source = if is_replacement {
+        payload.get("source").and_then(serde_json::Value::as_str)
+    } else {
+        payload.get("term").and_then(serde_json::Value::as_str)
+    };
+    let destination = if is_replacement {
+        payload
+            .get("destination")
+            .and_then(serde_json::Value::as_str)
+    } else {
+        Some(
+            payload
+                .get("replacement")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(""),
+        )
+    };
+    let (Some(source), Some(destination)) = (source, destination) else {
+        return TermProjection::Invalid;
+    };
+    let source = source.trim();
+    if source.is_empty() || source.chars().count() > 500 || destination.chars().count() > 500 {
+        return TermProjection::Invalid;
+    }
+    TermProjection::Upsert {
+        is_replacement,
+        source: source.to_string(),
+        destination: destination.to_string(),
+    }
+}
+
+async fn apply_term_projection(
+    tx: &mut Transaction<'_, sqlx::Sqlite>,
+    id: &str,
+    projection: &TermProjection,
+) -> Result<(), String> {
+    match projection {
+        TermProjection::NotTerm => Ok(()),
+        TermProjection::Invalid => Err("invalid term projection".to_string()),
+        TermProjection::Deleted => {
+            sqlx::query("UPDATE terms SET is_deleted = 1 WHERE id = ?1")
+                .bind(id)
+                .execute(&mut **tx)
+                .await
+                .map_err(db_error)?;
+            Ok(())
+        }
+        TermProjection::Upsert {
+            is_replacement,
+            source,
+            destination,
+        } => {
+            sqlx::query(
+                "INSERT INTO terms (
+                    id, created_at, created_by_user_id, source_value, destination_value,
+                    is_replacement, is_deleted
+                 ) VALUES (?1, ?2, 'link', ?3, ?4, ?5, 0)
+                 ON CONFLICT(id) DO UPDATE SET
+                    source_value = excluded.source_value,
+                    destination_value = excluded.destination_value,
+                    is_replacement = excluded.is_replacement,
+                    is_deleted = 0",
+            )
+            .bind(id)
+            .bind(chrono::Utc::now().timestamp_millis())
+            .bind(source)
+            .bind(destination)
+            .bind(*is_replacement as i64)
+            .execute(&mut **tx)
+            .await
+            .map_err(db_error)?;
+            Ok(())
+        }
     }
 }
 
@@ -451,6 +732,16 @@ mod tests {
             .connect("sqlite::memory:")
             .await
             .expect("memory sqlite");
+        sqlx::raw_sql(include_str!("../../db/migrations/003_terms.sql"))
+            .execute(&pool)
+            .await
+            .expect("terms schema");
+        sqlx::raw_sql(include_str!(
+            "../../db/migrations/012_terms_is_replacement.sql"
+        ))
+        .execute(&pool)
+        .await
+        .expect("replacement column");
         sqlx::raw_sql(include_str!("../../db/migrations/102_link_v2_host.sql"))
             .execute(&pool)
             .await
@@ -459,8 +750,12 @@ mod tests {
     }
 
     fn record(id: &str, updated: &str, deleted: bool) -> SyncRecord {
+        record_in(SyncGroupId::Dictionary, id, updated, deleted)
+    }
+
+    fn record_in(group_id: SyncGroupId, id: &str, updated: &str, deleted: bool) -> SyncRecord {
         SyncRecord {
-            group_id: SyncGroupId::Dictionary,
+            group_id,
             schema_version: 1,
             id: id.to_string(),
             origin_device_id: "phone-a".to_string(),
@@ -577,7 +872,10 @@ mod tests {
     async fn push_rejects_invalid_records() {
         let store = store().await;
         let mut oversized = record("oversized", "2026-12-01T00:00:00Z", false);
-        oversized.payload = Some(serde_json::json!({ "text": "x".repeat(256 * 1024 + 1) }));
+        oversized.payload = Some(serde_json::json!({
+            "term": "x".repeat(256 * 1024 + 1),
+            "replacement": "",
+        }));
         let mut bad_schema = record("bad-schema", "2026-12-01T00:00:00Z", false);
         bad_schema.schema_version = 2;
         let valid = record("valid", "2026-12-01T00:00:00Z", false);
@@ -621,5 +919,210 @@ mod tests {
         let store = store().await;
         assert!(store.record_delivery_once("phone", "event").await.unwrap());
         assert!(!store.record_delivery_once("phone", "event").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn push_projects_dictionary_and_replacements_into_terms() {
+        let store = store().await;
+        let mut dictionary = record("dict", "2026-03-01T00:00:00Z", false);
+        dictionary.payload = Some(serde_json::json!({
+            "term": "maus",
+            "replacement": "voice",
+        }));
+        let mut replacement = record_in(
+            SyncGroupId::Replacements,
+            "repl",
+            "2026-03-01T00:00:00Z",
+            false,
+        );
+        replacement.payload = Some(serde_json::json!({
+            "source": "btw",
+            "destination": "by the way",
+            "enabled": true,
+        }));
+        assert_eq!(
+            store
+                .apply_push(SyncGroupId::Dictionary, &[dictionary])
+                .await
+                .unwrap(),
+            (1, 0)
+        );
+        assert_eq!(
+            store
+                .apply_push(SyncGroupId::Replacements, &[replacement])
+                .await
+                .unwrap(),
+            (1, 0)
+        );
+        let terms = term_queries::fetch_terms(store.pool().clone())
+            .await
+            .expect("terms");
+        let dictionary = terms
+            .iter()
+            .find(|term| term.id == "dict")
+            .expect("dictionary term");
+        assert_eq!(dictionary.source_value, "maus");
+        assert_eq!(dictionary.destination_value, "voice");
+        assert!(!dictionary.is_replacement);
+        let replacement = terms
+            .iter()
+            .find(|term| term.id == "repl")
+            .expect("replacement term");
+        assert_eq!(replacement.source_value, "btw");
+        assert_eq!(replacement.destination_value, "by the way");
+        assert!(replacement.is_replacement);
+    }
+
+    #[tokio::test]
+    async fn push_projects_term_tombstones() {
+        let store = store().await;
+        let mut dictionary = record("dict", "2026-03-01T00:00:00Z", false);
+        dictionary.payload = Some(serde_json::json!({
+            "term": "maus",
+            "replacement": "voice",
+        }));
+        store
+            .apply_push(SyncGroupId::Dictionary, &[dictionary])
+            .await
+            .unwrap();
+        let mut tombstone = record("dict", "2026-03-02T00:00:00Z", true);
+        tombstone.payload = None;
+        store
+            .apply_push(SyncGroupId::Dictionary, &[tombstone])
+            .await
+            .unwrap();
+        assert!(term_queries::fetch_terms(store.pool().clone())
+            .await
+            .unwrap()
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn push_rejects_an_invalid_term_payload_without_storing_it() {
+        let store = store().await;
+        let mut invalid = record("invalid", "2026-03-01T00:00:00Z", false);
+        invalid.payload = Some(serde_json::json!({ "term": "", "replacement": "" }));
+        assert_eq!(
+            store
+                .apply_push(SyncGroupId::Dictionary, &[invalid])
+                .await
+                .unwrap(),
+            (0, 1)
+        );
+        let (records, _, _) = store.pull(SyncGroupId::Dictionary, None, 10).await.unwrap();
+        assert!(records.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_stale_term_push_does_not_overwrite_the_projection() {
+        let store = store().await;
+        let mut newer = record("dict", "2026-03-02T00:00:00Z", false);
+        newer.payload = Some(serde_json::json!({
+            "term": "maus",
+            "replacement": "voice",
+        }));
+        let mut older = record("dict", "2026-03-01T00:00:00Z", false);
+        older.payload = Some(serde_json::json!({
+            "term": "old",
+            "replacement": "stale",
+        }));
+        store
+            .apply_push(SyncGroupId::Dictionary, &[newer])
+            .await
+            .unwrap();
+        store
+            .apply_push(SyncGroupId::Dictionary, &[older])
+            .await
+            .unwrap();
+        let terms = term_queries::fetch_terms(store.pool().clone())
+            .await
+            .unwrap();
+        assert_eq!(terms[0].source_value, "maus");
+        assert_eq!(terms[0].destination_value, "voice");
+    }
+
+    #[tokio::test]
+    async fn capture_and_backfill_export_desktop_terms() {
+        let store = store().await;
+        store.ensure_host_identity().await.expect("identity");
+        let term = Term {
+            id: "captured".to_string(),
+            created_at: 1_700_000_000_000,
+            created_by_user_id: "user".to_string(),
+            source_value: "hello".to_string(),
+            destination_value: "hi".to_string(),
+            is_replacement: false,
+            is_deleted: false,
+        };
+        store
+            .capture_term_change(&term, false)
+            .await
+            .expect("capture");
+        let (records, _, _) = store.pull(SyncGroupId::Dictionary, None, 10).await.unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].id, "captured");
+        assert_eq!(
+            records[0].payload.as_ref().unwrap()["term"],
+            serde_json::json!("hello")
+        );
+
+        let backfilled = Term {
+            id: "backfilled".to_string(),
+            ..term.clone()
+        };
+        term_queries::insert_term(store.pool().clone(), &backfilled)
+            .await
+            .expect("insert");
+        assert_eq!(store.backfill_terms().await.expect("backfill"), 1);
+        let (records, _, _) = store.pull(SyncGroupId::Dictionary, None, 10).await.unwrap();
+        assert_eq!(records.len(), 2);
+        assert!(records.iter().any(|record| record.id == "backfilled"));
+    }
+
+    #[tokio::test]
+    async fn capture_does_nothing_before_link_has_an_identity() {
+        let store = store().await;
+        let term = Term {
+            id: "disabled".to_string(),
+            created_at: 1_700_000_000_000,
+            created_by_user_id: "user".to_string(),
+            source_value: "hello".to_string(),
+            destination_value: "hi".to_string(),
+            is_replacement: false,
+            is_deleted: false,
+        };
+        store
+            .capture_term_change(&term, false)
+            .await
+            .expect("capture");
+        assert!(!store.has_host_identity().await.unwrap());
+        let (records, _, _) = store.pull(SyncGroupId::Dictionary, None, 10).await.unwrap();
+        assert!(records.is_empty());
+    }
+
+    #[tokio::test]
+    async fn captured_term_deletion_is_a_tombstone() {
+        let store = store().await;
+        store.ensure_host_identity().await.expect("identity");
+        let term = Term {
+            id: "deleted".to_string(),
+            created_at: 1_700_000_000_000,
+            created_by_user_id: "user".to_string(),
+            source_value: "hello".to_string(),
+            destination_value: "hi".to_string(),
+            is_replacement: true,
+            is_deleted: false,
+        };
+        store
+            .capture_term_change(&term, true)
+            .await
+            .expect("capture");
+        let (records, _, _) = store
+            .pull(SyncGroupId::Replacements, None, 10)
+            .await
+            .unwrap();
+        assert_eq!(records.len(), 1);
+        assert!(records[0].deleted);
+        assert_eq!(records[0].deletion_seq, Some(1));
     }
 }

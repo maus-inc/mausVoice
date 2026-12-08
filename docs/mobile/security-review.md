@@ -2,7 +2,7 @@
 
 ## Scope
 
-This review covers the Android client in `apps/android`, the shared protocol package in `packages/mobile-link`, and the desktop v2 host in `apps/desktop/src-tauri/src/system/link`. It does not certify real-device overlay or microphone behaviour, and it does not certify desktop projection of sync records.
+This review covers the Android client in `apps/android`, the shared protocol package in `packages/mobile-link`, and the desktop v2 host in `apps/desktop/src-tauri/src/system/link`. It does not certify real-device overlay or microphone behaviour, and it does not certify desktop projection for sync groups other than dictionary and replacements.
 
 ## Assets
 

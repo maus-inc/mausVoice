@@ -57,7 +57,7 @@ The TypeScript package is the source of truth for the vectors. `pnpm --filter @m
 
 `link/LinkTls.kt` pins the SHA-256 fingerprint of the server certificate. `LinkClient` opens a WSS session and waits for `SessionWelcome` before it reports ready. `LinkManager` handles pairing, reconnects with bounded jittered backoff, heartbeat, session close and revocation. `CommandAuthorization` is a deny-by-default allowlist for scopes the desktop grants the phone, and a dictionary `SyncPush` also needs `DICTIONARY_MANAGE`. Incoming desktop actions use a separate local consent model in `RemoteControlPolicy`: text delivery and settings are off until the phone owner enables them in the Link screen, and remote dictation start is denied until the phone owner opts in.
 
-The desktop v2 host lives in `apps/desktop/src-tauri/src/system/link`. It implements the TLS identity, pairing window, device store, WSS session, settings, text delivery, dictation control and sync record storage. The Android client and the host are contract tested against shared vectors. The legacy plaintext TCP receiver is not used by Android.
+The desktop v2 host lives in `apps/desktop/src-tauri/src/system/link`. It implements the TLS identity, pairing window, device store, WSS session, settings, text delivery, dictation control and sync record storage. Dictionary and replacement records are projected into the desktop `terms` table, and desktop term edits are captured into `link_sync_records`. Other sync groups remain record storage only. The Android client and the host are contract tested against shared vectors. The legacy plaintext TCP receiver is not used by Android.
 
 ### D9. Sync model
 
@@ -70,5 +70,5 @@ The existing `.github/workflows/release.yml` remains the only publisher. A new A
 ## Consequences
 
 - The Android app is buildable and unit tested on this branch.
-- The Link client, host and sync engine are contract tested. Real-device overlay, microphone and end-to-end Link flows have not run in this environment. Desktop projection of sync records into application tables remains deferred.
+- The Link client, host and sync engine are contract tested. Dictionary and replacement sync now reaches the desktop `terms` table and captures desktop edits. Real-device overlay, microphone and end-to-end Link flows have not run in this environment. Desktop projection for the remaining sync groups remains deferred.
 - The parity matrix names every deferred feature and the missing work.

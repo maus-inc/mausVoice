@@ -86,9 +86,11 @@ Implemented on the desktop host:
 - `link_sync_records` storage with per-group merge, tombstones, revision cursors and pagination.
 - Inbound record validation for schema version, identity and payload size.
 - `SyncPush` and `SyncPull` handlers behind the `sync` capability.
+- Projecting `dictionary` and `replacements` records into the desktop `terms` table.
+- Capturing desktop term create, update and delete into `link_sync_records`, with a backfill of existing terms when the host starts.
 
 Not implemented in this branch:
 
-- Projecting `link_sync_records` into the desktop application tables, and capturing desktop edits into the same records. Until both exist, desktop application data does not sync in either direction.
+- Projecting the other sync groups into desktop application tables, and capturing desktop edits for them.
 - End-to-end pagination and acknowledgement against a real desktop.
 - Derived usage counts and full chat conversation reconciliation.
