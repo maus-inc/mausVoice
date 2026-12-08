@@ -12,6 +12,7 @@ vi.mock("react-intl", async (importOriginal) => {
 });
 
 import { IntlProvider } from "react-intl";
+import * as openrouterActions from "../../actions/openrouter.actions";
 import { ThemeProvider } from "@mui/material";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { produceAppState, setAppState } from "../../store";
@@ -117,6 +118,147 @@ describe("routing chevron", () => {
       "var(--app-palette-text-secondary)",
     );
     expect(ruleFor(String(generated)).length).toBeGreaterThan(0);
+  });
+
+  it("does not start a second routing write while the first is pending", async () => {
+    let finish!: () => void;
+    const save = vi
+      .spyOn(openrouterActions, "updateOpenRouterProviderRouting")
+      .mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+    try {
+      produceAppState((draft) => {
+        draft.settings.openRouterProvidersStatus = "success";
+      });
+      act(() =>
+        root.render(
+          <IntlProvider locale="en" messages={en}>
+            <ThemeProvider theme={theme} {...THEME_PROVIDER_CONFIG}>
+              <OpenRouterProviderRouting apiKeyId="one" />
+            </ThemeProvider>
+          </IntlProvider>,
+        ),
+      );
+      act(() =>
+        container
+          .querySelector<HTMLButtonElement>("button[aria-expanded]")!
+          .click(),
+      );
+      const checkbox = container.querySelector<HTMLInputElement>(
+        'input[type="checkbox"]',
+      )!;
+      const deny = container.querySelector<HTMLInputElement>(
+        'input[type="radio"][value="deny"]',
+      )!;
+      act(() => {
+        checkbox.focus();
+        checkbox.click();
+        deny.click();
+      });
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(
+        checkbox.closest('[aria-busy="true"]')?.getAttribute("aria-disabled"),
+      ).toBe("true");
+      expect(document.activeElement).toBe(checkbox);
+      act(() => deny.click());
+      expect(save).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        finish();
+        await Promise.resolve();
+      });
+      act(() => deny.click());
+      expect(save).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        finish();
+        await Promise.resolve();
+      });
+    } finally {
+      save.mockRestore();
+    }
+  });
+
+  it("releases the busy guard after a rejected write so the user can retry", async () => {
+    const save = vi
+      .spyOn(openrouterActions, "updateOpenRouterProviderRouting")
+      .mockRejectedValueOnce(new Error("synthetic failure"))
+      .mockResolvedValueOnce();
+    try {
+      produceAppState((draft) => {
+        draft.settings.openRouterProvidersStatus = "success";
+      });
+      act(() =>
+        root.render(
+          <IntlProvider locale="en" messages={en}>
+            <ThemeProvider theme={theme} {...THEME_PROVIDER_CONFIG}>
+              <OpenRouterProviderRouting apiKeyId="one" />
+            </ThemeProvider>
+          </IntlProvider>,
+        ),
+      );
+      act(() =>
+        container
+          .querySelector<HTMLButtonElement>("button[aria-expanded]")!
+          .click(),
+      );
+      const checkbox = container.querySelector<HTMLInputElement>(
+        'input[type="checkbox"]',
+      )!;
+      await act(async () => {
+        checkbox.click();
+        await Promise.resolve();
+      });
+      expect(checkbox.closest('[aria-busy="true"]')).toBeNull();
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+        "Couldn't save routing. Please try again.",
+      );
+      await act(async () => {
+        checkbox.click();
+        await Promise.resolve();
+      });
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+    } finally {
+      save.mockRestore();
+    }
+  });
+
+  it("gives each expanded provider picker its own visible label", () => {
+    produceAppState((draft) => {
+      draft.settings.openRouterProvidersStatus = "success";
+      draft.settings.openRouterProviders = [
+        { slug: "first", name: "First provider" },
+        { slug: "second", name: "Second provider" },
+      ];
+    });
+    act(() => {
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <ThemeProvider theme={theme} {...THEME_PROVIDER_CONFIG}>
+            <OpenRouterProviderRouting apiKeyId="one" />
+            <OpenRouterProviderRouting apiKeyId="two" />
+          </ThemeProvider>
+        </IntlProvider>,
+      );
+    });
+    const headers = [
+      ...container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
+    ];
+    expect(headers).toHaveLength(2);
+    act(() => headers.forEach((header) => header.click()));
+    const pickers = [
+      ...container.querySelectorAll<HTMLElement>('[role="combobox"]'),
+    ];
+    expect(pickers).toHaveLength(2);
+    const labels = pickers.map(
+      (picker) => picker.getAttribute("aria-labelledby")!.split(" ")[0],
+    );
+    expect(new Set(labels).size).toBe(2);
+    for (const id of labels)
+      expect(document.getElementById(id)?.textContent).toBe("Add provider");
   });
 
   it("exposes a semantic toggle button and renders loading skeleton and error retry for providers", () => {

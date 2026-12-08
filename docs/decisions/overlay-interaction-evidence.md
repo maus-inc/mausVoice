@@ -405,3 +405,22 @@ and expanded state, and the choices expose their checked state as menu radios.
 Tests check the rendered radii and that selecting Dark updates the checked
 choice. The native title bar and persistence across restart were not exercised
 by this fixture.
+
+## OpenRouter provider routing
+
+In a Chromium fixture with two expanded routing cards and synthetic providers,
+the Add provider selects previously shared a fixed label ID. Each select now
+has its own label. At 360 × 380 in both schemes, the second select opened its
+two options inside the viewport and Escape returned focus to the select.
+Loading and error/retry rendering are covered by component tests; live provider
+loading and persistence have not been exercised.
+
+A deferred-write component test also reproduced a keyboard race: the routing
+paper blocked pointer events while saving, but a checkbox followed by a radio
+activation started two concurrent writes. A synchronous guard now prevents a
+second write, including two activations before React rerenders. The paper exposes
+busy and disabled state without disabling the focused control, and the guard is
+released after success or failure. Tests cover the concurrent attempts, focus,
+and retry after rejection. A localized inline alert reports failures, including
+write-gate failures that can occur before the API-key action reports an error.
+Real provider failures remain unverified.

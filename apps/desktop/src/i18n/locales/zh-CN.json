@@ -263,6 +263,7 @@
   "couldn_t_load_your_dictionary": "无法加载词典。",
   "couldn_t_load_your_history": "无法加载历史记录。",
   "couldn_t_load_your_styles": "无法加载您的风格。",
+  "couldn_t_save_routing_please_try_again": "无法保存路由设置，请重试。",
   "count_count_plural_one_transcription_other_transcriptions": "{count} 个转录",
   "count_incognito_dictation_in_streaks_and_word_counts_without": "将无痕听写计入连胜和字数，但不保存文本本身。",
   "count_plural_0_no_settings_found_one_setting_found_other_set": "{count, plural, =0 {未找到设置。} other {找到 # 项设置。}}",

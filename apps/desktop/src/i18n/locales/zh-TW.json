@@ -263,6 +263,7 @@
   "couldn_t_load_your_dictionary": "無法載入詞典。",
   "couldn_t_load_your_history": "無法載入歷史記錄。",
   "couldn_t_load_your_styles": "無法載入您的風格。",
+  "couldn_t_save_routing_please_try_again": "無法儲存路由設定，請再試一次。",
   "count_count_plural_one_transcription_other_transcriptions": "{count} 個轉錄",
   "count_incognito_dictation_in_streaks_and_word_counts_without": "將隱身模式聽寫計入連續天數與字數，但不儲存文字本身。",
   "count_plural_0_no_settings_found_one_setting_found_other_set": "{count, plural, =0 {找不到設定。} other {找到 # 項設定。}}",

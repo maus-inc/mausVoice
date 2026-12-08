@@ -201,7 +201,7 @@ usable.
 | `settings/AppKeybindingsDialog.tsx` | Default and per-app insertion selects; their names and selected conditional typing controls were checked in Chromium. |
 | `settings/DictationLanguageDialog.tsx` | Language selects; the open paper was measured and adding a language was checked in Chromium. |
 | `settings/MultiDeviceDialog.tsx` | Device role, platform and target selects; conditional pairing states remain unverified. |
-| `settings/OpenRouterProviderRouting.tsx` | Add-provider select in provider routing; its provider-dependent states remain unverified. |
+| `settings/OpenRouterProviderRouting.tsx` | With synthetic provider data, Chromium opened the Add provider picker from two expanded routing cards; labels are now unique, options fit at 360 × 380, and Escape returned focus in both themes. Deferred-write tests cover the busy guard and retry. Live provider loading, persistence and failure remain unverified. |
 | `settings/SettingRowControls.tsx` | Shared select wrapper used by setting rows; each caller still needs its own name and interaction check. |
 | `settings/ProviderFormFields.tsx` | Explains the optional `/v1` endpoint path. |
 | `settings/SettingSummaryRow.tsx` | In the Chromium settings overview, keyboard focus on Hold to dictate showed its explanation with a 2px outline and an `aria-describedby` link; Escape dismissed it and Enter navigated to Shortcuts in both themes. Other conditional rows remain unverified. |
