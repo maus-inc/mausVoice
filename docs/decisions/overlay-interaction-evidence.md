@@ -286,8 +286,10 @@ specific Edit, Re-enter, Add API key or Add another key trigger on Cancel.
 Chromium confirmed the Edit and Add another key paths in both schemes; component
 tests cover both edit entry points and the empty and populated add paths.
 Saving a renamed preview key also left focus on the dialog container. After the
-fix, the mock preview returned focus to Edit key in both schemes. Deferred-save
-tests cover focus restoration for edit and add, and verify that a user who moves
+fix, the mock preview returned focus to Edit key in both schemes. In Chromium at
+720 × 620, adding a synthetic Groq key displayed the new preview card and returned
+focus to Add another key in both schemes. Deferred-save tests cover focus
+restoration for edit and add, and verify that a user who moves
 to another control is not pulled back. They also verify that a late save cannot
 close a newer editor, including a reopened editor for the same key. Rejected
 mock saves in both forms leave Save enabled for retry and return focus to it,
