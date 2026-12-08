@@ -80,6 +80,12 @@ export const ProviderFormFields = ({
                 defaultMessage: "About the /v1 path setting",
               })}
               onClick={() => setHelpOpen(true)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && helpOpen) {
+                  event.stopPropagation();
+                  setHelpOpen(false);
+                }
+              }}
               sx={{ p: 0.25, color: "text.secondary" }}
             >
               <CircleHelp size={17} strokeWidth={1.9} />

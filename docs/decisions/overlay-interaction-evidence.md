@@ -366,3 +366,10 @@ its option. Chromium fixtures at 360 × 380 in both schemes confirmed menu item
 keyboard focus, visible explanation text, no horizontal overflow and Escape
 focus return. Component tests cover both descriptions and selected state. Real
 organization-managed styles and actual selection persistence remain unverified.
+
+The `/v1` provider help uses the same nested-tooltip interaction. In a
+Chromium dialog fixture at 360 × 380, Escape previously closed the help and
+its containing dialog together. In both schemes it now closes the tooltip first
+and leaves focus on the help button; a second Escape closes the dialog. A
+component test checks the two distinct close events. The actual provider and
+native Tauri flow remain unverified.

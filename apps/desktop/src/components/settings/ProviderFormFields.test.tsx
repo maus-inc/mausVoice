@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Dialog, DialogTitle } from "@mui/material";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { IntlProvider } from "react-intl";
@@ -67,6 +68,59 @@ it("names the path switch and exposes its explanation to focus and activation", 
     act(() => help.click());
     tooltip = document.querySelector('[role="tooltip"]');
     expect(tooltip?.textContent).toContain("appends /v1 to the Base URL");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it("dismisses path help before the containing dialog on Escape", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const onClose = vi.fn();
+  try {
+    act(() =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <Dialog open onClose={onClose}>
+            <DialogTitle>Provider</DialogTitle>
+            <ProviderFormFields
+              config={{
+                displayName: "Compatible",
+                fields: [],
+                showIncludeV1Path: true,
+                testIntegration: async () => true,
+              }}
+              values={{}}
+              onChange={() => {}}
+              disabled={false}
+            />
+          </Dialog>
+        </IntlProvider>,
+      ),
+    );
+    const help = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="About the /v1 path setting"]',
+    )!;
+    act(() => {
+      help.focus();
+      help.click();
+    });
+    expect(document.querySelector('[role="tooltip"]')).not.toBeNull();
+    act(() =>
+      help.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      ),
+    );
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(help);
+    act(() =>
+      help.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      ),
+    );
+    expect(onClose).toHaveBeenCalledOnce();
   } finally {
     act(() => root.unmount());
     host.remove();
