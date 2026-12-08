@@ -37,11 +37,11 @@ function LinkPairingRequestAlert({
   request,
   busy,
   onApprove,
-}: {
+}: Readonly<{
   request: LinkPairingRequest;
   busy: boolean;
   onApprove: (approved: boolean) => void;
-}) {
+}>) {
   return (
     <Alert
       severity="info"
@@ -88,7 +88,7 @@ function LinkDeviceRow({
   onCancelEdit,
   onSave,
   onRevoke,
-}: {
+}: Readonly<{
   device: LinkDevice;
   editing: boolean;
   draftName: string;
@@ -98,7 +98,7 @@ function LinkDeviceRow({
   onCancelEdit: () => void;
   onSave: () => void;
   onRevoke: () => void;
-}) {
+}>) {
   const intl = useIntl();
   return (
     <Stack
@@ -184,13 +184,13 @@ function LinkHostRuntime({
   busy,
   onStartPairing,
   onCancelPairing,
-}: {
+}: Readonly<{
   status: LinkHostStatus;
   pin: string | null;
   busy: boolean;
   onStartPairing: () => void;
   onCancelPairing: () => void;
-}) {
+}>) {
   return (
     <Stack spacing={1}>
       <Stack spacing={0.5}>
@@ -257,7 +257,7 @@ function LinkDeviceList({
   onCancelEdit,
   onSave,
   onRevoke,
-}: {
+}: Readonly<{
   devices: LinkDevice[];
   editingId: string | null;
   draftName: string;
@@ -267,7 +267,7 @@ function LinkDeviceList({
   onCancelEdit: () => void;
   onSave: (deviceId: string) => void;
   onRevoke: (deviceId: string) => void;
-}) {
+}>) {
   return (
     <Stack spacing={1}>
       {devices
