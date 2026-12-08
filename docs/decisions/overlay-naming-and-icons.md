@@ -188,9 +188,9 @@ usable.
 | `common/Section.tsx` | Defines a blocked-section tooltip, but a source search found no consumers. |
 | `common/ToolPermissionPrompt.tsx` | Uses `ToolParamsTooltip` to disclose tool parameters. |
 | `dictionary/DictionaryRowActions.tsx` | The organization-managed explanation was hover-only on a disabled icon. It is now a named, keyboard- and click-operable status button; Chromium component checks covered both themes. |
-| `home/ActivityHeatmap.tsx` | Per-day activity tooltip. |
+| `home/ActivityHeatmap.tsx` | Per-day activity tooltip. Chromium preview hover revealed a date and count in both themes; a screen-reader-only list contained 366 daily counts. Individual cells have no keyboard focus, and the list is visually hidden; sighted keyboard access to individual values is not provided. |
 | `home/GettingStartedList.tsx` | Onboarding item information tooltip. Its icon was not keyboard-focusable; it now has a visible focus ring and an accessible name. Chromium focus opened the tooltip, and a regression test covers focus and text. |
-| `home/HomeAnalyticsGrid.tsx` | Speed metric tooltip. |
+| `home/HomeAnalyticsGrid.tsx` | Chromium preview focus revealed the speed explanation with a 2px outline; Escape dismissed it in both themes. |
 | `microphone/MicrophoneSelector.tsx` | Microphone select, labelled by its input label; device-dependent choices remain unverified. |
 | `onboarding/BouncyTooltip.tsx` and `TutorialForm.tsx` | Anchored tutorial coach marks: hidden guidance remained in the accessibility tree. The shared component now hides inactive content from that tree; a Chromium component harness checked both visibility states in both schemes. The real onboarding flow and dictation remain unverified. |
 | `root/Header.tsx` | Account menu, with conditional GPU migration action. In the dark WebKitGTK preview, the account button opened the menu with My profile, and Escape closed it. In Chromium, Enter opened it and Escape returned focus to the trigger. The GPU-specific action was not checked. |
