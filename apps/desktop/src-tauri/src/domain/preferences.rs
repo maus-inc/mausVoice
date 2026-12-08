@@ -90,6 +90,13 @@ pub struct UserPreferences {
     /// default so existing behavior is unchanged.
     #[serde(default)]
     pub always_request_admin_on_startup: bool,
+    /// Start with the dashboard hidden and the tray icon as the way back in.
+    ///
+    /// Independent of operating-system auto-launch: this decides whether the
+    /// dashboard is shown when the process launches, whoever launched it. Off
+    /// by default, which is how the app launched before the preference existed.
+    #[serde(default)]
+    pub start_minimized: bool,
     /// JSON object of expansion feature-name -> boolean flag. Stored as a
     /// serialized string; defaults to an empty object so every flag is off.
     #[serde(default = "default_expansion_flags")]

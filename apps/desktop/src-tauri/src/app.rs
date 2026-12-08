@@ -9,6 +9,39 @@ use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 const AUTOSTART_HIDDEN_ARG: &str = "--mausvoice-autostart-hidden";
+
+/// What a launch does with the dashboard once native setup has run.
+///
+/// The window is created hidden (`"visible": false` in `tauri.conf.json`), so
+/// this decision is the only thing that ever puts the dashboard on screen. A
+/// launch that starts minimized therefore never paints a dashboard it is about
+/// to hide, and no timer or delay is involved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StartupVisibility {
+    /// Show the dashboard, which is how a launch behaved before either
+    /// preference existed.
+    Dashboard,
+    /// Keep the dashboard hidden and leave the tray icon as the way in.
+    TrayOnly,
+}
+
+/// The one startup visibility decision.
+///
+/// Two inputs can ask for a hidden launch and they must not contradict each
+/// other: the operating-system auto-launch entry passes
+/// [`AUTOSTART_HIDDEN_ARG`] so signing in does not open the dashboard, and the
+/// "Start minimized" preference asks for the same on every launch, including a
+/// manual one. Either input hides the dashboard; a launch with neither shows
+/// it. A hidden launch is reached by the tray, which owns the existing "Open
+/// Dashboard" action.
+fn startup_visibility(launched_by_autostart: bool, start_minimized: bool) -> StartupVisibility {
+    if launched_by_autostart || start_minimized {
+        StartupVisibility::TrayOnly
+    } else {
+        StartupVisibility::Dashboard
+    }
+}
+
 /// Default logical dimensions for the main window (matches `tauri.conf.json`).
 const DEFAULT_MAIN_WIDTH: f64 = 1100.0;
 const DEFAULT_MAIN_HEIGHT: f64 = 700.0;
@@ -666,10 +699,29 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     {
         if let Some(main_window) = app.get_webview_window("main") {
             sanitize_restored_main_window(&main_window);
-            if std::env::args().any(|arg| arg == AUTOSTART_HIDDEN_ARG) {
-                if let Err(err) = crate::platform::window::hide_main_window(&main_window) {
-                    log::error!("Failed to hide main window on autostart: {err}");
+            // The preference is read here rather than from the renderer because
+            // the first show happens before the frontend has loaded. A launch
+            // that needs the dashboard shown keeps exactly the behaviour it had
+            // before the preference existed.
+            let start_minimized = tauri::async_runtime::block_on(
+                crate::db::preferences_queries::fetch_start_minimized(pool.clone()),
+            )
+            .unwrap_or_else(|err| {
+                log::error!("Failed to read the start-minimized preference: {err}");
+                false
+            });
+            let launched_by_autostart = std::env::args().any(|arg| arg == AUTOSTART_HIDDEN_ARG);
+            let visibility = startup_visibility(launched_by_autostart, start_minimized);
+            let applied = match visibility {
+                StartupVisibility::Dashboard => {
+                    crate::platform::window::surface_main_window(&main_window)
                 }
+                StartupVisibility::TrayOnly => {
+                    crate::platform::window::hide_main_window(&main_window)
+                }
+            };
+            if let Err(err) = applied {
+                log::error!("Failed to apply startup window visibility {visibility:?}: {err}");
             }
         }
 
@@ -1132,10 +1184,36 @@ pub fn run(context: tauri::Context) -> Result<(), tauri::Error> {
 mod tests {
     use super::{
         default_main_physical_size, infer_maximized_from_work_area, is_maximized_session,
-        is_normal_window_size, is_work_area_window_size, WINDOW_STATE_FLAGS,
+        is_normal_window_size, is_work_area_window_size, startup_visibility, StartupVisibility,
+        WINDOW_STATE_FLAGS,
     };
     use tauri::PhysicalSize;
     use tauri_plugin_window_state::StateFlags;
+
+    #[test]
+    fn a_default_launch_shows_the_dashboard() {
+        assert_eq!(
+            startup_visibility(false, false),
+            StartupVisibility::Dashboard
+        );
+    }
+
+    #[test]
+    fn start_minimized_hides_the_dashboard_without_autostart() {
+        // The preference is a launch mode of its own, so it cannot depend on
+        // operating-system auto-launch being enabled.
+        assert_eq!(startup_visibility(false, true), StartupVisibility::TrayOnly);
+    }
+
+    #[test]
+    fn autostart_still_hides_the_dashboard_with_the_preference_off() {
+        assert_eq!(startup_visibility(true, false), StartupVisibility::TrayOnly);
+    }
+
+    #[test]
+    fn both_reasons_agree_on_a_hidden_launch() {
+        assert_eq!(startup_visibility(true, true), StartupVisibility::TrayOnly);
+    }
 
     #[test]
     fn window_state_flags_persist_both_size_and_maximized() {
