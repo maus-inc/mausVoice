@@ -173,9 +173,11 @@ function crc32(buffer) {
 
 /** Write RGBA rows as a PNG. No dependency: this is the whole encoder. */
 export function encodePng(rows, width, height) {
+  // One filter byte per scanline, then the pixels. The filter type is 0 ("none") on
+  // every row, and `Buffer.alloc` has already zero-filled those bytes, so the loop
+  // only copies pixels and never writes the filter byte itself.
   const raw = Buffer.alloc((width * 4 + 1) * height);
   for (let y = 0; y < height; y += 1) {
-    raw[y * (width * 4 + 1)] = 0;
     rows[y].copy(raw, y * (width * 4 + 1) + 1);
   }
   const ihdr = Buffer.alloc(13);
@@ -209,12 +211,10 @@ export function sheet(plates, options = {}) {
   const height = rowHeight * plates.length + pad;
   const rows = [];
   for (let y = 0; y < height; y += 1) {
+    // `Buffer.alloc` already zero-fills, so only the alpha byte needs setting: a
+    // transparent gutter renders the plate against whatever background the viewer
+    // has, which is not the plate the sheet specifies.
     const row = Buffer.alloc(width * 4);
-    // Opaque from the start: a PNG with a transparent gutter renders the plated pill
-    // against whatever the viewer's background is, which is not the plate the sheet
-    // specifies. Only the alpha byte needs setting; RGB stays black and the plates
-    // paint over it.
-    row.fill(0);
     for (let x = 0; x < width; x += 1) row[x * 4 + 3] = 255;
     rows.push(row);
   }
