@@ -330,3 +330,15 @@ row focus, Escape and the absence of a nested tab stop. Removing either the
 standalone tab stop or row-focus disclosure made that test fail; restoring each
 made it pass. Pointer hover still revealed the text after the fix. Native Tauri
 and actual chat/list routes remain unverified.
+
+## Remote status tooltips
+
+A Chromium component harness rendered both remote status chips with a fixture
+target. At 800 × 600 in light and dark, hover revealed the target and receiver
+explanations, but Tab skipped both chips and their detailed status was not
+available in the accessibility tree. The visible chips now accept keyboard
+focus, show a 2px focus ring and expose their explanations as descriptions.
+In both schemes, Tab reached each chip, its tooltip appeared, Escape dismissed
+it, and the next Tab reached the following button. A component test covers both
+descriptions and Escape. The chips remain hidden at the existing extra-small
+breakpoint; actual pairing and routing were not exercised.

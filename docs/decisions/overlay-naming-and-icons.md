@@ -194,7 +194,7 @@ usable.
 | `microphone/MicrophoneSelector.tsx` | Microphone select, labelled by its input label; device-dependent choices remain unverified. |
 | `onboarding/BouncyTooltip.tsx` and `TutorialForm.tsx` | Anchored tutorial coach marks: hidden guidance remained in the accessibility tree. The shared component now hides inactive content from that tree; a Chromium component harness checked both visibility states in both schemes. The real onboarding flow and dictation remain unverified. |
 | `root/Header.tsx` | Account menu, with conditional GPU migration action. In the dark WebKitGTK preview, the account button opened the menu with My profile, and Escape closed it. In Chromium, Enter opened it and Escape returned focus to the trigger. The GPU-specific action was not checked. |
-| `root/SenderReceiverChip.tsx` | Sending and receiving status tooltips. |
+| `root/SenderReceiverChip.tsx` | Sending and receiving status tooltips were pointer-only; both chips now expose their descriptions on keyboard focus, with a visible ring. A Chromium component harness checked both schemes; native device routing remains unverified. |
 | `root/ThemeModeToggle.tsx` | Theme selection `Menu`. |
 | `settings/AITranscriptionConfiguration.tsx` | Processing-device and local-model selects; device-dependent choices remain unverified. |
 | `settings/ApiKeyList.tsx` | Model `Autocomplete` and API-key action tooltips. |
