@@ -62,7 +62,7 @@
   "ai_dictation": "Dettatura IA",
   "ai_post_processing": "Post-elaborazione IA",
   "ai_post_processing_is_off": "La post-elaborazione IA è disattivata",
-  "ai_post_processing_is_off_built_in_styles_still_run_on_this": "Il post-processing è disattivato. Gli stili integrati vengono ancora eseguiti su questo dispositivo; gli stili personalizzati richiedono post-processing.",
+  "ai_post_processing_is_off_built_in_styles_still_run_on_this": "La post-elaborazione è disattivata. Gli stili integrati vengono ancora eseguiti su questo dispositivo; gli stili personalizzati richiedono la post-elaborazione.",
   "ai_transcription": "Trascrizione IA",
   "all_shortcuts": "Tutte le scorciatoie",
   "all_your_data_on_this_device_including_history_and_audio": "Tutti i tuoi dati su questo dispositivo, inclusi cronologia e audio",
