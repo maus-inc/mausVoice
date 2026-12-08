@@ -1,7 +1,9 @@
 # Overlay interaction evidence
 
 This record separates observed states from source inspection. It is not a claim
-that the full issue #437 interaction audit is complete.
+that the full issue #437 interaction audit is complete. The screenshot filenames
+below refer to [the pinned capture directory](https://github.com/maus-inc/mausVoice/tree/d2f0d8b327ee3a70ffb355327c3fe0642668237f/docs/assets/437),
+not files in the final tree. The pull request includes the before and after pairs.
 
 ## Desktop preview: default state and Escape
 
