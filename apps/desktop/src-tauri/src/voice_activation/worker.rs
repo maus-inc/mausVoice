@@ -549,7 +549,13 @@ impl Worker {
     fn flush(&mut self) {
         self.ensure_stream();
         if self.session_id.is_empty() {
+            // No live stream took this batch, so it is dropped. The timeline
+            // must be dropped with it: a stream created later starts at sample
+            // zero, and the maps still pointing at the discarded audio would
+            // map wake and stop boundaries to the wrong capture samples.
             self.pending.clear();
+            self.maps.clear();
+            self.sidecar_samples = 0;
             return;
         }
         let batch = std::mem::take(&mut self.pending);
@@ -637,13 +643,17 @@ impl Worker {
         match self.machine.state() {
             VaState::Dictating => {
                 if let Some(boundary) = self.pending_stop_after_wake.take() {
-                    crate::platform::audio::set_pending_stop_boundary(
-                        boundary,
-                        self.timeline.generation,
+                    let effects = reduce_event(
+                        &self.state,
+                        &mut self.machine,
+                        VaEvent::StopDetected {
+                            phrase_start_sample: boundary,
+                        },
                     );
-                    self.publish(VaEvent::StopDetected {
-                        phrase_start_sample: boundary,
-                    });
+                    // Same rule as `handle_stop`: a stop the cooldown rejects
+                    // must not leave a boundary a later manual stop would consume.
+                    install_accepted_stop_boundary(&effects, boundary, self.timeline.generation);
+                    emit_effects(&self.app, &self.machine, &effects);
                 }
             }
             VaState::WakeDetected | VaState::Starting => {}
@@ -957,15 +967,27 @@ fn handle_stop(
     // Install the native trim only when the reducer accepts this stop. A stop
     // rejected by the cooldown must not leave a boundary that a later manual
     // stop would consume and cut speech with.
-    if effects
-        .iter()
-        .any(|effect| matches!(effect, Effect::StopDictation { .. }))
-    {
-        crate::platform::audio::set_pending_stop_boundary(stop_boundary, generation);
-    }
+    install_accepted_stop_boundary(&effects, stop_boundary, generation);
     emit_effects(app, machine, &effects);
     // Finalised is published by reconcile_recording once the recorder has
     // actually stopped, so the lifecycle and status do not advance on the emit.
+}
+
+/// Installs the native stop boundary only when the reducer accepted the stop
+/// (it produced a `StopDictation` effect). A rejected stop leaves no boundary,
+/// so a later manual stop cannot be trimmed at a stale position.
+fn accepted_stop_boundary(effects: &[Effect], boundary: u64) -> Option<u64> {
+    effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::StopDictation { .. }))
+        .then_some(boundary)
+}
+
+/// Publishes the accepted stop boundary to the native recorder, if any.
+fn install_accepted_stop_boundary(effects: &[Effect], boundary: u64, generation: u64) {
+    if let Some(boundary) = accepted_stop_boundary(effects, boundary) {
+        crate::platform::audio::set_pending_stop_boundary(boundary, generation);
+    }
 }
 
 /// Root-mean-square below which the guard window counts as silence. Normalised
@@ -1158,14 +1180,69 @@ fn publish(
 #[cfg(test)]
 mod tests {
     use super::{
-        capture_is_excluded, map_device, phrase_span_seconds, plan_gap, prune_maps, should_recover,
-        CaptureTimeline, ChunkMap, FailureCounter, GapPlan, UnavailableReason, VaState,
+        accepted_stop_boundary, capture_is_excluded, map_device, phrase_span_seconds, plan_gap,
+        prune_maps, should_recover, CaptureTimeline, ChunkMap, Effect, FailureCounter, GapPlan,
+        Sensitivity, UnavailableReason, VaEvent, VaState, VoiceActivationMachine,
         VoiceActivationSegment,
     };
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     fn guard() -> Duration {
         Duration::from_millis(400)
+    }
+
+    #[test]
+    fn a_stop_inside_the_cooldown_installs_no_boundary() {
+        // Regression: a deferred stop used to install its native trim boundary
+        // before the reducer decided. The reducer rejects a stop inside the
+        // stop cooldown, so the boundary must not be produced for it, or a
+        // later manual stop would be trimmed at this stale position.
+        let origin = Instant::now();
+        let at = |ms: u64| origin + Duration::from_millis(ms);
+        let mut machine = VoiceActivationMachine::new(Sensitivity::Balanced);
+        machine.reduce(VaEvent::Enable, origin);
+        machine.reduce(VaEvent::Ready, origin);
+
+        // Take one: wake at 0 s, stop accepted at 2.6 s.
+        machine.reduce(
+            VaEvent::WakeDetected {
+                phrase_end_sample: 1_600,
+            },
+            at(0),
+        );
+        machine.reduce(VaEvent::Started, at(0));
+        let first = machine.reduce(
+            VaEvent::StopDetected {
+                phrase_start_sample: 8_000,
+            },
+            at(2_600),
+        );
+        assert_eq!(accepted_stop_boundary(&first, 8_000), Some(8_000));
+        machine.reduce(VaEvent::Finalised, at(2_600));
+
+        // Take two: wake at 2.7 s (past the wake cooldown), stop at 3.0 s,
+        // which is 400 ms after the last stop and inside the 2 s stop cooldown.
+        machine.reduce(
+            VaEvent::WakeDetected {
+                phrase_end_sample: 1_600,
+            },
+            at(2_700),
+        );
+        machine.reduce(VaEvent::Started, at(2_700));
+        let second = machine.reduce(
+            VaEvent::StopDetected {
+                phrase_start_sample: 9_000,
+            },
+            at(3_000),
+        );
+        assert!(
+            !second
+                .iter()
+                .any(|effect| matches!(effect, Effect::StopDictation { .. })),
+            "the cooldown must reject the second stop"
+        );
+        assert_eq!(accepted_stop_boundary(&second, 9_000), None);
+        assert_eq!(machine.state(), VaState::Dictating);
     }
 
     #[test]

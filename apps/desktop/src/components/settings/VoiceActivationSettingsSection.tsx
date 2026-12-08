@@ -1855,7 +1855,8 @@ const SetupChecklist = ({
           <Switch
             checked={enabled}
             onChange={(event) => onEnableChange(event.target.checked)}
-            disabled={!canEnable || enabling}
+            // Turning off is never blocked by phrase state; only turning on is.
+            disabled={(!canEnable && !enabled) || enabling}
             slotProps={{
               input: {
                 "aria-label": intl.formatMessage({
@@ -2254,9 +2255,12 @@ const useVoiceActivationDialogValues = ({
     drafts.startDraft,
     drafts.stopDraft,
   );
-  const canEnable = error === null;
   const dirty =
     drafts.startDraft !== startPhrase || drafts.stopDraft !== stopPhrase;
+  // Turning on starts the worker from the saved phrases. A draft that is not
+  // saved yet, or whose save failed, would start it with the previous phrases
+  // while the dialog shows the new ones, so enabling waits for a clean save.
+  const canEnable = error === null && drafts.saveError === null && !dirty;
   const showError = shouldShowPhraseError(
     error,
     dirty,

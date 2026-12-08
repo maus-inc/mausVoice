@@ -34,6 +34,7 @@ vi.mock("../../actions/voice-activation.actions", () => ({
   })),
 }));
 
+import { setVoiceActivationPhrases } from "../../actions/voice-activation.actions";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { setAppState } from "../../store";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
@@ -183,5 +184,51 @@ describe("VoiceActivationSettingsSection", () => {
     expect(dialog?.textContent).toContain(
       "Set both phrases before turning this on.",
     );
+  });
+
+  it("keeps the turn-on switch enabled for a valid saved pair", () => {
+    openDialog();
+    const toggle = document
+      .querySelector('[role="dialog"]')
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(toggle?.disabled).toBe(false);
+  });
+
+  it("keeps the turn-on switch disabled after a failed phrase save", async () => {
+    // Regression: the switch used to depend only on draft validity, so a
+    // failed save let the worker start with the previous saved phrases while
+    // the dialog showed the new ones.
+    vi.mocked(setVoiceActivationPhrases).mockRejectedValueOnce(
+      new Error("preference write failed"),
+    );
+    openDialog();
+    const summary = Array.from(
+      document.querySelectorAll<HTMLElement>("[aria-expanded]"),
+    ).find((node) => node.textContent?.includes("Start phrase"));
+    act(() => summary?.click());
+    const field = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Start phrase"]',
+    );
+    expect(field).not.toBeNull();
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      setter?.call(field, "Hey Robot");
+      field?.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    act(() => {
+      field?.dispatchEvent(
+        new window.FocusEvent("focusout", { bubbles: true }),
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const toggle = document
+      .querySelector('[role="dialog"]')
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(toggle?.disabled).toBe(true);
   });
 });

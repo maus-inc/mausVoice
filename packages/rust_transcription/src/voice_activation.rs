@@ -205,13 +205,20 @@ impl VoiceActivationSession {
     /// Emit what the current detector still holds, then start a fresh one so the
     /// i32 sample counter cannot overflow on a very long session.
     fn rotate_detector(&mut self) -> Result<Vec<VoiceActivationSegment>, String> {
+        // Build the replacement first. If that fails, the current detector and
+        // its counters are untouched, so the session stays consistent.
+        let fresh = build_detector(self.profile, &self.vad_model)?;
         self.vad.flush();
         self.samples_since_flush = 0;
-        let segments = self.drain_segments()?;
+        let drained = self.drain_segments();
+        // The old detector's timeline ends here whether or not its segments
+        // transcribed. Advancing the offset and replacing the detector on every
+        // path keeps later offsets correct; a failed drain never leaves the old
+        // detector with a counter that no longer matches what it has consumed.
         self.vad_offset = self.vad_offset.saturating_add(self.fed_samples);
         self.fed_samples = 0;
-        self.vad = build_detector(self.profile, &self.vad_model)?;
-        Ok(segments)
+        self.vad = fresh;
+        drained
     }
 
     /// Flush any trailing speech and return the remaining segments.
@@ -351,16 +358,32 @@ impl VoiceActivationRegistry {
 
 /// Download the Silero VAD weights if they are missing or do not match the
 /// pinned digest.
+/// Reads the cached VAD model without trusting its size on disk. The metadata
+/// check races with a replacement, so the read itself stops at the bound and an
+/// oversized file is rejected before it is hashed.
+async fn read_vad_model_bounded(path: PathBuf) -> Result<Vec<u8>, String> {
+    tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+        let file = std::fs::File::open(&path).map_err(|error| error.to_string())?;
+        let mut bytes = Vec::new();
+        file.take(VAD_MAX_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| error.to_string())?;
+        if bytes.len() as u64 > VAD_MAX_BYTES {
+            return Err("cached VAD model exceeds the size limit".to_string());
+        }
+        Ok(bytes)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 pub async fn ensure_vad_model(state: &AppState) -> Result<PathBuf, String> {
     let directory = state.config.models_dir.join(VAD_MODEL_DIRECTORY);
     let path = directory.join(VAD_MODEL_FILENAME);
-    if let Ok(metadata) = tokio::fs::metadata(&path).await {
-        if metadata.len() <= VAD_MAX_BYTES {
-            if let Ok(existing) = tokio::fs::read(&path).await {
-                if sha256_hex(&existing) == VAD_MODEL_SHA256 {
-                    return Ok(path);
-                }
-            }
+    if let Ok(existing) = read_vad_model_bounded(path.clone()).await {
+        if sha256_hex(&existing) == VAD_MODEL_SHA256 {
+            return Ok(path);
         }
     }
 

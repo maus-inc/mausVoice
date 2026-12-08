@@ -1819,7 +1819,13 @@ mod cpal_impl {
         fn take_cold_wake_seed(&self, sample_rate: u32) -> Option<(u64, Vec<f32>)> {
             let mut slot = self.wake_seed.lock().ok()?;
             let seed = slot.take()?;
-            let samples = if seed.sample_rate == sample_rate || seed.sample_rate == 0 {
+            // A seed is only stored with the capture rate of a live stream, and
+            // the capture timeline rejects a zero rate, so zero here is a bug.
+            debug_assert!(
+                seed.sample_rate != 0,
+                "a wake seed must carry a capture rate"
+            );
+            let samples = if seed.sample_rate == sample_rate {
                 seed.samples
             } else {
                 crate::voice_activation::resample::resample_linear(
