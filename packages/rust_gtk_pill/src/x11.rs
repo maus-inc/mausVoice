@@ -2636,6 +2636,74 @@ mod cover_verdict_tests {
         assert!(cover.is_some());
     }
 
+    /// The near pass must not let a corner-only window answer for the stack.
+    ///
+    /// `reaches_pill` rejects a candidate the probe caught in one of its corner
+    /// squares, because such a window shares no extent with the pill on either axis
+    /// and so reports zero contact in both directions. What that predicate cannot
+    /// show is the consequence: the walk has to *keep going* and find the window
+    /// behind it. The two-pass loop does `break` on the first `Some`, so a verdict
+    /// that answered `Some` here -- or a caller that treated `None` as "the stack is
+    /// exhausted" -- would stop one window short and the pill would approach a
+    /// boundary it never felt.
+    ///
+    /// Asserted against `cover_verdict` itself, in the arrangement the two windows
+    /// would actually be in: the corner window is the frontmost, so it is judged
+    /// first, and the caller's `if let Some(..) { break }` is what makes skipping it
+    /// observable.
+    #[test]
+    fn a_corner_window_is_skipped_so_the_walk_reaches_the_boundary_behind_it() {
+        let pill = (700.0, 500.0, 60.0, 60.0);
+        // The probe is the pill plus the approach band on both axes.
+        let (px, py, pw, ph) = rust_pill_shared::boundary::window_probe(
+            rust_pill_shared::edge::MonitorRect::without_id(pill.0, pill.1, pill.2, pill.3),
+        );
+        let probe = (px, py, pw, ph);
+
+        // Frontmost: inside the probe's bottom-right corner square, past the pill's
+        // right edge *and* below its bottom edge.
+        let corner_attrs = attributes(VIEWABLE, 30, 30);
+        let corner = (760, 560, 30, 30);
+
+        // Behind it: a real approach, sharing the pill's vertical extent and starting
+        // inside the band to its right.
+        let real_attrs = attributes(VIEWABLE, 300, 400);
+        let real = (770, 520, 300, 400);
+
+        let verdicts = [
+            cover_verdict(
+                Some(&corner_attrs),
+                Some(OWN),
+                CLIENT,
+                corner,
+                probe,
+                pill,
+                false,
+            ),
+            cover_verdict(
+                Some(&real_attrs),
+                Some(OWN),
+                CLIENT,
+                real,
+                probe,
+                pill,
+                false,
+            ),
+        ];
+
+        // This is the walk: take the first Some, skipping None.
+        let found = verdicts.iter().find(|verdict| verdict.is_some());
+
+        assert!(
+            verdicts[0].is_none(),
+            "the corner window must be skipped, not answered for the stack"
+        );
+        assert!(
+            found.is_some() && found.unwrap().is_some(),
+            "the walk stopped at the corner window instead of reaching the boundary behind it"
+        );
+    }
+
     #[test]
     fn an_unreadable_candidate_does_not_stop_the_walk() {
         assert!(cover_verdict(
